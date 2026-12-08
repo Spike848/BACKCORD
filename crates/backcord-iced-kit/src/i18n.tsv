@@ -7572,3 +7572,54 @@ Gallery	Galleria
 No pictures or videos in the messages loaded. Scroll the chat up to load older ones.	Nessuna immagine o video nei messaggi caricati. Scorri la chat verso l'alto per caricare quelli più vecchi.
 Opening the account in another window...	Apro l'account in un'altra finestra...
 Could not open another window:	Impossibile aprire un'altra finestra:
+Fun Commands	Comandi divertenti
+Adds playful commands to type in a Discord chat, done here before the message goes: /clap, /ington, /native (no capitals or punctuation), /uwu or /nya, /kitten, /reverse, /ship name and name, /vibe, and /whispers, which passes the text through many languages with the translation service chosen in Settings → Language and puts the result back in the composer.	Aggiunge comandi giocosi da scrivere in una chat Discord, applicati qui prima che il messaggio parta: /clap, /ington, /native (senza maiuscole né punteggiatura), /uwu o /nya, /kitten, /reverse, /ship nome e nome, /vibe e /whispers, che fa passare il testo per tante lingue con il servizio di traduzione scelto in Impostazioni → Lingua e rimette il risultato nel compositore.
+Sent From My Uname	Inviato dal mio Uname
+Signs each message you send in Discord with a small line under it: your username and the system you write from.	Firma ogni messaggio che invii su Discord con una riga piccola sotto: il tuo nome utente e il sistema da cui scrivi.
+Keyboard Sounds	Suoni tastiera
+Plays a soft key click as you write in the composer, as loud as the message sound.	Riproduce un leggero clic di tasto mentre scrivi nel compositore, al volume del suono dei messaggi.
+Moyai	Moyai
+Plays a deep boom when someone's new message in the chat you have open says 🗿.	Riproduce un boom profondo quando un nuovo messaggio di qualcuno nella chat aperta contiene 🗿.
+Sound Triggers	Suoni a comando
+Plays a chime when someone's new message in the chat you have open says one of the words or emoji you choose.	Riproduce un rintocco quando un nuovo messaggio di qualcuno nella chat aperta contiene una delle parole o emoji che scegli.
+Animalese	Animalese
+Babbles each new message of others in the chat you have open, in Animal Crossing's animalese: a short blip for each letter.	Borbotta ogni nuovo messaggio degli altri nella chat aperta, nell'animalese di Animal Crossing: un breve bip per ogni lettera.
+Husk	Husk
+Adds a reaction button with one emoji of your choice (💀 unless chosen) to every message's hover bar, to react with it in one click.	Aggiunge alla barra di ogni messaggio un pulsante di reazione con un'emoji a tua scelta (💀 se non scelta), per reagire con un clic.
+Snowfall	Nevicata
+Lets snow fall gently over the window. It doesn't take clicks, and stops while moving pictures are paused.	Fa cadere dolcemente la neve sulla finestra. Non blocca i clic e si ferma mentre le immagini animate sono in pausa.
+Cursor Buddy	Amico del cursore
+A little round friend in your accent colour follows the pointer around the window, a step behind, looking where it goes.	Un amichetto tondo del tuo colore d'accento segue il puntatore per la finestra, un passo indietro, guardando dove va.
+Ghosted	Ghosted
+Puts a little ghost on DMs where the other person wrote last and you haven't answered. It uses the DMs' latest messages, as Message Peek does.	Mette un fantasmino sui DM in cui l'altra persona ha scritto per ultima e non hai risposto. Usa gli ultimi messaggi dei DM, come Message Peek.
+They're waiting for your answer	Aspetta una tua risposta
+Someone's new message in the chat you have open that says one of these plays a chime.	Un nuovo messaggio di qualcuno nella chat aperta che contiene una di queste fa suonare un rintocco.
+WORDS AND EMOJI	PAROLE ED EMOJI
+Separated by commas. Words count whole, in any case; emoji anywhere.	Separate da virgole. Le parole contano intere, maiuscole o minuscole; le emoji ovunque.
+The emoji Husk's button reacts with.	L'emoji con cui reagisce il pulsante di Husk.
+EMOJI	EMOJI
+One emoji, as you'd write it in a message. Empty for 💀.	Un'emoji, come la scriveresti in un messaggio. Vuoto per 💀.
+Chinese Whispers needs a translation service: choose one in Settings, Language.	Telefono senza fili richiede un servizio di traduzione: sceglilo in Impostazioni, Lingua.
+Copy List	Copia elenco
+Punishment Commands	Comandi di punizione
+Adds Bot Commands to people's menus in a server: Warn, Mute, Kick or Ban writes your moderation bot's command about them in the composer (!ban @them, or the prefix you choose), for you to finish and send.	Aggiunge Comandi bot al menu delle persone in un server: Avverti, Silenzia, Espelli o Banna scrive nel compositore il comando del tuo bot di moderazione su di loro (!ban @persona, o il prefisso che scegli), da completare e inviare tu.
+Better Ban Reasons	Motivi di ban migliori
+Adds your own reasons to the ban dialog, after Discord's, to pick in one click.	Aggiunge i tuoi motivi alla finestra di ban, dopo quelli di Discord, da scegliere con un clic.
+Fast Delete Channels	Eliminazione rapida canali
+Puts a trash can on a channel's row under the pointer, where you may delete it: a click asks, then deletes it.	Mette un cestino sulla riga del canale sotto il puntatore, dove puoi eliminarlo: un clic chiede conferma, poi lo elimina.
+Voice Chat Utilities	Strumenti canale vocale
+Adds Disconnect All, Server Mute All, Server Unmute All and Move All to My Channel to a voice channel's menu, as your permissions allow: each acts on everyone else in it when you click it.	Aggiunge Disconnetti tutti, Silenzia tutti nel server, Riattiva tutti nel server e Sposta tutti nel mio canale al menu di un canale vocale, secondo i tuoi permessi: ognuno agisce su tutti gli altri presenti quando lo clicchi.
+Staff Scanner	Rilevatore staff
+Marks a server's owner, administrators and moderators in its voice channels, and tells you with a notice and a chime when one joins the voice channel you're in.	Segna proprietario, amministratori e moderatori di un server nei suoi canali vocali, e ti avvisa con un messaggio e un rintocco quando uno entra nel canale vocale in cui sei.
+Disconnect All	Disconnetti tutti
+Server Mute All	Silenzia tutti nel server
+Server Unmute All	Riattiva tutti nel server
+Move All to My Channel	Sposta tutti nel mio canale
+Bot Commands	Comandi bot
+Warn	Avverti
+What your moderation bot's commands start with.	Con cosa iniziano i comandi del tuo bot di moderazione.
+PREFIX	PREFISSO
+Such as ! or ?. Empty for !. The command is written in the composer, never sent by itself.	Come ! o ?. Vuoto per !. Il comando viene scritto nel compositore, mai inviato da solo.
+Your own reasons, offered in the ban dialog after Discord's.	I tuoi motivi, proposti nella finestra di ban dopo quelli di Discord.
+REASONS	MOTIVI
+Separated by semicolons.	Separati da punto e virgola.

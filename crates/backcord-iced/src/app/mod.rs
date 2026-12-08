@@ -231,6 +231,8 @@ pub struct App {
     pub notes: crate::floating_notes::Notes,
     /// The fun plug-ins' own (`fun.rs`).
     pub fun: crate::fun::Fun,
+    /// Staff Scanner's watch (`mod_tools.rs`).
+    pub scanner: crate::mod_tools::Scanner,
     /// Channel Gallery: open over the window.
     pub gallery_open: bool,
     /// The thread beside the channel, while it shows, the last message it
@@ -511,6 +513,7 @@ impl App {
             stream_proof: Default::default(),
             notes: Default::default(),
             fun: Default::default(),
+            scanner: Default::default(),
             gallery_open: false,
             icons_ahead: Default::default(),
             aside: None,

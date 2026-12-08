@@ -79,6 +79,8 @@ pub enum Extra {
     ClientBlock,
     SoundTriggers,
     Husk,
+    PunishmentCommands,
+    BetterBanReasons,
 }
 
 /// Client Side Block's card and dialog text.
@@ -693,6 +695,8 @@ impl PluginGroup {
             | Pref::Timezones(..)
             | Pref::CustomUserColors(..)
             | Pref::Ghosted(..)
+            | Pref::PunishmentCommands(..)
+            | Pref::BetterBanReasons(..)
             | Pref::BulkActions(..) => PluginGroup::People,
             Pref::NotifyPlugin(..) | Pref::NewChannelAlerts(..) => PluginGroup::Notifications,
             Pref::ShowHiddenChannels(..)
@@ -703,6 +707,7 @@ impl PluginGroup {
             | Pref::ServerInfo(..)
             | Pref::MuteAllServers(..)
             | Pref::UnreadCountBadge(..)
+            | Pref::FastDeleteChannels(..)
             | Pref::MessagePeek(..) => PluginGroup::Servers,
             Pref::AntiDisconnect(..)
             | Pref::RejoinVoice(..)
@@ -725,6 +730,8 @@ impl PluginGroup {
             | Pref::SilentCalls(..)
             | Pref::MicBitrateOn(..)
             | Pref::SoundPad(..)
+            | Pref::VoiceChatUtilities(..)
+            | Pref::StaffScanner(..)
             | Pref::UserVoiceShow(..) => PluginGroup::Voice,
             Pref::StreamPeek(..)
             | Pref::StreamProof(..)
@@ -751,7 +758,10 @@ impl PluginGroup {
             Pref::FakeNitro(..) | Pref::BadgeSpoofer(..) | Pref::LocalDecoration(..) => {
                 PluginGroup::Profile
             }
-            Pref::AccountWindows(..) | Pref::LinkCheck(..) => PluginGroup::Tools,
+            Pref::AccountWindows(..)
+            | Pref::LinkCheck(..)
+            | Pref::Snowfall(..)
+            | Pref::CursorBuddy(..) => PluginGroup::Tools,
             _ => return None,
         })
     }
@@ -889,6 +899,11 @@ impl<'a> Page<'a> {
         let snowfall = prefs.snowfall.unwrap_or(false);
         let cursor_buddy = prefs.cursor_buddy.unwrap_or(false);
         let ghosted = prefs.ghosted.unwrap_or(false);
+        let punishment_commands = prefs.punishment_commands.unwrap_or(false);
+        let better_ban_reasons = prefs.better_ban_reasons.unwrap_or(false);
+        let fast_delete_channels = prefs.fast_delete_channels.unwrap_or(false);
+        let voice_chat_utilities = prefs.voice_chat_utilities.unwrap_or(false);
+        let staff_scanner = prefs.staff_scanner.unwrap_or(false);
         let fast_pfp = prefs.fast_pfp.unwrap_or(false);
         let blur_nsfw = prefs.blur_nsfw.unwrap_or(false);
         let open_in_app = prefs.open_in_app.unwrap_or(false);
@@ -1713,6 +1728,41 @@ impl<'a> Page<'a> {
                 tr("Puts a little ghost on DMs where the other person wrote last and you haven't answered. It uses the DMs' latest messages, as Message Peek does."),
                 ghosted,
                 Pref::Ghosted(!ghosted),
+                None,
+            ),
+            self.plugin(
+                tr("Punishment Commands"),
+                tr("Adds Bot Commands to people's menus in a server: Warn, Mute, Kick or Ban writes your moderation bot's command about them in the composer (!ban @them, or the prefix you choose), for you to finish and send."),
+                punishment_commands,
+                Pref::PunishmentCommands(!punishment_commands),
+                Some(Extra::PunishmentCommands),
+            ),
+            self.plugin(
+                tr("Better Ban Reasons"),
+                tr("Adds your own reasons to the ban dialog, after Discord's, to pick in one click."),
+                better_ban_reasons,
+                Pref::BetterBanReasons(!better_ban_reasons),
+                Some(Extra::BetterBanReasons),
+            ),
+            self.plugin(
+                tr("Fast Delete Channels"),
+                tr("Puts a trash can on a channel's row under the pointer, where you may delete it: a click asks, then deletes it."),
+                fast_delete_channels,
+                Pref::FastDeleteChannels(!fast_delete_channels),
+                None,
+            ),
+            self.plugin(
+                tr("Voice Chat Utilities"),
+                tr("Adds Disconnect All, Server Mute All, Server Unmute All and Move All to My Channel to a voice channel's menu, as your permissions allow: each acts on everyone else in it when you click it."),
+                voice_chat_utilities,
+                Pref::VoiceChatUtilities(!voice_chat_utilities),
+                None,
+            ),
+            self.plugin(
+                tr("Staff Scanner"),
+                tr("Marks a server's owner, administrators and moderators in its voice channels, and tells you with a notice and a chime when one joins the voice channel you're in."),
+                staff_scanner,
+                Pref::StaffScanner(!staff_scanner),
                 None,
             ),
         ])
@@ -2974,6 +3024,41 @@ impl<'a> Page<'a> {
                         theme,
                         tr("One emoji, as you'd write it in a message. Empty for 💀."),
                     ),
+                ],
+            ),
+            Extra::PunishmentCommands => (
+                tr("Punishment Commands"),
+                tr("What your moderation bot's commands start with."),
+                vec![
+                    form::heading(theme, tr("PREFIX")),
+                    form::field(
+                        theme,
+                        "punish-prefix",
+                        crate::mod_tools::PREFIX,
+                        prefs.punish_prefix.as_deref().unwrap_or_default(),
+                    )
+                    .on_input(|typed| pref(Pref::PunishPrefix(typed)))
+                    .into(),
+                    form::note(
+                        theme,
+                        tr("Such as ! or ?. Empty for !. The command is written in the composer, never sent by itself."),
+                    ),
+                ],
+            ),
+            Extra::BetterBanReasons => (
+                tr("Better Ban Reasons"),
+                tr("Your own reasons, offered in the ban dialog after Discord's."),
+                vec![
+                    form::heading(theme, tr("REASONS")),
+                    form::field(
+                        theme,
+                        "ban-reasons",
+                        "Spam; Raid; Alt account",
+                        prefs.ban_reasons.as_deref().unwrap_or_default(),
+                    )
+                    .on_input(|typed| pref(Pref::BanReasons(typed)))
+                    .into(),
+                    form::note(theme, tr("Separated by semicolons.")),
                 ],
             ),
             Extra::CollapsibleUi => {

@@ -345,6 +345,13 @@ pub enum Pref {
     Ghosted(bool),
     SoundTriggerWords(String),
     HuskEmoji(String),
+    PunishmentCommands(bool),
+    BetterBanReasons(bool),
+    FastDeleteChannels(bool),
+    VoiceChatUtilities(bool),
+    StaffScanner(bool),
+    PunishPrefix(String),
+    BanReasons(String),
     /// Client Side Block: on, and its ids as written.
     ClientBlock(bool),
     ClientBlocked(String),
@@ -1682,6 +1689,35 @@ impl Settings {
             Pref::HuskEmoji(emoji) => {
                 prefs.husk_emoji = Some(emoji.clone());
                 cx.keep("husk_emoji", emoji);
+            }
+            Pref::PunishmentCommands(on) => {
+                prefs.punishment_commands = Some(on);
+                cx.keep("punishment_commands", on);
+            }
+            Pref::BetterBanReasons(on) => {
+                prefs.better_ban_reasons = Some(on);
+                cx.keep("better_ban_reasons", on);
+            }
+            Pref::FastDeleteChannels(on) => {
+                prefs.fast_delete_channels = Some(on);
+                cx.keep("fast_delete_channels", on);
+            }
+            Pref::VoiceChatUtilities(on) => {
+                prefs.voice_chat_utilities = Some(on);
+                cx.keep("voice_chat_utilities", on);
+            }
+            Pref::StaffScanner(on) => {
+                prefs.staff_scanner = Some(on);
+                cx.request(Request::Changed(Shown::Lists));
+                cx.keep("staff_scanner", on);
+            }
+            Pref::PunishPrefix(prefix) => {
+                prefs.punish_prefix = Some(prefix.clone());
+                cx.keep("punish_prefix", prefix);
+            }
+            Pref::BanReasons(reasons) => {
+                prefs.ban_reasons = Some(reasons.clone());
+                cx.keep("ban_reasons", reasons);
             }
             Pref::AutoTranslate(on) => {
                 prefs.auto_translate = Some(on);

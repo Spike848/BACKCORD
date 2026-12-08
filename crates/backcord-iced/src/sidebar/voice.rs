@@ -184,13 +184,15 @@ impl<'a> super::View<'a> {
             ));
         }
         // Staff Tags' mark, asked only while it marks someone.
+        // Staff Scanner marks every kind of staff, Staff Tags or not.
         let tags = crate::name_tags::Shown::of(&self.cx.layout.prefs);
-        if tags.staff.contains(&true)
+        let scanner = self.cx.layout.prefs.staff_scanner.unwrap_or(false);
+        if (scanner || tags.staff.contains(&true))
             && let Some(staff) = self
                 .cx
                 .app
                 .staff(room, &person.id)
-                .filter(|staff| tags.marks(*staff))
+                .filter(|staff| scanner || tags.marks(*staff))
         {
             name = name.push(crate::name_tags::staff_mark(
                 self.cx.look,

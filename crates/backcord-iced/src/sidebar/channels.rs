@@ -1087,6 +1087,20 @@ impl<'a> super::View<'a> {
             .neon(crate::pictures::neon(&self.cx.layout.prefs));
         // Discord's invite button on a channel's row, under the pointer or
         // while it's selected, for one who may invite.
+        // Fast Delete Channels: a trash can under the pointer, which asks.
+        if pointed
+            && !room.thread
+            && crate::mod_tools::fast_delete(&self.cx.layout.prefs, self.cx.app, &room.id)
+        {
+            face = face.push(
+                neon.icon_button(
+                    Icon::Trash,
+                    backcord_iced_kit::i18n::tr("Delete channel"),
+                    Message::Side(Event::FastDelete(room.id.clone())),
+                )
+                .size(CHAT_BUTTON, 16),
+            );
+        }
         if self.s.header.invite && !room.thread && (pointed || room.selected) {
             face = face.push(
                 neon.icon_button(

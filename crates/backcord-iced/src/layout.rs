@@ -733,6 +733,20 @@ pub struct Prefs {
     pub sound_trigger_words: Option<String>,
     /// Husk's emoji.
     pub husk_emoji: Option<String>,
+    /// Punishment Commands.
+    pub punishment_commands: Option<bool>,
+    /// Better Ban Reasons.
+    pub better_ban_reasons: Option<bool>,
+    /// Fast Delete Channels.
+    pub fast_delete_channels: Option<bool>,
+    /// Voice Chat Utilities.
+    pub voice_chat_utilities: Option<bool>,
+    /// Staff Scanner.
+    pub staff_scanner: Option<bool>,
+    /// Punishment Commands' prefix.
+    pub punish_prefix: Option<String>,
+    /// Better Ban Reasons' reasons, separated by semicolons.
+    pub ban_reasons: Option<String>,
     /// Client Side Block: on, and the people it hides, by id as written.
     pub client_block: Option<bool>,
     pub client_blocked: Option<String>,

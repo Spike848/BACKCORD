@@ -361,6 +361,8 @@ pub enum Event {
     Invite,
     /// A channel row's Create invite, by its room id.
     InviteTo(String),
+    /// Fast Delete Channels' trash on a channel's row, by its room id.
+    FastDelete(String),
     /// The events row: the server's scheduled events, under it.
     Events,
     /// The host's prompt: Start Event, or putting it away, by the event's
@@ -537,6 +539,17 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 return Task::none();
             };
             return crate::place_menus::open_place_menu(app, &server, at, true);
+        }
+        Event::FastDelete(room) => {
+            if crate::mod_tools::fast_delete(&app.layout.prefs, &app.client.app, &room) {
+                app.client.dispatch(Action::AskChannel(
+                    backcord_core::application::ChannelAsk::Delete(room),
+                ));
+            }
+            return Task::batch([
+                app.sync(),
+                iced::widget::operation::focus(crate::app::NOBODY),
+            ]);
         }
         Event::Invite | Event::InviteTo(_) => {
             // A channel's invite is to that channel, the header's to the

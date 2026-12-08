@@ -251,6 +251,12 @@ pub enum MenuAct {
     Place(backcord_core::application::MenuChoice),
     /// A row of someone's menu (`person_menu.rs`).
     Person(backcord_core::application::MenuChoice),
+    /// Voice Chat Utilities: everyone in the voice channel in the row's
+    /// `key` (`mod_tools.rs`).
+    VoiceAll(crate::mod_tools::VoiceAll),
+    /// Punishment Commands: the command in the row's `key`, written in the
+    /// composer.
+    BotCommand,
     /// A row of the menu of several picked together (`picks.rs`), and a
     /// voice channel to move them all to, in its `key`.
     Picked(backcord_core::application::MenuChoice),
@@ -1068,6 +1074,10 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
         MenuAct::CopyTextLink | MenuAct::CopyWords => {
             Task::batch([focus, iced::clipboard::write(row.key.clone())])
         }
+        MenuAct::VoiceAll(which) => {
+            Task::batch([focus, crate::mod_tools::voice_all(app, which, &row.key)])
+        }
+        MenuAct::BotCommand => crate::mod_tools::write_command(app, &row.key),
         MenuAct::TogglePinTab | MenuAct::CloseTab => {
             let index = row.key.parse().unwrap_or(usize::MAX);
             let event = if row.act == MenuAct::CloseTab {
@@ -1425,6 +1435,8 @@ pub fn act(
         | MenuAct::OpenTextLink
         | MenuAct::DownloadVideo
         | MenuAct::CopyWords
+        | MenuAct::VoiceAll(_)
+        | MenuAct::BotCommand
         | MenuAct::RemoveReactions
         | MenuAct::Remind
         // A section's header, which `choose` unfolds.

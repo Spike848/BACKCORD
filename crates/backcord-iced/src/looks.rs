@@ -65,6 +65,8 @@ pub struct MemberLook {
     /// Timed out in the server, marked with a clock; boosting it, a gem
     /// whose tooltip says since when.
     pub timed_out: bool,
+    /// Show Timeout Duration: when it ends, in Unix milliseconds.
+    pub timed_out_until: Option<u64>,
     pub boosting: Option<String>,
     pub presence: Option<Presence>,
     /// The line under the name.
@@ -291,6 +293,7 @@ pub fn member_lines(
             owner: owner == Some(member.id.as_str()),
             staff: staff(member).filter(|staff| *staff != backcord_core::application::Staff::Owner),
             timed_out: member.timed_out_until.is_some_and(|until| until > now),
+            timed_out_until: member.timed_out_until.filter(|until| *until > now),
             boosting: member.boosting_since.map(|since| {
                 backcord_iced_kit::i18n::t(format!(
                     "Server boosting since {}",

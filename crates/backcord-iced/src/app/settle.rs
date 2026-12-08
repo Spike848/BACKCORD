@@ -209,6 +209,8 @@ impl App {
         tasks.push(crate::translate::auto(self));
         // Moyai, Sound Triggers and Animalese: the chat's new messages.
         crate::fun::heard(self);
+        // Staff Scanner: who joins the voice channel this account is in.
+        crate::mod_tools::scan(self);
         let recording = self.recording_keybind();
         if recording != self.keybinds.paused {
             self.keybinds.paused = recording;

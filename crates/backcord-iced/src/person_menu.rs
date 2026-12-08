@@ -201,6 +201,13 @@ pub fn open_person_menu(
             row
         })
         .collect();
+    let mut rows = rows;
+    // Punishment Commands: a moderation bot's commands about them.
+    rows.extend(crate::mod_tools::bot_command_row(
+        &app.layout.prefs,
+        &app.client.app,
+        user,
+    ));
     if rows.is_empty() {
         return Task::none();
     }
@@ -656,6 +663,24 @@ impl<'a> View<'a> {
                     },
                     Light::Pointer,
                     Message::Person(Event::Text(words.to_owned())),
+                ));
+            }
+            // Better Ban Reasons: your own, after Discord's.
+            for reason in crate::mod_tools::ban_reasons(&self.cx.layout.prefs) {
+                let chosen = self.s.text == reason;
+                reasons = reasons.push(self.cx.look.menu_item(
+                    Item {
+                        picture: None,
+                        label: reason.clone().into(),
+                        icon: None,
+                        danger: false,
+                        slot: false,
+                        disabled: false,
+                        subtitle: None,
+                        check: crate::controls::Check::Box(chosen),
+                    },
+                    Light::Pointer,
+                    Message::Person(Event::Text(reason)),
                 ));
             }
             body = body.push(reasons);
