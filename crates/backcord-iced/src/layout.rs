@@ -739,6 +739,11 @@ pub struct Prefs {
     /// Auto Translate: on, and the channels and DMs it translates, by room id.
     pub auto_translate: Option<bool>,
     pub auto_translate_rooms: Vec<String>,
+    /// Pop Out Chat (`chatwin.rs`): on, its windows opened again at the
+    /// start, and new ones staying on top.
+    pub chatwin: Option<bool>,
+    pub chatwin_restore: Option<bool>,
+    pub chatwin_on_top: Option<bool>,
     /// Floating Notes: on, and each conversation's notes by its room id.
     pub floating_notes: Option<bool>,
     pub notes_by_room: std::collections::HashMap<String, String>,
@@ -1718,6 +1723,10 @@ fn pending() -> MutexGuard<'static, BTreeMap<PathBuf, Waiting>> {
 /// Keeps `value` under `key` in `layout.json`, leaving the rest as it is:
 /// written a second after the changes stop.
 pub fn store(root: &Path, key: &str, value: impl serde::Serialize) {
+    // A chat window (Pop Out Chat) leaves the file to the main window.
+    if crate::chatwin::is_child() {
+        return;
+    }
     let value = serde_json::to_value(value).expect("layout values serialize");
     pending()
         .entry(root.to_owned())
@@ -1732,6 +1741,9 @@ pub fn store(root: &Path, key: &str, value: impl serde::Serialize) {
 /// Takes `key` out of `layout.json`, so it reads as its default: written
 /// a second after the changes stop, as [`store`]'s.
 pub fn forget(root: &Path, key: &str) {
+    if crate::chatwin::is_child() {
+        return;
+    }
     if let Some(keys) = pending()
         .entry(root.to_owned())
         .or_insert_with(|| Waiting {

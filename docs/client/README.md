@@ -22,6 +22,7 @@ How it works, one doc per part:
 | [Settings](settings.md) | The account's settings |
 | [Server and channel settings](server-settings.md) | A server's and a channel's settings |
 | [Dialogs](dialogs.md) | Questions, forms and their frames |
+| [Chat windows](chatwin.md) | Pop Out Chat: a conversation in a window of its own |
 
 How it's made:
 

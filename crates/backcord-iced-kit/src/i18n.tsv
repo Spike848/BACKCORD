@@ -8581,3 +8581,11 @@ This build of BACKCORD doesn't include Loquendo.	Questa build di BACKCORD non in
 Loquendo speaks on Windows only.	Loquendo parla solo su Windows.
 Toggle Speak with Loquendo	Apri/chiudi Parla con Loquendo
 Open or close the panel where Loquendo says what you type, into the call through your microphone.	Apre o chiude il pannello dove Loquendo dice ciò che scrivi, nella chiamata attraverso il tuo microfono.
+Open in New Window	Apri in una nuova finestra
+Pop Out Chat	Chat in finestra separata
+Adds Open in New Window to the menu of a channel, DM, group or thread, and a button to the chat's header: the conversation opens in a window of its own, which remembers its size and place. Ctrl+Shift+click in the sidebar, or Shift+middle click, opens one too.	Aggiunge Apri in una nuova finestra al menu di un canale, DM, gruppo o thread, e un pulsante nell'intestazione della chat: la conversazione si apre in una finestra tutta sua, che ricorda dimensione e posizione. Anche Ctrl+Maiusc+clic nella barra laterale, o Maiusc+clic centrale, ne apre una.
+Open chat windows again at startup	Riapri le finestre di chat all'avvio
+The chat windows open when you quit BACKCORD open again the next time it starts.	Le finestre di chat aperte quando esci da BACKCORD si riaprono al prossimo avvio.
+New chat windows stay on top	Le nuove finestre di chat restano in primo piano
+A conversation's first window floats above other apps. The pin in a chat window's header changes it for that conversation, which remembers it.	La prima finestra di una conversazione resta sopra le altre app. La puntina nell'intestazione di una finestra di chat lo cambia per quella conversazione, che lo ricorda.
+Could not open the chat in a new window: {}	Impossibile aprire la chat in una nuova finestra: {}

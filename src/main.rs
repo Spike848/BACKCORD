@@ -400,7 +400,11 @@ fn launch(
     preview: bool,
     start: Start<'_>,
 ) -> Result<()> {
-    let instance = if preview {
+    // A chat window (Pop Out Chat) runs beside the BACKCORD that opened it,
+    // whatever the folder allows, and takes nothing meant for it.
+    let chat_window =
+        std::env::var_os(backcord_iced::CHAT_WINDOW).is_some_and(|room| !room.is_empty());
+    let instance = if preview || chat_window {
         instance::Instance::default()
     } else {
         match instance::claim(
@@ -457,7 +461,11 @@ fn launch(
     let runtime = std::sync::Arc::new(runtime);
     let shell = desktop::Shell::new(runtime.clone(), preview, instance);
     // The last start's crash report, unless a start has told of it.
-    let crash_report = if preview { None } else { crash::unseen(&root) };
+    let crash_report = if preview || chat_window {
+        None
+    } else {
+        crash::unseen(&root)
+    };
     let ran = backcord_iced::run(
         runtime,
         root,

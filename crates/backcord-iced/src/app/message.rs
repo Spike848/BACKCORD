@@ -223,6 +223,8 @@ pub enum Message {
     /// Stream Proof's button (`stream_proof.rs`).
     StreamProof(crate::stream_proof::Event),
     Notes(crate::floating_notes::Event),
+    /// Pop Out Chat's windows (`chatwin.rs`).
+    ChatWin(crate::chatwin::Event),
     /// The fun plug-ins (`fun.rs`).
     Fun(crate::fun::Event),
     Gallery(crate::gallery::Event),

@@ -45,6 +45,7 @@ mod quote;
 use backcord_iced_kit::canvas;
 mod channel_settings;
 mod chat_export;
+mod chatwin;
 mod client;
 mod clips;
 mod commands;
@@ -210,6 +211,8 @@ use crate::{app::App, client::Client};
 pub use backcord_iced_kit::i18n::{t, tr};
 /// The window the desktop's parts act on, by its handles.
 pub use browser::open as open_in_browser;
+/// The environment variable a chat window (Pop Out Chat) is started with.
+pub use chatwin::ROOM as CHAT_WINDOW;
 pub use custom_icon::{Icon as CustomIcon, custom_icon};
 pub use desktop::{
     ActivityPage, ActivityReply, Desktop, Drag, Heard, Notifier, Offered, PasteReader, PointerAt,
@@ -372,6 +375,7 @@ pub fn run(
         .run();
     // What the window changed last is written before BACKCORD ends.
     layout::flush_all();
+    chatwin::flush();
     match ran {
         Ok(()) => {}
         // Only the GPU may start when it's chosen (`renderer::choose`): the

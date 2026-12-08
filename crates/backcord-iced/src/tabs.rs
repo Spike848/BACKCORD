@@ -294,6 +294,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::none()
         }
         Event::OpenNew(room) => {
+            // Pop Out Chat: a middle click with Shift opens a window.
+            if crate::chatwin::middle_opens(app) {
+                return crate::chatwin::open(app, &room);
+            }
             let opens = app
                 .client
                 .state()
