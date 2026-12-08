@@ -8042,3 +8042,67 @@ Such as ! or ?. Empty for !. The command is written in the composer, never sent 
 Your own reasons, offered in the ban dialog after Discord's.	I tuoi motivi, proposti nella finestra di ban dopo quelli di Discord.
 REASONS	MOTIVI
 Separated by semicolons.	Separati da punto e virgola.
+Ban risk: it automates your account.	Rischio ban: automatizza il tuo account.
+Auto React	Reazione automatica
+Auto Reply	Risposta automatica
+DM Away	Assente nei DM
+Auto Language Block	Blocco automatico per lingua
+Multi-Server Autoban	Ban automatico su più server
+Voice Auto Ban	Ban automatico in vocale
+Rejoin Guard	Guardia dei rientri
+Lock Group	Blocca gruppo
+Clan Switcher	Cambio tag clan
+Better God Mode	God Mode migliorata
+Permission Free Will	Permessi senza limiti
+Pause Invites Forever	Pausa inviti per sempre
+Fake Profile Themes	Temi profilo finti
+No Onboarding	Niente onboarding
+Import Tokens	Importa token
+Server Copier	Copia server
+Reacts on its own to new messages of the people or channels you choose, or that say words you choose; one reaction every 3 seconds at most. Ban risk: it automates your account.	Reagisce da solo ai nuovi messaggi delle persone o dei canali che scegli, o che contengono le parole che scegli; al massimo una reazione ogni 3 secondi. Rischio ban: automatizza il tuo account.
+Answers on its own, as a reply, messages in your DMs, and in servers those that mention you, that say words you choose; once every 30 seconds a chat at most. Ban risk: it automates your account.	Risponde da solo, come risposta, ai messaggi nei tuoi DM, e nei server a quelli che ti menzionano, che contengono le parole che scegli; al massimo una volta ogni 30 secondi per chat. Rischio ban: automatizza il tuo account.
+While on, answers each person who writes to you in DMs with your away message, once an hour per person. Ban risk: it automates your account.	Mentre è attivo, risponde a chi ti scrive nei DM col tuo messaggio di assenza, una volta all'ora per persona. Rischio ban: automatizza il tuo account.
+Blocks on its own whoever, outside your friends, writes to you in DMs mostly in a writing system you choose (Cyrillic, Arabic, Chinese/Japanese, Korean, Hindi, Greek, Hebrew, Thai). Ban risk: it automates your account.	Blocca da solo chi, fuori dai tuoi amici, ti scrive nei DM soprattutto in un alfabeto che scegli (cirillico, arabo, cinese/giapponese, coreano, hindi, greco, ebraico, thai). Rischio ban: automatizza il tuo account.
+When someone is banned in one of the servers you list, bans them in the others you list where you may ban. Ban risk: it automates your account.	Quando qualcuno viene bannato in uno dei server dell'elenco, lo banna anche negli altri dell'elenco dove puoi bannare. Rischio ban: automatizza il tuo account.
+Whoever you list who joins the voice channel you're in is disconnected, and denied Connect there, where you may (custom voice channels you own). Ban risk: it automates your account.	Chi è nell'elenco ed entra nel canale vocale dove sei viene disconnesso e gli viene negato Connettiti lì, dove puoi farlo (vocali personalizzati tuoi). Rischio ban: automatizza il tuo account.
+Whoever joins the voice channel you're in again and again (as many times a minute as you choose) is disconnected and denied Connect there, where you may. Ban risk: it automates your account.	Chi rientra di continuo nel canale vocale dove sei (quante volte al minuto scegli tu) viene disconnesso e gli viene negato Connettiti lì, dove puoi farlo. Rischio ban: automatizza il tuo account.
+In group DMs you own, whoever someone else adds is taken out again; those you add from BACKCORD stay. Ban risk: it automates your account.	Nei gruppi DM di cui sei proprietario, chi viene aggiunto da altri viene tolto di nuovo; chi aggiungi tu da BACKCORD resta. Rischio ban: automatizza il tuo account.
+Wears the server tags of the servers you list in turn, changing every so many minutes (5 at least). Ban risk: it automates your account.	Indossa a turno le tag dei server dell'elenco, cambiandola ogni tot minuti (almeno 5). Rischio ban: automatizza il tuo account.
+Shows every server as if you had every permission: all buttons and menus, here only. Discord still refuses what you may not do. It takes hold as Discord's next updates come.	Mostra ogni server come se avessi tutti i permessi: tutti i pulsanti e i menu, solo qui. Discord rifiuta comunque quello che non puoi fare. Ha effetto con i prossimi aggiornamenti di Discord.
+Lifts the role order's limits on roles and members in server settings and menus, here only: you may try to edit roles and people above you. Discord still refuses what you may not do.	Toglie i limiti dell'ordine dei ruoli su ruoli e membri nelle impostazioni e nei menu dei server, solo qui: puoi provare a modificare ruoli e persone sopra di te. Discord rifiuta comunque quello che non puoi fare.
+Adds Forever to the pauses of Security Actions (Invites in server settings): invites stay off until you enable them, through the server's old INVITES_DISABLED feature, which Discord no longer offers.	Aggiunge Per sempre alle pause delle Azioni di sicurezza (Inviti nelle impostazioni del server): gli inviti restano spenti finché non li riattivi, con la vecchia funzione INVITES_DISABLED del server, che Discord non offre più.
+Profile themes without Nitro: the two colours you choose go in your bio as invisible 3y3 code, and profiles with such a code show its theme here. Only those with this plug-in (here or in Vencord-like clients) see yours.	Temi del profilo senza Nitro: i due colori che scegli vanno nella bio come codice 3y3 invisibile, e i profili con quel codice mostrano qui il loro tema. Vedono il tuo solo quelli con questo plugin (qui o in client tipo Vencord).
+A server you join that only asks its onboarding questions doesn't stop you: the questions it requires get their first choice, sent at once. Change them later with Channels & Roles in the server's menu. Ban risk: it automates your account.	Un server in cui entri che fa solo le sue domande di onboarding non ti ferma: le domande obbligatorie prendono la prima scelta, inviata subito. Cambiale dopo con Canali e ruoli nel menu del server. Rischio ban: automatizza il tuo account.
+Paste several Discord tokens at once: each that Discord accepts becomes a saved account in Switch Accounts, to sign in with a click. Tokens stay in the system's credential store, never in BACKCORD's settings. Ban risk: it automates your account.	Incolla più token Discord insieme: ognuno che Discord accetta diventa un account salvato in Cambia account, per accedere con un clic. I token restano nell'archivio credenziali del sistema, mai nelle impostazioni di BACKCORD. Rischio ban: automatizza il tuo account.
+A button in its settings gives your profile a made-up persona with one click: a random display name, bio and pronouns. Ban risk: it automates your account.	Un pulsante nelle sue impostazioni dà al tuo profilo un'identità inventata con un clic: nome visualizzato, bio e pronomi a caso. Rischio ban: automatizza il tuo account.
+Adds Copy Server to a server's menu: a new server of yours with its categories, channels, roles, permissions, icon and up to 50 emoji, one request every 3 seconds. Ban risk: it automates your account.	Aggiunge Copia server al menu di un server: un nuovo server tuo con le sue categorie, i canali, i ruoli, i permessi, l'icona e fino a 50 emoji, una richiesta ogni 3 secondi. Rischio ban: automatizza il tuo account.
+Rules apart by ;: user:ID emoji, channel:ID emoji, or words emoji. A custom emoji is name:id.	Regole separate da ;: user:ID emoji, channel:ID emoji, oppure parole emoji. Un'emoji personalizzata si scrive nome:id.
+Rules apart by ;: words => answer. * answers any message.	Regole separate da ;: parole => risposta. * risponde a qualsiasi messaggio.
+The answer.	La risposta.
+Writing systems apart by commas: cyrillic, arabic, cjk, korean, hindi, greek, hebrew, thai.	Alfabeti separati da virgole: cyrillic, arabic, cjk, korean, hindi, greek, hebrew, thai (anche russo, arabo, cinese, coreano, greco, ebraico).
+Server IDs separated by commas; two at least.	ID dei server separati da virgole; almeno due.
+User IDs separated by commas.	ID utente separati da virgole.
+Joins a minute; 2 at least.	Ingressi al minuto; almeno 2.
+Group DM IDs separated by commas; empty locks every group you own.	ID dei gruppi DM separati da virgole; vuoto blocca tutti i gruppi di cui sei proprietario.
+IDs of servers whose tag you may wear, separated by commas; two at least.	ID dei server di cui puoi indossare la tag, separati da virgole; almeno due.
+Minutes between changes; 5 at least.	Minuti tra un cambio e l'altro; almeno 5.
+The primary colour, as #rrggbb.	Il colore principale, come #rrggbb.
+The accent colour, as #rrggbb.	Il colore d'accento, come #rrggbb.
+Copy Code for Your Bio	Copia il codice per la bio
+Paste it anywhere in your bio, in the profile editor, and save: it doesn't show.	Incollalo dove vuoi nella bio, nell'editor del profilo, e salva: non si vede.
+hello => Hi! I'll answer soon; * => I'm busy	ciao => Ciao! Rispondo presto; * => Sono occupato
+I'm away right now, I'll answer later.	Ora non ci sono, rispondo più tardi.
+user:123456789012345678 👍; channel:123456789012345678 🔥; good morning ☀️	user:123456789012345678 👍; channel:123456789012345678 🔥; buongiorno ☀️
+Copy Server	Copia server
+Tokens, one a line or apart by spaces	Token, uno per riga o separati da spazi
+Up to 20 at once, one every 3 seconds. The plug-in must be on.	Fino a 20 alla volta, uno ogni 3 secondi. Il plugin deve essere attivo.
+Make Up a Persona Now	Inventa un'identità ora
+Your display name, bio and pronouns change at once; the plug-in must be on.	Nome visualizzato, bio e pronomi cambiano subito; il plugin deve essere attivo.
+Importing the tokens...	Importo i token...
+Making up a persona...	Invento un'identità...
+Copying the server: it takes a while...	Copio il server: ci vuole un po'...
+Imported: {}.	Importati: {}.
+Imported: {}. Refused by Discord: {}.	Importati: {}. Rifiutati da Discord: {}.
+{} is ready, with {} emoji.	{} è pronto, con {} emoji.
+You're now {}.	Ora sei {}.
+No token to import.	Nessun token da importare.

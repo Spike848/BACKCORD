@@ -40,6 +40,9 @@ pub use pages::GameEvent;
 pub(crate) use pages::NotifySetting;
 #[cfg(test)]
 pub use pages::PluginGroup;
+pub use pages::risky_plugins::{
+    Job as RiskyJob, Risky, is_on as risky_on, run_job as run_risky_job,
+};
 pub(crate) use pages::Pref;
 #[cfg(test)]
 pub use pages::PrivacyEvent;

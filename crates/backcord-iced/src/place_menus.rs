@@ -78,6 +78,9 @@ pub fn open_place_menu(app: &mut App, id: &str, at: Point, header: bool) -> Task
         if backcord_core::tweaks::Tweak::IconExport.on() {
             local.push(MenuChoice::CopyEmojiList);
         }
+        if crate::settings::risky_on(prefs, crate::settings::Risky::ServerCopier) {
+            local.push(MenuChoice::CopyServer);
+        }
         if prefs.mute_all_servers.unwrap_or(false) {
             local.push(MenuChoice::MuteAllServers);
             local.push(MenuChoice::UnmuteAllServers);
@@ -637,6 +640,9 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
         }
         MenuChoice::CloseAllFolders => return crate::rail::close_all_folders(app),
         MenuChoice::ServerInfo => return open_server_info(app, place, Point::ORIGIN),
+        MenuChoice::CopyServer => {
+            return crate::settings::run_risky_job(app, crate::settings::RiskyJob::CopyServer(place));
+        }
         MenuChoice::Gallery => {
             let state = app.client.state();
             if state.selected.as_deref() != Some(place.as_str()) || !state.shows_text() {
@@ -1260,6 +1266,7 @@ pub fn group_of(choice: MenuChoice) -> u8 {
         | MenuChoice::UnfollowCategory
         | MenuChoice::SetChannelStatus => 3,
         MenuChoice::ServerInfo
+        | MenuChoice::CopyServer
         | MenuChoice::ServerNickname
         | MenuChoice::Roles
         | MenuChoice::Permissions
@@ -1333,6 +1340,7 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::JumpToDate => Icon::Calendar,
         C::JumpToFirst => Icon::ChevronUp,
         C::ServerInfo => Icon::CircleInfoFilled,
+        C::CopyServer => Icon::Copy,
         C::AutoTranslateOn | C::AutoTranslateOff => Icon::Globe,
         C::Gallery => Icon::Image,
         C::CopyEmojiList => Icon::SmilePlus,
@@ -1528,6 +1536,7 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::MuteAllServers => backcord_iced_kit::i18n::tr("Mute all servers"),
         MenuChoice::UnmuteAllServers => backcord_iced_kit::i18n::tr("Unmute all servers"),
         MenuChoice::ServerInfo => backcord_iced_kit::i18n::tr("Server Info"),
+        MenuChoice::CopyServer => backcord_iced_kit::i18n::tr("Copy Server"),
         MenuChoice::AutoTranslateOn => backcord_iced_kit::i18n::tr("Turn On Auto Translate"),
         MenuChoice::Gallery => backcord_iced_kit::i18n::tr("Gallery"),
         MenuChoice::CopyEmojiList => backcord_iced_kit::i18n::tr("Copy Emoji List"),

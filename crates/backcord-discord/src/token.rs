@@ -187,6 +187,26 @@ pub fn remember(account: &Saved, keep: Option<&str>) -> Result<()> {
     save_list(&list)
 }
 
+/// Keeps `token` as the saved account `account`'s login, as Import Tokens
+/// does: it becomes the first to switch to, and the one used last stays.
+pub fn keep_saved(account: &Saved, token: &str) -> Result<()> {
+    let kept = Kept {
+        token: token.to_owned(),
+        name: account.name.clone(),
+        avatar: account.avatar.clone(),
+    };
+    write(
+        &format!("{SAVED_TOKEN}{}", account.id),
+        Some(&serde_json::to_string(&kept)?),
+    )?;
+    let mut list = ids();
+    let last = list.first().cloned();
+    for dropped in put_first(&mut list, &account.id, last.as_deref()) {
+        write(&format!("{SAVED_TOKEN}{dropped}"), None)?;
+    }
+    save_list(&list)
+}
+
 /// The login kept for the saved account `id`, to sign in with from the
 /// sign-in screen.
 pub fn saved_login(id: &str) -> Result<String> {

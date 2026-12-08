@@ -101,6 +101,8 @@ pub use backcord_discord::platforms;
 pub mod activity_host;
 #[cfg(feature = "discord")]
 pub mod friend_link;
+#[cfg(feature = "discord")]
+pub mod risky_tools;
 pub mod local_media;
 pub mod narrator;
 pub mod perf;

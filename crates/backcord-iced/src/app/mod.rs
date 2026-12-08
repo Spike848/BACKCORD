@@ -761,6 +761,12 @@ impl App {
             Message::Notes(event) => self.notes_event(event),
             Message::Fun(event) => crate::fun::update(self, event),
             Message::Gallery(event) => self.gallery_event(event),
+            Message::RiskyJob(job) => crate::settings::run_risky_job(self, job),
+            Message::RiskyNotice(notice) => {
+                self.client
+                    .dispatch(backcord_core::application::Action::Notice(notice));
+                self.sync()
+            }
             Message::Thread(event) => crate::thread::update(self, event),
             Message::Popover(event) => crate::header_popovers::popover_event(self, event),
             Message::Modal(event) => {

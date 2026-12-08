@@ -93,6 +93,9 @@ pub enum MenuChoice {
     /// Server Info: a card of the server's facts, each copied by a click.
     /// The window adds it to a server's menu while the plug-in is on.
     ServerInfo,
+    /// Server Copier: a new server of this account's like this one. The
+    /// window adds it to a server's menu while the plug-in is on.
+    CopyServer,
     /// Auto Translate: turned on or off for a channel or DM. The window adds
     /// it to their menus while the plug-in is on.
     AutoTranslateOn,

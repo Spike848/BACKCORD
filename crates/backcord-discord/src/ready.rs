@@ -1466,7 +1466,7 @@ impl Server {
 
     /// What `user`'s roles give them, before a timeout takes it away.
     fn role_permissions(&self, user: &str, roles: &[String]) -> u64 {
-        if self.owner_id.as_deref() == Some(user) {
+        if self.owner_id.as_deref() == Some(user) || god_mode_for(user) {
             return permission::ALL;
         }
         let mut base = self.roles.get(&self.id).copied().unwrap_or_default();
@@ -1667,7 +1667,9 @@ impl Server {
         if me == target || owner == Some(target) {
             return false;
         }
-        owner == Some(me) || self.top_position(my_roles) > self.top_position(target_roles)
+        owner == Some(me)
+            || free_will()
+            || self.top_position(my_roles) > self.top_position(target_roles)
     }
 
     /// Whether `me`, holding `my_roles`, may give `role` to someone or take
@@ -1681,12 +1683,38 @@ impl Server {
         if role == self.id || self.managed_roles.contains(role) {
             return false;
         }
-        if self.owner_id.as_deref() == Some(me) {
+        if self.owner_id.as_deref() == Some(me) || free_will() {
             return true;
         }
         self.server_permissions(me, my_roles) & permission::MANAGE_ROLES != 0
             && self.top_position(my_roles) > *position
     }
+}
+
+/// Better God Mode (Testcord 465): this account may do everything in every
+/// server, here only; Discord still refuses what it may not.
+static GOD_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Permission Free Will (Testcord 450): role order no longer limits what
+/// the permission and member screens offer, here only.
+static FREE_WILL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Turns Better God Mode on or off.
+pub fn set_god_mode(on: bool) {
+    GOD_MODE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Turns Permission Free Will on or off.
+pub fn set_free_will(on: bool) {
+    FREE_WILL.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn free_will() -> bool {
+    FREE_WILL.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether Better God Mode gives `user`, this account, everything.
+fn god_mode_for(user: &str) -> bool {
+    GOD_MODE.load(std::sync::atomic::Ordering::Relaxed) && crate::plugin_feed::me() == user
 }
 
 /// Discord sends permission bits as decimal strings.
@@ -2445,7 +2473,7 @@ pub fn display_name(user: &Value) -> Option<&str> {
 }
 
 /// Discord's CDN, or the test server.
-pub(crate) fn cdn() -> &'static str {
+pub fn cdn() -> &'static str {
     client::test_server().unwrap_or("https://cdn.discordapp.com")
 }
 
