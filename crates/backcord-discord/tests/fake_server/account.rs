@@ -2193,13 +2193,13 @@ async fn resets_a_password_with_two_factor_authentication() {
         Ok(Reset::Token(_))
     ));
     // A passkey: its credential for the reset's request, not anything else.
-    assert!(reset(answer(Method::Webauthn, "{}")).await.is_err());
     let options = required.webauthn.as_deref().expect("the passkey's request");
     let credential: &'static str = Box::leak(passkey(options, b"key-one").into_boxed_str());
     assert!(matches!(
         reset(answer(Method::Webauthn, credential)).await,
         Ok(Reset::Token(_))
     ));
+    assert!(reset(answer(Method::Webauthn, "{}")).await.is_err());
     // A wrong ticket is a form error.
     let ticket = reset(Some(ResetMfa {
         ticket: "old-ticket",
