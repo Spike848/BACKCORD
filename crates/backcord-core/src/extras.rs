@@ -690,7 +690,7 @@ pub fn note_me(id: &str) {
 }
 
 /// Whether a message by `author` is this account's.
-fn is_me(author: &str) -> bool {
+pub fn is_me(author: &str) -> bool {
     // In tests no message is this account's.
     !cfg!(test) && ME.read().is_ok_and(|me| !me.is_empty() && *me == author)
 }
@@ -1007,4 +1007,19 @@ pub fn set_quick_reply(on: bool) {
 
 pub fn quick_reply() -> bool {
     QUICK_REPLY.load(Ordering::Relaxed)
+}
+
+#[cfg(test)]
+mod ignore_calls_tests {
+    #[test]
+    fn ignore_calls_matches_people_and_groups_only_while_on() {
+        super::set_ignored_callers(true, "990000000000000001, 990000000000000002");
+        let person = super::ignores_call("1", Some("990000000000000001"));
+        let group = super::ignores_call("990000000000000002", None);
+        let other = super::ignores_call("3", Some("4"));
+        super::set_ignored_callers(false, "990000000000000001");
+        let off = super::ignores_call("1", Some("990000000000000001"));
+        assert!(person && group);
+        assert!(!other && !off);
+    }
 }

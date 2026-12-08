@@ -310,6 +310,36 @@ impl<'a> super::View<'a> {
                     .gap(4),
                 );
             }
+            // Voice Buttons: under the pointer, a DM with them and their
+            // mute here, a click away.
+            if prefs.voice_buttons.unwrap_or(false)
+                && pointed
+                && !live.is_some_and(|live| live.local)
+                && !person.elsewhere
+                && !backcord_core::extras::is_me(&person.id)
+            {
+                let muted = backcord_core::volume::muted(&person.id);
+                let button = |icon, tip: &'static str, message| {
+                    tooltip(
+                        mouse_area(self.cx.look.glyph(icon, 16, theme.secondary))
+                            .interaction(iced::mouse::Interaction::Pointer)
+                            .on_press(message),
+                        controls::tip(theme, backcord_iced_kit::i18n::tr(tip)),
+                        tooltip::Position::Top,
+                    )
+                    .gap(4)
+                };
+                face = face.push(button(
+                    Icon::Dm,
+                    "Message",
+                    Message::Call(crate::call::Event::MessagePerson(person.id.clone())),
+                ));
+                face = face.push(button(
+                    if muted { Icon::Volume } else { Icon::VolumeOff },
+                    if muted { "Unmute" } else { "Mute" },
+                    Message::Call(crate::call::Event::LocalMute(person.id.clone(), !muted)),
+                ));
+            }
             // Click to Unmute: muted here, a click unmutes them.
             if prefs.click_to_unmute.unwrap_or(false)
                 && !live.is_some_and(|live| live.local)
@@ -319,8 +349,9 @@ impl<'a> super::View<'a> {
                     tooltip(
                         mouse_area(self.cx.look.glyph(Icon::VolumeOff, 16, theme.danger))
                             .interaction(iced::mouse::Interaction::Pointer)
-                            .on_press(Message::Call(crate::call::Event::Unmute(
+                            .on_press(Message::Call(crate::call::Event::LocalMute(
                                 person.id.clone(),
+                                false,
                             ))),
                         controls::tip(
                             theme,

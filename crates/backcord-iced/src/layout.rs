@@ -752,6 +752,8 @@ pub struct Prefs {
     pub record_mic: Option<bool>,
     /// Bigger Stream Preview: Stream Peek's preview twice as large.
     pub bigger_stream_preview: Option<bool>,
+    /// Voice Buttons: Message and Mute beside someone in a voice channel.
+    pub voice_buttons: Option<bool>,
     /// Favorite Media.
     pub favorite_media: Option<bool>,
     /// Collapsible UI: on, and what Focus View hides beside the server list:

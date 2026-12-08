@@ -399,8 +399,11 @@ pub enum Event {
     /// Someone's row in a voice channel, by its room, clicked: with Ctrl,
     /// picked along with others (`picks.rs`), else their card.
     Click(String, String),
-    /// Click to Unmute: someone muted here, by their id, unmuted.
-    Unmute(String),
+    /// Click to Unmute and Voice Buttons: someone, by their id, muted here
+    /// or unmuted.
+    LocalMute(String, bool),
+    /// Voice Buttons: a DM with someone, by their id.
+    MessagePerson(String),
     /// The call's channel or DM shown, from the dock or the corner; the
     /// dock's line to it under the pointer.
     OpenCall,
@@ -734,9 +737,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             crate::call::popups::person::person_pitch(app, value, done);
             return Task::none();
         }
-        Event::Unmute(user) => {
-            crate::call::popups::person::local_mute(app, &user, false);
+        Event::LocalMute(user, muted) => {
+            crate::call::popups::person::local_mute(app, &user, muted);
             return Task::none();
+        }
+        Event::MessagePerson(user) => {
+            app.client
+                .dispatch(backcord_core::application::Action::MessagePerson(user));
+            return app.sync();
         }
         Event::Click(room, user) => {
             if let Some(task) = crate::picks::click(app, Some(room), &user) {

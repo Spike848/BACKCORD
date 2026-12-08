@@ -757,7 +757,8 @@ impl PluginGroup {
             | Pref::ClickToUnmute(..)
             | Pref::RandomVoice(..)
             | Pref::MicTestButton(..)
-            | Pref::RecordMic(..) => PluginGroup::Voice,
+            | Pref::RecordMic(..)
+            | Pref::VoiceButtons(..) => PluginGroup::Voice,
             Pref::StreamPeek(..)
             | Pref::StreamProof(..)
             | Pref::ScreenShareAlert(..)
@@ -943,6 +944,7 @@ impl<'a> Page<'a> {
         let mic_test_button = prefs.mic_test_button.unwrap_or(false);
         let record_mic = prefs.record_mic.unwrap_or(false);
         let bigger_stream_preview = prefs.bigger_stream_preview.unwrap_or(false);
+        let voice_buttons = prefs.voice_buttons.unwrap_or(false);
         let new_user_indicator = prefs.new_user_indicator.unwrap_or(false);
         let mute_all_servers = prefs.mute_all_servers.unwrap_or(false);
         let questify = crate::questify::on(prefs);
@@ -1758,6 +1760,13 @@ impl<'a> Page<'a> {
                 tr("Someone you muted for yourself shows a red mark under the voice channel; a click on it unmutes them."),
                 click_to_unmute,
                 Pref::ClickToUnmute(!click_to_unmute),
+                None,
+            ),
+            self.plugin(
+                tr("Voice Buttons"),
+                tr("Someone under the pointer in a voice channel's list shows two buttons: Message, which opens your DM with them, and Mute or Unmute, only for you."),
+                voice_buttons,
+                Pref::VoiceButtons(!voice_buttons),
                 None,
             ),
             self.plugin(

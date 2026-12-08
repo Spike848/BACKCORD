@@ -7619,3 +7619,5 @@ The microphone recorded nothing.	Il microfono non ha registrato nulla.
 Couldn't find the Downloads folder.	Cartella Download non trovata.
 Bigger Stream Preview	Anteprima stream più grande
 The stream's preview that Stream Peek shows over LIVE in the channel list is twice as large: 640 by 360.	L'anteprima dello stream che Stream Peek mostra sopra LIVE nella lista canali è grande il doppio: 640 per 360.
+Voice Buttons	Pulsanti vocali
+Someone under the pointer in a voice channel's list shows two buttons: Message, which opens your DM with them, and Mute or Unmute, only for you.	Chi sta sotto il puntatore nella lista di un canale vocale mostra due pulsanti: Messaggio, che apre il DM con lui, e Silenzia o Riattiva, solo per te.

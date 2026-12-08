@@ -357,6 +357,7 @@ pub enum Pref {
     MicTestButton(bool),
     RecordMic(bool),
     BiggerStreamPreview(bool),
+    VoiceButtons(bool),
     GifCollections(bool),
     FavoriteMedia(bool),
     Modes(bool),
@@ -1680,6 +1681,10 @@ impl Settings {
             Pref::BiggerStreamPreview(on) => {
                 prefs.bigger_stream_preview = Some(on);
                 cx.keep("bigger_stream_preview", on);
+            }
+            Pref::VoiceButtons(on) => {
+                prefs.voice_buttons = Some(on);
+                cx.keep("voice_buttons", on);
             }
             Pref::OpenInApp(on) => {
                 prefs.open_in_app = Some(on);
