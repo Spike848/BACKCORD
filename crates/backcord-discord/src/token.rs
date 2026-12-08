@@ -230,10 +230,12 @@ pub fn saved_login(id: &str) -> Result<String> {
 }
 
 /// Links the saved account `id` in place of the one linked, whose login
-/// stays where [`remember`] put it. What the cache kept was the other's.
+/// stays where [`remember`] put it. What the cache kept stays, each login's
+/// apart ([`crate::cache::load`]): the account switched to shows as it was
+/// left, its avatar and everyone's at once.
 pub fn use_saved(id: &str) -> Result<()> {
     let kept = kept(id)?.ok_or_else(|| anyhow!("BACKCORD no longer has that account's login"))?;
-    forget_linked()?;
+    switch_away()?;
     store(&kept.token)
 }
 
@@ -264,9 +266,10 @@ pub fn link_at_start(id: &str) -> Result<bool> {
 }
 
 /// Unlinks the account on this device without ending its session, for
-/// another to sign in; a login [`remember`] kept stays.
+/// another to sign in; a login [`remember`] kept stays, and what the cache
+/// kept, as when switching.
 pub fn park() -> Result<()> {
-    forget_linked()
+    switch_away()
 }
 
 /// Forgets the saved account `id` and its login.
@@ -280,6 +283,20 @@ pub fn forget_saved(id: &str) -> Result<()> {
 /// The linked login and the cache, but not the saved accounts.
 fn forget_linked() -> Result<()> {
     crate::cache::forget();
+    unlink(true)
+}
+
+/// The linked login alone, to switch to another: the cache and the key its
+/// files are encrypted with stay, so a login switched back to reads its own.
+/// Forgetting the cache here, as unlinking does, took the account's name and
+/// avatar until Discord's READY, and every picture kept, which downloaded
+/// again.
+fn switch_away() -> Result<()> {
+    unlink(false)
+}
+
+/// Forgets the linked login, and with `key` the cache's key.
+fn unlink(key: bool) -> Result<()> {
     if pinned() {
         *PINNED
             .lock()
@@ -292,7 +309,12 @@ fn forget_linked() -> Result<()> {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         return Ok(());
     }
-    for account in [ACCOUNT, EARLIER_ACCOUNT, CACHE_KEY] {
+    let forgotten: &[&str] = if key {
+        &[ACCOUNT, EARLIER_ACCOUNT, CACHE_KEY]
+    } else {
+        &[ACCOUNT, EARLIER_ACCOUNT]
+    };
+    for account in forgotten {
         match named(account)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => {}
             Err(_) => bail!("could not remove the token from the OS credential store"),

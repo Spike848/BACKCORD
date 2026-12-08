@@ -53,6 +53,11 @@
 //!
 //! The files name the login they belong to by a hash of the token, so another
 //! account linked meanwhile starts empty, and unlinking deletes them all.
+//! Switch Accounts unlinks none: the account, its drafts, logs and favourite
+//! GIFs of the login switched away from go aside, to
+//! `discord-logins/<login>/`, and come back when it's switched back to (see
+//! [`load`]), so it shows at once, as at a start; the pictures, every login's,
+//! stay.
 //! They're readable only by the user. The account, messages, profiles,
 //! favourite GIFs, message log and previews are encrypted, with a key kept beside the
 //! token in the OS credential store (see [`sealed`]), so a backup or a disk
@@ -126,6 +131,12 @@ static LOGIN: Mutex<Option<String>> = Mutex::new(None);
 static KEY: Mutex<Option<Key>> = Mutex::new(None);
 /// The member lists to save with the account, as the service last kept them.
 static LISTS: Mutex<Vec<MemberList>> = Mutex::new(Vec::new());
+/// Held while a login's files come in ([`load`]), and while an account is
+/// saved, so a save of the login switched away from, ending after the next
+/// one started, goes aside with its files, not in the new one's place.
+static SWAPPING: Mutex<()> = Mutex::new(());
+/// Counts the logins loaded: a session saves in place while it's the last.
+static SESSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[derive(Deserialize)]
 struct Saved {
@@ -1073,6 +1084,86 @@ pub fn videos() -> Option<PathBuf> {
     Some(file()?.with_file_name("discord-videos"))
 }
 
+/// Where the files of the logins switched away from wait, a folder each.
+fn logins_folder() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-logins"))
+}
+
+/// The folder `login`'s files wait in while another is linked.
+fn set_aside_folder(login: &str) -> Option<PathBuf> {
+    let short: String = login.chars().take(16).collect();
+    (!short.is_empty()).then(|| logins_folder().map(|folder| folder.join(short)))?
+}
+
+/// The files that are one login's alone, beside the account's.
+fn login_files() -> [Option<PathBuf>; 8] {
+    [
+        file(),
+        favorite_gifs_file(),
+        auto_delete_file(),
+        drafts_file(),
+        message_log_file(),
+        private_bookmarks_file(),
+        secret_chats_file(),
+        scheduled_messages_file(),
+    ]
+}
+
+/// Switch Accounts: the files of the login linked before go aside, to a
+/// folder of their own, and `login`'s, set aside when it was switched away
+/// from, come back in their place. Before, a switch deleted every file kept,
+/// the pictures too: the account switched to showed no name nor avatar
+/// until Discord's READY, then every avatar downloaded again.
+fn swap_in(login: &str, key: &Key) {
+    let back = set_aside_folder(login);
+    for file in login_files().into_iter().flatten() {
+        let Some(name) = file.file_name() else {
+            continue;
+        };
+        let kept = back
+            .as_ref()
+            .map(|folder| folder.join(name))
+            .filter(|kept| kept.is_file());
+        // Whose it is: the header names it, whatever key it reads with.
+        let owner = sealed::open(&file, key).ok().map(|(owner, _)| owner);
+        match owner {
+            // This login's already: what waited aside is older.
+            Some(owner) if owner == login => {
+                if let Some(kept) = kept {
+                    let _ = std::fs::remove_file(kept);
+                }
+                continue;
+            }
+            Some(owner) => {
+                if let Some(aside) = set_aside_folder(&owner) {
+                    move_file(&file, &aside.join(name));
+                }
+            }
+            None => {}
+        }
+        if let Some(kept) = kept {
+            move_file(&kept, &file);
+        }
+    }
+    if let Some(back) = back {
+        // Gone once it's empty.
+        let _ = std::fs::remove_dir(back);
+    }
+}
+
+/// Moves `from` to `to`, making its folder first.
+fn move_file(from: &Path, to: &Path) {
+    if let Some(folder) = to.parent()
+        && let Err(error) = std::fs::create_dir_all(folder)
+    {
+        tracing::warn!(%error, "could not set a Discord login's files aside");
+        return;
+    }
+    if let Err(error) = std::fs::rename(from, to) {
+        tracing::warn!(%error, "could not set a Discord login's files aside");
+    }
+}
+
 fn hash(text: &str) -> String {
     let mut hex = String::with_capacity(64);
     for byte in Sha256::digest(text.as_bytes()) {
@@ -1089,16 +1180,29 @@ fn current_key() -> Option<Key> {
     *lock(&KEY)
 }
 
+/// The session the last [`load`] began.
+fn current_session() -> u64 {
+    SESSION.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// What was saved for this login, to show while connecting. From now on
 /// the files are this login's, encrypted with `key`; without one, nothing is
-/// read or kept.
+/// read or kept. Another login's go aside, and this one's, set aside when
+/// it was switched away from, come back ([`swap_in`]).
 pub(crate) fn load(token: &str, key: Option<Key>) -> Loaded {
     let login = hash(token);
     if let Some(media) = media() {
         media.set_login(&login);
     }
-    *lock(&LOGIN) = Some(login);
-    *lock(&KEY) = key;
+    {
+        let _swapping = lock(&SWAPPING);
+        SESSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if let Some(key) = &key {
+            swap_in(&login, key);
+        }
+        *lock(&LOGIN) = Some(login);
+        *lock(&KEY) = key;
+    }
     let Some(saved) =
         file().and_then(|file| read_sealed::<Saved>(&file, "the saved Discord account"))
     else {
@@ -1205,6 +1309,20 @@ fn write_sealed(file: &Path, value: &impl Serialize) -> anyhow::Result<()> {
     write_sealed_with(file, |sealing| Ok(serde_json::to_writer(sealing, value)?))
 }
 
+/// Writes `value` to `file` for `login`, encrypted, as [`write_sealed`] does
+/// for the login linked now.
+fn write_sealed_for(file: &Path, login: &str, value: &impl Serialize) -> anyhow::Result<()> {
+    let Some(key) = current_key() else {
+        return Ok(());
+    };
+    write_with(file, |writer| {
+        let mut sealing = sealed::seal(writer, &key, login)?;
+        serde_json::to_writer(&mut sealing, value)?;
+        sealing.finish()?;
+        Ok(())
+    })
+}
+
 /// Writes what `fill` puts in the writer to `file` as [`write_sealed`] does.
 fn write_sealed_with(
     file: &Path,
@@ -1241,6 +1359,11 @@ pub(crate) async fn keep(
     names: Arc<RwLock<Names>>,
     asks: tokio::sync::mpsc::UnboundedSender<tokio::sync::oneshot::Sender<ClientState>>,
 ) {
+    // The session it saves for, and its login, even once another is linked.
+    let session = current_session();
+    let Some(mut login) = current_login() else {
+        return;
+    };
     let mut ended = false;
     while !ended {
         ended = snapshots.changed().await.is_err();
@@ -1251,9 +1374,6 @@ pub(crate) async fn keep(
         if snapshot.status != Status::Online {
             continue;
         }
-        let Some(file) = file() else {
-            continue;
-        };
         let (reply, answer) = tokio::sync::oneshot::channel();
         let state = if asks.send(reply).is_ok() {
             tokio::time::timeout(STATE_WAIT, answer)
@@ -1263,9 +1383,15 @@ pub(crate) async fn keep(
         } else {
             None
         };
-        let (names, lists) = (names.clone(), lock(&LISTS).clone());
+        // Discord may have refreshed the login meanwhile.
+        if current_session() == session
+            && let Some(current) = current_login()
+        {
+            login = current;
+        }
+        let (names, lists, login) = (names.clone(), lock(&LISTS).clone(), login.clone());
         let written = tokio::task::spawn_blocking(move || {
-            save(&file, &snapshot, &names, &lists, state.as_ref())
+            save_for(session, &login, &snapshot, &names, &lists, state.as_ref())
         })
         .await;
         if let Ok(Err(error)) = written {
@@ -1640,6 +1766,7 @@ pub fn forget() {
         profiles_directory(),
         message_log_folder(),
         videos(),
+        logins_folder(),
     ]
     .into_iter()
     .flatten()
@@ -1654,23 +1781,39 @@ pub fn forget() {
     *lock(&KEY) = None;
 }
 
-/// Writes the account to `file` as it goes, rather than all at once: as
-/// JSON in memory, with a copy of the names, saving took 7-11 MiB every 20 s
-/// on an account of 3,000 people.
-fn save(
-    file: &Path,
+/// Saves the account of `session`, whose login is `login`: in place while
+/// it's the last session, else in the folder its files were set aside to,
+/// as when the session switched away from ends after the next one started.
+/// It's written as it goes, rather than all at once: as JSON in memory, with
+/// a copy of the names, saving took 7-11 MiB every 20 s on an account of
+/// 3,000 people.
+fn save_for(
+    session: u64,
+    login: &str,
     snapshot: &Snapshot,
     names: &RwLock<Names>,
     lists: &[MemberList],
     state: Option<&ClientState>,
 ) -> anyhow::Result<()> {
+    let _swapping = lock(&SWAPPING);
+    let (file, login) = if current_session() == session {
+        (file(), current_login().unwrap_or_else(|| login.to_owned()))
+    } else {
+        let aside = set_aside_folder(login)
+            .zip(file())
+            .and_then(|(folder, file)| Some(folder.join(file.file_name()?)));
+        (aside, login.to_owned())
+    };
+    let Some(file) = file else {
+        return Ok(());
+    };
     let saving = Saving {
         snapshot,
         names: LockedNames(names),
         lists,
         state,
     };
-    write_sealed(file, &saving)
+    write_sealed_for(&file, &login, &saving)
 }
 
 /// Writes beside `file`, readable only by this user, then swaps it in, so
@@ -1808,7 +1951,18 @@ mod tests {
             "10",
             &json!({"user": {"id": "2", "global_name": "Bob"}, "nick": "Bobby", "roles": ["30"]}),
         );
-        save(&file().unwrap(), &snapshot, &RwLock::new(names), &[], None).unwrap();
+        let save = |name: &str, session, snapshot: &Snapshot, names| {
+            save_for(
+                session,
+                &hash(name),
+                snapshot,
+                &RwLock::new(names),
+                &[],
+                None,
+            )
+            .unwrap();
+        };
+        save("token", current_session(), &snapshot, names);
         let shown = load("token", Some(KEY));
         assert_eq!(shown.snapshot.status, Status::Connecting);
         assert_eq!(shown.snapshot.account.unwrap().name, "Alice");
@@ -1962,6 +2116,56 @@ mod tests {
             assert_eq!(rest, "view");
         });
 
+        // Switch Accounts: the account switched to starts with none of this
+        // one's, and its own come back when it's switched back to, with
+        // the pictures, every login's.
+        let other = |name: &str| Snapshot {
+            account: Some(Account {
+                name: name.into(),
+                ..snapshot.account.clone().unwrap()
+            }),
+            ..Default::default()
+        };
+        assert!(load("other", Some(KEY)).snapshot.account.is_none());
+        let others = current_session();
+        assert_eq!(favorite_gifs(), None);
+        assert_eq!(message_log::<Vec<String>>(), None);
+        save("other", others, &other("Olive"), Names::default());
+        keep_favorite_gifs(&[]);
+        let back = load("token", Some(KEY));
+        assert_eq!(back.snapshot.account.unwrap().name, "Alice");
+        assert_eq!(back.names.name("10", "2"), Some("Bobby"));
+        assert!(favorite_gifs().is_some_and(|gifs| !gifs.is_empty()));
+        assert_eq!(message_log::<Vec<String>>(), Some(vec!["entry".to_owned()]));
+        assert_eq!(messages("40").len(), CHANNEL_MESSAGES);
+        runtime.block_on(async {
+            let avatar = "https://cdn.discordapp.com/avatars/1/abc.webp?size=128";
+            assert_eq!(picture(avatar).await.as_deref(), Some(&b"avatar"[..]));
+        });
+        // A save of the account switched away from, ending after the next
+        // started, goes aside with its files.
+        save("other", others, &other("Oliver"), Names::default());
+        assert_eq!(
+            load("token", Some(KEY)).snapshot.account.unwrap().name,
+            "Alice"
+        );
+        assert_eq!(
+            load("other", Some(KEY)).snapshot.account.unwrap().name,
+            "Oliver"
+        );
+        assert!(favorite_gifs().is_some_and(|gifs| gifs.is_empty()));
+        assert_eq!(
+            load("token", Some(KEY)).snapshot.account.unwrap().name,
+            "Alice"
+        );
+        assert!(
+            !directory
+                .join("discord-logins")
+                .join(&hash("token")[..16])
+                .exists(),
+            "an emptied folder goes"
+        );
+
         // Discord refreshed the login: what's kept is the new one's.
         relogin("refreshed");
         assert_eq!(
@@ -1994,6 +2198,7 @@ mod tests {
         assert!(!pictures().unwrap().exists() && !previews().unwrap().exists());
         assert_eq!(media_usage(), MediaUsage::default());
         assert!(!directory.join("discord-media").join("small").exists());
+        assert!(!directory.join("discord-logins").exists());
         assert!(!profiles_directory().unwrap().exists());
         assert_eq!(kept_gif(gif), None);
         assert!(!gif_home().unwrap().exists());

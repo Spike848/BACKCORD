@@ -848,3 +848,168 @@ fn listening_along_says_how_it_went() {
     );
     assert_eq!(went(Ok(ListenAlong::Playing)), (None, vec!["4".to_owned()]));
 }
+
+/// Switch Accounts, against the fake Discord, back and forth twice: the
+/// account switched to shows its avatar (the account card's and the
+/// popover's), the account left keeps its own in Switch Accounts' list, and
+/// others' avatars show too. None goes with the switch: the pictures kept on
+/// disk, every login's, stay, where a switch used to delete them all, with
+/// the account the next start shows at once.
+#[test]
+#[cfg(feature = "discord")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+fn switching_accounts_back_and_forth_keeps_every_avatar() {
+    use crate::{backend::Backend, chat::Start, runtime::BackgroundRuntime};
+    use backcord_discord::cache::picture_is_kept;
+    use std::time::{Duration, Instant};
+    type Events = tokio::sync::mpsc::UnboundedReceiver<Event>;
+    let runtime = Arc::new(BackgroundRuntime::new().unwrap());
+    let root = tempfile::tempdir().unwrap();
+    // As the window keeps them at its start.
+    backcord_discord::cache::keep_in(root.path().join("discord-account.json"));
+    // A second account kept to switch to; the fake answers its login as
+    // Alice's.
+    backcord_discord::token::keep_saved(
+        &backcord_discord::token::Saved {
+            id: "2".into(),
+            name: "Alt".into(),
+            avatar: None,
+        },
+        backcord_discord::client::TEST_TOKEN,
+    )
+    .unwrap();
+    let (mut backend, mut events) =
+        Backend::start(runtime.clone(), root.path().into(), Start::Restore);
+    let mut app = Application::default();
+    // What the window does with each effect: a start is a new backend, whose
+    // events follow.
+    let run = |app: &mut Application, backend: &mut Backend, events: &mut Events, effects| {
+        for effect in effects {
+            match effect {
+                Effect::Backend(command) => {
+                    if let Err(command) = backend.send(command) {
+                        app.backend_failed(&command);
+                    }
+                }
+                Effect::Start(start) => {
+                    (*backend, *events) =
+                        Backend::start(runtime.clone(), root.path().into(), start);
+                }
+                _ => {}
+            }
+        }
+    };
+    let until = |app: &mut Application,
+                 backend: &mut Backend,
+                 events: &mut Events,
+                 what: &str,
+                 done: &dyn Fn(&Application) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !done(app) {
+            let Ok(event) = events.try_recv() else {
+                assert!(
+                    Instant::now() < deadline,
+                    "{what}: online {}, avatar {:?}, saved {:?}, pictures {:?}",
+                    app.state.discord_online,
+                    app.state.account_avatar,
+                    app.state.saved_accounts,
+                    app.state.pictures.keys().collect::<Vec<_>>()
+                );
+                std::thread::sleep(Duration::from_millis(2));
+                continue;
+            };
+            let effects = app.apply(event);
+            run(app, backend, events, effects);
+        }
+    };
+    // Bob's avatar, as the DM list's row asks for it.
+    let bob = backcord_discord::ready::avatar("1400000000000000002", Some("bob1"));
+    let shown = |app: &Application| {
+        app.state.discord_online
+            && app
+                .state
+                .account_avatar
+                .as_ref()
+                .is_some_and(|avatar| app.state.pictures.contains_key(avatar))
+            && app.state.pictures.contains_key(&bob)
+    };
+    let effects = app.dispatch(Action::LoadPictures(vec![bob.clone()]));
+    run(&mut app, &mut backend, &mut events, effects);
+    until(
+        &mut app,
+        &mut backend,
+        &mut events,
+        "the first start",
+        &|app| app.state.discord_online,
+    );
+    let effects = app.dispatch(Action::LoadPictures(vec![bob.clone()]));
+    run(&mut app, &mut backend, &mut events, effects);
+    until(
+        &mut app,
+        &mut backend,
+        &mut events,
+        "the first start's avatars",
+        &shown,
+    );
+    let me = app.state.discord_user.clone().unwrap();
+    let avatar = app.state.account_avatar.clone().unwrap();
+    for round in 0..2 {
+        // Switch Accounts' list, as the popover asks for it.
+        let effects = app.dispatch(Action::LoadAccounts);
+        run(&mut app, &mut backend, &mut events, effects);
+        until(&mut app, &mut backend, &mut events, "the list", &|app| {
+            app.state.saved_accounts.iter().any(|saved| saved.id == "2")
+        });
+        let effects = app.dispatch(Action::SwitchAccount(Some("2".into())));
+        assert!(!effects.is_empty(), "round {round}: switching");
+        run(&mut app, &mut backend, &mut events, effects);
+        let reset = app.state.reset_version;
+        until(
+            &mut app,
+            &mut backend,
+            &mut events,
+            &format!("round {round}: the switch"),
+            &|app| app.state.reset_version != reset,
+        );
+        // Switched, before the account switched to asks for anything: its
+        // avatar and Bob's are still on disk.
+        assert!(
+            picture_is_kept(&avatar) && picture_is_kept(&bob),
+            "round {round}: the switch deleted the avatars kept"
+        );
+        until(
+            &mut app,
+            &mut backend,
+            &mut events,
+            &format!("round {round}: the account switched to"),
+            &|app| app.state.discord_online,
+        );
+        let effects = app.dispatch(Action::LoadPictures(vec![bob.clone()]));
+        run(&mut app, &mut backend, &mut events, effects);
+        until(
+            &mut app,
+            &mut backend,
+            &mut events,
+            &format!("round {round}: the avatars after the switch"),
+            &shown,
+        );
+        // The account left is kept with its avatar, which shows in the list.
+        let effects = app.dispatch(Action::LoadAccounts);
+        run(&mut app, &mut backend, &mut events, effects);
+        until(
+            &mut app,
+            &mut backend,
+            &mut events,
+            &format!("round {round}: the account left in the list"),
+            &|app| {
+                app.state.saved_accounts.iter().any(|saved| {
+                    saved.id == me
+                        && saved
+                            .avatar
+                            .as_ref()
+                            .is_some_and(|avatar| app.state.pictures.contains_key(avatar))
+                })
+            },
+        );
+    }
+}

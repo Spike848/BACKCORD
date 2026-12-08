@@ -9244,7 +9244,8 @@ fn switch_account(
         voice.command(voice::Command::Leave);
     }
     linked.send_replace(None);
-    // Saves what changed to the cache before it's forgotten.
+    // Saves what changed to the cache, as this login's, before the next
+    // takes its place.
     drop(discord.take());
     let switched = match &to {
         Some(id) => token::use_saved(id),
