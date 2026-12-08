@@ -341,6 +341,23 @@ pub enum Pref {
     OpenInApp(bool),
     GifCollections(bool),
     FavoriteMedia(bool),
+    OfficePreview(bool),
+    /// External Upload's own host: one of its fields (0 address, 1
+    /// Authorization, 2 file field, 3 link path) as typed.
+    FileHostCustom(usize, String),
+    FixFileExtensions(bool),
+    CopyFileContents(bool),
+    VoiceDownload(bool),
+    ImageFilename(bool),
+    NoMosaic(bool),
+    GifTransfer(bool),
+    HideMedia(bool),
+    /// Sticker Blocker: on, and its stickers as written.
+    StickerBlocker(bool),
+    BlockedStickers(String),
+    /// Trigger Warning: on, and its words as written.
+    TriggerWarning(bool),
+    TriggerWords(String),
     Modes(bool),
     ProfileSets(bool),
     /// Collapsible UI: on, and what Focus View hides.
@@ -1577,6 +1594,71 @@ impl Settings {
                 prefs.favorite_media = Some(on);
                 backcord_core::extras::set_favorite_media(on);
                 cx.keep("favorite_media", on);
+            }
+            Pref::FileHostCustom(field, typed) => {
+                let (slot, key) = match field {
+                    0 => (&mut prefs.file_host_url, "file_host_url"),
+                    1 => (&mut prefs.file_host_token, "file_host_token"),
+                    2 => (&mut prefs.file_host_field, "file_host_field"),
+                    _ => (&mut prefs.file_host_link, "file_host_link"),
+                };
+                *slot = Some(typed.clone());
+                cx.keep(key, typed);
+            }
+            Pref::OfficePreview(on) => {
+                prefs.office_preview = Some(on);
+                backcord_core::extras::set_office_preview(on);
+                cx.keep("office_preview", on);
+            }
+            Pref::FixFileExtensions(on) => {
+                prefs.fix_file_extensions = Some(on);
+                backcord_core::extras::set_fix_file_extensions(on);
+                cx.keep("fix_file_extensions", on);
+            }
+            Pref::CopyFileContents(on) => {
+                prefs.copy_file_contents = Some(on);
+                cx.keep("copy_file_contents", on);
+            }
+            Pref::VoiceDownload(on) => {
+                prefs.voice_download = Some(on);
+                cx.keep("voice_download", on);
+            }
+            Pref::ImageFilename(on) => {
+                prefs.image_filename = Some(on);
+                cx.keep("image_filename", on);
+            }
+            Pref::NoMosaic(on) => {
+                prefs.no_mosaic = Some(on);
+                crate::media::set_no_mosaic(on);
+                cx.request(Request::Changed(Shown::Rows));
+                cx.keep("no_mosaic", on);
+            }
+            Pref::GifTransfer(on) => {
+                prefs.gif_transfer = Some(on);
+                cx.keep("gif_transfer", on);
+            }
+            Pref::HideMedia(on) => {
+                prefs.hide_media = Some(on);
+                cx.request(Request::Changed(Shown::Rows));
+                cx.keep("hide_media", on);
+            }
+            Pref::StickerBlocker(on) => {
+                prefs.sticker_blocker = Some(on);
+                cx.request(Request::Changed(Shown::Rows));
+                cx.keep("sticker_blocker", on);
+            }
+            Pref::BlockedStickers(list) => {
+                prefs.blocked_stickers = Some(list.clone());
+                cx.request(Request::Changed(Shown::Rows));
+                cx.keep("blocked_stickers", list);
+            }
+            Pref::TriggerWarning(on) => {
+                prefs.trigger_warning = Some(on);
+                cx.keep("trigger_warning", on);
+            }
+            Pref::TriggerWords(list) => {
+                prefs.trigger_words = Some(list.clone());
+                cx.keep("trigger_words", list);
             }
             Pref::GifCollections(on) => {
                 prefs.gif_collections_on = Some(on);

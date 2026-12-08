@@ -2600,6 +2600,8 @@ pub fn preview_limit(name: &str) -> Option<u64> {
         Some(ZIP_PREVIEW_LIMIT)
     } else if is_pdf_file(name) && crate::extras::pdf_preview() {
         Some(PDF_PREVIEW_LIMIT)
+    } else if crate::office::is_office_file(name) && crate::extras::office_preview() {
+        Some(crate::office::OFFICE_PREVIEW_LIMIT)
     } else {
         None
     }

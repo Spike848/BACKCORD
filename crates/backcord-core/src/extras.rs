@@ -505,6 +505,50 @@ pub fn link_check() -> bool {
     LINK_CHECK.load(Ordering::Relaxed)
 }
 
+static OFFICE_PREVIEW: AtomicBool = AtomicBool::new(false);
+
+/// Office Preview: a Word, Excel, PowerPoint or OpenDocument file's card
+/// shows its words.
+pub fn set_office_preview(on: bool) {
+    OFFICE_PREVIEW.store(on, Ordering::Relaxed);
+}
+
+pub fn office_preview() -> bool {
+    OFFICE_PREVIEW.load(Ordering::Relaxed)
+}
+
+static FIX_FILE_EXTENSIONS: AtomicBool = AtomicBool::new(false);
+
+/// Fix File Extensions: files sent with an extension Discord doesn't show
+/// go named with the one it does for the same format.
+pub fn set_fix_file_extensions(on: bool) {
+    FIX_FILE_EXTENSIONS.store(on, Ordering::Relaxed);
+}
+
+pub fn fix_file_extensions() -> bool {
+    FIX_FILE_EXTENSIONS.load(Ordering::Relaxed)
+}
+
+/// `name` with its extension changed to the one Discord previews for the
+/// same format, when it has one of those it doesn't (`.jfif` is a JPEG,
+/// `.apng` a PNG…); none when it needs no change.
+pub fn fixed_extension(name: &str) -> Option<String> {
+    let (stem, extension) = name.rsplit_once('.')?;
+    if stem.is_empty() {
+        return None;
+    }
+    let fixed = match extension.to_ascii_lowercase().as_str() {
+        "jfif" | "jpe" | "jfi" | "jif" | "pjpeg" | "pjp" => "jpg",
+        "apng" => "png",
+        "m4v" => "mp4",
+        "qt" => "mov",
+        "oga" => "ogg",
+        "markdown" | "mdown" => "md",
+        _ => return None,
+    };
+    Some(format!("{stem}.{fixed}"))
+}
+
 /// PDF Preview: a PDF's card shows its first pages.
 pub fn set_pdf_preview(on: bool) {
     PDF_PREVIEW.store(on, Ordering::Relaxed);

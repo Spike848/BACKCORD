@@ -329,11 +329,35 @@ pub fn message_content<'a>(
     if !editing && let Some(translation) = crate::translate::under(ctx, &message.item) {
         content = content.push(translation);
     }
-    let gallery = Gallery::of(
-        &message.attachments,
-        Placement::Message,
-        content_width_of(ctx, index),
-    );
+    // Hide Media: the message's media folded away, a line in their place.
+    let media_hidden = ctx.layout.prefs.hide_media.unwrap_or(false)
+        && ctx.layout.prefs.hidden_media.contains(&message.item)
+        && (!message.attachments.is_empty() || !message.embeds.is_empty());
+    if media_hidden {
+        content = content.push(
+            mouse_area(
+                text(backcord_iced_kit::i18n::tr("Media hidden: click to show"))
+                    .size(12)
+                    .color(theme.muted),
+            )
+            .on_press(Message::Timeline(crate::timeline::Event::ToggleMedia(
+                message.item.clone(),
+            )))
+            .interaction(iced::mouse::Interaction::Pointer),
+        );
+    }
+    let gallery = if media_hidden {
+        Gallery {
+            cells: Vec::new(),
+            size: iced::Size::ZERO,
+        }
+    } else {
+        Gallery::of(
+            &message.attachments,
+            Placement::Message,
+            content_width_of(ctx, index),
+        )
+    };
     if !gallery.is_empty() {
         content = content.push(
             container(crate::message::attachments::gallery(
@@ -344,10 +368,15 @@ pub fn message_content<'a>(
             .padding(Padding::ZERO.top(4).bottom(3)),
         );
     }
-    if let Some(stickers) = crate::message::attachments::stickers(ctx, message) {
+    if !media_hidden
+        && let Some(stickers) = crate::message::attachments::stickers(ctx, message)
+    {
         content = content.push(container(stickers).padding(Padding::ZERO.top(4)));
     }
-    for (at, (index, attachment)) in files(message, Placement::Message).enumerate() {
+    for (at, (index, attachment)) in files(message, Placement::Message)
+        .enumerate()
+        .filter(|_| !media_hidden)
+    {
         // A voice message's recording is its first attachment.
         if at == 0
             && let Some(voice) = &message.voice
@@ -390,7 +419,9 @@ pub fn message_content<'a>(
             }
         }
     }
-    if ctx.layout.prefs.link_previews.unwrap_or(true) {
+    if media_hidden {
+        // Hide Media's line stands for the embeds too.
+    } else if ctx.layout.prefs.link_previews.unwrap_or(true) {
         for (place, embed) in message.embeds.iter().enumerate() {
             if let Some(laid) = look.body.embeds.get(place) {
                 content = content.push(crate::message::embed::embed(

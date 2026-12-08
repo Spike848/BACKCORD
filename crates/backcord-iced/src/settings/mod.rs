@@ -613,6 +613,12 @@ pub enum Event {
     PluginReload(String),
     PluginRemove(String),
     PluginConsoleClear,
+    /// GIF Transfer: the favourite GIFs saved to a file, or a file's added
+    /// to them, and what came of it.
+    ExportGifs,
+    GifsExported(Option<Result<(), String>>),
+    ImportGifs,
+    GifsImported(Option<Result<Vec<backcord_core::chat::Gif>, String>>),
     /// Gift Inventory's code as typed, and Redeem, which opens it as a
     /// gift link's dialog.
     RedeemTyped(String),
@@ -979,6 +985,89 @@ impl Settings {
                 self.plugin_note = backcord_core::plugins::remove(&id).err().map(Err);
             }
             Event::PluginConsoleClear => backcord_core::plugins::clear_console(),
+            Event::ExportGifs => {
+                let Some(favorites) = cx.state().favorite_gifs.clone() else {
+                    cx.dispatch(Action::LoadFavoriteGifs);
+                    cx.client.app.state.notice = Some(
+                        backcord_iced_kit::i18n::tr(
+                            "Your favourite GIFs are still loading: try again in a moment.",
+                        )
+                        .to_owned(),
+                    );
+                    return Task::none();
+                };
+                let json = backcord_core::application::favorite_gifs_file(&favorites);
+                let links: String = favorites
+                    .iter()
+                    .map(|favorite| format!("{}\n", favorite.src))
+                    .collect();
+                return Task::perform(
+                    async move {
+                        let file = rfd::AsyncFileDialog::new()
+                            .set_title(backcord_iced_kit::i18n::tr("Export Favorites"))
+                            .set_file_name("favorite-gifs.json")
+                            .add_filter("JSON", &["json"])
+                            .add_filter("Text", &["txt"])
+                            .save_file()
+                            .await?;
+                        let path = file.path().to_owned();
+                        let text = if path
+                            .extension()
+                            .is_some_and(|extension| extension.eq_ignore_ascii_case("txt"))
+                        {
+                            links
+                        } else {
+                            json
+                        };
+                        Some(tokio::fs::write(&path, text).await.map_err(|error| error.to_string()))
+                    },
+                    |done| Message::Settings(Event::GifsExported(done)),
+                );
+            }
+            Event::GifsExported(None) | Event::GifsImported(None) => {}
+            Event::GifsExported(Some(done)) => {
+                cx.client.app.state.notice = Some(match done {
+                    Ok(()) => backcord_iced_kit::i18n::tr("Favourite GIFs saved.").to_owned(),
+                    Err(why) => backcord_iced_kit::i18n::t(format!("Couldn't save the file: {why}")),
+                });
+                cx.touch();
+            }
+            Event::ImportGifs => {
+                return Task::perform(
+                    async {
+                        let file = rfd::AsyncFileDialog::new()
+                            .set_title(backcord_iced_kit::i18n::tr("Import Favorites"))
+                            .add_filter("JSON, Text", &["json", "txt"])
+                            .pick_file()
+                            .await?;
+                        let path = file.path().to_owned();
+                        let size = tokio::fs::metadata(&path).await.map(|meta| meta.len()).unwrap_or(0);
+                        if size > 8 * 1024 * 1024 {
+                            return Some(Err("The file is too large.".to_owned()));
+                        }
+                        Some(
+                            tokio::fs::read_to_string(&path)
+                                .await
+                                .map(|text| backcord_core::application::read_favorite_gifs_file(&text))
+                                .map_err(|error| error.to_string()),
+                        )
+                    },
+                    |done| Message::Settings(Event::GifsImported(done)),
+                );
+            }
+            Event::GifsImported(Some(done)) => {
+                cx.client.app.state.notice = Some(match done {
+                    Ok(gifs) if gifs.is_empty() => {
+                        backcord_iced_kit::i18n::tr("No GIFs found in that file.").to_owned()
+                    }
+                    Ok(gifs) => {
+                        cx.dispatch(Action::ImportFavoriteGifs(gifs));
+                        backcord_iced_kit::i18n::tr("Favourite GIFs added.").to_owned()
+                    }
+                    Err(why) => backcord_iced_kit::i18n::t(format!("Couldn't read the file: {why}")),
+                });
+                cx.touch();
+            }
             Event::PluginInfo(name) => {
                 self.plugin_info =
                     (self.plugin_info.as_deref() != Some(name.as_str())).then_some(name);

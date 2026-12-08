@@ -636,7 +636,22 @@ pub fn voice_card<'a>(
             ..button::Style::default()
         });
         let mute = mute_button(ctx, item.clone());
-        card = card.push(row![speed, mute].spacing(4).align_y(Alignment::Center));
+        // Voice Download: the recording saved as a file.
+        let save = ctx.layout.prefs.voice_download.unwrap_or(false).then(|| {
+            ctx.look
+                .icon_button(
+                    Icon::Download,
+                    backcord_iced_kit::i18n::tr("Save"),
+                    Message::Image(crate::image_viewer::Event::Save(item.clone(), 0)),
+                )
+                .size(22.0, 14)
+        });
+        card = card.push(
+            row![speed, mute]
+                .push(save)
+                .spacing(4)
+                .align_y(Alignment::Center),
+        );
     }
     let ground = theme.sidebar;
     let pill = container(card)

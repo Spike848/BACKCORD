@@ -1893,6 +1893,7 @@ impl OpenChannel {
                     attachment.url.clone(),
                     most,
                     crate::chat::is_zip_file(&attachment.name),
+                    attachment.name.clone(),
                 )
             })
         });
@@ -1900,7 +1901,7 @@ impl OpenChannel {
         let pdf = self
             .attachment(&item, index)
             .is_some_and(|attachment| crate::chat::is_pdf_file(&attachment.name));
-        if pdf && let Some((url, most, _)) = found {
+        if pdf && let Some((url, most, _, _)) = found {
             self.tasks.spawn(async move {
                 let pages = match discord
                     .download_now(&url, usize::try_from(most).unwrap_or(usize::MAX))
@@ -1925,13 +1926,15 @@ impl OpenChannel {
         }
         self.tasks.spawn(async move {
             let text = match found {
-                Some((url, most, zip)) => discord
+                Some((url, most, zip, name)) => discord
                     .download_now(&url, usize::try_from(most).unwrap_or(usize::MAX))
                     .await
                     .map_err(|_| "BACKCORD couldn't load this file's preview.")
                     .and_then(|bytes| {
                         if zip {
                             crate::chat::zip_listing(&bytes)
+                        } else if crate::office::is_office_file(&name) {
+                            crate::office::office_text(&name, &bytes)
                         } else {
                             crate::chat::file_preview_text(&bytes)
                         }

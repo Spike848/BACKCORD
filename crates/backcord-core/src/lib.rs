@@ -84,6 +84,7 @@ pub mod mic_gain;
 pub mod network;
 pub mod new_tags;
 pub mod noise;
+pub mod office;
 pub mod opsec;
 pub mod picture;
 pub mod picture_scale;
