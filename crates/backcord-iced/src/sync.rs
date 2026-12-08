@@ -361,6 +361,7 @@ impl App {
         let mut tasks = vec![
             crate::profile::profile_sync(self),
             self.status.sync(self.client.state()),
+            crate::look_plugins::sync(self),
         ];
         if to_top {
             tasks.push(iced::widget::operation::snap_to(
@@ -662,8 +663,19 @@ impl App {
             .as_deref()
             .filter(|_| self.roster.made.as_ref() == Some(&made))
             .map(|members| (members.as_slice(), self.roster.lines.as_slice()));
+        // Freeze Presence: the members kept where they were shown, their
+        // looks made again, as they're in another order than the core's.
+        let frozen = crate::look_plugins::freeze(
+            &mut self.look,
+            &self.layout.prefs,
+            state.selected.as_deref(),
+            members.as_deref().map(Vec::as_slice),
+        );
+        let before = before.filter(|_| frozen.is_none());
         self.roster.lines = match &members {
             Some(members) => {
+                let members: &[backcord_core::chat::ChatMember] =
+                    frozen.as_deref().unwrap_or(members);
                 let place = state.selected.as_deref().unwrap_or_default();
                 let app = &self.client.app;
                 looks::member_lines(

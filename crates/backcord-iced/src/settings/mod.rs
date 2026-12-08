@@ -56,6 +56,7 @@ pub use pages::apply_av;
 pub use pages::apply_local_decoration;
 #[cfg(test)]
 pub use pages::blocked_matching;
+pub use pages::look_plugins;
 pub use pages::message_size;
 pub use pages::profile_plugins;
 pub use pages::risky_plugins::{

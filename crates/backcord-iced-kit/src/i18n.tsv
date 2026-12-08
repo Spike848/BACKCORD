@@ -8118,3 +8118,49 @@ Discord's passkey request isn't readable.	La richiesta di passkey di Discord non
 Discord's passkey request has no challenge.	La richiesta di passkey di Discord non ha una sfida.
 Discord didn't start the passkey sign-in.	Discord non ha avviato l'accesso con passkey.
 The passkey prompt stopped.	La richiesta della passkey si è interrotta.
+Custom Folder Icons	Icone cartelle personalizzate
+Font Loader	Caricatore di font
+Freeze Presence	Congela presenza
+Living Accent	Accento vivo
+Metadata Scanner	Scanner metadati
+A picture of your own for a closed server folder, in place of its servers' icons: choose it in the folder's menu, Folder colour. Kept only on this PC.	Un'immagine tua per una cartella di server chiusa, al posto delle icone dei suoi server: sceglila dal menu della cartella, Colore cartella. Resta solo su questo PC.
+Draws the whole window in a font of Google Fonts you name, downloaded once and kept in BACKCORD's folder.	Disegna tutta la finestra con un font di Google Fonts che indichi, scaricato una volta e tenuto nella cartella di BACKCORD.
+The member list stops jumping as people come online or go offline: each stays where they were, their status dot changing, until you open the channel again.	La lista membri smette di saltare quando le persone entrano o escono online: ognuno resta dov'era, cambia solo il pallino dello stato, finché non riapri il canale.
+While Spotify plays on your account, the window's accent takes the colour of the song's cover; the theme's comes back when it stops.	Mentre Spotify suona sul tuo account, l'accento della finestra prende il colore della copertina della canzone; quello del tema torna quando si ferma.
+Adds Scan Metadata to the menu of messages with pictures: what each file says of itself, such as the camera, the program, the dates and where it was taken (GPS).	Aggiunge Analizza metadati al menu dei messaggi con immagini: cosa dice di sé ogni file, come la fotocamera, il programma, le date e dove è stato scattato (GPS).
+FONT	FONT
+A family's name as fonts.google.com writes it, such as Inter, Roboto, Nunito or Comic Neue.	Il nome di una famiglia come lo scrive fonts.google.com, per esempio Inter, Roboto, Nunito o Comic Neue.
+Load Font	Carica font
+Theme's Font	Font del tema
+Chosen: {}	Scelto: {}
+Only the font's name goes to Google, to download it the first time. The plug-in must be on.	A Google va solo il nome del font, per scaricarlo la prima volta. Il plug-in deve essere attivo.
+FOLDERS WITH A PICTURE	CARTELLE CON UN'IMMAGINE
+None yet: right-click a folder on the server list, choose Folder colour, then Choose Picture.	Ancora nessuna: clic destro su una cartella nella lista dei server, scegli Colore cartella, poi Scegli immagine.
+Folder picture	Immagine della cartella
+Choose Picture	Scegli immagine
+Scan Metadata	Analizza metadati
+Reading…	Lettura…
+Kind: {}	Tipo: {}
+It says nothing about itself beyond the picture.	Non dice nulla di sé oltre all'immagine.
+Where it was taken: {}, {}	Dove è stato scattato: {}, {}
+Copy Map Link	Copia link della mappa
+Also holds: {}	Contiene anche: {}
+Camera maker	Marca fotocamera
+Camera model	Modello fotocamera
+Software	Software
+Last changed	Ultima modifica
+Author	Autore
+Copyright	Copyright
+Comment	Commento
+Taken	Scattata il
+Camera owner	Proprietario fotocamera
+Camera serial number	Numero di serie fotocamera
+Lens	Obiettivo
+Altitude	Altitudine
+Device	Dispositivo
+AI prompt	Prompt IA
+This isn't a web address.	Questo non è un indirizzo web.
+It couldn't be downloaded.	Non è stato possibile scaricarlo.
+It couldn't be downloaded ({}).	Non è stato possibile scaricarlo ({}).
+A font's name has only letters, digits and spaces.	Il nome di un font ha solo lettere, cifre e spazi.
+Google Fonts has no font named {}.	Google Fonts non ha nessun font chiamato {}.

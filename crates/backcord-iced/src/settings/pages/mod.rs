@@ -64,6 +64,7 @@ mod overlay;
 pub use overlay::OverlayEvent;
 mod linked;
 pub use linked::app_pictures;
+pub mod look_plugins;
 mod messages;
 mod notifications;
 mod notify_plugins;
@@ -127,6 +128,8 @@ pub enum Pref {
     Tweak(tweaks::Setting),
     /// A risky plug-in's switch or setting (`risky_plugins.rs`).
     Risky(risky_plugins::Setting),
+    /// The look plug-ins (`look_plugins.rs`).
+    Look(look_plugins::Setting),
     GameMode(bool),
     /// Leave a call when alone, by its place in [`LEAVE_ALONE`].
     LeaveAlone(usize),
@@ -703,6 +706,7 @@ impl Settings {
             Pref::NotifyPlugin(setting) => notify_plugins::set(setting, cx),
             Pref::Tweak(setting) => tweaks::set(setting, cx),
             Pref::Risky(setting) => risky_plugins::set(setting, cx),
+            Pref::Look(setting) => look_plugins::set(setting, cx),
             Pref::GameMode(on) => {
                 prefs.game_mode = Some(on);
                 cx.keep("game_mode", on);

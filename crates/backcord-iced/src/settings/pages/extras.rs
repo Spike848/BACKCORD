@@ -102,6 +102,8 @@ pub enum Extra {
     BetterBanReasons,
     /// A risky plug-in (`risky_plugins.rs`).
     Risky(super::risky_plugins::Risky),
+    /// A look plug-in (`look_plugins.rs`).
+    Look(super::look_plugins::Look),
 }
 
 /// Whitelisted Emojis' card and dialog text.
@@ -864,6 +866,7 @@ impl PluginGroup {
             | Pref::CursorBuddy(..) => PluginGroup::Tools,
             Pref::Tweak(super::tweaks::Setting::On(tweak, _)) => tweak.group(),
             Pref::Risky(super::risky_plugins::Setting::On(risky, _)) => risky.group(),
+            Pref::Look(super::look_plugins::Setting::On(look, _)) => look.group(),
             _ => return None,
         })
     }
@@ -2258,6 +2261,7 @@ impl<'a> Page<'a> {
         .chain(self.tweak_cards())
         .chain(self.ui_tweak_cards())
         .chain(self.risky_cards())
+        .chain(self.look_cards())
         .flatten()
         .collect();
         let search = form::field(
@@ -2666,6 +2670,7 @@ impl<'a> Page<'a> {
             | Extra::AntiPing => self.notify_extra(extra),
             Extra::Tweak(tweak) => self.tweak_extra(tweak),
             Extra::Risky(risky) => self.risky_extra(risky),
+            Extra::Look(look) => self.look_extra(look),
             Extra::EmulatePlatforms => {
                 let chosen = prefs.emulated_platform.unwrap_or(0);
                 let mut options = vec![

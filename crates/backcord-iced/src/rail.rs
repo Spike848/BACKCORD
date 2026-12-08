@@ -1754,7 +1754,18 @@ impl<'a> View<'a> {
                 tint,
                 preview,
             } => (
-                self.folder_face(*open, *tint, preview, pointed),
+                // Custom Folder Icons: a closed folder's own picture.
+                (!*open)
+                    .then(|| {
+                        crate::look_plugins::folder_face(
+                            &self.cx.layout.prefs,
+                            &item.id,
+                            FOLDER,
+                            icon_radius(FOLDER_RADIUS),
+                        )
+                    })
+                    .flatten()
+                    .unwrap_or_else(|| self.folder_face(*open, *tint, preview, pointed)),
                 FOLDER,
                 // Opens once let go where it was pressed, else drags.
                 Message::Rail(Event::Press(item.id.clone())),

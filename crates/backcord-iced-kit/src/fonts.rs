@@ -125,6 +125,46 @@ pub fn face() -> UiFace {
     *FACE.lock().expect("ui face")
 }
 
+/// Font Loader's family, while one is chosen: its faces take [`UI`]
+/// in place of the theme's face.
+static CUSTOM: Mutex<Option<String>> = Mutex::new(None);
+
+/// Draws the window's text in the font of `faces` (a family's files, as
+/// Font Loader downloads them) from now on, whatever face the theme takes,
+/// until [`drop_custom_face`]. Returns the family's name; none when
+/// the files hold no font.
+pub fn choose_custom_face(faces: Vec<Vec<u8>>) -> Option<String> {
+    let mut system = font_system().write().expect("font system");
+    let db = system.raw().db_mut();
+    let mut family = None;
+    for bytes in faces {
+        for id in db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(bytes))) {
+            if family.is_none() {
+                family = db
+                    .face(id)
+                    .and_then(|info| info.families.first())
+                    .map(|(name, _)| name.clone());
+            }
+        }
+    }
+    let family = family?;
+    *CUSTOM.lock().expect("custom face") = Some(family.clone());
+    alias_ui(db, face());
+    system.load_font(Cow::Owned(vec![0]));
+    tracing::info!(family, "custom ui face");
+    Some(family)
+}
+
+/// The theme's face again, after [`choose_custom_face`].
+pub fn drop_custom_face() {
+    if CUSTOM.lock().expect("custom face").take().is_none() {
+        return;
+    }
+    let mut system = font_system().write().expect("font system");
+    alias_ui(system.raw().db_mut(), face());
+    system.load_font(Cow::Owned(vec![0]));
+}
+
 /// Gives `face`'s faces in `db` the family [`UI`] as well, in place of
 /// the faces that had it; their own family stays theirs.
 fn alias_ui(db: &mut cosmic_text::fontdb::Database, face: UiFace) {
@@ -139,9 +179,11 @@ fn alias_ui(db: &mut cosmic_text::fontdb::Database, face: UiFace) {
     for id in old {
         db.remove_face(id);
     }
+    let custom = CUSTOM.lock().expect("custom face").clone();
+    let family = custom.as_deref().unwrap_or(face.family());
     let new: Vec<_> = db
         .faces()
-        .filter(|info| named(info, face.family()))
+        .filter(|info| named(info, family))
         .cloned()
         .collect();
     for mut info in new {

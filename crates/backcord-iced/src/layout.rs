@@ -1140,6 +1140,10 @@ pub struct Prefs {
     /// The release whose banner over the conversation was dismissed.
     pub dismissed_update: Option<String>,
     pub announced_update: Option<String>,
+    /// The look plug-ins (`settings/pages/look_plugins.rs`): on, and their
+    /// settings as written, by key.
+    pub look_on: BTreeMap<String, bool>,
+    pub look_text: BTreeMap<String, String>,
 }
 
 /// When GIFs, animated emoji and stickers play, as Messages' choice.
