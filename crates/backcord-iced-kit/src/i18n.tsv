@@ -7612,3 +7612,20 @@ Unmute all servers	Riattiva tutti i server
 Adds Mute All Servers and Unmute All Servers to a server's menu: every server is muted and marked as read, or unmuted again, in one click. Each server can still be changed from its own menu.	Aggiunge Silenzia tutti i server e Riattiva tutti i server al menu di un server: tutti i server vengono silenziati e segnati come letti, o riattivati, in un clic. Ogni server si può ancora cambiare dal suo menu.
 {} joined {} and can moderate it.	{} è entrato in {} e può moderarlo.
 {} started typing in {}	{} ha iniziato a scrivere in {}
+Leave up to 1,000 Group DMs at once without notifying anyone. All your Group DMs are shown.	Esci da un massimo di 1.000 gruppi DM in una volta senza avvisare nessuno. Sono mostrati tutti i tuoi gruppi DM.
+Show Only Inactive	Mostra solo gli inattivi
+Show All Group DMs	Mostra tutti i gruppi DM
+Invite Defaults	Predefiniti degli inviti
+A new invite link lasts as long and works as many times as you choose here, in place of Discord's 7 days with no limit. You can still change each link in its dialog.	Un nuovo link d'invito dura quanto e funziona quante volte scegli qui, al posto dei 7 giorni senza limite di Discord. Puoi sempre cambiare ogni link nella sua finestra.
+Compact Compose	Composer compatto
+The composer shows only its + and the field until you click in it or start writing; then its buttons come back.	Il composer mostra solo il + e il campo finché non ci clicchi o inizi a scrivere; poi tornano i suoi pulsanti.
+Auto Theme Switcher	Cambio tema automatico
+Switches between a day theme and a night theme of your choice at the times you choose.	Passa da un tema per il giorno a uno per la notte, scelti da te, agli orari che scegli.
+Not chosen yet	Non ancora scelto
+Choose a theme in Appearance, then keep it here as the day's or the night's.	Scegli un tema in Aspetto, poi salvalo qui come tema del giorno o della notte.
+DAY THEME	TEMA DEL GIORNO
+NIGHT THEME	TEMA DELLA NOTTE
+Use the current theme for the day	Usa il tema attuale per il giorno
+Use the current theme for the night	Usa il tema attuale per la notte
+THE DAY STARTS AT	IL GIORNO INIZIA ALLE
+THE NIGHT STARTS AT	LA NOTTE INIZIA ALLE

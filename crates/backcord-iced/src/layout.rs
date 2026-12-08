@@ -767,6 +767,20 @@ pub struct Prefs {
     pub anti_mod: Option<bool>,
     pub typing_alerts: Option<bool>,
     pub typing_alert_names: Option<String>,
+    /// Invite Defaults, with its time and uses as places in
+    /// `INVITE_AGES` and `INVITE_USES`.
+    pub invite_defaults: Option<bool>,
+    pub invite_default_age: Option<usize>,
+    pub invite_default_uses: Option<usize>,
+    /// Compact Compose.
+    pub compact_compose: Option<bool>,
+    /// Auto Theme Switcher, with its day's and night's themes by id and
+    /// when the day and the night start, as written (`HH:MM`).
+    pub auto_theme: Option<bool>,
+    pub day_theme: Option<String>,
+    pub night_theme: Option<String>,
+    pub day_from: Option<String>,
+    pub night_from: Option<String>,
     pub quote_image: Option<bool>,
     pub timed_messages: Option<bool>,
     /// Timed Messages' time, a place in its choices.

@@ -140,6 +140,28 @@ pub const INVITE_USES: [u32; 7] = [0, 1, 5, 10, 25, 50, 100];
 /// What a new invite dialog's link starts with, as in Discord: 7 days, any
 /// number of times.
 const FIRST_INVITE: (u32, u32) = (604_800, 0);
+/// Invite Defaults, in Plugins: how long a new invite dialog's link lasts
+/// and how many times it works, in place of [`FIRST_INVITE`].
+static INVITE_DEFAULTS: std::sync::RwLock<Option<(u32, u32)>> = std::sync::RwLock::new(None);
+
+/// Sets Invite Defaults: none for Discord's own.
+pub fn set_invite_defaults(defaults: Option<(u32, u32)>) {
+    *INVITE_DEFAULTS
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = defaults;
+}
+
+/// What a new invite dialog's link starts with: Invite Defaults', else
+/// Discord's (and always Discord's in tests).
+fn first_invite() -> (u32, u32) {
+    if cfg!(test) {
+        return FIRST_INVITE;
+    }
+    INVITE_DEFAULTS
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or(FIRST_INVITE)
+}
 
 /// Someone the invite dialog lists to send the link to: a friend, or a
 /// member of the server known from the open channel's member list.
@@ -918,8 +940,8 @@ impl Application {
             channel: listed.map(|room| room.name.clone()).unwrap_or_default(),
             voice: listed.is_some_and(|room| room.voice),
             room,
-            max_age: FIRST_INVITE.0,
-            max_uses: FIRST_INVITE.1,
+            max_age: first_invite().0,
+            max_uses: first_invite().1,
             temporary: false,
             guest: false,
             link: None,
@@ -931,7 +953,8 @@ impl Application {
             activity,
             event,
         });
-        self.make_invite(FIRST_INVITE.0, FIRST_INVITE.1, false, false)
+        let (max_age, max_uses) = first_invite();
+        self.make_invite(max_age, max_uses, false, false)
     }
 
     /// Opens the invite dialog for an Activity, by its application id,

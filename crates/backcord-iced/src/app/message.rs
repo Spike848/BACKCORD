@@ -30,6 +30,9 @@ pub enum Message {
     /// A look at what custom plug-ins asked the window for, each second
     /// while one runs.
     Plugins,
+    /// Auto Theme Switcher's look at the clock, each half minute while it's
+    /// on (`settings/pages/tweaks.rs`).
+    AutoTheme,
     /// Whether someone is using the window.
     Away(crate::away::Event),
     /// A backend's events ended: the number of the backend they came

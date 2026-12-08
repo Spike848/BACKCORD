@@ -53,7 +53,7 @@ pub use pages::SecurityEvent;
 #[cfg(test)]
 pub(crate) use pages::Translation;
 pub use pages::apply_av;
-pub(crate) use pages::{Tweak, clean_name};
+pub(crate) use pages::{Tweak, auto_theme, clean_name};
 pub use pages::apply_local_decoration;
 pub use pages::message_size;
 pub use pages::timed_messages;

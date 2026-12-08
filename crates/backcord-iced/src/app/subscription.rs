@@ -102,6 +102,11 @@ impl App {
                     .map(|_| Message::Settings(crate::settings::Event::FakeTypingTick)),
             );
         }
+        // Auto Theme Switcher: the day's or the night's theme, as the clock
+        // says.
+        if crate::settings::Tweak::AutoTheme.on(&self.layout.prefs) {
+            subscriptions.push(iced::time::every(Duration::from_secs(30)).map(|_| Message::AutoTheme));
+        }
         // Custom plug-ins' notifications, while one runs.
         if backcord_core::plugins::running() {
             subscriptions.push(iced::time::every(Duration::from_secs(1)).map(|_| Message::Plugins));

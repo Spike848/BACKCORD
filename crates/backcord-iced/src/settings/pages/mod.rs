@@ -74,7 +74,7 @@ pub use questify::QuestifyChange;
 mod security;
 pub use security::network;
 mod tweaks;
-pub use tweaks::{Tweak, clean_name};
+pub use tweaks::{Tweak, auto_theme, clean_name};
 
 /// The choices of Messages' animations, of the date's order, of the sound
 /// set and of the text's size, in the order they show.

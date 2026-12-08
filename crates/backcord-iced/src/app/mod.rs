@@ -845,6 +845,17 @@ impl App {
             Message::Status(event) => self.status_event(event),
             Message::Switcher(event) => self.switcher_event(event),
             Message::Shell(event) => self.shell_event(event),
+            Message::AutoTheme => {
+                if let Some(id) = crate::settings::auto_theme(
+                    &self.layout.prefs,
+                    backcord_core::clock::local_minute(),
+                ) && self.themes.chosen_id() != id
+                {
+                    let id = id.to_owned();
+                    self.choose_theme(&id);
+                }
+                Task::none()
+            }
             Message::Plugins => {
                 for (title, body) in backcord_core::plugins::take_alerts() {
                     self.client.notify(backcord_core::chat::Alert {

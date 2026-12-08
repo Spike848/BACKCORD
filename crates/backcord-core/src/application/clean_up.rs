@@ -34,6 +34,9 @@ pub struct CleanUp {
     pub picked: Vec<String>,
     /// The most lately active first, rather than the oldest.
     pub newest_first: bool,
+    /// Every group DM listed, not only the inactive ones (Leave All
+    /// Groups).
+    pub everyone: bool,
     pub leaving: bool,
     pub error: Option<String>,
 }
@@ -49,6 +52,8 @@ pub enum CleanUpInput {
     All(bool),
     /// Sorted newest first, or oldest first.
     Newest(bool),
+    /// Every group DM listed, or only the inactive ones.
+    Everyone(bool),
     /// Leave the groups ticked, silently.
     Leave,
 }
@@ -68,11 +73,24 @@ impl Application {
     pub(super) fn clean_up(&mut self, input: CleanUpInput) -> Vec<Effect> {
         if input == CleanUpInput::Open {
             let mut dialog = CleanUp {
-                groups: self.inactive_groups(crate::clock::now_ms()),
+                groups: self.inactive_groups(crate::clock::now_ms(), false),
                 ..CleanUp::default()
             };
             dialog.sort();
             self.state.clean_up = Some(dialog);
+            return vec![];
+        }
+        if let CleanUpInput::Everyone(everyone) = input {
+            let groups = self.inactive_groups(crate::clock::now_ms(), everyone);
+            if let Some(dialog) = self.state.clean_up.as_mut()
+                && !dialog.leaving
+            {
+                dialog.picked.retain(|room| groups.iter().any(|group| group.room == *room));
+                dialog.groups = groups;
+                dialog.everyone = everyone;
+                dialog.error = None;
+                dialog.sort();
+            }
             return vec![];
         }
         let preview = self.state.preview;
@@ -128,7 +146,10 @@ impl Application {
                     },
                 ))];
             }
-            CleanUpInput::Pick(_) | CleanUpInput::All(_) | CleanUpInput::Leave => {}
+            CleanUpInput::Pick(_)
+            | CleanUpInput::All(_)
+            | CleanUpInput::Leave
+            | CleanUpInput::Everyone(_) => {}
         }
         vec![]
     }
@@ -157,8 +178,9 @@ impl Application {
     }
 
     /// The Discord group DMs with no message for [`INACTIVE_MS`] at `now`,
-    /// message requests aside; the preview's own.
-    fn inactive_groups(&self, now: u64) -> Vec<InactiveGroup> {
+    /// or all of them with `everyone`, message requests aside; the
+    /// preview's own.
+    fn inactive_groups(&self, now: u64, everyone: bool) -> Vec<InactiveGroup> {
         if self.state.preview {
             return preview_groups(now);
         }
@@ -176,7 +198,7 @@ impl Application {
                     };
                     let active_ms = (last > 0)
                         .then(|| backcord_discord::message::snowflake_ms(&last.to_string()))?;
-                    (now.saturating_sub(active_ms) >= INACTIVE_MS).then(|| InactiveGroup {
+                    (everyone || now.saturating_sub(active_ms) >= INACTIVE_MS).then(|| InactiveGroup {
                         room: crate::discord::room_id(
                             backcord_discord::ready::PRIVATE,
                             &conversation.id,

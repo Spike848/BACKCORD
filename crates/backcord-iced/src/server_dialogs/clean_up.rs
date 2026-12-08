@@ -49,10 +49,29 @@ impl<'a> View<'a> {
                 .dialog_head(tr("Clean Up Inactive Group DMs"), close.clone()),
             form::note(
                 theme,
-                tr(
-                    "Leave up to 1,000 Group DMs at once without notifying anyone. Only Group DMs inactive for ~6 months are shown.",
-                ),
+                if dialog.everyone {
+                    tr("Leave up to 1,000 Group DMs at once without notifying anyone. All your Group DMs are shown.")
+                } else {
+                    tr(
+                        "Leave up to 1,000 Group DMs at once without notifying anyone. Only Group DMs inactive for ~6 months are shown.",
+                    )
+                },
             ),
+            // Leave All Groups: every group listed, not only the quiet ones.
+            container(
+                action(
+                    theme,
+                    if dialog.everyone {
+                        tr("Show Only Inactive")
+                    } else {
+                        tr("Show All Group DMs")
+                    },
+                    Kind::Plain,
+                    (!dialog.leaving).then(|| clean_up(CleanUpInput::Everyone(!dialog.everyone))),
+                )
+                .small(),
+            )
+            .into(),
         ];
         if dialog.groups.is_empty() {
             body.push(

@@ -161,7 +161,7 @@ pub use place_search::{Place, SWITCHER_LINK, SWITCHER_PERSON, SwitcherLink, Swit
 pub use places::{
     ARCHIVE_AFTER, ChannelAsk, ChannelDialog, DEFAULT_ARCHIVE_AFTER, GroupChoice,
     GroupMemberDialog, INVITE_AGES, INVITE_USES, InviteDialog, InvitePerson, LeaveDialog,
-    ListedCategory, SLOWMODES, ThreadStatus,
+    ListedCategory, SLOWMODES, ThreadStatus, set_invite_defaults,
 };
 pub use polls::{
     ANSWER_LIMIT, DraftAnswer, POLL_ANSWERS, POLL_HOURS, PollDraft, PollEdit, QUESTION_LIMIT,
