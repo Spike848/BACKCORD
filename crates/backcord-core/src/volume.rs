@@ -211,14 +211,117 @@ pub fn stream_muted(person: &str) -> bool {
 }
 
 /// How loud `person` plays: as chosen, times the speakers' volume, or
-/// silent while muted here.
+/// silent while muted here. Solo Audio silences the voices of those it
+/// doesn't list, and Universal Volume plays every voice at its own volume
+/// in place of each person's.
 pub fn heard(kind: Kind, person: &str) -> f32 {
-    if (kind == Kind::Voice && muted(person)) || (kind == Kind::Stream && stream_muted(person)) {
+    if (kind == Kind::Voice && (muted(person) || solo_silences(person)))
+        || (kind == Kind::Stream && stream_muted(person))
+    {
         0.0
     } else {
-        get(kind, person) * speakers()
+        let chosen = match (kind, universal()) {
+            (Kind::Voice, Some(universal)) => universal,
+            _ => get(kind, person),
+        };
+        chosen * speakers()
     }
 }
+
+/// Solo Audio: the only people whose voices play, by id; none while it's off.
+static SOLO: LazyLock<RwLock<HashSet<String>>> = LazyLock::new(RwLock::default);
+
+/// Solo Audio: only `people`'s voices play; none plays everyone again.
+pub fn set_solo(people: impl IntoIterator<Item = String>) {
+    let people: HashSet<String> = people.into_iter().collect();
+    let changed = {
+        let mut solo = SOLO.write().unwrap();
+        let changed = *solo != people;
+        *solo = people;
+        changed
+    };
+    if changed {
+        CHANGED.send_modify(|changes| *changes += 1);
+    }
+}
+
+/// Whether Solo Audio silences `person`'s voice: it lists others only.
+pub fn solo_silences(person: &str) -> bool {
+    let solo = SOLO.read().unwrap();
+    !solo.is_empty() && !solo.contains(person)
+}
+
+/// Universal Volume's gain as f32 bits; a negative one is off.
+static UNIVERSAL: AtomicU32 = AtomicU32::new((-1f32).to_bits());
+
+/// Universal Volume: every voice in calls at `gain` in place of each
+/// person's own volume, whoever comes in later too; none turns it off.
+pub fn set_universal(gain: Option<f32>) {
+    let bits = gain.map_or(-1.0, |gain| gain.clamp(0.0, MAX)).to_bits();
+    if UNIVERSAL.swap(bits, Ordering::Relaxed) != bits {
+        CHANGED.send_modify(|changes| *changes += 1);
+    }
+}
+
+/// Universal Volume's gain, while it's on.
+pub fn universal() -> Option<f32> {
+    let gain = f32::from_bits(UNIVERSAL.load(Ordering::Relaxed));
+    (gain >= 0.0).then_some(gain)
+}
+
+/// Force Mono: the call's sound plays the same in both ears.
+static FORCE_MONO: AtomicBool = AtomicBool::new(false);
+
+pub fn set_force_mono(on: bool) {
+    FORCE_MONO.store(on, Ordering::Relaxed);
+}
+
+pub fn force_mono() -> bool {
+    FORCE_MONO.load(Ordering::Relaxed)
+}
+
+/// Folds 20 ms of interleaved stereo to mono, the same in both ears.
+pub fn fold_mono(frame: &mut [i16]) {
+    for pair in frame.chunks_exact_mut(2) {
+        let mono = ((i32::from(pair[0]) + i32::from(pair[1])) / 2) as i16;
+        pair[0] = mono;
+        pair[1] = mono;
+    }
+}
+
+/// Stereo Guard: those who send stereo, panned or widened sound are
+/// silenced here for a while.
+static STEREO_GUARD: AtomicBool = AtomicBool::new(false);
+
+pub fn set_stereo_guard(on: bool) {
+    STEREO_GUARD.store(on, Ordering::Relaxed);
+}
+
+pub fn stereo_guard() -> bool {
+    STEREO_GUARD.load(Ordering::Relaxed)
+}
+
+/// How far apart a voice's two channels are, in 20 ms of interleaved
+/// stereo: the side's energy over the middle's, 0 for the mono a Discord
+/// microphone sends, and growing as it's panned, widened or reverberated
+/// apart. Quiet frames say 0.
+pub fn stereo_spread(samples: &[i16]) -> f32 {
+    let (mut mid, mut side) = (0f64, 0f64);
+    for pair in samples.chunks_exact(2) {
+        let (left, right) = (f64::from(pair[0]), f64::from(pair[1]));
+        mid += ((left + right) / 2.0).powi(2);
+        side += ((left - right) / 2.0).powi(2);
+    }
+    let frames = (samples.len() / 2).max(1) as f64;
+    // Under about -50 dBFS it's silence, whatever its channels.
+    if (mid + side) / frames < 100.0 * 100.0 {
+        return 0.0;
+    }
+    (side / mid.max(1.0)) as f32
+}
+
+/// Over this, [`stereo_spread`] says the sound is stereo on purpose.
+pub const STEREO_SPREAD: f32 = 0.1;
 
 /// Sets how loud the microphone sends in every call, from 0.0 to [`MAX`].
 pub fn set_microphone(gain: f32) {
@@ -462,6 +565,37 @@ mod tests {
         set(Kind::Voice, "volume-test-1", 1.0);
         assert_eq!(get(Kind::Voice, "volume-test-1"), 1.0);
         assert!(changes.has_changed().unwrap());
+    }
+
+    #[test]
+    fn mono_folds_and_spread_tells_stereo_apart() {
+        let mut frame = vec![1000i16, 3000, -2000, 0];
+        fold_mono(&mut frame);
+        assert_eq!(frame, vec![2000, 2000, -1000, -1000]);
+        let mono: Vec<i16> = (0..1920).map(|at| if at % 4 < 2 { 8000 } else { -8000 }).collect();
+        assert_eq!(stereo_spread(&mono), 0.0, "the same in both ears");
+        let panned: Vec<i16> = (0..1920)
+            .map(|at| if at % 2 == 0 { 8000 } else { 0 })
+            .collect();
+        assert!(stereo_spread(&panned) > STEREO_SPREAD, "all on the left");
+        assert_eq!(stereo_spread(&[3, -3, 2, 1]), 0.0, "too quiet to tell");
+    }
+
+    #[test]
+    fn solo_and_universal_volume_change_who_is_heard() {
+        let _speakers = SPEAKERS_SET.lock().unwrap();
+        set_solo(["solo-test-1".to_owned()]);
+        assert!(!solo_silences("solo-test-1"));
+        assert!(solo_silences("solo-test-2"));
+        assert_eq!(heard(Kind::Voice, "solo-test-2"), 0.0);
+        set_solo([]);
+        assert!(!solo_silences("solo-test-2"));
+        set(Kind::Voice, "solo-test-3", 0.25);
+        set_universal(Some(0.5));
+        assert_eq!(heard(Kind::Voice, "solo-test-3"), 0.5 * speakers());
+        set_universal(None);
+        assert_eq!(heard(Kind::Voice, "solo-test-3"), 0.25 * speakers());
+        set(Kind::Voice, "solo-test-3", 1.0);
     }
 
     #[test]

@@ -209,6 +209,8 @@ pub enum Event {
     Deafen,
     /// Offline: connect again now, not when the backend next tries.
     Reconnect,
+    /// Mic Test Button: Settings' mic test, from the account card.
+    MicTest,
 }
 
 pub fn update(app: &mut App, event: Event) -> iced::Task<Message> {
@@ -242,6 +244,10 @@ pub fn update(app: &mut App, event: Event) -> iced::Task<Message> {
         Event::Reconnect => app
             .client
             .dispatch(backcord_core::application::Action::RetrySync),
+        Event::MicTest => {
+            let [open, test] = crate::settings::mic_test_messages();
+            return app.update(open).chain(iced::Task::done(test));
+        }
     }
     app.sync()
 }
@@ -466,6 +472,19 @@ fn account_row<'a>(ctx: crate::ctx::Ctx<'a>, docked: bool) -> Element<'a, Messag
             theme.secondary,
             20,
             (!state.busy).then_some(Message::Account(Event::Reconnect)),
+        ))
+    } else {
+        controls
+    };
+    // Mic Test Button: the mic test, a click away.
+    let controls = if ctx.layout.prefs.mic_test_button.unwrap_or(false) {
+        controls.push(tinted_button(
+            ctx,
+            Icon::NoiseBars,
+            backcord_iced_kit::i18n::tr("Mic Test"),
+            theme.secondary,
+            20,
+            Some(Message::Account(Event::MicTest)),
         ))
     } else {
         controls

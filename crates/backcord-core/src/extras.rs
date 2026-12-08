@@ -409,6 +409,58 @@ thread_local! {
     static TEST_SCREEN_SHARE_ALERT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Ignore Calls: the people and groups whose calls don't ring here, by
+/// user id or group DM id; none while it's off.
+static IGNORED_CALLERS: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
+
+/// Ignore Calls: on with the ids as Settings has them.
+pub fn set_ignored_callers(on: bool, list: &str) {
+    let ids = if on {
+        crate::message_log::ids(list)
+    } else {
+        Vec::new()
+    };
+    *IGNORED_CALLERS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = ids;
+}
+
+/// Whether Ignore Calls keeps the call in the DM or group `channel`, with
+/// `person` when it's a DM, from ringing.
+pub fn ignores_call(channel: &str, person: Option<&str>) -> bool {
+    let ids = IGNORED_CALLERS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    ids.iter()
+        .any(|id| id == channel || Some(id.as_str()) == person)
+}
+
+/// Camera Sounds: a sound when someone else in the call turns their
+/// camera on or off.
+static CAMERA_SOUNDS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_camera_sounds(on: bool) {
+    CAMERA_SOUNDS.store(on, Ordering::Relaxed);
+}
+
+pub fn camera_sounds() -> bool {
+    #[cfg(test)]
+    return TEST_CAMERA_SOUNDS.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    CAMERA_SOUNDS.load(Ordering::Relaxed)
+}
+
+/// Turns this test's Camera Sounds on or off.
+#[cfg(test)]
+pub fn test_camera_sounds(on: bool) {
+    TEST_CAMERA_SOUNDS.with(|sounds| sounds.set(on));
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_CAMERA_SOUNDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 pub fn set_anti_group_call(on: bool) {
     ANTI_GROUP_CALL.store(on, Ordering::Relaxed);
 }
@@ -682,7 +734,7 @@ pub fn note_me(id: &str) {
 }
 
 /// Whether a message by `author` is this account's.
-fn is_me(author: &str) -> bool {
+pub fn is_me(author: &str) -> bool {
     // In tests no message is this account's.
     !cfg!(test) && ME.read().is_ok_and(|me| !me.is_empty() && *me == author)
 }
@@ -1293,4 +1345,18 @@ pub fn emoji_allowed(emoji: &str, shortcode: &str) -> bool {
     allowed
         .iter()
         .any(|word| word == emoji || word.eq_ignore_ascii_case(shortcode))
+}
+#[cfg(test)]
+mod ignore_calls_tests {
+    #[test]
+    fn ignore_calls_matches_people_and_groups_only_while_on() {
+        super::set_ignored_callers(true, "990000000000000001, 990000000000000002");
+        let person = super::ignores_call("1", Some("990000000000000001"));
+        let group = super::ignores_call("990000000000000002", None);
+        let other = super::ignores_call("3", Some("4"));
+        super::set_ignored_callers(false, "990000000000000001");
+        let off = super::ignores_call("1", Some("990000000000000001"));
+        assert!(person && group);
+        assert!(!other && !off);
+    }
 }

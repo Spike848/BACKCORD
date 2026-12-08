@@ -89,6 +89,9 @@ pub enum Extra {
     StickerBlocker,
     TriggerWarning,
     GifTransfer,
+    SoloAudio,
+    UniversalVolume,
+    IgnoreCalls,
 }
 
 /// Whitelisted Emojis' card and dialog text.
@@ -103,6 +106,18 @@ const STICKER_BLOCKER_ABOUT: &str = "Hides the stickers you choose, here only: B
 
 /// Trigger Warning's card and dialog text.
 const TRIGGER_WARNING_ABOUT: &str = "Covers pictures, videos and link previews as spoilers when their file name or link holds one of the words you choose: a click shows them.";
+
+/// Solo Audio's card and dialog text.
+const SOLO_AUDIO_ABOUT: &str = "In calls you hear only the people you choose here; everyone else is silent for you until you turn it off. They aren't told.";
+
+/// Universal Volume's card and dialog text.
+const UNIVERSAL_VOLUME_ABOUT: &str = "Plays everyone in your calls at the one volume you choose here, in place of each person's own, including those who join later. Turn it off and each person's volume comes back.";
+
+/// Ignore Calls' card and dialog text.
+const IGNORE_CALLS_ABOUT: &str = "Calls from the people and group DMs you choose here don't ring: the call still shows in the DM, to join if you want.";
+
+/// Universal Volume's choices, on the volume sliders' scale.
+const UNIVERSAL_LEVELS: [u32; 7] = [25, 50, 75, 100, 125, 150, 200];
 
 /// Client Side Block's card and dialog text.
 const CLIENT_BLOCK_ABOUT: &str = "Hides the people you choose here only, without blocking them on Discord: their messages leave every chat and they leave the member list. They aren't told.";
@@ -144,6 +159,21 @@ pub fn apply_av(prefs: &crate::layout::Prefs) {
     for switch in TcSwitch::ALL {
         switch.apply(prefs);
     }
+    backcord_core::volume::set_force_mono(prefs.force_mono.unwrap_or(false));
+    backcord_core::volume::set_stereo_guard(prefs.stereo_guard.unwrap_or(false));
+    backcord_core::volume::set_solo(if prefs.solo_audio.unwrap_or(false) {
+        backcord_core::message_log::ids(prefs.solo_people.as_deref().unwrap_or_default())
+    } else {
+        Vec::new()
+    });
+    backcord_core::volume::set_universal(prefs.universal_volume.unwrap_or(false).then(|| {
+        backcord_core::volume::from_slider(prefs.universal_volume_level.unwrap_or(100) as f32)
+    }));
+    backcord_core::extras::set_ignored_callers(
+        prefs.ignore_calls.unwrap_or(false),
+        prefs.ignored_callers.as_deref().unwrap_or_default(),
+    );
+    backcord_core::extras::set_camera_sounds(prefs.camera_sounds.unwrap_or(false));
     backcord_core::extras::set_open_in_app(prefs.open_in_app.unwrap_or(false));
     backcord_core::extras::set_favorite_media(prefs.favorite_media.unwrap_or(false));
     backcord_core::extras::set_office_preview(prefs.office_preview.unwrap_or(false));
@@ -751,13 +781,29 @@ impl PluginGroup {
             | Pref::SilentCalls(..)
             | Pref::MicBitrateOn(..)
             | Pref::SoundPad(..)
-            | Pref::UserVoiceShow(..) => PluginGroup::Voice,
+            | Pref::UserVoiceShow(..)
+            | Pref::ForceMono(..)
+            | Pref::SoloAudio(..)
+            | Pref::UniversalVolume(..)
+            | Pref::StereoGuard(..)
+            | Pref::IgnoreCalls(..)
+            | Pref::CameraSounds(..)
+            | Pref::FakeMuteDetector(..)
+            | Pref::DisableCameras(..)
+            | Pref::VoiceDoubleClick(..)
+            | Pref::FullAvatarTiles(..)
+            | Pref::ClickToUnmute(..)
+            | Pref::RandomVoice(..)
+            | Pref::MicTestButton(..)
+            | Pref::RecordMic(..)
+            | Pref::VoiceButtons(..) => PluginGroup::Voice,
             Pref::StreamPeek(..)
             | Pref::StreamProof(..)
             | Pref::ScreenShareAlert(..)
             | Pref::VirtualCamera(..)
             | Pref::StreamBitrateOn(..)
-            | Pref::StreamPreviewOn(..) => PluginGroup::Streams,
+            | Pref::StreamPreviewOn(..)
+            | Pref::BiggerStreamPreview(..) => PluginGroup::Streams,
             Pref::OriginalImages(..)
             | Pref::ReverseImageSearch(..)
             | Pref::SaveAllAttachments(..)
@@ -936,6 +982,22 @@ impl<'a> Page<'a> {
         let timezones = prefs.timezones.unwrap_or(false);
         let collapsible_ui = prefs.collapsible_ui.unwrap_or(false);
         let client_block = prefs.client_block.unwrap_or(false);
+        let force_mono = prefs.force_mono.unwrap_or(false);
+        let solo_audio = prefs.solo_audio.unwrap_or(false);
+        let universal_volume = prefs.universal_volume.unwrap_or(false);
+        let stereo_guard = prefs.stereo_guard.unwrap_or(false);
+        let ignore_calls = prefs.ignore_calls.unwrap_or(false);
+        let camera_sounds = prefs.camera_sounds.unwrap_or(false);
+        let fake_mute_detector = prefs.fake_mute_detector.unwrap_or(false);
+        let disable_cameras = prefs.disable_cameras.unwrap_or(false);
+        let voice_double_click = prefs.voice_double_click.unwrap_or(false);
+        let full_avatar_tiles = prefs.full_avatar_tiles.unwrap_or(false);
+        let click_to_unmute = prefs.click_to_unmute.unwrap_or(false);
+        let random_voice = prefs.random_voice.unwrap_or(false);
+        let mic_test_button = prefs.mic_test_button.unwrap_or(false);
+        let record_mic = prefs.record_mic.unwrap_or(false);
+        let bigger_stream_preview = prefs.bigger_stream_preview.unwrap_or(false);
+        let voice_buttons = prefs.voice_buttons.unwrap_or(false);
         let new_user_indicator = prefs.new_user_indicator.unwrap_or(false);
         let mute_all_servers = prefs.mute_all_servers.unwrap_or(false);
         let questify = crate::questify::on(prefs);
@@ -1258,7 +1320,7 @@ impl<'a> Page<'a> {
             ),
             self.plugin(
                 tr("Voice Stats"),
-                tr("Counts how long you spend in voice, by channel and by day, only on this PC. Its panel shows today, the last 7 days, the total and your top channels."),
+                tr("Counts how long you spend in voice, by channel and by day, and with each person, only on this PC. Its panel shows today, the last 7 days, the total, your top channels and the people you spend the most time with."),
                 voice_stats,
                 Pref::VoiceStats(!voice_stats),
                 Some(Extra::VoiceStats),
@@ -1916,6 +1978,117 @@ impl<'a> Page<'a> {
                     !TcSwitch::WhitelistedEmojis.on(prefs),
                 ),
                 Some(Extra::WhitelistedEmojis),
+            ),
+                tr("Force Mono"),
+                tr("Your Discord calls play the same sound in both ears, for one earbud or a mono speaker: voices panned or in stereo are folded to the middle."),
+                force_mono,
+                Pref::ForceMono(!force_mono),
+                None,
+            ),
+            self.plugin(
+                tr("Solo Audio"),
+                tr(SOLO_AUDIO_ABOUT),
+                solo_audio,
+                Pref::SoloAudio(!solo_audio),
+                Some(Extra::SoloAudio),
+            ),
+            self.plugin(
+                tr("Universal Volume"),
+                tr(UNIVERSAL_VOLUME_ABOUT),
+                universal_volume,
+                Pref::UniversalVolume(!universal_volume),
+                Some(Extra::UniversalVolume),
+            ),
+            self.plugin(
+                tr("Stereo Guard"),
+                tr("Silences, only for you, anyone in your Discord calls whose sound comes in stereo, panned or widened, as earrape and soundboard tricks often do, for 3 seconds after the last such sound."),
+                stereo_guard,
+                Pref::StereoGuard(!stereo_guard),
+                None,
+            ),
+            self.plugin(
+                tr("Ignore Calls"),
+                tr(IGNORE_CALLS_ABOUT),
+                ignore_calls,
+                Pref::IgnoreCalls(!ignore_calls),
+                Some(Extra::IgnoreCalls),
+            ),
+            self.plugin(
+                tr("Camera Sounds"),
+                tr("Plays a sound when someone in your call turns their camera on or off, as when a stream starts or stops."),
+                camera_sounds,
+                Pref::CameraSounds(!camera_sounds),
+                None,
+            ),
+            self.plugin(
+                tr("Fake Mute Detector"),
+                tr("Marks, in the call and under the voice channel, anyone BACKCORD hears speaking while they show as muted or deafened: their client still sends their voice."),
+                fake_mute_detector,
+                Pref::FakeMuteDetector(!fake_mute_detector),
+                None,
+            ),
+            self.plugin(
+                tr("Disable Cameras"),
+                tr("Others' cameras in calls stay off for you, as Disable Video does, until you choose Enable Video in someone's menu. You don't receive them, which saves bandwidth."),
+                disable_cameras,
+                Pref::DisableCameras(!disable_cameras),
+                None,
+            ),
+            self.plugin(
+                tr("Voice Double Click"),
+                tr("A voice channel in the channel list joins only with a double click, so a stray click doesn't put you in a call."),
+                voice_double_click,
+                Pref::VoiceDoubleClick(!voice_double_click),
+                None,
+            ),
+            self.plugin(
+                tr("Full Avatar Tiles"),
+                tr("A call's tile without a camera is filled by the person's avatar, with rounded corners, in place of a small circle."),
+                full_avatar_tiles,
+                Pref::FullAvatarTiles(!full_avatar_tiles),
+                None,
+            ),
+            self.plugin(
+                tr("Click to Unmute"),
+                tr("Someone you muted for yourself shows a red mark under the voice channel; a click on it unmutes them."),
+                click_to_unmute,
+                Pref::ClickToUnmute(!click_to_unmute),
+                None,
+            ),
+            self.plugin(
+                tr("Voice Buttons"),
+                tr("Someone under the pointer in a voice channel's list shows two buttons: Message, which opens your DM with them, and Mute or Unmute, only for you."),
+                voice_buttons,
+                Pref::VoiceButtons(!voice_buttons),
+                None,
+            ),
+            self.plugin(
+                tr("Random Voice"),
+                tr("Adds Join a Random Voice Channel to the command palette (Ctrl+Shift+K): it joins one of the open server's voice channels you may join, one with people in it when there is."),
+                random_voice,
+                Pref::RandomVoice(!random_voice),
+                None,
+            ),
+            self.plugin(
+                tr("Mic Test Button"),
+                tr("Adds a button to your account card, by Settings, that opens Voice & Video and starts the mic test: you hear your microphone back as others would. A second click stops it."),
+                mic_test_button,
+                Pref::MicTestButton(!mic_test_button),
+                None,
+            ),
+            self.plugin(
+                tr("Record My Mic"),
+                tr("Adds Record My Microphone to the command palette (Ctrl+Shift+K): it records your microphone, in or out of calls, until you choose it again, up to 20 minutes, and saves it in Downloads as an .ogg file. Only your own voice is recorded."),
+                record_mic,
+                Pref::RecordMic(!record_mic),
+                None,
+            ),
+            self.plugin(
+                tr("Bigger Stream Preview"),
+                tr("The stream's preview that Stream Peek shows over LIVE in the channel list is twice as large: 640 by 360."),
+                bigger_stream_preview,
+                Pref::BiggerStreamPreview(!bigger_stream_preview),
+                None,
             ),
         ])
         .chain(self.notify_cards())
@@ -3114,6 +3287,12 @@ impl<'a> Page<'a> {
                         rows.push(form::note(theme, format!("{name}: {}", duration(seconds))));
                     }
                 }
+                if !summary.people.is_empty() {
+                    rows.push(form::heading(theme, tr("TOP PEOPLE")));
+                    for (name, seconds) in summary.people {
+                        rows.push(form::note(theme, format!("{name}: {}", duration(seconds))));
+                    }
+                }
                 (
                     tr("Voice Stats"),
                     tr(
@@ -3189,6 +3368,9 @@ impl<'a> Page<'a> {
                 tr(
                     "Adds Auto Translate to a channel's or DM's menu: there, the newest messages of others are translated as they come, with the translation service chosen in Settings → Language; those already in your language are left alone.",
                 ),
+            Extra::SoloAudio => (
+                tr("Solo Audio"),
+                tr(SOLO_AUDIO_ABOUT),
                 vec![
                     form::heading(theme, tr("PEOPLE")),
                     form::field(
@@ -3198,11 +3380,17 @@ impl<'a> Page<'a> {
                         prefs.auto_translate_people.as_deref().unwrap_or_default(),
                     )
                     .on_input(|typed| pref(Pref::AutoTranslatePeople(typed)))
+                        "solo-people",
+                        "123456789012345678, 987654321098765432",
+                        prefs.solo_people.as_deref().unwrap_or_default(),
+                    )
+                    .on_input(|typed| pref(Pref::SoloPeople(typed)))
                     .into(),
                     form::note(
                         theme,
                         tr(
                             "Their newest messages are translated in every channel and DM, as those of the channels turned on are. User IDs separated by commas.",
+                            "User IDs separated by commas. Copy ID is in a person's menu with Developer Mode on.",
                         ),
                     ),
                 ],
@@ -3226,6 +3414,57 @@ impl<'a> Page<'a> {
                     ),
                 ],
             ),
+            Extra::IgnoreCalls => (
+                tr("Ignore Calls"),
+                tr(IGNORE_CALLS_ABOUT),
+                vec![
+                    form::heading(theme, tr("PEOPLE AND GROUPS")),
+                    form::field(
+                        theme,
+                        "ignored-callers",
+                        "123456789012345678, 987654321098765432",
+                        prefs.ignored_callers.as_deref().unwrap_or_default(),
+                    )
+                    .on_input(|typed| pref(Pref::IgnoredCallers(typed)))
+                    .into(),
+                    form::note(
+                        theme,
+                        tr(
+                            "User IDs, or group DM IDs, separated by commas. Copy ID is in the menus with Developer Mode on.",
+                        ),
+                    ),
+                ],
+            ),
+            Extra::UniversalVolume => {
+                let names = UNIVERSAL_LEVELS.map(|level| match level {
+                    25 => "25%",
+                    50 => "50%",
+                    75 => "75%",
+                    100 => "100%",
+                    125 => "125%",
+                    150 => "150%",
+                    _ => "200%",
+                });
+                let chosen = prefs.universal_volume_level.unwrap_or(100);
+                let current = UNIVERSAL_LEVELS
+                    .iter()
+                    .position(|level| *level == chosen)
+                    .unwrap_or(3);
+                (
+                    tr("Universal Volume"),
+                    tr(UNIVERSAL_VOLUME_ABOUT),
+                    vec![
+                        form::heading(theme, tr("VOLUME")),
+                        choices_within(theme, &names, current, 480.0, |at| {
+                            pref(Pref::UniversalVolumeLevel(UNIVERSAL_LEVELS[at]))
+                        }),
+                        form::note(
+                            theme,
+                            tr("100% plays people as they come, as a volume slider's middle does."),
+                        ),
+                    ],
+                )
+            }
             Extra::ClientBlock => (
                 tr("Client Side Block"),
                 tr(CLIENT_BLOCK_ABOUT),

@@ -150,7 +150,7 @@ pub fn open_person_menu(
         listed(crate::settings::People::Silenced),
         listed(crate::settings::People::BypassUsers),
     );
-    let video_off = app.layout.voice.video_off_people.contains(user);
+    let video_off = crate::call::popups::person::video_hidden(app, user);
     let mut group = None;
     let rows: Vec<MenuRow> = choices
         .into_iter()

@@ -36,7 +36,12 @@ pub(super) fn call_sounds(before: &voice::State, after: &voice::State) -> Vec<Ef
             None
         }
         .or_else(|| stream_sound(before, after))
-        .or_else(|| viewer_sound(before, after));
+        .or_else(|| viewer_sound(before, after))
+        .or_else(|| {
+            crate::extras::camera_sounds()
+                .then(|| camera_sound(before, after))
+                .flatten()
+        });
     let mut effects: Vec<Effect> = sound.map(Effect::Sound).into_iter().collect();
     if crate::extras::screen_share_alert() {
         effects.extend(
@@ -167,6 +172,44 @@ fn stream_sound(before: &voice::State, after: &voice::State) -> Option<Sound> {
     if !after.is_subset(&before) {
         Some(Sound::StreamStart)
     } else if !before.is_subset(&after) {
+        Some(Sound::StreamStop)
+    } else {
+        None
+    }
+}
+
+/// Camera Sounds: someone else already in the call turning their camera on,
+/// as a stream starting sounds, or off, as one stopping.
+fn camera_sound(before: &voice::State, after: &voice::State) -> Option<Sound> {
+    if before.phase != Phase::Connected
+        || after.phase != Phase::Connected
+        || before.room != after.room
+    {
+        return None;
+    }
+    fn filming(state: &voice::State) -> HashSet<&str> {
+        state
+            .participants
+            .iter()
+            .filter(|person| !person.local && person.connected && person.video.is_some())
+            .map(|person| person.id.as_str())
+            .collect()
+    }
+    let present = |state: &voice::State, id: &str| {
+        state
+            .participants
+            .iter()
+            .any(|person| person.id == id && !person.local && person.connected)
+    };
+    let (was, now) = (filming(before), filming(after));
+    // Only those in the call before and after: arriving or going sounds
+    // as that.
+    if now
+        .difference(&was)
+        .any(|id| present(before, id))
+    {
+        Some(Sound::StreamStart)
+    } else if was.difference(&now).any(|id| present(after, id)) {
         Some(Sound::StreamStop)
     } else {
         None

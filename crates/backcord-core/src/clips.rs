@@ -33,9 +33,9 @@ mod mp4;
 mod voice;
 pub use voice::{allowed as voice_allowed, push as push_voice, set_allowed as set_voice};
 
-/// The clip lengths settings offer, in seconds, as Discord's: 30 seconds
-/// by default, up to 2 minutes.
-pub const LENGTHS: [u32; 3] = [30, 60, 120];
+/// The clip lengths settings offer, in seconds: Discord's, 30 seconds by
+/// default up to 2 minutes, then 3 and 5 minutes, which Discord's don't.
+pub const LENGTHS: [u32; 5] = [30, 60, 120, 180, 300];
 /// The most lines a clip is saved at that settings offer, as Discord's Clip
 /// Resolution: 0 for the stream's own.
 pub const RESOLUTIONS: [u32; 5] = [0, 480, 720, 1080, 1440];
@@ -44,7 +44,7 @@ pub const RESOLUTIONS: [u32; 5] = [0, 480, 720, 1080, 1440];
 pub const FRAME_RATES: [u32; 4] = [0, 15, 30, 60];
 /// What a recorder holds at most, whatever the stream's bitrate: past it,
 /// it starts again.
-const MOST_BYTES: usize = 384 << 20;
+const MOST_BYTES: usize = 768 << 20;
 
 /// The clip length chosen, 0 with clipping off; what a stream worker
 /// started from now keeps.

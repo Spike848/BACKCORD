@@ -757,6 +757,45 @@ fn others_going_live_and_ending_sounds_but_not_as_anyone_comes_or_goes_streaming
 }
 
 #[test]
+fn camera_sounds_tell_of_cameras_turned_on_and_off() {
+    let mut app = connected();
+    let person = |id: &str, local: bool, filming: bool| voice::Participant {
+        id: id.into(),
+        user: id.into(),
+        person: id.into(),
+        local,
+        muted: false,
+        deafened: false,
+        server_muted: false,
+        server_deafened: false,
+        speaking: false,
+        connected: true,
+        problem: None,
+        streaming: false,
+        video: filming.then(crate::picture::Feed::new),
+        avatar: None,
+        audience: false,
+        requested_to_speak: None,
+    };
+    let call = |filming: bool| voice::State {
+        phase: Phase::Connected,
+        room: Some("lounge".into()),
+        name: "Lounge".into(),
+        participants: vec![person("me", true, false), person("sam", false, filming)],
+        ..Default::default()
+    };
+    app.apply(Event::Voice(call(false)));
+    assert_eq!(sounds(&app.apply(Event::Voice(call(true)))), [], "off unless turned on");
+    app.apply(Event::Voice(call(false)));
+    crate::extras::test_camera_sounds(true);
+    let on = sounds(&app.apply(Event::Voice(call(true))));
+    let off = sounds(&app.apply(Event::Voice(call(false))));
+    crate::extras::test_camera_sounds(false);
+    assert_eq!(on, [Sound::StreamStart]);
+    assert_eq!(off, [Sound::StreamStop]);
+}
+
+#[test]
 fn screen_share_alert_tells_who_started_sharing() {
     let mut app = connected();
     let person = |id: &str, local: bool, streaming: bool| voice::Participant {

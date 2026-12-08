@@ -247,7 +247,9 @@ impl<'a> Page<'a> {
             .map(|&seconds| match seconds {
                 30 => tr("30 Seconds"),
                 60 => tr("1 Minute"),
-                _ => tr("2 Minutes"),
+                120 => tr("2 Minutes"),
+                180 => tr("3 Minutes"),
+                _ => tr("5 Minutes"),
             })
             .collect();
         let length = backcord_core::clips::LENGTHS
@@ -326,7 +328,7 @@ impl<'a> Page<'a> {
                 choices(theme, &lengths, length, |index| {
                     clips_message(ClipsEvent::Length(index))
                 }),
-                form::note(theme, tr("By default, clips are 30 seconds long.")),
+                form::note(theme, tr("By default, clips are 30 seconds long. Longer clips keep more of the stream in memory while clipping is on.")),
             ]),
             form::group([
                 form::heading(theme, tr("Clip Resolution")),

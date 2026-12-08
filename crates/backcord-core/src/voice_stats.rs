@@ -24,6 +24,12 @@ pub struct Kept {
     pub days: BTreeMap<String, BTreeMap<String, u64>>,
     #[serde(default)]
     pub names: BTreeMap<String, String>,
+    /// Seconds spent in calls with each person, by user id, and their last
+    /// name.
+    #[serde(default)]
+    pub people: BTreeMap<String, u64>,
+    #[serde(default)]
+    pub people_names: BTreeMap<String, String>,
 }
 
 /// Voice Stats as Settings shows them, in seconds.
@@ -34,6 +40,69 @@ pub struct Summary {
     pub total: u64,
     /// The rooms with the most time, most first: name and seconds.
     pub top: Vec<(String, u64)>,
+    /// The people with the most time together, most first: name and seconds.
+    pub people: Vec<(String, u64)>,
+}
+
+/// Those in the call with this account now: name and since when, by id.
+static WITH: Mutex<BTreeMap<String, (String, Instant)>> = Mutex::new(BTreeMap::new());
+
+/// Adds `seconds` with the person `id`, last named `name`.
+fn add_person(kept: &mut Kept, id: &str, name: &str, seconds: u64) {
+    *kept.people.entry(id.to_owned()).or_default() += seconds;
+    if !name.is_empty() {
+        kept.people_names.insert(id.to_owned(), name.to_owned());
+    }
+}
+
+fn write(kept: &Kept) {
+    let Some(path) = PATH.get() else {
+        return;
+    };
+    match serde_json::to_vec(kept) {
+        Ok(bytes) => {
+            if let Err(error) = std::fs::write(path, bytes) {
+                tracing::warn!(%error, "could not keep Voice Stats");
+            }
+        }
+        Err(error) => tracing::warn!(%error, "could not write Voice Stats"),
+    }
+}
+
+/// The others in the call with this account now, by user id and name:
+/// the time with those who went, or with everyone once the call ends
+/// (none), goes in the file.
+pub fn with_people(now: &[(String, String)]) {
+    let mut with = WITH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let gone: Vec<String> = with
+        .keys()
+        .filter(|id| !now.iter().any(|(person, _)| person == *id))
+        .cloned()
+        .collect();
+    if !gone.is_empty() {
+        let mut kept = read();
+        let mut changed = false;
+        for id in gone {
+            if let Some((name, since)) = with.remove(&id) {
+                let seconds = since.elapsed().as_secs();
+                if seconds > 0 {
+                    add_person(&mut kept, &id, &name, seconds);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            write(&kept);
+        }
+    }
+    if crate::extras::voice_stats() {
+        for (id, name) in now {
+            with.entry(id.clone())
+                .or_insert_with(|| (name.clone(), Instant::now()));
+        }
+    } else {
+        with.clear();
+    }
 }
 
 /// Keeps Voice Stats in the file at `path`.
@@ -76,19 +145,10 @@ pub fn in_call(now: Option<(&str, &str)>) {
     }
     if let Some((room, name, since)) = current.take() {
         let seconds = since.elapsed().as_secs();
-        if seconds > 0
-            && let Some(path) = PATH.get()
-        {
+        if seconds > 0 && PATH.get().is_some() {
             let mut kept = read();
             add(&mut kept, &today(), &room, &name, seconds);
-            match serde_json::to_vec(&kept) {
-                Ok(bytes) => {
-                    if let Err(error) = std::fs::write(path, bytes) {
-                        tracing::warn!(%error, "could not keep Voice Stats");
-                    }
-                }
-                Err(error) => tracing::warn!(%error, "could not write Voice Stats"),
-            }
+            write(&kept);
         }
     }
     if crate::extras::voice_stats() {
@@ -105,6 +165,13 @@ pub fn summary() -> Summary {
         .as_ref()
     {
         add(&mut kept, &today(), room, name, since.elapsed().as_secs());
+    }
+    for (id, (name, since)) in WITH
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+    {
+        add_person(&mut kept, id, name, since.elapsed().as_secs());
     }
     summarize(&kept, chrono::Local::now().date_naive())
 }
@@ -141,6 +208,22 @@ fn summarize(kept: &Kept, today: chrono::NaiveDate) -> Summary {
     top.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     top.truncate(10);
     summary.top = top;
+    let mut people: Vec<(String, u64)> = kept
+        .people
+        .iter()
+        .filter(|(_, seconds)| **seconds > 0)
+        .map(|(id, seconds)| {
+            let name = kept
+                .people_names
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| id.clone());
+            (name, *seconds)
+        })
+        .collect();
+    people.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    people.truncate(10);
+    summary.people = people;
     summary
 }
 
@@ -172,6 +255,20 @@ mod tests {
         assert_eq!(
             summary.top,
             vec![("Giochi".to_owned(), 3600), ("Generale".to_owned(), 660)]
+        );
+    }
+
+    #[test]
+    fn sums_the_time_with_each_person() {
+        let mut kept = Kept::default();
+        add_person(&mut kept, "1", "Sam", 120);
+        add_person(&mut kept, "2", "Ada", 600);
+        add_person(&mut kept, "1", "Sammy", 60);
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 6).expect("date");
+        let summary = summarize(&kept, today);
+        assert_eq!(
+            summary.people,
+            vec![("Ada".to_owned(), 600), ("Sammy".to_owned(), 180)]
         );
     }
 

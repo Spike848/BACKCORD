@@ -7772,3 +7772,52 @@ LINK IN THE ANSWER	LINK NELLA RISPOSTA
 For Zipline, Nest or any host that takes a file in a form, as ShareX's custom uploaders do. The link is read from the JSON answer at the dotted path given (files.0.url for Zipline); left empty, the whole answer is the link. The token is kept on this computer.	Per Zipline, Nest o qualsiasi host che riceve un file in un modulo, come i caricatori personalizzati di ShareX. Il link si legge dalla risposta JSON al percorso puntato indicato (files.0.url per Zipline); se vuoto, l'intera risposta è il link. Il token resta su questo computer.
 The host's upload address must start with https://.	L'indirizzo di caricamento dell'host deve iniziare con https://.
 The file is larger than 2 GB.	Il file supera i 2 GB.
+Force Mono	Forza mono
+Your Discord calls play the same sound in both ears, for one earbud or a mono speaker: voices panned or in stereo are folded to the middle.	Le chiamate Discord suonano uguali in entrambe le orecchie, per un solo auricolare o una cassa mono: le voci spostate o in stereo vengono riportate al centro.
+Solo Audio	Solo audio
+In calls you hear only the people you choose here; everyone else is silent for you until you turn it off. They aren't told.	Nelle chiamate senti solo le persone che scegli qui; tutti gli altri restano muti per te finché non lo spegni. Non vengono avvisati.
+Universal Volume	Volume universale
+Plays everyone in your calls at the one volume you choose here, in place of each person's own, including those who join later. Turn it off and each person's volume comes back.	Fa sentire tutti nelle tue chiamate allo stesso volume che scegli qui, al posto di quello di ciascuno, anche chi entra dopo. Spegnendolo torna il volume di ogni persona.
+Stereo Guard	Guardia stereo
+Silences, only for you, anyone in your Discord calls whose sound comes in stereo, panned or widened, as earrape and soundboard tricks often do, for 3 seconds after the last such sound.	Silenzia, solo per te, chi nelle chiamate Discord manda audio stereo, spostato o allargato, come fanno spesso earrape e trucchi da soundboard, per 3 secondi dopo l'ultimo suono del genere.
+Ignore Calls	Ignora chiamate
+Calls from the people and group DMs you choose here don't ring: the call still shows in the DM, to join if you want.	Le chiamate delle persone e dei gruppi che scegli qui non squillano: la chiamata resta visibile nel DM, per entrare se vuoi.
+Camera Sounds	Suoni webcam
+Plays a sound when someone in your call turns their camera on or off, as when a stream starts or stops.	Riproduce un suono quando qualcuno nella chiamata accende o spegne la webcam, come quando una diretta inizia o finisce.
+Fake Mute Detector	Rilevatore finto muto
+Marks, in the call and under the voice channel, anyone BACKCORD hears speaking while they show as muted or deafened: their client still sends their voice.	Segnala, nella chiamata e sotto il canale vocale, chi BACKCORD sente parlare mentre risulta mutato o silenziato: il suo client manda ancora la voce.
+Disable Cameras	Disattiva webcam
+Others' cameras in calls stay off for you, as Disable Video does, until you choose Enable Video in someone's menu. You don't receive them, which saves bandwidth.	Le webcam degli altri nelle chiamate restano spente per te, come con Disattiva video, finché non scegli Attiva video nel menu di qualcuno. Non le ricevi, e risparmi banda.
+Voice Double Click	Doppio clic vocale
+A voice channel in the channel list joins only with a double click, so a stray click doesn't put you in a call.	Nella lista canali si entra in un canale vocale solo con un doppio clic, così un clic per sbaglio non ti mette in chiamata.
+Full Avatar Tiles	Avatar a tutto riquadro
+A call's tile without a camera is filled by the person's avatar, with rounded corners, in place of a small circle.	Il riquadro di chi non ha la webcam è riempito dal suo avatar, con angoli arrotondati, invece di un piccolo cerchio.
+Click to Unmute	Clic per riattivare
+Someone you muted for yourself shows a red mark under the voice channel; a click on it unmutes them.	Chi hai silenziato per te mostra un segno rosso sotto il canale vocale; un clic sopra lo riattiva.
+PEOPLE AND GROUPS	PERSONE E GRUPPI
+User IDs, or group DM IDs, separated by commas. Copy ID is in the menus with Developer Mode on.	ID utente o ID di gruppi DM, separati da virgole. Copia ID è nei menu con la Modalità sviluppatore attiva.
+VOLUME	VOLUME
+100% plays people as they come, as a volume slider's middle does.	100% fa sentire le persone così come arrivano, come il centro di un cursore del volume.
+Speaking while muted	Parla pur essendo mutato
+Muted for you: click to unmute	Silenziato per te: clic per riattivare
+TOP PEOPLE	PERSONE PIÙ FREQUENTI
+Counts how long you spend in voice, by channel and by day, and with each person, only on this PC. Its panel shows today, the last 7 days, the total, your top channels and the people you spend the most time with.	Conta quanto tempo passi in vocale, per canale e per giorno, e con ciascuna persona, solo su questo PC. Il pannello mostra oggi, gli ultimi 7 giorni, il totale, i canali più usati e le persone con cui passi più tempo.
+3 Minutes	3 minuti
+5 Minutes	5 minuti
+By default, clips are 30 seconds long. Longer clips keep more of the stream in memory while clipping is on.	Di norma le clip durano 30 secondi. Le clip più lunghe tengono in memoria più diretta mentre le clip sono attive.
+Random Voice	Vocale a caso
+Join a Random Voice Channel	Entra in un canale vocale a caso
+Adds Join a Random Voice Channel to the command palette (Ctrl+Shift+K): it joins one of the open server's voice channels you may join, one with people in it when there is.	Aggiunge Entra in un canale vocale a caso alla palette dei comandi (Ctrl+Shift+K): entra in uno dei canali vocali del server aperto in cui puoi entrare, uno con persone dentro quando c'è.
+Mic Test Button	Pulsante test microfono
+Mic Test	Test microfono
+Adds a button to your account card, by Settings, that opens Voice & Video and starts the mic test: you hear your microphone back as others would. A second click stops it.	Aggiunge un pulsante al riquadro del tuo account, accanto a Impostazioni, che apre Voce e video e avvia il test del microfono: senti il tuo microfono come lo sentirebbero gli altri. Un secondo clic lo ferma.
+Record My Mic	Registra il mio microfono
+Record My Microphone	Registra il mio microfono
+Adds Record My Microphone to the command palette (Ctrl+Shift+K): it records your microphone, in or out of calls, until you choose it again, up to 20 minutes, and saves it in Downloads as an .ogg file. Only your own voice is recorded.	Aggiunge Registra il mio microfono alla palette dei comandi (Ctrl+Shift+K): registra il tuo microfono, in chiamata o fuori, finché non lo scegli di nuovo, fino a 20 minuti, e lo salva in Download come file .ogg. Viene registrata solo la tua voce.
+Recording your microphone: choose Record My Microphone again to stop and save it.	Registrazione del microfono in corso: scegli di nuovo Registra il mio microfono per fermarla e salvarla.
+The microphone recorded nothing.	Il microfono non ha registrato nulla.
+Couldn't find the Downloads folder.	Cartella Download non trovata.
+Bigger Stream Preview	Anteprima stream più grande
+The stream's preview that Stream Peek shows over LIVE in the channel list is twice as large: 640 by 360.	L'anteprima dello stream che Stream Peek mostra sopra LIVE nella lista canali è grande il doppio: 640 per 360.
+Voice Buttons	Pulsanti vocali
+Someone under the pointer in a voice channel's list shows two buttons: Message, which opens your DM with them, and Mute or Unmute, only for you.	Chi sta sotto il puntatore nella lista di un canale vocale mostra due pulsanti: Messaggio, che apre il DM con lui, e Silenzia o Riattiva, solo per te.

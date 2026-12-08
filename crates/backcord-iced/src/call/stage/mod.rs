@@ -28,7 +28,7 @@ use crate::{
 
 mod layout;
 pub use layout::{
-    CORNER, Focus, Pip, Slot, Stage, share_status, shown_at, speaking, status, tiles,
+    CORNER, Focus, Pip, Slot, Stage, fake_muted, share_status, shown_at, speaking, status, tiles,
 };
 
 /// The room a voice channel's stage leaves for the line over it and the
@@ -159,9 +159,12 @@ pub fn stage(app: &App) -> (Vec<Slot>, Option<usize>, Vec<Rectangle>, f32) {
 /// Own Camera, Show Non-Video Participants).
 pub fn staged(app: &App) -> Stage<'_> {
     let voice = &app.layout.voice;
-    Stage::of(&app.client.state().voice)
-        .video_off(&voice.video_off_people)
-        .hiding(
+    let mut stage = Stage::of(&app.client.state().voice).video_off(&voice.video_off_people);
+    // Disable Cameras: only those let through show.
+    if app.layout.prefs.disable_cameras.unwrap_or(false) {
+        stage = stage.video_on(&voice.video_on_people);
+    }
+    stage.hiding(
             !voice.show_self_video.unwrap_or(true),
             !voice.show_non_video.unwrap_or(true),
         )
@@ -281,7 +284,7 @@ pub fn place_videos(app: &mut App) {
             continue;
         };
         // Turned off here: not made, so the call isn't asked for it.
-        if app.layout.voice.video_off_people.contains(&person.person) {
+        if !person.local && crate::call::popups::person::video_hidden(app, &person.person) {
             feed.show_at(None);
             feed.show_large(false);
             continue;
@@ -919,7 +922,8 @@ fn stage_tile(
             // its own. A camera turned off here shows their picture, its
             // mark at their name.
             let video_off = person.video.is_some()
-                && app.layout.voice.video_off_people.contains(&person.person);
+                && !person.local
+                && crate::call::popups::person::video_hidden(app, &person.person);
             let filmed = person.video.as_ref().filter(|_| !video_off).and_then(|_| {
                 // Speaking, its tile glows round its ring (below).
                 let ringed = speaking(person) && !app.video.zoomed(&person.id);
@@ -939,6 +943,22 @@ fn stage_tile(
                     radius,
                 );
                 (container(loading).id(CAMERA_LOADING).into(), None)
+            } else if app.layout.prefs.full_avatar_tiles.unwrap_or(false) {
+                // Full Avatar Tiles: the avatar fills the tile's height,
+                // its corners rounded as the tile's.
+                let opacity = if person.connected { 1.0 } else { 0.5 };
+                let side = size.height.min(size.width).floor().max(16.0);
+                let avatar = app.ctx().avatar(
+                    person.avatar.as_deref(),
+                    &person.user,
+                    side,
+                    tile::RADIUS,
+                    opacity,
+                );
+                (
+                    container(avatar).center(Length::Fill).into(),
+                    Some(tile_ground(app, &person.person, person.avatar.as_deref())),
+                )
             } else {
                 // Their picture until their camera's first frame, as
                 // without one; a camera whose frames stop keeps its
@@ -1300,6 +1320,13 @@ pub fn person_marks(
     }
     if video_off {
         marks.push((Icon::VideoOff, tile::MARK, None));
+    }
+    if app.layout.prefs.fake_mute_detector.unwrap_or(false) && fake_muted(person) {
+        marks.push((
+            Icon::TriangleAlert,
+            danger,
+            Some(backcord_iced_kit::i18n::tr("Speaking while muted")),
+        ));
     }
     if crate::call::stage_channel::moderates(app, &person.id) {
         marks.push((

@@ -585,11 +585,7 @@ fn sharing_line<'a>(
                 .font(BOLD)
                 .color(theme.text)
                 .wrapping(text::Wrapping::None),
-            text(words)
-                .size(14)
-                .line_height(text::LineHeight::Absolute(16.0.into()))
-                .color(theme.muted)
-                .wrapping(text::Wrapping::None),
+            watchers_tip(ctx, voice, sharing, words),
         ]
         .width(Length::Fill)
         .clip(true),
@@ -604,6 +600,46 @@ fn sharing_line<'a>(
     ]
     .align_y(Alignment::Center)
     .into()
+}
+
+/// The stream's line under Your screen; while people watch, their names
+/// in its tooltip.
+fn watchers_tip<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    voice: &'a voice::State,
+    sharing: &'a voice::Sharing,
+    words: String,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let line = text(words)
+        .size(14)
+        .line_height(text::LineHeight::Absolute(16.0.into()))
+        .color(theme.muted)
+        .wrapping(text::Wrapping::None);
+    let names = watcher_names(voice, sharing);
+    if names.is_empty() {
+        return line.into();
+    }
+    iced::widget::tooltip(
+        line,
+        controls::tip(
+            theme,
+            backcord_iced_kit::i18n::t(format!("Watching: {}", names.join(", "))),
+        ),
+        iced::widget::tooltip::Position::Top,
+    )
+    .gap(6)
+    .into()
+}
+
+/// Who watches this account's stream, by name as the call lists them.
+pub fn watcher_names<'a>(voice: &'a voice::State, sharing: &voice::Sharing) -> Vec<&'a str> {
+    voice
+        .participants
+        .iter()
+        .filter(|person| !person.local && sharing.viewers.contains(&person.id))
+        .map(|person| person.user.as_str())
+        .collect()
 }
 
 /// VC Panel Settings: for the microphone and then the speakers, the device
