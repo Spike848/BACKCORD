@@ -1409,3 +1409,64 @@ fn forward_greys_places_that_refuse_and_finds_friends_without_a_dm() {
     });
     assert!(forwarded, "forwarded to Sam");
 }
+
+#[test]
+fn compose_mode_breaks_on_enter_and_sends_on_ctrl_enter() {
+    let (mut app, _folder) = preview();
+    app.layout.prefs.compose_mode = Some(true);
+    let before = app.client.state().messages.len();
+    interact(&mut app, |ui| {
+        ui.click(Id::new(COMPOSER)).expect("the composer");
+        ui.typewrite("one");
+        ui.tap_key(keyboard::Key::Named(key::Named::Enter));
+        ui.typewrite("two");
+    });
+    assert_eq!(
+        app.client.state().messages.len(),
+        before,
+        "Enter sent nothing"
+    );
+    interact(&mut app, |ui| {
+        ui.click(Id::new(COMPOSER)).expect("the composer");
+        chord(ui, key::Named::Enter, keyboard::Modifiers::CTRL);
+    });
+    let sent = app.client.state().messages.last().expect("sent").clone();
+    assert_eq!(sent.body, "one\ntwo");
+}
+
+#[test]
+fn repeat_message_in_the_menu_sends_the_text_again() {
+    let (mut app, _folder) = preview();
+    interact(&mut app, |ui| right_click(ui, RILEYS));
+    assert!(
+        !shows(&app, "Repeat Message"),
+        "off, the menu doesn't offer it"
+    );
+    app.win.menu = None;
+    app.layout.prefs.repeat_message = Some(true);
+    interact(&mut app, |ui| right_click(ui, RILEYS));
+    interact(&mut app, |ui| {
+        ui.click("Repeat Message").expect("Repeat Message");
+    });
+    let sent = app.client.state().messages.last().expect("sent").clone();
+    assert!(sent.own);
+    assert_eq!(sent.body, RILEYS);
+}
+
+#[test]
+fn chat_buttons_show_the_custom_commands_over_the_composer() {
+    let (mut app, _folder) = preview();
+    app.layout.prefs.custom_commands = Some("hi = Hello all; bye = See you".into());
+    assert!(!shows(&app, "/hi"));
+    app.layout.prefs.chat_buttons = Some(true);
+    assert!(shows(&app, "/hi") && shows(&app, "/bye"));
+    let before = app.client.state().messages.len();
+    interact(&mut app, |ui| {
+        ui.click("/bye").expect("the button");
+    });
+    assert_eq!(
+        app.client.state().messages.len(),
+        before + 1,
+        "a click sends"
+    );
+}

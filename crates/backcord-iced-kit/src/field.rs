@@ -498,6 +498,8 @@ pub struct Field<'a, M> {
     single: bool,
     /// Enter breaks the line rather than sending, as in a plain text box.
     breaks: bool,
+    /// Compose Mode: Enter breaks the line and Ctrl+Enter sends.
+    compose: bool,
     /// Ctrl+V asks the app (`Event::Paste`).
     pastes: bool,
     /// Tab and Backspace at its start go to the app.
@@ -583,6 +585,7 @@ impl<'a, M: Clone> Field<'a, M> {
             lines: 10.0,
             single: false,
             breaks: false,
+            compose: false,
             pastes: false,
             tabs: false,
             enabled: true,
@@ -666,6 +669,13 @@ impl<'a, M: Clone> Field<'a, M> {
     pub fn single(mut self) -> Self {
         self.single = true;
         self.lines = 1.0;
+        self
+    }
+
+    /// With `on`, Enter breaks the line, as Shift+Enter does, and
+    /// Ctrl+Enter sends.
+    pub fn compose_mode(mut self, on: bool) -> Self {
+        self.compose = on;
         self
     }
 
@@ -1363,7 +1373,10 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                 };
                 match (named, latin) {
                     (Some(key::Named::Enter), _) => {
-                        if (modifiers.shift() || self.breaks) && !self.single {
+                        if self.compose && command && !self.single {
+                            return publish(shell, Event::Send);
+                        } else if (modifiers.shift() || self.breaks || self.compose) && !self.single
+                        {
                             edit(&mut inner, Kind::Other, Action::Edit(Edit::Enter));
                             self.edited(&inner, shell);
                         } else if !command && !modifiers.alt() {

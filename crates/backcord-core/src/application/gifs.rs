@@ -140,6 +140,10 @@ impl Application {
         }
         let picker = &mut self.state.gifs;
         picker.open = true;
+        // Better GIF Picker, in Plugins: it opens on the favourites.
+        if crate::compose_plus::with(|config| config.gif_favorites) {
+            picker.view = GifView::Favorites;
+        }
         let mut effects = vec![];
         if picker.categories.is_empty() && !picker.home_loading {
             picker.home_loading = true;

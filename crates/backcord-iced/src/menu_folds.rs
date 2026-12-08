@@ -194,6 +194,7 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         MenuAct::MoveTo => Fold::Voice,
         MenuAct::AddReaction
         | MenuAct::Reply
+        | MenuAct::Repeat(_)
         | MenuAct::Edit
         | MenuAct::CopyText
         | MenuAct::CopyExpressions

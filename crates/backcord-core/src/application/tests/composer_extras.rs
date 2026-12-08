@@ -222,3 +222,97 @@ fn a_scheduled_message_waits_for_its_time_then_goes() {
     assert_eq!(body, "eight");
     assert!(app.state.scheduled.list.is_empty() && app.state.scheduled.missed.is_empty());
 }
+
+/// Composer plug-ins (`crate::compose_plus`) set for one test.
+fn plus(config: crate::compose_plus::Config) {
+    crate::compose_plus::set(config);
+}
+
+#[test]
+fn custom_commands_word_guard_and_signature_change_what_goes() {
+    let mut app = discord_channel();
+    plus(crate::compose_plus::Config {
+        commands: crate::compose_plus::parse_commands("hi = Hello all"),
+        guard_words: crate::compose_plus::parse_words("darn"),
+        signature: "- A".into(),
+        ..Default::default()
+    });
+    app.dispatch(Action::SetDraft("/hi darn it".into()));
+    let Command::Send { body, .. } = send_command(app.dispatch(Action::Send)) else {
+        unreachable!()
+    };
+    assert_eq!(body, "Hello all \\*\\*\\*\\* it\n- A");
+    app.state.sending = None;
+    plus(crate::compose_plus::Config {
+        guard_words: vec!["darn".into()],
+        guard_blocks: true,
+        ..Default::default()
+    });
+    app.dispatch(Action::SetDraft("darn".into()));
+    assert!(
+        app.dispatch(Action::Send).is_empty(),
+        "Word Guard blocks it"
+    );
+    assert!(app.state.notice.is_some());
+    plus(Default::default());
+}
+
+#[test]
+fn plus_reacts_and_sed_edit_act_on_messages_there() {
+    let mut app = discord_channel();
+    plus(crate::compose_plus::Config {
+        plus_reacts: true,
+        sed: true,
+        ..Default::default()
+    });
+    app.dispatch(Action::SetDraft("++👍".into()));
+    let effects = app.dispatch(Action::Send);
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Backend(Command::Send { .. }))),
+        "a reaction, not a message"
+    );
+    assert_eq!(app.state.draft(), "", "the draft goes");
+    app.dispatch(Action::SetDraft("s/Body/Text/".into()));
+    let effects = app.dispatch(Action::Send);
+    let edited = effects.iter().find_map(|effect| match effect {
+        Effect::Backend(Command::Edit { item, body, .. }) => Some((item.clone(), body.clone())),
+        _ => None,
+    });
+    assert_eq!(edited, Some(("d:6".into(), "Text of d:6".into())));
+    assert_eq!(app.state.draft(), "");
+    plus(Default::default());
+}
+
+#[test]
+fn message_burst_joins_the_last_and_repeat_sends_again() {
+    let mut app = discord_channel();
+    plus(crate::compose_plus::Config {
+        burst_secs: 60,
+        ..Default::default()
+    });
+    app.dispatch(Action::SetDraft("first".into()));
+    send_command(app.dispatch(Action::Send));
+    app.state.sending = None;
+    app.dispatch(Action::SetDraft("more".into()));
+    let effects = app.dispatch(Action::Send);
+    let edited = effects.iter().find_map(|effect| match effect {
+        Effect::Backend(Command::Edit { body, .. }) => Some(body.clone()),
+        _ => None,
+    });
+    assert_eq!(edited.as_deref(), Some("Body of d:6\nmore"));
+    app.state.sending = None;
+    plus(Default::default());
+    app.dispatch(Action::SetDraft("kept".into()));
+    let Command::Send { body, reply, .. } = send_command(app.dispatch(Action::RepeatMessage {
+        item: "d:5".into(),
+        reply: true,
+    })) else {
+        unreachable!()
+    };
+    assert_eq!(body, "Body of d:5");
+    assert_eq!(reply.as_deref(), Some("d:5"));
+    assert_eq!(app.state.draft(), "kept", "the composer keeps its text");
+    assert!(app.state.compose().is_none());
+}

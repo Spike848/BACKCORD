@@ -343,6 +343,7 @@ impl App {
         crate::settings::apply_local_decoration(&layout.prefs);
         crate::settings::timed_messages(&layout.prefs);
         crate::settings::apply_composing(&layout.prefs);
+        crate::settings::apply_compose_plus(&layout.prefs);
         crate::settings::apply_quick_tools(&layout.prefs);
         backcord_core::extras::set_account_windows(layout.prefs.account_windows.unwrap_or(false));
         backcord_core::extras::set_reveal_links(layout.prefs.reveal_links.unwrap_or(false));

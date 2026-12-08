@@ -195,6 +195,8 @@ pub enum MenuAct {
     ViewReactions,
     Edit,
     Reply,
+    /// Repeat Message, in Plugins: the text sent again; `true` as a reply.
+    Repeat(bool),
     Forward,
     /// The messages a text selection runs through, forwarded together.
     ForwardSelection,
@@ -580,6 +582,22 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
             backcord_iced_kit::i18n::tr("Reply"),
             Icon::Reply,
         ));
+    }
+    // Repeat Message, in Plugins.
+    if writes && !message.body.trim().is_empty() && app.layout.prefs.repeat_message.unwrap_or(false)
+    {
+        rows.push(row(
+            MenuAct::Repeat(false),
+            backcord_iced_kit::i18n::tr("Repeat Message"),
+            Icon::Forward,
+        ));
+        if message.can_reply {
+            rows.push(row(
+                MenuAct::Repeat(true),
+                backcord_iced_kit::i18n::tr("Repeat as Reply"),
+                Icon::Reply,
+            ));
+        }
     }
     if message.can_forward && crate::forward::allowed(app.client.state()) {
         rows.push(row(
@@ -1270,6 +1288,10 @@ pub fn act(
         MenuAct::Edit => crate::edit::begin_edit(app, item),
         MenuAct::Reply => {
             app.client.dispatch(Action::Reply(item));
+            Task::batch([app.sync(), focus])
+        }
+        MenuAct::Repeat(reply) => {
+            app.client.dispatch(Action::RepeatMessage { item, reply });
             Task::batch([app.sync(), focus])
         }
         MenuAct::CopyText => {

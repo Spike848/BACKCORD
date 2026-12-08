@@ -504,6 +504,12 @@ impl Picker {
         if matches!(self.target, Target::Composer | Target::Edit) {
             return Task::none();
         }
+        // Keep Picker Open, in Plugins: open for the next reaction.
+        if matches!(self.target, Target::React(..))
+            && cx.layout.prefs.keep_picker_open.unwrap_or(false)
+        {
+            return Task::none();
+        }
         self.ask_close(cx)
     }
 }

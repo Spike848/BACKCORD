@@ -344,7 +344,8 @@ impl Picker {
     pub(super) fn gif_pick(&mut self, index: usize, cx: &mut Cx<'_>) -> Task<Message> {
         let action = match self.gif_item(index) {
             Some(Item::Gif { url, .. }) => {
-                let insert = cx.modifiers.shift();
+                // GIF Paste, in Plugins: in the composer unless Shift.
+                let insert = cx.modifiers.shift() != cx.layout.prefs.gif_paste.unwrap_or(false);
                 let action = Action::PickGif {
                     url: url.clone(),
                     insert,
