@@ -1,11 +1,119 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="880" viewBox="0 0 900 880">
-<defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#b30000"/><stop offset="0.55" stop-color="#e02424"/><stop offset="1" stop-color="#ff7a00"/></linearGradient>
-<clipPath id="c"><rect width="900" height="880" rx="14"/></clipPath>
-<style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.n{font-size:15px;font-weight:700;fill:#ff4d4d}.d{font-size:14px;fill:#e6e6e6}.h{font-size:24px;font-weight:800;fill:#fff;letter-spacing:.5px}.c{font-size:15px;font-weight:700;fill:#fff;opacity:.9}.th{font-size:12px;font-weight:700;fill:#ff8a8a;letter-spacing:1.5px}</style></defs>
-<g clip-path="url(#c)"><rect width="900" height="880" fill="#050505"/>
-<rect width="900" height="58" fill="url(#g)"/>
-<text x="22" y="38" class="h">MESSAGGI E CHAT</text><text x="878" y="37" class="c" text-anchor="end">15 funzioni</text>
-<rect y="58" width="900" height="34" fill="#1a0505"/><text x="22" y="80" class="th">FUNZIONE</text><text x="262" y="80" class="th">COSA FA</text>
-<rect x="2" y="92" width="896" height="60" fill="#0a0a0a"/><text x="22" y="118" class="n">Chat completa</text><text x="262" y="118" class="d">Server, canali, DM, gruppi, thread, forum, sondaggi, reazioni, emoji, sticker e</text><text x="262" y="137" class="d">GIF.</text><rect x="2" y="152" width="896" height="79" fill="#121212"/><text x="22" y="178" class="n">Formattazione del testo</text><text x="262" y="178" class="d">Pannello Aa: grassetto, corsivo, sottolineato, barrato, spoiler, codice,</text><text x="262" y="197" class="d">citazioni, elenchi e stili speciali (maiuscoletto, capovolto, leet, larghezza</text><text x="262" y="216" class="d">piena…).</text><rect x="2" y="231" width="896" height="41" fill="#0a0a0a"/><text x="22" y="257" class="n">Anteprima messaggio</text><text x="262" y="257" class="d">Sopra la casella vedi il messaggio già formattato come apparirà.</text><rect x="2" y="272" width="896" height="41" fill="#121212"/><text x="22" y="298" class="n">Messaggi vocali</text><text x="262" y="298" class="d">Registri, riascolti e invii dalla chat.</text><rect x="2" y="313" width="896" height="60" fill="#0a0a0a"/><text x="22" y="339" class="n">Esporta chat</text><text x="262" y="339" class="d">Un canale, una DM o un gruppo in TXT, HTML o JSON, anche con tutti i file</text><text x="262" y="358" class="d">scaricati.</text><rect x="2" y="373" width="896" height="41" fill="#121212"/><text x="22" y="399" class="n">Traduzione</text><text x="262" y="399" class="d">Traduci i messaggi e traduci prima di inviare.</text><rect x="2" y="414" width="896" height="41" fill="#0a0a0a"/><text x="22" y="440" class="n">Controllo ortografico</text><text x="262" y="440" class="d">Segnala gli errori mentre scrivi.</text><rect x="2" y="455" width="896" height="41" fill="#121212"/><text x="22" y="481" class="n">Segnalibri e promemoria</text><text x="262" y="481" class="d">Salva messaggi e fatti ricordare di rispondere.</text><rect x="2" y="496" width="896" height="41" fill="#0a0a0a"/><text x="22" y="522" class="n">Menzioni recenti</text><text x="262" y="522" class="d">Ritrova chi ti ha menzionato; Segna come non letto e link ai messaggi.</text><rect x="2" y="537" width="896" height="41" fill="#121212"/><text x="22" y="563" class="n">Schede degli inviti</text><text x="262" y="563" class="d">Gli inviti nei messaggi diventano schede: entri con un clic.</text><rect x="2" y="578" width="896" height="41" fill="#0a0a0a"/><text x="22" y="604" class="n">Comandi e app</text><text x="262" y="604" class="d">Comandi slash, pulsanti, menu e moduli dei bot, dadi e comandi integrati.</text><rect x="2" y="619" width="896" height="60" fill="#121212"/><text x="22" y="645" class="n">Cambio rapido</text><text x="262" y="645" class="d">Il Quick Switcher salta a server, canali e persone, anche incollando l'ID di un</text><text x="262" y="664" class="d">utente.</text><rect x="2" y="679" width="896" height="41" fill="#0a0a0a"/><text x="22" y="705" class="n">Mostra i secondi</text><text x="262" y="705" class="d">Gli orari dei messaggi con i secondi.</text><rect x="2" y="720" width="896" height="79" fill="#121212"/><text x="22" y="746" class="n">Colori nei blocchi di</text><text x="22" y="765" class="n">codice</text><text x="262" y="746" class="d">Il codice in un blocco che indica il linguaggio, come ```rust, ```py o ```json,</text><text x="262" y="765" class="d">mostra parole chiave, stringhe, commenti e numeri a colori, come in un editor di</text><text x="262" y="784" class="d">codice.</text><rect x="2" y="799" width="896" height="79" fill="#0a0a0a"/><text x="22" y="825" class="n">Tabelle Markdown</text><text x="262" y="825" class="d">Una tabella scritta come su GitHub, con le celle tra | e una riga di trattini</text><text x="262" y="844" class="d">sotto la prima, si vede come tabella, con le colonne allineate come dicono i</text><text x="262" y="863" class="d">trattini (:-: al centro, --: a destra).</text></g>
-<rect x="1" y="1" width="898" height="878" rx="14" fill="none" stroke="#e02424" stroke-width="2"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1340" viewBox="0 0 1200 1340">
+<defs>
+  <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#8f0710"/>
+    <stop offset=".48" stop-color="#df160d"/>
+    <stop offset="1" stop-color="#ff6500"/>
+  </linearGradient>
+  <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ff3b22"/>
+    <stop offset=".55" stop-color="#a80b13"/>
+    <stop offset="1" stop-color="#ff7a12"/>
+  </linearGradient>
+  <linearGradient id="flame" x1="0" y1="1" x2="0" y2="0">
+    <stop offset="0" stop-color="#ff2600" stop-opacity="0"/>
+    <stop offset=".55" stop-color="#ff3b00" stop-opacity=".42"/>
+    <stop offset="1" stop-color="#ffb000" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ffcc58"/>
+    <stop offset=".5" stop-color="#ff5a16"/>
+    <stop offset="1" stop-color="#b30c12"/>
+  </linearGradient>
+  <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+    <feGaussianBlur stdDeviation="7" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="soft" x="-20%" y="-60%" width="140%" height="220%">
+    <feGaussianBlur stdDeviation="3" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <pattern id="grain" width="38" height="38" patternUnits="userSpaceOnUse">
+    <circle cx="4" cy="8" r="1" fill="#ff6a24" opacity=".14"/>
+    <circle cx="27" cy="29" r=".8" fill="#ffb34a" opacity=".12"/>
+  </pattern>
+  <clipPath id="clip"><rect x="10" y="10" width="1180" height="1320" rx="20"/></clipPath>
+  <style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.h{font-size:30px;font-weight:800;fill:#fff;letter-spacing:1px}.c{font-size:18px;font-weight:700;fill:#ffe3c8}.th{font-size:14px;font-weight:700;fill:#ff9a6a;letter-spacing:2px}.n{font-size:19px;font-weight:700;fill:#ff5a3c}.d{font-size:17px;fill:#ece4e1}</style>
+</defs>
+
+<rect width="1200" height="1340" fill="#090708"/>
+<g opacity=".65" filter="url(#glow)">
+  <path d="M0 180 C35 130 12 95 58 45 C54 115 102 117 87 180 C127 130 116 84 158 20 C157 100 195 118 177 180Z" fill="url(#flame)"/>
+  <path d="M1040 180 C1082 120 1050 86 1104 22 C1097 108 1150 119 1133 180 C1170 130 1168 82 1200 48 L1200 200Z" fill="url(#flame)"/>
+  <path d="M0 1340 C35 1275 15 1235 65 1190 C57 1265 105 1277 88 1340Z" fill="url(#flame)"/>
+  <path d="M1110 1340 C1148 1270 1120 1235 1175 1183 C1166 1265 1200 1279 1200 1340Z" fill="url(#flame)"/>
+</g>
+
+<g clip-path="url(#clip)">
+  <rect x="10" y="10" width="1180" height="1320" rx="20" fill="#0b090a"/>
+  <rect x="10" y="10" width="1180" height="76" fill="url(#header)"/>
+  <rect x="10" y="10" width="1180" height="1320" fill="url(#grain)" opacity=".7"/>
+  <path d="M34 28 H1165" stroke="#ffb15c" stroke-opacity=".28" stroke-width="1"/>
+  <path d="M34 68 H1165" stroke="#ffb15c" stroke-opacity=".25" stroke-width="1"/>
+  <text x="40" y="59" class="h" filter="url(#soft)">MESSAGGI E CHAT</text><text x="1160" y="57" class="c" text-anchor="end">15 funzioni</text>
+  <rect x="12" y="86" width="1176" height="46" fill="#19090b"/>
+  <text x="52" y="115" class="th">FUNZIONE</text><text x="362" y="115" class="th">COSA FA</text>
+  <rect x="12" y="132" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="176" class="n">Chat completa</text><text x="362" y="176" class="d">Server, canali, DM, gruppi, thread, forum, sondaggi, reazioni, emoji, sticker e GIF.</text>
+  <rect x="12" y="210" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="243" class="n">Formattazione del testo</text><text x="362" y="243" class="d">Pannello Aa: grassetto, corsivo, sottolineato, barrato, spoiler, codice, citazioni,</text><text x="362" y="266" class="d">elenchi e stili speciali (maiuscoletto, capovolto, leet, larghezza piena…).</text>
+  <rect x="12" y="288" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="332" class="n">Anteprima messaggio</text><text x="362" y="332" class="d">Sopra la casella vedi il messaggio già formattato come apparirà.</text>
+  <rect x="12" y="366" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="410" class="n">Messaggi vocali</text><text x="362" y="410" class="d">Registri, riascolti e invii dalla chat.</text>
+  <rect x="12" y="444" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="488" class="n">Esporta chat</text><text x="362" y="488" class="d">Un canale, una DM o un gruppo in TXT, HTML o JSON, anche con tutti i file scaricati.</text>
+  <rect x="12" y="522" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="566" class="n">Traduzione</text><text x="362" y="566" class="d">Traduci i messaggi e traduci prima di inviare.</text>
+  <rect x="12" y="600" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="644" class="n">Controllo ortografico</text><text x="362" y="644" class="d">Segnala gli errori mentre scrivi.</text>
+  <rect x="12" y="678" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="722" class="n">Segnalibri e promemoria</text><text x="362" y="722" class="d">Salva messaggi e fatti ricordare di rispondere.</text>
+  <rect x="12" y="756" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="800" class="n">Menzioni recenti</text><text x="362" y="800" class="d">Ritrova chi ti ha menzionato; Segna come non letto e link ai messaggi.</text>
+  <rect x="12" y="834" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="878" class="n">Schede degli inviti</text><text x="362" y="878" class="d">Gli inviti nei messaggi diventano schede: entri con un clic.</text>
+  <rect x="12" y="912" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="956" class="n">Comandi e app</text><text x="362" y="956" class="d">Comandi slash, pulsanti, menu e moduli dei bot, dadi e comandi integrati.</text>
+  <rect x="12" y="990" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1023" class="n">Cambio rapido</text><text x="362" y="1023" class="d">Il Quick Switcher salta a server, canali e persone, anche incollando l'ID di un</text><text x="362" y="1046" class="d">utente.</text>
+  <rect x="12" y="1068" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1112" class="n">Mostra i secondi</text><text x="362" y="1112" class="d">Gli orari dei messaggi con i secondi.</text>
+  <rect x="12" y="1146" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1179" class="n">Colori nei blocchi di</text><text x="52" y="1202" class="n">codice</text><text x="362" y="1179" class="d">Il codice in un blocco che indica il linguaggio, come ```rust, ```py o ```json, mostra</text><text x="362" y="1202" class="d">parole chiave, stringhe, commenti e numeri a colori, come in un editor di codice.</text>
+  <rect x="12" y="1224" width="1176" height="104" fill="#100d0e"/>
+  <text x="52" y="1257" class="n">Tabelle Markdown</text><text x="362" y="1257" class="d">Una tabella scritta come su GitHub, con le celle tra | e una riga di trattini sotto la</text><text x="362" y="1280" class="d">prima, si vede come tabella, con le colonne allineate come dicono i trattini (:-: al</text><text x="362" y="1303" class="d">centro, --: a destra).</text>
+  <path d="M340 86 V1330" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
+  <path d="M12 132 H1188" stroke="#b52a1c" stroke-opacity=".45"/>
+  <g stroke="#64201b" stroke-opacity=".35" stroke-width="1">
+    <path d="M12 210 H1188 M12 288 H1188 M12 366 H1188 M12 444 H1188 M12 522 H1188 M12 600 H1188 M12 678 H1188 M12 756 H1188 M12 834 H1188 M12 912 H1188 M12 990 H1188 M12 1068 H1188 M12 1146 H1188 M12 1224 H1188"/>
+  </g>
+  <g fill="url(#gold)" opacity=".85" filter="url(#glow)">
+    <path d="M31 170 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 237 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 326 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 404 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 482 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 560 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 638 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 716 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 794 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 872 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 950 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1017 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1106 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1173 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1251 l5 -8 l5 8 l-5 8Z"/>
+  </g>
+  <path d="M0 1329 C160 1305 220 1345 365 1325 S620 1305 770 1328 S1030 1350 1200 1315" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
+</g>
+
+<rect x="10" y="10" width="1180" height="1320" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
+<rect x="10" y="10" width="1180" height="1320" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
+<rect x="17" y="17" width="1166" height="1306" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
+
+<g fill="#ffb33f" filter="url(#glow)">
+  <circle cx="27" cy="27" r="2.5"/><circle cx="1173" cy="27" r="2.5"/>
+  <circle cx="27" cy="1313" r="2.5"/><circle cx="1173" cy="1313" r="2.5"/>
+</g>
 </svg>

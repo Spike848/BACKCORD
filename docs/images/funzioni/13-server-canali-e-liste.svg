@@ -1,11 +1,125 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1152" viewBox="0 0 900 1152">
-<defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#b30000"/><stop offset="0.55" stop-color="#e02424"/><stop offset="1" stop-color="#ff7a00"/></linearGradient>
-<clipPath id="c"><rect width="900" height="1152" rx="14"/></clipPath>
-<style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.n{font-size:15px;font-weight:700;fill:#ff4d4d}.d{font-size:14px;fill:#e6e6e6}.h{font-size:24px;font-weight:800;fill:#fff;letter-spacing:.5px}.c{font-size:15px;font-weight:700;fill:#fff;opacity:.9}.th{font-size:12px;font-weight:700;fill:#ff8a8a;letter-spacing:1.5px}</style></defs>
-<g clip-path="url(#c)"><rect width="900" height="1152" fill="#050505"/>
-<rect width="900" height="58" fill="url(#g)"/>
-<text x="22" y="38" class="h">SERVER, CANALI E LISTE</text><text x="878" y="37" class="c" text-anchor="end">17 funzioni</text>
-<rect y="58" width="900" height="34" fill="#1a0505"/><text x="22" y="80" class="th">FUNZIONE</text><text x="262" y="80" class="th">COSA FA</text>
-<rect x="2" y="92" width="896" height="60" fill="#0a0a0a"/><text x="22" y="118" class="n">Nascondi server</text><text x="262" y="118" class="d">Aggiunge Nascondi server al menu di un server: sparisce dalla lista dei server e</text><text x="262" y="137" class="d">dal Quick Switcher.</text><rect x="2" y="152" width="896" height="79" fill="#121212"/><text x="22" y="178" class="n">Server fissati</text><text x="262" y="178" class="d">Aggiunge Fissa in cima al menu di un server: i server fissati restano in cima</text><text x="262" y="197" class="d">alla lista dei server, sotto i messaggi diretti, nell'ordine in cui li hai</text><text x="262" y="216" class="d">fissati, fuori dalle loro cartelle.</text><rect x="2" y="231" width="896" height="60" fill="#0a0a0a"/><text x="22" y="257" class="n">Contatore non letti</text><text x="262" y="257" class="d">Mostra accanto a ogni canale quanti messaggi non hai letto, non solo le</text><text x="262" y="276" class="d">menzioni.</text><rect x="2" y="291" width="896" height="60" fill="#121212"/><text x="22" y="317" class="n">Anteprima messaggi</text><text x="262" y="317" class="d">Mostra l'ultimo messaggio di ogni conversazione sotto il suo nome nella lista</text><text x="262" y="336" class="d">dei messaggi diretti, con l'orario; i tuoi iniziano con Tu.</text><rect x="2" y="351" width="896" height="60" fill="#0a0a0a"/><text x="22" y="377" class="n">Persone in vocale</text><text x="262" y="377" class="d">Mostra un altoparlante accanto alle persone dell'elenco membri che sono in un</text><text x="262" y="396" class="d">canale vocale che puoi vedere.</text><rect x="2" y="411" width="896" height="79" fill="#121212"/><text x="22" y="437" class="n">Silenzia tutti i server</text><text x="262" y="437" class="d">Aggiunge Silenzia tutti i server e Riattiva tutti i server al menu di un server:</text><text x="262" y="456" class="d">tutti i server vengono silenziati e segnati come letti, o riattivati, in un</text><text x="262" y="475" class="d">clic.</text><rect x="2" y="490" width="896" height="60" fill="#0a0a0a"/><text x="22" y="516" class="n">Badge dei canali</text><text x="262" y="516" class="d">Segna ogni canale nella lista con un piccolo badge del suo tipo: NOTIZIE, FORUM,</text><text x="262" y="535" class="d">MEDIA, VOCALE, STAGE, REGOLE, THREAD, e NSFW o PRIVATO dove lo è.</text><rect x="2" y="550" width="896" height="79" fill="#121212"/><text x="22" y="576" class="n">Nomi dei canali puliti</text><text x="262" y="576" class="d">I nomi di canali e categorie nella lista si vedono senza emoji, simboli e</text><text x="262" y="595" class="d">decorazioni: ┃・🎮︱gaming diventa gaming. Solo qui: i nomi su Discord non</text><text x="262" y="614" class="d">cambiano.</text><rect x="2" y="629" width="896" height="60" fill="#0a0a0a"/><text x="22" y="655" class="n">Categorie chiuse più</text><text x="22" y="674" class="n">pulite</text><text x="262" y="655" class="d">Una categoria chiusa nasconde tutti i suoi canali, anche quelli con messaggi non</text><text x="262" y="674" class="d">letti o persone in vocale; restano solo il canale aperto e il tuo canale vocale.</text><rect x="2" y="689" width="896" height="60" fill="#121212"/><text x="22" y="715" class="n">Niente intestazioni dei</text><text x="22" y="734" class="n">ruoli</text><text x="262" y="715" class="d">La lista membri mostra i membri senza le intestazioni dei ruoli e di online e</text><text x="262" y="734" class="d">offline.</text><rect x="2" y="749" width="896" height="60" fill="#0a0a0a"/><text x="22" y="775" class="n">Conteggio membri</text><text x="262" y="775" class="d">La riga dei conteggi della lista membri dice anche quante persone sono nei</text><text x="262" y="794" class="d">canali vocali del server.</text><rect x="2" y="809" width="896" height="60" fill="#121212"/><text x="22" y="835" class="n">Niente contatore</text><text x="22" y="854" class="n">richieste</text><text x="262" y="835" class="d">Toglie il numero delle richieste di amicizia in attesa da Richieste nella lista</text><text x="262" y="854" class="d">dei DM.</text><rect x="2" y="869" width="896" height="60" fill="#0a0a0a"/><text x="22" y="895" class="n">Scrittura su Home</text><text x="262" y="895" class="d">Il pulsante Messaggi diretti in cima alla lista server mostra ••• mentre</text><text x="262" y="914" class="d">qualcuno ti scrive in un DM.</text><rect x="2" y="929" width="896" height="41" fill="#121212"/><text x="22" y="955" class="n">Conteggio amici online</text><text x="262" y="955" class="d">Sotto il pulsante Messaggi diretti, quanti dei tuoi amici sono online.</text><rect x="2" y="970" width="896" height="41" fill="#0a0a0a"/><text x="22" y="996" class="n">Inviti migliori</text><text x="262" y="996" class="d">La scheda di un invito dice anche chi l'ha creato e quando scade.</text><rect x="2" y="1011" width="896" height="60" fill="#121212"/><text x="22" y="1037" class="n">Correzione selezione</text><text x="22" y="1056" class="n">menu contestuale</text><text x="262" y="1037" class="d">Rilasciare il tasto destro del mouse su una voce di un menu la sceglie, come</text><text x="262" y="1056" class="d">farebbe un clic sinistro.</text><rect x="2" y="1071" width="896" height="79" fill="#0a0a0a"/><text x="22" y="1097" class="n">Congela presenza</text><text x="262" y="1097" class="d">La lista membri smette di saltare quando le persone entrano o escono online:</text><text x="262" y="1116" class="d">ognuno resta dov'era, cambia solo il pallino dello stato, finché non riapri il</text><text x="262" y="1135" class="d">canale.</text></g>
-<rect x="1" y="1" width="898" height="1150" rx="14" fill="none" stroke="#e02424" stroke-width="2"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1496" viewBox="0 0 1200 1496">
+<defs>
+  <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#8f0710"/>
+    <stop offset=".48" stop-color="#df160d"/>
+    <stop offset="1" stop-color="#ff6500"/>
+  </linearGradient>
+  <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ff3b22"/>
+    <stop offset=".55" stop-color="#a80b13"/>
+    <stop offset="1" stop-color="#ff7a12"/>
+  </linearGradient>
+  <linearGradient id="flame" x1="0" y1="1" x2="0" y2="0">
+    <stop offset="0" stop-color="#ff2600" stop-opacity="0"/>
+    <stop offset=".55" stop-color="#ff3b00" stop-opacity=".42"/>
+    <stop offset="1" stop-color="#ffb000" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ffcc58"/>
+    <stop offset=".5" stop-color="#ff5a16"/>
+    <stop offset="1" stop-color="#b30c12"/>
+  </linearGradient>
+  <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+    <feGaussianBlur stdDeviation="7" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="soft" x="-20%" y="-60%" width="140%" height="220%">
+    <feGaussianBlur stdDeviation="3" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <pattern id="grain" width="38" height="38" patternUnits="userSpaceOnUse">
+    <circle cx="4" cy="8" r="1" fill="#ff6a24" opacity=".14"/>
+    <circle cx="27" cy="29" r=".8" fill="#ffb34a" opacity=".12"/>
+  </pattern>
+  <clipPath id="clip"><rect x="10" y="10" width="1180" height="1476" rx="20"/></clipPath>
+  <style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.h{font-size:30px;font-weight:800;fill:#fff;letter-spacing:1px}.c{font-size:18px;font-weight:700;fill:#ffe3c8}.th{font-size:14px;font-weight:700;fill:#ff9a6a;letter-spacing:2px}.n{font-size:19px;font-weight:700;fill:#ff5a3c}.d{font-size:17px;fill:#ece4e1}</style>
+</defs>
+
+<rect width="1200" height="1496" fill="#090708"/>
+<g opacity=".65" filter="url(#glow)">
+  <path d="M0 180 C35 130 12 95 58 45 C54 115 102 117 87 180 C127 130 116 84 158 20 C157 100 195 118 177 180Z" fill="url(#flame)"/>
+  <path d="M1040 180 C1082 120 1050 86 1104 22 C1097 108 1150 119 1133 180 C1170 130 1168 82 1200 48 L1200 200Z" fill="url(#flame)"/>
+  <path d="M0 1496 C35 1431 15 1391 65 1346 C57 1421 105 1433 88 1496Z" fill="url(#flame)"/>
+  <path d="M1110 1496 C1148 1426 1120 1391 1175 1339 C1166 1421 1200 1435 1200 1496Z" fill="url(#flame)"/>
+</g>
+
+<g clip-path="url(#clip)">
+  <rect x="10" y="10" width="1180" height="1476" rx="20" fill="#0b090a"/>
+  <rect x="10" y="10" width="1180" height="76" fill="url(#header)"/>
+  <rect x="10" y="10" width="1180" height="1476" fill="url(#grain)" opacity=".7"/>
+  <path d="M34 28 H1165" stroke="#ffb15c" stroke-opacity=".28" stroke-width="1"/>
+  <path d="M34 68 H1165" stroke="#ffb15c" stroke-opacity=".25" stroke-width="1"/>
+  <text x="40" y="59" class="h" filter="url(#soft)">SERVER, CANALI E LISTE</text><text x="1160" y="57" class="c" text-anchor="end">17 funzioni</text>
+  <rect x="12" y="86" width="1176" height="46" fill="#19090b"/>
+  <text x="52" y="115" class="th">FUNZIONE</text><text x="362" y="115" class="th">COSA FA</text>
+  <rect x="12" y="132" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="165" class="n">Nascondi server</text><text x="362" y="165" class="d">Aggiunge Nascondi server al menu di un server: sparisce dalla lista dei server e dal</text><text x="362" y="188" class="d">Quick Switcher.</text>
+  <rect x="12" y="210" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="243" class="n">Server fissati</text><text x="362" y="243" class="d">Aggiunge Fissa in cima al menu di un server: i server fissati restano in cima alla</text><text x="362" y="266" class="d">lista dei server, sotto i messaggi diretti, nell'ordine in cui li hai fissati, fuori</text><text x="362" y="289" class="d">dalle loro cartelle.</text>
+  <rect x="12" y="311" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="355" class="n">Contatore non letti</text><text x="362" y="355" class="d">Mostra accanto a ogni canale quanti messaggi non hai letto, non solo le menzioni.</text>
+  <rect x="12" y="389" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="422" class="n">Anteprima messaggi</text><text x="362" y="422" class="d">Mostra l'ultimo messaggio di ogni conversazione sotto il suo nome nella lista dei</text><text x="362" y="445" class="d">messaggi diretti, con l'orario; i tuoi iniziano con Tu.</text>
+  <rect x="12" y="467" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="500" class="n">Persone in vocale</text><text x="362" y="500" class="d">Mostra un altoparlante accanto alle persone dell'elenco membri che sono in un canale</text><text x="362" y="523" class="d">vocale che puoi vedere.</text>
+  <rect x="12" y="545" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="578" class="n">Silenzia tutti i server</text><text x="362" y="578" class="d">Aggiunge Silenzia tutti i server e Riattiva tutti i server al menu di un server: tutti</text><text x="362" y="601" class="d">i server vengono silenziati e segnati come letti, o riattivati, in un clic.</text>
+  <rect x="12" y="623" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="656" class="n">Badge dei canali</text><text x="362" y="656" class="d">Segna ogni canale nella lista con un piccolo badge del suo tipo: NOTIZIE, FORUM,</text><text x="362" y="679" class="d">MEDIA, VOCALE, STAGE, REGOLE, THREAD, e NSFW o PRIVATO dove lo è.</text>
+  <rect x="12" y="701" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="734" class="n">Nomi dei canali puliti</text><text x="362" y="734" class="d">I nomi di canali e categorie nella lista si vedono senza emoji, simboli e decorazioni:</text><text x="362" y="757" class="d">┃・🎮︱gaming diventa gaming. Solo qui: i nomi su Discord non cambiano.</text>
+  <rect x="12" y="779" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="812" class="n">Categorie chiuse più</text><text x="52" y="835" class="n">pulite</text><text x="362" y="812" class="d">Una categoria chiusa nasconde tutti i suoi canali, anche quelli con messaggi non letti</text><text x="362" y="835" class="d">o persone in vocale; restano solo il canale aperto e il tuo canale vocale.</text>
+  <rect x="12" y="857" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="890" class="n">Niente intestazioni dei</text><text x="52" y="913" class="n">ruoli</text><text x="362" y="890" class="d">La lista membri mostra i membri senza le intestazioni dei ruoli e di online e offline.</text>
+  <rect x="12" y="935" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="968" class="n">Conteggio membri</text><text x="362" y="968" class="d">La riga dei conteggi della lista membri dice anche quante persone sono nei canali</text><text x="362" y="991" class="d">vocali del server.</text>
+  <rect x="12" y="1013" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1046" class="n">Niente contatore</text><text x="52" y="1069" class="n">richieste</text><text x="362" y="1046" class="d">Toglie il numero delle richieste di amicizia in attesa da Richieste nella lista dei</text><text x="362" y="1069" class="d">DM.</text>
+  <rect x="12" y="1091" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1124" class="n">Scrittura su Home</text><text x="362" y="1124" class="d">Il pulsante Messaggi diretti in cima alla lista server mostra ••• mentre qualcuno ti</text><text x="362" y="1147" class="d">scrive in un DM.</text>
+  <rect x="12" y="1169" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1213" class="n">Conteggio amici online</text><text x="362" y="1213" class="d">Sotto il pulsante Messaggi diretti, quanti dei tuoi amici sono online.</text>
+  <rect x="12" y="1247" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1291" class="n">Inviti migliori</text><text x="362" y="1291" class="d">La scheda di un invito dice anche chi l'ha creato e quando scade.</text>
+  <rect x="12" y="1325" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1358" class="n">Correzione selezione</text><text x="52" y="1381" class="n">menu contestuale</text><text x="362" y="1358" class="d">Rilasciare il tasto destro del mouse su una voce di un menu la sceglie, come farebbe</text><text x="362" y="1381" class="d">un clic sinistro.</text>
+  <rect x="12" y="1403" width="1176" height="81" fill="#100d0e"/>
+  <text x="52" y="1436" class="n">Congela presenza</text><text x="362" y="1436" class="d">La lista membri smette di saltare quando le persone entrano o escono online: ognuno</text><text x="362" y="1459" class="d">resta dov'era, cambia solo il pallino dello stato, finché non riapri il canale.</text>
+  <path d="M340 86 V1486" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
+  <path d="M12 132 H1188" stroke="#b52a1c" stroke-opacity=".45"/>
+  <g stroke="#64201b" stroke-opacity=".35" stroke-width="1">
+    <path d="M12 210 H1188 M12 311 H1188 M12 389 H1188 M12 467 H1188 M12 545 H1188 M12 623 H1188 M12 701 H1188 M12 779 H1188 M12 857 H1188 M12 935 H1188 M12 1013 H1188 M12 1091 H1188 M12 1169 H1188 M12 1247 H1188 M12 1325 H1188 M12 1403 H1188"/>
+  </g>
+  <g fill="url(#gold)" opacity=".85" filter="url(#glow)">
+    <path d="M31 159 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 237 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 349 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 416 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 494 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 572 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 650 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 728 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 806 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 884 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 962 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1040 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1118 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1207 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1285 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1352 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1430 l5 -8 l5 8 l-5 8Z"/>
+  </g>
+  <path d="M0 1485 C160 1461 220 1501 365 1481 S620 1461 770 1484 S1030 1506 1200 1471" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
+</g>
+
+<rect x="10" y="10" width="1180" height="1476" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
+<rect x="10" y="10" width="1180" height="1476" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
+<rect x="17" y="17" width="1166" height="1462" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
+
+<g fill="#ffb33f" filter="url(#glow)">
+  <circle cx="27" cy="27" r="2.5"/><circle cx="1173" cy="27" r="2.5"/>
+  <circle cx="27" cy="1469" r="2.5"/><circle cx="1173" cy="1469" r="2.5"/>
+</g>
 </svg>

@@ -1,11 +1,149 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1575" viewBox="0 0 900 1575">
-<defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#b30000"/><stop offset="0.55" stop-color="#e02424"/><stop offset="1" stop-color="#ff7a00"/></linearGradient>
-<clipPath id="c"><rect width="900" height="1575" rx="14"/></clipPath>
-<style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.n{font-size:15px;font-weight:700;fill:#ff4d4d}.d{font-size:14px;fill:#e6e6e6}.h{font-size:24px;font-weight:800;fill:#fff;letter-spacing:.5px}.c{font-size:15px;font-weight:700;fill:#fff;opacity:.9}.th{font-size:12px;font-weight:700;fill:#ff8a8a;letter-spacing:1.5px}</style></defs>
-<g clip-path="url(#c)"><rect width="900" height="1575" fill="#050505"/>
-<rect width="900" height="58" fill="url(#g)"/>
-<text x="22" y="38" class="h">PRIVACY E SICUREZZA</text><text x="878" y="37" class="c" text-anchor="end">25 funzioni</text>
-<rect y="58" width="900" height="34" fill="#1a0505"/><text x="22" y="80" class="th">FUNZIONE</text><text x="262" y="80" class="th">COSA FA</text>
-<rect x="2" y="92" width="896" height="41" fill="#0a0a0a"/><text x="22" y="118" class="n">Usa un proxy</text><text x="262" y="118" class="d">Messaggi, immagini e la connessione a Discord passano da lì.</text><rect x="2" y="133" width="896" height="60" fill="#121212"/><text x="22" y="159" class="n">Caratteri invisibili</text><text x="262" y="159" class="d">Toglie da ciò che invii e modifichi i caratteri invisibili, che possono marcare</text><text x="262" y="178" class="d">chi ha scritto un testo.</text><rect x="2" y="193" width="896" height="60" fill="#0a0a0a"/><text x="22" y="219" class="n">Correzione OpSec</text><text x="262" y="219" class="d">Quello che invii viene scritto sempre nello stesso modo (accenti, refusi,</text><text x="262" y="238" class="d">punteggiatura, maiuscole), così il tuo stile non ti tradisce.</text><rect x="2" y="253" width="896" height="79" fill="#121212"/><text x="22" y="279" class="n">Cancellazione pulita</text><text x="262" y="279" class="d">Prima che un tuo messaggio venga cancellato, viene modificato in un punto: così</text><text x="262" y="298" class="d">gli altri client che registrano i messaggi cancellati conservano il punto invece</text><text x="262" y="317" class="d">di quello che avevi scritto.</text><rect x="2" y="332" width="896" height="60" fill="#0a0a0a"/><text x="22" y="358" class="n">File sospetti</text><text x="262" y="358" class="d">Segna in rosso gli allegati che sono programmi, hanno un nome che li fa sembrare</text><text x="262" y="377" class="d">altri file o nascondono caratteri nel nome.</text><rect x="2" y="392" width="896" height="60" fill="#121212"/><text x="22" y="418" class="n">Link truffa</text><text x="262" y="418" class="d">Avvisa sotto un messaggio quando i suoi link portano a un sito che la lista</text><text x="262" y="437" class="d">Discord AntiScam indica come truffa.</text><rect x="2" y="452" width="896" height="41" fill="#0a0a0a"/><text x="22" y="478" class="n">Messaggi cifrati</text><text x="262" y="478" class="d">Aggiunge Password di cifratura ai menu di chat e DM.</text><rect x="2" y="493" width="896" height="60" fill="#121212"/><text x="22" y="519" class="n">Archivi cifrati</text><text x="262" y="519" class="d">Modifica allegato, dalla matita di un file in attesa, può mettere il file in uno</text><text x="262" y="538" class="d">ZIP cifrato con AES-256 e una tua password.</text><rect x="2" y="553" width="896" height="60" fill="#0a0a0a"/><text x="22" y="579" class="n">Segnalibri privati</text><text x="262" y="579" class="d">Aggiungi segnalibro salva il messaggio solo su questo computer, cifrato, così</text><text x="262" y="598" class="d">Discord non sa cosa hai salvato.</text><rect x="2" y="613" width="896" height="60" fill="#121212"/><text x="22" y="639" class="n">Metadati delle immagini</text><text x="262" y="639" class="d">Prima di inviare un'immagine ne vengono tolti fotocamera, luogo (GPS), data e</text><text x="262" y="658" class="d">programma con cui è stata fatta.</text><rect x="2" y="673" width="896" height="60" fill="#0a0a0a"/><text x="22" y="699" class="n">Nomi file anonimi</text><text x="262" y="699" class="d">I file che invii partono con un nome casuale, con la stessa estensione, così il</text><text x="262" y="718" class="d">nome non dice nulla di te o del tuo computer.</text><rect x="2" y="733" width="896" height="60" fill="#121212"/><text x="22" y="759" class="n">Anon.li Drop</text><text x="262" y="759" class="d">Il + nel compositore offre Carica con Anon.li Drop: il file viene cifrato su</text><text x="262" y="778" class="d">questo computer e il suo link, con la chiave dopo #, va nel tuo messaggio.</text><rect x="2" y="793" width="896" height="41" fill="#0a0a0a"/><text x="22" y="819" class="n">Blocco app</text><text x="262" y="819" class="d">BACKCORD chiede una password all'avvio e dopo un po' che non lo usi.</text><rect x="2" y="834" width="896" height="41" fill="#121212"/><text x="22" y="860" class="n">Token protetto</text><text x="262" y="860" class="d">Il token resta nel Gestore credenziali di Windows e la cache su disco è cifrata.</text><rect x="2" y="875" width="896" height="41" fill="#0a0a0a"/><text x="22" y="901" class="n">Identità desktop</text><text x="262" y="901" class="d">Discord ti vede come la sua app desktop ufficiale per Windows.</text><rect x="2" y="916" width="896" height="41" fill="#121212"/><text x="22" y="942" class="n">DNS cifrato</text><text x="262" y="942" class="d">Risolve i nomi con DNS over HTTPS.</text><rect x="2" y="957" width="896" height="41" fill="#0a0a0a"/><text x="22" y="983" class="n">Link senza tracciamento</text><text x="262" y="983" class="d">Toglie i parametri di tracciamento dai link che invii.</text><rect x="2" y="998" width="896" height="79" fill="#121212"/><text x="22" y="1024" class="n">Account e dispositivi</text><text x="262" y="1024" class="d">Cambi nome utente, email e password, 2FA con codice QR e codici di backup,</text><text x="262" y="1043" class="d">disconnetti i dispositivi uno per uno o tutti, con l'orario esatto dell'ultimo</text><text x="262" y="1062" class="d">uso.</text><rect x="2" y="1077" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1103" class="n">Accesso con passkey</text><text x="262" y="1103" class="d">Passkey e chiavi di sicurezza di Windows per entrare senza password, come</text><text x="262" y="1122" class="d">secondo fattore, nel reset della password e nelle conferme.</text><rect x="2" y="1137" width="896" height="60" fill="#121212"/><text x="22" y="1163" class="n">Password Protect</text><text x="262" y="1163" class="d">Server, canali e DM che scegli chiedono la password di Blocco app ogni volta che</text><text x="262" y="1182" class="d">si aprono.</text><rect x="2" y="1197" width="896" height="79" fill="#0a0a0a"/><text x="22" y="1223" class="n">Invisible Chat</text><text x="262" y="1223" class="d">Nasconde un messaggio segreto cifrato con password dentro uno normale, con</text><text x="262" y="1242" class="d">caratteri invisibili, compatibile con Invisible Chat di Vencord: i messaggi che</text><text x="262" y="1261" class="d">lo contengono mostrano Decifra.</text><rect x="2" y="1276" width="896" height="60" fill="#121212"/><text x="22" y="1302" class="n">Login With QR</text><text x="262" y="1302" class="d">La finestra Approva un accesso legge un codice QR di accesso da un'immagine o da</text><text x="262" y="1321" class="d">uno screenshot copiato negli appunti, oltre che dal link incollato.</text><rect x="2" y="1336" width="896" height="79" fill="#0a0a0a"/><text x="22" y="1362" class="n">Scanner metadati</text><text x="262" y="1362" class="d">Aggiunge Analizza metadati al menu dei messaggi con immagini: cosa dice di sé</text><text x="262" y="1381" class="d">ogni file, come la fotocamera, il programma, le date e dove è stato scattato</text><text x="262" y="1400" class="d">(GPS).</text><rect x="2" y="1415" width="896" height="79" fill="#121212"/><text x="22" y="1441" class="n">timeAlog</text><text x="262" y="1441" class="d">Eliminazione automatica e Messaggi a tempo prima modificano ogni messaggio in un</text><text x="262" y="1460" class="d">punto, poi lo eliminano, così i logger conservano il punto invece di ciò che hai</text><text x="262" y="1479" class="d">scritto.</text><rect x="2" y="1494" width="896" height="79" fill="#0a0a0a"/><text x="22" y="1520" class="n">Blocco locale</text><text x="262" y="1520" class="d">Nasconde le persone che scegli solo qui, senza bloccarle su Discord: i loro</text><text x="262" y="1539" class="d">messaggi spariscono da ogni chat e loro dalla lista membri. Non vengono</text><text x="262" y="1558" class="d">avvisate.</text></g>
-<rect x="1" y="1" width="898" height="1573" rx="14" fill="none" stroke="#e02424" stroke-width="2"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="2166" viewBox="0 0 1200 2166">
+<defs>
+  <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#8f0710"/>
+    <stop offset=".48" stop-color="#df160d"/>
+    <stop offset="1" stop-color="#ff6500"/>
+  </linearGradient>
+  <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ff3b22"/>
+    <stop offset=".55" stop-color="#a80b13"/>
+    <stop offset="1" stop-color="#ff7a12"/>
+  </linearGradient>
+  <linearGradient id="flame" x1="0" y1="1" x2="0" y2="0">
+    <stop offset="0" stop-color="#ff2600" stop-opacity="0"/>
+    <stop offset=".55" stop-color="#ff3b00" stop-opacity=".42"/>
+    <stop offset="1" stop-color="#ffb000" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ffcc58"/>
+    <stop offset=".5" stop-color="#ff5a16"/>
+    <stop offset="1" stop-color="#b30c12"/>
+  </linearGradient>
+  <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+    <feGaussianBlur stdDeviation="7" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="soft" x="-20%" y="-60%" width="140%" height="220%">
+    <feGaussianBlur stdDeviation="3" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <pattern id="grain" width="38" height="38" patternUnits="userSpaceOnUse">
+    <circle cx="4" cy="8" r="1" fill="#ff6a24" opacity=".14"/>
+    <circle cx="27" cy="29" r=".8" fill="#ffb34a" opacity=".12"/>
+  </pattern>
+  <clipPath id="clip"><rect x="10" y="10" width="1180" height="2146" rx="20"/></clipPath>
+  <style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.h{font-size:30px;font-weight:800;fill:#fff;letter-spacing:1px}.c{font-size:18px;font-weight:700;fill:#ffe3c8}.th{font-size:14px;font-weight:700;fill:#ff9a6a;letter-spacing:2px}.n{font-size:19px;font-weight:700;fill:#ff5a3c}.d{font-size:17px;fill:#ece4e1}</style>
+</defs>
+
+<rect width="1200" height="2166" fill="#090708"/>
+<g opacity=".65" filter="url(#glow)">
+  <path d="M0 180 C35 130 12 95 58 45 C54 115 102 117 87 180 C127 130 116 84 158 20 C157 100 195 118 177 180Z" fill="url(#flame)"/>
+  <path d="M1040 180 C1082 120 1050 86 1104 22 C1097 108 1150 119 1133 180 C1170 130 1168 82 1200 48 L1200 200Z" fill="url(#flame)"/>
+  <path d="M0 2166 C35 2101 15 2061 65 2016 C57 2091 105 2103 88 2166Z" fill="url(#flame)"/>
+  <path d="M1110 2166 C1148 2096 1120 2061 1175 2009 C1166 2091 1200 2105 1200 2166Z" fill="url(#flame)"/>
+</g>
+
+<g clip-path="url(#clip)">
+  <rect x="10" y="10" width="1180" height="2146" rx="20" fill="#0b090a"/>
+  <rect x="10" y="10" width="1180" height="76" fill="url(#header)"/>
+  <rect x="10" y="10" width="1180" height="2146" fill="url(#grain)" opacity=".7"/>
+  <path d="M34 28 H1165" stroke="#ffb15c" stroke-opacity=".28" stroke-width="1"/>
+  <path d="M34 68 H1165" stroke="#ffb15c" stroke-opacity=".25" stroke-width="1"/>
+  <text x="40" y="59" class="h" filter="url(#soft)">PRIVACY E SICUREZZA</text><text x="1160" y="57" class="c" text-anchor="end">25 funzioni</text>
+  <rect x="12" y="86" width="1176" height="46" fill="#19090b"/>
+  <text x="52" y="115" class="th">FUNZIONE</text><text x="362" y="115" class="th">COSA FA</text>
+  <rect x="12" y="132" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="176" class="n">Usa un proxy</text><text x="362" y="176" class="d">Messaggi, immagini e la connessione a Discord passano da lì.</text>
+  <rect x="12" y="210" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="243" class="n">Caratteri invisibili</text><text x="362" y="243" class="d">Toglie da ciò che invii e modifichi i caratteri invisibili, che possono marcare chi ha</text><text x="362" y="266" class="d">scritto un testo.</text>
+  <rect x="12" y="288" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="321" class="n">Correzione OpSec</text><text x="362" y="321" class="d">Quello che invii viene scritto sempre nello stesso modo (accenti, refusi,</text><text x="362" y="344" class="d">punteggiatura, maiuscole), così il tuo stile non ti tradisce.</text>
+  <rect x="12" y="366" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="399" class="n">Cancellazione pulita</text><text x="362" y="399" class="d">Prima che un tuo messaggio venga cancellato, viene modificato in un punto: così gli</text><text x="362" y="422" class="d">altri client che registrano i messaggi cancellati conservano il punto invece di quello</text><text x="362" y="445" class="d">che avevi scritto.</text>
+  <rect x="12" y="467" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="500" class="n">File sospetti</text><text x="362" y="500" class="d">Segna in rosso gli allegati che sono programmi, hanno un nome che li fa sembrare altri</text><text x="362" y="523" class="d">file o nascondono caratteri nel nome.</text>
+  <rect x="12" y="545" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="578" class="n">Link truffa</text><text x="362" y="578" class="d">Avvisa sotto un messaggio quando i suoi link portano a un sito che la lista Discord</text><text x="362" y="601" class="d">AntiScam indica come truffa.</text>
+  <rect x="12" y="623" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="667" class="n">Messaggi cifrati</text><text x="362" y="667" class="d">Aggiunge Password di cifratura ai menu di chat e DM.</text>
+  <rect x="12" y="701" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="734" class="n">Archivi cifrati</text><text x="362" y="734" class="d">Modifica allegato, dalla matita di un file in attesa, può mettere il file in uno ZIP</text><text x="362" y="757" class="d">cifrato con AES-256 e una tua password.</text>
+  <rect x="12" y="779" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="812" class="n">Segnalibri privati</text><text x="362" y="812" class="d">Aggiungi segnalibro salva il messaggio solo su questo computer, cifrato, così Discord</text><text x="362" y="835" class="d">non sa cosa hai salvato.</text>
+  <rect x="12" y="857" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="890" class="n">Metadati delle immagini</text><text x="362" y="890" class="d">Prima di inviare un'immagine ne vengono tolti fotocamera, luogo (GPS), data e</text><text x="362" y="913" class="d">programma con cui è stata fatta.</text>
+  <rect x="12" y="935" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="968" class="n">Nomi file anonimi</text><text x="362" y="968" class="d">I file che invii partono con un nome casuale, con la stessa estensione, così il nome</text><text x="362" y="991" class="d">non dice nulla di te o del tuo computer.</text>
+  <rect x="12" y="1013" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1046" class="n">Anon.li Drop</text><text x="362" y="1046" class="d">Il + nel compositore offre Carica con Anon.li Drop: il file viene cifrato su questo</text><text x="362" y="1069" class="d">computer e il suo link, con la chiave dopo #, va nel tuo messaggio.</text>
+  <rect x="12" y="1091" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1135" class="n">Blocco app</text><text x="362" y="1135" class="d">BACKCORD chiede una password all'avvio e dopo un po' che non lo usi.</text>
+  <rect x="12" y="1169" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1213" class="n">Token protetto</text><text x="362" y="1213" class="d">Il token resta nel Gestore credenziali di Windows e la cache su disco è cifrata.</text>
+  <rect x="12" y="1247" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1291" class="n">Identità desktop</text><text x="362" y="1291" class="d">Discord ti vede come la sua app desktop ufficiale per Windows.</text>
+  <rect x="12" y="1325" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1369" class="n">DNS cifrato</text><text x="362" y="1369" class="d">Risolve i nomi con DNS over HTTPS.</text>
+  <rect x="12" y="1403" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1447" class="n">Link senza tracciamento</text><text x="362" y="1447" class="d">Toglie i parametri di tracciamento dai link che invii.</text>
+  <rect x="12" y="1481" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1514" class="n">Account e dispositivi</text><text x="362" y="1514" class="d">Cambi nome utente, email e password, 2FA con codice QR e codici di backup, disconnetti</text><text x="362" y="1537" class="d">i dispositivi uno per uno o tutti, con l'orario esatto dell'ultimo uso.</text>
+  <rect x="12" y="1559" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1592" class="n">Accesso con passkey</text><text x="362" y="1592" class="d">Passkey e chiavi di sicurezza di Windows per entrare senza password, come secondo</text><text x="362" y="1615" class="d">fattore, nel reset della password e nelle conferme.</text>
+  <rect x="12" y="1637" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1670" class="n">Password Protect</text><text x="362" y="1670" class="d">Server, canali e DM che scegli chiedono la password di Blocco app ogni volta che si</text><text x="362" y="1693" class="d">aprono.</text>
+  <rect x="12" y="1715" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="1748" class="n">Invisible Chat</text><text x="362" y="1748" class="d">Nasconde un messaggio segreto cifrato con password dentro uno normale, con caratteri</text><text x="362" y="1771" class="d">invisibili, compatibile con Invisible Chat di Vencord: i messaggi che lo contengono</text><text x="362" y="1794" class="d">mostrano Decifra.</text>
+  <rect x="12" y="1816" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1849" class="n">Login With QR</text><text x="362" y="1849" class="d">La finestra Approva un accesso legge un codice QR di accesso da un'immagine o da uno</text><text x="362" y="1872" class="d">screenshot copiato negli appunti, oltre che dal link incollato.</text>
+  <rect x="12" y="1894" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1927" class="n">Scanner metadati</text><text x="362" y="1927" class="d">Aggiunge Analizza metadati al menu dei messaggi con immagini: cosa dice di sé ogni</text><text x="362" y="1950" class="d">file, come la fotocamera, il programma, le date e dove è stato scattato (GPS).</text>
+  <rect x="12" y="1972" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="2005" class="n">timeAlog</text><text x="362" y="2005" class="d">Eliminazione automatica e Messaggi a tempo prima modificano ogni messaggio in un</text><text x="362" y="2028" class="d">punto, poi lo eliminano, così i logger conservano il punto invece di ciò che hai</text><text x="362" y="2051" class="d">scritto.</text>
+  <rect x="12" y="2073" width="1176" height="81" fill="#100d0e"/>
+  <text x="52" y="2106" class="n">Blocco locale</text><text x="362" y="2106" class="d">Nasconde le persone che scegli solo qui, senza bloccarle su Discord: i loro messaggi</text><text x="362" y="2129" class="d">spariscono da ogni chat e loro dalla lista membri. Non vengono avvisate.</text>
+  <path d="M340 86 V2156" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
+  <path d="M12 132 H1188" stroke="#b52a1c" stroke-opacity=".45"/>
+  <g stroke="#64201b" stroke-opacity=".35" stroke-width="1">
+    <path d="M12 210 H1188 M12 288 H1188 M12 366 H1188 M12 467 H1188 M12 545 H1188 M12 623 H1188 M12 701 H1188 M12 779 H1188 M12 857 H1188 M12 935 H1188 M12 1013 H1188 M12 1091 H1188 M12 1169 H1188 M12 1247 H1188 M12 1325 H1188 M12 1403 H1188 M12 1481 H1188 M12 1559 H1188 M12 1637 H1188 M12 1715 H1188 M12 1816 H1188 M12 1894 H1188 M12 1972 H1188 M12 2073 H1188"/>
+  </g>
+  <g fill="url(#gold)" opacity=".85" filter="url(#glow)">
+    <path d="M31 170 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 237 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 315 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 393 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 494 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 572 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 661 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 728 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 806 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 884 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 962 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1040 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1129 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1207 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1285 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1363 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1441 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1508 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1586 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1664 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1742 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1843 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1921 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1999 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2100 l5 -8 l5 8 l-5 8Z"/>
+  </g>
+  <path d="M0 2155 C160 2131 220 2171 365 2151 S620 2131 770 2154 S1030 2176 1200 2141" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
+</g>
+
+<rect x="10" y="10" width="1180" height="2146" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
+<rect x="10" y="10" width="1180" height="2146" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
+<rect x="17" y="17" width="1166" height="2132" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
+
+<g fill="#ffb33f" filter="url(#glow)">
+  <circle cx="27" cy="27" r="2.5"/><circle cx="1173" cy="27" r="2.5"/>
+  <circle cx="27" cy="2139" r="2.5"/><circle cx="1173" cy="2139" r="2.5"/>
+</g>
 </svg>

@@ -1,11 +1,137 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1544" viewBox="0 0 900 1544">
-<defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#b30000"/><stop offset="0.55" stop-color="#e02424"/><stop offset="1" stop-color="#ff7a00"/></linearGradient>
-<clipPath id="c"><rect width="900" height="1544" rx="14"/></clipPath>
-<style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.n{font-size:15px;font-weight:700;fill:#ff4d4d}.d{font-size:14px;fill:#e6e6e6}.h{font-size:24px;font-weight:800;fill:#fff;letter-spacing:.5px}.c{font-size:15px;font-weight:700;fill:#fff;opacity:.9}.th{font-size:12px;font-weight:700;fill:#ff8a8a;letter-spacing:1.5px}</style></defs>
-<g clip-path="url(#c)"><rect width="900" height="1544" fill="#050505"/>
-<rect width="900" height="58" fill="url(#g)"/>
-<text x="22" y="38" class="h">CHIAMATE E STREAM</text><text x="878" y="37" class="c" text-anchor="end">21 funzioni</text>
-<rect y="58" width="900" height="34" fill="#1a0505"/><text x="22" y="80" class="th">FUNZIONE</text><text x="262" y="80" class="th">COSA FA</text>
-<rect x="2" y="92" width="896" height="79" fill="#0a0a0a"/><text x="22" y="118" class="n">Timer chiamata</text><text x="262" y="118" class="d">Mostra da quanto sei nella chiamata accanto al suo stato nel pannello vocale e,</text><text x="262" y="137" class="d">accanto a ogni persona in un canale vocale, da quanto ci è dentro, da quando</text><text x="262" y="156" class="d">BACKCORD l'ha vista entrare.</text><rect x="2" y="171" width="896" height="60" fill="#121212"/><text x="22" y="197" class="n">Ricerca canali vocali</text><text x="262" y="197" class="d">Scrivi ! nel Quick Switcher (Ctrl+K) per elencare i canali vocali di tutti i</text><text x="262" y="216" class="d">tuoi server, prima quelli con persone, con chi c'è in ognuno ed Entra.</text><rect x="2" y="231" width="896" height="60" fill="#0a0a0a"/><text x="22" y="257" class="n">Amici in vocale</text><text x="262" y="257" class="d">L'elenco Amici ottiene il pulsante In vocale: elenca i tuoi amici nei canali</text><text x="262" y="276" class="d">vocali, con canale e server, e un clic ti fa entrare dove sono.</text><rect x="2" y="291" width="896" height="79" fill="#121212"/><text x="22" y="317" class="n">Impostazioni pannello</text><text x="22" y="336" class="n">vocale</text><text x="262" y="317" class="d">Mentre sei in chiamata, il pannello vocale mostra i volumi di ingresso e di</text><text x="262" y="336" class="d">uscita come cursori e i dispositivi in uso, che aprono i menu dei dispositivi</text><text x="262" y="355" class="d">per sceglierne un altro, senza aprire le Impostazioni.</text><rect x="2" y="370" width="896" height="79" fill="#0a0a0a"/><text x="22" y="396" class="n">Condivisione schermo</text><text x="22" y="415" class="n">immediata</text><text x="262" y="396" class="d">Avvia la condivisione dello schermo appena entri in un canale vocale, con la tua</text><text x="262" y="415" class="d">qualità di stream: quello che hai condiviso per ultimo in questa sessione,</text><text x="262" y="434" class="d">altrimenti tutto lo schermo.</text><rect x="2" y="449" width="896" height="79" fill="#121212"/><text x="22" y="475" class="n">Forza mono</text><text x="262" y="475" class="d">Le chiamate Discord suonano uguali in entrambe le orecchie, per un solo</text><text x="262" y="494" class="d">auricolare o una cassa mono: le voci spostate o in stereo vengono riportate al</text><text x="262" y="513" class="d">centro.</text><rect x="2" y="528" width="896" height="60" fill="#0a0a0a"/><text x="22" y="554" class="n">Solo audio</text><text x="262" y="554" class="d">Nelle chiamate senti solo le persone che scegli qui; tutti gli altri restano</text><text x="262" y="573" class="d">muti per te finché non lo spegni. Non vengono avvisati.</text><rect x="2" y="588" width="896" height="79" fill="#121212"/><text x="22" y="614" class="n">Volume universale</text><text x="262" y="614" class="d">Fa sentire tutti nelle tue chiamate allo stesso volume che scegli qui, al posto</text><text x="262" y="633" class="d">di quello di ciascuno, anche chi entra dopo. Spegnendolo torna il volume di ogni</text><text x="262" y="652" class="d">persona.</text><rect x="2" y="667" width="896" height="79" fill="#0a0a0a"/><text x="22" y="693" class="n">Guardia stereo</text><text x="262" y="693" class="d">Silenzia, solo per te, chi nelle chiamate Discord manda audio stereo, spostato o</text><text x="262" y="712" class="d">allargato, come fanno spesso earrape e trucchi da soundboard, per 3 secondi dopo</text><text x="262" y="731" class="d">l'ultimo suono del genere.</text><rect x="2" y="746" width="896" height="60" fill="#121212"/><text x="22" y="772" class="n">Ignora chiamate</text><text x="262" y="772" class="d">Le chiamate delle persone e dei gruppi che scegli qui non squillano: la chiamata</text><text x="262" y="791" class="d">resta visibile nel DM, per entrare se vuoi.</text><rect x="2" y="806" width="896" height="60" fill="#0a0a0a"/><text x="22" y="832" class="n">Suoni webcam</text><text x="262" y="832" class="d">Riproduce un suono quando qualcuno nella chiamata accende o spegne la webcam,</text><text x="262" y="851" class="d">come quando una diretta inizia o finisce.</text><rect x="2" y="866" width="896" height="60" fill="#121212"/><text x="22" y="892" class="n">Rilevatore finto muto</text><text x="262" y="892" class="d">Segnala, nella chiamata e sotto il canale vocale, chi BACKCORD sente parlare</text><text x="262" y="911" class="d">mentre risulta mutato o silenziato: il suo client manda ancora la voce.</text><rect x="2" y="926" width="896" height="79" fill="#0a0a0a"/><text x="22" y="952" class="n">Disattiva webcam</text><text x="262" y="952" class="d">Le webcam degli altri nelle chiamate restano spente per te, come con Disattiva</text><text x="262" y="971" class="d">video, finché non scegli Attiva video nel menu di qualcuno. Non le ricevi, e</text><text x="262" y="990" class="d">risparmi banda.</text><rect x="2" y="1005" width="896" height="60" fill="#121212"/><text x="22" y="1031" class="n">Doppio clic vocale</text><text x="262" y="1031" class="d">Nella lista canali si entra in un canale vocale solo con un doppio clic, così un</text><text x="262" y="1050" class="d">clic per sbaglio non ti mette in chiamata.</text><rect x="2" y="1065" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1091" class="n">Avatar a tutto riquadro</text><text x="262" y="1091" class="d">Il riquadro di chi non ha la webcam è riempito dal suo avatar, con angoli</text><text x="262" y="1110" class="d">arrotondati, invece di un piccolo cerchio.</text><rect x="2" y="1125" width="896" height="60" fill="#121212"/><text x="22" y="1151" class="n">Clic per riattivare</text><text x="262" y="1151" class="d">Chi hai silenziato per te mostra un segno rosso sotto il canale vocale; un clic</text><text x="262" y="1170" class="d">sopra lo riattiva.</text><rect x="2" y="1185" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1211" class="n">Pulsanti vocali</text><text x="262" y="1211" class="d">Chi sta sotto il puntatore nella lista di un canale vocale mostra due pulsanti:</text><text x="262" y="1230" class="d">Messaggio, che apre il DM con lui, e Silenzia o Riattiva, solo per te.</text><rect x="2" y="1245" width="896" height="79" fill="#121212"/><text x="22" y="1271" class="n">Vocale a caso</text><text x="262" y="1271" class="d">Aggiunge Entra in un canale vocale a caso alla palette dei comandi</text><text x="262" y="1290" class="d">(Ctrl+Shift+K): entra in uno dei canali vocali del server aperto in cui puoi</text><text x="262" y="1309" class="d">entrare, uno con persone dentro quando c'è.</text><rect x="2" y="1324" width="896" height="79" fill="#0a0a0a"/><text x="22" y="1350" class="n">Pulsante test microfono</text><text x="262" y="1350" class="d">Aggiunge un pulsante al riquadro del tuo account, accanto a Impostazioni, che</text><text x="262" y="1369" class="d">apre Voce e video e avvia il test del microfono: senti il tuo microfono come lo</text><text x="262" y="1388" class="d">sentirebbero gli altri.</text><rect x="2" y="1403" width="896" height="79" fill="#121212"/><text x="22" y="1429" class="n">Registra il mio</text><text x="22" y="1448" class="n">microfono</text><text x="262" y="1429" class="d">Aggiunge Registra il mio microfono alla palette dei comandi (Ctrl+Shift+K):</text><text x="262" y="1448" class="d">registra il tuo microfono, in chiamata o fuori, finché non lo scegli di nuovo,</text><text x="262" y="1467" class="d">fino a 20 minuti, e lo salva in Download come file .ogg.</text><rect x="2" y="1482" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1508" class="n">Anteprima stream più</text><text x="22" y="1527" class="n">grande</text><text x="262" y="1508" class="d">L'anteprima dello stream che Stream Peek mostra sopra LIVE nella lista canali è</text><text x="262" y="1527" class="d">grande il doppio: 640 per 360.</text></g>
-<rect x="1" y="1" width="898" height="1542" rx="14" fill="none" stroke="#e02424" stroke-width="2"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1946" viewBox="0 0 1200 1946">
+<defs>
+  <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#8f0710"/>
+    <stop offset=".48" stop-color="#df160d"/>
+    <stop offset="1" stop-color="#ff6500"/>
+  </linearGradient>
+  <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ff3b22"/>
+    <stop offset=".55" stop-color="#a80b13"/>
+    <stop offset="1" stop-color="#ff7a12"/>
+  </linearGradient>
+  <linearGradient id="flame" x1="0" y1="1" x2="0" y2="0">
+    <stop offset="0" stop-color="#ff2600" stop-opacity="0"/>
+    <stop offset=".55" stop-color="#ff3b00" stop-opacity=".42"/>
+    <stop offset="1" stop-color="#ffb000" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ffcc58"/>
+    <stop offset=".5" stop-color="#ff5a16"/>
+    <stop offset="1" stop-color="#b30c12"/>
+  </linearGradient>
+  <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+    <feGaussianBlur stdDeviation="7" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="soft" x="-20%" y="-60%" width="140%" height="220%">
+    <feGaussianBlur stdDeviation="3" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <pattern id="grain" width="38" height="38" patternUnits="userSpaceOnUse">
+    <circle cx="4" cy="8" r="1" fill="#ff6a24" opacity=".14"/>
+    <circle cx="27" cy="29" r=".8" fill="#ffb34a" opacity=".12"/>
+  </pattern>
+  <clipPath id="clip"><rect x="10" y="10" width="1180" height="1926" rx="20"/></clipPath>
+  <style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.h{font-size:30px;font-weight:800;fill:#fff;letter-spacing:1px}.c{font-size:18px;font-weight:700;fill:#ffe3c8}.th{font-size:14px;font-weight:700;fill:#ff9a6a;letter-spacing:2px}.n{font-size:19px;font-weight:700;fill:#ff5a3c}.d{font-size:17px;fill:#ece4e1}</style>
+</defs>
+
+<rect width="1200" height="1946" fill="#090708"/>
+<g opacity=".65" filter="url(#glow)">
+  <path d="M0 180 C35 130 12 95 58 45 C54 115 102 117 87 180 C127 130 116 84 158 20 C157 100 195 118 177 180Z" fill="url(#flame)"/>
+  <path d="M1040 180 C1082 120 1050 86 1104 22 C1097 108 1150 119 1133 180 C1170 130 1168 82 1200 48 L1200 200Z" fill="url(#flame)"/>
+  <path d="M0 1946 C35 1881 15 1841 65 1796 C57 1871 105 1883 88 1946Z" fill="url(#flame)"/>
+  <path d="M1110 1946 C1148 1876 1120 1841 1175 1789 C1166 1871 1200 1885 1200 1946Z" fill="url(#flame)"/>
+</g>
+
+<g clip-path="url(#clip)">
+  <rect x="10" y="10" width="1180" height="1926" rx="20" fill="#0b090a"/>
+  <rect x="10" y="10" width="1180" height="76" fill="url(#header)"/>
+  <rect x="10" y="10" width="1180" height="1926" fill="url(#grain)" opacity=".7"/>
+  <path d="M34 28 H1165" stroke="#ffb15c" stroke-opacity=".28" stroke-width="1"/>
+  <path d="M34 68 H1165" stroke="#ffb15c" stroke-opacity=".25" stroke-width="1"/>
+  <text x="40" y="59" class="h" filter="url(#soft)">CHIAMATE E STREAM</text><text x="1160" y="57" class="c" text-anchor="end">21 funzioni</text>
+  <rect x="12" y="86" width="1176" height="46" fill="#19090b"/>
+  <text x="52" y="115" class="th">FUNZIONE</text><text x="362" y="115" class="th">COSA FA</text>
+  <rect x="12" y="132" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="165" class="n">Timer chiamata</text><text x="362" y="165" class="d">Mostra da quanto sei nella chiamata accanto al suo stato nel pannello vocale e,</text><text x="362" y="188" class="d">accanto a ogni persona in un canale vocale, da quanto ci è dentro, da quando BACKCORD</text><text x="362" y="211" class="d">l'ha vista entrare.</text>
+  <rect x="12" y="233" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="266" class="n">Ricerca canali vocali</text><text x="362" y="266" class="d">Scrivi ! nel Quick Switcher (Ctrl+K) per elencare i canali vocali di tutti i tuoi</text><text x="362" y="289" class="d">server, prima quelli con persone, con chi c'è in ognuno ed Entra.</text>
+  <rect x="12" y="311" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="344" class="n">Amici in vocale</text><text x="362" y="344" class="d">L'elenco Amici ottiene il pulsante In vocale: elenca i tuoi amici nei canali vocali,</text><text x="362" y="367" class="d">con canale e server, e un clic ti fa entrare dove sono.</text>
+  <rect x="12" y="389" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="422" class="n">Impostazioni pannello</text><text x="52" y="445" class="n">vocale</text><text x="362" y="422" class="d">Mentre sei in chiamata, il pannello vocale mostra i volumi di ingresso e di uscita</text><text x="362" y="445" class="d">come cursori e i dispositivi in uso, che aprono i menu dei dispositivi per sceglierne</text><text x="362" y="468" class="d">un altro, senza aprire le Impostazioni.</text>
+  <rect x="12" y="490" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="523" class="n">Condivisione schermo</text><text x="52" y="546" class="n">immediata</text><text x="362" y="523" class="d">Avvia la condivisione dello schermo appena entri in un canale vocale, con la tua</text><text x="362" y="546" class="d">qualità di stream: quello che hai condiviso per ultimo in questa sessione, altrimenti</text><text x="362" y="569" class="d">tutto lo schermo.</text>
+  <rect x="12" y="591" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="624" class="n">Forza mono</text><text x="362" y="624" class="d">Le chiamate Discord suonano uguali in entrambe le orecchie, per un solo auricolare o</text><text x="362" y="647" class="d">una cassa mono: le voci spostate o in stereo vengono riportate al centro.</text>
+  <rect x="12" y="669" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="702" class="n">Solo audio</text><text x="362" y="702" class="d">Nelle chiamate senti solo le persone che scegli qui; tutti gli altri restano muti per</text><text x="362" y="725" class="d">te finché non lo spegni. Non vengono avvisati.</text>
+  <rect x="12" y="747" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="780" class="n">Volume universale</text><text x="362" y="780" class="d">Fa sentire tutti nelle tue chiamate allo stesso volume che scegli qui, al posto di</text><text x="362" y="803" class="d">quello di ciascuno, anche chi entra dopo. Spegnendolo torna il volume di ogni persona.</text>
+  <rect x="12" y="825" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="858" class="n">Guardia stereo</text><text x="362" y="858" class="d">Silenzia, solo per te, chi nelle chiamate Discord manda audio stereo, spostato o</text><text x="362" y="881" class="d">allargato, come fanno spesso earrape e trucchi da soundboard, per 3 secondi dopo</text><text x="362" y="904" class="d">l'ultimo suono del genere.</text>
+  <rect x="12" y="926" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="959" class="n">Ignora chiamate</text><text x="362" y="959" class="d">Le chiamate delle persone e dei gruppi che scegli qui non squillano: la chiamata resta</text><text x="362" y="982" class="d">visibile nel DM, per entrare se vuoi.</text>
+  <rect x="12" y="1004" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1037" class="n">Suoni webcam</text><text x="362" y="1037" class="d">Riproduce un suono quando qualcuno nella chiamata accende o spegne la webcam, come</text><text x="362" y="1060" class="d">quando una diretta inizia o finisce.</text>
+  <rect x="12" y="1082" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1115" class="n">Rilevatore finto muto</text><text x="362" y="1115" class="d">Segnala, nella chiamata e sotto il canale vocale, chi BACKCORD sente parlare mentre</text><text x="362" y="1138" class="d">risulta mutato o silenziato: il suo client manda ancora la voce.</text>
+  <rect x="12" y="1160" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1193" class="n">Disattiva webcam</text><text x="362" y="1193" class="d">Le webcam degli altri nelle chiamate restano spente per te, come con Disattiva video,</text><text x="362" y="1216" class="d">finché non scegli Attiva video nel menu di qualcuno. Non le ricevi, e risparmi banda.</text>
+  <rect x="12" y="1238" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1271" class="n">Doppio clic vocale</text><text x="362" y="1271" class="d">Nella lista canali si entra in un canale vocale solo con un doppio clic, così un clic</text><text x="362" y="1294" class="d">per sbaglio non ti mette in chiamata.</text>
+  <rect x="12" y="1316" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1349" class="n">Avatar a tutto riquadro</text><text x="362" y="1349" class="d">Il riquadro di chi non ha la webcam è riempito dal suo avatar, con angoli arrotondati,</text><text x="362" y="1372" class="d">invece di un piccolo cerchio.</text>
+  <rect x="12" y="1394" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1427" class="n">Clic per riattivare</text><text x="362" y="1427" class="d">Chi hai silenziato per te mostra un segno rosso sotto il canale vocale; un clic sopra</text><text x="362" y="1450" class="d">lo riattiva.</text>
+  <rect x="12" y="1472" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1505" class="n">Pulsanti vocali</text><text x="362" y="1505" class="d">Chi sta sotto il puntatore nella lista di un canale vocale mostra due pulsanti:</text><text x="362" y="1528" class="d">Messaggio, che apre il DM con lui, e Silenzia o Riattiva, solo per te.</text>
+  <rect x="12" y="1550" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="1583" class="n">Vocale a caso</text><text x="362" y="1583" class="d">Aggiunge Entra in un canale vocale a caso alla palette dei comandi (Ctrl+Shift+K):</text><text x="362" y="1606" class="d">entra in uno dei canali vocali del server aperto in cui puoi entrare, uno con persone</text><text x="362" y="1629" class="d">dentro quando c'è.</text>
+  <rect x="12" y="1651" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="1684" class="n">Pulsante test microfono</text><text x="362" y="1684" class="d">Aggiunge un pulsante al riquadro del tuo account, accanto a Impostazioni, che apre</text><text x="362" y="1707" class="d">Voce e video e avvia il test del microfono: senti il tuo microfono come lo</text><text x="362" y="1730" class="d">sentirebbero gli altri.</text>
+  <rect x="12" y="1752" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="1785" class="n">Registra il mio</text><text x="52" y="1808" class="n">microfono</text><text x="362" y="1785" class="d">Aggiunge Registra il mio microfono alla palette dei comandi (Ctrl+Shift+K): registra</text><text x="362" y="1808" class="d">il tuo microfono, in chiamata o fuori, finché non lo scegli di nuovo, fino a 20</text><text x="362" y="1831" class="d">minuti, e lo salva in Download come file .ogg.</text>
+  <rect x="12" y="1853" width="1176" height="81" fill="#100d0e"/>
+  <text x="52" y="1886" class="n">Anteprima stream più</text><text x="52" y="1909" class="n">grande</text><text x="362" y="1886" class="d">L'anteprima dello stream che Stream Peek mostra sopra LIVE nella lista canali è grande</text><text x="362" y="1909" class="d">il doppio: 640 per 360.</text>
+  <path d="M340 86 V1936" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
+  <path d="M12 132 H1188" stroke="#b52a1c" stroke-opacity=".45"/>
+  <g stroke="#64201b" stroke-opacity=".35" stroke-width="1">
+    <path d="M12 233 H1188 M12 311 H1188 M12 389 H1188 M12 490 H1188 M12 591 H1188 M12 669 H1188 M12 747 H1188 M12 825 H1188 M12 926 H1188 M12 1004 H1188 M12 1082 H1188 M12 1160 H1188 M12 1238 H1188 M12 1316 H1188 M12 1394 H1188 M12 1472 H1188 M12 1550 H1188 M12 1651 H1188 M12 1752 H1188 M12 1853 H1188"/>
+  </g>
+  <g fill="url(#gold)" opacity=".85" filter="url(#glow)">
+    <path d="M31 159 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 260 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 338 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 416 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 517 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 618 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 696 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 774 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 852 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 953 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1031 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1109 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1187 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1265 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1343 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1421 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1499 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1577 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1678 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1779 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1880 l5 -8 l5 8 l-5 8Z"/>
+  </g>
+  <path d="M0 1935 C160 1911 220 1951 365 1931 S620 1911 770 1934 S1030 1956 1200 1921" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
+</g>
+
+<rect x="10" y="10" width="1180" height="1926" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
+<rect x="10" y="10" width="1180" height="1926" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
+<rect x="17" y="17" width="1166" height="1912" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
+
+<g fill="#ffb33f" filter="url(#glow)">
+  <circle cx="27" cy="27" r="2.5"/><circle cx="1173" cy="27" r="2.5"/>
+  <circle cx="27" cy="1919" r="2.5"/><circle cx="1173" cy="1919" r="2.5"/>
+</g>
 </svg>

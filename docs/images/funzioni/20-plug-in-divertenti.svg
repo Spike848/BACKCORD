@@ -1,11 +1,110 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="833" viewBox="0 0 900 833">
-<defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#b30000"/><stop offset="0.55" stop-color="#e02424"/><stop offset="1" stop-color="#ff7a00"/></linearGradient>
-<clipPath id="c"><rect width="900" height="833" rx="14"/></clipPath>
-<style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.n{font-size:15px;font-weight:700;fill:#ff4d4d}.d{font-size:14px;fill:#e6e6e6}.h{font-size:24px;font-weight:800;fill:#fff;letter-spacing:.5px}.c{font-size:15px;font-weight:700;fill:#fff;opacity:.9}.th{font-size:12px;font-weight:700;fill:#ff8a8a;letter-spacing:1.5px}</style></defs>
-<g clip-path="url(#c)"><rect width="900" height="833" fill="#050505"/>
-<rect width="900" height="58" fill="url(#g)"/>
-<text x="22" y="38" class="h">PLUG-IN DIVERTENTI</text><text x="878" y="37" class="c" text-anchor="end">12 funzioni</text>
-<rect y="58" width="900" height="34" fill="#1a0505"/><text x="22" y="80" class="th">FUNZIONE</text><text x="262" y="80" class="th">COSA FA</text>
-<rect x="2" y="92" width="896" height="79" fill="#0a0a0a"/><text x="22" y="118" class="n">Comandi divertenti</text><text x="262" y="118" class="d">Comandi giocosi applicati prima dell'invio: /clap, /ington, /native, /uwu, /nya,</text><text x="262" y="137" class="d">/kitten, /reverse, /ship, /vibe e /whispers, che passa il testo per tante</text><text x="262" y="156" class="d">lingue.</text><rect x="2" y="171" width="896" height="60" fill="#121212"/><text x="22" y="197" class="n">Altri comandi</text><text x="262" y="197" class="d">Aggiunge /google, /ddg, /spaceout, /starify, /reverse, /mock, /vaporwave e</text><text x="262" y="216" class="d">/lenny: scritti nella barra, Invio manda ciò che ricavano dal tuo testo.</text><rect x="2" y="231" width="896" height="60" fill="#0a0a0a"/><text x="22" y="257" class="n">Auto Vaporwave</text><text x="262" y="257" class="d">Ogni messaggio che invii va in lettere ａ　ｌａｒｇｈｅｚｚａ　ｐｉｅｎａ; link, menzioni ed</text><text x="262" y="276" class="d">emoji restano come sono.</text><rect x="2" y="291" width="896" height="60" fill="#121212"/><text x="22" y="317" class="n">Inviato dal mio Uname</text><text x="262" y="317" class="d">Firma ogni messaggio che invii su Discord con una riga piccola sotto: il tuo</text><text x="262" y="336" class="d">nome utente e il sistema da cui scrivi.</text><rect x="2" y="351" width="896" height="60" fill="#0a0a0a"/><text x="22" y="377" class="n">Suoni tastiera</text><text x="262" y="377" class="d">Riproduce un leggero clic di tasto mentre scrivi nel compositore, al volume del</text><text x="262" y="396" class="d">suono dei messaggi.</text><rect x="2" y="411" width="896" height="60" fill="#121212"/><text x="22" y="437" class="n">Moyai</text><text x="262" y="437" class="d">Riproduce un boom profondo quando un nuovo messaggio di qualcuno nella chat</text><text x="262" y="456" class="d">aperta contiene 🗿.</text><rect x="2" y="471" width="896" height="60" fill="#0a0a0a"/><text x="22" y="497" class="n">Suoni a comando</text><text x="262" y="497" class="d">Riproduce un rintocco quando un nuovo messaggio di qualcuno nella chat aperta</text><text x="262" y="516" class="d">contiene una delle parole o emoji che scegli.</text><rect x="2" y="531" width="896" height="60" fill="#121212"/><text x="22" y="557" class="n">Animalese</text><text x="262" y="557" class="d">Borbotta ogni nuovo messaggio degli altri nella chat aperta, nell'animalese di</text><text x="262" y="576" class="d">Animal Crossing: un breve bip per ogni lettera.</text><rect x="2" y="591" width="896" height="60" fill="#0a0a0a"/><text x="22" y="617" class="n">Husk</text><text x="262" y="617" class="d">Aggiunge alla barra di ogni messaggio un pulsante di reazione con un'emoji a tua</text><text x="262" y="636" class="d">scelta (💀 se non scelta), per reagire con un clic.</text><rect x="2" y="651" width="896" height="60" fill="#121212"/><text x="22" y="677" class="n">Nevicata</text><text x="262" y="677" class="d">Fa cadere dolcemente la neve sulla finestra. Non blocca i clic e si ferma mentre</text><text x="262" y="696" class="d">le immagini animate sono in pausa.</text><rect x="2" y="711" width="896" height="60" fill="#0a0a0a"/><text x="22" y="737" class="n">Amico del cursore</text><text x="262" y="737" class="d">Un amichetto tondo del tuo colore d'accento segue il puntatore per la finestra,</text><text x="262" y="756" class="d">un passo indietro, guardando dove va.</text><rect x="2" y="771" width="896" height="60" fill="#121212"/><text x="22" y="797" class="n">Ghosted</text><text x="262" y="797" class="d">Mette un fantasmino sui DM in cui l'altra persona ha scritto per ultima e non</text><text x="262" y="816" class="d">hai risposto. Usa gli ultimi messaggi dei DM, come Message Peek.</text></g>
-<rect x="1" y="1" width="898" height="831" rx="14" fill="none" stroke="#e02424" stroke-width="2"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1083" viewBox="0 0 1200 1083">
+<defs>
+  <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#8f0710"/>
+    <stop offset=".48" stop-color="#df160d"/>
+    <stop offset="1" stop-color="#ff6500"/>
+  </linearGradient>
+  <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ff3b22"/>
+    <stop offset=".55" stop-color="#a80b13"/>
+    <stop offset="1" stop-color="#ff7a12"/>
+  </linearGradient>
+  <linearGradient id="flame" x1="0" y1="1" x2="0" y2="0">
+    <stop offset="0" stop-color="#ff2600" stop-opacity="0"/>
+    <stop offset=".55" stop-color="#ff3b00" stop-opacity=".42"/>
+    <stop offset="1" stop-color="#ffb000" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ffcc58"/>
+    <stop offset=".5" stop-color="#ff5a16"/>
+    <stop offset="1" stop-color="#b30c12"/>
+  </linearGradient>
+  <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+    <feGaussianBlur stdDeviation="7" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="soft" x="-20%" y="-60%" width="140%" height="220%">
+    <feGaussianBlur stdDeviation="3" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <pattern id="grain" width="38" height="38" patternUnits="userSpaceOnUse">
+    <circle cx="4" cy="8" r="1" fill="#ff6a24" opacity=".14"/>
+    <circle cx="27" cy="29" r=".8" fill="#ffb34a" opacity=".12"/>
+  </pattern>
+  <clipPath id="clip"><rect x="10" y="10" width="1180" height="1063" rx="20"/></clipPath>
+  <style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.h{font-size:30px;font-weight:800;fill:#fff;letter-spacing:1px}.c{font-size:18px;font-weight:700;fill:#ffe3c8}.th{font-size:14px;font-weight:700;fill:#ff9a6a;letter-spacing:2px}.n{font-size:19px;font-weight:700;fill:#ff5a3c}.d{font-size:17px;fill:#ece4e1}</style>
+</defs>
+
+<rect width="1200" height="1083" fill="#090708"/>
+<g opacity=".65" filter="url(#glow)">
+  <path d="M0 180 C35 130 12 95 58 45 C54 115 102 117 87 180 C127 130 116 84 158 20 C157 100 195 118 177 180Z" fill="url(#flame)"/>
+  <path d="M1040 180 C1082 120 1050 86 1104 22 C1097 108 1150 119 1133 180 C1170 130 1168 82 1200 48 L1200 200Z" fill="url(#flame)"/>
+  <path d="M0 1083 C35 1018 15 978 65 933 C57 1008 105 1020 88 1083Z" fill="url(#flame)"/>
+  <path d="M1110 1083 C1148 1013 1120 978 1175 926 C1166 1008 1200 1022 1200 1083Z" fill="url(#flame)"/>
+</g>
+
+<g clip-path="url(#clip)">
+  <rect x="10" y="10" width="1180" height="1063" rx="20" fill="#0b090a"/>
+  <rect x="10" y="10" width="1180" height="76" fill="url(#header)"/>
+  <rect x="10" y="10" width="1180" height="1063" fill="url(#grain)" opacity=".7"/>
+  <path d="M34 28 H1165" stroke="#ffb15c" stroke-opacity=".28" stroke-width="1"/>
+  <path d="M34 68 H1165" stroke="#ffb15c" stroke-opacity=".25" stroke-width="1"/>
+  <text x="40" y="59" class="h" filter="url(#soft)">PLUG-IN DIVERTENTI</text><text x="1160" y="57" class="c" text-anchor="end">12 funzioni</text>
+  <rect x="12" y="86" width="1176" height="46" fill="#19090b"/>
+  <text x="52" y="115" class="th">FUNZIONE</text><text x="362" y="115" class="th">COSA FA</text>
+  <rect x="12" y="132" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="165" class="n">Comandi divertenti</text><text x="362" y="165" class="d">Comandi giocosi applicati prima dell'invio: /clap, /ington, /native, /uwu, /nya,</text><text x="362" y="188" class="d">/kitten, /reverse, /ship, /vibe e /whispers, che passa il testo per tante lingue.</text>
+  <rect x="12" y="210" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="243" class="n">Altri comandi</text><text x="362" y="243" class="d">Aggiunge /google, /ddg, /spaceout, /starify, /reverse, /mock, /vaporwave e /lenny:</text><text x="362" y="266" class="d">scritti nella barra, Invio manda ciò che ricavano dal tuo testo.</text>
+  <rect x="12" y="288" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="321" class="n">Auto Vaporwave</text><text x="362" y="321" class="d">Ogni messaggio che invii va in lettere ａ　ｌａｒｇｈｅｚｚａ　ｐｉｅｎａ; link, menzioni ed emoji</text><text x="362" y="344" class="d">restano come sono.</text>
+  <rect x="12" y="366" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="399" class="n">Inviato dal mio Uname</text><text x="362" y="399" class="d">Firma ogni messaggio che invii su Discord con una riga piccola sotto: il tuo nome</text><text x="362" y="422" class="d">utente e il sistema da cui scrivi.</text>
+  <rect x="12" y="444" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="477" class="n">Suoni tastiera</text><text x="362" y="477" class="d">Riproduce un leggero clic di tasto mentre scrivi nel compositore, al volume del suono</text><text x="362" y="500" class="d">dei messaggi.</text>
+  <rect x="12" y="522" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="555" class="n">Moyai</text><text x="362" y="555" class="d">Riproduce un boom profondo quando un nuovo messaggio di qualcuno nella chat aperta</text><text x="362" y="578" class="d">contiene 🗿.</text>
+  <rect x="12" y="600" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="633" class="n">Suoni a comando</text><text x="362" y="633" class="d">Riproduce un rintocco quando un nuovo messaggio di qualcuno nella chat aperta contiene</text><text x="362" y="656" class="d">una delle parole o emoji che scegli.</text>
+  <rect x="12" y="678" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="711" class="n">Animalese</text><text x="362" y="711" class="d">Borbotta ogni nuovo messaggio degli altri nella chat aperta, nell'animalese di Animal</text><text x="362" y="734" class="d">Crossing: un breve bip per ogni lettera.</text>
+  <rect x="12" y="756" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="789" class="n">Husk</text><text x="362" y="789" class="d">Aggiunge alla barra di ogni messaggio un pulsante di reazione con un'emoji a tua</text><text x="362" y="812" class="d">scelta (💀 se non scelta), per reagire con un clic.</text>
+  <rect x="12" y="834" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="867" class="n">Nevicata</text><text x="362" y="867" class="d">Fa cadere dolcemente la neve sulla finestra. Non blocca i clic e si ferma mentre le</text><text x="362" y="890" class="d">immagini animate sono in pausa.</text>
+  <rect x="12" y="912" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="945" class="n">Amico del cursore</text><text x="362" y="945" class="d">Un amichetto tondo del tuo colore d'accento segue il puntatore per la finestra, un</text><text x="362" y="968" class="d">passo indietro, guardando dove va.</text>
+  <rect x="12" y="990" width="1176" height="81" fill="#171112"/>
+  <text x="52" y="1023" class="n">Ghosted</text><text x="362" y="1023" class="d">Mette un fantasmino sui DM in cui l'altra persona ha scritto per ultima e non hai</text><text x="362" y="1046" class="d">risposto. Usa gli ultimi messaggi dei DM, come Message Peek.</text>
+  <path d="M340 86 V1073" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
+  <path d="M12 132 H1188" stroke="#b52a1c" stroke-opacity=".45"/>
+  <g stroke="#64201b" stroke-opacity=".35" stroke-width="1">
+    <path d="M12 210 H1188 M12 288 H1188 M12 366 H1188 M12 444 H1188 M12 522 H1188 M12 600 H1188 M12 678 H1188 M12 756 H1188 M12 834 H1188 M12 912 H1188 M12 990 H1188"/>
+  </g>
+  <g fill="url(#gold)" opacity=".85" filter="url(#glow)">
+    <path d="M31 159 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 237 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 315 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 393 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 471 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 549 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 627 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 705 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 783 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 861 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 939 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1017 l5 -8 l5 8 l-5 8Z"/>
+  </g>
+  <path d="M0 1072 C160 1048 220 1088 365 1068 S620 1048 770 1071 S1030 1093 1200 1058" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
+</g>
+
+<rect x="10" y="10" width="1180" height="1063" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
+<rect x="10" y="10" width="1180" height="1063" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
+<rect x="17" y="17" width="1166" height="1049" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
+
+<g fill="#ffb33f" filter="url(#glow)">
+  <circle cx="27" cy="27" r="2.5"/><circle cx="1173" cy="27" r="2.5"/>
+  <circle cx="27" cy="1056" r="2.5"/><circle cx="1173" cy="1056" r="2.5"/>
+</g>
 </svg>

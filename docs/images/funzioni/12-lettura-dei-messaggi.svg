@@ -1,11 +1,170 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1976" viewBox="0 0 900 1976">
-<defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#b30000"/><stop offset="0.55" stop-color="#e02424"/><stop offset="1" stop-color="#ff7a00"/></linearGradient>
-<clipPath id="c"><rect width="900" height="1976" rx="14"/></clipPath>
-<style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.n{font-size:15px;font-weight:700;fill:#ff4d4d}.d{font-size:14px;fill:#e6e6e6}.h{font-size:24px;font-weight:800;fill:#fff;letter-spacing:.5px}.c{font-size:15px;font-weight:700;fill:#fff;opacity:.9}.th{font-size:12px;font-weight:700;fill:#ff8a8a;letter-spacing:1.5px}</style></defs>
-<g clip-path="url(#c)"><rect width="900" height="1976" fill="#050505"/>
-<rect width="900" height="58" fill="url(#g)"/>
-<text x="22" y="38" class="h">LETTURA DEI MESSAGGI</text><text x="878" y="37" class="c" text-anchor="end">32 funzioni</text>
-<rect y="58" width="900" height="34" fill="#1a0505"/><text x="22" y="80" class="th">FUNZIONE</text><text x="262" y="80" class="th">COSA FA</text>
-<rect x="2" y="92" width="896" height="79" fill="#0a0a0a"/><text x="22" y="118" class="n">Mostra il mio nome</text><text x="262" y="118" class="d">Accanto al nome su ogni messaggio, gli altri nomi della persona tra parentesi:</text><text x="262" y="137" class="d">il nome utente, il nome visualizzato o entrambi, come scegli tu, se non sono già</text><text x="262" y="156" class="d">il nome mostrato.</text><rect x="2" y="171" width="896" height="60" fill="#121212"/><text x="22" y="197" class="n">Ruoli nella chat</text><text x="262" y="197" class="d">Accanto al nome su ogni messaggio in un server, il ruolo più alto dell'autore,</text><text x="262" y="216" class="d">nel suo colore.</text><rect x="2" y="231" width="896" height="60" fill="#0a0a0a"/><text x="22" y="257" class="n">Etichette staff</text><text x="262" y="257" class="d">Segna lo staff accanto al nome in messaggi, lista membri, profili e canali</text><text x="262" y="276" class="d">vocali: la corona del proprietario, ADMIN e MOD.</text><rect x="2" y="291" width="896" height="60" fill="#121212"/><text x="22" y="317" class="n">Blocca parole chiave</text><text x="262" y="317" class="d">Nasconde i messaggi che contengono una delle parole che scegli, in tutti i</text><text x="262" y="336" class="d">canali e DM, solo qui. Spegnilo per rivederli.</text><rect x="2" y="351" width="896" height="41" fill="#0a0a0a"/><text x="22" y="377" class="n">Nascondi &quot;(modificato)&quot;</text><text x="262" y="377" class="d">Nasconde la scritta (modificato) sotto ogni messaggio modificato.</text><rect x="2" y="392" width="896" height="41" fill="#121212"/><text x="22" y="418" class="n">Icona puntina</text><text x="262" y="418" class="d">Mette una puntina sotto i messaggi fissati nel loro canale.</text><rect x="2" y="433" width="896" height="41" fill="#0a0a0a"/><text x="22" y="459" class="n">Conteggio parole</text><text x="262" y="459" class="d">Mostra in piccolo, sotto ogni messaggio, quante parole ha.</text><rect x="2" y="474" width="896" height="60" fill="#121212"/><text x="22" y="500" class="n">Orario delle risposte</text><text x="262" y="500" class="d">Mostra quando è stato inviato il messaggio a cui si risponde, nella riga che lo</text><text x="262" y="519" class="d">cita.</text><rect x="2" y="534" width="896" height="60" fill="#0a0a0a"/><text x="22" y="560" class="n">Indicatori di tono</text><text x="262" y="560" class="d">Sotto un messaggio con indicatori di tono come /srs o /j, spiega cosa significa</text><text x="262" y="579" class="d">ciascuno.</text><rect x="2" y="594" width="896" height="60" fill="#121212"/><text x="22" y="620" class="n">Link magnet in card</text><text x="262" y="620" class="d">Mostra ogni link magnet di un messaggio come una card con nome e dimensione, da</text><text x="262" y="639" class="d">copiare o aprire.</text><rect x="2" y="654" width="896" height="79" fill="#0a0a0a"/><text x="22" y="680" class="n">Song Link</text><text x="262" y="680" class="d">Sotto i link di Spotify, Apple Music, YouTube Music, Deezer, Tidal e SoundCloud,</text><text x="262" y="699" class="d">un pulsante che apre il brano su song.link, per tutti gli altri servizi di</text><text x="262" y="718" class="d">streaming.</text><rect x="2" y="733" width="896" height="41" fill="#121212"/><text x="22" y="759" class="n">Ordina reazioni</text><text x="262" y="759" class="d">Mostra le reazioni di un messaggio con le più usate per prime.</text><rect x="2" y="774" width="896" height="60" fill="#0a0a0a"/><text x="22" y="800" class="n">Reazioni rapide</text><text x="22" y="819" class="n">personalizzate</text><text x="262" y="800" class="d">La barra al passaggio del mouse e il menu del messaggio offrono le reazioni che</text><text x="262" y="819" class="d">scegli, più di tre, invece delle tue più usate.</text><rect x="2" y="834" width="896" height="60" fill="#121212"/><text x="22" y="860" class="n">Mostra tutti i pulsanti</text><text x="22" y="879" class="n">del messaggio</text><text x="262" y="860" class="d">La barra di un messaggio mostra sempre anche Fissa, Crea thread e Rispondi,</text><text x="262" y="879" class="d">senza tenere premuto Maiusc.</text><rect x="2" y="894" width="896" height="60" fill="#0a0a0a"/><text x="22" y="920" class="n">Esporta messaggio</text><text x="262" y="920" class="d">Aggiunge Esporta messaggio al menu di un messaggio: testo, autore, orario e link</text><text x="262" y="939" class="d">degli allegati salvati in un file in Download.</text><rect x="2" y="954" width="896" height="60" fill="#121212"/><text x="22" y="980" class="n">Trova risposta</text><text x="262" y="980" class="d">Aggiunge Trova risposta al menu di un messaggio: salta alla prima risposta tra i</text><text x="262" y="999" class="d">messaggi caricati.</text><rect x="2" y="1014" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1040" class="n">Nascondi messaggi</text><text x="262" y="1040" class="d">Aggiunge Nascondi messaggio al menu di un messaggio: sparisce dalla chat solo</text><text x="262" y="1059" class="d">qui, finché BACKCORD non si chiude o questa opzione non viene spenta.</text><rect x="2" y="1074" width="896" height="60" fill="#121212"/><text x="22" y="1100" class="n">Ultima attività</text><text x="262" y="1100" class="d">Aggiunge Ultimo messaggio dell'autore al menu di un messaggio: salta al</text><text x="262" y="1119" class="d">messaggio più recente caricato della stessa persona.</text><rect x="2" y="1134" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1160" class="n">Avviso contenuti</text><text x="262" y="1160" class="d">Copre con una sfocatura i messaggi che contengono una delle parole che scegli:</text><text x="262" y="1179" class="d">un clic li mostra.</text><rect x="2" y="1194" width="896" height="41" fill="#121212"/><text x="22" y="1220" class="n">Evidenzia URL</text><text x="262" y="1220" class="d">Evidenzia i link il cui indirizzo contiene una delle parole che scegli.</text><rect x="2" y="1235" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1261" class="n">Togli rientro</text><text x="262" y="1261" class="d">Toglie il rientro comune a tutte le righe di un blocco di codice, così il codice</text><text x="262" y="1280" class="d">incollato parte dal bordo.</text><rect x="2" y="1295" width="896" height="60" fill="#121212"/><text x="22" y="1321" class="n">Più emoji giganti</text><text x="262" y="1321" class="d">Un messaggio fatto solo di emoji le mostra in grande fino a 200 invece delle 30</text><text x="262" y="1340" class="d">di Discord.</text><rect x="2" y="1355" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1381" class="n">Colori nei messaggi</text><text x="262" y="1381" class="d">Mette un quadratino del colore dopo ogni codice colore #rrggbb scritto in un</text><text x="262" y="1400" class="d">messaggio.</text><rect x="2" y="1415" width="896" height="60" fill="#121212"/><text x="22" y="1441" class="n">Non arrotondare i tempi</text><text x="262" y="1441" class="d">I tempi relativi nei messaggi contano unità intere arrotondate per difetto: 7,6</text><text x="262" y="1460" class="d">anni diventano 7 anni, non 8.</text><rect x="2" y="1475" width="896" height="79" fill="#0a0a0a"/><text x="22" y="1501" class="n">ImageLink</text><text x="262" y="1501" class="d">Un messaggio fatto solo del link di un'immagine mantiene il link sopra</text><text x="262" y="1520" class="d">l'immagine, invece di toglierlo come fa Discord. Vale per i messaggi che</text><text x="262" y="1539" class="d">arrivano da ora in poi.</text><rect x="2" y="1554" width="896" height="60" fill="#121212"/><text x="22" y="1580" class="n">Emoji consentite</text><text x="262" y="1580" class="d">Le emoji nei messaggi si vedono come :nome: in testo semplice, tranne quelle</text><text x="262" y="1599" class="d">della tua lista.</text><rect x="2" y="1614" width="896" height="79" fill="#0a0a0a"/><text x="22" y="1640" class="n">Traduzione automatica</text><text x="262" y="1640" class="d">Aggiunge Traduzione automatica al menu di un canale o DM: lì gli ultimi messaggi</text><text x="262" y="1659" class="d">degli altri vengono tradotti appena arrivano, col servizio di traduzione scelto</text><text x="262" y="1678" class="d">in Impostazioni → Lingua; quelli già nella tua lingua restano come sono.</text><rect x="2" y="1693" width="896" height="41" fill="#121212"/><text x="22" y="1719" class="n">Chi ha reagito</text><text x="262" y="1719" class="d">Ogni reazione mostra gli avatar dei primi che hanno reagito, e +N per gli altri.</text><rect x="2" y="1734" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1760" class="n">Badge in chat</text><text x="262" y="1760" class="d">I badge Discord dell'autore (HypeSquad, Early Supporter, Sviluppatore attivo e</text><text x="262" y="1779" class="d">gli altri) accanto al suo nome nei messaggi.</text><rect x="2" y="1794" width="896" height="60" fill="#121212"/><text x="22" y="1820" class="n">Membri usciti</text><text x="262" y="1820" class="d">Una scritta rossa USCITO accanto al nome nei messaggi di chi BACKCORD ha visto</text><text x="262" y="1839" class="d">lasciare il server, o che secondo Discord non ne fa più parte.</text><rect x="2" y="1854" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1880" class="n">Tracciatore di reazioni</text><text x="262" y="1880" class="d">Conta chi reagisce ai tuoi messaggi e con quale emoji, finché BACKCORD è aperto;</text><text x="262" y="1899" class="d">il menu di una persona mostra le sue in Le sue reazioni.</text><rect x="2" y="1914" width="896" height="60" fill="#121212"/><text x="22" y="1940" class="n">Orari personalizzati</text><text x="262" y="1940" class="d">Orari dei messaggi in un formato tuo (strftime, come %H:%M:%S o %d/%m %H:%M), in</text><text x="262" y="1959" class="d">ogni giorno.</text></g>
-<rect x="1" y="1" width="898" height="1974" rx="14" fill="none" stroke="#e02424" stroke-width="2"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="2689" viewBox="0 0 1200 2689">
+<defs>
+  <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#8f0710"/>
+    <stop offset=".48" stop-color="#df160d"/>
+    <stop offset="1" stop-color="#ff6500"/>
+  </linearGradient>
+  <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ff3b22"/>
+    <stop offset=".55" stop-color="#a80b13"/>
+    <stop offset="1" stop-color="#ff7a12"/>
+  </linearGradient>
+  <linearGradient id="flame" x1="0" y1="1" x2="0" y2="0">
+    <stop offset="0" stop-color="#ff2600" stop-opacity="0"/>
+    <stop offset=".55" stop-color="#ff3b00" stop-opacity=".42"/>
+    <stop offset="1" stop-color="#ffb000" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ffcc58"/>
+    <stop offset=".5" stop-color="#ff5a16"/>
+    <stop offset="1" stop-color="#b30c12"/>
+  </linearGradient>
+  <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+    <feGaussianBlur stdDeviation="7" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="soft" x="-20%" y="-60%" width="140%" height="220%">
+    <feGaussianBlur stdDeviation="3" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <pattern id="grain" width="38" height="38" patternUnits="userSpaceOnUse">
+    <circle cx="4" cy="8" r="1" fill="#ff6a24" opacity=".14"/>
+    <circle cx="27" cy="29" r=".8" fill="#ffb34a" opacity=".12"/>
+  </pattern>
+  <clipPath id="clip"><rect x="10" y="10" width="1180" height="2669" rx="20"/></clipPath>
+  <style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.h{font-size:30px;font-weight:800;fill:#fff;letter-spacing:1px}.c{font-size:18px;font-weight:700;fill:#ffe3c8}.th{font-size:14px;font-weight:700;fill:#ff9a6a;letter-spacing:2px}.n{font-size:19px;font-weight:700;fill:#ff5a3c}.d{font-size:17px;fill:#ece4e1}</style>
+</defs>
+
+<rect width="1200" height="2689" fill="#090708"/>
+<g opacity=".65" filter="url(#glow)">
+  <path d="M0 180 C35 130 12 95 58 45 C54 115 102 117 87 180 C127 130 116 84 158 20 C157 100 195 118 177 180Z" fill="url(#flame)"/>
+  <path d="M1040 180 C1082 120 1050 86 1104 22 C1097 108 1150 119 1133 180 C1170 130 1168 82 1200 48 L1200 200Z" fill="url(#flame)"/>
+  <path d="M0 2689 C35 2624 15 2584 65 2539 C57 2614 105 2626 88 2689Z" fill="url(#flame)"/>
+  <path d="M1110 2689 C1148 2619 1120 2584 1175 2532 C1166 2614 1200 2628 1200 2689Z" fill="url(#flame)"/>
+</g>
+
+<g clip-path="url(#clip)">
+  <rect x="10" y="10" width="1180" height="2669" rx="20" fill="#0b090a"/>
+  <rect x="10" y="10" width="1180" height="76" fill="url(#header)"/>
+  <rect x="10" y="10" width="1180" height="2669" fill="url(#grain)" opacity=".7"/>
+  <path d="M34 28 H1165" stroke="#ffb15c" stroke-opacity=".28" stroke-width="1"/>
+  <path d="M34 68 H1165" stroke="#ffb15c" stroke-opacity=".25" stroke-width="1"/>
+  <text x="40" y="59" class="h" filter="url(#soft)">LETTURA DEI MESSAGGI</text><text x="1160" y="57" class="c" text-anchor="end">32 funzioni</text>
+  <rect x="12" y="86" width="1176" height="46" fill="#19090b"/>
+  <text x="52" y="115" class="th">FUNZIONE</text><text x="362" y="115" class="th">COSA FA</text>
+  <rect x="12" y="132" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="165" class="n">Mostra il mio nome</text><text x="362" y="165" class="d">Accanto al nome su ogni messaggio, gli altri nomi della persona tra parentesi: il nome</text><text x="362" y="188" class="d">utente, il nome visualizzato o entrambi, come scegli tu, se non sono già il nome</text><text x="362" y="211" class="d">mostrato.</text>
+  <rect x="12" y="233" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="266" class="n">Ruoli nella chat</text><text x="362" y="266" class="d">Accanto al nome su ogni messaggio in un server, il ruolo più alto dell'autore, nel suo</text><text x="362" y="289" class="d">colore.</text>
+  <rect x="12" y="311" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="344" class="n">Etichette staff</text><text x="362" y="344" class="d">Segna lo staff accanto al nome in messaggi, lista membri, profili e canali vocali: la</text><text x="362" y="367" class="d">corona del proprietario, ADMIN e MOD.</text>
+  <rect x="12" y="389" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="422" class="n">Blocca parole chiave</text><text x="362" y="422" class="d">Nasconde i messaggi che contengono una delle parole che scegli, in tutti i canali e</text><text x="362" y="445" class="d">DM, solo qui. Spegnilo per rivederli.</text>
+  <rect x="12" y="467" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="511" class="n">Nascondi &quot;(modificato)&quot;</text><text x="362" y="511" class="d">Nasconde la scritta (modificato) sotto ogni messaggio modificato.</text>
+  <rect x="12" y="545" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="589" class="n">Icona puntina</text><text x="362" y="589" class="d">Mette una puntina sotto i messaggi fissati nel loro canale.</text>
+  <rect x="12" y="623" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="667" class="n">Conteggio parole</text><text x="362" y="667" class="d">Mostra in piccolo, sotto ogni messaggio, quante parole ha.</text>
+  <rect x="12" y="701" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="745" class="n">Orario delle risposte</text><text x="362" y="745" class="d">Mostra quando è stato inviato il messaggio a cui si risponde, nella riga che lo cita.</text>
+  <rect x="12" y="779" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="812" class="n">Indicatori di tono</text><text x="362" y="812" class="d">Sotto un messaggio con indicatori di tono come /srs o /j, spiega cosa significa</text><text x="362" y="835" class="d">ciascuno.</text>
+  <rect x="12" y="857" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="890" class="n">Link magnet in card</text><text x="362" y="890" class="d">Mostra ogni link magnet di un messaggio come una card con nome e dimensione, da</text><text x="362" y="913" class="d">copiare o aprire.</text>
+  <rect x="12" y="935" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="968" class="n">Song Link</text><text x="362" y="968" class="d">Sotto i link di Spotify, Apple Music, YouTube Music, Deezer, Tidal e SoundCloud, un</text><text x="362" y="991" class="d">pulsante che apre il brano su song.link, per tutti gli altri servizi di streaming.</text>
+  <rect x="12" y="1013" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1057" class="n">Ordina reazioni</text><text x="362" y="1057" class="d">Mostra le reazioni di un messaggio con le più usate per prime.</text>
+  <rect x="12" y="1091" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1124" class="n">Reazioni rapide</text><text x="52" y="1147" class="n">personalizzate</text><text x="362" y="1124" class="d">La barra al passaggio del mouse e il menu del messaggio offrono le reazioni che</text><text x="362" y="1147" class="d">scegli, più di tre, invece delle tue più usate.</text>
+  <rect x="12" y="1169" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1202" class="n">Mostra tutti i pulsanti</text><text x="52" y="1225" class="n">del messaggio</text><text x="362" y="1202" class="d">La barra di un messaggio mostra sempre anche Fissa, Crea thread e Rispondi, senza</text><text x="362" y="1225" class="d">tenere premuto Maiusc.</text>
+  <rect x="12" y="1247" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1280" class="n">Esporta messaggio</text><text x="362" y="1280" class="d">Aggiunge Esporta messaggio al menu di un messaggio: testo, autore, orario e link degli</text><text x="362" y="1303" class="d">allegati salvati in un file in Download.</text>
+  <rect x="12" y="1325" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1358" class="n">Trova risposta</text><text x="362" y="1358" class="d">Aggiunge Trova risposta al menu di un messaggio: salta alla prima risposta tra i</text><text x="362" y="1381" class="d">messaggi caricati.</text>
+  <rect x="12" y="1403" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1436" class="n">Nascondi messaggi</text><text x="362" y="1436" class="d">Aggiunge Nascondi messaggio al menu di un messaggio: sparisce dalla chat solo qui,</text><text x="362" y="1459" class="d">finché BACKCORD non si chiude o questa opzione non viene spenta.</text>
+  <rect x="12" y="1481" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1514" class="n">Ultima attività</text><text x="362" y="1514" class="d">Aggiunge Ultimo messaggio dell'autore al menu di un messaggio: salta al messaggio più</text><text x="362" y="1537" class="d">recente caricato della stessa persona.</text>
+  <rect x="12" y="1559" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1592" class="n">Avviso contenuti</text><text x="362" y="1592" class="d">Copre con una sfocatura i messaggi che contengono una delle parole che scegli: un clic</text><text x="362" y="1615" class="d">li mostra.</text>
+  <rect x="12" y="1637" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1681" class="n">Evidenzia URL</text><text x="362" y="1681" class="d">Evidenzia i link il cui indirizzo contiene una delle parole che scegli.</text>
+  <rect x="12" y="1715" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1748" class="n">Togli rientro</text><text x="362" y="1748" class="d">Toglie il rientro comune a tutte le righe di un blocco di codice, così il codice</text><text x="362" y="1771" class="d">incollato parte dal bordo.</text>
+  <rect x="12" y="1793" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1826" class="n">Più emoji giganti</text><text x="362" y="1826" class="d">Un messaggio fatto solo di emoji le mostra in grande fino a 200 invece delle 30 di</text><text x="362" y="1849" class="d">Discord.</text>
+  <rect x="12" y="1871" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1904" class="n">Colori nei messaggi</text><text x="362" y="1904" class="d">Mette un quadratino del colore dopo ogni codice colore #rrggbb scritto in un</text><text x="362" y="1927" class="d">messaggio.</text>
+  <rect x="12" y="1949" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1982" class="n">Non arrotondare i tempi</text><text x="362" y="1982" class="d">I tempi relativi nei messaggi contano unità intere arrotondate per difetto: 7,6 anni</text><text x="362" y="2005" class="d">diventano 7 anni, non 8.</text>
+  <rect x="12" y="2027" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="2060" class="n">ImageLink</text><text x="362" y="2060" class="d">Un messaggio fatto solo del link di un'immagine mantiene il link sopra l'immagine,</text><text x="362" y="2083" class="d">invece di toglierlo come fa Discord. Vale per i messaggi che arrivano da ora in poi.</text>
+  <rect x="12" y="2105" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2138" class="n">Emoji consentite</text><text x="362" y="2138" class="d">Le emoji nei messaggi si vedono come :nome: in testo semplice, tranne quelle della tua</text><text x="362" y="2161" class="d">lista.</text>
+  <rect x="12" y="2183" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="2216" class="n">Traduzione automatica</text><text x="362" y="2216" class="d">Aggiunge Traduzione automatica al menu di un canale o DM: lì gli ultimi messaggi degli</text><text x="362" y="2239" class="d">altri vengono tradotti appena arrivano, col servizio di traduzione scelto in</text><text x="362" y="2262" class="d">Impostazioni → Lingua; quelli già nella tua lingua restano come sono.</text>
+  <rect x="12" y="2284" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2328" class="n">Chi ha reagito</text><text x="362" y="2328" class="d">Ogni reazione mostra gli avatar dei primi che hanno reagito, e +N per gli altri.</text>
+  <rect x="12" y="2362" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="2395" class="n">Badge in chat</text><text x="362" y="2395" class="d">I badge Discord dell'autore (HypeSquad, Early Supporter, Sviluppatore attivo e gli</text><text x="362" y="2418" class="d">altri) accanto al suo nome nei messaggi.</text>
+  <rect x="12" y="2440" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2473" class="n">Membri usciti</text><text x="362" y="2473" class="d">Una scritta rossa USCITO accanto al nome nei messaggi di chi BACKCORD ha visto</text><text x="362" y="2496" class="d">lasciare il server, o che secondo Discord non ne fa più parte.</text>
+  <rect x="12" y="2518" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="2551" class="n">Tracciatore di reazioni</text><text x="362" y="2551" class="d">Conta chi reagisce ai tuoi messaggi e con quale emoji, finché BACKCORD è aperto; il</text><text x="362" y="2574" class="d">menu di una persona mostra le sue in Le sue reazioni.</text>
+  <rect x="12" y="2596" width="1176" height="81" fill="#171112"/>
+  <text x="52" y="2629" class="n">Orari personalizzati</text><text x="362" y="2629" class="d">Orari dei messaggi in un formato tuo (strftime, come %H:%M:%S o %d/%m %H:%M), in ogni</text><text x="362" y="2652" class="d">giorno.</text>
+  <path d="M340 86 V2679" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
+  <path d="M12 132 H1188" stroke="#b52a1c" stroke-opacity=".45"/>
+  <g stroke="#64201b" stroke-opacity=".35" stroke-width="1">
+    <path d="M12 233 H1188 M12 311 H1188 M12 389 H1188 M12 467 H1188 M12 545 H1188 M12 623 H1188 M12 701 H1188 M12 779 H1188 M12 857 H1188 M12 935 H1188 M12 1013 H1188 M12 1091 H1188 M12 1169 H1188 M12 1247 H1188 M12 1325 H1188 M12 1403 H1188 M12 1481 H1188 M12 1559 H1188 M12 1637 H1188 M12 1715 H1188 M12 1793 H1188 M12 1871 H1188 M12 1949 H1188 M12 2027 H1188 M12 2105 H1188 M12 2183 H1188 M12 2284 H1188 M12 2362 H1188 M12 2440 H1188 M12 2518 H1188 M12 2596 H1188"/>
+  </g>
+  <g fill="url(#gold)" opacity=".85" filter="url(#glow)">
+    <path d="M31 159 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 260 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 338 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 416 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 505 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 583 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 661 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 739 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 806 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 884 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 962 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1051 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1118 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1196 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1274 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1352 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1430 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1508 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1586 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1675 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1742 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1820 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1898 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1976 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2054 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2132 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2210 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2322 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2389 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2467 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2545 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2623 l5 -8 l5 8 l-5 8Z"/>
+  </g>
+  <path d="M0 2678 C160 2654 220 2694 365 2674 S620 2654 770 2677 S1030 2699 1200 2664" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
+</g>
+
+<rect x="10" y="10" width="1180" height="2669" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
+<rect x="10" y="10" width="1180" height="2669" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
+<rect x="17" y="17" width="1166" height="2655" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
+
+<g fill="#ffb33f" filter="url(#glow)">
+  <circle cx="27" cy="27" r="2.5"/><circle cx="1173" cy="27" r="2.5"/>
+  <circle cx="27" cy="2662" r="2.5"/><circle cx="1173" cy="2662" r="2.5"/>
+</g>
 </svg>

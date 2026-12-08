@@ -1,11 +1,158 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1793" viewBox="0 0 900 1793">
-<defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#b30000"/><stop offset="0.55" stop-color="#e02424"/><stop offset="1" stop-color="#ff7a00"/></linearGradient>
-<clipPath id="c"><rect width="900" height="1793" rx="14"/></clipPath>
-<style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.n{font-size:15px;font-weight:700;fill:#ff4d4d}.d{font-size:14px;fill:#e6e6e6}.h{font-size:24px;font-weight:800;fill:#fff;letter-spacing:.5px}.c{font-size:15px;font-weight:700;fill:#fff;opacity:.9}.th{font-size:12px;font-weight:700;fill:#ff8a8a;letter-spacing:1.5px}</style></defs>
-<g clip-path="url(#c)"><rect width="900" height="1793" fill="#050505"/>
-<rect width="900" height="58" fill="url(#g)"/>
-<text x="22" y="38" class="h">ALTRI PLUG-IN</text><text x="878" y="37" class="c" text-anchor="end">28 funzioni</text>
-<rect y="58" width="900" height="34" fill="#1a0505"/><text x="22" y="80" class="th">FUNZIONE</text><text x="262" y="80" class="th">COSA FA</text>
-<rect x="2" y="92" width="896" height="60" fill="#0a0a0a"/><text x="22" y="118" class="n">Rientro in vocale</text><text x="262" y="118" class="d">Se BACKCORD si riavvia, va in crash o viene chiuso mentre sei in un canale</text><text x="262" y="137" class="d">vocale di un server, ti ci rimette appena Discord è collegato.</text><rect x="2" y="152" width="896" height="60" fill="#121212"/><text x="22" y="178" class="n">Modalità stanza</text><text x="262" y="178" class="d">Senti le persone in chiamata dal punto in cui le metti attorno a te, in un</text><text x="262" y="197" class="d">quadrato dove le trascini.</text><rect x="2" y="212" width="896" height="41" fill="#0a0a0a"/><text x="22" y="238" class="n">Ruoli cliccabili</text><text x="262" y="238" class="d">Clicca un ruolo nel profilo di qualcuno per vedere quali membri lo hanno.</text><rect x="2" y="253" width="896" height="79" fill="#121212"/><text x="22" y="279" class="n">Visualizzatore permessi</text><text x="262" y="279" class="d">Aggiunge Permessi ai menu dei membri, dei server e dei canali, e alla scheda di</text><text x="262" y="298" class="d">un ruolo: cosa possono fare lì e quale ruolo o eccezione del canale concede o</text><text x="262" y="317" class="d">toglie ogni permesso.</text><rect x="2" y="332" width="896" height="60" fill="#0a0a0a"/><text x="22" y="358" class="n">Immagini originali</text><text x="262" y="358" class="d">Il visualizzatore mostra le immagini come sono state inviate, a piena qualità,</text><text x="262" y="377" class="d">invece della copia ridotta che fa Discord.</text><rect x="2" y="392" width="896" height="60" fill="#121212"/><text x="22" y="418" class="n">Ricerca inversa immagini</text><text x="262" y="418" class="d">Il menu di un'immagine ha Cerca immagine, che la cerca con Google Lens, Bing,</text><text x="262" y="437" class="d">Yandex o TinEye nel browser.</text><rect x="2" y="452" width="896" height="60" fill="#0a0a0a"/><text x="22" y="478" class="n">Salva tutti gli allegati</text><text x="262" y="478" class="d">Un messaggio con più file ha Salva tutti gli allegati nel menu: scegli una</text><text x="262" y="497" class="d">cartella e vengono salvati tutti lì, ognuno col suo nome.</text><rect x="2" y="512" width="896" height="60" fill="#121212"/><text x="22" y="538" class="n">Anteprima ZIP</text><text x="262" y="538" class="d">La scheda di uno ZIP ha la freccia dei file di testo: elenca i file contenuti</text><text x="262" y="557" class="d">con le dimensioni, senza estrarre nulla.</text><rect x="2" y="572" width="896" height="79" fill="#0a0a0a"/><text x="22" y="598" class="n">Picture in Picture</text><text x="262" y="598" class="d">Un video in riproduzione in un messaggio ha un pulsante nei controlli che lo</text><text x="262" y="617" class="d">sposta in una finestrella sopra le altre app, che continua a suonare anche con</text><text x="262" y="636" class="d">BACKCORD ridotto a icona.</text><rect x="2" y="651" width="896" height="60" fill="#121212"/><text x="22" y="677" class="n">Controllo link</text><text x="262" y="677" class="d">Controlla link segue ogni link redirect per redirect senza aprirlo e mostra dove</text><text x="262" y="696" class="d">porta davvero, con certificato e domini sosia. Segnala anche i rickroll.</text><rect x="2" y="711" width="896" height="60" fill="#0a0a0a"/><text x="22" y="737" class="n">Anteprima PDF</text><text x="262" y="737" class="d">La scheda di un PDF ha la freccia dei file di testo: mostra le prime tre pagine,</text><text x="262" y="756" class="d">disegnate su questo computer.</text><rect x="2" y="771" width="896" height="60" fill="#121212"/><text x="22" y="797" class="n">Colori dei ruoli ovunque</text><text x="262" y="797" class="d">Le menzioni nei messaggi e i nomi nei canali vocali e nei riquadri della</text><text x="262" y="816" class="d">chiamata prendono il colore del ruolo più alto, come i nomi in chat.</text><rect x="2" y="831" width="896" height="60" fill="#0a0a0a"/><text x="22" y="857" class="n">Citazione come immagine</text><text x="262" y="857" class="d">Il menu di un messaggio offre Citazione come immagine: un'immagine con avatar,</text><text x="262" y="876" class="d">nome e testo, pronta da inviare nella casella di scrittura.</text><rect x="2" y="891" width="896" height="79" fill="#121212"/><text x="22" y="917" class="n">Mostra link nascosti</text><text x="262" y="917" class="d">Accanto a un link mascherato, il cui testo nasconde l'indirizzo, compare il sito</text><text x="262" y="936" class="d">a cui porta davvero: così vedi subito un link che dice un sito e ne apre un</text><text x="262" y="955" class="d">altro.</text><rect x="2" y="970" width="896" height="60" fill="#0a0a0a"/><text x="22" y="996" class="n">Narratore vocale</text><text x="262" y="996" class="d">Una voce dice chi entra e chi esce dal tuo canale vocale: Roberto di Loquendo, o</text><text x="262" y="1015" class="d">una voce di Windows.</text><rect x="2" y="1030" width="896" height="41" fill="#121212"/><text x="22" y="1056" class="n">Statistiche vocali</text><text x="262" y="1056" class="d">Conta quanto tempo passi in vocale, per canale e per giorno, solo su questo PC.</text><rect x="2" y="1071" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1097" class="n">Caricamento esterno</text><text x="262" y="1097" class="d">Il + nel composer offre Carica sul servizio scelto: il file va lì e il link</text><text x="262" y="1116" class="d">finisce nel messaggio.</text><rect x="2" y="1131" width="896" height="60" fill="#121212"/><text x="22" y="1157" class="n">Visualizza icone</text><text x="262" y="1157" class="d">Avatar e banner nei profili si aprono grandi con un clic, e i menu di persone e</text><text x="262" y="1176" class="d">server hanno Visualizza avatar e Visualizza icona.</text><rect x="2" y="1191" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1217" class="n">Protezione stream</text><text x="262" y="1217" class="d">Nasconde i messaggi sul tuo schermo mentre sei in diretta, finché non ne mostri</text><text x="262" y="1236" class="d">uno.</text><rect x="2" y="1251" width="896" height="60" fill="#121212"/><text x="22" y="1277" class="n">Anteprime dei link a</text><text x="22" y="1296" class="n">messaggi</text><text x="262" y="1277" class="d">Mostra in una scheda sotto il messaggio i messaggi di Discord a cui rimanda: chi</text><text x="262" y="1296" class="d">li ha scritti, dove e cosa dicono.</text><rect x="2" y="1311" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1337" class="n">Riproduci i video nei</text><text x="22" y="1356" class="n">messaggi</text><text x="262" y="1337" class="d">I video di YouTube, TikTok e Instagram si riproducono dentro il messaggio, con</text><text x="262" y="1356" class="d">il player del sito, come nell'app di Discord.</text><rect x="2" y="1371" width="896" height="79" fill="#121212"/><text x="22" y="1397" class="n">Avviso amicizie</text><text x="262" y="1397" class="d">Ti avvisa quando un amico ti rimuove, una richiesta di amicizia finisce o vieni</text><text x="262" y="1416" class="d">rimosso da un gruppo o da un server, e lo segna negli Avvisi amicizie della</text><text x="262" y="1435" class="d">posta in arrivo.</text><rect x="2" y="1450" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1476" class="n">Avviso condivisione</text><text x="22" y="1495" class="n">schermo</text><text x="262" y="1476" class="d">Una notifica ti avvisa quando qualcuno nella tua chiamata inizia a condividere</text><text x="262" y="1495" class="d">lo schermo.</text><rect x="2" y="1510" width="896" height="60" fill="#121212"/><text x="22" y="1536" class="n">Nickname locali</text><text x="262" y="1536" class="d">Aggiunge &quot;Nickname locale&quot; al menu delle persone: un nome a tua scelta mostrato</text><text x="262" y="1555" class="d">al posto del loro ovunque in BACKCORD, solo a te.</text><rect x="2" y="1570" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1596" class="n">Avvisi nuovi canali</text><text x="262" y="1596" class="d">Ti avvisa quando compare un canale in uno dei tuoi server, testuale o vocale; un</text><text x="262" y="1615" class="d">clic lo apre.</text><rect x="2" y="1630" width="896" height="60" fill="#121212"/><text x="22" y="1656" class="n">Scarica video</text><text x="262" y="1656" class="d">Aggiunge &quot;Scarica video&quot; al menu dei link nei messaggi: YouTube, TikTok,</text><text x="262" y="1675" class="d">Instagram, X e tutti i siti che yt-dlp conosce, salvati in Download.</text><rect x="2" y="1690" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1716" class="n">Copia tutto</text><text x="262" y="1716" class="d">Aggiunge Copia nome, Copia username e Copia stato al menu delle persone, per il</text><text x="262" y="1735" class="d">testo che Discord non lascia selezionare.</text><rect x="2" y="1750" width="896" height="41" fill="#121212"/><text x="22" y="1776" class="n">Amici che scrivono</text><text x="262" y="1776" class="d">La lista amici mostra chi ti sta scrivendo in DM, al posto del suo stato.</text></g>
-<rect x="1" y="1" width="898" height="1791" rx="14" fill="none" stroke="#e02424" stroke-width="2"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="2400" viewBox="0 0 1200 2400">
+<defs>
+  <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#8f0710"/>
+    <stop offset=".48" stop-color="#df160d"/>
+    <stop offset="1" stop-color="#ff6500"/>
+  </linearGradient>
+  <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ff3b22"/>
+    <stop offset=".55" stop-color="#a80b13"/>
+    <stop offset="1" stop-color="#ff7a12"/>
+  </linearGradient>
+  <linearGradient id="flame" x1="0" y1="1" x2="0" y2="0">
+    <stop offset="0" stop-color="#ff2600" stop-opacity="0"/>
+    <stop offset=".55" stop-color="#ff3b00" stop-opacity=".42"/>
+    <stop offset="1" stop-color="#ffb000" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ffcc58"/>
+    <stop offset=".5" stop-color="#ff5a16"/>
+    <stop offset="1" stop-color="#b30c12"/>
+  </linearGradient>
+  <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+    <feGaussianBlur stdDeviation="7" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="soft" x="-20%" y="-60%" width="140%" height="220%">
+    <feGaussianBlur stdDeviation="3" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <pattern id="grain" width="38" height="38" patternUnits="userSpaceOnUse">
+    <circle cx="4" cy="8" r="1" fill="#ff6a24" opacity=".14"/>
+    <circle cx="27" cy="29" r=".8" fill="#ffb34a" opacity=".12"/>
+  </pattern>
+  <clipPath id="clip"><rect x="10" y="10" width="1180" height="2380" rx="20"/></clipPath>
+  <style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.h{font-size:30px;font-weight:800;fill:#fff;letter-spacing:1px}.c{font-size:18px;font-weight:700;fill:#ffe3c8}.th{font-size:14px;font-weight:700;fill:#ff9a6a;letter-spacing:2px}.n{font-size:19px;font-weight:700;fill:#ff5a3c}.d{font-size:17px;fill:#ece4e1}</style>
+</defs>
+
+<rect width="1200" height="2400" fill="#090708"/>
+<g opacity=".65" filter="url(#glow)">
+  <path d="M0 180 C35 130 12 95 58 45 C54 115 102 117 87 180 C127 130 116 84 158 20 C157 100 195 118 177 180Z" fill="url(#flame)"/>
+  <path d="M1040 180 C1082 120 1050 86 1104 22 C1097 108 1150 119 1133 180 C1170 130 1168 82 1200 48 L1200 200Z" fill="url(#flame)"/>
+  <path d="M0 2400 C35 2335 15 2295 65 2250 C57 2325 105 2337 88 2400Z" fill="url(#flame)"/>
+  <path d="M1110 2400 C1148 2330 1120 2295 1175 2243 C1166 2325 1200 2339 1200 2400Z" fill="url(#flame)"/>
+</g>
+
+<g clip-path="url(#clip)">
+  <rect x="10" y="10" width="1180" height="2380" rx="20" fill="#0b090a"/>
+  <rect x="10" y="10" width="1180" height="76" fill="url(#header)"/>
+  <rect x="10" y="10" width="1180" height="2380" fill="url(#grain)" opacity=".7"/>
+  <path d="M34 28 H1165" stroke="#ffb15c" stroke-opacity=".28" stroke-width="1"/>
+  <path d="M34 68 H1165" stroke="#ffb15c" stroke-opacity=".25" stroke-width="1"/>
+  <text x="40" y="59" class="h" filter="url(#soft)">ALTRI PLUG-IN</text><text x="1160" y="57" class="c" text-anchor="end">28 funzioni</text>
+  <rect x="12" y="86" width="1176" height="46" fill="#19090b"/>
+  <text x="52" y="115" class="th">FUNZIONE</text><text x="362" y="115" class="th">COSA FA</text>
+  <rect x="12" y="132" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="165" class="n">Rientro in vocale</text><text x="362" y="165" class="d">Se BACKCORD si riavvia, va in crash o viene chiuso mentre sei in un canale vocale di</text><text x="362" y="188" class="d">un server, ti ci rimette appena Discord è collegato.</text>
+  <rect x="12" y="210" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="243" class="n">Modalità stanza</text><text x="362" y="243" class="d">Senti le persone in chiamata dal punto in cui le metti attorno a te, in un quadrato</text><text x="362" y="266" class="d">dove le trascini.</text>
+  <rect x="12" y="288" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="332" class="n">Ruoli cliccabili</text><text x="362" y="332" class="d">Clicca un ruolo nel profilo di qualcuno per vedere quali membri lo hanno.</text>
+  <rect x="12" y="366" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="399" class="n">Visualizzatore permessi</text><text x="362" y="399" class="d">Aggiunge Permessi ai menu dei membri, dei server e dei canali, e alla scheda di un</text><text x="362" y="422" class="d">ruolo: cosa possono fare lì e quale ruolo o eccezione del canale concede o toglie ogni</text><text x="362" y="445" class="d">permesso.</text>
+  <rect x="12" y="467" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="500" class="n">Immagini originali</text><text x="362" y="500" class="d">Il visualizzatore mostra le immagini come sono state inviate, a piena qualità, invece</text><text x="362" y="523" class="d">della copia ridotta che fa Discord.</text>
+  <rect x="12" y="545" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="578" class="n">Ricerca inversa immagini</text><text x="362" y="578" class="d">Il menu di un'immagine ha Cerca immagine, che la cerca con Google Lens, Bing, Yandex o</text><text x="362" y="601" class="d">TinEye nel browser.</text>
+  <rect x="12" y="623" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="656" class="n">Salva tutti gli allegati</text><text x="362" y="656" class="d">Un messaggio con più file ha Salva tutti gli allegati nel menu: scegli una cartella e</text><text x="362" y="679" class="d">vengono salvati tutti lì, ognuno col suo nome.</text>
+  <rect x="12" y="701" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="734" class="n">Anteprima ZIP</text><text x="362" y="734" class="d">La scheda di uno ZIP ha la freccia dei file di testo: elenca i file contenuti con le</text><text x="362" y="757" class="d">dimensioni, senza estrarre nulla.</text>
+  <rect x="12" y="779" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="812" class="n">Picture in Picture</text><text x="362" y="812" class="d">Un video in riproduzione in un messaggio ha un pulsante nei controlli che lo sposta in</text><text x="362" y="835" class="d">una finestrella sopra le altre app, che continua a suonare anche con BACKCORD ridotto</text><text x="362" y="858" class="d">a icona.</text>
+  <rect x="12" y="880" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="913" class="n">Controllo link</text><text x="362" y="913" class="d">Controlla link segue ogni link redirect per redirect senza aprirlo e mostra dove porta</text><text x="362" y="936" class="d">davvero, con certificato e domini sosia. Segnala anche i rickroll.</text>
+  <rect x="12" y="958" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="991" class="n">Anteprima PDF</text><text x="362" y="991" class="d">La scheda di un PDF ha la freccia dei file di testo: mostra le prime tre pagine,</text><text x="362" y="1014" class="d">disegnate su questo computer.</text>
+  <rect x="12" y="1036" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1069" class="n">Colori dei ruoli ovunque</text><text x="362" y="1069" class="d">Le menzioni nei messaggi e i nomi nei canali vocali e nei riquadri della chiamata</text><text x="362" y="1092" class="d">prendono il colore del ruolo più alto, come i nomi in chat.</text>
+  <rect x="12" y="1114" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1147" class="n">Citazione come immagine</text><text x="362" y="1147" class="d">Il menu di un messaggio offre Citazione come immagine: un'immagine con avatar, nome e</text><text x="362" y="1170" class="d">testo, pronta da inviare nella casella di scrittura.</text>
+  <rect x="12" y="1192" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1225" class="n">Mostra link nascosti</text><text x="362" y="1225" class="d">Accanto a un link mascherato, il cui testo nasconde l'indirizzo, compare il sito a cui</text><text x="362" y="1248" class="d">porta davvero: così vedi subito un link che dice un sito e ne apre un altro.</text>
+  <rect x="12" y="1270" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1303" class="n">Narratore vocale</text><text x="362" y="1303" class="d">Una voce dice chi entra e chi esce dal tuo canale vocale: Roberto di Loquendo, o una</text><text x="362" y="1326" class="d">voce di Windows.</text>
+  <rect x="12" y="1348" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1392" class="n">Statistiche vocali</text><text x="362" y="1392" class="d">Conta quanto tempo passi in vocale, per canale e per giorno, solo su questo PC.</text>
+  <rect x="12" y="1426" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1459" class="n">Caricamento esterno</text><text x="362" y="1459" class="d">Il + nel composer offre Carica sul servizio scelto: il file va lì e il link finisce</text><text x="362" y="1482" class="d">nel messaggio.</text>
+  <rect x="12" y="1504" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1537" class="n">Visualizza icone</text><text x="362" y="1537" class="d">Avatar e banner nei profili si aprono grandi con un clic, e i menu di persone e server</text><text x="362" y="1560" class="d">hanno Visualizza avatar e Visualizza icona.</text>
+  <rect x="12" y="1582" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1626" class="n">Protezione stream</text><text x="362" y="1626" class="d">Nasconde i messaggi sul tuo schermo mentre sei in diretta, finché non ne mostri uno.</text>
+  <rect x="12" y="1660" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1693" class="n">Anteprime dei link a</text><text x="52" y="1716" class="n">messaggi</text><text x="362" y="1693" class="d">Mostra in una scheda sotto il messaggio i messaggi di Discord a cui rimanda: chi li ha</text><text x="362" y="1716" class="d">scritti, dove e cosa dicono.</text>
+  <rect x="12" y="1738" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1771" class="n">Riproduci i video nei</text><text x="52" y="1794" class="n">messaggi</text><text x="362" y="1771" class="d">I video di YouTube, TikTok e Instagram si riproducono dentro il messaggio, con il</text><text x="362" y="1794" class="d">player del sito, come nell'app di Discord.</text>
+  <rect x="12" y="1816" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="1849" class="n">Avviso amicizie</text><text x="362" y="1849" class="d">Ti avvisa quando un amico ti rimuove, una richiesta di amicizia finisce o vieni</text><text x="362" y="1872" class="d">rimosso da un gruppo o da un server, e lo segna negli Avvisi amicizie della posta in</text><text x="362" y="1895" class="d">arrivo.</text>
+  <rect x="12" y="1917" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1950" class="n">Avviso condivisione</text><text x="52" y="1973" class="n">schermo</text><text x="362" y="1950" class="d">Una notifica ti avvisa quando qualcuno nella tua chiamata inizia a condividere lo</text><text x="362" y="1973" class="d">schermo.</text>
+  <rect x="12" y="1995" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2028" class="n">Nickname locali</text><text x="362" y="2028" class="d">Aggiunge &quot;Nickname locale&quot; al menu delle persone: un nome a tua scelta mostrato al</text><text x="362" y="2051" class="d">posto del loro ovunque in BACKCORD, solo a te.</text>
+  <rect x="12" y="2073" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="2106" class="n">Avvisi nuovi canali</text><text x="362" y="2106" class="d">Ti avvisa quando compare un canale in uno dei tuoi server, testuale o vocale; un clic</text><text x="362" y="2129" class="d">lo apre.</text>
+  <rect x="12" y="2151" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2184" class="n">Scarica video</text><text x="362" y="2184" class="d">Aggiunge &quot;Scarica video&quot; al menu dei link nei messaggi: YouTube, TikTok, Instagram, X</text><text x="362" y="2207" class="d">e tutti i siti che yt-dlp conosce, salvati in Download.</text>
+  <rect x="12" y="2229" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="2262" class="n">Copia tutto</text><text x="362" y="2262" class="d">Aggiunge Copia nome, Copia username e Copia stato al menu delle persone, per il testo</text><text x="362" y="2285" class="d">che Discord non lascia selezionare.</text>
+  <rect x="12" y="2307" width="1176" height="81" fill="#171112"/>
+  <text x="52" y="2351" class="n">Amici che scrivono</text><text x="362" y="2351" class="d">La lista amici mostra chi ti sta scrivendo in DM, al posto del suo stato.</text>
+  <path d="M340 86 V2390" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
+  <path d="M12 132 H1188" stroke="#b52a1c" stroke-opacity=".45"/>
+  <g stroke="#64201b" stroke-opacity=".35" stroke-width="1">
+    <path d="M12 210 H1188 M12 288 H1188 M12 366 H1188 M12 467 H1188 M12 545 H1188 M12 623 H1188 M12 701 H1188 M12 779 H1188 M12 880 H1188 M12 958 H1188 M12 1036 H1188 M12 1114 H1188 M12 1192 H1188 M12 1270 H1188 M12 1348 H1188 M12 1426 H1188 M12 1504 H1188 M12 1582 H1188 M12 1660 H1188 M12 1738 H1188 M12 1816 H1188 M12 1917 H1188 M12 1995 H1188 M12 2073 H1188 M12 2151 H1188 M12 2229 H1188 M12 2307 H1188"/>
+  </g>
+  <g fill="url(#gold)" opacity=".85" filter="url(#glow)">
+    <path d="M31 159 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 237 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 326 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 393 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 494 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 572 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 650 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 728 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 806 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 907 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 985 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1063 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1141 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1219 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1297 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1386 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1453 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1531 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1620 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1687 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1765 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1843 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1944 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2022 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2100 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2178 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2256 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2345 l5 -8 l5 8 l-5 8Z"/>
+  </g>
+  <path d="M0 2389 C160 2365 220 2405 365 2385 S620 2365 770 2388 S1030 2410 1200 2375" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
+</g>
+
+<rect x="10" y="10" width="1180" height="2380" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
+<rect x="10" y="10" width="1180" height="2380" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
+<rect x="17" y="17" width="1166" height="2366" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
+
+<g fill="#ffb33f" filter="url(#glow)">
+  <circle cx="27" cy="27" r="2.5"/><circle cx="1173" cy="27" r="2.5"/>
+  <circle cx="27" cy="2373" r="2.5"/><circle cx="1173" cy="2373" r="2.5"/>
+</g>
 </svg>

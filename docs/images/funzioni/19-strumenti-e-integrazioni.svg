@@ -1,11 +1,131 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1367" viewBox="0 0 900 1367">
-<defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#b30000"/><stop offset="0.55" stop-color="#e02424"/><stop offset="1" stop-color="#ff7a00"/></linearGradient>
-<clipPath id="c"><rect width="900" height="1367" rx="14"/></clipPath>
-<style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.n{font-size:15px;font-weight:700;fill:#ff4d4d}.d{font-size:14px;fill:#e6e6e6}.h{font-size:24px;font-weight:800;fill:#fff;letter-spacing:.5px}.c{font-size:15px;font-weight:700;fill:#fff;opacity:.9}.th{font-size:12px;font-weight:700;fill:#ff8a8a;letter-spacing:1.5px}</style></defs>
-<g clip-path="url(#c)"><rect width="900" height="1367" fill="#050505"/>
-<rect width="900" height="58" fill="url(#g)"/>
-<text x="22" y="38" class="h">STRUMENTI E INTEGRAZIONI</text><text x="878" y="37" class="c" text-anchor="end">19 funzioni</text>
-<rect y="58" width="900" height="34" fill="#1a0505"/><text x="22" y="80" class="th">FUNZIONE</text><text x="262" y="80" class="th">COSA FA</text>
-<rect x="2" y="92" width="896" height="60" fill="#0a0a0a"/><text x="22" y="118" class="n">Invio webhook</text><text x="262" y="118" class="d">Invia un messaggio, con un embed se lo compili, all'indirizzo di un webhook</text><text x="262" y="137" class="d">Discord dalle sue impostazioni, ed elenca quello che hai inviato.</text><rect x="2" y="152" width="896" height="60" fill="#121212"/><text x="22" y="178" class="n">Costruttore embed</text><text x="262" y="178" class="d">Crea un embed da titolo, testo, colore, immagini, autore e piè di pagina, e ne</text><text x="262" y="197" class="d">copia il JSON per un webhook o un bot.</text><rect x="2" y="212" width="896" height="79" fill="#0a0a0a"/><text x="22" y="238" class="n">Calendario</text><text x="262" y="238" class="d">Un calendario tuo nelle sue impostazioni: eventi con una nota, una volta o ogni</text><text x="262" y="257" class="d">giorno, settimana, mese o anno, e una notifica quando arrivano, o i minuti prima</text><text x="262" y="276" class="d">che scegli.</text><rect x="2" y="291" width="896" height="79" fill="#121212"/><text x="22" y="317" class="n">Esporta membri</text><text x="262" y="317" class="d">Salva la lista membri del canale aperto, per quanto è caricata, in un file JSON</text><text x="262" y="336" class="d">o CSV: ID, nomi, avatar, ruoli, stato, tag del server e potenziamenti; con</text><text x="262" y="355" class="d">Includi profili, anche bio e badge.</text><rect x="2" y="370" width="896" height="60" fill="#0a0a0a"/><text x="22" y="396" class="n">Tempo di caricamento</text><text x="22" y="415" class="n">messaggi</text><text x="262" y="396" class="d">Accanto al nome del canale, quanto ci hanno messo ad arrivare i messaggi quando</text><text x="262" y="415" class="d">l'hai aperto: quelli salvati su questo PC, poi quelli di Discord.</text><rect x="2" y="430" width="896" height="79" fill="#121212"/><text x="22" y="456" class="n">Statistiche messaggi</text><text x="262" y="456" class="d">Conta i messaggi che invii ogni giorno, da qualsiasi tuo dispositivo: oggi,</text><text x="262" y="475" class="d">questa settimana e questo mese, il giorno migliore, i giorni di fila e un tuo</text><text x="262" y="494" class="d">obiettivo giornaliero.</text><rect x="2" y="509" width="896" height="79" fill="#0a0a0a"/><text x="22" y="535" class="n">Benessere</text><text x="262" y="535" class="d">Un pannello privato nelle sue impostazioni: quanto BACKCORD è rimasto aperto e</text><text x="262" y="554" class="d">in primo piano oggi, i messaggi inviati e le pause, con un promemoria per farne</text><text x="262" y="573" class="d">una.</text><rect x="2" y="588" width="896" height="79" fill="#121212"/><text x="22" y="614" class="n">Controllo remoto OBS</text><text x="262" y="614" class="d">Avvia e ferma la registrazione e la diretta di OBS Studio, o ne cambia la scena,</text><text x="262" y="633" class="d">dalle sue impostazioni, tramite il server WebSocket di OBS su questo PC (OBS 28</text><text x="262" y="652" class="d">o successivo).</text><rect x="2" y="667" width="896" height="60" fill="#0a0a0a"/><text x="22" y="693" class="n">Socket</text><text x="262" y="693" class="d">Invia messaggi alla chat aperta da altri programmi su questo PC: un socket TCP</text><text x="262" y="712" class="d">solo su 127.0.0.1, che li accetta dopo il tuo token segreto.</text><rect x="2" y="727" width="896" height="79" fill="#121212"/><text x="22" y="753" class="n">Sorveglianza</text><text x="262" y="753" class="d">Un pannello nelle sue impostazioni di cosa fanno le persone e i server che</text><text x="262" y="772" class="d">scegli, come Discord già dice a BACKCORD: messaggi, modifiche, stato, vocale,</text><text x="262" y="791" class="d">scrittura, arrivi e uscite.</text><rect x="2" y="806" width="896" height="79" fill="#0a0a0a"/><text x="22" y="832" class="n">Ricerca unificata</text><text x="262" y="832" class="d">Una sola casella, nelle sue impostazioni, per cercare sul web, nei messaggi o</text><text x="262" y="851" class="d">nei media della chat aperta, o per saltare a un canale o a una persona, con le</text><text x="262" y="870" class="d">stesse parole.</text><rect x="2" y="885" width="896" height="60" fill="#121212"/><text x="22" y="911" class="n">Cambio DM recenti</text><text x="262" y="911" class="d">Ctrl+Tab va al DM che avevi aperto prima, e di nuovo a quello ancora prima;</text><text x="262" y="930" class="d">Ctrl+Maiusc+Tab torna indietro. Senza, Ctrl+Tab scorre le schede dei canali.</text><rect x="2" y="945" width="896" height="60" fill="#0a0a0a"/><text x="22" y="971" class="n">Note flottanti</text><text x="262" y="971" class="d">Aggiunge una matita all'intestazione della chat: apre un blocco note sopra la</text><text x="262" y="990" class="d">chat con le tue note per quel canale o DM, salvate solo su questo PC.</text><rect x="2" y="1005" width="896" height="60" fill="#121212"/><text x="22" y="1031" class="n">Vedi grezzo</text><text x="262" y="1031" class="d">Aggiunge Vedi grezzo al menu di un messaggio: il testo così come è scritto, col</text><text x="262" y="1050" class="d">markdown, e i suoi ID, da leggere e copiare.</text><rect x="2" y="1065" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1091" class="n">Decodifica Base64</text><text x="262" y="1091" class="d">Aggiunge Decodifica Base64 al menu di un messaggio che contiene base64: il testo</text><text x="262" y="1110" class="d">decodificato, da leggere e copiare.</text><rect x="2" y="1125" width="896" height="60" fill="#121212"/><text x="22" y="1151" class="n">Convertitore di unità</text><text x="262" y="1151" class="d">Aggiunge Converti unità al menu di un messaggio con delle misure: da metrico a</text><text x="262" y="1170" class="d">imperiale e viceversa (km, mi, kg, lb, °C, °F, cm, in, ft, m, l, gal).</text><rect x="2" y="1185" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1211" class="n">Cerca selezione</text><text x="262" y="1211" class="d">Con del testo selezionato in un messaggio, il menu offre di cercarlo sul web col</text><text x="262" y="1230" class="d">motore scelto, su Wikipedia o nel dizionario.</text><rect x="2" y="1245" width="896" height="60" fill="#121212"/><text x="22" y="1271" class="n">Plugin preferiti</text><text x="262" y="1271" class="d">Una stella sulla scheda di ogni plugin: i plugin con la stella compaiono per</text><text x="262" y="1290" class="d">primi, sotto Preferiti.</text><rect x="2" y="1305" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1331" class="n">Scorciatoia plugin</text><text x="262" y="1331" class="d">Aggiunge Plug-in al menu del tuo account (un clic sul tuo avatar in basso a</text><text x="262" y="1350" class="d">sinistra): apre questa pagina.</text></g>
-<rect x="1" y="1" width="898" height="1365" rx="14" fill="none" stroke="#e02424" stroke-width="2"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1767" viewBox="0 0 1200 1767">
+<defs>
+  <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#8f0710"/>
+    <stop offset=".48" stop-color="#df160d"/>
+    <stop offset="1" stop-color="#ff6500"/>
+  </linearGradient>
+  <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ff3b22"/>
+    <stop offset=".55" stop-color="#a80b13"/>
+    <stop offset="1" stop-color="#ff7a12"/>
+  </linearGradient>
+  <linearGradient id="flame" x1="0" y1="1" x2="0" y2="0">
+    <stop offset="0" stop-color="#ff2600" stop-opacity="0"/>
+    <stop offset=".55" stop-color="#ff3b00" stop-opacity=".42"/>
+    <stop offset="1" stop-color="#ffb000" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ffcc58"/>
+    <stop offset=".5" stop-color="#ff5a16"/>
+    <stop offset="1" stop-color="#b30c12"/>
+  </linearGradient>
+  <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+    <feGaussianBlur stdDeviation="7" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="soft" x="-20%" y="-60%" width="140%" height="220%">
+    <feGaussianBlur stdDeviation="3" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <pattern id="grain" width="38" height="38" patternUnits="userSpaceOnUse">
+    <circle cx="4" cy="8" r="1" fill="#ff6a24" opacity=".14"/>
+    <circle cx="27" cy="29" r=".8" fill="#ffb34a" opacity=".12"/>
+  </pattern>
+  <clipPath id="clip"><rect x="10" y="10" width="1180" height="1747" rx="20"/></clipPath>
+  <style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.h{font-size:30px;font-weight:800;fill:#fff;letter-spacing:1px}.c{font-size:18px;font-weight:700;fill:#ffe3c8}.th{font-size:14px;font-weight:700;fill:#ff9a6a;letter-spacing:2px}.n{font-size:19px;font-weight:700;fill:#ff5a3c}.d{font-size:17px;fill:#ece4e1}</style>
+</defs>
+
+<rect width="1200" height="1767" fill="#090708"/>
+<g opacity=".65" filter="url(#glow)">
+  <path d="M0 180 C35 130 12 95 58 45 C54 115 102 117 87 180 C127 130 116 84 158 20 C157 100 195 118 177 180Z" fill="url(#flame)"/>
+  <path d="M1040 180 C1082 120 1050 86 1104 22 C1097 108 1150 119 1133 180 C1170 130 1168 82 1200 48 L1200 200Z" fill="url(#flame)"/>
+  <path d="M0 1767 C35 1702 15 1662 65 1617 C57 1692 105 1704 88 1767Z" fill="url(#flame)"/>
+  <path d="M1110 1767 C1148 1697 1120 1662 1175 1610 C1166 1692 1200 1706 1200 1767Z" fill="url(#flame)"/>
+</g>
+
+<g clip-path="url(#clip)">
+  <rect x="10" y="10" width="1180" height="1747" rx="20" fill="#0b090a"/>
+  <rect x="10" y="10" width="1180" height="76" fill="url(#header)"/>
+  <rect x="10" y="10" width="1180" height="1747" fill="url(#grain)" opacity=".7"/>
+  <path d="M34 28 H1165" stroke="#ffb15c" stroke-opacity=".28" stroke-width="1"/>
+  <path d="M34 68 H1165" stroke="#ffb15c" stroke-opacity=".25" stroke-width="1"/>
+  <text x="40" y="59" class="h" filter="url(#soft)">STRUMENTI E INTEGRAZIONI</text><text x="1160" y="57" class="c" text-anchor="end">19 funzioni</text>
+  <rect x="12" y="86" width="1176" height="46" fill="#19090b"/>
+  <text x="52" y="115" class="th">FUNZIONE</text><text x="362" y="115" class="th">COSA FA</text>
+  <rect x="12" y="132" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="165" class="n">Invio webhook</text><text x="362" y="165" class="d">Invia un messaggio, con un embed se lo compili, all'indirizzo di un webhook Discord</text><text x="362" y="188" class="d">dalle sue impostazioni, ed elenca quello che hai inviato.</text>
+  <rect x="12" y="210" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="243" class="n">Costruttore embed</text><text x="362" y="243" class="d">Crea un embed da titolo, testo, colore, immagini, autore e piè di pagina, e ne copia</text><text x="362" y="266" class="d">il JSON per un webhook o un bot.</text>
+  <rect x="12" y="288" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="321" class="n">Calendario</text><text x="362" y="321" class="d">Un calendario tuo nelle sue impostazioni: eventi con una nota, una volta o ogni</text><text x="362" y="344" class="d">giorno, settimana, mese o anno, e una notifica quando arrivano, o i minuti prima che</text><text x="362" y="367" class="d">scegli.</text>
+  <rect x="12" y="389" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="422" class="n">Esporta membri</text><text x="362" y="422" class="d">Salva la lista membri del canale aperto, per quanto è caricata, in un file JSON o CSV:</text><text x="362" y="445" class="d">ID, nomi, avatar, ruoli, stato, tag del server e potenziamenti; con Includi profili,</text><text x="362" y="468" class="d">anche bio e badge.</text>
+  <rect x="12" y="490" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="523" class="n">Tempo di caricamento</text><text x="52" y="546" class="n">messaggi</text><text x="362" y="523" class="d">Accanto al nome del canale, quanto ci hanno messo ad arrivare i messaggi quando l'hai</text><text x="362" y="546" class="d">aperto: quelli salvati su questo PC, poi quelli di Discord.</text>
+  <rect x="12" y="568" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="601" class="n">Statistiche messaggi</text><text x="362" y="601" class="d">Conta i messaggi che invii ogni giorno, da qualsiasi tuo dispositivo: oggi, questa</text><text x="362" y="624" class="d">settimana e questo mese, il giorno migliore, i giorni di fila e un tuo obiettivo</text><text x="362" y="647" class="d">giornaliero.</text>
+  <rect x="12" y="669" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="702" class="n">Benessere</text><text x="362" y="702" class="d">Un pannello privato nelle sue impostazioni: quanto BACKCORD è rimasto aperto e in</text><text x="362" y="725" class="d">primo piano oggi, i messaggi inviati e le pause, con un promemoria per farne una.</text>
+  <rect x="12" y="747" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="780" class="n">Controllo remoto OBS</text><text x="362" y="780" class="d">Avvia e ferma la registrazione e la diretta di OBS Studio, o ne cambia la scena, dalle</text><text x="362" y="803" class="d">sue impostazioni, tramite il server WebSocket di OBS su questo PC (OBS 28 o</text><text x="362" y="826" class="d">successivo).</text>
+  <rect x="12" y="848" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="881" class="n">Socket</text><text x="362" y="881" class="d">Invia messaggi alla chat aperta da altri programmi su questo PC: un socket TCP solo su</text><text x="362" y="904" class="d">127.0.0.1, che li accetta dopo il tuo token segreto.</text>
+  <rect x="12" y="926" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="959" class="n">Sorveglianza</text><text x="362" y="959" class="d">Un pannello nelle sue impostazioni di cosa fanno le persone e i server che scegli,</text><text x="362" y="982" class="d">come Discord già dice a BACKCORD: messaggi, modifiche, stato, vocale, scrittura,</text><text x="362" y="1005" class="d">arrivi e uscite.</text>
+  <rect x="12" y="1027" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="1060" class="n">Ricerca unificata</text><text x="362" y="1060" class="d">Una sola casella, nelle sue impostazioni, per cercare sul web, nei messaggi o nei</text><text x="362" y="1083" class="d">media della chat aperta, o per saltare a un canale o a una persona, con le stesse</text><text x="362" y="1106" class="d">parole.</text>
+  <rect x="12" y="1128" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1161" class="n">Cambio DM recenti</text><text x="362" y="1161" class="d">Ctrl+Tab va al DM che avevi aperto prima, e di nuovo a quello ancora prima;</text><text x="362" y="1184" class="d">Ctrl+Maiusc+Tab torna indietro. Senza, Ctrl+Tab scorre le schede dei canali.</text>
+  <rect x="12" y="1206" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1239" class="n">Note flottanti</text><text x="362" y="1239" class="d">Aggiunge una matita all'intestazione della chat: apre un blocco note sopra la chat con</text><text x="362" y="1262" class="d">le tue note per quel canale o DM, salvate solo su questo PC.</text>
+  <rect x="12" y="1284" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1317" class="n">Vedi grezzo</text><text x="362" y="1317" class="d">Aggiunge Vedi grezzo al menu di un messaggio: il testo così come è scritto, col</text><text x="362" y="1340" class="d">markdown, e i suoi ID, da leggere e copiare.</text>
+  <rect x="12" y="1362" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1395" class="n">Decodifica Base64</text><text x="362" y="1395" class="d">Aggiunge Decodifica Base64 al menu di un messaggio che contiene base64: il testo</text><text x="362" y="1418" class="d">decodificato, da leggere e copiare.</text>
+  <rect x="12" y="1440" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1473" class="n">Convertitore di unità</text><text x="362" y="1473" class="d">Aggiunge Converti unità al menu di un messaggio con delle misure: da metrico a</text><text x="362" y="1496" class="d">imperiale e viceversa (km, mi, kg, lb, °C, °F, cm, in, ft, m, l, gal).</text>
+  <rect x="12" y="1518" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1551" class="n">Cerca selezione</text><text x="362" y="1551" class="d">Con del testo selezionato in un messaggio, il menu offre di cercarlo sul web col</text><text x="362" y="1574" class="d">motore scelto, su Wikipedia o nel dizionario.</text>
+  <rect x="12" y="1596" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1629" class="n">Plugin preferiti</text><text x="362" y="1629" class="d">Una stella sulla scheda di ogni plugin: i plugin con la stella compaiono per primi,</text><text x="362" y="1652" class="d">sotto Preferiti.</text>
+  <rect x="12" y="1674" width="1176" height="81" fill="#100d0e"/>
+  <text x="52" y="1707" class="n">Scorciatoia plugin</text><text x="362" y="1707" class="d">Aggiunge Plug-in al menu del tuo account (un clic sul tuo avatar in basso a sinistra):</text><text x="362" y="1730" class="d">apre questa pagina.</text>
+  <path d="M340 86 V1757" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
+  <path d="M12 132 H1188" stroke="#b52a1c" stroke-opacity=".45"/>
+  <g stroke="#64201b" stroke-opacity=".35" stroke-width="1">
+    <path d="M12 210 H1188 M12 288 H1188 M12 389 H1188 M12 490 H1188 M12 568 H1188 M12 669 H1188 M12 747 H1188 M12 848 H1188 M12 926 H1188 M12 1027 H1188 M12 1128 H1188 M12 1206 H1188 M12 1284 H1188 M12 1362 H1188 M12 1440 H1188 M12 1518 H1188 M12 1596 H1188 M12 1674 H1188"/>
+  </g>
+  <g fill="url(#gold)" opacity=".85" filter="url(#glow)">
+    <path d="M31 159 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 237 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 315 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 416 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 517 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 595 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 696 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 774 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 875 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 953 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1054 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1155 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1233 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1311 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1389 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1467 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1545 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1623 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1701 l5 -8 l5 8 l-5 8Z"/>
+  </g>
+  <path d="M0 1756 C160 1732 220 1772 365 1752 S620 1732 770 1755 S1030 1777 1200 1742" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
+</g>
+
+<rect x="10" y="10" width="1180" height="1747" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
+<rect x="10" y="10" width="1180" height="1747" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
+<rect x="17" y="17" width="1166" height="1733" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
+
+<g fill="#ffb33f" filter="url(#glow)">
+  <circle cx="27" cy="27" r="2.5"/><circle cx="1173" cy="27" r="2.5"/>
+  <circle cx="27" cy="1740" r="2.5"/><circle cx="1173" cy="1740" r="2.5"/>
+</g>
 </svg>

@@ -1,11 +1,110 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="909" viewBox="0 0 900 909">
-<defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#b30000"/><stop offset="0.55" stop-color="#e02424"/><stop offset="1" stop-color="#ff7a00"/></linearGradient>
-<clipPath id="c"><rect width="900" height="909" rx="14"/></clipPath>
-<style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.n{font-size:15px;font-weight:700;fill:#ff4d4d}.d{font-size:14px;fill:#e6e6e6}.h{font-size:24px;font-weight:800;fill:#fff;letter-spacing:.5px}.c{font-size:15px;font-weight:700;fill:#fff;opacity:.9}.th{font-size:12px;font-weight:700;fill:#ff8a8a;letter-spacing:1.5px}</style></defs>
-<g clip-path="url(#c)"><rect width="900" height="909" fill="#050505"/>
-<rect width="900" height="58" fill="url(#g)"/>
-<text x="22" y="38" class="h">NOTIFICHE E AVVISI</text><text x="878" y="37" class="c" text-anchor="end">12 funzioni</text>
-<rect y="58" width="900" height="34" fill="#1a0505"/><text x="22" y="80" class="th">FUNZIONE</text><text x="262" y="80" class="th">COSA FA</text>
-<rect x="2" y="92" width="896" height="60" fill="#0a0a0a"/><text x="22" y="118" class="n">Un solo avviso per</text><text x="22" y="137" class="n">messaggio diretto</text><text x="262" y="118" class="d">Un messaggio diretto invia una notifica una sola volta, poi resta in silenzio</text><text x="262" y="137" class="d">finché non lo leggi: niente più suoni né notifiche per i messaggi successivi.</text><rect x="2" y="152" width="896" height="79" fill="#121212"/><text x="22" y="178" class="n">Avviso messaggi</text><text x="262" y="178" class="d">Ti avvisa ogni volta che le persone che scegli scrivono un messaggio, in</text><text x="262" y="197" class="d">qualsiasi canale che ricevi, anche in server, canali e messaggi diretti</text><text x="262" y="216" class="d">silenziati.</text><rect x="2" y="231" width="896" height="79" fill="#0a0a0a"/><text x="22" y="257" class="n">Silenzia utenti</text><text x="262" y="257" class="d">Le persone che scegli non ti avvisano mai: i loro messaggi e le loro menzioni</text><text x="262" y="276" class="d">non riproducono suoni, non mostrano notifiche, non contano come menzioni e non</text><text x="262" y="295" class="d">segnano i canali come non letti.</text><rect x="2" y="310" width="896" height="79" fill="#121212"/><text x="22" y="336" class="n">Scavalca Non disturbare</text><text x="262" y="336" class="d">Le persone, i canali, i messaggi diretti e i server che scegli ti avvisano anche</text><text x="262" y="355" class="d">quando il tuo stato è Non disturbare, come dicono le tue impostazioni di</text><text x="262" y="374" class="d">notifica.</text><rect x="2" y="389" width="896" height="60" fill="#0a0a0a"/><text x="22" y="415" class="n">Ore di silenzio</text><text x="262" y="415" class="d">Ogni giorno, tra gli orari che scegli, le notifiche dei messaggi non riproducono</text><text x="262" y="434" class="d">suoni; la fascia può scavalcare la mezzanotte.</text><rect x="2" y="449" width="896" height="79" fill="#121212"/><text x="22" y="475" class="n">Notifica parole chiave</text><text x="262" y="475" class="d">Un messaggio che contiene una delle tue parole chiave, in qualsiasi canale che</text><text x="262" y="494" class="d">ricevi, ti avvisa come una menzione e finisce in Parole chiave nella posta in</text><text x="262" y="513" class="d">arrivo.</text><rect x="2" y="528" width="896" height="79" fill="#0a0a0a"/><text x="22" y="554" class="n">Anti menzioni</text><text x="262" y="554" class="d">Nei server, le menzioni non riproducono suoni, non mostrano notifiche e non</text><text x="262" y="573" class="d">contano nel badge, senza silenziare i server. I messaggi diretti restano come</text><text x="262" y="592" class="d">sono.</text><rect x="2" y="607" width="896" height="60" fill="#121212"/><text x="22" y="633" class="n">Avvisi vocali</text><text x="262" y="633" class="d">Ti avvisa quando i tuoi amici, o le persone che elenchi, entrano, escono o si</text><text x="262" y="652" class="d">spostano tra i canali vocali dei tuoi server.</text><rect x="2" y="667" width="896" height="60" fill="#0a0a0a"/><text x="22" y="693" class="n">Anti Mod</text><text x="262" y="693" class="d">Ti avvisa, con il suono delle menzioni, quando entra nel tuo canale vocale</text><text x="262" y="712" class="d">qualcuno che può moderare il server.</text><rect x="2" y="727" width="896" height="60" fill="#121212"/><text x="22" y="753" class="n">Avvisi di scrittura</text><text x="262" y="753" class="d">Ti avvisa quando una delle persone che elenchi inizia a scrivere in un canale o</text><text x="262" y="772" class="d">DM che vedi, anche quello aperto.</text><rect x="2" y="787" width="896" height="60" fill="#0a0a0a"/><text x="22" y="813" class="n">Niente DM mentre</text><text x="22" y="832" class="n">trasmetti</text><text x="262" y="813" class="d">Mentre condividi lo schermo, i messaggi nei DM e nei gruppi non notificano né</text><text x="262" y="832" class="d">suonano; restano da leggere.</text><rect x="2" y="847" width="896" height="60" fill="#121212"/><text x="22" y="873" class="n">XSOverlay</text><text x="262" y="873" class="d">Invia le notifiche anche a XSOverlay, così le vedi in VR. XSOverlay deve essere</text><text x="262" y="892" class="d">in esecuzione su questo PC.</text></g>
-<rect x="1" y="1" width="898" height="907" rx="14" fill="none" stroke="#e02424" stroke-width="2"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1106" viewBox="0 0 1200 1106">
+<defs>
+  <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#8f0710"/>
+    <stop offset=".48" stop-color="#df160d"/>
+    <stop offset="1" stop-color="#ff6500"/>
+  </linearGradient>
+  <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ff3b22"/>
+    <stop offset=".55" stop-color="#a80b13"/>
+    <stop offset="1" stop-color="#ff7a12"/>
+  </linearGradient>
+  <linearGradient id="flame" x1="0" y1="1" x2="0" y2="0">
+    <stop offset="0" stop-color="#ff2600" stop-opacity="0"/>
+    <stop offset=".55" stop-color="#ff3b00" stop-opacity=".42"/>
+    <stop offset="1" stop-color="#ffb000" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ffcc58"/>
+    <stop offset=".5" stop-color="#ff5a16"/>
+    <stop offset="1" stop-color="#b30c12"/>
+  </linearGradient>
+  <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+    <feGaussianBlur stdDeviation="7" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="soft" x="-20%" y="-60%" width="140%" height="220%">
+    <feGaussianBlur stdDeviation="3" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <pattern id="grain" width="38" height="38" patternUnits="userSpaceOnUse">
+    <circle cx="4" cy="8" r="1" fill="#ff6a24" opacity=".14"/>
+    <circle cx="27" cy="29" r=".8" fill="#ffb34a" opacity=".12"/>
+  </pattern>
+  <clipPath id="clip"><rect x="10" y="10" width="1180" height="1086" rx="20"/></clipPath>
+  <style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.h{font-size:30px;font-weight:800;fill:#fff;letter-spacing:1px}.c{font-size:18px;font-weight:700;fill:#ffe3c8}.th{font-size:14px;font-weight:700;fill:#ff9a6a;letter-spacing:2px}.n{font-size:19px;font-weight:700;fill:#ff5a3c}.d{font-size:17px;fill:#ece4e1}</style>
+</defs>
+
+<rect width="1200" height="1106" fill="#090708"/>
+<g opacity=".65" filter="url(#glow)">
+  <path d="M0 180 C35 130 12 95 58 45 C54 115 102 117 87 180 C127 130 116 84 158 20 C157 100 195 118 177 180Z" fill="url(#flame)"/>
+  <path d="M1040 180 C1082 120 1050 86 1104 22 C1097 108 1150 119 1133 180 C1170 130 1168 82 1200 48 L1200 200Z" fill="url(#flame)"/>
+  <path d="M0 1106 C35 1041 15 1001 65 956 C57 1031 105 1043 88 1106Z" fill="url(#flame)"/>
+  <path d="M1110 1106 C1148 1036 1120 1001 1175 949 C1166 1031 1200 1045 1200 1106Z" fill="url(#flame)"/>
+</g>
+
+<g clip-path="url(#clip)">
+  <rect x="10" y="10" width="1180" height="1086" rx="20" fill="#0b090a"/>
+  <rect x="10" y="10" width="1180" height="76" fill="url(#header)"/>
+  <rect x="10" y="10" width="1180" height="1086" fill="url(#grain)" opacity=".7"/>
+  <path d="M34 28 H1165" stroke="#ffb15c" stroke-opacity=".28" stroke-width="1"/>
+  <path d="M34 68 H1165" stroke="#ffb15c" stroke-opacity=".25" stroke-width="1"/>
+  <text x="40" y="59" class="h" filter="url(#soft)">NOTIFICHE E AVVISI</text><text x="1160" y="57" class="c" text-anchor="end">12 funzioni</text>
+  <rect x="12" y="86" width="1176" height="46" fill="#19090b"/>
+  <text x="52" y="115" class="th">FUNZIONE</text><text x="362" y="115" class="th">COSA FA</text>
+  <rect x="12" y="132" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="165" class="n">Un solo avviso per</text><text x="52" y="188" class="n">messaggio diretto</text><text x="362" y="165" class="d">Un messaggio diretto invia una notifica una sola volta, poi resta in silenzio finché</text><text x="362" y="188" class="d">non lo leggi: niente più suoni né notifiche per i messaggi successivi.</text>
+  <rect x="12" y="210" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="243" class="n">Avviso messaggi</text><text x="362" y="243" class="d">Ti avvisa ogni volta che le persone che scegli scrivono un messaggio, in qualsiasi</text><text x="362" y="266" class="d">canale che ricevi, anche in server, canali e messaggi diretti silenziati.</text>
+  <rect x="12" y="288" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="321" class="n">Silenzia utenti</text><text x="362" y="321" class="d">Le persone che scegli non ti avvisano mai: i loro messaggi e le loro menzioni non</text><text x="362" y="344" class="d">riproducono suoni, non mostrano notifiche, non contano come menzioni e non segnano i</text><text x="362" y="367" class="d">canali come non letti.</text>
+  <rect x="12" y="389" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="422" class="n">Scavalca Non disturbare</text><text x="362" y="422" class="d">Le persone, i canali, i messaggi diretti e i server che scegli ti avvisano anche</text><text x="362" y="445" class="d">quando il tuo stato è Non disturbare, come dicono le tue impostazioni di notifica.</text>
+  <rect x="12" y="467" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="500" class="n">Ore di silenzio</text><text x="362" y="500" class="d">Ogni giorno, tra gli orari che scegli, le notifiche dei messaggi non riproducono</text><text x="362" y="523" class="d">suoni; la fascia può scavalcare la mezzanotte.</text>
+  <rect x="12" y="545" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="578" class="n">Notifica parole chiave</text><text x="362" y="578" class="d">Un messaggio che contiene una delle tue parole chiave, in qualsiasi canale che ricevi,</text><text x="362" y="601" class="d">ti avvisa come una menzione e finisce in Parole chiave nella posta in arrivo.</text>
+  <rect x="12" y="623" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="656" class="n">Anti menzioni</text><text x="362" y="656" class="d">Nei server, le menzioni non riproducono suoni, non mostrano notifiche e non contano</text><text x="362" y="679" class="d">nel badge, senza silenziare i server. I messaggi diretti restano come sono.</text>
+  <rect x="12" y="701" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="734" class="n">Avvisi vocali</text><text x="362" y="734" class="d">Ti avvisa quando i tuoi amici, o le persone che elenchi, entrano, escono o si spostano</text><text x="362" y="757" class="d">tra i canali vocali dei tuoi server.</text>
+  <rect x="12" y="779" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="812" class="n">Anti Mod</text><text x="362" y="812" class="d">Ti avvisa, con il suono delle menzioni, quando entra nel tuo canale vocale qualcuno</text><text x="362" y="835" class="d">che può moderare il server.</text>
+  <rect x="12" y="857" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="890" class="n">Avvisi di scrittura</text><text x="362" y="890" class="d">Ti avvisa quando una delle persone che elenchi inizia a scrivere in un canale o DM che</text><text x="362" y="913" class="d">vedi, anche quello aperto.</text>
+  <rect x="12" y="935" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="968" class="n">Niente DM mentre</text><text x="52" y="991" class="n">trasmetti</text><text x="362" y="968" class="d">Mentre condividi lo schermo, i messaggi nei DM e nei gruppi non notificano né suonano;</text><text x="362" y="991" class="d">restano da leggere.</text>
+  <rect x="12" y="1013" width="1176" height="81" fill="#171112"/>
+  <text x="52" y="1046" class="n">XSOverlay</text><text x="362" y="1046" class="d">Invia le notifiche anche a XSOverlay, così le vedi in VR. XSOverlay deve essere in</text><text x="362" y="1069" class="d">esecuzione su questo PC.</text>
+  <path d="M340 86 V1096" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
+  <path d="M12 132 H1188" stroke="#b52a1c" stroke-opacity=".45"/>
+  <g stroke="#64201b" stroke-opacity=".35" stroke-width="1">
+    <path d="M12 210 H1188 M12 288 H1188 M12 389 H1188 M12 467 H1188 M12 545 H1188 M12 623 H1188 M12 701 H1188 M12 779 H1188 M12 857 H1188 M12 935 H1188 M12 1013 H1188"/>
+  </g>
+  <g fill="url(#gold)" opacity=".85" filter="url(#glow)">
+    <path d="M31 159 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 237 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 315 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 416 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 494 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 572 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 650 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 728 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 806 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 884 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 962 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1040 l5 -8 l5 8 l-5 8Z"/>
+  </g>
+  <path d="M0 1095 C160 1071 220 1111 365 1091 S620 1071 770 1094 S1030 1116 1200 1081" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
+</g>
+
+<rect x="10" y="10" width="1180" height="1086" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
+<rect x="10" y="10" width="1180" height="1086" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
+<rect x="17" y="17" width="1166" height="1072" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
+
+<g fill="#ffb33f" filter="url(#glow)">
+  <circle cx="27" cy="27" r="2.5"/><circle cx="1173" cy="27" r="2.5"/>
+  <circle cx="27" cy="1079" r="2.5"/><circle cx="1173" cy="1079" r="2.5"/>
+</g>
 </svg>

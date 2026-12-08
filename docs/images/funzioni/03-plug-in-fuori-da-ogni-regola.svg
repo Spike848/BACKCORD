@@ -1,11 +1,209 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="2832" viewBox="0 0 900 2832">
-<defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#b30000"/><stop offset="0.55" stop-color="#e02424"/><stop offset="1" stop-color="#ff7a00"/></linearGradient>
-<clipPath id="c"><rect width="900" height="2832" rx="14"/></clipPath>
-<style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.n{font-size:15px;font-weight:700;fill:#ff4d4d}.d{font-size:14px;fill:#e6e6e6}.h{font-size:24px;font-weight:800;fill:#fff;letter-spacing:.5px}.c{font-size:15px;font-weight:700;fill:#fff;opacity:.9}.th{font-size:12px;font-weight:700;fill:#ff8a8a;letter-spacing:1.5px}</style></defs>
-<g clip-path="url(#c)"><rect width="900" height="2832" fill="#050505"/>
-<rect width="900" height="58" fill="url(#g)"/>
-<text x="22" y="38" class="h">PLUG-IN FUORI DA OGNI REGOLA</text><text x="878" y="37" class="c" text-anchor="end">45 funzioni</text>
-<rect y="58" width="900" height="34" fill="#1a0505"/><text x="22" y="80" class="th">FUNZIONE</text><text x="262" y="80" class="th">COSA FA</text>
-<rect x="2" y="92" width="896" height="79" fill="#0a0a0a"/><text x="22" y="118" class="n">Nitro finto</text><text x="262" y="118" class="d">Ti fa scegliere emoji e sticker di qualsiasi server senza Nitro: quelli che non</text><text x="262" y="137" class="d">puoi usare vengono inviati come link alle loro immagini, e i link di questo tipo</text><text x="262" y="156" class="d">che ricevi si vedono come emoji.</text><rect x="2" y="171" width="896" height="41" fill="#121212"/><text x="22" y="197" class="n">Badge spoofer</text><text x="262" y="197" class="d">Mostra sul tuo profilo i badge di Discord che scegli, come se li avessi.</text><rect x="2" y="212" width="896" height="60" fill="#0a0a0a"/><text x="22" y="238" class="n">Decorazione locale</text><text x="262" y="238" class="d">Indossa gratis qualsiasi decorazione avatar del Negozio, visibile solo a te in</text><text x="262" y="257" class="d">BACKCORD: apri una decorazione nel Negozio e scegli Indossa solo per me.</text><rect x="2" y="272" width="896" height="60" fill="#121212"/><text x="22" y="298" class="n">Emula piattaforme</text><text x="262" y="298" class="d">Mostra accanto ai nomi le piattaforme da cui le persone sono online, colorate</text><text x="262" y="317" class="d">secondo il loro stato, e sceglie la piattaforma su cui Discord ti vede.</text><rect x="2" y="332" width="896" height="60" fill="#0a0a0a"/><text x="22" y="358" class="n">Auto-smuta</text><text x="262" y="358" class="d">Quando un server ti silenzia o ti toglie l'audio in un canale vocale dove puoi</text><text x="262" y="377" class="d">silenziare e togliere l'audio ai membri, lo annulla subito.</text><rect x="2" y="392" width="896" height="60" fill="#121212"/><text x="22" y="418" class="n">Anti-disconnessione</text><text x="262" y="418" class="d">Rientra subito nel canale vocale da cui sei stato disconnesso, se esiste ancora</text><text x="262" y="437" class="d">e hai il permesso di entrarci.</text><rect x="2" y="452" width="896" height="60" fill="#0a0a0a"/><text x="22" y="478" class="n">Anti-cambio nickname</text><text x="262" y="478" class="d">Quando qualcun altro cambia il tuo nickname in un server dove puoi cambiarlo tu,</text><text x="262" y="497" class="d">lo rimette subito com'era.</text><rect x="2" y="512" width="896" height="41" fill="#121212"/><text x="22" y="538" class="n">Anti chiamata di gruppo</text><text x="262" y="538" class="d">Le chiamate nei gruppi DM non ti squillano.</text><rect x="2" y="553" width="896" height="60" fill="#0a0a0a"/><text x="22" y="579" class="n">Auto-bump</text><text x="262" y="579" class="d">Invia il /bump di DISBOARD nel canale che scegli ogni due ore, mentre sei</text><text x="262" y="598" class="d">connesso.</text><rect x="2" y="613" width="896" height="60" fill="#121212"/><text x="22" y="639" class="n">Mostra canali nascosti</text><text x="262" y="639" class="d">Mostra i canali a cui non hai accesso, con un lucchetto: i loro nomi e chi c'è</text><text x="262" y="658" class="d">in quelli vocali.</text><rect x="2" y="673" width="896" height="60" fill="#0a0a0a"/><text x="22" y="699" class="n">Niente push to talk</text><text x="22" y="718" class="n">obbligatorio</text><text x="262" y="699" class="d">Puoi parlare con l'attivazione vocale anche nei canali che impongono il push to</text><text x="262" y="718" class="d">talk.</text><rect x="2" y="733" width="896" height="60" fill="#121212"/><text x="22" y="759" class="n">Attivazione vocale</text><text x="22" y="778" class="n">libera</text><text x="262" y="759" class="d">Nei canali vocali che richiedono il push-to-talk puoi usare comunque</text><text x="262" y="778" class="d">l'attivazione vocale: è il client di Discord a imporlo.</text><rect x="2" y="793" width="896" height="60" fill="#0a0a0a"/><text x="22" y="819" class="n">Soundboard ovunque</text><text x="262" y="819" class="d">I suoni della soundboard di tutti i server compaiono in ogni chiamata, anche</text><text x="262" y="838" class="d">senza Nitro o senza il permesso Usa soundboard.</text><rect x="2" y="853" width="896" height="60" fill="#121212"/><text x="22" y="879" class="n">Registro messaggi</text><text x="262" y="879" class="d">Registra i messaggi eliminati e modificati, ovunque fossero, in un registro in</text><text x="262" y="898" class="d">cui puoi cercare.</text><rect x="2" y="913" width="896" height="41" fill="#0a0a0a"/><text x="22" y="939" class="n">Scrittura silenziosa</text><text x="262" y="939" class="d">Nasconde agli altri che stai scrivendo.</text><rect x="2" y="954" width="896" height="60" fill="#121212"/><text x="22" y="980" class="n">Scrittura finta</text><text x="262" y="980" class="d">Finché è attiva, risulti mentre scrivi nel canale o DM di Discord che hai</text><text x="262" y="999" class="d">aperto, per tutto il tempo che la lasci accesa.</text><rect x="2" y="1014" width="896" height="79" fill="#0a0a0a"/><text x="22" y="1040" class="n">Flag nascosti</text><text x="262" y="1040" class="d">Aggiunge &quot;Flag account&quot; ai profili: tutti i flag che Discord manda per</text><text x="262" y="1059" class="d">l'account, anche quelli che il suo client non mostra, come Probabile spammer o</text><text x="262" y="1078" class="d">Account provvisorio.</text><rect x="2" y="1093" width="896" height="60" fill="#121212"/><text x="22" y="1119" class="n">Sblocca anteprime</text><text x="262" y="1119" class="d">Immagini e video linkati dove Discord non mostra l'anteprima, come nei server</text><text x="262" y="1138" class="d">che non permettono gli embed, si vedono comunque.</text><rect x="2" y="1153" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1179" class="n">Camera virtuale</text><text x="262" y="1179" class="d">Manda un'immagine o una GIF animata a tua scelta al posto della webcam, in</text><text x="262" y="1198" class="d">chiamata e in Go Live.</text><rect x="2" y="1213" width="896" height="60" fill="#121212"/><text x="22" y="1239" class="n">Chiamate silenziose</text><text x="262" y="1239" class="d">Avviare una chiamata in un DM o in un gruppo non fa squillare nessuno: vedono la</text><text x="262" y="1258" class="d">chiamata ed entrano quando vogliono.</text><rect x="2" y="1273" width="896" height="41" fill="#0a0a0a"/><text x="22" y="1299" class="n">Bitrate del microfono</text><text x="262" y="1299" class="d">Invia il microfono al bitrate che scegli, da 32 a 510 kbit/s.</text><rect x="2" y="1314" width="896" height="60" fill="#121212"/><text x="22" y="1340" class="n">Bitrate della diretta</text><text x="262" y="1340" class="d">La condivisione dello schermo può usare fino al bitrate che scegli, da 2 a 20</text><text x="262" y="1359" class="d">Mbit/s.</text><rect x="2" y="1374" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1400" class="n">Anteprima diretta</text><text x="22" y="1419" class="n">personalizzata</text><text x="262" y="1400" class="d">L'anteprima che gli altri vedono della tua diretta è un'immagine scelta da te,</text><text x="262" y="1419" class="d">non il tuo schermo.</text><rect x="2" y="1434" width="896" height="60" fill="#121212"/><text x="22" y="1460" class="n">SoundPad</text><text x="262" y="1460" class="d">Riproduce i tuoi file audio nella chiamata attraverso il microfono, dalle</text><text x="262" y="1479" class="d">impostazioni di questa funzione.</text><rect x="2" y="1494" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1520" class="n">Azioni di massa</text><text x="262" y="1520" class="d">Chiudi tutti i DM, ignora tutte le richieste di amicizia o lascia tanti server</text><text x="262" y="1539" class="d">insieme.</text><rect x="2" y="1554" width="896" height="41" fill="#121212"/><text x="22" y="1580" class="n">ZIP automatico</text><text x="262" y="1580" class="d">I file dei tipi che elenchi vengono inviati dentro uno ZIP, come nome.zip.</text><rect x="2" y="1595" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1621" class="n">Dividi file grandi</text><text x="262" y="1621" class="d">Un file più grande di quanto accetta il canale viene diviso in parti che ci</text><text x="262" y="1640" class="d">stanno (nome.001, nome.002…), fino a 10, inviate in un messaggio.</text><rect x="2" y="1655" width="896" height="60" fill="#121212"/><text x="22" y="1681" class="n">Messaggi lunghi come</text><text x="22" y="1700" class="n">file</text><text x="262" y="1681" class="d">Un messaggio scritto oltre il limite di Discord parte come message.txt invece di</text><text x="262" y="1700" class="d">essere rifiutato, come già succede quando incolli un testo lungo.</text><rect x="2" y="1715" width="896" height="79" fill="#0a0a0a"/><text x="22" y="1741" class="n">Dividi messaggi lunghi</text><text x="262" y="1741" class="d">Invia un messaggio più lungo di quanto Discord consente (2.000 caratteri, 4.000</text><text x="262" y="1760" class="d">con Nitro) in più messaggi, divisi a fine riga e tra le parole, senza spezzare i</text><text x="262" y="1779" class="d">blocchi di codice.</text><rect x="2" y="1794" width="896" height="60" fill="#121212"/><text x="22" y="1820" class="n">Sbircia stream</text><text x="262" y="1820" class="d">Passando sopra il LIVE di chi trasmette nell'elenco di un canale vocale vedi</text><text x="262" y="1839" class="d">l'anteprima dello stream, senza entrare in chiamata.</text><rect x="2" y="1854" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1880" class="n">Segui</text><text x="262" y="1880" class="d">Aggiunge Segui al menu delle persone: entri in ogni canale vocale in cui vanno,</text><text x="262" y="1899" class="d">nei server che avete in comune, finché non lo disattivi.</text><rect x="2" y="1914" width="896" height="79" fill="#121212"/><text x="22" y="1940" class="n">Osservatorio vocale</text><text x="262" y="1940" class="d">Mostra chi è in diretta o in webcam adesso in tutti i tuoi server, e tiene un</text><text x="262" y="1959" class="d">registro di chi entra, esce o cambia canale vocale e attiva o toglie muto,</text><text x="262" y="1978" class="d">cuffie, stream o webcam, con l'ora.</text><rect x="2" y="1993" width="896" height="60" fill="#0a0a0a"/><text x="22" y="2019" class="n">Cronologia nomi</text><text x="262" y="2019" class="d">Tiene traccia dei nomi e degli username che BACKCORD vede usare alle persone, da</text><text x="262" y="2038" class="d">quando la attivi, e aggiunge &quot;Cronologia nomi&quot; al loro menu.</text><rect x="2" y="2053" width="896" height="60" fill="#121212"/><text x="22" y="2079" class="n">Coda di invio</text><text x="262" y="2079" class="d">Quando Discord chiede di rallentare, il messaggio aspetta quanto chiede Discord</text><text x="262" y="2098" class="d">e riparte da solo, in ordine, invece di fallire.</text><rect x="2" y="2113" width="896" height="41" fill="#0a0a0a"/><text x="22" y="2139" class="n">Auto-eliminazione</text><text x="262" y="2139" class="d">Elimina i messaggi che invii, ovunque, quando raggiungono l'età che scegli.</text><rect x="2" y="2154" width="896" height="79" fill="#121212"/><text x="22" y="2180" class="n">Messaggi a tempo</text><text x="262" y="2180" class="d">Un orologio accanto alla casella di scrittura: quando è acceso, ogni messaggio</text><text x="262" y="2199" class="d">che invii si cancella dopo il tempo scelto, anche se nel frattempo chiudi</text><text x="262" y="2218" class="d">BACKCORD (viene cancellato alla riconnessione).</text><rect x="2" y="2233" width="896" height="79" fill="#0a0a0a"/><text x="22" y="2259" class="n">Attività personalizzata</text><text x="262" y="2259" class="d">Mostra sul tuo profilo una Rich Presence creata da te: un gioco, una diretta,</text><text x="262" y="2278" class="d">musica, uno show o una partita, con due righe, tempi, immagini, un gruppo e due</text><text x="262" y="2297" class="d">pulsanti.</text><rect x="2" y="2312" width="896" height="79" fill="#121212"/><text x="22" y="2338" class="n">Stati automatici vocale</text><text x="262" y="2338" class="d">Ogni volta che lo stato del canale vocale in cui sei è vuoto o viene cambiato,</text><text x="262" y="2357" class="d">rimette quello che hai scelto, con le sue emoji e la formattazione, dove puoi</text><text x="262" y="2376" class="d">impostarlo.</text><rect x="2" y="2391" width="896" height="60" fill="#0a0a0a"/><text x="22" y="2417" class="n">Ciclo stati</text><text x="262" y="2417" class="d">Il tuo stato personalizzato passa al successivo tra quelli che elenchi, ogni</text><text x="262" y="2436" class="d">pochi minuti, a rotazione.</text><rect x="2" y="2451" width="896" height="60" fill="#121212"/><text x="22" y="2477" class="n">Account in più finestre</text><text x="262" y="2477" class="d">In Cambia account compare un + accanto a ogni account salvato: lo apre in una</text><text x="262" y="2496" class="d">finestra separata, così usi più account contemporaneamente.</text><rect x="2" y="2511" width="896" height="60" fill="#0a0a0a"/><text x="22" y="2537" class="n">God Mode migliorata</text><text x="262" y="2537" class="d">Mostra ogni server come se avessi tutti i permessi: tutti i pulsanti e i menu,</text><text x="262" y="2556" class="d">solo qui. Discord rifiuta comunque quello che non puoi fare.</text><rect x="2" y="2571" width="896" height="79" fill="#121212"/><text x="22" y="2597" class="n">Permessi senza limiti</text><text x="262" y="2597" class="d">Toglie i limiti dell'ordine dei ruoli su ruoli e membri nelle impostazioni e nei</text><text x="262" y="2616" class="d">menu dei server, solo qui: puoi provare a modificare ruoli e persone sopra di</text><text x="262" y="2635" class="d">te.</text><rect x="2" y="2650" width="896" height="60" fill="#0a0a0a"/><text x="22" y="2676" class="n">Temi profilo finti</text><text x="262" y="2676" class="d">Temi del profilo senza Nitro: i due colori che scegli vanno nella bio come</text><text x="262" y="2695" class="d">codice 3y3 invisibile, e i profili con quel codice mostrano qui il loro tema.</text><rect x="2" y="2710" width="896" height="60" fill="#121212"/><text x="22" y="2736" class="n">Niente onboarding</text><text x="262" y="2736" class="d">Un server in cui entri che fa solo le sue domande di onboarding non ti ferma: le</text><text x="262" y="2755" class="d">domande obbligatorie prendono la prima scelta, inviata subito.</text><rect x="2" y="2770" width="896" height="60" fill="#0a0a0a"/><text x="22" y="2796" class="n">Fake Camera</text><text x="262" y="2796" class="d">Gli altri in vocale vedono la tua camera accesa mentre non viene ripreso nulla.</text><text x="262" y="2815" class="d">Per giochi e stream finti nell'attività, vedi Custom Activity.</text></g>
-<rect x="1" y="1" width="898" height="2830" rx="14" fill="none" stroke="#e02424" stroke-width="2"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="3772" viewBox="0 0 1200 3772">
+<defs>
+  <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#8f0710"/>
+    <stop offset=".48" stop-color="#df160d"/>
+    <stop offset="1" stop-color="#ff6500"/>
+  </linearGradient>
+  <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ff3b22"/>
+    <stop offset=".55" stop-color="#a80b13"/>
+    <stop offset="1" stop-color="#ff7a12"/>
+  </linearGradient>
+  <linearGradient id="flame" x1="0" y1="1" x2="0" y2="0">
+    <stop offset="0" stop-color="#ff2600" stop-opacity="0"/>
+    <stop offset=".55" stop-color="#ff3b00" stop-opacity=".42"/>
+    <stop offset="1" stop-color="#ffb000" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ffcc58"/>
+    <stop offset=".5" stop-color="#ff5a16"/>
+    <stop offset="1" stop-color="#b30c12"/>
+  </linearGradient>
+  <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+    <feGaussianBlur stdDeviation="7" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="soft" x="-20%" y="-60%" width="140%" height="220%">
+    <feGaussianBlur stdDeviation="3" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <pattern id="grain" width="38" height="38" patternUnits="userSpaceOnUse">
+    <circle cx="4" cy="8" r="1" fill="#ff6a24" opacity=".14"/>
+    <circle cx="27" cy="29" r=".8" fill="#ffb34a" opacity=".12"/>
+  </pattern>
+  <clipPath id="clip"><rect x="10" y="10" width="1180" height="3752" rx="20"/></clipPath>
+  <style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.h{font-size:30px;font-weight:800;fill:#fff;letter-spacing:1px}.c{font-size:18px;font-weight:700;fill:#ffe3c8}.th{font-size:14px;font-weight:700;fill:#ff9a6a;letter-spacing:2px}.n{font-size:19px;font-weight:700;fill:#ff5a3c}.d{font-size:17px;fill:#ece4e1}</style>
+</defs>
+
+<rect width="1200" height="3772" fill="#090708"/>
+<g opacity=".65" filter="url(#glow)">
+  <path d="M0 180 C35 130 12 95 58 45 C54 115 102 117 87 180 C127 130 116 84 158 20 C157 100 195 118 177 180Z" fill="url(#flame)"/>
+  <path d="M1040 180 C1082 120 1050 86 1104 22 C1097 108 1150 119 1133 180 C1170 130 1168 82 1200 48 L1200 200Z" fill="url(#flame)"/>
+  <path d="M0 3772 C35 3707 15 3667 65 3622 C57 3697 105 3709 88 3772Z" fill="url(#flame)"/>
+  <path d="M1110 3772 C1148 3702 1120 3667 1175 3615 C1166 3697 1200 3711 1200 3772Z" fill="url(#flame)"/>
+</g>
+
+<g clip-path="url(#clip)">
+  <rect x="10" y="10" width="1180" height="3752" rx="20" fill="#0b090a"/>
+  <rect x="10" y="10" width="1180" height="76" fill="url(#header)"/>
+  <rect x="10" y="10" width="1180" height="3752" fill="url(#grain)" opacity=".7"/>
+  <path d="M34 28 H1165" stroke="#ffb15c" stroke-opacity=".28" stroke-width="1"/>
+  <path d="M34 68 H1165" stroke="#ffb15c" stroke-opacity=".25" stroke-width="1"/>
+  <text x="40" y="59" class="h" filter="url(#soft)">PLUG-IN FUORI DA OGNI REGOLA</text><text x="1160" y="57" class="c" text-anchor="end">45 funzioni</text>
+  <rect x="12" y="86" width="1176" height="46" fill="#19090b"/>
+  <text x="52" y="115" class="th">FUNZIONE</text><text x="362" y="115" class="th">COSA FA</text>
+  <rect x="12" y="132" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="165" class="n">Nitro finto</text><text x="362" y="165" class="d">Ti fa scegliere emoji e sticker di qualsiasi server senza Nitro: quelli che non puoi</text><text x="362" y="188" class="d">usare vengono inviati come link alle loro immagini, e i link di questo tipo che ricevi</text><text x="362" y="211" class="d">si vedono come emoji.</text>
+  <rect x="12" y="233" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="277" class="n">Badge spoofer</text><text x="362" y="277" class="d">Mostra sul tuo profilo i badge di Discord che scegli, come se li avessi.</text>
+  <rect x="12" y="311" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="344" class="n">Decorazione locale</text><text x="362" y="344" class="d">Indossa gratis qualsiasi decorazione avatar del Negozio, visibile solo a te in</text><text x="362" y="367" class="d">BACKCORD: apri una decorazione nel Negozio e scegli Indossa solo per me.</text>
+  <rect x="12" y="389" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="422" class="n">Emula piattaforme</text><text x="362" y="422" class="d">Mostra accanto ai nomi le piattaforme da cui le persone sono online, colorate secondo</text><text x="362" y="445" class="d">il loro stato, e sceglie la piattaforma su cui Discord ti vede.</text>
+  <rect x="12" y="467" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="500" class="n">Auto-smuta</text><text x="362" y="500" class="d">Quando un server ti silenzia o ti toglie l'audio in un canale vocale dove puoi</text><text x="362" y="523" class="d">silenziare e togliere l'audio ai membri, lo annulla subito.</text>
+  <rect x="12" y="545" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="578" class="n">Anti-disconnessione</text><text x="362" y="578" class="d">Rientra subito nel canale vocale da cui sei stato disconnesso, se esiste ancora e hai</text><text x="362" y="601" class="d">il permesso di entrarci.</text>
+  <rect x="12" y="623" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="656" class="n">Anti-cambio nickname</text><text x="362" y="656" class="d">Quando qualcun altro cambia il tuo nickname in un server dove puoi cambiarlo tu, lo</text><text x="362" y="679" class="d">rimette subito com'era.</text>
+  <rect x="12" y="701" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="745" class="n">Anti chiamata di gruppo</text><text x="362" y="745" class="d">Le chiamate nei gruppi DM non ti squillano.</text>
+  <rect x="12" y="779" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="823" class="n">Auto-bump</text><text x="362" y="823" class="d">Invia il /bump di DISBOARD nel canale che scegli ogni due ore, mentre sei connesso.</text>
+  <rect x="12" y="857" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="890" class="n">Mostra canali nascosti</text><text x="362" y="890" class="d">Mostra i canali a cui non hai accesso, con un lucchetto: i loro nomi e chi c'è in</text><text x="362" y="913" class="d">quelli vocali.</text>
+  <rect x="12" y="935" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="968" class="n">Niente push to talk</text><text x="52" y="991" class="n">obbligatorio</text><text x="362" y="968" class="d">Puoi parlare con l'attivazione vocale anche nei canali che impongono il push to talk.</text>
+  <rect x="12" y="1013" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1046" class="n">Attivazione vocale</text><text x="52" y="1069" class="n">libera</text><text x="362" y="1046" class="d">Nei canali vocali che richiedono il push-to-talk puoi usare comunque l'attivazione</text><text x="362" y="1069" class="d">vocale: è il client di Discord a imporlo.</text>
+  <rect x="12" y="1091" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1124" class="n">Soundboard ovunque</text><text x="362" y="1124" class="d">I suoni della soundboard di tutti i server compaiono in ogni chiamata, anche senza</text><text x="362" y="1147" class="d">Nitro o senza il permesso Usa soundboard.</text>
+  <rect x="12" y="1169" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1202" class="n">Registro messaggi</text><text x="362" y="1202" class="d">Registra i messaggi eliminati e modificati, ovunque fossero, in un registro in cui</text><text x="362" y="1225" class="d">puoi cercare.</text>
+  <rect x="12" y="1247" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1291" class="n">Scrittura silenziosa</text><text x="362" y="1291" class="d">Nasconde agli altri che stai scrivendo.</text>
+  <rect x="12" y="1325" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1358" class="n">Scrittura finta</text><text x="362" y="1358" class="d">Finché è attiva, risulti mentre scrivi nel canale o DM di Discord che hai aperto, per</text><text x="362" y="1381" class="d">tutto il tempo che la lasci accesa.</text>
+  <rect x="12" y="1403" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="1436" class="n">Flag nascosti</text><text x="362" y="1436" class="d">Aggiunge &quot;Flag account&quot; ai profili: tutti i flag che Discord manda per l'account,</text><text x="362" y="1459" class="d">anche quelli che il suo client non mostra, come Probabile spammer o Account</text><text x="362" y="1482" class="d">provvisorio.</text>
+  <rect x="12" y="1504" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1537" class="n">Sblocca anteprime</text><text x="362" y="1537" class="d">Immagini e video linkati dove Discord non mostra l'anteprima, come nei server che non</text><text x="362" y="1560" class="d">permettono gli embed, si vedono comunque.</text>
+  <rect x="12" y="1582" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1615" class="n">Camera virtuale</text><text x="362" y="1615" class="d">Manda un'immagine o una GIF animata a tua scelta al posto della webcam, in chiamata e</text><text x="362" y="1638" class="d">in Go Live.</text>
+  <rect x="12" y="1660" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1693" class="n">Chiamate silenziose</text><text x="362" y="1693" class="d">Avviare una chiamata in un DM o in un gruppo non fa squillare nessuno: vedono la</text><text x="362" y="1716" class="d">chiamata ed entrano quando vogliono.</text>
+  <rect x="12" y="1738" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1782" class="n">Bitrate del microfono</text><text x="362" y="1782" class="d">Invia il microfono al bitrate che scegli, da 32 a 510 kbit/s.</text>
+  <rect x="12" y="1816" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1860" class="n">Bitrate della diretta</text><text x="362" y="1860" class="d">La condivisione dello schermo può usare fino al bitrate che scegli, da 2 a 20 Mbit/s.</text>
+  <rect x="12" y="1894" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1927" class="n">Anteprima diretta</text><text x="52" y="1950" class="n">personalizzata</text><text x="362" y="1927" class="d">L'anteprima che gli altri vedono della tua diretta è un'immagine scelta da te, non il</text><text x="362" y="1950" class="d">tuo schermo.</text>
+  <rect x="12" y="1972" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2005" class="n">SoundPad</text><text x="362" y="2005" class="d">Riproduce i tuoi file audio nella chiamata attraverso il microfono, dalle impostazioni</text><text x="362" y="2028" class="d">di questa funzione.</text>
+  <rect x="12" y="2050" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="2083" class="n">Azioni di massa</text><text x="362" y="2083" class="d">Chiudi tutti i DM, ignora tutte le richieste di amicizia o lascia tanti server</text><text x="362" y="2106" class="d">insieme.</text>
+  <rect x="12" y="2128" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2172" class="n">ZIP automatico</text><text x="362" y="2172" class="d">I file dei tipi che elenchi vengono inviati dentro uno ZIP, come nome.zip.</text>
+  <rect x="12" y="2206" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="2239" class="n">Dividi file grandi</text><text x="362" y="2239" class="d">Un file più grande di quanto accetta il canale viene diviso in parti che ci stanno</text><text x="362" y="2262" class="d">(nome.001, nome.002…), fino a 10, inviate in un messaggio.</text>
+  <rect x="12" y="2284" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2317" class="n">Messaggi lunghi come</text><text x="52" y="2340" class="n">file</text><text x="362" y="2317" class="d">Un messaggio scritto oltre il limite di Discord parte come message.txt invece di</text><text x="362" y="2340" class="d">essere rifiutato, come già succede quando incolli un testo lungo.</text>
+  <rect x="12" y="2362" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="2395" class="n">Dividi messaggi lunghi</text><text x="362" y="2395" class="d">Invia un messaggio più lungo di quanto Discord consente (2.000 caratteri, 4.000 con</text><text x="362" y="2418" class="d">Nitro) in più messaggi, divisi a fine riga e tra le parole, senza spezzare i blocchi</text><text x="362" y="2441" class="d">di codice.</text>
+  <rect x="12" y="2463" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2496" class="n">Sbircia stream</text><text x="362" y="2496" class="d">Passando sopra il LIVE di chi trasmette nell'elenco di un canale vocale vedi</text><text x="362" y="2519" class="d">l'anteprima dello stream, senza entrare in chiamata.</text>
+  <rect x="12" y="2541" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="2574" class="n">Segui</text><text x="362" y="2574" class="d">Aggiunge Segui al menu delle persone: entri in ogni canale vocale in cui vanno, nei</text><text x="362" y="2597" class="d">server che avete in comune, finché non lo disattivi.</text>
+  <rect x="12" y="2619" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="2652" class="n">Osservatorio vocale</text><text x="362" y="2652" class="d">Mostra chi è in diretta o in webcam adesso in tutti i tuoi server, e tiene un registro</text><text x="362" y="2675" class="d">di chi entra, esce o cambia canale vocale e attiva o toglie muto, cuffie, stream o</text><text x="362" y="2698" class="d">webcam, con l'ora.</text>
+  <rect x="12" y="2720" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="2753" class="n">Cronologia nomi</text><text x="362" y="2753" class="d">Tiene traccia dei nomi e degli username che BACKCORD vede usare alle persone, da</text><text x="362" y="2776" class="d">quando la attivi, e aggiunge &quot;Cronologia nomi&quot; al loro menu.</text>
+  <rect x="12" y="2798" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2831" class="n">Coda di invio</text><text x="362" y="2831" class="d">Quando Discord chiede di rallentare, il messaggio aspetta quanto chiede Discord e</text><text x="362" y="2854" class="d">riparte da solo, in ordine, invece di fallire.</text>
+  <rect x="12" y="2876" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="2920" class="n">Auto-eliminazione</text><text x="362" y="2920" class="d">Elimina i messaggi che invii, ovunque, quando raggiungono l'età che scegli.</text>
+  <rect x="12" y="2954" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="2987" class="n">Messaggi a tempo</text><text x="362" y="2987" class="d">Un orologio accanto alla casella di scrittura: quando è acceso, ogni messaggio che</text><text x="362" y="3010" class="d">invii si cancella dopo il tempo scelto, anche se nel frattempo chiudi BACKCORD (viene</text><text x="362" y="3033" class="d">cancellato alla riconnessione).</text>
+  <rect x="12" y="3055" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="3088" class="n">Attività personalizzata</text><text x="362" y="3088" class="d">Mostra sul tuo profilo una Rich Presence creata da te: un gioco, una diretta, musica,</text><text x="362" y="3111" class="d">uno show o una partita, con due righe, tempi, immagini, un gruppo e due pulsanti.</text>
+  <rect x="12" y="3133" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="3166" class="n">Stati automatici vocale</text><text x="362" y="3166" class="d">Ogni volta che lo stato del canale vocale in cui sei è vuoto o viene cambiato, rimette</text><text x="362" y="3189" class="d">quello che hai scelto, con le sue emoji e la formattazione, dove puoi impostarlo.</text>
+  <rect x="12" y="3211" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="3244" class="n">Ciclo stati</text><text x="362" y="3244" class="d">Il tuo stato personalizzato passa al successivo tra quelli che elenchi, ogni pochi</text><text x="362" y="3267" class="d">minuti, a rotazione.</text>
+  <rect x="12" y="3289" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="3322" class="n">Account in più finestre</text><text x="362" y="3322" class="d">In Cambia account compare un + accanto a ogni account salvato: lo apre in una finestra</text><text x="362" y="3345" class="d">separata, così usi più account contemporaneamente.</text>
+  <rect x="12" y="3367" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="3400" class="n">God Mode migliorata</text><text x="362" y="3400" class="d">Mostra ogni server come se avessi tutti i permessi: tutti i pulsanti e i menu, solo</text><text x="362" y="3423" class="d">qui. Discord rifiuta comunque quello che non puoi fare.</text>
+  <rect x="12" y="3445" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="3478" class="n">Permessi senza limiti</text><text x="362" y="3478" class="d">Toglie i limiti dell'ordine dei ruoli su ruoli e membri nelle impostazioni e nei menu</text><text x="362" y="3501" class="d">dei server, solo qui: puoi provare a modificare ruoli e persone sopra di te.</text>
+  <rect x="12" y="3523" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="3556" class="n">Temi profilo finti</text><text x="362" y="3556" class="d">Temi del profilo senza Nitro: i due colori che scegli vanno nella bio come codice 3y3</text><text x="362" y="3579" class="d">invisibile, e i profili con quel codice mostrano qui il loro tema.</text>
+  <rect x="12" y="3601" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="3634" class="n">Niente onboarding</text><text x="362" y="3634" class="d">Un server in cui entri che fa solo le sue domande di onboarding non ti ferma: le</text><text x="362" y="3657" class="d">domande obbligatorie prendono la prima scelta, inviata subito.</text>
+  <rect x="12" y="3679" width="1176" height="81" fill="#100d0e"/>
+  <text x="52" y="3712" class="n">Fake Camera</text><text x="362" y="3712" class="d">Gli altri in vocale vedono la tua camera accesa mentre non viene ripreso nulla. Per</text><text x="362" y="3735" class="d">giochi e stream finti nell'attività, vedi Custom Activity.</text>
+  <path d="M340 86 V3762" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
+  <path d="M12 132 H1188" stroke="#b52a1c" stroke-opacity=".45"/>
+  <g stroke="#64201b" stroke-opacity=".35" stroke-width="1">
+    <path d="M12 233 H1188 M12 311 H1188 M12 389 H1188 M12 467 H1188 M12 545 H1188 M12 623 H1188 M12 701 H1188 M12 779 H1188 M12 857 H1188 M12 935 H1188 M12 1013 H1188 M12 1091 H1188 M12 1169 H1188 M12 1247 H1188 M12 1325 H1188 M12 1403 H1188 M12 1504 H1188 M12 1582 H1188 M12 1660 H1188 M12 1738 H1188 M12 1816 H1188 M12 1894 H1188 M12 1972 H1188 M12 2050 H1188 M12 2128 H1188 M12 2206 H1188 M12 2284 H1188 M12 2362 H1188 M12 2463 H1188 M12 2541 H1188 M12 2619 H1188 M12 2720 H1188 M12 2798 H1188 M12 2876 H1188 M12 2954 H1188 M12 3055 H1188 M12 3133 H1188 M12 3211 H1188 M12 3289 H1188 M12 3367 H1188 M12 3445 H1188 M12 3523 H1188 M12 3601 H1188 M12 3679 H1188"/>
+  </g>
+  <g fill="url(#gold)" opacity=".85" filter="url(#glow)">
+    <path d="M31 159 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 271 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 338 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 416 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 494 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 572 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 650 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 739 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 817 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 884 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 962 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1040 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1118 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1196 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1285 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1352 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1430 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1531 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1609 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1687 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1776 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1854 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1921 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1999 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2077 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2166 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2233 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2311 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2389 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2490 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2568 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2646 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2747 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2825 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2914 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2981 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3082 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3160 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3238 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3316 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3394 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3472 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3550 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3628 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3706 l5 -8 l5 8 l-5 8Z"/>
+  </g>
+  <path d="M0 3761 C160 3737 220 3777 365 3757 S620 3737 770 3760 S1030 3782 1200 3747" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
+</g>
+
+<rect x="10" y="10" width="1180" height="3752" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
+<rect x="10" y="10" width="1180" height="3752" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
+<rect x="17" y="17" width="1166" height="3738" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
+
+<g fill="#ffb33f" filter="url(#glow)">
+  <circle cx="27" cy="27" r="2.5"/><circle cx="1173" cy="27" r="2.5"/>
+  <circle cx="27" cy="3745" r="2.5"/><circle cx="1173" cy="3745" r="2.5"/>
+</g>
 </svg>

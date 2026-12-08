@@ -73,87 +73,87 @@ Discord non vuole che tu faccia, e si accendono con un clic da **Impostazioni â†
 Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 
 <p align="center">
-  <img src="docs/images/funzioni/01-selezione-multipla.svg" width="900" alt="Selezione multipla">
+  <img src="docs/images/funzioni/01-selezione-multipla.svg" width="1200" alt="Selezione multipla">
 </p>
 
 <p align="center">
-  <img src="docs/images/funzioni/02-missioni-e-questify.svg" width="900" alt="Missioni e Questify">
+  <img src="docs/images/funzioni/02-missioni-e-questify.svg" width="1200" alt="Missioni e Questify">
 </p>
 
 <p align="center">
-  <img src="docs/images/funzioni/03-plug-in-fuori-da-ogni-regola.svg" width="900" alt="Plug-in fuori da ogni regola">
+  <img src="docs/images/funzioni/03-plug-in-fuori-da-ogni-regola.svg" width="1200" alt="Plug-in fuori da ogni regola">
 </p>
 
 <p align="center">
-  <img src="docs/images/funzioni/04-altri-plug-in.svg" width="900" alt="Altri plug-in">
+  <img src="docs/images/funzioni/04-altri-plug-in.svg" width="1200" alt="Altri plug-in">
 </p>
 
 <p align="center">
-  <img src="docs/images/funzioni/05-privacy-e-sicurezza.svg" width="900" alt="Privacy e sicurezza">
+  <img src="docs/images/funzioni/05-privacy-e-sicurezza.svg" width="1200" alt="Privacy e sicurezza">
 </p>
 
 <p align="center">
-  <img src="docs/images/funzioni/06-messaggi-e-chat.svg" width="900" alt="Messaggi e chat">
+  <img src="docs/images/funzioni/06-messaggi-e-chat.svg" width="1200" alt="Messaggi e chat">
 </p>
 
 <p align="center">
-  <img src="docs/images/funzioni/07-voce-video-e-dirette.svg" width="900" alt="Voce, video e dirette">
+  <img src="docs/images/funzioni/07-voce-video-e-dirette.svg" width="1200" alt="Voce, video e dirette">
 </p>
 
 <p align="center">
-  <img src="docs/images/funzioni/08-persone-e-profili.svg" width="900" alt="Persone e profili">
+  <img src="docs/images/funzioni/08-persone-e-profili.svg" width="1200" alt="Persone e profili">
 </p>
 
 <p align="center">
-  <img src="docs/images/funzioni/09-gestione-dei-server.svg" width="900" alt="Gestione dei server">
+  <img src="docs/images/funzioni/09-gestione-dei-server.svg" width="1200" alt="Gestione dei server">
 </p>
 
 <p align="center">
-  <img src="docs/images/funzioni/10-aspetto.svg" width="900" alt="Aspetto">
+  <img src="docs/images/funzioni/10-aspetto.svg" width="1200" alt="Aspetto">
 </p>
 
 <p align="center">
-  <img src="docs/images/funzioni/11-scrittura-e-invio.svg" width="900" alt="Scrittura e invio">
+  <img src="docs/images/funzioni/11-scrittura-e-invio.svg" width="1200" alt="Scrittura e invio">
 </p>
 
 <p align="center">
-  <img src="docs/images/funzioni/12-lettura-dei-messaggi.svg" width="900" alt="Lettura dei messaggi">
+  <img src="docs/images/funzioni/12-lettura-dei-messaggi.svg" width="1200" alt="Lettura dei messaggi">
 </p>
 
 <p align="center">
-  <img src="docs/images/funzioni/13-server-canali-e-liste.svg" width="900" alt="Server, canali e liste">
+  <img src="docs/images/funzioni/13-server-canali-e-liste.svg" width="1200" alt="Server, canali e liste">
 </p>
 
 <p align="center">
-  <img src="docs/images/funzioni/14-notifiche-e-avvisi.svg" width="900" alt="Notifiche e avvisi">
+  <img src="docs/images/funzioni/14-notifiche-e-avvisi.svg" width="1200" alt="Notifiche e avvisi">
 </p>
 
 <p align="center">
-  <img src="docs/images/funzioni/15-chiamate-e-stream.svg" width="900" alt="Chiamate e stream">
+  <img src="docs/images/funzioni/15-chiamate-e-stream.svg" width="1200" alt="Chiamate e stream">
 </p>
 
 <p align="center">
-  <img src="docs/images/funzioni/16-media-e-file.svg" width="900" alt="Media e file">
+  <img src="docs/images/funzioni/16-media-e-file.svg" width="1200" alt="Media e file">
 </p>
 
 <p align="center">
-  <img src="docs/images/funzioni/17-stato-e-rich-presence.svg" width="900" alt="Stato e rich presence">
+  <img src="docs/images/funzioni/17-stato-e-rich-presence.svg" width="1200" alt="Stato e rich presence">
 </p>
 
 <p align="center">
-  <img src="docs/images/funzioni/18-automazioni.svg" width="900" alt="Automazioni">
+  <img src="docs/images/funzioni/18-automazioni.svg" width="1200" alt="Automazioni">
 </p>
 
 <p align="center">
-  <img src="docs/images/funzioni/19-strumenti-e-integrazioni.svg" width="900" alt="Strumenti e integrazioni">
+  <img src="docs/images/funzioni/19-strumenti-e-integrazioni.svg" width="1200" alt="Strumenti e integrazioni">
 </p>
 
 <p align="center">
-  <img src="docs/images/funzioni/20-plug-in-divertenti.svg" width="900" alt="Plug-in divertenti">
+  <img src="docs/images/funzioni/20-plug-in-divertenti.svg" width="1200" alt="Plug-in divertenti">
 </p>
 
 <p align="center">
-  <img src="docs/images/funzioni/21-plug-in-personali.svg" width="900" alt="Plug-in personali">
+  <img src="docs/images/funzioni/21-plug-in-personali.svg" width="1200" alt="Plug-in personali">
 </p>
 
 ## Download e installazione (Windows 10/11)

@@ -1,11 +1,125 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1209" viewBox="0 0 900 1209">
-<defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#b30000"/><stop offset="0.55" stop-color="#e02424"/><stop offset="1" stop-color="#ff7a00"/></linearGradient>
-<clipPath id="c"><rect width="900" height="1209" rx="14"/></clipPath>
-<style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.n{font-size:15px;font-weight:700;fill:#ff4d4d}.d{font-size:14px;fill:#e6e6e6}.h{font-size:24px;font-weight:800;fill:#fff;letter-spacing:.5px}.c{font-size:15px;font-weight:700;fill:#fff;opacity:.9}.th{font-size:12px;font-weight:700;fill:#ff8a8a;letter-spacing:1.5px}</style></defs>
-<g clip-path="url(#c)"><rect width="900" height="1209" fill="#050505"/>
-<rect width="900" height="58" fill="url(#g)"/>
-<text x="22" y="38" class="h">GESTIONE DEI SERVER</text><text x="878" y="37" class="c" text-anchor="end">17 funzioni</text>
-<rect y="58" width="900" height="34" fill="#1a0505"/><text x="22" y="80" class="th">FUNZIONE</text><text x="262" y="80" class="th">COSA FA</text>
-<rect x="2" y="92" width="896" height="60" fill="#0a0a0a"/><text x="22" y="118" class="n">Impostazioni del server</text><text x="262" y="118" class="d">Ruoli, emoji, sticker, soundboard, membri, Mod View, AutoMod, registro, ban,</text><text x="262" y="137" class="d">webhook, inviti, onboarding, community, tag del server e trasferimento.</text><rect x="2" y="152" width="896" height="41" fill="#121212"/><text x="22" y="178" class="n">Visualizza come ruolo</text><text x="262" y="178" class="d">Guarda il server con i permessi di un ruolo.</text><rect x="2" y="193" width="896" height="60" fill="#0a0a0a"/><text x="22" y="219" class="n">Eventi e canali</text><text x="262" y="219" class="d">Eventi programmati, canali seguiti, annunci, preferiti, Sfoglia canali e canali</text><text x="262" y="238" class="d">fissati.</text><rect x="2" y="253" width="896" height="41" fill="#121212"/><text x="22" y="279" class="n">Esplora server italiani</text><text x="262" y="279" class="d">Trova server italiani in cui entrare.</text><rect x="2" y="294" width="896" height="60" fill="#0a0a0a"/><text x="22" y="320" class="n">Ban e timeout</text><text x="262" y="320" class="d">Copia elenco dei ban del server, e la durata del timeout nel suggerimento di chi</text><text x="262" y="339" class="d">ce l'ha.</text><rect x="2" y="354" width="896" height="79" fill="#121212"/><text x="22" y="380" class="n">Info server</text><text x="262" y="380" class="d">Aggiunge Info server al menu di un server: quando è stato creato, il</text><text x="262" y="399" class="d">proprietario, quanti membri, canali, categorie e ruoli ha, e se è verificato o</text><text x="262" y="418" class="d">una Community.</text><rect x="2" y="433" width="896" height="60" fill="#0a0a0a"/><text x="22" y="459" class="n">Conteggio dei</text><text x="22" y="478" class="n">potenziamenti</text><text x="262" y="459" class="d">Aggiunge Booster al menu di un server: quanti potenziamenti ha, e i booster che</text><text x="262" y="478" class="d">BACKCORD conosce con la data da cui potenziano.</text><rect x="2" y="493" width="896" height="60" fill="#121212"/><text x="22" y="519" class="n">Membri in comune tra</text><text x="22" y="538" class="n">server</text><text x="262" y="519" class="d">Aggiunge Membri in comune con al menu di un server: scegli un altro server per</text><text x="262" y="538" class="d">elencare i membri che hanno entrambi, per quanto BACKCORD li abbia incontrati.</text><rect x="2" y="553" width="896" height="60" fill="#0a0a0a"/><text x="22" y="579" class="n">Esporta icone</text><text x="262" y="579" class="d">Aggiunge Copia elenco emoji al menu di un server: le sue emoji personalizzate</text><text x="262" y="598" class="d">come elenco Markdown di nomi e link alle immagini, da incollare dove vuoi.</text><rect x="2" y="613" width="896" height="79" fill="#121212"/><text x="22" y="639" class="n">Predefiniti degli inviti</text><text x="262" y="639" class="d">Un nuovo link d'invito dura quanto e funziona quante volte scegli qui, al posto</text><text x="262" y="658" class="d">dei 7 giorni senza limite di Discord. Puoi sempre cambiare ogni link nella sua</text><text x="262" y="677" class="d">finestra.</text><rect x="2" y="692" width="896" height="79" fill="#0a0a0a"/><text x="22" y="718" class="n">Pausa inviti per sempre</text><text x="262" y="718" class="d">Aggiunge Per sempre alle pause delle Azioni di sicurezza (Inviti nelle</text><text x="262" y="737" class="d">impostazioni del server): gli inviti restano spenti finché non li riattivi, con</text><text x="262" y="756" class="d">la vecchia funzione INVITES_DISABLED del server, che Discord non offre più.</text><rect x="2" y="771" width="896" height="79" fill="#121212"/><text x="22" y="797" class="n">Copia server</text><text x="262" y="797" class="d">Aggiunge Copia server al menu di un server: un nuovo server tuo con le sue</text><text x="262" y="816" class="d">categorie, i canali, i ruoli, i permessi, l'icona e fino a 50 emoji, una</text><text x="262" y="835" class="d">richiesta ogni 3 secondi.</text><rect x="2" y="850" width="896" height="79" fill="#0a0a0a"/><text x="22" y="876" class="n">Comandi di punizione</text><text x="262" y="876" class="d">Aggiunge Comandi bot al menu delle persone in un server: Avverti, Silenzia,</text><text x="262" y="895" class="d">Espelli o Banna scrive nel compositore il comando del tuo bot di moderazione su</text><text x="262" y="914" class="d">di loro (!ban @persona, o il prefisso che scegli), da completare e inviare tu.</text><rect x="2" y="929" width="896" height="60" fill="#121212"/><text x="22" y="955" class="n">Motivi di ban migliori</text><text x="262" y="955" class="d">Aggiunge i tuoi motivi alla finestra di ban, dopo quelli di Discord, da</text><text x="262" y="974" class="d">scegliere con un clic.</text><rect x="2" y="989" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1015" class="n">Eliminazione rapida</text><text x="22" y="1034" class="n">canali</text><text x="262" y="1015" class="d">Mette un cestino sulla riga del canale sotto il puntatore, dove puoi eliminarlo:</text><text x="262" y="1034" class="d">un clic chiede conferma, poi lo elimina.</text><rect x="2" y="1049" width="896" height="79" fill="#121212"/><text x="22" y="1075" class="n">Strumenti canale vocale</text><text x="262" y="1075" class="d">Aggiunge Disconnetti tutti, Silenzia tutti nel server, Riattiva tutti nel server</text><text x="262" y="1094" class="d">e Sposta tutti nel mio canale al menu di un canale vocale, secondo i tuoi</text><text x="262" y="1113" class="d">permessi: ognuno agisce su tutti gli altri presenti quando lo clicchi.</text><rect x="2" y="1128" width="896" height="79" fill="#0a0a0a"/><text x="22" y="1154" class="n">Rilevatore staff</text><text x="262" y="1154" class="d">Segna proprietario, amministratori e moderatori di un server nei suoi canali</text><text x="262" y="1173" class="d">vocali, e ti avvisa con un messaggio e un rintocco quando uno entra nel canale</text><text x="262" y="1192" class="d">vocale in cui sei.</text></g>
-<rect x="1" y="1" width="898" height="1207" rx="14" fill="none" stroke="#e02424" stroke-width="2"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1588" viewBox="0 0 1200 1588">
+<defs>
+  <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#8f0710"/>
+    <stop offset=".48" stop-color="#df160d"/>
+    <stop offset="1" stop-color="#ff6500"/>
+  </linearGradient>
+  <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ff3b22"/>
+    <stop offset=".55" stop-color="#a80b13"/>
+    <stop offset="1" stop-color="#ff7a12"/>
+  </linearGradient>
+  <linearGradient id="flame" x1="0" y1="1" x2="0" y2="0">
+    <stop offset="0" stop-color="#ff2600" stop-opacity="0"/>
+    <stop offset=".55" stop-color="#ff3b00" stop-opacity=".42"/>
+    <stop offset="1" stop-color="#ffb000" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ffcc58"/>
+    <stop offset=".5" stop-color="#ff5a16"/>
+    <stop offset="1" stop-color="#b30c12"/>
+  </linearGradient>
+  <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+    <feGaussianBlur stdDeviation="7" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="soft" x="-20%" y="-60%" width="140%" height="220%">
+    <feGaussianBlur stdDeviation="3" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <pattern id="grain" width="38" height="38" patternUnits="userSpaceOnUse">
+    <circle cx="4" cy="8" r="1" fill="#ff6a24" opacity=".14"/>
+    <circle cx="27" cy="29" r=".8" fill="#ffb34a" opacity=".12"/>
+  </pattern>
+  <clipPath id="clip"><rect x="10" y="10" width="1180" height="1568" rx="20"/></clipPath>
+  <style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.h{font-size:30px;font-weight:800;fill:#fff;letter-spacing:1px}.c{font-size:18px;font-weight:700;fill:#ffe3c8}.th{font-size:14px;font-weight:700;fill:#ff9a6a;letter-spacing:2px}.n{font-size:19px;font-weight:700;fill:#ff5a3c}.d{font-size:17px;fill:#ece4e1}</style>
+</defs>
+
+<rect width="1200" height="1588" fill="#090708"/>
+<g opacity=".65" filter="url(#glow)">
+  <path d="M0 180 C35 130 12 95 58 45 C54 115 102 117 87 180 C127 130 116 84 158 20 C157 100 195 118 177 180Z" fill="url(#flame)"/>
+  <path d="M1040 180 C1082 120 1050 86 1104 22 C1097 108 1150 119 1133 180 C1170 130 1168 82 1200 48 L1200 200Z" fill="url(#flame)"/>
+  <path d="M0 1588 C35 1523 15 1483 65 1438 C57 1513 105 1525 88 1588Z" fill="url(#flame)"/>
+  <path d="M1110 1588 C1148 1518 1120 1483 1175 1431 C1166 1513 1200 1527 1200 1588Z" fill="url(#flame)"/>
+</g>
+
+<g clip-path="url(#clip)">
+  <rect x="10" y="10" width="1180" height="1568" rx="20" fill="#0b090a"/>
+  <rect x="10" y="10" width="1180" height="76" fill="url(#header)"/>
+  <rect x="10" y="10" width="1180" height="1568" fill="url(#grain)" opacity=".7"/>
+  <path d="M34 28 H1165" stroke="#ffb15c" stroke-opacity=".28" stroke-width="1"/>
+  <path d="M34 68 H1165" stroke="#ffb15c" stroke-opacity=".25" stroke-width="1"/>
+  <text x="40" y="59" class="h" filter="url(#soft)">GESTIONE DEI SERVER</text><text x="1160" y="57" class="c" text-anchor="end">17 funzioni</text>
+  <rect x="12" y="86" width="1176" height="46" fill="#19090b"/>
+  <text x="52" y="115" class="th">FUNZIONE</text><text x="362" y="115" class="th">COSA FA</text>
+  <rect x="12" y="132" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="165" class="n">Impostazioni del server</text><text x="362" y="165" class="d">Ruoli, emoji, sticker, soundboard, membri, Mod View, AutoMod, registro, ban, webhook,</text><text x="362" y="188" class="d">inviti, onboarding, community, tag del server e trasferimento.</text>
+  <rect x="12" y="210" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="254" class="n">Visualizza come ruolo</text><text x="362" y="254" class="d">Guarda il server con i permessi di un ruolo.</text>
+  <rect x="12" y="288" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="321" class="n">Eventi e canali</text><text x="362" y="321" class="d">Eventi programmati, canali seguiti, annunci, preferiti, Sfoglia canali e canali</text><text x="362" y="344" class="d">fissati.</text>
+  <rect x="12" y="366" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="410" class="n">Esplora server italiani</text><text x="362" y="410" class="d">Trova server italiani in cui entrare.</text>
+  <rect x="12" y="444" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="477" class="n">Ban e timeout</text><text x="362" y="477" class="d">Copia elenco dei ban del server, e la durata del timeout nel suggerimento di chi ce</text><text x="362" y="500" class="d">l'ha.</text>
+  <rect x="12" y="522" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="555" class="n">Info server</text><text x="362" y="555" class="d">Aggiunge Info server al menu di un server: quando è stato creato, il proprietario,</text><text x="362" y="578" class="d">quanti membri, canali, categorie e ruoli ha, e se è verificato o una Community.</text>
+  <rect x="12" y="600" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="633" class="n">Conteggio dei</text><text x="52" y="656" class="n">potenziamenti</text><text x="362" y="633" class="d">Aggiunge Booster al menu di un server: quanti potenziamenti ha, e i booster che</text><text x="362" y="656" class="d">BACKCORD conosce con la data da cui potenziano.</text>
+  <rect x="12" y="678" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="711" class="n">Membri in comune tra</text><text x="52" y="734" class="n">server</text><text x="362" y="711" class="d">Aggiunge Membri in comune con al menu di un server: scegli un altro server per</text><text x="362" y="734" class="d">elencare i membri che hanno entrambi, per quanto BACKCORD li abbia incontrati.</text>
+  <rect x="12" y="756" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="789" class="n">Esporta icone</text><text x="362" y="789" class="d">Aggiunge Copia elenco emoji al menu di un server: le sue emoji personalizzate come</text><text x="362" y="812" class="d">elenco Markdown di nomi e link alle immagini, da incollare dove vuoi.</text>
+  <rect x="12" y="834" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="867" class="n">Predefiniti degli inviti</text><text x="362" y="867" class="d">Un nuovo link d'invito dura quanto e funziona quante volte scegli qui, al posto dei 7</text><text x="362" y="890" class="d">giorni senza limite di Discord. Puoi sempre cambiare ogni link nella sua finestra.</text>
+  <rect x="12" y="912" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="945" class="n">Pausa inviti per sempre</text><text x="362" y="945" class="d">Aggiunge Per sempre alle pause delle Azioni di sicurezza (Inviti nelle impostazioni</text><text x="362" y="968" class="d">del server): gli inviti restano spenti finché non li riattivi, con la vecchia funzione</text><text x="362" y="991" class="d">INVITES_DISABLED del server, che Discord non offre più.</text>
+  <rect x="12" y="1013" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="1046" class="n">Copia server</text><text x="362" y="1046" class="d">Aggiunge Copia server al menu di un server: un nuovo server tuo con le sue categorie,</text><text x="362" y="1069" class="d">i canali, i ruoli, i permessi, l'icona e fino a 50 emoji, una richiesta ogni 3</text><text x="362" y="1092" class="d">secondi.</text>
+  <rect x="12" y="1114" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="1147" class="n">Comandi di punizione</text><text x="362" y="1147" class="d">Aggiunge Comandi bot al menu delle persone in un server: Avverti, Silenzia, Espelli o</text><text x="362" y="1170" class="d">Banna scrive nel compositore il comando del tuo bot di moderazione su di loro (!ban</text><text x="362" y="1193" class="d">@persona, o il prefisso che scegli), da completare e inviare tu.</text>
+  <rect x="12" y="1215" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1248" class="n">Motivi di ban migliori</text><text x="362" y="1248" class="d">Aggiunge i tuoi motivi alla finestra di ban, dopo quelli di Discord, da scegliere con</text><text x="362" y="1271" class="d">un clic.</text>
+  <rect x="12" y="1293" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1326" class="n">Eliminazione rapida</text><text x="52" y="1349" class="n">canali</text><text x="362" y="1326" class="d">Mette un cestino sulla riga del canale sotto il puntatore, dove puoi eliminarlo: un</text><text x="362" y="1349" class="d">clic chiede conferma, poi lo elimina.</text>
+  <rect x="12" y="1371" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="1404" class="n">Strumenti canale vocale</text><text x="362" y="1404" class="d">Aggiunge Disconnetti tutti, Silenzia tutti nel server, Riattiva tutti nel server e</text><text x="362" y="1427" class="d">Sposta tutti nel mio canale al menu di un canale vocale, secondo i tuoi permessi:</text><text x="362" y="1450" class="d">ognuno agisce su tutti gli altri presenti quando lo clicchi.</text>
+  <rect x="12" y="1472" width="1176" height="104" fill="#100d0e"/>
+  <text x="52" y="1505" class="n">Rilevatore staff</text><text x="362" y="1505" class="d">Segna proprietario, amministratori e moderatori di un server nei suoi canali vocali, e</text><text x="362" y="1528" class="d">ti avvisa con un messaggio e un rintocco quando uno entra nel canale vocale in cui</text><text x="362" y="1551" class="d">sei.</text>
+  <path d="M340 86 V1578" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
+  <path d="M12 132 H1188" stroke="#b52a1c" stroke-opacity=".45"/>
+  <g stroke="#64201b" stroke-opacity=".35" stroke-width="1">
+    <path d="M12 210 H1188 M12 288 H1188 M12 366 H1188 M12 444 H1188 M12 522 H1188 M12 600 H1188 M12 678 H1188 M12 756 H1188 M12 834 H1188 M12 912 H1188 M12 1013 H1188 M12 1114 H1188 M12 1215 H1188 M12 1293 H1188 M12 1371 H1188 M12 1472 H1188"/>
+  </g>
+  <g fill="url(#gold)" opacity=".85" filter="url(#glow)">
+    <path d="M31 159 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 248 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 315 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 404 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 471 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 549 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 627 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 705 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 783 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 861 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 939 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1040 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1141 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1242 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1320 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1398 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1499 l5 -8 l5 8 l-5 8Z"/>
+  </g>
+  <path d="M0 1577 C160 1553 220 1593 365 1573 S620 1553 770 1576 S1030 1598 1200 1563" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
+</g>
+
+<rect x="10" y="10" width="1180" height="1568" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
+<rect x="10" y="10" width="1180" height="1568" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
+<rect x="17" y="17" width="1166" height="1554" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
+
+<g fill="#ffb33f" filter="url(#glow)">
+  <circle cx="27" cy="27" r="2.5"/><circle cx="1173" cy="27" r="2.5"/>
+  <circle cx="27" cy="1561" r="2.5"/><circle cx="1173" cy="1561" r="2.5"/>
+</g>
 </svg>

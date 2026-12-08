@@ -1,11 +1,176 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="2191" viewBox="0 0 900 2191">
-<defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#b30000"/><stop offset="0.55" stop-color="#e02424"/><stop offset="1" stop-color="#ff7a00"/></linearGradient>
-<clipPath id="c"><rect width="900" height="2191" rx="14"/></clipPath>
-<style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.n{font-size:15px;font-weight:700;fill:#ff4d4d}.d{font-size:14px;fill:#e6e6e6}.h{font-size:24px;font-weight:800;fill:#fff;letter-spacing:.5px}.c{font-size:15px;font-weight:700;fill:#fff;opacity:.9}.th{font-size:12px;font-weight:700;fill:#ff8a8a;letter-spacing:1.5px}</style></defs>
-<g clip-path="url(#c)"><rect width="900" height="2191" fill="#050505"/>
-<rect width="900" height="58" fill="url(#g)"/>
-<text x="22" y="38" class="h">PERSONE E PROFILI</text><text x="878" y="37" class="c" text-anchor="end">34 funzioni</text>
-<rect y="58" width="900" height="34" fill="#1a0505"/><text x="22" y="80" class="th">FUNZIONE</text><text x="262" y="80" class="th">COSA FA</text>
-<rect x="2" y="92" width="896" height="60" fill="#0a0a0a"/><text x="22" y="118" class="n">Profili completi</text><text x="262" y="118" class="d">Banner animati, badge, decorazioni, targhette, effetti, cornici e stili del</text><text x="262" y="137" class="d">nome.</text><rect x="2" y="152" width="896" height="41" fill="#121212"/><text x="22" y="178" class="n">Modifica profilo</text><text x="262" y="178" class="d">Profilo principale e profilo di server, con anteprima.</text><rect x="2" y="193" width="896" height="60" fill="#0a0a0a"/><text x="22" y="219" class="n">Amici</text><text x="262" y="219" class="d">Richieste, link di amicizia, note, privacy, segnalazioni e ricerca tra gli</text><text x="262" y="238" class="d">account bloccati.</text><rect x="2" y="253" width="896" height="41" fill="#121212"/><text x="22" y="279" class="n">Dove è online</text><text x="262" y="279" class="d">Le piattaforme da cui le persone sono collegate.</text><rect x="2" y="294" width="896" height="41" fill="#0a0a0a"/><text x="22" y="320" class="n">Più account</text><text x="262" y="320" class="d">Cambi account al volo, fino a 20 salvati, e li apri in finestre separate.</text><rect x="2" y="335" width="896" height="60" fill="#121212"/><text x="22" y="361" class="n">Espandi sempre i ruoli</text><text x="262" y="361" class="d">I profili mostrano subito tutti i ruoli di una persona, senza il +N che apre gli</text><text x="262" y="380" class="d">altri.</text><rect x="2" y="395" width="896" height="60" fill="#0a0a0a"/><text x="22" y="421" class="n">Espandi sempre i profili</text><text x="262" y="421" class="d">Cliccando su qualcuno si apre subito il profilo completo, invece della scheda</text><text x="262" y="440" class="d">piccola.</text><rect x="2" y="455" width="896" height="60" fill="#121212"/><text x="22" y="481" class="n">Data di ingresso</text><text x="22" y="500" class="n">migliore</text><text x="262" y="481" class="d">Membro dal indica anche quanti giorni fa è stato creato l'account e quanti</text><text x="262" y="500" class="d">giorni fa è entrato nel server.</text><rect x="2" y="515" width="896" height="60" fill="#0a0a0a"/><text x="22" y="541" class="n">Gradi di amicizia</text><text x="262" y="541" class="d">Un badge accanto ad Amici dal nel profilo completo di un amico che dice da</text><text x="262" y="560" class="d">quanto siete amici: da Nuovo amico ad Amico di una vita.</text><rect x="2" y="575" width="896" height="60" fill="#121212"/><text x="22" y="601" class="n">Niente temi profilo</text><text x="262" y="601" class="d">I profili degli altri usano i colori di BACKCORD invece del loro tema profilo</text><text x="262" y="620" class="d">Nitro. Il tuo mantiene il suo.</text><rect x="2" y="635" width="896" height="60" fill="#0a0a0a"/><text x="22" y="661" class="n">Gruppi DM in comune</text><text x="262" y="661" class="d">I profili elencano i gruppi DM che hai in comune con la persona; un clic ne apre</text><text x="262" y="680" class="d">uno.</text><rect x="2" y="695" width="896" height="79" fill="#121212"/><text x="22" y="721" class="n">Indicatori di rapporto</text><text x="262" y="721" class="d">Un piccolo segno accanto al nome dell'autore nei messaggi: un cuore per gli</text><text x="262" y="740" class="d">amici, un'icona per le richieste di amicizia inviate o ricevute e un divieto per</text><text x="262" y="759" class="d">le persone che hai bloccato.</text><rect x="2" y="774" width="896" height="79" fill="#0a0a0a"/><text x="22" y="800" class="n">Note utente</text><text x="262" y="800" class="d">Aggiunge Nota locale al menu delle persone: una nota di qualsiasi lunghezza</text><text x="262" y="819" class="d">salvata solo su questo PC e mostrata nel loro profilo. Le note di Discord</text><text x="262" y="838" class="d">restano come sono.</text><rect x="2" y="853" width="896" height="60" fill="#121212"/><text x="22" y="879" class="n">Etichette utente</text><text x="262" y="879" class="d">Aggiunge Etichetta locale al menu delle persone: una tua breve etichetta</text><text x="262" y="898" class="d">mostrata accanto al loro nome nei messaggi, solo qui.</text><rect x="2" y="913" width="896" height="60" fill="#0a0a0a"/><text x="22" y="939" class="n">Pallino ruolo migliore</text><text x="262" y="939" class="d">Cliccando il pallino colorato di un ruolo in un profilo si copia il colore del</text><text x="262" y="958" class="d">ruolo, come #rrggbb.</text><rect x="2" y="973" width="896" height="60" fill="#121212"/><text x="22" y="999" class="n">Ultimo online</text><text x="262" y="999" class="d">Sotto il nome di una persona offline nella lista DM, quanto tempo fa è stata</text><text x="262" y="1018" class="d">vista online l'ultima volta, per quanto BACKCORD ha visto dal suo avvio.</text><rect x="2" y="1033" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1059" class="n">Mostra connessioni</text><text x="262" y="1059" class="d">Anche la scheda profilo piccola mostra gli account collegati di una persona</text><text x="262" y="1078" class="d">(Spotify, Steam, GitHub e gli altri), non solo il profilo completo.</text><rect x="2" y="1093" width="896" height="79" fill="#121212"/><text x="22" y="1119" class="n">User PFP</text><text x="262" y="1119" class="d">Aggiunge Avatar locale ai menu delle persone, anche al tuo: il link di</text><text x="262" y="1138" class="d">un'immagine a tua scelta (una GIF si muove) mostrato come loro avatar ovunque in</text><text x="262" y="1157" class="d">BACKCORD, solo a te.</text><rect x="2" y="1172" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1198" class="n">Edit Users</text><text x="262" y="1198" class="d">Aggiunge Avatar locale e Banner locale ai menu delle persone: immagini a tua</text><text x="262" y="1217" class="d">scelta al posto delle loro, solo qui. Il nome lo cambia Nickname locali.</text><rect x="2" y="1232" width="896" height="60" fill="#121212"/><text x="22" y="1258" class="n">Travestimento</text><text x="262" y="1258" class="d">Aggiunge Travestimento ai menu delle persone: appaiono con il nome e l'avatar di</text><text x="262" y="1277" class="d">un'altra persona che scegli tramite il suo ID utente, solo a te.</text><rect x="2" y="1292" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1318" class="n">Friend Tags</text><text x="262" y="1318" class="d">Aggiunge Tag amici ai menu delle persone: tag tuoi, separati da virgole. Nel</text><text x="262" y="1337" class="d">selettore rapido (Ctrl+K), &amp; seguito da un tag elenca le persone che lo hanno.</text><rect x="2" y="1352" width="896" height="60" fill="#121212"/><text x="22" y="1378" class="n">Streaks</text><text x="262" y="1378" class="d">Accanto a un DM nell'elenco, una fiamma con quanti giorni di fila tu e l'altra</text><text x="262" y="1397" class="d">persona vi siete scritti lì, per quanto ha visto BACKCORD.</text><rect x="2" y="1412" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1438" class="n">User Messages Pronouns</text><text x="262" y="1438" class="d">Accanto al nome dell'autore nei messaggi, i suoi pronomi, come diceva il suo</text><text x="262" y="1457" class="d">profilo l'ultima volta che l'hai aperto.</text><rect x="2" y="1472" width="896" height="60" fill="#121212"/><text x="22" y="1498" class="n">Message Listening Cover</text><text x="262" y="1498" class="d">Accanto al nome dell'autore nei messaggi, la copertina dell'album che sta</text><text x="262" y="1517" class="d">ascoltando su Spotify in questo momento.</text><rect x="2" y="1532" width="896" height="79" fill="#0a0a0a"/><text x="22" y="1558" class="n">Server Profiles Toolbox</text><text x="262" y="1558" class="d">L'editor del profilo ha gli Strumenti profilo: Copia profilo, Incolla profilo e,</text><text x="262" y="1577" class="d">nel profilo di un server, Reimposta profilo server, così nome, pronomi e bio</text><text x="262" y="1596" class="d">passano da un profilo all'altro.</text><rect x="2" y="1611" width="896" height="60" fill="#121212"/><text x="22" y="1637" class="n">Account Panel Server</text><text x="22" y="1656" class="n">Profile</text><text x="262" y="1637" class="d">Un clic destro sul tuo nome nel pannello account, in basso a sinistra, apre il</text><text x="262" y="1656" class="d">tuo profilo come lo mostra il server in cui sei.</text><rect x="2" y="1671" width="896" height="79" fill="#0a0a0a"/><text x="22" y="1697" class="n">I Remember You</text><text x="262" y="1697" class="d">Conserva su questo PC tutte le persone e tutti i server che il tuo account ha</text><text x="262" y="1716" class="d">avuto tra amici, DM e server, con i loro nomi, nel caso uno vada perso: le sue</text><text x="262" y="1735" class="d">impostazioni li elencano.</text><rect x="2" y="1750" width="896" height="60" fill="#121212"/><text x="22" y="1776" class="n">Better Image Editor</text><text x="262" y="1776" class="d">Un nuovo avatar o banner viene inquadrato prima di essere applicato: trascinalo,</text><text x="262" y="1795" class="d">ingrandiscilo e viene ritagliato nella forma giusta.</text><rect x="2" y="1810" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1836" class="n">Unlocked Avatar Zoom</text><text x="262" y="1836" class="d">Inquadrando un nuovo avatar o banner lo zoom arriva fino a 12 volte invece di 3,</text><text x="262" y="1855" class="d">per prendere una piccola parte di un'immagine grande.</text><rect x="2" y="1870" width="896" height="60" fill="#121212"/><text x="22" y="1896" class="n">Avatar veloce</text><text x="262" y="1896" class="d">Aggiunge Imposta come avatar e Imposta come banner al menu di un'immagine in</text><text x="262" y="1915" class="d">chat: si apre l'editor del profilo con l'immagine, da salvare lì.</text><rect x="2" y="1930" width="896" height="79" fill="#0a0a0a"/><text x="22" y="1956" class="n">Set di profilo</text><text x="262" y="1956" class="d">Aggiunge Preset profilo all'editor del profilo: tieni nome, pronomi, bio e</text><text x="262" y="1975" class="d">colori con Salva come preset, poi carica un preset nell'editor con un clic e</text><text x="262" y="1994" class="d">salvalo.</text><rect x="2" y="2009" width="896" height="60" fill="#121212"/><text x="22" y="2035" class="n">Colori utente</text><text x="22" y="2054" class="n">personalizzati</text><text x="262" y="2035" class="d">Dà alle persone che scegli un colore tuo per il nome in chat e nella lista</text><text x="262" y="2054" class="d">membri, al posto di quello del ruolo, solo qui.</text><rect x="2" y="2069" width="896" height="60" fill="#0a0a0a"/><text x="22" y="2095" class="n">Fusi orari</text><text x="262" y="2095" class="d">Mostra, accanto all'ora di un messaggio, che ora era per chi l'ha scritto dove</text><text x="262" y="2114" class="d">vive, per le persone a cui dai un fuso orario.</text><rect x="2" y="2129" width="896" height="60" fill="#121212"/><text x="22" y="2155" class="n">Indicatore nuovi utenti</text><text x="262" y="2155" class="d">Segna con NUOVO accanto al nome in chat gli account creati nelle ultime due</text><text x="262" y="2174" class="d">settimane; passaci sopra per vedere quanti giorni ha l'account.</text></g>
-<rect x="1" y="1" width="898" height="2189" rx="14" fill="none" stroke="#e02424" stroke-width="2"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="2891" viewBox="0 0 1200 2891">
+<defs>
+  <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#8f0710"/>
+    <stop offset=".48" stop-color="#df160d"/>
+    <stop offset="1" stop-color="#ff6500"/>
+  </linearGradient>
+  <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ff3b22"/>
+    <stop offset=".55" stop-color="#a80b13"/>
+    <stop offset="1" stop-color="#ff7a12"/>
+  </linearGradient>
+  <linearGradient id="flame" x1="0" y1="1" x2="0" y2="0">
+    <stop offset="0" stop-color="#ff2600" stop-opacity="0"/>
+    <stop offset=".55" stop-color="#ff3b00" stop-opacity=".42"/>
+    <stop offset="1" stop-color="#ffb000" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ffcc58"/>
+    <stop offset=".5" stop-color="#ff5a16"/>
+    <stop offset="1" stop-color="#b30c12"/>
+  </linearGradient>
+  <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+    <feGaussianBlur stdDeviation="7" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="soft" x="-20%" y="-60%" width="140%" height="220%">
+    <feGaussianBlur stdDeviation="3" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <pattern id="grain" width="38" height="38" patternUnits="userSpaceOnUse">
+    <circle cx="4" cy="8" r="1" fill="#ff6a24" opacity=".14"/>
+    <circle cx="27" cy="29" r=".8" fill="#ffb34a" opacity=".12"/>
+  </pattern>
+  <clipPath id="clip"><rect x="10" y="10" width="1180" height="2871" rx="20"/></clipPath>
+  <style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.h{font-size:30px;font-weight:800;fill:#fff;letter-spacing:1px}.c{font-size:18px;font-weight:700;fill:#ffe3c8}.th{font-size:14px;font-weight:700;fill:#ff9a6a;letter-spacing:2px}.n{font-size:19px;font-weight:700;fill:#ff5a3c}.d{font-size:17px;fill:#ece4e1}</style>
+</defs>
+
+<rect width="1200" height="2891" fill="#090708"/>
+<g opacity=".65" filter="url(#glow)">
+  <path d="M0 180 C35 130 12 95 58 45 C54 115 102 117 87 180 C127 130 116 84 158 20 C157 100 195 118 177 180Z" fill="url(#flame)"/>
+  <path d="M1040 180 C1082 120 1050 86 1104 22 C1097 108 1150 119 1133 180 C1170 130 1168 82 1200 48 L1200 200Z" fill="url(#flame)"/>
+  <path d="M0 2891 C35 2826 15 2786 65 2741 C57 2816 105 2828 88 2891Z" fill="url(#flame)"/>
+  <path d="M1110 2891 C1148 2821 1120 2786 1175 2734 C1166 2816 1200 2830 1200 2891Z" fill="url(#flame)"/>
+</g>
+
+<g clip-path="url(#clip)">
+  <rect x="10" y="10" width="1180" height="2871" rx="20" fill="#0b090a"/>
+  <rect x="10" y="10" width="1180" height="76" fill="url(#header)"/>
+  <rect x="10" y="10" width="1180" height="2871" fill="url(#grain)" opacity=".7"/>
+  <path d="M34 28 H1165" stroke="#ffb15c" stroke-opacity=".28" stroke-width="1"/>
+  <path d="M34 68 H1165" stroke="#ffb15c" stroke-opacity=".25" stroke-width="1"/>
+  <text x="40" y="59" class="h" filter="url(#soft)">PERSONE E PROFILI</text><text x="1160" y="57" class="c" text-anchor="end">34 funzioni</text>
+  <rect x="12" y="86" width="1176" height="46" fill="#19090b"/>
+  <text x="52" y="115" class="th">FUNZIONE</text><text x="362" y="115" class="th">COSA FA</text>
+  <rect x="12" y="132" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="176" class="n">Profili completi</text><text x="362" y="176" class="d">Banner animati, badge, decorazioni, targhette, effetti, cornici e stili del nome.</text>
+  <rect x="12" y="210" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="254" class="n">Modifica profilo</text><text x="362" y="254" class="d">Profilo principale e profilo di server, con anteprima.</text>
+  <rect x="12" y="288" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="321" class="n">Amici</text><text x="362" y="321" class="d">Richieste, link di amicizia, note, privacy, segnalazioni e ricerca tra gli account</text><text x="362" y="344" class="d">bloccati.</text>
+  <rect x="12" y="366" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="410" class="n">Dove è online</text><text x="362" y="410" class="d">Le piattaforme da cui le persone sono collegate.</text>
+  <rect x="12" y="444" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="488" class="n">Più account</text><text x="362" y="488" class="d">Cambi account al volo, fino a 20 salvati, e li apri in finestre separate.</text>
+  <rect x="12" y="522" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="555" class="n">Espandi sempre i ruoli</text><text x="362" y="555" class="d">I profili mostrano subito tutti i ruoli di una persona, senza il +N che apre gli</text><text x="362" y="578" class="d">altri.</text>
+  <rect x="12" y="600" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="644" class="n">Espandi sempre i profili</text><text x="362" y="644" class="d">Cliccando su qualcuno si apre subito il profilo completo, invece della scheda piccola.</text>
+  <rect x="12" y="678" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="711" class="n">Data di ingresso</text><text x="52" y="734" class="n">migliore</text><text x="362" y="711" class="d">Membro dal indica anche quanti giorni fa è stato creato l'account e quanti giorni fa è</text><text x="362" y="734" class="d">entrato nel server.</text>
+  <rect x="12" y="756" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="789" class="n">Gradi di amicizia</text><text x="362" y="789" class="d">Un badge accanto ad Amici dal nel profilo completo di un amico che dice da quanto</text><text x="362" y="812" class="d">siete amici: da Nuovo amico ad Amico di una vita.</text>
+  <rect x="12" y="834" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="867" class="n">Niente temi profilo</text><text x="362" y="867" class="d">I profili degli altri usano i colori di BACKCORD invece del loro tema profilo Nitro.</text><text x="362" y="890" class="d">Il tuo mantiene il suo.</text>
+  <rect x="12" y="912" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="956" class="n">Gruppi DM in comune</text><text x="362" y="956" class="d">I profili elencano i gruppi DM che hai in comune con la persona; un clic ne apre uno.</text>
+  <rect x="12" y="990" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="1023" class="n">Indicatori di rapporto</text><text x="362" y="1023" class="d">Un piccolo segno accanto al nome dell'autore nei messaggi: un cuore per gli amici,</text><text x="362" y="1046" class="d">un'icona per le richieste di amicizia inviate o ricevute e un divieto per le persone</text><text x="362" y="1069" class="d">che hai bloccato.</text>
+  <rect x="12" y="1091" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1124" class="n">Note utente</text><text x="362" y="1124" class="d">Aggiunge Nota locale al menu delle persone: una nota di qualsiasi lunghezza salvata</text><text x="362" y="1147" class="d">solo su questo PC e mostrata nel loro profilo. Le note di Discord restano come sono.</text>
+  <rect x="12" y="1169" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1202" class="n">Etichette utente</text><text x="362" y="1202" class="d">Aggiunge Etichetta locale al menu delle persone: una tua breve etichetta mostrata</text><text x="362" y="1225" class="d">accanto al loro nome nei messaggi, solo qui.</text>
+  <rect x="12" y="1247" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1280" class="n">Pallino ruolo migliore</text><text x="362" y="1280" class="d">Cliccando il pallino colorato di un ruolo in un profilo si copia il colore del ruolo,</text><text x="362" y="1303" class="d">come #rrggbb.</text>
+  <rect x="12" y="1325" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1358" class="n">Ultimo online</text><text x="362" y="1358" class="d">Sotto il nome di una persona offline nella lista DM, quanto tempo fa è stata vista</text><text x="362" y="1381" class="d">online l'ultima volta, per quanto BACKCORD ha visto dal suo avvio.</text>
+  <rect x="12" y="1403" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1436" class="n">Mostra connessioni</text><text x="362" y="1436" class="d">Anche la scheda profilo piccola mostra gli account collegati di una persona (Spotify,</text><text x="362" y="1459" class="d">Steam, GitHub e gli altri), non solo il profilo completo.</text>
+  <rect x="12" y="1481" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="1514" class="n">User PFP</text><text x="362" y="1514" class="d">Aggiunge Avatar locale ai menu delle persone, anche al tuo: il link di un'immagine a</text><text x="362" y="1537" class="d">tua scelta (una GIF si muove) mostrato come loro avatar ovunque in BACKCORD, solo a</text><text x="362" y="1560" class="d">te.</text>
+  <rect x="12" y="1582" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1615" class="n">Edit Users</text><text x="362" y="1615" class="d">Aggiunge Avatar locale e Banner locale ai menu delle persone: immagini a tua scelta al</text><text x="362" y="1638" class="d">posto delle loro, solo qui. Il nome lo cambia Nickname locali.</text>
+  <rect x="12" y="1660" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1693" class="n">Travestimento</text><text x="362" y="1693" class="d">Aggiunge Travestimento ai menu delle persone: appaiono con il nome e l'avatar di</text><text x="362" y="1716" class="d">un'altra persona che scegli tramite il suo ID utente, solo a te.</text>
+  <rect x="12" y="1738" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1771" class="n">Friend Tags</text><text x="362" y="1771" class="d">Aggiunge Tag amici ai menu delle persone: tag tuoi, separati da virgole. Nel selettore</text><text x="362" y="1794" class="d">rapido (Ctrl+K), &amp; seguito da un tag elenca le persone che lo hanno.</text>
+  <rect x="12" y="1816" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1849" class="n">Streaks</text><text x="362" y="1849" class="d">Accanto a un DM nell'elenco, una fiamma con quanti giorni di fila tu e l'altra persona</text><text x="362" y="1872" class="d">vi siete scritti lì, per quanto ha visto BACKCORD.</text>
+  <rect x="12" y="1894" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1927" class="n">User Messages Pronouns</text><text x="362" y="1927" class="d">Accanto al nome dell'autore nei messaggi, i suoi pronomi, come diceva il suo profilo</text><text x="362" y="1950" class="d">l'ultima volta che l'hai aperto.</text>
+  <rect x="12" y="1972" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2005" class="n">Message Listening Cover</text><text x="362" y="2005" class="d">Accanto al nome dell'autore nei messaggi, la copertina dell'album che sta ascoltando</text><text x="362" y="2028" class="d">su Spotify in questo momento.</text>
+  <rect x="12" y="2050" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="2083" class="n">Server Profiles Toolbox</text><text x="362" y="2083" class="d">L'editor del profilo ha gli Strumenti profilo: Copia profilo, Incolla profilo e, nel</text><text x="362" y="2106" class="d">profilo di un server, Reimposta profilo server, così nome, pronomi e bio passano da un</text><text x="362" y="2129" class="d">profilo all'altro.</text>
+  <rect x="12" y="2151" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2184" class="n">Account Panel Server</text><text x="52" y="2207" class="n">Profile</text><text x="362" y="2184" class="d">Un clic destro sul tuo nome nel pannello account, in basso a sinistra, apre il tuo</text><text x="362" y="2207" class="d">profilo come lo mostra il server in cui sei.</text>
+  <rect x="12" y="2229" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="2262" class="n">I Remember You</text><text x="362" y="2262" class="d">Conserva su questo PC tutte le persone e tutti i server che il tuo account ha avuto</text><text x="362" y="2285" class="d">tra amici, DM e server, con i loro nomi, nel caso uno vada perso: le sue impostazioni</text><text x="362" y="2308" class="d">li elencano.</text>
+  <rect x="12" y="2330" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2363" class="n">Better Image Editor</text><text x="362" y="2363" class="d">Un nuovo avatar o banner viene inquadrato prima di essere applicato: trascinalo,</text><text x="362" y="2386" class="d">ingrandiscilo e viene ritagliato nella forma giusta.</text>
+  <rect x="12" y="2408" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="2441" class="n">Unlocked Avatar Zoom</text><text x="362" y="2441" class="d">Inquadrando un nuovo avatar o banner lo zoom arriva fino a 12 volte invece di 3, per</text><text x="362" y="2464" class="d">prendere una piccola parte di un'immagine grande.</text>
+  <rect x="12" y="2486" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2519" class="n">Avatar veloce</text><text x="362" y="2519" class="d">Aggiunge Imposta come avatar e Imposta come banner al menu di un'immagine in chat: si</text><text x="362" y="2542" class="d">apre l'editor del profilo con l'immagine, da salvare lì.</text>
+  <rect x="12" y="2564" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="2597" class="n">Set di profilo</text><text x="362" y="2597" class="d">Aggiunge Preset profilo all'editor del profilo: tieni nome, pronomi, bio e colori con</text><text x="362" y="2620" class="d">Salva come preset, poi carica un preset nell'editor con un clic e salvalo.</text>
+  <rect x="12" y="2642" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2675" class="n">Colori utente</text><text x="52" y="2698" class="n">personalizzati</text><text x="362" y="2675" class="d">Dà alle persone che scegli un colore tuo per il nome in chat e nella lista membri, al</text><text x="362" y="2698" class="d">posto di quello del ruolo, solo qui.</text>
+  <rect x="12" y="2720" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="2753" class="n">Fusi orari</text><text x="362" y="2753" class="d">Mostra, accanto all'ora di un messaggio, che ora era per chi l'ha scritto dove vive,</text><text x="362" y="2776" class="d">per le persone a cui dai un fuso orario.</text>
+  <rect x="12" y="2798" width="1176" height="81" fill="#171112"/>
+  <text x="52" y="2831" class="n">Indicatore nuovi utenti</text><text x="362" y="2831" class="d">Segna con NUOVO accanto al nome in chat gli account creati nelle ultime due settimane;</text><text x="362" y="2854" class="d">passaci sopra per vedere quanti giorni ha l'account.</text>
+  <path d="M340 86 V2881" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
+  <path d="M12 132 H1188" stroke="#b52a1c" stroke-opacity=".45"/>
+  <g stroke="#64201b" stroke-opacity=".35" stroke-width="1">
+    <path d="M12 210 H1188 M12 288 H1188 M12 366 H1188 M12 444 H1188 M12 522 H1188 M12 600 H1188 M12 678 H1188 M12 756 H1188 M12 834 H1188 M12 912 H1188 M12 990 H1188 M12 1091 H1188 M12 1169 H1188 M12 1247 H1188 M12 1325 H1188 M12 1403 H1188 M12 1481 H1188 M12 1582 H1188 M12 1660 H1188 M12 1738 H1188 M12 1816 H1188 M12 1894 H1188 M12 1972 H1188 M12 2050 H1188 M12 2151 H1188 M12 2229 H1188 M12 2330 H1188 M12 2408 H1188 M12 2486 H1188 M12 2564 H1188 M12 2642 H1188 M12 2720 H1188 M12 2798 H1188"/>
+  </g>
+  <g fill="url(#gold)" opacity=".85" filter="url(#glow)">
+    <path d="M31 170 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 248 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 315 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 404 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 482 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 549 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 638 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 705 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 783 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 861 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 950 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1017 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1118 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1196 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1274 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1352 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1430 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1508 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1609 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1687 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1765 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1843 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1921 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1999 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2077 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2178 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2256 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2357 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2435 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2513 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2591 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2669 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2747 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2825 l5 -8 l5 8 l-5 8Z"/>
+  </g>
+  <path d="M0 2880 C160 2856 220 2896 365 2876 S620 2856 770 2879 S1030 2901 1200 2866" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
+</g>
+
+<rect x="10" y="10" width="1180" height="2871" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
+<rect x="10" y="10" width="1180" height="2871" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
+<rect x="17" y="17" width="1166" height="2857" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
+
+<g fill="#ffb33f" filter="url(#glow)">
+  <circle cx="27" cy="27" r="2.5"/><circle cx="1173" cy="27" r="2.5"/>
+  <circle cx="27" cy="2864" r="2.5"/><circle cx="1173" cy="2864" r="2.5"/>
+</g>
 </svg>

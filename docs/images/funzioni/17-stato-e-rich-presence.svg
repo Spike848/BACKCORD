@@ -1,11 +1,122 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1149" viewBox="0 0 900 1149">
-<defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#b30000"/><stop offset="0.55" stop-color="#e02424"/><stop offset="1" stop-color="#ff7a00"/></linearGradient>
-<clipPath id="c"><rect width="900" height="1149" rx="14"/></clipPath>
-<style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.n{font-size:15px;font-weight:700;fill:#ff4d4d}.d{font-size:14px;fill:#e6e6e6}.h{font-size:24px;font-weight:800;fill:#fff;letter-spacing:.5px}.c{font-size:15px;font-weight:700;fill:#fff;opacity:.9}.th{font-size:12px;font-weight:700;fill:#ff8a8a;letter-spacing:1.5px}</style></defs>
-<g clip-path="url(#c)"><rect width="900" height="1149" fill="#050505"/>
-<rect width="900" height="58" fill="url(#g)"/>
-<text x="22" y="38" class="h">STATO E RICH PRESENCE</text><text x="878" y="37" class="c" text-anchor="end">16 funzioni</text>
-<rect y="58" width="900" height="34" fill="#1a0505"/><text x="22" y="80" class="th">FUNZIONE</text><text x="262" y="80" class="th">COSA FA</text>
-<rect x="2" y="92" width="896" height="79" fill="#0a0a0a"/><text x="22" y="118" class="n">Rich Presence musicale</text><text x="262" y="118" class="d">Mostra sul tuo profilo come «Sta ascoltando» il brano che Last.fm o ListenBrainz</text><text x="262" y="137" class="d">dice che stai ascoltando, con artista, album, copertina e un pulsante per</text><text x="262" y="156" class="d">aprirlo; sparisce quando smetti.</text><rect x="2" y="171" width="896" height="41" fill="#121212"/><text x="22" y="197" class="n">Stato multimediale</text><text x="262" y="197" class="d">Mostra come attività ciò che guardi o ascolti sul tuo server Jellyfin o Plex.</text><rect x="2" y="212" width="896" height="60" fill="#0a0a0a"/><text x="22" y="238" class="n">Rich Presence di</text><text x="22" y="257" class="n">Navidrome</text><text x="262" y="238" class="d">Mostra come attività (Ascolta) il brano che il tuo server Navidrome sta</text><text x="262" y="257" class="d">riproducendo per te. La password resta su questo PC e va solo al tuo server.</text><rect x="2" y="272" width="896" height="60" fill="#121212"/><text x="22" y="298" class="n">Rich Presence di</text><text x="22" y="317" class="n">SoundCloud</text><text x="262" y="298" class="d">Mostra come attività (Ascolta) il brano che l'app SoundCloud riproduce su questo</text><text x="262" y="317" class="d">PC, con un pulsante che lo cerca su SoundCloud. Solo Windows.</text><rect x="2" y="332" width="896" height="60" fill="#0a0a0a"/><text x="22" y="358" class="n">Rich Presence</text><text x="262" y="358" class="d">Mostra come attività ciò che Audiobookshelf, stats.fm o osu! (tramite tosu o</text><text x="262" y="377" class="d">gosumemory su questo PC) dicono che stai riproducendo: compila quelli che usi.</text><rect x="2" y="392" width="896" height="60" fill="#121212"/><text x="22" y="418" class="n">Editor RPC</text><text x="262" y="418" class="d">Modifica l'attività che mostri, in base al nome: tipo (Gioca, Ascolta, Guarda,</text><text x="262" y="437" class="d">Gareggia), nome, dettagli e stato, come dicono le tue regole.</text><rect x="2" y="452" width="896" height="60" fill="#0a0a0a"/><text x="22" y="478" class="n">Specchio RPC</text><text x="262" y="478" class="d">Il gioco o la Rich Presence mostrati da uno dei tuoi account connessi (Finestre</text><text x="262" y="497" class="d">account) compaiono anche sugli altri, finché non ne mostrano una propria.</text><rect x="2" y="512" width="896" height="60" fill="#121212"/><text x="22" y="538" class="n">Attività migliorate</text><text x="262" y="538" class="d">La lista membri mostra accanto al nome un'icona per ogni attività della persona</text><text x="262" y="557" class="d">(gioco, musica, visione, diretta); il suggerimento ne dice il nome.</text><rect x="2" y="572" width="896" height="60" fill="#0a0a0a"/><text x="22" y="598" class="n">Interruttore attività</text><text x="22" y="617" class="n">Spotify</text><text x="262" y="598" class="d">Un pulsante Spotify sulla scheda del tuo account nasconde il brano di Spotify</text><text x="262" y="617" class="d">dalla tua attività, o lo mostra di nuovo; gioco e stato personalizzato restano.</text><rect x="2" y="632" width="896" height="79" fill="#121212"/><text x="22" y="658" class="n">Sincronizza stato con</text><text x="22" y="677" class="n">Steam</text><text x="262" y="658" class="d">Quando cambi lo stato su Discord, quello di Steam lo segue: Online, Inattivo</text><text x="262" y="677" class="d">come Assente, Non disturbare e Invisibile come Invisibile. Steam deve essere</text><text x="262" y="696" class="d">aperto su questo PC.</text><rect x="2" y="711" width="896" height="79" fill="#0a0a0a"/><text x="22" y="737" class="n">Interruttore attività di</text><text x="22" y="756" class="n">gioco</text><text x="262" y="737" class="d">Un gamepad accanto a microfono e cuffie attiva e disattiva la condivisione del</text><text x="262" y="756" class="d">gioco a cui giochi, come fa Condividi il gioco a cui giochi in Attività di</text><text x="262" y="775" class="d">gioco.</text><rect x="2" y="790" width="896" height="79" fill="#121212"/><text x="22" y="816" class="n">Stato mentre giochi</text><text x="262" y="816" class="d">Mentre giochi, il tuo stato passa a quello scelto qui e torna a quello di prima</text><text x="262" y="835" class="d">quando il gioco si chiude, se nel frattempo non l'hai cambiato. Invisibile resta</text><text x="262" y="854" class="d">invisibile.</text><rect x="2" y="869" width="896" height="60" fill="#0a0a0a"/><text x="22" y="895" class="n">Preset di stato</text><text x="262" y="895" class="d">Aggiunge Stati salvati alla finestra dello stato personalizzato: tieni lo stato</text><text x="262" y="914" class="d">che hai scritto con Salva come preset, poi rimetti quelli salvati con un clic.</text><rect x="2" y="929" width="896" height="79" fill="#121212"/><text x="22" y="955" class="n">Modalità</text><text x="262" y="955" class="d">Aggiunge le Modalità al popover del tuo account: Salva come modalità tiene</text><text x="262" y="974" class="d">insieme stato, stato personalizzato e Modalità focus, e un clic su una modalità</text><text x="262" y="993" class="d">li rimette tutti.</text><rect x="2" y="1008" width="896" height="60" fill="#0a0a0a"/><text x="22" y="1034" class="n">Inattività</text><text x="22" y="1053" class="n">personalizzata</text><text x="262" y="1034" class="d">Scegli dopo quanti minuti senza usare BACKCORD risulti inattivo (Discord usa</text><text x="262" y="1053" class="d">10).</text><rect x="2" y="1068" width="896" height="79" fill="#121212"/><text x="22" y="1094" class="n">Niente RPC</text><text x="262" y="1094" class="d">Spegne il server locale di Rich Presence con cui parlano giochi e app, dal</text><text x="262" y="1113" class="d">prossimo avvio di BACKCORD: non possono mostrare cosa fai né chiedere il tuo</text><text x="262" y="1132" class="d">account.</text></g>
-<rect x="1" y="1" width="898" height="1147" rx="14" fill="none" stroke="#e02424" stroke-width="2"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1464" viewBox="0 0 1200 1464">
+<defs>
+  <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#8f0710"/>
+    <stop offset=".48" stop-color="#df160d"/>
+    <stop offset="1" stop-color="#ff6500"/>
+  </linearGradient>
+  <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ff3b22"/>
+    <stop offset=".55" stop-color="#a80b13"/>
+    <stop offset="1" stop-color="#ff7a12"/>
+  </linearGradient>
+  <linearGradient id="flame" x1="0" y1="1" x2="0" y2="0">
+    <stop offset="0" stop-color="#ff2600" stop-opacity="0"/>
+    <stop offset=".55" stop-color="#ff3b00" stop-opacity=".42"/>
+    <stop offset="1" stop-color="#ffb000" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ffcc58"/>
+    <stop offset=".5" stop-color="#ff5a16"/>
+    <stop offset="1" stop-color="#b30c12"/>
+  </linearGradient>
+  <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+    <feGaussianBlur stdDeviation="7" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="soft" x="-20%" y="-60%" width="140%" height="220%">
+    <feGaussianBlur stdDeviation="3" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <pattern id="grain" width="38" height="38" patternUnits="userSpaceOnUse">
+    <circle cx="4" cy="8" r="1" fill="#ff6a24" opacity=".14"/>
+    <circle cx="27" cy="29" r=".8" fill="#ffb34a" opacity=".12"/>
+  </pattern>
+  <clipPath id="clip"><rect x="10" y="10" width="1180" height="1444" rx="20"/></clipPath>
+  <style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.h{font-size:30px;font-weight:800;fill:#fff;letter-spacing:1px}.c{font-size:18px;font-weight:700;fill:#ffe3c8}.th{font-size:14px;font-weight:700;fill:#ff9a6a;letter-spacing:2px}.n{font-size:19px;font-weight:700;fill:#ff5a3c}.d{font-size:17px;fill:#ece4e1}</style>
+</defs>
+
+<rect width="1200" height="1464" fill="#090708"/>
+<g opacity=".65" filter="url(#glow)">
+  <path d="M0 180 C35 130 12 95 58 45 C54 115 102 117 87 180 C127 130 116 84 158 20 C157 100 195 118 177 180Z" fill="url(#flame)"/>
+  <path d="M1040 180 C1082 120 1050 86 1104 22 C1097 108 1150 119 1133 180 C1170 130 1168 82 1200 48 L1200 200Z" fill="url(#flame)"/>
+  <path d="M0 1464 C35 1399 15 1359 65 1314 C57 1389 105 1401 88 1464Z" fill="url(#flame)"/>
+  <path d="M1110 1464 C1148 1394 1120 1359 1175 1307 C1166 1389 1200 1403 1200 1464Z" fill="url(#flame)"/>
+</g>
+
+<g clip-path="url(#clip)">
+  <rect x="10" y="10" width="1180" height="1444" rx="20" fill="#0b090a"/>
+  <rect x="10" y="10" width="1180" height="76" fill="url(#header)"/>
+  <rect x="10" y="10" width="1180" height="1444" fill="url(#grain)" opacity=".7"/>
+  <path d="M34 28 H1165" stroke="#ffb15c" stroke-opacity=".28" stroke-width="1"/>
+  <path d="M34 68 H1165" stroke="#ffb15c" stroke-opacity=".25" stroke-width="1"/>
+  <text x="40" y="59" class="h" filter="url(#soft)">STATO E RICH PRESENCE</text><text x="1160" y="57" class="c" text-anchor="end">16 funzioni</text>
+  <rect x="12" y="86" width="1176" height="46" fill="#19090b"/>
+  <text x="52" y="115" class="th">FUNZIONE</text><text x="362" y="115" class="th">COSA FA</text>
+  <rect x="12" y="132" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="165" class="n">Rich Presence musicale</text><text x="362" y="165" class="d">Mostra sul tuo profilo come «Sta ascoltando» il brano che Last.fm o ListenBrainz dice</text><text x="362" y="188" class="d">che stai ascoltando, con artista, album, copertina e un pulsante per aprirlo; sparisce</text><text x="362" y="211" class="d">quando smetti.</text>
+  <rect x="12" y="233" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="277" class="n">Stato multimediale</text><text x="362" y="277" class="d">Mostra come attività ciò che guardi o ascolti sul tuo server Jellyfin o Plex.</text>
+  <rect x="12" y="311" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="344" class="n">Rich Presence di</text><text x="52" y="367" class="n">Navidrome</text><text x="362" y="344" class="d">Mostra come attività (Ascolta) il brano che il tuo server Navidrome sta riproducendo</text><text x="362" y="367" class="d">per te. La password resta su questo PC e va solo al tuo server.</text>
+  <rect x="12" y="389" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="422" class="n">Rich Presence di</text><text x="52" y="445" class="n">SoundCloud</text><text x="362" y="422" class="d">Mostra come attività (Ascolta) il brano che l'app SoundCloud riproduce su questo PC,</text><text x="362" y="445" class="d">con un pulsante che lo cerca su SoundCloud. Solo Windows.</text>
+  <rect x="12" y="467" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="500" class="n">Rich Presence</text><text x="362" y="500" class="d">Mostra come attività ciò che Audiobookshelf, stats.fm o osu! (tramite tosu o</text><text x="362" y="523" class="d">gosumemory su questo PC) dicono che stai riproducendo: compila quelli che usi.</text>
+  <rect x="12" y="545" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="578" class="n">Editor RPC</text><text x="362" y="578" class="d">Modifica l'attività che mostri, in base al nome: tipo (Gioca, Ascolta, Guarda,</text><text x="362" y="601" class="d">Gareggia), nome, dettagli e stato, come dicono le tue regole.</text>
+  <rect x="12" y="623" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="656" class="n">Specchio RPC</text><text x="362" y="656" class="d">Il gioco o la Rich Presence mostrati da uno dei tuoi account connessi (Finestre</text><text x="362" y="679" class="d">account) compaiono anche sugli altri, finché non ne mostrano una propria.</text>
+  <rect x="12" y="701" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="734" class="n">Attività migliorate</text><text x="362" y="734" class="d">La lista membri mostra accanto al nome un'icona per ogni attività della persona</text><text x="362" y="757" class="d">(gioco, musica, visione, diretta); il suggerimento ne dice il nome.</text>
+  <rect x="12" y="779" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="812" class="n">Interruttore attività</text><text x="52" y="835" class="n">Spotify</text><text x="362" y="812" class="d">Un pulsante Spotify sulla scheda del tuo account nasconde il brano di Spotify dalla</text><text x="362" y="835" class="d">tua attività, o lo mostra di nuovo; gioco e stato personalizzato restano.</text>
+  <rect x="12" y="857" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="890" class="n">Sincronizza stato con</text><text x="52" y="913" class="n">Steam</text><text x="362" y="890" class="d">Quando cambi lo stato su Discord, quello di Steam lo segue: Online, Inattivo come</text><text x="362" y="913" class="d">Assente, Non disturbare e Invisibile come Invisibile. Steam deve essere aperto su</text><text x="362" y="936" class="d">questo PC.</text>
+  <rect x="12" y="958" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="991" class="n">Interruttore attività di</text><text x="52" y="1014" class="n">gioco</text><text x="362" y="991" class="d">Un gamepad accanto a microfono e cuffie attiva e disattiva la condivisione del gioco a</text><text x="362" y="1014" class="d">cui giochi, come fa Condividi il gioco a cui giochi in Attività di gioco.</text>
+  <rect x="12" y="1036" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1069" class="n">Stato mentre giochi</text><text x="362" y="1069" class="d">Mentre giochi, il tuo stato passa a quello scelto qui e torna a quello di prima quando</text><text x="362" y="1092" class="d">il gioco si chiude, se nel frattempo non l'hai cambiato. Invisibile resta invisibile.</text>
+  <rect x="12" y="1114" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1147" class="n">Preset di stato</text><text x="362" y="1147" class="d">Aggiunge Stati salvati alla finestra dello stato personalizzato: tieni lo stato che</text><text x="362" y="1170" class="d">hai scritto con Salva come preset, poi rimetti quelli salvati con un clic.</text>
+  <rect x="12" y="1192" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="1225" class="n">Modalità</text><text x="362" y="1225" class="d">Aggiunge le Modalità al popover del tuo account: Salva come modalità tiene insieme</text><text x="362" y="1248" class="d">stato, stato personalizzato e Modalità focus, e un clic su una modalità li rimette</text><text x="362" y="1271" class="d">tutti.</text>
+  <rect x="12" y="1293" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1326" class="n">Inattività</text><text x="52" y="1349" class="n">personalizzata</text><text x="362" y="1326" class="d">Scegli dopo quanti minuti senza usare BACKCORD risulti inattivo (Discord usa 10).</text>
+  <rect x="12" y="1371" width="1176" height="81" fill="#171112"/>
+  <text x="52" y="1404" class="n">Niente RPC</text><text x="362" y="1404" class="d">Spegne il server locale di Rich Presence con cui parlano giochi e app, dal prossimo</text><text x="362" y="1427" class="d">avvio di BACKCORD: non possono mostrare cosa fai né chiedere il tuo account.</text>
+  <path d="M340 86 V1454" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
+  <path d="M12 132 H1188" stroke="#b52a1c" stroke-opacity=".45"/>
+  <g stroke="#64201b" stroke-opacity=".35" stroke-width="1">
+    <path d="M12 233 H1188 M12 311 H1188 M12 389 H1188 M12 467 H1188 M12 545 H1188 M12 623 H1188 M12 701 H1188 M12 779 H1188 M12 857 H1188 M12 958 H1188 M12 1036 H1188 M12 1114 H1188 M12 1192 H1188 M12 1293 H1188 M12 1371 H1188"/>
+  </g>
+  <g fill="url(#gold)" opacity=".85" filter="url(#glow)">
+    <path d="M31 159 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 271 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 338 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 416 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 494 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 572 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 650 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 728 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 806 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 884 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 985 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1063 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1141 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1219 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1320 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1398 l5 -8 l5 8 l-5 8Z"/>
+  </g>
+  <path d="M0 1453 C160 1429 220 1469 365 1449 S620 1429 770 1452 S1030 1474 1200 1439" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
+</g>
+
+<rect x="10" y="10" width="1180" height="1444" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
+<rect x="10" y="10" width="1180" height="1444" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
+<rect x="17" y="17" width="1166" height="1430" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
+
+<g fill="#ffb33f" filter="url(#glow)">
+  <circle cx="27" cy="27" r="2.5"/><circle cx="1173" cy="27" r="2.5"/>
+  <circle cx="27" cy="1437" r="2.5"/><circle cx="1173" cy="1437" r="2.5"/>
+</g>
 </svg>
