@@ -579,7 +579,6 @@ fn take(shared: &Shared, progress: &Progress, control: Control) {
         Control::Send(_)
         | Control::Switch(_)
         | Control::Quality { .. }
-        | Control::Hear(_)
         | Control::Blur(_)
         | Control::Limit { .. }
         | Control::ClipLength(_)

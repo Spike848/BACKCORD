@@ -285,20 +285,6 @@ struct Watch {
 }
 
 impl Watch {
-    /// Plays the stream's sound, or not, as being deafened changes.
-    fn hear(watches: &mut [Self], hearing: bool) {
-        for watch in watches {
-            if let Some((worker, _)) = watch.worker.as_mut()
-                && let Err(error) = worker.hear(hearing)
-            {
-                tracing::warn!(
-                    error = format!("{error:#}"),
-                    "could not tell the stream worker"
-                );
-            }
-        }
-    }
-
     /// Shows the streams within `limit` from now on.
     fn limit(watches: &mut [Self], limit: crate::voice::ReceiveLimit) {
         for watch in watches {
@@ -360,8 +346,7 @@ impl Watch {
     fn open(&mut self, server: &StreamServer, state: &mut State) -> Result<()> {
         self.opening = None;
         let volume = crate::volume::heard(crate::volume::Kind::Stream, &self.user);
-        let (worker, frames, reports) =
-            Worker::watch(server, state.speaker.clone(), state.deafened, volume)?;
+        let (worker, frames, reports) = Worker::watch(server, state.speaker.clone(), volume)?;
         let mut worker = worker;
         let limit = crate::voice::receive_limit();
         if !limit.is_none()
@@ -861,7 +846,6 @@ pub(crate) async fn call(
                             if state.deafened {
                                 state.deafened = false;
                                 hearing.set_deafened(false);
-                                Watch::hear(&mut watches, true);
                             }
                             if unmute && silenced(&discord_states.borrow(), &channel, &me) {
                                 // Unmuted, it opens once this account may speak.
@@ -887,8 +871,8 @@ pub(crate) async fn call(
                             capture = None;
                             state.muted = true;
                             state.deafened = true;
+                            // Watched streams play on: deafening silences the call's voices only.
                             hearing.set_deafened(true);
-                            Watch::hear(&mut watches, false);
                         }
                         Some(Command::Devices) => { let _ = devices(state); }
                         Some(Command::Microphone(id)) => {
