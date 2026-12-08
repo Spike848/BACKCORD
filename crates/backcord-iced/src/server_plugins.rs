@@ -3,7 +3,7 @@
 //! name, Reaction Tracker's and Save User GIFs' rows in someone's menu,
 //! Boost Counts' and Mutual Server Members' rows in a server's, Server
 //! Pruner's figures in Bulk Actions, Better Invites' line on an invite's
-//! card, and Context Menu Select Fix. Their switches are in Plugins
+//! card, Context Menu Select Fix, and Who Reacted's faces in reaction chips. Their switches are in Plugins
 //! (`settings/pages/server_plugins.rs`); each is off unless turned on.
 
 use std::{sync::Mutex, time::Instant};
@@ -188,6 +188,86 @@ pub fn right_release_chooses(prefs: &Prefs) -> bool {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .is_some_and(|opened| opened.elapsed().as_millis() >= RELEASE_AFTER_MS)
+}
+
+/// How many faces a reaction's chip shows, and how big.
+const FACES: usize = 3;
+const FACE: f32 = 16.0;
+
+/// Who Reacted: asks the core for the faces of the reactions of the
+/// timeline's messages in view that don't have them at their counts.
+pub fn want_faces(app: &mut App) {
+    let prefs = &app.layout.prefs;
+    if !Plugin::WhoReacted.on(prefs) || !prefs.reactions.unwrap_or(true) {
+        return;
+    }
+    let (first, last) = app.timeline.in_view(crate::sync::MARGIN);
+    let state = app.client.state();
+    let items: Vec<String> = app
+        .timeline
+        .messages
+        .get(first..last)
+        .unwrap_or_default()
+        .iter()
+        .filter(|message| !message.reactions.is_empty() && !state.faces_asked(&message.item))
+        .map(|message| message.item.clone())
+        .collect();
+    if !items.is_empty() {
+        app.client.dispatch(Action::WantReactionFaces(items));
+    }
+}
+
+/// Who Reacted: the avatars of the first who reacted with `key` to
+/// `item`, their total being `count`, for its chip; none while it's off
+/// or before they came.
+pub fn chip_faces<'a>(
+    ctx: Ctx<'a>,
+    item: &str,
+    key: &str,
+    count: usize,
+) -> Option<Element<'a, Message>> {
+    if !Plugin::WhoReacted.on(&ctx.layout.prefs) {
+        return None;
+    }
+    let people = ctx.state.reaction_faces(item, key)?;
+    if people.is_empty() {
+        return None;
+    }
+    let mut faces = iced::widget::Row::new()
+        .spacing(2)
+        .align_y(Alignment::Center);
+    for person in people.iter().take(FACES) {
+        let url = Some(person.avatar.as_str()).filter(|url| !url.is_empty());
+        faces = faces.push(ctx.avatar(url, &person.name, FACE, FACE / 2.0, 1.0));
+    }
+    let more = faces_more(count, people.len().min(FACES));
+    if more > 0 {
+        faces = faces.push(
+            text(format!("+{more}"))
+                .size(11)
+                .color(ctx.look.theme.muted),
+        );
+    }
+    Some(faces.into())
+}
+
+/// How many who reacted a chip doesn't show a face of.
+fn faces_more(count: usize, shown: usize) -> usize {
+    count.saturating_sub(shown)
+}
+
+/// Who Reacted: the avatars of who reacted to the reactions of
+/// `message`, for the pictures to ask for.
+pub fn face_pictures<'a>(
+    state: &'a backcord_core::application::AppState,
+    message: &'a ChatMessage,
+) -> impl Iterator<Item = &'a str> + 'a {
+    message
+        .reactions
+        .iter()
+        .filter_map(move |reaction| state.reaction_faces(&message.item, &reaction.key))
+        .flat_map(|people| people.iter().take(FACES))
+        .map(|person| person.avatar.as_str())
 }
 
 /// Auto Jump to Message: a message told of, in a conversation not in
@@ -465,6 +545,13 @@ pub fn invite_note(prefs: &Prefs, preview: &InvitePreview, now_ms: u64) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn who_reacted_counts_the_rest() {
+        assert_eq!(faces_more(5, 3), 2);
+        assert_eq!(faces_more(2, 2), 0);
+        assert_eq!(faces_more(1, 3), 0);
+    }
 
     #[test]
     fn public_flags_give_their_badges_in_order() {

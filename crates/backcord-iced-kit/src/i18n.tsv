@@ -8157,3 +8157,5 @@ muted	silenziato
 By {}	Di {}
 Never expires	Non scade mai
 Expires in {}	Scade tra {}
+Who Reacted	Chi ha reagito
+Each reaction's chip shows the avatars of the first few who reacted, and +N for the rest.	Ogni reazione mostra gli avatar dei primi che hanno reagito, e +N per gli altri.

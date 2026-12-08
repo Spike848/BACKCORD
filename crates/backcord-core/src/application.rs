@@ -77,6 +77,7 @@ pub mod steal;
 mod view_as;
 mod voice_watch;
 pub use picks::Picked;
+pub use reaction_faces::{FACE_PEOPLE, ReactionFaces};
 pub use server::ServerInfo;
 pub use server_lists::Boosters;
 mod new_server;
@@ -85,6 +86,7 @@ mod polls;
 mod preview;
 mod profile_editor;
 mod profiles;
+mod reaction_faces;
 mod reactions;
 mod recovery;
 mod relationships;
@@ -1179,6 +1181,8 @@ pub struct AppState {
     /// latest reactions hovered were, and the Reactions window.
     pub hovered_reaction: Option<(String, String)>,
     pub reaction_tips: Vec<ReactionTip>,
+    /// Who Reacted: the first few who reacted, by item and reaction key.
+    pub reaction_faces: std::collections::HashMap<(String, String), ReactionFaces>,
     pub reactions: Option<ReactionsWindow>,
     /// The GIF picker, and the account's favourite GIFs once fetched,
     /// counting each change for the stars on messages' GIFs.
@@ -2608,6 +2612,9 @@ pub enum Action {
     /// The pointer went over a message's reaction, by item and key, or left
     /// it.
     HoverReaction(Option<(String, String)>),
+    /// Who Reacted: the faces of these messages' reactions, by item, are
+    /// wanted.
+    WantReactionFaces(Vec<String>),
     /// Open the GIF picker, or close it.
     OpenGifs,
     CloseGifs,
@@ -5338,6 +5345,7 @@ impl Application {
             Action::CloseDm(room) => self.close_dm(room),
             Action::ShowPins(shown) => self.show_pins(shown),
             Action::HoverReaction(hovered) => self.hover_reaction(hovered),
+            Action::WantReactionFaces(items) => self.want_reaction_faces(items),
             Action::OpenGifs => self.open_gifs(),
             Action::OpenStickers => self.open_stickers(),
             Action::CloseStickers => self.close_stickers(),

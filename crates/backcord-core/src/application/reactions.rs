@@ -305,6 +305,10 @@ impl Application {
         limit: u32,
         result: Result<Vec<Reactor>, String>,
     ) {
+        if limit == super::reaction_faces::FACE_PEOPLE && after.is_none() {
+            self.faces_came(&item, &key, result.as_ref());
+            return;
+        }
         if limit == REACTOR_PAGE
             && let Some(window) = &mut self.state.reactions
             && window.item == item

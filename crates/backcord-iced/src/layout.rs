@@ -1152,6 +1152,7 @@ pub struct Prefs {
     pub mutual_server_members: Option<bool>,
     pub server_pruner: Option<bool>,
     pub context_menu_select_fix: Option<bool>,
+    pub who_reacted: Option<bool>,
 }
 
 /// When GIFs, animated emoji and stickers play, as Messages' choice.

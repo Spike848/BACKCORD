@@ -125,6 +125,13 @@ pub(super) fn reactions<'a>(
                 face(),
                 text(reaction.count.to_string()).font(BOLD).color(count)
             ]
+            // Who Reacted: the first who reacted.
+            .push(crate::server_plugins::chip_faces(
+                ctx,
+                &message.item,
+                &reaction.key,
+                reaction.count,
+            ))
             .spacing(4)
             .align_y(Alignment::Center),
         )

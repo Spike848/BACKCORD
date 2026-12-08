@@ -1,7 +1,7 @@
 //! Testcord's message and server plug-ins, each off unless turned on: Auto
 //! Jump to Message, Dead Members, Reaction Tracker, Show Badges in Chat,
 //! timeAlog, Save User GIFs, Better Invites, Boost Counts, Mutual Server
-//! Members, Server Pruner and Context Menu Select Fix. Their switches, kept
+//! Members, Server Pruner, Context Menu Select Fix and Who Reacted. Their switches, kept
 //! in `layout.json`, and what they hand the core; what they do is
 //! `crate::server_plugins`'s.
 
@@ -28,10 +28,11 @@ pub enum Plugin {
     MutualServerMembers,
     ServerPruner,
     ContextMenuSelectFix,
+    WhoReacted,
 }
 
 /// Every one, in the order Plugins lists them.
-pub const ALL: [Plugin; 11] = [
+pub const ALL: [Plugin; 12] = [
     Plugin::AutoJumpToMessage,
     Plugin::DeadMembers,
     Plugin::ReactionTracker,
@@ -43,6 +44,7 @@ pub const ALL: [Plugin; 11] = [
     Plugin::MutualServerMembers,
     Plugin::ServerPruner,
     Plugin::ContextMenuSelectFix,
+    Plugin::WhoReacted,
 ];
 
 impl Plugin {
@@ -65,6 +67,7 @@ impl Plugin {
                 &mut prefs.context_menu_select_fix,
                 "context_menu_select_fix",
             ),
+            Self::WhoReacted => (&mut prefs.who_reacted, "who_reacted"),
         }
     }
 
@@ -82,6 +85,7 @@ impl Plugin {
             Self::MutualServerMembers => prefs.mutual_server_members,
             Self::ServerPruner => prefs.server_pruner,
             Self::ContextMenuSelectFix => prefs.context_menu_select_fix,
+            Self::WhoReacted => prefs.who_reacted,
         };
         kept.unwrap_or(false)
     }
@@ -134,6 +138,10 @@ impl Plugin {
                 "Context Menu Select Fix",
                 "Letting go of the right mouse button over a menu's row chooses it, as a left click would.",
             ),
+            Self::WhoReacted => (
+                "Who Reacted",
+                "Each reaction's chip shows the avatars of the first few who reacted, and +N for the rest.",
+            ),
         }
     }
 
@@ -141,7 +149,7 @@ impl Plugin {
     fn in_rows(self) -> bool {
         matches!(
             self,
-            Self::DeadMembers | Self::ShowBadgesInChat | Self::BetterInvites
+            Self::DeadMembers | Self::ShowBadgesInChat | Self::BetterInvites | Self::WhoReacted
         )
     }
 }
