@@ -6,7 +6,8 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-static WIDE: AtomicBool = AtomicBool::new(false);
+/// Widened unless turned off.
+static WIDE: AtomicBool = AtomicBool::new(true);
 /// The pan, -1 (left) to 1 (right), as an f32's bits; 0 in the middle.
 static PAN: AtomicU32 = AtomicU32::new(0);
 
@@ -33,8 +34,8 @@ pub fn pan() -> f32 {
     f32::from_bits(PAN.load(Ordering::Relaxed))
 }
 
-/// How wide, 0 to 1, as an f32's bits: three quarters unless set.
-static WIDTH: AtomicU32 = AtomicU32::new(0x3F40_0000);
+/// How wide, 0 to 1, as an f32's bits: a fifth unless set.
+static WIDTH: AtomicU32 = AtomicU32::new(DEFAULT_WIDTH.to_bits());
 
 /// How wide the widener makes the microphone, from 0 (not at all) to 1.
 pub fn set_width(width: f32) {
@@ -50,7 +51,7 @@ pub fn width() -> f32 {
     f32::from_bits(WIDTH.load(Ordering::Relaxed))
 }
 
-pub const DEFAULT_WIDTH: f32 = 0.75;
+pub const DEFAULT_WIDTH: f32 = 0.20;
 
 /// The bit depth the microphone goes out at: 32 is as it is, in floats.
 static BITS: AtomicU32 = AtomicU32::new(FLOAT_BITS);

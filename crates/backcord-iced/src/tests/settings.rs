@@ -1715,21 +1715,28 @@ fn the_voice_compressor_starts_off_and_is_kept() {
     assert!(!backcord_core::volume::voice_compressor());
 }
 
-/// The stereo widener and the panning under echo reduction: off and in
-/// the middle as they start, kept once set.
+/// The stereo widener and the panning under echo reduction: on at 20% and
+/// in the middle as they start, kept once set.
 #[test]
-fn the_stereo_widener_and_panning_start_off_and_centred_and_are_kept() {
+fn the_stereo_widener_starts_on_and_panning_centred_and_are_kept() {
     let (mut app, folder) = preview();
     let _volumes = crate::layout::tests::hold_volumes();
     open(&mut app, Section::Voice);
-    assert!(!app.layout.voice.microphone_wide, "off unless set");
+    assert!(app.layout.voice.microphone_wide(), "on unless turned off");
     assert_eq!(app.layout.voice.microphone_pan, None, "in the middle");
     let voice = |event| Message::Settings(Event::Voice(event));
+    let _ = app.update(voice(VoiceEvent::MicWide(false)));
+    assert!(
+        !crate::layout::Layout::read(folder.path())
+            .voice
+            .microphone_wide(),
+        "kept off once turned off"
+    );
     let _ = app.update(voice(VoiceEvent::MicWide(true)));
     assert!(
         crate::layout::Layout::read(folder.path())
             .voice
-            .microphone_wide
+            .microphone_wide()
     );
     // Dragged three steps left, then let go.
     let _ = app.update(voice(VoiceEvent::MicPan(7, false)));
@@ -1748,8 +1755,12 @@ fn the_stereo_widener_and_panning_start_off_and_centred_and_are_kept() {
             .microphone_pan,
         None
     );
-    // The intensity: three quarters unless set, in 5% steps, kept.
+    // The intensity: 20% unless set, in 5% steps, kept.
     assert_eq!(app.layout.voice.microphone_width, None);
+    assert_eq!(
+        crate::settings::voice::width_value(&app.layout.voice),
+        (20, 4)
+    );
     let _ = app.update(voice(VoiceEvent::MicWidth(18, true)));
     assert_eq!(
         crate::layout::Layout::read(folder.path())
@@ -2248,7 +2259,7 @@ fn voice_advanced_mode_shows_backcords_audio_extras_and_hiding_keeps_them() {
     assert!(backcord_core::volume::voice_compressor(), "still on");
     assert!(backcord_core::volume::voice_limit().is_some(), "still on");
     let kept = crate::layout::Layout::read(folder.path());
-    assert!(kept.voice.voice_compressor && kept.voice.studio_voice && kept.voice.microphone_wide);
+    assert!(kept.voice.voice_compressor && kept.voice.studio_voice && kept.voice.microphone_wide());
     assert_eq!(kept.voice.voice_limit, Some(-12));
     assert!(!kept.prefs.voice_advanced());
     // Kept across a restart.
