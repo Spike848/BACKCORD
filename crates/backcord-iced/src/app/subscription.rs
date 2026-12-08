@@ -318,6 +318,10 @@ impl App {
                 _ => None,
             }));
         }
+        // Calendar's clock and Socket's listener, while they're on.
+        subscriptions.extend(crate::settings::tool_plugins::subscriptions(
+            &self.layout.prefs,
+        ));
         if let Some(path) = control_file::path() {
             subscriptions.push(
                 Subscription::run_with(path, |path| control_file::commands(path.clone()))

@@ -102,6 +102,8 @@ pub enum Extra {
     BetterBanReasons,
     /// A risky plug-in (`risky_plugins.rs`).
     Risky(super::risky_plugins::Risky),
+    /// A tool's settings (`tool_plugins.rs`).
+    Tool(super::tool_plugins::Tool),
 }
 
 /// Whitelisted Emojis' card and dialog text.
@@ -148,6 +150,7 @@ const BLOCK_KEYWORDS_ABOUT: &str = "Hides messages that say one of the words you
 /// `prefs` has them, each off unless turned on.
 pub fn apply_av(prefs: &crate::layout::Prefs) {
     super::risky_plugins::apply(prefs);
+    super::tool_plugins::apply(prefs);
     use backcord_core::backcord_discord::{opus, stream_connection};
     backcord_core::extras::set_screen_share_alert(prefs.screen_share_alert.unwrap_or(false));
     backcord_core::extras::set_silent_calls(prefs.silent_calls.unwrap_or(false));
@@ -864,6 +867,7 @@ impl PluginGroup {
             | Pref::CursorBuddy(..) => PluginGroup::Tools,
             Pref::Tweak(super::tweaks::Setting::On(tweak, _)) => tweak.group(),
             Pref::Risky(super::risky_plugins::Setting::On(risky, _)) => risky.group(),
+            Pref::Tools(super::tool_plugins::Setting::On(tool, _)) => tool.group(),
             _ => return None,
         })
     }
@@ -874,6 +878,8 @@ impl PluginGroup {
 pub(super) struct Card<'a> {
     group: PluginGroup,
     on: bool,
+    /// Plugin Stars: shown first, under Starred.
+    starred: bool,
     element: Option<Element<'a, Message>>,
 }
 
@@ -2258,6 +2264,7 @@ impl<'a> Page<'a> {
         .chain(self.tweak_cards())
         .chain(self.ui_tweak_cards())
         .chain(self.risky_cards())
+        .chain(self.tool_cards())
         .flatten()
         .collect();
         let search = form::field(
@@ -2272,13 +2279,38 @@ impl<'a> Page<'a> {
         let mut none_found = true;
         let mut sections: Vec<Vec<Element<'a, Message>>> =
             PluginGroup::ALL.iter().map(|_| Vec::new()).collect();
+        let mut starred: Vec<Element<'a, Message>> = Vec::new();
         for card in cards {
             if let Some(element) = card.element {
                 none_found = false;
-                sections[card.group as usize].push(element);
+                if card.starred {
+                    starred.push(element);
+                } else {
+                    sections[card.group as usize].push(element);
+                }
             }
         }
         let mut grid = column![].spacing(12);
+        // Plugin Stars: the starred cards first.
+        if !starred.is_empty() {
+            grid = grid.push(
+                row![
+                    self.cx.look.glyph(Icon::StarFilled, 18, theme.muted),
+                    text(tr("Starred")).size(19).font(BOLD).color(theme.text),
+                    text(starred.len().to_string()).size(14).color(theme.muted),
+                ]
+                .spacing(8)
+                .padding([6, 8])
+                .align_y(Alignment::Center),
+            );
+            let mut starred = starred.into_iter();
+            while let Some(first) = starred.next() {
+                let second = starred
+                    .next()
+                    .unwrap_or_else(|| Space::new().width(Length::Fill).into());
+                grid = grid.push(row![first, second].spacing(12));
+            }
+        }
         for (group, section) in PluginGroup::ALL.into_iter().zip(sections) {
             if section.is_empty() {
                 continue;
@@ -2551,6 +2583,7 @@ impl<'a> Page<'a> {
             return Some(Card {
                 group,
                 on,
+                starred: false,
                 element: None,
             });
         }
@@ -2575,6 +2608,23 @@ impl<'a> Page<'a> {
                 )
                 .size(32.0, 20),
         );
+        let star = super::tool_plugins::starred(&self.cx.layout.prefs, name);
+        if let Some(starred) = star {
+            top = top.push(
+                self.cx
+                    .look
+                    .icon_button(
+                        if starred {
+                            Icon::StarFilled
+                        } else {
+                            Icon::Star
+                        },
+                        backcord_iced_kit::i18n::tr("Star"),
+                        super::tool_plugins::star_message(name),
+                    )
+                    .size(32.0, 20),
+            );
+        }
         if let Some(extra) = settings {
             top = top.push(
                 self.cx
@@ -2601,6 +2651,7 @@ impl<'a> Page<'a> {
         Some(Card {
             group,
             on,
+            starred: star == Some(true),
             element: Some(
                 container(card)
                     .padding(16)
@@ -2666,6 +2717,7 @@ impl<'a> Page<'a> {
             | Extra::AntiPing => self.notify_extra(extra),
             Extra::Tweak(tweak) => self.tweak_extra(tweak),
             Extra::Risky(risky) => self.risky_extra(risky),
+            Extra::Tool(tool) => self.tool_extra(tool),
             Extra::EmulatePlatforms => {
                 let chosen = prefs.emulated_platform.unwrap_or(0);
                 let mut options = vec![

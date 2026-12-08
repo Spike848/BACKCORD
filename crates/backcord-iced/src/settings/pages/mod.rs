@@ -68,6 +68,7 @@ mod messages;
 mod notifications;
 mod notify_plugins;
 pub mod risky_plugins;
+pub mod tool_plugins;
 pub(crate) mod ui_tweaks;
 #[cfg(test)]
 pub use notify_plugins::Setting as NotifySetting;
@@ -127,6 +128,8 @@ pub enum Pref {
     Tweak(tweaks::Setting),
     /// A risky plug-in's switch or setting (`risky_plugins.rs`).
     Risky(risky_plugins::Setting),
+    /// A tool's switch or setting (`tool_plugins.rs`).
+    Tools(tool_plugins::Setting),
     GameMode(bool),
     /// Leave a call when alone, by its place in [`LEAVE_ALONE`].
     LeaveAlone(usize),
@@ -703,6 +706,7 @@ impl Settings {
             Pref::NotifyPlugin(setting) => notify_plugins::set(setting, cx),
             Pref::Tweak(setting) => tweaks::set(setting, cx),
             Pref::Risky(setting) => risky_plugins::set(setting, cx),
+            Pref::Tools(setting) => tool_plugins::set(setting, cx),
             Pref::GameMode(on) => {
                 prefs.game_mode = Some(on);
                 cx.keep("game_mode", on);

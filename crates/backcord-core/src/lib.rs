@@ -21,6 +21,7 @@ pub mod backend;
 pub mod badge_spoofer;
 pub mod blocks;
 pub mod built_in;
+pub mod calendar;
 pub mod call_details;
 #[cfg(feature = "matrix")]
 pub mod calls;
@@ -82,6 +83,7 @@ pub mod memory;
 pub mod mention;
 #[cfg(feature = "discord")]
 pub mod message_log;
+pub mod message_stats;
 pub mod meter;
 pub mod mic_gain;
 pub mod network;
@@ -107,6 +109,8 @@ pub mod perf;
 #[cfg(feature = "discord")]
 pub mod pitch;
 pub mod playback;
+#[cfg(feature = "discord")]
+pub mod plugin_url;
 #[cfg(feature = "discord")]
 pub mod plugins;
 pub mod push_to_talk;
@@ -139,6 +143,7 @@ pub mod stream_worker;
 pub mod studio;
 pub mod text_replace;
 pub mod theme;
+pub mod tool_track;
 pub mod trace_route;
 pub mod udp_health;
 #[cfg(feature = "discord")]
@@ -246,6 +251,7 @@ pub fn keep_discord_files(root: &std::path::Path) {
     backcord_discord::explore::keep_in(root.join("disboard-servers.json"));
     backcord_discord::scam_links::keep_in(root.join("scam-links.txt"));
     crate::voice_stats::keep_in(root.join("voice-stats.json"));
+    crate::message_stats::keep_in(root.join("message-stats.json"));
 }
 
 /// The pictures and previews Discord accounts keep on disk, as Settings ›

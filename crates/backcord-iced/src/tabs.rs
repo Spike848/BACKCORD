@@ -319,6 +319,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             show_active(app)
         }
         Event::Cycle(forward) => {
+            // Recent DM Switcher takes Ctrl+Tab while it's on.
+            if let Some(task) = crate::settings::tool_plugins::recent_dm(app, forward) {
+                return task;
+            }
+            let tabs = &mut app.layout.channel_tabs;
             let count = tabs.open.len();
             if count >= 2 {
                 tabs.active = if forward {

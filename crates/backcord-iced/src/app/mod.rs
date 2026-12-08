@@ -762,6 +762,7 @@ impl App {
             Message::Fun(event) => crate::fun::update(self, event),
             Message::Gallery(event) => self.gallery_event(event),
             Message::RiskyJob(job) => crate::settings::run_risky_job(self, job),
+            Message::ToolJob(job) => crate::settings::run_tool_job(self, job),
             Message::RiskyNotice(notice) => {
                 self.client
                     .dispatch(backcord_core::application::Action::Notice(notice));

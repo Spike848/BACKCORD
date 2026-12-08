@@ -8118,3 +8118,151 @@ Discord's passkey request isn't readable.	La richiesta di passkey di Discord non
 Discord's passkey request has no challenge.	La richiesta di passkey di Discord non ha una sfida.
 Discord didn't start the passkey sign-in.	Discord non ha avviato l'accesso con passkey.
 The passkey prompt stopped.	La richiesta della passkey si è interrotta.
+Webhook Send	Invio webhook
+Embed Builder	Costruttore embed
+Calendar	Calendario
+Member Export	Esporta membri
+Message Fetch Timer	Tempo di caricamento messaggi
+Message Statistics	Statistiche messaggi
+OBS Remote Control	Controllo remoto OBS
+Plugin Stars	Plugin preferiti
+Recent DM Switcher	Cambio DM recenti
+Search Utility	Ricerca unificata
+Socket	Socket
+Surveillance	Sorveglianza
+Plugin from URL	Plugin da URL
+Posts a message, with an embed if you fill one in, to a Discord webhook's address from its settings, and lists what you sent. Only the webhook's address is used: nothing of your account goes with it.	Invia un messaggio, con un embed se lo compili, all'indirizzo di un webhook Discord dalle sue impostazioni, ed elenca quello che hai inviato. Si usa solo l'indirizzo del webhook: niente del tuo account viene inviato.
+Builds an embed from its title, text, colour, pictures, author and footer, and copies its JSON for a webhook or a bot.	Crea un embed da titolo, testo, colore, immagini, autore e piè di pagina, e ne copia il JSON per un webhook o un bot.
+A calendar of your own in its settings: events with a note, once or every day, week, month or year, and a notification when each comes, or the minutes before it you choose.	Un calendario tuo nelle sue impostazioni: eventi con una nota, una volta o ogni giorno, settimana, mese o anno, e una notifica quando arrivano, o i minuti prima che scegli.
+Saves the open channel's member list, as far as it's loaded, to a JSON or CSV file: ids, names, avatars, roles, status, server tags and boosts.	Salva la lista membri del canale aperto, per quanto è caricata, in un file JSON o CSV: ID, nomi, avatar, ruoli, stato, tag del server e potenziamenti.
+Beside the channel's name, how long its messages took to come when you opened it: those kept on this PC, then Discord's.	Accanto al nome del canale, quanto ci hanno messo ad arrivare i messaggi quando l'hai aperto: quelli salvati su questo PC, poi quelli di Discord.
+Counts the messages you send each day, from any of your devices: today, this week and this month, your best day, the days in a row, and a daily goal of your own.	Conta i messaggi che invii ogni giorno, da qualsiasi tuo dispositivo: oggi, questa settimana e questo mese, il giorno migliore, i giorni di fila e un tuo obiettivo giornaliero.
+Starts and stops OBS Studio's recording and stream, or changes its scene, from its settings, through OBS's WebSocket server on this PC (OBS 28 or later).	Avvia e ferma la registrazione e la diretta di OBS Studio, o ne cambia la scena, dalle sue impostazioni, tramite il server WebSocket di OBS su questo PC (OBS 28 o successivo).
+A star on each plugin's card: the plugins you star show first, under Starred.	Una stella sulla scheda di ogni plugin: i plugin con la stella compaiono per primi, sotto Preferiti.
+Ctrl+Tab goes to the DM you had open before, and again to the one before that; Ctrl+Shift+Tab goes back. Without it, Ctrl+Tab goes round the channel tabs.	Ctrl+Tab va al DM che avevi aperto prima, e di nuovo a quello ancora prima; Ctrl+Maiusc+Tab torna indietro. Senza, Ctrl+Tab scorre le schede dei canali.
+One box, in its settings, to search the web, the open chat's messages or its media, or to jump to a channel or a person, with the same words.	Una sola casella, nelle sue impostazioni, per cercare sul web, nei messaggi o nei media della chat aperta, o per saltare a un canale o a una persona, con le stesse parole.
+Sends messages to the chat open from other programs on this PC: a TCP socket on 127.0.0.1 only, which takes them after your secret token.	Invia messaggi alla chat aperta da altri programmi su questo PC: un socket TCP solo su 127.0.0.1, che li accetta dopo il tuo token segreto.
+A panel in its settings of what the people and servers you choose do, as Discord already tells BACKCORD: messages, edits, status, voice, typing, arrivals and departures. Kept only in memory.	Un pannello nelle sue impostazioni di cosa fanno le persone e i server che scegli, come Discord già dice a BACKCORD: messaggi, modifiche, stato, vocale, scrittura, arrivi e uscite. Tenuto solo in memoria.
+Installs a custom plugin from a web address (its ZIP or its main.lua): its code shows in full first, and it's saved only if you confirm, off until you turn it on.	Installa un plugin personalizzato da un indirizzo web (il suo ZIP o il suo main.lua): prima ne mostra tutto il codice, e lo salva solo se confermi, spento finché non lo accendi.
+Turn it on to use this.	Attivalo per usarlo.
+EMBED	EMBED
+Text (\n starts a new line)	Testo (\n va a capo)
+Title's link	Link del titolo
+Colour, as #5865f2	Colore, come #5865f2
+Author	Autore
+Footer	Piè di pagina
+Picture's address	Indirizzo dell'immagine
+Thumbnail's address	Indirizzo della miniatura
+WEBHOOK	WEBHOOK
+A channel's Integrations › Webhooks › Copy Webhook URL. It's kept on this PC.	Integrazioni › Webhook › Copia URL webhook di un canale. Resta su questo PC.
+Name to post as (optional)	Nome con cui inviare (facoltativo)
+Avatar's address (optional)	Indirizzo dell'avatar (facoltativo)
+MESSAGE	MESSAGGIO
+Message (\n starts a new line)	Messaggio (\n va a capo)
+Sent.	Inviato.
+Sent to the webhook.	Inviato al webhook.
+SENT	INVIATI
+Nothing sent yet.	Ancora niente inviato.
+Clear the List	Svuota l'elenco
+JSON	JSON
+Copy JSON	Copia JSON
+Copy Embed Only	Copia solo l'embed
+NEW EVENT	NUOVO EVENTO
+Today is {}.	Oggi è il {}.
+Time, as HH:MM (9:00 if empty)	Ora, come HH:MM (9:00 se vuota)
+Note (optional)	Nota (facoltativa)
+Once	Una volta
+Every week	Ogni settimana
+Every month	Ogni mese
+Every year	Ogni anno
+Add Event	Aggiungi evento
+Give the event a name.	Dai un nome all'evento.
+Write the day as YYYY-MM-DD.	Scrivi il giorno come AAAA-MM-GG.
+Write the time as HH:MM.	Scrivi l'ora come HH:MM.
+Added.	Aggiunto.
+REMIND ME	RICORDAMELO
+Minutes before (0: when it starts)	Minuti prima (0: quando inizia)
+COMING UP	IN ARRIVO
+Nothing on the calendar.	Niente in calendario.
+Open a channel and its member list first: what's loaded of it is saved. Badges and bios aren't part of Discord's member list, so they aren't in the file.	Apri prima un canale e la sua lista membri: si salva quello che ne è caricato. Badge e bio non fanno parte della lista membri di Discord, quindi non sono nel file.
+Export Members…	Esporta membri…
+Export Members	Esporta membri
+Open a channel whose member list has loaded first.	Apri prima un canale con la lista membri caricata.
+Saved {} members.	Salvati {} membri.
+YOUR MESSAGES	I TUOI MESSAGGI
+This week	Questa settimana
+This month	Questo mese
+In all	In totale
+Days in a row	Giorni di fila
+Best day: {}, {}	Giorno migliore: {}, {}
+DAILY GOAL	OBIETTIVO GIORNALIERO
+Messages a day (0: none)	Messaggi al giorno (0: nessuno)
+Today {} of {}; days in a row with the goal met: {}	Oggi {} di {}; giorni di fila con l'obiettivo raggiunto: {}
+Forget the Counts	Dimentica i conteggi
+OBS	OBS
+Port (4455)	Porta (4455)
+In OBS: Tools › WebSocket Server Settings › Enable WebSocket server; Show Connect Info has the password. Only OBS on this PC is reached.	In OBS: Strumenti › Impostazioni server WebSocket › Abilita server WebSocket; Mostra info di connessione ha la password. Si raggiunge solo OBS su questo PC.
+Check	Verifica
+Record	Registra
+SCENE	SCENA
+Scene's name	Nome della scena
+Show Scene	Mostra scena
+Asking OBS...	Richiesta a OBS...
+Started.	Avviato.
+Stopped.	Fermato.
+Connected. OBS shows the scene {}.	Connesso. OBS mostra la scena {}.
+OBS shows the scene {}.	OBS mostra la scena {}.
+OBS didn't answer in time.	OBS non ha risposto in tempo.
+OBS isn't listening on port {}: is its WebSocket server on?	OBS non è in ascolto sulla porta {}: il suo server WebSocket è acceso?
+OBS asks for a password: set it in the plug-in's settings.	OBS chiede una password: impostala nelle impostazioni del plugin.
+OBS refused the password.	OBS ha rifiutato la password.
+OBS couldn't do it: {}	OBS non è riuscito: {}
+OBS couldn't do it (code {}).	OBS non è riuscito (codice {}).
+OBS closed the connection.	OBS ha chiuso la connessione.
+OBS closed the connection: {}	OBS ha chiuso la connessione: {}
+Words to search	Parole da cercare
+Search Media	Cerca nei media
+Jump to a Channel	Vai a un canale
+Wikipedia	Wikipedia
+Enter searches the web, on the engine Search Selection uses. Messages and media are searched in the chat open; Jump opens the quick switcher with the words.	Invio cerca sul web, con il motore di Cerca selezione. Messaggi e media si cercano nella chat aperta; Vai apre il cambio rapido con le parole.
+SOCKET	SOCKET
+Port (7171)	Porta (7171)
+Secret token, 16 characters at least	Token segreto, almeno 16 caratteri
+New Token	Nuovo token
+Copy Token	Copia token
+It listens only once it has a token.	Resta in ascolto solo quando ha un token.
+Send the token as the first line, then a message a line, to 127.0.0.1:{}; for example: printf 'TOKEN\nhello\n' | nc 127.0.0.1 {}. They go to the chat open, one a second at most.	Invia il token come prima riga, poi un messaggio per riga, a 127.0.0.1:{}; per esempio: printf 'TOKEN\nhello\n' | nc 127.0.0.1 {}. Vanno alla chat aperta, al massimo uno al secondo.
+WATCH	OSSERVA
+User IDs, separated by commas	ID utente, separati da virgole
+Server IDs, separated by commas	ID server, separati da virgole
+SEEN	VISTO
+Nothing yet: what they do shows from when it's on.	Ancora niente: quello che fanno compare da quando è attivo.
+sent a message	ha inviato un messaggio
+edited a message	ha modificato un messaggio
+a message was deleted	un messaggio è stato eliminato
+is now	ora è
+left voice	ha lasciato il vocale
+is in voice	è in vocale
+started typing	ha iniziato a scrivere
+joined the server	è entrato nel server
+left the server	ha lasciato il server
+ADDRESS	INDIRIZZO
+https://.../main.lua or a plugin's ZIP	https://.../main.lua o lo ZIP di un plugin
+Download and Show	Scarica e mostra
+Downloading...	Download in corso...
+Read it all before installing it: a plugin runs with the permissions it asks for once you turn it on.	Leggilo tutto prima di installarlo: un plugin funziona con i permessi che chiede quando lo accendi.
+CODE	CODICE
+Install	Installa
+Installed {}: turn it on in Custom Plugins.	Installato {}: accendilo in Plugin personalizzati.
+That isn't a web address.	Non è un indirizzo web.
+Only https:// addresses are taken.	Si accettano solo indirizzi https://.
+The site answered {}.	Il sito ha risposto {}.
+The file is larger than 2 MB.	Il file supera i 2 MB.
+The file isn't text or a ZIP.	Il file non è testo né uno ZIP.
+That's a web page, not a plug-in: give the address of its raw file.	È una pagina web, non un plugin: indica l'indirizzo del suo file grezzo.
+The ZIP has no {}.	Lo ZIP non ha {}.
+That isn't a Discord webhook's address.	Non è l'indirizzo di un webhook Discord.
+Write a message or fill in the embed first.	Scrivi prima un messaggio o compila l'embed.
+Discord answered {}: {}	Discord ha risposto {}: {}
+Star	Stella
+Starred	Preferiti
