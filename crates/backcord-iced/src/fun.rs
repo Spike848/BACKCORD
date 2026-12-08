@@ -1,0 +1,525 @@
+//! The fun plug-ins, each off unless turned on in Settings → Plugins:
+//! Fun Commands and Chinese Whispers (`/whispers`) in the composer, Sent From
+//! My Uname's signature, Keyboard Sounds, Moyai, Sound Triggers and
+//! Animalese for the open conversation's new messages, Snowfall and Cursor
+//! Buddy over the window. All of it happens here, on what the user does or
+//! sees: nothing goes to Discord by itself.
+
+use std::time::{Duration, Instant};
+
+use backcord_core::fun_sounds;
+use iced::{
+    Color, Element, Length, Point, Rectangle, Size, Task, Theme,
+    advanced::{
+        Layout, Widget, layout, mouse, renderer,
+        widget::{Tree, tree},
+    },
+    window,
+};
+
+use crate::{
+    app::{App, Message},
+    layout::Prefs,
+};
+
+type Renderer = iced::Renderer;
+
+#[derive(Clone, Debug)]
+pub enum Event {
+    /// Chinese Whispers' answer for the conversation it was asked in.
+    Whispered(String, Result<String, String>),
+}
+
+/// What the fun plug-ins keep while BACKCORD runs.
+#[derive(Default)]
+pub struct Fun {
+    /// The conversation whose messages were last looked at, and its newest
+    /// message then.
+    room: String,
+    newest: String,
+    /// Keyboard Sounds' clicks so far, each a little different.
+    clicks: u32,
+    /// Chinese Whispers, while it runs, for this conversation.
+    pub whispering: Option<String>,
+}
+
+/// Husk's emoji unless one is chosen.
+pub const HUSK: &str = "💀";
+
+/// Husk's emoji: the one chosen, or [`HUSK`].
+pub fn husk_emoji(prefs: &Prefs) -> Option<String> {
+    if !on(prefs.husk) {
+        return None;
+    }
+    let chosen = prefs.husk_emoji.as_deref().unwrap_or_default().trim();
+    Some(if chosen.is_empty() { HUSK } else { chosen }.to_owned())
+}
+
+fn on(flag: Option<bool>) -> bool {
+    flag.unwrap_or(false)
+}
+
+/// The languages Chinese Whispers passes a message through, in turn, before
+/// it comes back in the language it's sent in.
+pub const WHISPERS: [&str; 7] = ["ja", "ru", "fi", "ar", "ko", "tr", "zh"];
+
+/// The text after `/whispers` or `/chinesewhispers`, if `text` asks for it.
+pub fn whispers_asked(text: &str) -> Option<&str> {
+    let rest = text.trim_start();
+    ["/chinesewhispers", "/whispers"].iter().find_map(|command| {
+        let head = rest.get(..command.len())?;
+        let after = &rest[command.len()..];
+        (head.eq_ignore_ascii_case(command) && after.starts_with(char::is_whitespace))
+            .then(|| after.trim())
+            .filter(|after| !after.is_empty())
+    })
+}
+
+/// Enter in a Discord conversation's composer with Fun Commands on: the
+/// text rewritten as its command asks, or Chinese Whispers started,
+/// returning what waits for it (the result comes back into the composer,
+/// to read before sending).
+pub fn rewrite(app: &mut App, text: &mut String) -> Option<Task<Message>> {
+    let prefs = &app.layout.prefs;
+    if !on(prefs.fun_commands) {
+        return None;
+    }
+    if let Some(said) = whispers_asked(text) {
+        let room = app.client.state().selected.clone()?;
+        let Some(service) = crate::translate::service(prefs) else {
+            let note = backcord_iced_kit::i18n::tr(
+                "Chinese Whispers needs a translation service: choose one in Settings, Language.",
+            );
+            return Some(Task::done(Message::Fun(Event::Whispered(room, Err(note.to_owned())))));
+        };
+        let home = crate::translate::sent_target(prefs);
+        let said = said.to_owned();
+        app.fun.whispering = Some(room.clone());
+        return Some(Task::perform(
+            async move {
+                use backcord_core::backcord_discord::translate as service_api;
+                let mut text = said;
+                for language in WHISPERS.iter().chain(std::iter::once(&home)) {
+                    match service_api::translate(&service, &text, language).await {
+                        Ok(translated) => text = translated.text,
+                        Err(failure) => return Err(crate::translate::failure_text(&failure)),
+                    }
+                }
+                Ok(text)
+            },
+            move |result| Message::Fun(Event::Whispered(room.clone(), result)),
+        ));
+    }
+    if let Some(rewritten) = backcord_core::fun_text::asked(text, backcord_core::fun_text::seed()) {
+        *text = rewritten;
+    }
+    None
+}
+
+/// Sent From My Uname: the signature under a message about to go, but not
+/// under a command.
+pub fn sign(app: &App, text: &mut String) {
+    if !on(app.layout.prefs.sent_from) || text.trim_start().starts_with('/') {
+        return;
+    }
+    let state = app.client.state();
+    let user = state
+        .account_username
+        .as_deref()
+        .or(state.account_name.as_deref())
+        .unwrap_or_default();
+    *text = backcord_core::fun_text::signed(text, user);
+}
+
+pub fn update(app: &mut App, event: Event) -> Task<Message> {
+    match event {
+        Event::Whispered(room, result) => {
+            app.fun.whispering = None;
+            if app.client.state().selected.as_deref() != Some(room.as_str()) {
+                return Task::none();
+            }
+            let text = match result {
+                Ok(text) => text,
+                Err(why) => format!("({why})"),
+            };
+            let caret = text.chars().count();
+            crate::composer::replace_text(app, crate::composer::Writing::Draft, text, caret);
+            app.sync()
+        }
+    }
+}
+
+/// How loud the fun plug-ins' sounds play, as the message sound does.
+fn volume(app: &App) -> Option<f32> {
+    use backcord_core::sounds::Sound;
+    crate::call::audible(app, Sound::Message)
+        .then(|| app.layout.voice.sound_gain(Sound::Message))
+        .filter(|volume| *volume > 0.0)
+}
+
+fn play(app: &App, samples: Vec<i16>) {
+    if let Some(volume) = volume(app) {
+        backcord_core::sounds::play_made(
+            samples,
+            volume,
+            app.client.state().voice.speaker.as_deref(),
+        );
+    }
+}
+
+/// Keyboard Sounds: a key's click as the composer's text changes.
+pub fn typed(app: &mut App) {
+    if !on(app.layout.prefs.keyboard_sounds) {
+        return;
+    }
+    app.fun.clicks = app.fun.clicks.wrapping_add(1);
+    play(app, fun_sounds::key_click(app.fun.clicks));
+}
+
+/// What the open conversation's new messages sound, of others' only, with
+/// Moyai, Sound Triggers and Animalese: the moai's boom, the chime for a
+/// word chosen, the newest one babbled. Messages already there when the
+/// conversation opened stay quiet.
+pub fn heard(app: &mut App) {
+    let prefs = &app.layout.prefs;
+    let (moyai, triggers, animalese) = (
+        on(prefs.moyai),
+        on(prefs.sound_triggers),
+        on(prefs.animalese),
+    );
+    if !(moyai || triggers || animalese) {
+        return;
+    }
+    let state = app.client.state();
+    let Some(room) = state.selected.clone() else {
+        return;
+    };
+    let Some(newest) = state.messages.last().map(|message| message.item.clone()) else {
+        return;
+    };
+    if room != app.fun.room {
+        app.fun.room = room;
+        app.fun.newest = newest;
+        return;
+    }
+    if newest == app.fun.newest {
+        return;
+    }
+    // Those after the newest seen, at most a few, oldest first.
+    let mut fresh: Vec<(String, bool)> = state
+        .messages
+        .iter()
+        .rev()
+        .take_while(|message| message.item != app.fun.newest)
+        .take(10)
+        .filter(|message| !message.own && !message.deleted)
+        .map(|message| (message.body.clone(), true))
+        .collect();
+    fresh.reverse();
+    app.fun.newest = newest;
+    let words = prefs.sound_trigger_words.clone().unwrap_or_default();
+    let mut boom = false;
+    let mut chime = false;
+    for (body, _) in &fresh {
+        boom |= moyai && fun_sounds::says_moyai(body);
+        chime |= triggers && fun_sounds::trigger(body, &words).is_some();
+    }
+    if boom {
+        play(app, fun_sounds::boom());
+    }
+    if chime {
+        play(app, fun_sounds::chime());
+    }
+    if animalese
+        && !boom
+        && let Some((body, _)) = fresh.last()
+    {
+        play(app, fun_sounds::animalese(body, 1.0));
+    }
+}
+
+/// How many snowflakes fall.
+const FLAKES: usize = 70;
+/// How often the snow and the buddy move.
+const FRAME: Duration = Duration::from_millis(33);
+
+/// Snowfall's flakes, drawn over the window without taking its clicks.
+struct Snow;
+
+struct Started(Instant);
+
+/// A number from 0 to 1, the same each time for `n` and `salt`.
+fn unit(n: usize, salt: u32) -> f32 {
+    let mut x = (n as u32).wrapping_mul(0x9E37_79B9) ^ salt.wrapping_mul(0x85EB_CA6B);
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7FEB_352D);
+    x ^= x >> 15;
+    (x % 10_000) as f32 / 10_000.0
+}
+
+/// Where flake `n` is `seconds` in, in a box `size` across, and how large.
+pub fn flake(n: usize, seconds: f32, size: Size) -> (Point, f32) {
+    let radius = 1.2 + unit(n, 1) * 2.6;
+    // The large ones near, so faster.
+    let speed = 18.0 + radius * 14.0;
+    let height = size.height + 20.0;
+    let fallen = (unit(n, 2) * height + seconds * speed) % height;
+    let sway = (seconds * (0.4 + unit(n, 3)) + unit(n, 4) * 6.0).sin() * 14.0;
+    let x = unit(n, 5) * size.width + sway;
+    (Point::new(x, fallen - 10.0), radius)
+}
+
+impl Widget<Message, Theme, Renderer> for Snow {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fill)
+    }
+
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Started>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(Started(Instant::now()))
+    }
+
+    fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
+        layout::Node::new(limits.max())
+    }
+
+    fn update(
+        &mut self,
+        _tree: &mut Tree,
+        event: &iced::Event,
+        _layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _renderer: &Renderer,
+        _clipboard: &mut dyn iced::advanced::Clipboard,
+        shell: &mut iced::advanced::Shell<'_, Message>,
+        _viewport: &Rectangle,
+    ) {
+        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
+            shell.request_redraw_at(*now + backcord_iced_kit::widgets::paced(FRAME));
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        _theme: &Theme,
+        _style: &renderer::Style,
+        layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+    ) {
+        use iced::advanced::Renderer as _;
+        let Started(start) = tree.state.downcast_ref::<Started>();
+        let seconds = start.elapsed().as_secs_f32();
+        let bounds = layout.bounds();
+        for n in 0..FLAKES {
+            let (at, radius) = flake(n, seconds, bounds.size());
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: Rectangle::new(
+                        Point::new(bounds.x + at.x - radius, bounds.y + at.y - radius),
+                        Size::new(radius * 2.0, radius * 2.0),
+                    ),
+                    border: iced::Border::default().rounded(radius),
+                    ..Default::default()
+                },
+                Color::from_rgba(1.0, 1.0, 1.0, 0.55 + unit(n, 6) * 0.35),
+            );
+        }
+    }
+}
+
+/// Cursor Buddy: a little round friend who follows the pointer, a step
+/// behind, and looks where it goes.
+struct Buddy {
+    body: Color,
+}
+
+/// Where the buddy is, and where it heads.
+struct Follows {
+    at: Option<Point>,
+    to: Option<Point>,
+    last: Instant,
+}
+
+/// The buddy's size, and how far behind the pointer it stays.
+const BUDDY: f32 = 22.0;
+const BEHIND: f32 = 26.0;
+
+/// The buddy's next place, a step from `at` towards `to` over `seconds`,
+/// stopping `BEHIND` short of it.
+pub fn buddy_step(at: Point, to: Point, seconds: f32) -> Point {
+    let (dx, dy) = (to.x - at.x, to.y - at.y);
+    let distance = (dx * dx + dy * dy).sqrt();
+    if distance <= BEHIND {
+        return at;
+    }
+    let ease = (seconds * 6.0).min(1.0);
+    let travel = (distance - BEHIND) * ease;
+    Point::new(at.x + dx / distance * travel, at.y + dy / distance * travel)
+}
+
+impl Widget<Message, Theme, Renderer> for Buddy {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fill)
+    }
+
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Follows>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(Follows {
+            at: None,
+            to: None,
+            last: Instant::now(),
+        })
+    }
+
+    fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
+        layout::Node::new(limits.max())
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &iced::Event,
+        _layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _renderer: &Renderer,
+        _clipboard: &mut dyn iced::advanced::Clipboard,
+        shell: &mut iced::advanced::Shell<'_, Message>,
+        _viewport: &Rectangle,
+    ) {
+        let follows = tree.state.downcast_mut::<Follows>();
+        if let Some(position) = cursor.position() {
+            follows.to = Some(position);
+        }
+        match event {
+            iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => shell.request_redraw(),
+            iced::Event::Window(window::Event::RedrawRequested(now)) => {
+                let seconds = follows.last.elapsed().as_secs_f32();
+                follows.last = Instant::now();
+                if let Some(to) = follows.to {
+                    let at = follows.at.unwrap_or(to);
+                    let next = buddy_step(at, to, seconds);
+                    follows.at = Some(next);
+                    if (next.x - at.x).abs() > 0.2 || (next.y - at.y).abs() > 0.2 {
+                        shell.request_redraw_at(*now + backcord_iced_kit::widgets::paced(FRAME));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        _theme: &Theme,
+        _style: &renderer::Style,
+        _layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+    ) {
+        use iced::advanced::Renderer as _;
+        let follows = tree.state.downcast_ref::<Follows>();
+        let (Some(at), Some(to)) = (follows.at, follows.to) else {
+            return;
+        };
+        let round = |renderer: &mut Renderer, centre: Point, radius: f32, colour: Color| {
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: Rectangle::new(
+                        Point::new(centre.x - radius, centre.y - radius),
+                        Size::new(radius * 2.0, radius * 2.0),
+                    ),
+                    border: iced::Border::default().rounded(radius),
+                    ..Default::default()
+                },
+                colour,
+            );
+        };
+        // Its body, with its shadow under it.
+        let centre = at;
+        round(renderer, Point::new(centre.x, centre.y + BUDDY * 0.45), BUDDY * 0.4, Color::from_rgba(0.0, 0.0, 0.0, 0.18));
+        round(renderer, centre, BUDDY / 2.0, self.body);
+        // Its eyes, looking at the pointer.
+        let (dx, dy) = (to.x - at.x, to.y - at.y);
+        let distance = (dx * dx + dy * dy).sqrt().max(1.0);
+        let look = Point::new(dx / distance * 2.0, dy / distance * 2.0);
+        for side in [-1.0, 1.0] {
+            let eye = Point::new(centre.x + side * 4.5, centre.y - 2.0);
+            round(renderer, eye, 3.6, Color::WHITE);
+            round(renderer, Point::new(eye.x + look.x, eye.y + look.y), 1.8, Color::BLACK);
+        }
+        // Rosy cheeks.
+        for side in [-1.0, 1.0] {
+            round(
+                renderer,
+                Point::new(centre.x + side * 7.0, centre.y + 4.0),
+                2.0,
+                Color::from_rgba(1.0, 0.45, 0.55, 0.6),
+            );
+        }
+    }
+}
+
+/// What the window draws over everything for Snowfall and Cursor Buddy,
+/// while either is on; neither takes a click.
+pub fn overlays<'a>(app: &'a App) -> Vec<Element<'a, Message>> {
+    let prefs: &Prefs = &app.layout.prefs;
+    let mut layers: Vec<Element<'a, Message>> = Vec::new();
+    // Not while moving pictures are still (Reduced Motion and the like).
+    if on(prefs.snowfall) && crate::pictures::plays(app) {
+        layers.push(Element::new(Snow));
+    }
+    if on(prefs.cursor_buddy) {
+        let accent = app.theme.accent;
+        layers.push(Element::new(Buddy { body: accent }));
+    }
+    layers
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whispers_reads_its_text() {
+        assert_eq!(whispers_asked("/whispers hello there"), Some("hello there"));
+        assert_eq!(whispers_asked("/ChineseWhispers ciao"), Some("ciao"));
+        assert_eq!(whispers_asked("/whispers"), None);
+        assert_eq!(whispers_asked("/whisperss a"), None);
+    }
+
+    #[test]
+    fn flakes_stay_in_the_window_and_fall() {
+        let size = Size::new(800.0, 600.0);
+        for n in 0..FLAKES {
+            let (at, radius) = flake(n, 3.0, size);
+            assert!(at.y >= -10.0 && at.y <= size.height + 10.0);
+            assert!(at.x >= -20.0 && at.x <= size.width + 20.0);
+            assert!(radius > 1.0 && radius < 4.0);
+        }
+        let (before, _) = flake(1, 0.0, size);
+        let (after, _) = flake(1, 0.1, size);
+        assert!(after.y > before.y || after.y < 0.0, "it falls, or wraps round");
+    }
+
+    #[test]
+    fn buddy_follows_but_keeps_behind() {
+        let at = Point::new(0.0, 0.0);
+        let near = buddy_step(at, Point::new(10.0, 0.0), 1.0);
+        assert_eq!(near, at, "close enough already");
+        let moved = buddy_step(at, Point::new(100.0, 0.0), 1.0);
+        assert!((moved.x - (100.0 - BEHIND)).abs() < 0.01, "{moved:?}");
+        let step = buddy_step(at, Point::new(100.0, 0.0), 0.033);
+        assert!(step.x > 0.0 && step.x < 100.0 - BEHIND);
+    }
+}

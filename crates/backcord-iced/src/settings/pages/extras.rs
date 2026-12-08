@@ -77,6 +77,8 @@ pub enum Extra {
     Timezones,
     CollapsibleUi,
     ClientBlock,
+    SoundTriggers,
+    Husk,
 }
 
 /// Client Side Block's card and dialog text.
@@ -132,7 +134,9 @@ pub fn apply_av(prefs: &crate::layout::Prefs) {
     backcord_core::extras::set_free_voice_activity(prefs.free_voice_activity.unwrap_or(false));
     backcord_core::extras::set_typing_friends(prefs.typing_friends.unwrap_or(false));
     backcord_core::backcord_discord::unread::set_counts(prefs.unread_count_badge.unwrap_or(false));
-    backcord_core::backcord_discord::peek::set_on(prefs.message_peek.unwrap_or(false));
+    backcord_core::backcord_discord::peek::set_on(
+        prefs.message_peek.unwrap_or(false) || prefs.ghosted.unwrap_or(false),
+    );
     opus::set_mic_bitrate(
         prefs
             .mic_bitrate
@@ -647,6 +651,9 @@ impl PluginGroup {
             | Pref::FakeTyping(..)
             | Pref::GifCollections(..)
             | Pref::EmbeddedUrls(..)
+            | Pref::FunCommands(..)
+            | Pref::SentFromMyUname(..)
+            | Pref::KeyboardSounds(..)
             | Pref::AutoDelete(..) => PluginGroup::Writing,
             Pref::MessageLogger(..)
             | Pref::RevealLinks(..)
@@ -667,6 +674,10 @@ impl PluginGroup {
             | Pref::CollapsibleUi(..)
             | Pref::BlockKeywords(..)
             | Pref::NewUserIndicator(..)
+            | Pref::Moyai(..)
+            | Pref::SoundTriggers(..)
+            | Pref::Animalese(..)
+            | Pref::Husk(..)
             | Pref::WebVideos(..) => PluginGroup::Reading,
             Pref::LocalNicknames(..)
             | Pref::NameHistory(..)
@@ -681,6 +692,7 @@ impl PluginGroup {
             | Pref::StatusPresets(..)
             | Pref::Timezones(..)
             | Pref::CustomUserColors(..)
+            | Pref::Ghosted(..)
             | Pref::BulkActions(..) => PluginGroup::People,
             Pref::NotifyPlugin(..) | Pref::NewChannelAlerts(..) => PluginGroup::Notifications,
             Pref::ShowHiddenChannels(..)
@@ -867,6 +879,16 @@ impl<'a> Page<'a> {
         let channel_gallery = prefs.channel_gallery.unwrap_or(false);
         let auto_translate = prefs.auto_translate.unwrap_or(false);
         let floating_notes = prefs.floating_notes.unwrap_or(false);
+        let fun_commands = prefs.fun_commands.unwrap_or(false);
+        let sent_from = prefs.sent_from.unwrap_or(false);
+        let keyboard_sounds = prefs.keyboard_sounds.unwrap_or(false);
+        let moyai = prefs.moyai.unwrap_or(false);
+        let sound_triggers = prefs.sound_triggers.unwrap_or(false);
+        let animalese = prefs.animalese.unwrap_or(false);
+        let husk = prefs.husk.unwrap_or(false);
+        let snowfall = prefs.snowfall.unwrap_or(false);
+        let cursor_buddy = prefs.cursor_buddy.unwrap_or(false);
+        let ghosted = prefs.ghosted.unwrap_or(false);
         let fast_pfp = prefs.fast_pfp.unwrap_or(false);
         let blur_nsfw = prefs.blur_nsfw.unwrap_or(false);
         let open_in_app = prefs.open_in_app.unwrap_or(false);
@@ -1621,6 +1643,76 @@ impl<'a> Page<'a> {
                 tr("Adds Gallery to a channel's or DM's menu: its pictures and videos in a grid, the newest first, from the messages loaded; a click shows one large."),
                 channel_gallery,
                 Pref::ChannelGallery(!channel_gallery),
+                None,
+            ),
+            self.plugin(
+                tr("Fun Commands"),
+                tr("Adds playful commands to type in a Discord chat, done here before the message goes: /clap, /ington, /native (no capitals or punctuation), /uwu or /nya, /kitten, /reverse, /ship name and name, /vibe, and /whispers, which passes the text through many languages with the translation service chosen in Settings → Language and puts the result back in the composer."),
+                fun_commands,
+                Pref::FunCommands(!fun_commands),
+                None,
+            ),
+            self.plugin(
+                tr("Sent From My Uname"),
+                tr("Signs each message you send in Discord with a small line under it: your username and the system you write from."),
+                sent_from,
+                Pref::SentFromMyUname(!sent_from),
+                None,
+            ),
+            self.plugin(
+                tr("Keyboard Sounds"),
+                tr("Plays a soft key click as you write in the composer, as loud as the message sound."),
+                keyboard_sounds,
+                Pref::KeyboardSounds(!keyboard_sounds),
+                None,
+            ),
+            self.plugin(
+                tr("Moyai"),
+                tr("Plays a deep boom when someone's new message in the chat you have open says 🗿."),
+                moyai,
+                Pref::Moyai(!moyai),
+                None,
+            ),
+            self.plugin(
+                tr("Sound Triggers"),
+                tr("Plays a chime when someone's new message in the chat you have open says one of the words or emoji you choose."),
+                sound_triggers,
+                Pref::SoundTriggers(!sound_triggers),
+                Some(Extra::SoundTriggers),
+            ),
+            self.plugin(
+                tr("Animalese"),
+                tr("Babbles each new message of others in the chat you have open, in Animal Crossing's animalese: a short blip for each letter."),
+                animalese,
+                Pref::Animalese(!animalese),
+                None,
+            ),
+            self.plugin(
+                tr("Husk"),
+                tr("Adds a reaction button with one emoji of your choice (💀 unless chosen) to every message's hover bar, to react with it in one click."),
+                husk,
+                Pref::Husk(!husk),
+                Some(Extra::Husk),
+            ),
+            self.plugin(
+                tr("Snowfall"),
+                tr("Lets snow fall gently over the window. It doesn't take clicks, and stops while moving pictures are paused."),
+                snowfall,
+                Pref::Snowfall(!snowfall),
+                None,
+            ),
+            self.plugin(
+                tr("Cursor Buddy"),
+                tr("A little round friend in your accent colour follows the pointer around the window, a step behind, looking where it goes."),
+                cursor_buddy,
+                Pref::CursorBuddy(!cursor_buddy),
+                None,
+            ),
+            self.plugin(
+                tr("Ghosted"),
+                tr("Puts a little ghost on DMs where the other person wrote last and you haven't answered. It uses the DMs' latest messages, as Message Peek does."),
+                ghosted,
+                Pref::Ghosted(!ghosted),
                 None,
             ),
         ])
@@ -2843,6 +2935,44 @@ impl<'a> Page<'a> {
                         tr(
                             "User IDs separated by commas. Copy ID is in a person's menu with Developer Mode on.",
                         ),
+                    ),
+                ],
+            ),
+            Extra::SoundTriggers => (
+                tr("Sound Triggers"),
+                tr("Someone's new message in the chat you have open that says one of these plays a chime."),
+                vec![
+                    form::heading(theme, tr("WORDS AND EMOJI")),
+                    form::field(
+                        theme,
+                        "sound-trigger-words",
+                        "hello, gg, 💀",
+                        prefs.sound_trigger_words.as_deref().unwrap_or_default(),
+                    )
+                    .on_input(|typed| pref(Pref::SoundTriggerWords(typed)))
+                    .into(),
+                    form::note(
+                        theme,
+                        tr("Separated by commas. Words count whole, in any case; emoji anywhere."),
+                    ),
+                ],
+            ),
+            Extra::Husk => (
+                tr("Husk"),
+                tr("The emoji Husk's button reacts with."),
+                vec![
+                    form::heading(theme, tr("EMOJI")),
+                    form::field(
+                        theme,
+                        "husk-emoji",
+                        crate::fun::HUSK,
+                        prefs.husk_emoji.as_deref().unwrap_or_default(),
+                    )
+                    .on_input(|typed| pref(Pref::HuskEmoji(typed)))
+                    .into(),
+                    form::note(
+                        theme,
+                        tr("One emoji, as you'd write it in a message. Empty for 💀."),
                     ),
                 ],
             ),

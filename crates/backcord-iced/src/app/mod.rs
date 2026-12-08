@@ -229,6 +229,8 @@ pub struct App {
     pub stream_proof: crate::stream_proof::StreamProof,
     /// Floating Notes' notepad.
     pub notes: crate::floating_notes::Notes,
+    /// The fun plug-ins' own (`fun.rs`).
+    pub fun: crate::fun::Fun,
     /// Channel Gallery: open over the window.
     pub gallery_open: bool,
     /// The thread beside the channel, while it shows, the last message it
@@ -508,6 +510,7 @@ impl App {
             link_check: None,
             stream_proof: Default::default(),
             notes: Default::default(),
+            fun: Default::default(),
             gallery_open: false,
             icons_ahead: Default::default(),
             aside: None,
@@ -744,6 +747,7 @@ impl App {
             Message::QuickTools(event) => crate::quick_tools::update(self, event),
             Message::StreamProof(event) => self.stream_proof_event(event),
             Message::Notes(event) => self.notes_event(event),
+            Message::Fun(event) => crate::fun::update(self, event),
             Message::Gallery(event) => self.gallery_event(event),
             Message::Thread(event) => crate::thread::update(self, event),
             Message::Popover(event) => crate::header_popovers::popover_event(self, event),

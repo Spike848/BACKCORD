@@ -709,6 +709,30 @@ pub struct Prefs {
     /// Floating Notes: on, and each conversation's notes by its room id.
     pub floating_notes: Option<bool>,
     pub notes_by_room: std::collections::HashMap<String, String>,
+    /// Fun Commands.
+    pub fun_commands: Option<bool>,
+    /// Sent From My Uname.
+    pub sent_from: Option<bool>,
+    /// Keyboard Sounds.
+    pub keyboard_sounds: Option<bool>,
+    /// Moyai.
+    pub moyai: Option<bool>,
+    /// Sound Triggers.
+    pub sound_triggers: Option<bool>,
+    /// Animalese.
+    pub animalese: Option<bool>,
+    /// Husk.
+    pub husk: Option<bool>,
+    /// Snowfall.
+    pub snowfall: Option<bool>,
+    /// Cursor Buddy.
+    pub cursor_buddy: Option<bool>,
+    /// Ghosted.
+    pub ghosted: Option<bool>,
+    /// Sound Triggers' words and emoji, separated by commas.
+    pub sound_trigger_words: Option<String>,
+    /// Husk's emoji.
+    pub husk_emoji: Option<String>,
     /// Client Side Block: on, and the people it hides, by id as written.
     pub client_block: Option<bool>,
     pub client_blocked: Option<String>,

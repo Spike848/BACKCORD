@@ -253,6 +253,47 @@ pub fn soundpad(file: PathBuf, volume: f32, here: f32, speaker: Option<&str>) {
     }
 }
 
+/// Sounds BACKCORD made itself playing now, so a burst (Keyboard Sounds'
+/// fast typing) doesn't open the speakers many times over.
+static MADE_PLAYING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Plays samples BACKCORD made itself ([`crate::fun_sounds`]), 48 kHz
+/// interleaved stereo, on `speaker` or the default output at `volume`, on
+/// a thread of its own; nothing while [`silenced`], at no volume, or while
+/// three are already playing. Says whether it started.
+pub fn play_made(samples: Vec<i16>, volume: f32, speaker: Option<&str>) -> bool {
+    use std::sync::atomic::Ordering;
+    if volume <= 0.0 || silenced() || samples.is_empty() {
+        return false;
+    }
+    if MADE_PLAYING.fetch_add(1, Ordering::AcqRel) >= 3 {
+        MADE_PLAYING.fetch_sub(1, Ordering::AcqRel);
+        return false;
+    }
+    #[cfg(feature = "discord")]
+    {
+        let speaker: Option<Arc<str>> = speaker.map(Into::into);
+        let started = std::thread::Builder::new()
+            .name("backcord-made-sound".into())
+            .spawn(move || {
+                if let Err(error) = play_samples(&samples, volume, speaker.as_deref()) {
+                    tracing::warn!(error = format!("{error:#}"), "could not play a sound");
+                }
+                MADE_PLAYING.fetch_sub(1, Ordering::AcqRel);
+            });
+        if started.is_err() {
+            MADE_PLAYING.fetch_sub(1, Ordering::AcqRel);
+        }
+        started.is_ok()
+    }
+    #[cfg(not(feature = "discord"))]
+    {
+        let _ = speaker;
+        MADE_PLAYING.fetch_sub(1, Ordering::AcqRel);
+        false
+    }
+}
+
 /// Plays interleaved stereo samples to the end, `volume` times as loud.
 #[cfg(feature = "discord")]
 fn play_samples(samples: &[i16], volume: f32, speaker: Option<&str>) -> anyhow::Result<()> {

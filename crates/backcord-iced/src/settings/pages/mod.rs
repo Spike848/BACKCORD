@@ -333,6 +333,18 @@ pub enum Pref {
     ChannelGallery(bool),
     AutoTranslate(bool),
     FloatingNotes(bool),
+    FunCommands(bool),
+    SentFromMyUname(bool),
+    KeyboardSounds(bool),
+    Moyai(bool),
+    SoundTriggers(bool),
+    Animalese(bool),
+    Husk(bool),
+    Snowfall(bool),
+    CursorBuddy(bool),
+    Ghosted(bool),
+    SoundTriggerWords(String),
+    HuskEmoji(String),
     /// Client Side Block: on, and its ids as written.
     ClientBlock(bool),
     ClientBlocked(String),
@@ -1620,6 +1632,56 @@ impl Settings {
             Pref::FloatingNotes(on) => {
                 prefs.floating_notes = Some(on);
                 cx.keep("floating_notes", on);
+            }
+            Pref::FunCommands(on) => {
+                prefs.fun_commands = Some(on);
+                cx.keep("fun_commands", on);
+            }
+            Pref::SentFromMyUname(on) => {
+                prefs.sent_from = Some(on);
+                cx.keep("sent_from", on);
+            }
+            Pref::KeyboardSounds(on) => {
+                prefs.keyboard_sounds = Some(on);
+                cx.keep("keyboard_sounds", on);
+            }
+            Pref::Moyai(on) => {
+                prefs.moyai = Some(on);
+                cx.keep("moyai", on);
+            }
+            Pref::SoundTriggers(on) => {
+                prefs.sound_triggers = Some(on);
+                cx.keep("sound_triggers", on);
+            }
+            Pref::Animalese(on) => {
+                prefs.animalese = Some(on);
+                cx.keep("animalese", on);
+            }
+            Pref::Husk(on) => {
+                prefs.husk = Some(on);
+                cx.keep("husk", on);
+            }
+            Pref::Snowfall(on) => {
+                prefs.snowfall = Some(on);
+                cx.keep("snowfall", on);
+            }
+            Pref::CursorBuddy(on) => {
+                prefs.cursor_buddy = Some(on);
+                cx.keep("cursor_buddy", on);
+            }
+            Pref::Ghosted(on) => {
+                prefs.ghosted = Some(on);
+                apply_av(prefs);
+                cx.request(Request::Changed(Shown::Lists));
+                cx.keep("ghosted", on);
+            }
+            Pref::SoundTriggerWords(words) => {
+                prefs.sound_trigger_words = Some(words.clone());
+                cx.keep("sound_trigger_words", words);
+            }
+            Pref::HuskEmoji(emoji) => {
+                prefs.husk_emoji = Some(emoji.clone());
+                cx.keep("husk_emoji", emoji);
             }
             Pref::AutoTranslate(on) => {
                 prefs.auto_translate = Some(on);

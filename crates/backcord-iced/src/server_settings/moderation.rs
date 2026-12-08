@@ -127,6 +127,24 @@ pub fn audit_pictures(page: &AuditLogPage) -> Vec<String> {
         .collect()
 }
 
+/// The bans loaded, as Copy List writes them: a line each with the user's
+/// id, username and reason, separated by tabs, for a spreadsheet or another
+/// server's notes.
+pub fn ban_list_text(bans: &[backcord_core::chat::Ban]) -> String {
+    bans.iter()
+        .map(|ban_| {
+            let user = &ban_.user;
+            format!(
+                "{}\t{}\t{}",
+                user.id,
+                user.username.as_deref().unwrap_or(user.name.as_str()),
+                ban_.reason.as_deref().unwrap_or_default().replace(['\n', '\t'], " ")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn ban(input: BanInput) -> Message {
     message(Event::Ban(input))
 }
@@ -354,6 +372,8 @@ impl<'a> View<'a> {
         .padding([10.9, 12.0])
         .on_input(|query| ban(BanInput::Query(query)))
         .on_submit(ban(BanInput::Search));
+        // Copy List: the bans loaded, a line each, to keep or share.
+        let listed = ban_list_text(&page.bans);
         let search = row![
             field,
             action(
@@ -361,6 +381,12 @@ impl<'a> View<'a> {
                 backcord_iced_kit::i18n::tr("Search"),
                 Kind::Primary,
                 (!page.fetching).then(|| ban(BanInput::Search)),
+            ),
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("Copy List"),
+                Kind::Plain,
+                (!listed.is_empty()).then(|| message(Event::CopyLink(listed))),
             )
         ]
         .spacing(form::TIGHT)

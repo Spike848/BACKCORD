@@ -982,11 +982,19 @@ pub(crate) fn send(app: &mut App) -> Task<Message> {
             .state()
             .selected_room()
             .is_some_and(|room| room.network == Network::Discord);
+        // Fun Commands: the text rewritten, or Chinese Whispers waited for.
+        if discord && let Some(waits) = crate::fun::rewrite(app, &mut text) {
+            return waits;
+        }
         if discord && let Some((count, sides)) = backcord_core::dice::asked(&text) {
             text = dice_message(backcord_core::dice::roll(count, sides));
         } else if let Some(waits) = crate::translate::held(app, &mut text) {
             // Translate before sending: its translation shows first.
             return waits;
+        }
+        // Sent From My Uname's signature, under what goes.
+        if discord {
+            crate::fun::sign(app, &mut text);
         }
         app.client.dispatch(Action::SetDraft(text));
         // Past Discord's limit without Split Long Messages: Discord's
@@ -1089,6 +1097,7 @@ pub fn field_menu(app: &mut App, which: Writing, edit: MenuEdit) -> Task<Message
 /// suggestions. A draft changed tells the room this account is typing (the
 /// core's).
 pub fn edited(app: &mut App, which: Writing, text: String, caret: usize) {
+    crate::fun::typed(app);
     // A custom emoji's name closed with its colon becomes the emoji.
     if text
         .get(..caret)

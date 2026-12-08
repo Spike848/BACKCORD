@@ -138,6 +138,14 @@ impl<'a> super::View<'a> {
         if room.call {
             face = face.push(self.cx.look.glyph(Icon::Phone, 16, theme.live));
         }
+        // Ghosted: they wrote last, and haven't had an answer.
+        if room.ghost {
+            face = face.push(iced::widget::tooltip(
+                text("👻").size(14),
+                controls::tip(theme, backcord_iced_kit::i18n::tr("They're waiting for your answer")),
+                iced::widget::tooltip::Position::Top,
+            ));
+        }
         if room.pinned {
             face = face.push(self.cx.look.glyph(Icon::Pin, 14, theme.faint));
         }

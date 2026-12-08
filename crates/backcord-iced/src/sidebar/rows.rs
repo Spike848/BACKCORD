@@ -84,6 +84,8 @@ pub struct Room {
     pub count: String,
     /// Message Peek: a DM's latest message on one line, and when it came.
     pub peek: Option<(String, String)>,
+    /// Ghosted: a DM whose latest message is the other person's.
+    pub ghost: bool,
 }
 
 /// What the plugins add to the rows, as their settings say.
@@ -94,6 +96,8 @@ pub struct Extras {
     pub counts_muted: bool,
     /// Message Peek.
     pub peek: bool,
+    /// Ghosted.
+    pub ghosted: bool,
 }
 
 impl Extras {
@@ -102,6 +106,7 @@ impl Extras {
             counts: prefs.unread_count_badge.unwrap_or(false),
             counts_muted: prefs.unread_count_muted.unwrap_or(false),
             peek: prefs.message_peek.unwrap_or(false),
+            ghosted: prefs.ghosted.unwrap_or(false),
         }
     }
 }
@@ -853,6 +858,13 @@ pub(super) fn room_row(state: &AppState, room: &ChatRoom, made: &Made<'_>) -> Ro
             .as_deref()
             .filter(|_| extras.peek && room.direct && !room.request)
             .and_then(peek),
+        ghost: extras.ghosted
+            && room.direct
+            && !room.request
+            && room
+                .preview
+                .as_deref()
+                .is_some_and(|preview| !preview.own && !preview.text.is_empty()),
     }
 }
 
