@@ -855,10 +855,12 @@ impl App {
             self.layout.deafen_on_join,
         );
         tray.show(desktop::TrayShown {
-            unread: state
-                .rooms
-                .iter()
-                .any(|room| room.mentions > 0 || (room.direct && !room.muted && room.unread > 0)),
+            // Enable Unread Message Badge off takes the tray's dot away too.
+            unread: self.layout.prefs.unread_badge.unwrap_or(true)
+                && state
+                    .rooms
+                    .iter()
+                    .any(|room| room.mentions > 0 || (room.direct && !room.muted && room.unread > 0)),
             call: state.voice.active(),
             muted: self.account.shown_muted(join),
             deafened: self.account.shown_deafened(join),
@@ -871,6 +873,16 @@ impl App {
                     _ => desktop::TrayStatus::Online,
                 }),
         });
+    }
+
+    /// Whether this account shares its screen in the call it's in.
+    fn sharing_screen(&self) -> bool {
+        let voice = &self.client.state().voice;
+        voice.active()
+            && voice
+                .participants
+                .iter()
+                .any(|person| person.local && person.streaming)
     }
 
     /// The number on the taskbar's icon, as Discord's unread badge counts
@@ -1007,10 +1019,27 @@ impl App {
                 ..alert
             }
         };
+        // No DM While Streaming: a DM's message waits unread, unnoticed,
+        // while this account shares its screen.
+        if !alert.call
+            && alert.notice.is_none()
+            && alert.friend.is_none()
+            && crate::settings::Tweak::NoDmWhileStreaming.on(&self.layout.prefs)
+            && self.sharing_screen()
+            && self
+                .client
+                .state()
+                .rooms
+                .iter()
+                .any(|room| room.id == alert.room && room.direct)
+        {
+            return Task::none();
+        }
         let focused = self.shell.focused;
-        // A spot that opened up tells even in front of its channel.
+        // A spot that opened up tells even in front of its channel, and so
+        // does what a watching plug-in saw.
         let reading = focused
-            && alert.notice != Some(OwnNotice::Spot)
+            && !matches!(alert.notice, Some(OwnNotice::Spot | OwnNotice::Watched))
             && self.client.state().selected.as_ref() == Some(&alert.room);
         // Focus Mode holds back what Do Not Disturb does, but a call rings.
         // Quiet Hours hold back a message's sound, and with Hide
@@ -1061,6 +1090,10 @@ impl App {
             && let Some(id) = self.shell.window
         {
             task = window::request_user_attention(id, Some(window::UserAttention::Informational));
+        }
+        // XSOverlay: shown in VR too, as it would be on the desktop.
+        if !quiet && !reading && crate::settings::Tweak::XsOverlay.on(prefs) {
+            crate::xs_overlay::send(&alert.title, &alert.body);
         }
         // One that failed to send tells unless its conversation is in front.
         let unsent = alert.notice == Some(OwnNotice::Unsent) && !reading;

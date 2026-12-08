@@ -240,6 +240,32 @@ pub fn summary(state: &AppState) -> Option<String> {
     }))
 }
 
+/// How many people are in the voice channels of the server open, as
+/// Member Count says; none outside a server.
+pub fn in_voice(state: &AppState) -> Option<usize> {
+    if !matches!(
+        state.navigation,
+        backcord_core::application::Navigation::Server(_)
+    ) {
+        return None;
+    }
+    Some(
+        state
+            .scoped_rooms()
+            .filter(|room| room.voice && !room.direct)
+            .map(|room| room.people.len())
+            .sum(),
+    )
+}
+
+/// The counts' line with Member Count's voice count after it.
+pub fn with_voice(summary: String, count: usize) -> String {
+    format!(
+        "{summary} \u{b7} {}",
+        backcord_iced_kit::i18n::t(format!("In voice \u{2014} {count}"))
+    )
+}
+
 /// The counts' line's height, which the rows start below; none without a
 /// count.
 pub fn summary_height(state: &AppState) -> f32 {
@@ -725,7 +751,13 @@ impl<'a> View<'a> {
     /// The counts' line over the rows, pinned as they scroll, in a
     /// heading's look.
     fn summary_row(self) -> Option<Element<'a, Message>> {
-        let summary = summary(self.cx.state)?;
+        let mut summary = summary(self.cx.state)?;
+        // Member Count: how many are in the server's voice channels too.
+        if crate::settings::Tweak::MemberCount.on(&self.cx.layout.prefs)
+            && let Some(count) = in_voice(self.cx.state)
+        {
+            summary = with_voice(summary, count);
+        }
         Some(
             container(
                 text(summary)

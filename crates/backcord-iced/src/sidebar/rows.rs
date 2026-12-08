@@ -87,6 +87,9 @@ pub struct Room {
     /// Last Online: when a DM's person, offline now, was last seen online,
     /// in Unix milliseconds.
     pub last_online: Option<u64>,
+    /// Channel Badges: its kind's badges, in English for the window to
+    /// translate; empty with the plug-in off.
+    pub kinds: Vec<&'static str>,
 }
 
 /// What the plugins add to the rows, as their settings say.
@@ -99,17 +102,66 @@ pub struct Extras {
     pub peek: bool,
     /// Last Online.
     pub last_online: bool,
+    /// Channel Badges, Clean Channel Names, Cleaner Channel Groups and No
+    /// Pending Count (`settings/pages/tweaks.rs`).
+    pub badges: bool,
+    pub clean_names: bool,
+    pub cleaner_groups: bool,
+    pub no_pending: bool,
 }
 
 impl Extras {
     pub fn of(prefs: &crate::layout::Prefs) -> Self {
+        use crate::settings::Tweak;
         Self {
             counts: prefs.unread_count_badge.unwrap_or(false),
             counts_muted: prefs.unread_count_muted.unwrap_or(false),
             peek: prefs.message_peek.unwrap_or(false),
             last_online: prefs.last_online.unwrap_or(false),
+            badges: Tweak::ChannelBadges.on(prefs),
+            clean_names: Tweak::CleanChannelNames.on(prefs),
+            cleaner_groups: Tweak::CleanerChannelGroups.on(prefs),
+            no_pending: Tweak::NoPendingCount.on(prefs),
         }
     }
+
+    /// A channel's or category's name as shown, cleaned with Clean Channel
+    /// Names.
+    fn shown_name(self, name: String) -> String {
+        if self.clean_names {
+            crate::settings::clean_name(&name)
+        } else {
+            name
+        }
+    }
+}
+
+/// Channel Badges' badges for a server channel: its kind's (none for a
+/// plain text channel), then NSFW or PRIVATE where it is.
+pub fn kind_badges(room: &ChatRoom) -> Vec<&'static str> {
+    if room.direct {
+        return Vec::new();
+    }
+    let kind = if room.parent.is_some() {
+        Some("THREAD")
+    } else {
+        match room.mark.kind {
+            MarkKind::Rules => Some("RULES"),
+            MarkKind::Stage => Some("STAGE"),
+            _ if room.voice => Some("VOICE"),
+            MarkKind::Media => Some("MEDIA"),
+            _ if room.forum => Some("FORUM"),
+            MarkKind::Announcement => Some("NEWS"),
+            MarkKind::Plain => None,
+        }
+    };
+    let mut badges: Vec<&'static str> = kind.into_iter().collect();
+    if room.mark.age_restricted {
+        badges.push("NSFW");
+    } else if room.mark.private {
+        badges.push("PRIVATE");
+    }
+    badges
 }
 
 /// The most unread messages a channel's count says: more show as "50+".
@@ -508,7 +560,11 @@ pub fn sidebar(
                 friends: state.dm_screen == Some(DmScreen::Friends),
                 requests: state.dm_screen == Some(DmScreen::Requests),
                 shop: state.dm_screen == Some(DmScreen::Shop),
-                badge: count_badge(crate::friends::waiting(state) as u64),
+                badge: if extras.no_pending {
+                    String::new()
+                } else {
+                    count_badge(crate::friends::waiting(state) as u64)
+                },
             });
         }
         if !state.preview {
@@ -572,7 +628,7 @@ pub fn sidebar(
     // Categories with no channel show as their heading alone, where
     // Discord's order puts them among the others.
     let empty_heading = |category: &ListedCategory| SideRow::Heading {
-        name: category_name(&category.name),
+        name: extras.shown_name(category_name(&category.name)),
         fold: category.id.clone(),
         collapsed: is_folded(&category.id),
     };
@@ -593,7 +649,7 @@ pub fn sidebar(
                 let this = (room.category_id.as_deref(), room.category.as_str());
                 (category.replace(this) != Some(this) && !room.category.is_empty()).then(|| {
                     let by = room.category_id.as_deref().unwrap_or(&room.category);
-                    (category_name(&room.category), by.to_owned())
+                    (extras.shown_name(category_name(&room.category)), by.to_owned())
                 })
             } else if room.voice && !listed_voice {
                 listed_voice = true;
@@ -656,13 +712,14 @@ pub fn sidebar(
             continue;
         }
         // Under a folded category only the open channel, unread ones and
-        // voice channels with people in them stay, as in Discord.
+        // voice channels with people in them stay, as in Discord; with
+        // Cleaner Channel Groups only the open one and this account's
+        // voice channel.
         if !direct
             && index >= in_pinned
             && under_fold
             && !(selected
-                || unread
-                || !room.people.is_empty()
+                || (!extras.cleaner_groups && (unread || !room.people.is_empty()))
                 || voice_room == Some(room.id.as_str()))
         {
             continue;
@@ -753,7 +810,11 @@ pub(super) fn room_row(state: &AppState, room: &ChatRoom, made: &Made<'_>) -> Ro
     };
     Room {
         id: room.id.clone(),
-        name: channel_name(&room.name),
+        name: if room.direct {
+            channel_name(&room.name)
+        } else {
+            extras.shown_name(channel_name(&room.name))
+        },
         icon: room_icon(room),
         selected,
         unread,
@@ -877,6 +938,11 @@ pub(super) fn room_row(state: &AppState, room: &ChatRoom, made: &Made<'_>) -> Ro
             .filter(|_| extras.last_online && room.direct && room.network == Network::Discord)
             .filter(|_| matches!(room.presence, None | Some(Presence::Offline)))
             .and_then(backcord_core::backcord_discord::sightings::last_online),
+        kinds: if extras.badges {
+            kind_badges(room)
+        } else {
+            Vec::new()
+        },
     }
 }
 

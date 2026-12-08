@@ -179,6 +179,7 @@ mod web_video;
 use backcord_iced_kit::viewer;
 use backcord_iced_kit::widgets;
 mod window_bar;
+mod xs_overlay;
 
 #[cfg(test)]
 mod tests;

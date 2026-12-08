@@ -46,15 +46,19 @@ pub(super) struct Seen {
 }
 
 impl Application {
-    /// Notes what changed in voice since the last list.
+    /// Notes what changed in voice since the last list, for Voice Watch's
+    /// log; and tells of it as Voice Alerts and Anti Mod say.
     #[cfg(feature = "discord")]
-    pub(super) fn watch_voice(&mut self) {
-        if !crate::extras::voice_watch() {
+    pub(super) fn watch_voice(&mut self) -> Vec<Effect> {
+        let logs = crate::extras::voice_watch();
+        let alerts = crate::watch_alerts::voice_alerts();
+        let anti_mod = crate::watch_alerts::anti_mod();
+        if !logs && alerts.is_none() && !anti_mod {
             self.voice_seen = None;
-            return;
+            return vec![];
         }
         let Some(snapshot) = &self.discord else {
-            return;
+            return vec![];
         };
         let mut now: HashMap<String, Seen> = HashMap::new();
         for (channel, members) in &snapshot.voice {
@@ -73,10 +77,10 @@ impl Application {
             }
         }
         let Some(before) = self.voice_seen.replace(now.clone()) else {
-            return;
+            return vec![];
         };
         if before == now {
-            return;
+            return vec![];
         }
         // The rooms and servers by channel id, for names.
         let place = |channel: &str| -> (String, String, String) {
@@ -139,10 +143,84 @@ impl Application {
                 note(user, was, VoiceChange::Left);
             }
         }
-        for entry in entries {
-            self.state.voice_log.push_front(entry);
+        let effects = self.voice_alerts(&entries, alerts.as_ref(), anti_mod);
+        if logs {
+            for entry in entries {
+                self.state.voice_log.push_front(entry);
+            }
+            self.state.voice_log.truncate(KEPT);
         }
-        self.state.voice_log.truncate(KEPT);
+        effects
+    }
+
+    /// Voice Alerts' and Anti Mod's notifications for what changed in
+    /// voice: none in Do Not Disturb, nor of this account.
+    #[cfg(feature = "discord")]
+    fn voice_alerts(
+        &self,
+        entries: &[VoiceLogEntry],
+        alerts: Option<&crate::watch_alerts::VoiceAlerts>,
+        anti_mod: bool,
+    ) -> Vec<Effect> {
+        if self.state.do_not_disturb() {
+            return vec![];
+        }
+        let here = self
+            .state
+            .voice
+            .active()
+            .then_some(self.state.voice.room.as_deref())
+            .flatten();
+        let notice = |title: String, body: String, room: &str, mention: bool| {
+            Effect::Notify(chat::Alert {
+                room: room.to_owned(),
+                title,
+                body,
+                picture: None,
+                call: false,
+                mention,
+                relationship: false,
+                friend: None,
+                event: false,
+                notice: Some(chat::OwnNotice::Watched),
+                english_body: true,
+            })
+        };
+        let mut effects = Vec::new();
+        for entry in entries {
+            let relation = self.state.relation(&entry.user);
+            if relation == Relation::Me {
+                continue;
+            }
+            let moves = matches!(
+                entry.change,
+                VoiceChange::Joined | VoiceChange::Left | VoiceChange::Moved(_)
+            );
+            if moves
+                && alerts.is_some_and(|alerts| alerts.wants(&entry.user, relation == Relation::Friend))
+            {
+                effects.push(notice(
+                    "Voice Alerts".to_owned(),
+                    entry.words(),
+                    &entry.room,
+                    false,
+                ));
+            }
+            let arrived = matches!(entry.change, VoiceChange::Joined | VoiceChange::Moved(_));
+            if anti_mod
+                && arrived
+                && here == Some(entry.room.as_str())
+                && self.staff(&entry.room, &entry.user).is_some()
+            {
+                effects.push(notice(
+                    "Anti Mod".to_owned(),
+                    format!("{} joined {} and can moderate it.", entry.name, entry.channel),
+                    &entry.room,
+                    true,
+                ));
+            }
+        }
+        effects
     }
 }
 

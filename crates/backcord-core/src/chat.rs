@@ -8910,6 +8910,10 @@ pub enum OwnNotice {
     /// A spot opened up in the full voice channel waited on; its body is
     /// the channel's name.
     Spot,
+    /// Voice Alerts', Anti Mod's or Typing Alerts': someone watched did
+    /// something. Its title is the plug-in's name, English like its body;
+    /// it shows in front of its conversation too.
+    Watched,
 }
 
 /// What woke the actor. Each network's own events are handled by its module.

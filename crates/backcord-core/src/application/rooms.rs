@@ -87,6 +87,9 @@ pub enum MenuChoice {
     /// Mute All Servers: every Discord server muted and marked as read.
     /// The window adds it to a server's menu while the plug-in is on.
     MuteAllServers,
+    /// Unmute All Servers: every Discord server unmuted, beside Mute All
+    /// Servers in a server's menu.
+    UnmuteAllServers,
     /// Server Info: a card of the server's facts, each copied by a click.
     /// The window adds it to a server's menu while the plug-in is on.
     ServerInfo,

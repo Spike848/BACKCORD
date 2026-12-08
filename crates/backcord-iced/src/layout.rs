@@ -868,6 +868,40 @@ pub struct Prefs {
     pub new_user_indicator: Option<bool>,
     /// Mute All Servers.
     pub mute_all_servers: Option<bool>,
+    /// The tweaks of `settings/pages/tweaks.rs`, each off unless turned on:
+    /// Channel Badges, Clean Channel Names, Cleaner Channel Groups, No Role
+    /// Headers, Member Count, No Pending Count, No DM While Streaming,
+    /// XSOverlay, Voice Alerts (with its friends, on unless turned off, and
+    /// its people's ids as written), Anti Mod and Typing Alerts (with its
+    /// names as written).
+    pub channel_badges: Option<bool>,
+    pub clean_channel_names: Option<bool>,
+    pub cleaner_channel_groups: Option<bool>,
+    pub no_role_headers: Option<bool>,
+    pub member_count_voice: Option<bool>,
+    pub no_pending_count: Option<bool>,
+    pub no_dm_while_streaming: Option<bool>,
+    pub xs_overlay: Option<bool>,
+    pub voice_alerts: Option<bool>,
+    pub voice_alerts_friends: Option<bool>,
+    pub voice_alert_people: Option<String>,
+    pub anti_mod: Option<bool>,
+    pub typing_alerts: Option<bool>,
+    pub typing_alert_names: Option<String>,
+    /// Invite Defaults, with its time and uses as places in
+    /// `INVITE_AGES` and `INVITE_USES`.
+    pub invite_defaults: Option<bool>,
+    pub invite_default_age: Option<usize>,
+    pub invite_default_uses: Option<usize>,
+    /// Compact Compose.
+    pub compact_compose: Option<bool>,
+    /// Auto Theme Switcher, with its day's and night's themes by id and
+    /// when the day and the night start, as written (`HH:MM`).
+    pub auto_theme: Option<bool>,
+    pub day_theme: Option<String>,
+    pub night_theme: Option<String>,
+    pub day_from: Option<String>,
+    pub night_from: Option<String>,
     pub quote_image: Option<bool>,
     pub timed_messages: Option<bool>,
     /// Timed Messages' time, a place in its choices.

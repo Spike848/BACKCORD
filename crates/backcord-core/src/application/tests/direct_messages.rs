@@ -1397,3 +1397,42 @@ fn mutual_group_dms_are_the_groups_they_are_in() {
     assert!(both.contains(&"discord:@me:32".to_owned()) && both.contains(&"discord:@me:33".to_owned()));
     assert!(rooms("99").is_empty(), "no group with a stranger");
 }
+fn clean_up_lists_every_group_when_asked() {
+    use crate::application::CleanUpInput;
+    use backcord_discord::service::Conversation;
+    const DAY: u64 = 24 * 60 * 60 * 1000;
+    let snowflake = |ms: u64| (ms - 1_420_070_400_000) << 22;
+    let now = crate::clock::now_ms();
+    let conversation = |id: &str, quiet_days: u64| Conversation {
+        id: id.into(),
+        name: format!("Group {id}"),
+        group: true,
+        people: 3,
+        last_message: snowflake(now - quiet_days * DAY),
+        ..Default::default()
+    };
+    let mut app = discord_dms(vec![conversation("70", 400), conversation("71", 2)]);
+    app.dispatch(Action::CleanUp(CleanUpInput::Open));
+    let listed = |app: &Application| -> Vec<String> {
+        let dialog = app.state.clean_up.as_ref().unwrap();
+        dialog
+            .groups
+            .iter()
+            .map(|group| group.room.clone())
+            .filter(|room| room.ends_with(":70") || room.ends_with(":71"))
+            .collect()
+    };
+    assert_eq!(listed(&app), ["discord:@me:70"], "only the quiet one");
+    app.dispatch(Action::CleanUp(CleanUpInput::All(true)));
+    app.dispatch(Action::CleanUp(CleanUpInput::Everyone(true)));
+    assert_eq!(listed(&app), ["discord:@me:70", "discord:@me:71"]);
+    let dialog = app.state.clean_up.as_ref().unwrap();
+    assert!(dialog.everyone);
+    assert!(
+        dialog.picked.iter().any(|room| room == "discord:@me:70")
+            && !dialog.picked.iter().any(|room| room == "discord:@me:71"),
+        "the ticks stay"
+    );
+    app.dispatch(Action::CleanUp(CleanUpInput::Everyone(false)));
+    assert_eq!(listed(&app), ["discord:@me:70"]);
+}

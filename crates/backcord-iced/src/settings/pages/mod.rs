@@ -79,6 +79,8 @@ mod questify;
 pub use questify::QuestifyChange;
 mod security;
 pub use security::network;
+mod tweaks;
+pub use tweaks::{Tweak, auto_theme, clean_name};
 
 /// The choices of Messages' animations, of the date's order, of the sound
 /// set and of the text's size, in the order they show.
@@ -119,6 +121,8 @@ pub enum Pref {
     FocusMode(bool),
     /// One of the notification plug-ins' settings.
     NotifyPlugin(notify_plugins::Setting),
+    /// One of the tweaks' settings (`tweaks.rs`).
+    Tweak(tweaks::Setting),
     GameMode(bool),
     /// Leave a call when alone, by its place in [`LEAVE_ALONE`].
     LeaveAlone(usize),
@@ -670,6 +674,7 @@ impl Settings {
                 cx.keep("focus_mode", on);
             }
             Pref::NotifyPlugin(setting) => notify_plugins::set(setting, cx),
+            Pref::Tweak(setting) => tweaks::set(setting, cx),
             Pref::GameMode(on) => {
                 prefs.game_mode = Some(on);
                 cx.keep("game_mode", on);

@@ -1806,14 +1806,24 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
     if let Some(mic) = crate::voice_note::button(ctx) {
         buttons = buttons.push(lift(mic));
     }
-    let emoji = buttons.push(lift(composer_button(
-        ctx,
-        Icon::Smile,
-        backcord_iced_kit::i18n::tr("Add an emoji"),
-        22,
-        tint(Tab::Emoji),
-        opens(Tab::Emoji),
-    )));
+    // Compact Compose: the buttons wait until the field has the keys or a
+    // draft, or a picker of theirs is open.
+    let compact = crate::settings::Tweak::CompactCompose.on(&ctx.layout.prefs)
+        && !ctx.composer.focused
+        && shown.is_none()
+        && ctx.composer.draft.text().is_empty();
+    let emoji = if compact {
+        row![]
+    } else {
+        buttons.push(lift(composer_button(
+            ctx,
+            Icon::Smile,
+            backcord_iced_kit::i18n::tr("Add an emoji"),
+            22,
+            tint(Tab::Emoji),
+            opens(Tab::Emoji),
+        )))
+    };
     let line: Element<'a, Message> = match crate::voice_note::bar(ctx) {
         Some(bar) => bar,
         None => row![lift(plus), field, emoji]
