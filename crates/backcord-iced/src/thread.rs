@@ -68,6 +68,8 @@ pub struct Aside {
     pub heights: Vec<f32>,
     pub tops: Vec<f32>,
     pub found: Found,
+    /// Its list's height as last laid out (`Timeline::floor`).
+    pub floor: crate::widgets::Floor,
     /// Its viewport, as its scrollable (anchored to the bottom) reports it.
     pub from_end: f32,
     pub height: f32,
@@ -92,6 +94,7 @@ impl Aside {
             heights: Vec::new(),
             tops: vec![0.0],
             found: Found::default(),
+            floor: Default::default(),
             from_end: 0.0,
             height: 400.0,
             width,
@@ -102,6 +105,11 @@ impl Aside {
 
     pub fn total_height(&self) -> f32 {
         self.tops.last().copied().unwrap_or(0.0)
+    }
+
+    /// The room above a short thread held down to its list's foot.
+    pub fn lead(&self) -> f32 {
+        crate::timeline::lead(&self.floor, self.height, self.total_height())
     }
 
     /// Where the view's top is among the rows.
@@ -919,7 +927,6 @@ fn aside_list<'a>(ctx: crate::ctx::Ctx<'a>, aside: &'a Aside) -> Element<'a, Mes
         aside.found.clone(),
         None,
     );
-    let lead = (aside.height - aside.total_height()).max(0.0);
     for index in first..last {
         rows.push(
             key(&aside.messages[index].item),
@@ -928,9 +935,9 @@ fn aside_list<'a>(ctx: crate::ctx::Ctx<'a>, aside: &'a Aside) -> Element<'a, Mes
             crate::timeline::view::timeline_row(ctx, ASIDE + index),
         );
     }
-    let list = scroll_view(column![Space::new().height(lead), rows])
+    // A short thread is held down, its newest message over the composer.
+    let list = crate::widgets::held_scroll_view(rows, &aside.floor)
         .id(LIST)
-        .anchor_bottom()
         .on_scroll(|viewport| Message::Thread(Event::Scrolled(viewport)))
         .width(Length::Fill)
         .height(Length::Fill)

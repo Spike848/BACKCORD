@@ -21,7 +21,7 @@ use crate::{
     form,
     pictures::Icon,
     popover::{Popover, Side, Width},
-    style::{corners, hex, rounded, scrollbar},
+    style::{corners, rounded, scrollbar},
     widgets::{Hover, Pic},
 };
 
@@ -173,13 +173,16 @@ pub(super) fn editor_top<'a>(
     let banner_locked = (!main || core.nitro()) && !core.may_picture(ProfilePicture::Banner);
     // The banner: the picture (moving ones play), else its colour, else
     // with no theme the avatar's, as the card's, else the card's own.
-    let ground = crate::profile::banner_ground(ctx, shown)
-        .map(hex)
-        .unwrap_or(if main {
+    let ground = crate::profile::banner_backing(
+        ctx,
+        shown,
+        inks.themed,
+        if main {
             Color::TRANSPARENT
         } else {
             ctx.look.theme.raised
-        });
+        },
+    );
     let top_corners = [12.0, 12.0, 0.0, 0.0];
     let mut banner = stack![
         container(Space::new())

@@ -300,6 +300,19 @@ fn a_themed_profile_without_a_banner_takes_its_themes_colour() {
         Some(0xFF_FF_FF),
         "behind a banner picture, the banner colour as before"
     );
+    // A see-through banner picture on a themed card shows the card's theme
+    // through its clear parts, not the banner colour: a transparent PNG
+    // banner showed bright green there.
+    let shown = app.profiles.shown.as_ref().expect("shown");
+    assert_eq!(
+        crate::profile::banner_backing(app.ctx(), shown, true, iced::Color::BLACK),
+        iced::Color::TRANSPARENT
+    );
+    // Without a theme, the banner colour stays under it.
+    assert_eq!(
+        crate::profile::banner_backing(app.ctx(), shown, false, iced::Color::BLACK),
+        crate::style::hex(0xFF_FF_FF)
+    );
 }
 
 #[test]

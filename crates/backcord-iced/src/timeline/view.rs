@@ -3,7 +3,6 @@
 //! the bars that jump to the first unread message and to the present, and
 //! the date over the timeline while it scrolls.
 
-use crate::widgets::scroll_view;
 use std::sync::Arc;
 
 use backcord_core::chat::ChatMessage;
@@ -69,8 +68,6 @@ pub(crate) fn timeline<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         ctx.lanes.timeline.found.clone(),
         pivot,
     );
-    // A short history is held down, its newest message over the composer.
-    let lead = (ctx.lanes.timeline.height - ctx.lanes.timeline.total_height()).max(0.0);
     for index in first..last {
         rows.push(
             key(&ctx.lanes.timeline.messages[index].item),
@@ -79,9 +76,11 @@ pub(crate) fn timeline<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             timeline_row(ctx, index),
         );
     }
-    let list = scroll_view(column![Space::new().height(lead), rows])
+    // A short history is held down, its newest message over the composer,
+    // as the list is laid out: at whatever height it has then, which its
+    // scrollable doesn't report while the rows fit in it.
+    let list = crate::widgets::held_scroll_view(rows, &ctx.lanes.timeline.floor)
         .id(TIMELINE)
-        .anchor_bottom()
         .on_scroll(|viewport| Message::Timeline(Event::Scrolled(viewport)))
         .width(Length::Fill)
         .height(Length::Fill)

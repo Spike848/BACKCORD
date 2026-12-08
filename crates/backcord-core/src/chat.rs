@@ -9352,6 +9352,66 @@ mod tests {
         assert_eq!(small.width, 500);
     }
 
+    /// A banner PNG whose clear parts are green underneath (as one cut
+    /// from a green screen is): a palette with a tRNS chunk, and 16 bits
+    /// a channel with alpha. Decoded at its size and shrunk, its clear
+    /// pixels stay clear, and none that shows takes any of their green.
+    #[test]
+    fn a_pngs_see_through_parts_stay_see_through() {
+        // 4 by 4: the left half index 0, green and clear; the right half
+        // index 1, opaque red, but for one pixel of index 2, blue at half.
+        let mut palette_png = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut palette_png, 4, 4);
+            encoder.set_color(png::ColorType::Indexed);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder.set_palette(vec![0, 255, 0, 255, 0, 0, 0, 0, 255]);
+            encoder.set_trns(vec![0, 255, 128]);
+            let mut writer = encoder.write_header().expect("a header");
+            let row = [0, 0, 1, 1];
+            let mut data: Vec<u8> = row.repeat(4);
+            data[3] = 2;
+            writer.write_image_data(&data).expect("the pixels");
+        }
+        let mut deep_png = Vec::new();
+        image::ImageBuffer::<image::Rgba<u16>, _>::from_fn(4, 4, |x, _| {
+            if x < 2 {
+                image::Rgba([0, u16::MAX, 0, 0])
+            } else {
+                image::Rgba([u16::MAX, 0, 0, u16::MAX])
+            }
+        })
+        .write_to(
+            &mut std::io::Cursor::new(&mut deep_png),
+            image::ImageFormat::Png,
+        )
+        .expect("a PNG");
+        for (name, data) in [("palette", &palette_png), ("16-bit", &deep_png)] {
+            let whole = decode_picture(data, 4, 4).expect("decoded");
+            assert_eq!((whole.width, whole.height), (4, 4), "{name}");
+            for (at, pixel) in whole.rgba.chunks_exact(4).enumerate() {
+                if at % 4 < 2 {
+                    assert_eq!(pixel[3], 0, "{name}: clear at {at}: {pixel:?}");
+                } else {
+                    assert!(pixel[3] > 0, "{name}: shown at {at}: {pixel:?}");
+                }
+            }
+            if name == "palette" {
+                assert_eq!(&whole.rgba[12..16], &[0, 0, 255, 128], "half-clear blue");
+            }
+            let small = decode_picture(data, 2, 2).expect("shrunk");
+            assert_eq!((small.width, small.height), (2, 2), "{name}");
+            for (at, pixel) in small.rgba.chunks_exact(4).enumerate() {
+                if at % 2 == 0 {
+                    assert_eq!(pixel[3], 0, "{name}: shrunk clear at {at}: {pixel:?}");
+                } else {
+                    assert!(pixel[3] > 0, "{name}: shrunk shown at {at}: {pixel:?}");
+                    assert_eq!(pixel[1], 0, "{name}: no green at {at}: {pixel:?}");
+                }
+            }
+        }
+    }
+
     fn gif_sized(width: u32, height: u32, count: u8) -> Vec<u8> {
         let mut data = Vec::new();
         {

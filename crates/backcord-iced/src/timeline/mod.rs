@@ -158,6 +158,10 @@ pub struct Timeline {
     /// on it notes: under the header, and under what else is over it (a
     /// banner, a forum post's bar, a DM's call). Empty until either.
     pub place: std::cell::Cell<iced::Rectangle>,
+    /// The list's height as it was last laid out, held down
+    /// (`ScrollView::held_down`): known even while its rows fit in it and
+    /// it reports nothing.
+    pub floor: crate::widgets::Floor,
     /// The window's last press as the keys came onto the messages: a later
     /// one off the list takes them away.
     pub keyed_press: iced::Point,
@@ -224,6 +228,12 @@ impl Timeline {
         (self.total_height() - self.height - self.from_end).max(0.0)
     }
 
+    /// The room above a short history held down to the list's foot, as
+    /// the list was last laid out.
+    pub fn lead(&self) -> f32 {
+        lead(&self.floor, self.height, self.total_height())
+    }
+
     /// An empty timeline in a viewport `height` tall and `width` wide.
     pub fn new(height: f32, width: f32) -> Self {
         Self {
@@ -247,6 +257,7 @@ impl Timeline {
             width,
             at_end: true,
             place: Default::default(),
+            floor: Default::default(),
             keyed_press: iced::Point::ORIGIN,
             delete_held: false,
             latest_due: false,
@@ -746,9 +757,7 @@ impl<'a> crate::ctx::Ctx<'a> {
                     width: aside.width,
                     top: crate::header::HEIGHT + 1.0 + crate::thread::HEAD + 1.0,
                 },
-                aside.tops.get(index).copied().unwrap_or(0.0)
-                    + (aside.height - aside.total_height()).max(0.0)
-                    - aside.view_top(),
+                aside.tops.get(index).copied().unwrap_or(0.0) + aside.lead() - aside.view_top(),
             ),
             // Where the timeline was last laid out, which is at the window's
             // right beside a voice channel's call; else where it usually is.
@@ -764,8 +773,7 @@ impl<'a> crate::ctx::Ctx<'a> {
                         top: place.map_or(crate::header::HEIGHT + 1.0, |place| place.y),
                     },
                     self.lanes.timeline.tops.get(row).copied().unwrap_or(0.0)
-                        + (self.lanes.timeline.height - self.lanes.timeline.total_height())
-                            .max(0.0)
+                        + self.lanes.timeline.lead()
                         - self.lanes.timeline.view_top(),
                 )
             }
@@ -785,4 +793,14 @@ impl<'a> crate::ctx::Ctx<'a> {
         };
         lane.top + top + edge + self.row_look(row).map_or(0.0, top_space)
     }
+}
+
+/// The room above rows `total` tall held down to a list's foot: its height
+/// as it was last laid out (`floor`), else as it last reported it.
+pub fn lead(floor: &crate::widgets::Floor, reported: f32, total: f32) -> f32 {
+    let height = match floor.get() {
+        laid_out if laid_out > 0.0 => laid_out,
+        _ => reported,
+    };
+    (height - total).max(0.0)
 }

@@ -720,9 +720,9 @@ fn profile_top<'a>(
     let profile = look.profile();
     let metrics = mode.metrics();
     let (banner_height, avatar, pad) = (metrics.banner, metrics.avatar, metrics.pad);
-    // The banner: its picture, playing while shown, else the accent
-    // colour (the theme's first colour on a themed card), else the
-    // raised grey.
+    // The banner: its picture, playing while shown, over the card's theme
+    // where it's see-through; else the accent colour (the theme's first
+    // colour on a themed card), else the raised grey.
     let banner_size = Size::new(width, banner_height);
     let top_corners = [12.0, 12.0, 0.0, 0.0];
     let moving = profile
@@ -733,10 +733,16 @@ fn profile_top<'a>(
     let still = profile.banner.as_deref().and_then(|url| {
         crate::profile::profile_picture(ctx, shown, url, width as u32, banner_height as u32, true)
     });
-    let banner_ground = crate::profile::banner_ground(ctx, shown)
-        .map(hex)
-        .or(inks.themed.then_some(inks.primary))
-        .unwrap_or(ctx.look.theme.raised);
+    let banner_ground = crate::profile::banner_backing(
+        ctx,
+        shown,
+        inks.themed,
+        if inks.themed {
+            inks.primary
+        } else {
+            ctx.look.theme.raised
+        },
+    );
     let mut banner = stack![
         container(Space::new())
             .width(Length::Fill)

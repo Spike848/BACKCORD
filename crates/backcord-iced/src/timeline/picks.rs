@@ -78,7 +78,7 @@ pub fn boxed(app: &mut App, area: iced::Rectangle, done: bool) {
         .clone();
     // The box among the rows: past where the view starts, less the room
     // a short history is held down by.
-    let lead = (timeline.height - timeline.total_height()).max(0.0);
+    let lead = timeline.lead();
     let shift = timeline.view_top() - lead;
     let (top, bottom) = (area.y + shift, area.y + area.height + shift);
     let mut picked = base;
