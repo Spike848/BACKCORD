@@ -1,5 +1,6 @@
 //! The look plug-ins of the Testcord list: Custom Folder Icons, Font
-//! Loader, Freeze Presence, Living Accent and Metadata Scanner. Each is off
+//! Loader, Freeze Presence, Living Accent, Metadata Scanner and Panel
+//! Layout. Each is off
 //! unless turned on. Kept in `layout.json` as `look_on` and
 //! `look_text`, by key; what they do is the window's (`crate::look_plugins`).
 
@@ -20,6 +21,7 @@ pub enum Look {
     FreezePresence,
     LivingAccent,
     MetadataScanner,
+    PanelLayout,
 }
 
 /// Font Loader's family as typed, and the one loaded with its button.
@@ -29,12 +31,13 @@ pub const FONT_CHOSEN: &str = "font_applied";
 pub const FOLDER_ICON: &str = "folder_icon:";
 
 impl Look {
-    pub const ALL: [Look; 5] = [
+    pub const ALL: [Look; 6] = [
         Look::CustomFolderIcons,
         Look::FontLoader,
         Look::FreezePresence,
         Look::LivingAccent,
         Look::MetadataScanner,
+        Look::PanelLayout,
     ];
 
     /// Its key in `look_on`.
@@ -45,6 +48,7 @@ impl Look {
             Look::FreezePresence => "freeze_presence",
             Look::LivingAccent => "living_accent",
             Look::MetadataScanner => "metadata_scanner",
+            Look::PanelLayout => "panel_layout",
         }
     }
 
@@ -55,6 +59,7 @@ impl Look {
             Look::FreezePresence => "Freeze Presence",
             Look::LivingAccent => "Living Accent",
             Look::MetadataScanner => "Metadata Scanner",
+            Look::PanelLayout => "Panel Layout",
         }
     }
 
@@ -72,6 +77,9 @@ impl Look {
             Look::LivingAccent => {
                 "While Spotify plays on your account, the window's accent takes the colour of the song's cover; the theme's comes back when it stops."
             }
+            Look::PanelLayout => {
+                "Chooses the buttons of your account panel, at the foot of the lists: Mute and Deafen shown or hidden, and Settings last or first."
+            }
             Look::MetadataScanner => {
                 "Adds Scan Metadata to the menu of messages with pictures: what each file says of itself, such as the camera, the program, the dates and where it was taken (GPS)."
             }
@@ -84,7 +92,7 @@ impl Look {
             Look::FreezePresence => PluginGroup::People,
             Look::LivingAccent => PluginGroup::Activity,
             Look::MetadataScanner => PluginGroup::Media,
-            Look::FontLoader => PluginGroup::Tools,
+            Look::FontLoader | Look::PanelLayout => PluginGroup::Tools,
         }
     }
 }
@@ -116,6 +124,25 @@ pub fn folder_icon<'p>(prefs: &'p Prefs, folder: &str) -> Option<&'p str> {
 pub fn font(prefs: &Prefs) -> Option<&str> {
     let family = text(prefs, FONT_CHOSEN).trim();
     (is_on(prefs, Look::FontLoader) && !family.is_empty()).then_some(family)
+}
+
+/// Panel Layout's choices: each key in `look_text` (set while chosen)
+/// and its switch's label.
+pub const PANEL_CHOICES: [(&str, &str); 3] = [
+    ("panel_hide_mic", "Hide Mute"),
+    ("panel_hide_ear", "Hide Deafen"),
+    ("panel_settings_first", "Settings first"),
+];
+
+/// The account panel's buttons as Panel Layout lays them out: Mute's
+/// shown, Deafen's shown, Settings first. As BACKCORD has them while
+/// it's off.
+pub fn panel(prefs: &Prefs) -> (bool, bool, bool) {
+    if !is_on(prefs, Look::PanelLayout) {
+        return (true, true, false);
+    }
+    let [mic, ear, first] = PANEL_CHOICES.map(|(key, _)| !text(prefs, key).is_empty());
+    (!mic, !ear, first)
 }
 
 /// A look plug-in's setting changed.
@@ -154,8 +181,11 @@ impl<'a> Page<'a> {
             .iter()
             .map(|look| {
                 let on = is_on(prefs, *look);
-                let settings = matches!(look, Look::FontLoader | Look::CustomFolderIcons)
-                    .then_some(Extra::Look(*look));
+                let settings = matches!(
+                    look,
+                    Look::FontLoader | Look::CustomFolderIcons | Look::PanelLayout
+                )
+                .then_some(Extra::Look(*look));
                 self.plugin(
                     tr(look.name()),
                     tr(look.about()),
@@ -265,6 +295,21 @@ impl<'a> Page<'a> {
                     ));
                 }
             }
+            Look::PanelLayout => {
+                options.push(form::heading(theme, tr("BUTTONS")));
+                for (key, label) in PANEL_CHOICES {
+                    let chosen = !text(prefs, key).is_empty();
+                    let next = if chosen {
+                        String::new()
+                    } else {
+                        "1".to_owned()
+                    };
+                    options.push(
+                        crate::form::switch(tr(label), chosen, Some(set_text(key, next)))
+                            .view(self.cx.look),
+                    );
+                }
+            }
             Look::FreezePresence | Look::LivingAccent | Look::MetadataScanner => {}
         }
         (tr(look.name()), tr(look.about()), options)
@@ -299,5 +344,17 @@ mod tests {
         assert_eq!(folder_icon(&prefs, "f1"), Some("/tmp/a.png"));
         assert_eq!(folder_icon(&prefs, "f2"), None);
         assert_eq!(font(&prefs), Some("Inter"));
+    }
+
+    #[test]
+    fn the_panel_is_as_usual_until_panel_layout_is_on() {
+        let mut prefs = Prefs::default();
+        prefs.look_text.insert("panel_hide_mic".into(), "1".into());
+        prefs
+            .look_text
+            .insert("panel_settings_first".into(), "1".into());
+        assert_eq!(panel(&prefs), (true, true, false));
+        prefs.look_on.insert(Look::PanelLayout.key().into(), true);
+        assert_eq!(panel(&prefs), (false, true, true));
     }
 }

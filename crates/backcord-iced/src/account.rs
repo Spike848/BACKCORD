@@ -428,28 +428,45 @@ fn account_row<'a>(ctx: crate::ctx::Ctx<'a>, docked: bool) -> Element<'a, Messag
     };
     let toggles = !account.in_call || account.ready;
     let toggle = |event| toggles.then_some(Message::Account(event));
-    let controls = row![
-        device_pair(
+    // Panel Layout: Mute and Deafen shown or not, Settings first or last.
+    let (show_mic, show_ear, settings_first) =
+        crate::settings::look_plugins::panel(&ctx.layout.prefs);
+    let settings = || {
+        tinted_button(
+            ctx,
+            Icon::Settings,
+            backcord_iced_kit::i18n::tr("Settings"),
+            theme.secondary,
+            20,
+            Some(Message::Settings(crate::settings::Event::Reopen)),
+        )
+    };
+    let mut controls = row![].spacing(GAP).align_y(Alignment::Center);
+    if settings_first {
+        controls = controls.push(settings());
+    }
+    if show_mic {
+        controls = controls.push(device_pair(
             ctx,
             (mic, mic_label, toggle(Event::Mute)),
             (
                 backcord_iced_kit::i18n::tr("Input options"),
-                crate::call::Popup::Input
+                crate::call::Popup::Input,
             ),
             account.shown_muted(join),
-        ),
-        device_pair(
+        ));
+    }
+    if show_ear {
+        controls = controls.push(device_pair(
             ctx,
             (ear, ear_label, toggle(Event::Deafen)),
             (
                 backcord_iced_kit::i18n::tr("Output options"),
-                crate::call::Popup::Output
+                crate::call::Popup::Output,
             ),
             account.shown_deafened(join),
-        ),
-    ]
-    .spacing(GAP)
-    .align_y(Alignment::Center);
+        ));
+    }
     // Game Activity Toggle's gamepad, struck through while the game isn't
     // shared.
     let controls = match crate::quick_tools::game_button(ctx, account.linked) {
@@ -489,14 +506,11 @@ fn account_row<'a>(ctx: crate::ctx::Ctx<'a>, docked: bool) -> Element<'a, Messag
     } else {
         controls
     };
-    let controls = controls.push(tinted_button(
-        ctx,
-        Icon::Settings,
-        backcord_iced_kit::i18n::tr("Settings"),
-        theme.secondary,
-        20,
-        Some(Message::Settings(crate::settings::Event::Reopen)),
-    ));
+    let controls = if settings_first {
+        controls
+    } else {
+        controls.push(settings())
+    };
     let face: Element<'a, Message> = match open {
         Some(open) => mouse_area(face)
             .on_press(open)

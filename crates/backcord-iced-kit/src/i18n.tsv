@@ -8164,3 +8164,9 @@ It couldn't be downloaded.	Non è stato possibile scaricarlo.
 It couldn't be downloaded ({}).	Non è stato possibile scaricarlo ({}).
 A font's name has only letters, digits and spaces.	Il nome di un font ha solo lettere, cifre e spazi.
 Google Fonts has no font named {}.	Google Fonts non ha nessun font chiamato {}.
+Panel Layout	Disposizione pannello
+Chooses the buttons of your account panel, at the foot of the lists: Mute and Deafen shown or hidden, and Settings last or first.	Sceglie i pulsanti del pannello del tuo account, in fondo alle liste: Silenzia e Disattiva audio mostrati o nascosti, e Impostazioni per ultimo o per primo.
+BUTTONS	PULSANTI
+Hide Mute	Nascondi Silenzia
+Hide Deafen	Nascondi Disattiva audio
+Settings first	Impostazioni per primo
