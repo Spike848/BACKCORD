@@ -864,6 +864,7 @@ pub(super) fn chat_profile(
         joined: profile
             .joined
             .map(|ms| crate::clock::profile_day(ms / 1000)),
+        joined_at: profile.joined,
         // The server whose date `joined` is, drawn beside it.
         server_name: server
             .filter(|_| profile.joined.is_some())

@@ -1368,3 +1368,32 @@ fn inactive_groups_are_left_silently_in_one_go() {
     assert!(app.state.clean_up.is_none());
     assert_eq!(app.state.notice.as_deref(), Some("Left 2 Group DMs"));
 }
+
+#[test]
+#[cfg(feature = "discord")]
+fn mutual_group_dms_are_the_groups_they_are_in() {
+    use backcord_discord::service::Conversation;
+    let group = |id: &str, name: &str, recipients: &[&str]| Conversation {
+        id: id.into(),
+        name: name.into(),
+        group: true,
+        people: recipients.len() + 1,
+        recipients: recipients.iter().map(|&id| id.to_owned()).collect(),
+        ..Default::default()
+    };
+    let app = discord_dms(vec![
+        group("32", "With Annie", &["2", "3"]),
+        group("33", "Others", &["3", "4"]),
+    ]);
+    let rooms = |user: &str| -> Vec<String> {
+        app.mutual_groups(user)
+            .into_iter()
+            .map(|(room, _)| room)
+            .collect()
+    };
+    assert!(rooms("2").contains(&"discord:@me:32".to_owned()));
+    assert!(!rooms("2").contains(&"discord:@me:33".to_owned()));
+    let both = rooms("3");
+    assert!(both.contains(&"discord:@me:32".to_owned()) && both.contains(&"discord:@me:33".to_owned()));
+    assert!(rooms("99").is_empty(), "no group with a stranger");
+}

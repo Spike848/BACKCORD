@@ -46,6 +46,10 @@ impl Settings {
                 self.blocked_shown += BLOCKED_STEP;
                 return;
             }
+            AccountEvent::BlockedSearch(typed) => {
+                self.blocked_search = typed;
+                return;
+            }
             AccountEvent::Open(page) => {
                 crate::browser::open(page);
                 return;

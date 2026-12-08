@@ -107,8 +107,25 @@ impl<'a> super::View<'a> {
                     .color(theme.muted)
                     .wrapping(text::Wrapping::None),
             );
+        } else if let Some(at) = room.last_online.filter(|_| spot.is_none()) {
+            // Last Online: when they were last seen online.
+            line = line.push(
+                text(super::rows::last_online_words(
+                    at,
+                    backcord_core::clock::now_ms(),
+                ))
+                .size(12)
+                .color(crate::style::faded(theme.muted, opacity))
+                .wrapping(text::Wrapping::None),
+            );
         }
-        if spot.is_some() || !room.status.is_empty() || room.official || peek.is_some() {
+        let last_online = room.last_online.is_some() && spot.is_none();
+        if spot.is_some()
+            || !room.status.is_empty()
+            || room.official
+            || peek.is_some()
+            || last_online
+        {
             person = person.sub(line);
         }
         let mut face = self.cx.person(person);

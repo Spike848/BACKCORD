@@ -348,6 +348,38 @@ pub fn account_flags(flags: u64) -> Vec<&'static str> {
     names
 }
 
+/// Always Expand Profiles: a profile opens full rather than as a card.
+static ALWAYS_EXPAND_PROFILES: AtomicBool = AtomicBool::new(false);
+
+pub fn set_always_expand_profiles(on: bool) {
+    ALWAYS_EXPAND_PROFILES.store(on, Ordering::Relaxed);
+}
+
+pub fn always_expand_profiles() -> bool {
+    ALWAYS_EXPAND_PROFILES.load(Ordering::Relaxed)
+}
+
+/// User Notes and User Flags: people's menus offer a note and a label
+/// only this account sees, here.
+static USER_NOTES: AtomicBool = AtomicBool::new(false);
+static USER_FLAGS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_user_notes(on: bool) {
+    USER_NOTES.store(on, Ordering::Relaxed);
+}
+
+pub fn user_notes() -> bool {
+    USER_NOTES.load(Ordering::Relaxed)
+}
+
+pub fn set_user_flags(on: bool) {
+    USER_FLAGS.store(on, Ordering::Relaxed);
+}
+
+pub fn user_flags() -> bool {
+    USER_FLAGS.load(Ordering::Relaxed)
+}
+
 /// Local Nicknames: people's menus offer a name only this account sees.
 static LOCAL_NICKNAMES: AtomicBool = AtomicBool::new(false);
 

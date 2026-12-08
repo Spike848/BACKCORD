@@ -84,6 +84,9 @@ pub struct Room {
     pub count: String,
     /// Message Peek: a DM's latest message on one line, and when it came.
     pub peek: Option<(String, String)>,
+    /// Last Online: when a DM's person, offline now, was last seen online,
+    /// in Unix milliseconds.
+    pub last_online: Option<u64>,
 }
 
 /// What the plugins add to the rows, as their settings say.
@@ -94,6 +97,8 @@ pub struct Extras {
     pub counts_muted: bool,
     /// Message Peek.
     pub peek: bool,
+    /// Last Online.
+    pub last_online: bool,
 }
 
 impl Extras {
@@ -102,6 +107,7 @@ impl Extras {
             counts: prefs.unread_count_badge.unwrap_or(false),
             counts_muted: prefs.unread_count_muted.unwrap_or(false),
             peek: prefs.message_peek.unwrap_or(false),
+            last_online: prefs.last_online.unwrap_or(false),
         }
     }
 }
@@ -119,6 +125,18 @@ pub fn count_label(messages: u32, more: bool) -> String {
     } else {
         messages.to_string()
     }
+}
+
+/// Last Online's words for a moment `at` (Unix milliseconds) before `now`.
+pub fn last_online_words(at: u64, now: u64) -> String {
+    let minutes = now.saturating_sub(at) / 60_000;
+    let ago = match minutes {
+        0 => return backcord_iced_kit::i18n::tr("Last online just now").to_owned(),
+        1..60 => format!("{minutes} min"),
+        60..1440 => format!("{} h", minutes / 60),
+        _ => format!("{} d", minutes / 1440),
+    };
+    backcord_iced_kit::i18n::t(format!("Last online {ago} ago"))
 }
 
 /// Message Peek's line for a DM's latest message, and its time: the clock's
@@ -853,6 +871,12 @@ pub(super) fn room_row(state: &AppState, room: &ChatRoom, made: &Made<'_>) -> Ro
             .as_deref()
             .filter(|_| extras.peek && room.direct && !room.request)
             .and_then(peek),
+        last_online: room
+            .person
+            .as_deref()
+            .filter(|_| extras.last_online && room.direct && room.network == Network::Discord)
+            .filter(|_| matches!(room.presence, None | Some(Presence::Offline)))
+            .and_then(backcord_core::backcord_discord::sightings::last_online),
     }
 }
 

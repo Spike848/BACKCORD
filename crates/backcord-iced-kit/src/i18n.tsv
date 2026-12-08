@@ -7821,3 +7821,54 @@ Bigger Stream Preview	Anteprima stream più grande
 The stream's preview that Stream Peek shows over LIVE in the channel list is twice as large: 640 by 360.	L'anteprima dello stream che Stream Peek mostra sopra LIVE nella lista canali è grande il doppio: 640 per 360.
 Voice Buttons	Pulsanti vocali
 Someone under the pointer in a voice channel's list shows two buttons: Message, which opens your DM with them, and Mute or Unmute, only for you.	Chi sta sotto il puntatore nella lista di un canale vocale mostra due pulsanti: Messaggio, che apre il DM con lui, e Silenzia o Riattiva, solo per te.
+Always Expand Roles	Espandi sempre i ruoli
+Profiles show all of someone's roles at once, without the +N that opens the rest.	I profili mostrano subito tutti i ruoli di una persona, senza il +N che apre gli altri.
+Always Expand Profiles	Espandi sempre i profili
+Clicking someone opens their full profile straight away, rather than the small card.	Cliccando su qualcuno si apre subito il profilo completo, invece della scheda piccola.
+Better Joined Date	Data di ingresso migliore
+Member Since also says how many days ago the account was made and how many days ago they joined the server.	Membro dal indica anche quanti giorni fa è stato creato l'account e quanti giorni fa è entrato nel server.
+Friendship Ranks	Gradi di amicizia
+A badge beside Friends Since on a friend's full profile that says how long you've been friends: from New Friend to Lifelong Friend.	Un badge accanto ad Amici dal nel profilo completo di un amico che dice da quanto siete amici: da Nuovo amico ad Amico di una vita.
+No Profile Themes	Niente temi profilo
+Other people's profiles are drawn in BACKCORD's colours rather than their Nitro profile theme. Yours keeps its own.	I profili degli altri usano i colori di BACKCORD invece del loro tema profilo Nitro. Il tuo mantiene il suo.
+Mutual Group DMs	Gruppi DM in comune
+Profiles list the group DMs you share with the person; a click opens one.	I profili elencano i gruppi DM che hai in comune con la persona; un clic ne apre uno.
+Relationship Indicators	Indicatori di rapporto
+A small mark by the author's name on messages: a heart for friends, an arrow for friend requests sent or received, and a ban sign for people you blocked.	Un piccolo segno accanto al nome dell'autore nei messaggi: un cuore per gli amici, un'icona per le richieste di amicizia inviate o ricevute e un divieto per le persone che hai bloccato.
+User Notes	Note utente
+Adds Local note to people's menus: a note of any length kept only on this PC, shown on their profile. Discord's own notes are left as they are.	Aggiunge Nota locale al menu delle persone: una nota di qualsiasi lunghezza salvata solo su questo PC e mostrata nel loro profilo. Le note di Discord restano come sono.
+User Flags	Etichette utente
+Adds Local label to people's menus: a short label of yours shown beside their name on their messages, only here.	Aggiunge Etichetta locale al menu delle persone: una tua breve etichetta mostrata accanto al loro nome nei messaggi, solo qui.
+Better Role Dot	Pallino ruolo migliore
+Clicking the coloured dot of a role on a profile copies the role's colour, as #rrggbb.	Cliccando il pallino colorato di un ruolo in un profilo si copia il colore del ruolo, come #rrggbb.
+Last Online	Ultimo online
+Under an offline person's name in the DM list, how long ago they were last seen online, as far as BACKCORD saw it since it started.	Sotto il nome di una persona offline nella lista DM, quanto tempo fa è stata vista online l'ultima volta, per quanto BACKCORD ha visto dal suo avvio.
+Copy Mention	Copia menzione
+Copy Status Link	Copia link dello stato
+Copy Profile Colors	Copia colori del profilo
+Local note	Nota locale
+Local label	Etichetta locale
+Local note on {}	Nota locale su {}
+Local label for {}	Etichetta locale per {}
+Kept only on this PC and shown on their profile, as long as you like: Discord isn't told. Leave it empty to remove it.	Salvata solo su questo PC e mostrata nel suo profilo, lunga quanto vuoi: Discord non lo sa. Lasciala vuota per rimuoverla.
+Shown beside their name on their messages, only to you: Discord isn't told. Leave it empty to remove it.	Mostrata accanto al suo nome nei messaggi, solo a te: Discord non lo sa. Lasciala vuota per rimuoverla.
+Label	Etichetta
+Local Note	Nota locale
+Copy colour	Copia colore
+today	oggi
+Friends for {} days	Amici da {} giorni
+New Friend	Nuovo amico
+Good Friend	Buon amico
+Close Friend	Amico stretto
+Best Friend	Migliore amico
+Lifelong Friend	Amico di una vita
+Mutual Group DMs — {}	Gruppi DM in comune — {}
+Friend request sent	Richiesta di amicizia inviata
+Your local label	La tua etichetta locale
+Search blocked accounts	Cerca tra gli account bloccati
+No blocked account goes by that name.	Nessun account bloccato ha quel nome.
+Last online just now	Online poco fa
+Last online {} ago	Online {} fa
+Adds Copy Name, Copy Username, Copy Status, Copy Mention, Copy Status Link and Copy Profile Colors to people's menus, for text Discord doesn't let you select. Bios copy with a right click on them.	Aggiunge Copia nome, Copia nome utente, Copia stato, Copia menzione, Copia link dello stato e Copia colori del profilo al menu delle persone, per il testo che Discord non permette di selezionare. Le bio si copiano con un clic destro.
+Show Connections	Mostra connessioni
+The small profile card shows the accounts someone linked (Spotify, Steam, GitHub and the rest), not only the full profile.	Anche la scheda profilo piccola mostra gli account collegati di una persona (Spotify, Steam, GitHub e gli altri), non solo il profilo completo.

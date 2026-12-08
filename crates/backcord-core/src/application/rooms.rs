@@ -43,6 +43,10 @@ pub enum MenuChoice {
     EditNickname,
     /// Local Nicknames: a name for them only this account sees, here.
     LocalName,
+    /// User Notes and User Flags: a note and a label for them only this
+    /// account sees, here.
+    LocalNote,
+    LocalFlag,
     /// Name History: the names they went by.
     NameHistory,
     /// Close a one-to-one Discord DM.
@@ -130,6 +134,11 @@ pub enum MenuChoice {
     CopyName,
     CopyUsername,
     CopyStatus,
+    /// Copy Anything too: their mention (`<@id>`), the first link in their
+    /// status, and their profile theme's two colours.
+    CopyMention,
+    CopyStatusLink,
+    CopyProfileColors,
     /// Follow them into voice, or stop, with its box ticked while it
     /// does; the window adds it while Extra Features turn Follow on.
     FollowVoice,
@@ -485,6 +494,12 @@ impl AppState {
             }
             if crate::extras::local_nicknames() {
                 choices.push(MenuChoice::LocalName);
+            }
+            if crate::extras::user_notes() {
+                choices.push(MenuChoice::LocalNote);
+            }
+            if crate::extras::user_flags() {
+                choices.push(MenuChoice::LocalFlag);
             }
             #[cfg(feature = "discord")]
             if backcord_discord::name_history::on() {

@@ -119,6 +119,8 @@ pub enum Event {
     /// A mutual friend's profile: in full from the full profile.
     Friend(String),
     Server(String),
+    /// Mutual Group DMs: a shared group DM, by room id, to open.
+    OpenGroup(String),
     /// An activity's more menu on the card, with Manage Privacy for one's
     /// own game.
     ActivityMenu(bool),
@@ -384,6 +386,11 @@ impl Profiles {
                 self.save_note(cx);
                 cx.dispatch(Action::CloseProfile);
                 cx.dispatch(Action::MessagePerson(user));
+            }
+            Event::OpenGroup(room) => {
+                self.save_note(cx);
+                cx.dispatch(Action::CloseProfile);
+                cx.dispatch(Action::SelectRoom(room));
             }
             Event::More(user) => cx.request(Request::PersonMenu {
                 user,
@@ -1083,7 +1090,12 @@ pub fn inks(ctx: crate::ctx::Ctx<'_>, look: &Look, mode: Mode) -> look::Inks {
     } else {
         ctx.look.theme.sidebar
     };
-    look::Inks::new(ctx.look.theme, look.profile().theme, plain)
+    // No Profile Themes: others' cards in BACKCORD's colours.
+    let theme = look.profile().theme.filter(|_| {
+        look.own
+            || !crate::settings::profile_plugins::Plugin::NoProfileThemes.on(&ctx.layout.prefs)
+    });
+    look::Inks::new(ctx.look.theme, theme, plain)
 }
 
 /// Whether the profile panel shows beside the open DM.

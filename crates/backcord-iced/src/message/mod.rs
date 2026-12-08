@@ -1085,8 +1085,18 @@ fn author_line<'a>(
         if let Some(names) = &tags.names {
             line = line.push(text(names.as_str()).size(text_size(ctx)).color(theme.muted));
         }
+        if let Some(bond) = tags.bond {
+            line = line.push(crate::name_tags::bond_mark(ctx.look, bond, 14.0));
+        }
         if let Some(staff) = tags.staff {
             line = line.push(crate::name_tags::staff_mark(ctx.look, staff, 14.0, 1.0));
+        }
+        if let Some(flag) = &tags.flag {
+            line = line.push(crate::name_tags::flag_chip(
+                ctx.look,
+                flag,
+                text_size(ctx) * 0.75,
+            ));
         }
         if let Some(days) = tags.new_days {
             line = line.push(crate::name_tags::new_mark(ctx.look, days, 14.0));

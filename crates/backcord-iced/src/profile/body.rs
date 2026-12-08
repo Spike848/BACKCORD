@@ -18,6 +18,7 @@ use super::{
     Event, MESSAGE_FIELD, Mode, NOTE_FIELD, Shown, StyledName, WIDTH, frame_style,
     look::{Inks, Offer, Tab},
 };
+use crate::settings::profile_plugins::{self, Plugin};
 use crate::{
     app::Message,
     controls::{self, Kind, action, lit_style, placed},
@@ -286,12 +287,23 @@ pub(super) fn profile_body<'a>(
         );
     }
     if mode.large() && !look.friends_since.is_empty() {
+        let mut since = row![
+            text(backcord_iced_kit::i18n::t(&look.friends_since))
+                .size(14)
+                .color(inks.ink2)
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        // Friendship Ranks: how long the friendship is, as a badge.
+        if plugin_on(ctx, Plugin::FriendshipRanks)
+            && let Some(days) = friend_days(ctx, &profile.id)
+        {
+            since = since.push(friendship_badge(ctx, days, &inks));
+        }
         body = body.push(
             column![
                 title(backcord_iced_kit::i18n::tr("Friends Since"), inks.ink),
-                text(backcord_iced_kit::i18n::t(&look.friends_since))
-                    .size(14)
-                    .color(inks.ink2),
+                since
             ]
             .spacing(6),
         );
@@ -304,8 +316,30 @@ pub(super) fn profile_body<'a>(
         }
         body = body.push(roles.push(role_chips(ctx, shown, &inks, managing)));
     }
-    if mode.large() && !profile.connections.is_empty() {
+    // Show Connections: on the small card too.
+    if (mode.large() || plugin_on(ctx, Plugin::ShowConnections)) && !profile.connections.is_empty()
+    {
         body = body.push(connections(ctx, shown, &inks));
+    }
+    // Mutual Group DMs: the group DMs shared with them, a click opening one.
+    if mode.full() && !look.own && plugin_on(ctx, Plugin::MutualGroupDms) {
+        let groups = ctx.app.mutual_groups(&profile.id);
+        if !groups.is_empty() {
+            body = body.push(mutual_groups(groups, &inks));
+        }
+    }
+    // User Notes: the note kept on this PC.
+    if !look.own
+        && plugin_on(ctx, Plugin::UserNotes)
+        && let Some(note) = backcord_core::backcord_discord::local_notes::NOTES.of(&profile.id)
+    {
+        body = body.push(
+            column![
+                title(backcord_iced_kit::i18n::tr("Local Note"), inks.ink),
+                text(note).size(14).color(inks.ink2),
+            ]
+            .spacing(6),
+        );
     }
     if mode.large() && look.note_editable {
         body = body.push(note_editor(ctx, &inks));
@@ -1535,6 +1569,99 @@ pub(super) fn bio_view<'a>(
 
 /// How old the Discord account with the id `id` is, from the time in its
 /// snowflake: years, else months, else days.
+/// Whether one of the profile plug-ins is on.
+fn plugin_on(ctx: crate::ctx::Ctx<'_>, plugin: Plugin) -> bool {
+    plugin.on(&ctx.layout.prefs)
+}
+
+/// When a Discord id's snowflake was made, in Unix milliseconds.
+fn snowflake_ms(id: &str) -> Option<u64> {
+    let snowflake: u64 = id.parse().ok()?;
+    Some((snowflake >> 22) + 1_420_070_400_000)
+}
+
+/// Whole days from `ms` (Unix milliseconds) to now.
+fn days_since(ms: u64) -> Option<u64> {
+    Some(backcord_core::clock::now_ms().checked_sub(ms)? / 86_400_000)
+}
+
+/// Better Joined Date's words: "· 1234 days ago".
+pub(crate) fn days_ago(days: u64) -> String {
+    match days {
+        0 => format!("\u{b7} {}", backcord_iced_kit::i18n::tr("today")),
+        1 => format!("\u{b7} {}", backcord_iced_kit::i18n::tr("1 day ago")),
+        days => format!(
+            "\u{b7} {}",
+            backcord_iced_kit::i18n::t(format!("{days} days ago"))
+        ),
+    }
+}
+
+/// Better Role Dot's text for a role's colour.
+pub(crate) fn role_colour(color: u32) -> String {
+    format!("#{:06x}", color & 0xff_ffff)
+}
+
+/// How many days this account and `user` have been friends, when Discord
+/// said when it began.
+fn friend_days(ctx: crate::ctx::Ctx<'_>, user: &str) -> Option<u64> {
+    ctx.state
+        .friends
+        .iter()
+        .find(|friend| friend.id == user)
+        .and_then(|friend| friend.since)
+        .and_then(days_since)
+}
+
+/// Friendship Ranks' badge: the rank's name on a soft ground, with the
+/// days under the pointer.
+fn friendship_badge<'a>(ctx: crate::ctx::Ctx<'a>, days: u64, inks: &Inks) -> Element<'a, Message> {
+    let rank = backcord_iced_kit::i18n::tr(profile_plugins::friendship_rank(days));
+    let ink = inks.ink;
+    let ground = faded(ink, 0.12);
+    tooltip(
+        container(text(rank).size(12).font(SEMIBOLD).color(ink))
+            .padding([2, 8])
+            .style(move |_| rounded(ground, 8)),
+        controls::tip(
+            ctx.look.theme,
+            backcord_iced_kit::i18n::t(format!("Friends for {days} days")),
+        ),
+        tooltip::Position::Top,
+    )
+    .gap(6)
+    .into()
+}
+
+/// Mutual Group DMs' list: each shared group's name, a click opening it.
+fn mutual_groups<'a>(groups: Vec<(String, String)>, inks: &Inks) -> Element<'a, Message> {
+    let ink = inks.ink2;
+    let hover = inks.hover;
+    let heading =
+        backcord_iced_kit::i18n::t(format!("Mutual Group DMs \u{2014} {}", groups.len()));
+    let mut list = column![text(heading).size(12).font(BOLD).color(inks.ink)].spacing(4);
+    for (room, name) in groups {
+        let name = if name.trim().is_empty() {
+            backcord_iced_kit::i18n::tr("Unnamed group").to_owned()
+        } else {
+            name
+        };
+        list = list.push(
+            button(text(name).size(14).color(ink))
+                .padding([4, 6])
+                .width(Length::Fill)
+                .on_press(Message::Profile(Event::OpenGroup(room)))
+                .style(move |_, status| iced::widget::button::Style {
+                    background: matches!(status, iced::widget::button::Status::Hovered)
+                        .then_some(iced::Background::Color(hover)),
+                    border: Border::default().rounded(4),
+                    ..Default::default()
+                }),
+        );
+    }
+    list.into()
+}
+
 fn account_age(id: &str) -> Option<String> {
     let snowflake: u64 = id.parse().ok()?;
     let made_ms = (snowflake >> 22) + 1_420_070_400_000;
@@ -1572,6 +1699,7 @@ pub(super) fn member_since<'a>(
 ) -> Element<'a, Message> {
     let profile = shown.look.profile();
     let ink = if plain { inks.ink } else { inks.ink2 };
+    let better_dates = plugin_on(ctx, Plugin::BetterJoinedDate);
     let mut line = row![].spacing(8).align_y(Alignment::Center);
     if let Some(created) = &profile.created {
         if !plain {
@@ -1585,6 +1713,12 @@ pub(super) fn member_since<'a>(
         // The account's age, from when its id was made.
         if let Some(age) = account_age(&profile.id) {
             line = line.push(text(format!("({age})")).size(14).color(ink));
+        }
+        // Better Joined Date: how many days ago, exactly.
+        if better_dates
+            && let Some(days) = snowflake_ms(&profile.id).and_then(days_since)
+        {
+            line = line.push(text(days_ago(days)).size(14).color(ink));
         }
     }
     if profile.created.is_some() && profile.joined.is_some() {
@@ -1613,6 +1747,9 @@ pub(super) fn member_since<'a>(
         line = line
             .push(icon)
             .push(text(backcord_iced_kit::i18n::t(joined)).size(14).color(ink));
+        if better_dates && let Some(days) = profile.joined_at.and_then(days_since) {
+            line = line.push(text(days_ago(days)).size(14).color(ink));
+        }
     }
     line.into()
 }
@@ -1648,7 +1785,7 @@ fn role_chips<'a>(
     let mut chips = row![].spacing(4);
     // Discord's card shows the first roles and a "+N" that opens the rest.
     const FIRST_ROLES: usize = 2;
-    let open = ctx.profiles.roles_open;
+    let open = ctx.profiles.roles_open || plugin_on(ctx, Plugin::AlwaysExpandRoles);
     let hidden = profile.roles.len().saturating_sub(FIRST_ROLES);
     let shown_roles = if open || hidden < 2 {
         profile.roles.len()
@@ -1657,14 +1794,29 @@ fn role_chips<'a>(
     };
     // Clickable Roles: a chip opens the card of who holds the role.
     let clickable = ctx.layout.prefs.clickable_roles.unwrap_or(true);
+    // Better Role Dot: a click on a coloured dot copies its colour.
+    let copies_colour = plugin_on(ctx, Plugin::BetterRoleDot);
     for role in profile.roles.iter().take(shown_roles) {
         let dot = role.color.map_or(faint, hex);
+        let dot_face = container(Space::new())
+            .width(12)
+            .height(12)
+            .style(move |_| rounded(dot, 6));
+        let dot_face: Element<'a, Message> = match role.color.filter(|_| copies_colour) {
+            Some(color) => tooltip(
+                mouse_area(dot_face)
+                    .on_press(Message::Profile(Event::Copy(role_colour(color))))
+                    .interaction(iced::mouse::Interaction::Pointer),
+                controls::tip(ctx.look.theme, backcord_iced_kit::i18n::tr("Copy colour")),
+                tooltip::Position::Top,
+            )
+            .gap(6)
+            .into(),
+            None => dot_face.into(),
+        };
         let chip = container(
             row![
-                container(Space::new())
-                    .width(12)
-                    .height(12)
-                    .style(move |_| rounded(dot, 6)),
+                dot_face,
                 text(role.name.as_str()).size(12).font(SEMIBOLD).color(ink)
             ]
             .spacing(6)

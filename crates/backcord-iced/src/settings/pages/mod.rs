@@ -23,6 +23,8 @@ mod advanced;
 mod devices;
 mod discord;
 pub use discord::blocked_pictures;
+#[cfg(test)]
+pub use discord::blocked_matching;
 mod extras;
 #[cfg(test)]
 pub use extras::PluginGroup;
@@ -43,6 +45,8 @@ mod quick_tools;
 #[cfg(test)]
 pub use quick_tools::Setting as QuickSetting;
 pub use quick_tools::apply as apply_quick_tools;
+pub mod profile_plugins;
+pub use profile_plugins::apply as apply_profile_plugins;
 mod clip_editor;
 pub use clip_editor::{ClipEditor, EditorEvent};
 mod clips;
@@ -253,6 +257,8 @@ pub enum Pref {
     /// Quick Delete, Send Timestamps and Game Activity Toggle
     /// (`quick_tools.rs`).
     QuickTools(quick_tools::Setting),
+    /// The profile and people plug-ins (`profile_plugins.rs`).
+    ProfilePlugins(profile_plugins::Setting),
     /// Portable mode: the data folder beside the program, from the next start.
     MakePortable,
     LocalDecoration(bool),
@@ -491,6 +497,8 @@ pub enum AccountEvent {
     Unlink,
     Unblock(String),
     MoreBlocked,
+    /// The blocked accounts' search, as typed.
+    BlockedSearch(String),
     Open(&'static str),
 }
 
@@ -1261,6 +1269,7 @@ impl Settings {
             Pref::Composing(setting) => composing::change(&mut self.composing, setting, cx),
             Pref::ComposePlus(setting) => compose_plus::change(setting, cx),
             Pref::QuickTools(setting) => quick_tools::change(setting, cx),
+            Pref::ProfilePlugins(setting) => profile_plugins::change(setting, cx),
             Pref::TimedMessages(on) => {
                 prefs.timed_messages = Some(on);
                 timed_messages(prefs);

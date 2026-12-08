@@ -378,6 +378,12 @@ impl Application {
             if crate::extras::local_nicknames() {
                 choices.push(MenuChoice::LocalName);
             }
+            if crate::extras::user_notes() {
+                choices.push(MenuChoice::LocalNote);
+            }
+            if crate::extras::user_flags() {
+                choices.push(MenuChoice::LocalFlag);
+            }
             #[cfg(feature = "discord")]
             if backcord_discord::name_history::on() {
                 choices.push(MenuChoice::NameHistory);

@@ -24,11 +24,58 @@ fn seen() -> std::sync::MutexGuard<'static, HashMap<String, Doing>> {
     SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// When each person was last known online, in Unix milliseconds, and
+/// whether they still are: Last Online's, kept while BACKCORD runs.
+static ONLINE: LazyLock<Mutex<HashMap<String, (bool, u64)>>> = LazyLock::new(Mutex::default);
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// Learns from a presence's status whether `user` is online at `at`: going
+/// offline keeps when they were last seen online; never seen online, an
+/// offline status says nothing.
+fn saw_status(user: &str, status: Option<&str>, at: u64) {
+    let Some(status) = status else {
+        return;
+    };
+    let mut online = ONLINE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let away = matches!(status, "offline" | "invisible");
+    match online.get_mut(user) {
+        Some(known) if away => {
+            if known.0 {
+                *known = (false, at);
+            }
+        }
+        _ if away => {}
+        Some(known) => *known = (true, at),
+        None => {
+            if online.len() >= MOST {
+                online.clear();
+            }
+            online.insert(user.to_owned(), (true, at));
+        }
+    }
+}
+
+/// When `user` was last seen online, in Unix milliseconds, while they're
+/// offline; none while online, or never seen online since BACKCORD started.
+pub fn last_online(user: &str) -> Option<u64> {
+    ONLINE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(user)
+        .and_then(|(online, at)| (!online).then_some(*at))
+}
+
 /// Learns what `presence` says `user` is doing; nothing forgets them.
 pub(crate) fn saw(user: Option<&str>, presence: &Value) {
     let Some(user) = user else {
         return;
     };
+    saw_status(user, presence["status"].as_str(), now_ms());
     let line = crate::member_list::activity(&presence["activities"]);
     let activities = crate::activity::activities(&presence["activities"]);
     let mut seen = seen();
@@ -66,5 +113,19 @@ mod tests {
         assert_eq!(activities.len(), 1);
         saw(Some("sightings-1"), &json!({"activities": []}));
         assert!(of("sightings-1").is_none());
+    }
+
+    #[test]
+    fn last_online_is_when_they_went_offline() {
+        saw_status("sightings-2", Some("offline"), 10);
+        assert_eq!(last_online("sightings-2"), None, "never seen online");
+        saw_status("sightings-2", Some("dnd"), 20);
+        assert_eq!(last_online("sightings-2"), None, "online now");
+        saw_status("sightings-2", Some("offline"), 30);
+        assert_eq!(last_online("sightings-2"), Some(30));
+        saw_status("sightings-2", Some("offline"), 99);
+        assert_eq!(last_online("sightings-2"), Some(30), "still the first time");
+        saw_status("sightings-2", None, 120);
+        assert_eq!(last_online("sightings-2"), Some(30));
     }
 }
