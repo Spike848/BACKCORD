@@ -87,21 +87,20 @@ fn read_starts(root: &Path) -> u32 {
 
 /// Counts this start of the window on `root` and says whether it's in Safe
 /// Mode: asked for (`flag`), or after [`LIMIT`] starts in a row that
-/// didn't last, unless the culprit finder is at work, which reads those as
-/// its answer. The count goes once the start has lasted [`STABLE`]. A
-/// start that isn't `counted` (the preview) only follows `flag`.
+/// neither lasted nor ended as they should (a crash, a kill, a hang),
+/// unless the culprit finder is at work, which reads those as its answer.
+/// The count goes once the start has lasted [`STABLE`], or as the window
+/// ends as it should ([`ended`]). A start that isn't `counted` (the
+/// preview) only follows `flag`.
 pub fn begin(root: &Path, flag: bool, counted: bool) -> bool {
     if !counted {
         set_active(flag);
         return flag;
     }
-    let failed = read_starts(root);
+    let failed = count_start(root);
     FAILED.store(failed, Ordering::Relaxed);
-    if let Err(error) = std::fs::write(root.join(STARTS), failed.saturating_add(1).to_string()) {
-        tracing::warn!(%error, "could not count this start");
-    }
     let finding = Culprit::read(root).is_some_and(|culprit| culprit.applied);
-    let safe = flag || (failed >= LIMIT && !finding);
+    let safe = starts_safe(failed, flag, finding);
     set_active(safe);
     if safe {
         tracing::warn!(failed, flag, "starting in Safe Mode");
@@ -119,10 +118,35 @@ pub fn begin(root: &Path, flag: bool, counted: bool) -> bool {
     safe
 }
 
+/// Notes that a start of the window on `root` began, and gives how many in
+/// a row before it neither lasted nor ended as they should. The note stays
+/// until [`settled`] or [`ended`] takes it, so only a start that crashed,
+/// was killed or hung within [`STABLE`] leaves it for the next to count.
+fn count_start(root: &Path) -> u32 {
+    let failed = read_starts(root);
+    if let Err(error) = std::fs::write(root.join(STARTS), failed.saturating_add(1).to_string()) {
+        tracing::warn!(%error, "could not count this start");
+    }
+    failed
+}
+
+/// Whether a start is in Safe Mode: asked for, or after [`LIMIT`] failed
+/// starts in a row, unless the culprit finder is at work.
+fn starts_safe(failed: u32, flag: bool, finding: bool) -> bool {
+    flag || (failed >= LIMIT && !finding)
+}
+
 /// This start lasted, or what comes next starts from nothing: forgets the
 /// starts that didn't.
 pub fn settled(root: &Path) {
     let _ = std::fs::remove_file(root.join(STARTS));
+}
+
+/// The window ended as it should, however soon: closed or quit by the
+/// person, or restarting, for an update too. Such a start didn't fail, so
+/// closing BACKCORD quickly a few times never starts Safe Mode.
+pub fn ended(root: &Path) {
+    settled(root);
 }
 
 /// What the culprit finder is doing. Its lists hold the plugins' keys as
@@ -337,5 +361,43 @@ mod tests {
         assert_eq!(read_starts(root), 0);
         std::fs::write(root.join(STARTS), "not a number").expect("the count");
         assert_eq!(read_starts(root), 0);
+    }
+
+    #[test]
+    fn only_starts_that_ended_badly_lead_to_safe_mode() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        // Closed by the person within seconds, as often as they like.
+        for _ in 0..LIMIT * 3 {
+            let failed = count_start(root);
+            assert_eq!(failed, 0, "a start that ended as it should isn't counted");
+            assert!(!starts_safe(failed, false, false));
+            ended(root);
+        }
+        // Crashed or killed: nothing takes the note away.
+        for crashed in 0..LIMIT {
+            let failed = count_start(root);
+            assert_eq!(failed, crashed);
+            assert!(!starts_safe(failed, false, false), "{crashed} so far");
+        }
+        let failed = count_start(root);
+        assert_eq!(failed, LIMIT);
+        assert!(
+            starts_safe(failed, false, false),
+            "the next is in Safe Mode"
+        );
+        assert!(
+            !starts_safe(failed, false, true),
+            "not under the culprit finder"
+        );
+        // Safe Mode closed as it should, or one that lasted: usual again.
+        ended(root);
+        assert_eq!(count_start(root), 0);
+        // A crash between starts that ended well doesn't add up.
+        assert_eq!(count_start(root), 1);
+        ended(root);
+        assert_eq!(count_start(root), 0);
+        settled(root);
+        assert!(starts_safe(0, true, false), "asked for with --safe-mode");
     }
 }

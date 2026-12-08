@@ -89,7 +89,10 @@ window's thread from running out.
 
 Each start of the window (not the preview) is counted in the data folder
 (`sysplus-starts`, `backcord_core::sysplus_safe`) and the count goes once
-the start has lasted 20 seconds. After three in a row that didn't, or with
+the start has lasted 20 seconds, or as the window ends as it should
+(closed, quit from the tray, restarting, for an update too): only a crash,
+a kill or a hang within those seconds is left counted. After three such in
+a row, or with
 `--safe-mode`, or from Plugins' Restart in Safe Mode, BACKCORD starts in
 Safe Mode (`sysplus_safe.rs`): as the window opens every plugin card is
 turned off through its own switch, custom (Luau) plug-ins aren't run, and

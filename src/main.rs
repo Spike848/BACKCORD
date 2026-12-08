@@ -470,7 +470,7 @@ fn launch(
     let crash_report = if preview { None } else { crash::unseen(&root) };
     let ran = backcord_iced::run(
         runtime,
-        root,
+        root.clone(),
         backcord_iced::Options {
             preview,
             renderer: start.renderer.map(|renderer| renderer == "gpu"),
@@ -492,6 +492,11 @@ fn launch(
             },
         },
     );
+    // The window ended as it should (closed, quit, restarting): this start
+    // didn't fail, however short it was. A crash or a kill never gets here.
+    if ran.is_ok() && !preview {
+        backcord_core::sysplus_safe::ended(&root);
+    }
     shell.closed();
     // Whatever starts next mustn't hand itself to this ending BACKCORD.
     shell.release_instance();
