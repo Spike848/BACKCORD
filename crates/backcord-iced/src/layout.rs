@@ -1271,9 +1271,13 @@ pub struct Voice {
     pub echo_reduction: Option<u8>,
     /// Discord calls send the microphone untouched at 320 kbit/s.
     pub studio_voice: bool,
-    /// Discord calls send the microphone widened; off unless set.
-    pub microphone_wide: bool,
-    /// How wide the widener makes it, in percent; three quarters unless set.
+    /// Discord calls send the microphone widened: on unless turned off
+    /// ([`Voice::microphone_wide`]). Kept under its own key: the old
+    /// `microphone_wide`, off by default then, isn't read, so a widener
+    /// never touched comes on with the new default.
+    pub stereo_widener: Option<bool>,
+    /// How wide the widener makes it, in percent; 20 unless set (75, the
+    /// old default, was never kept, so it also reads as 20).
     pub microphone_width: Option<u8>,
     /// Where the microphone sounds in the listeners' ears, in percent from
     /// -100 (the left alone) to 100 (the right); the middle unless set.
@@ -1437,6 +1441,12 @@ impl Voice {
         backcord_core::voice::set_receive_limit(self.receive_limit());
     }
 
+    /// Whether Discord calls send the microphone widened: on unless turned
+    /// off.
+    pub fn microphone_wide(&self) -> bool {
+        self.stereo_widener.unwrap_or(true)
+    }
+
     /// The limit on the video received, as kept.
     pub fn receive_limit(&self) -> backcord_core::voice::ReceiveLimit {
         backcord_core::voice::ReceiveLimit {
@@ -1464,7 +1474,7 @@ impl Voice {
             backcord_core::voice_compressor::Preset::ALL
                 [usize::from(self.voice_compressor_preset.unwrap_or(1)).min(2)],
         );
-        backcord_core::volume::set_microphone_wide(self.microphone_wide);
+        backcord_core::volume::set_microphone_wide(self.microphone_wide());
         backcord_core::volume::set_share_stream_sound(!self.stream_without_sound);
         backcord_core::volume::set_microphone_pitch(f32::from(self.microphone_pitch.unwrap_or(0)));
         backcord_core::volume::set_microphone_width(
@@ -1896,5 +1906,25 @@ mod voice_tests {
         .unwrap();
         assert!(voice.studio_voice);
         assert_eq!(voice.echo_reduction, Some(1));
+    }
+
+    /// The widener came on by default at 20%: a `layout.json` with the old
+    /// `microphone_wide`, off by default then, turns it on, and only the
+    /// new key, set since, keeps it off. A width other than the old 75%
+    /// stays.
+    #[test]
+    fn the_widener_comes_on_at_a_fifth_over_the_old_default() {
+        let read = |json| serde_json::from_str::<super::Voice>(json).unwrap();
+        let untouched = read(r#"{"microphone_wide": false}"#);
+        assert!(untouched.microphone_wide());
+        assert_eq!(
+            crate::settings::voice::width_value(&untouched),
+            (20, 4),
+            "the old 75% was never kept"
+        );
+        assert!(!read(r#"{"microphone_wide": true, "stereo_widener": false}"#).microphone_wide());
+        assert!(read(r#"{"stereo_widener": true}"#).microphone_wide());
+        let set = read(r#"{"microphone_width": 50}"#);
+        assert_eq!(crate::settings::voice::width_value(&set), (50, 10));
     }
 }

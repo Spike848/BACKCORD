@@ -245,7 +245,7 @@ pub(super) fn device_menu<'a>(ctx: crate::ctx::Ctx<'a>, input: bool) -> Element<
     }
     if input && ctx.state.discord_user.is_some() {
         use crate::settings::voice::{PAN_MIDDLE, pan_shown, pan_value};
-        let wide = ctx.layout.voice.microphone_wide;
+        let wide = ctx.layout.voice.microphone_wide();
         let pan = ctx.layout.voice.microphone_pan.unwrap_or(0);
         let value = pan_value(pan);
         let panning = controls::slider(

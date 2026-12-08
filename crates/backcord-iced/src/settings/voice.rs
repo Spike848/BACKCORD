@@ -46,9 +46,11 @@ pub(crate) const PAN_MIDDLE: u32 = 10;
 /// Widens the microphone or not, and keeps it: Voice's switch and the
 /// microphone's menu in a call both set it.
 pub(crate) fn microphone_wide(voice: &mut crate::layout::Voice, root: &std::path::Path, on: bool) {
-    voice.microphone_wide = on;
+    voice.stereo_widener = Some(on);
     backcord_core::volume::set_microphone_wide(on);
-    crate::layout::store(root, "microphone_wide", on);
+    crate::layout::store(root, "stereo_widener", on);
+    // The old key, off by default then, isn't read any more.
+    crate::layout::forget(root, "microphone_wide");
 }
 
 /// Pans the microphone to the pan slider's `value`, kept as it's let go
@@ -68,7 +70,7 @@ pub(crate) fn microphone_pan(
 }
 
 /// The widener's intensity unless set, in percent.
-pub(crate) const DEFAULT_WIDTH: u8 = 75;
+pub(crate) const DEFAULT_WIDTH: u8 = 20;
 /// The intensity slider's steps, each 5%.
 pub(crate) const WIDTH_STEPS: u32 = 20;
 
@@ -1234,7 +1236,7 @@ impl<'a> Page<'a> {
             return parts;
         }
         // Under echo reduction: where the others hear you.
-        let wide = voice.microphone_wide;
+        let wide = voice.microphone_wide();
         parts.push(
             switch(
                 backcord_iced_kit::i18n::tr("Stereo widener"),

@@ -440,7 +440,7 @@ pub fn effects_bypassed(person: &str) -> bool {
 }
 
 /// Widens the microphone in Discord calls, so it fills the listeners'
-/// ears; off unless set.
+/// ears; on unless turned off.
 pub fn set_microphone_wide(on: bool) {
     #[cfg(feature = "discord")]
     backcord_discord::spatial::set_wide(on);
