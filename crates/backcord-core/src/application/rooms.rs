@@ -91,6 +91,8 @@ pub enum MenuChoice {
     AutoTranslateOn,
     /// Channel Gallery: the conversation's pictures and videos in a grid.
     Gallery,
+    /// Icon Export: a server's custom emoji copied as a Markdown list.
+    CopyEmojiList,
     AutoTranslateOff,
     /// Send someone an invite to one of this account's Discord servers, in
     /// a submenu of them; see `places.rs`.

@@ -106,6 +106,13 @@ impl<'a> Page<'a> {
                 detail.push(backcord_iced_kit::i18n::t(crate::header_popovers::ago(
                     at, now,
                 )));
+                // The exact time too, as BetterSessions shows it.
+                detail.push(backcord_core::clock::sent(
+                    at / 1000,
+                    now / 1000,
+                    self.cx.layout.prefs.twelve_hour_clock,
+                    false,
+                ));
             }
             let words = column![
                 text(device_name(device).to_uppercase())

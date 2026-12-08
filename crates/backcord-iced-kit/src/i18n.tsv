@@ -7629,3 +7629,8 @@ Search the Web	Cerca sul web
 Look up on Wikipedia	Cerca su Wikipedia
 Define	Definizione
 Probably a rickroll: it ends at Never Gonna Give You Up.	Probabilmente un rickroll: finisce su Never Gonna Give You Up.
+No RPC	Niente RPC
+Turns off the local Rich Presence server games and apps talk to, from BACKCORD's next start: they can't show what you do or ask for your account. Detected games still show.	Spegne il server locale di Rich Presence con cui parlano giochi e app, dal prossimo avvio di BACKCORD: non possono mostrare cosa fai né chiedere il tuo account. I giochi rilevati si vedono ancora.
+Icon Export	Esporta icone
+Adds Copy Emoji List to a server's menu: its custom emoji as a Markdown list of names and picture links, to paste anywhere.	Aggiunge Copia elenco emoji al menu di un server: le sue emoji personalizzate come elenco Markdown di nomi e link alle immagini, da incollare dove vuoi.
+Copy Emoji List	Copia elenco emoji

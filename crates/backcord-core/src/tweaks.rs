@@ -28,10 +28,12 @@ pub enum Tweak {
     UnitConverter,
     SearchSelection,
     CustomIdle,
+    NoRpc,
+    IconExport,
 }
 
 impl Tweak {
-    pub const ALL: [Tweak; 17] = [
+    pub const ALL: [Tweak; 19] = [
         Tweak::CustomTimestamps,
         Tweak::HideChatButtons,
         Tweak::IrcColors,
@@ -49,6 +51,8 @@ impl Tweak {
         Tweak::UnitConverter,
         Tweak::SearchSelection,
         Tweak::CustomIdle,
+        Tweak::NoRpc,
+        Tweak::IconExport,
     ];
 
     /// Its key in `layout.json`.
@@ -71,6 +75,8 @@ impl Tweak {
             Tweak::UnitConverter => "unit_converter",
             Tweak::SearchSelection => "search_selection",
             Tweak::CustomIdle => "custom_idle",
+            Tweak::NoRpc => "no_rpc",
+            Tweak::IconExport => "icon_export",
         }
     }
 
@@ -94,6 +100,8 @@ impl Tweak {
             Tweak::UnitConverter => "Unit Converter",
             Tweak::SearchSelection => "Search Selection",
             Tweak::CustomIdle => "Custom Idle",
+            Tweak::NoRpc => "No RPC",
+            Tweak::IconExport => "Icon Export",
         }
     }
 
@@ -117,6 +125,8 @@ impl Tweak {
             Tweak::UnitConverter => "Adds Convert Units to the menu of a message with measures in it: metric to imperial and back (km, mi, kg, lb, °C, °F, cm, in, ft, m, l, gal).",
             Tweak::SearchSelection => "With text selected in a message, its menu offers to search it on the web with the engine chosen, on Wikipedia, or in the dictionary.",
             Tweak::CustomIdle => "Choose after how many minutes without using BACKCORD you show as idle (Discord's is 10).",
+            Tweak::NoRpc => "Turns off the local Rich Presence server games and apps talk to, from BACKCORD's next start: they can't show what you do or ask for your account. Detected games still show.",
+            Tweak::IconExport => "Adds Copy Emoji List to a server's menu: its custom emoji as a Markdown list of names and picture links, to paste anywhere.",
         }
     }
 
@@ -175,12 +185,13 @@ impl Tweak {
                     .unwrap_or(10);
                 crate::backcord_discord::settings::set_idle_after_minutes(minutes);
             }
+            Tweak::NoRpc => crate::backcord_discord::own_activity::set_local_rpc_off(self.on()),
             _ => {}
         }
     }
 }
 
-static FLAGS: [AtomicBool; 17] = [const { AtomicBool::new(false) }; 17];
+static FLAGS: [AtomicBool; 19] = [const { AtomicBool::new(false) }; 19];
 static TEXTS: RwLock<Vec<(Tweak, String)>> = RwLock::new(Vec::new());
 
 /// Whether `format` is a strftime format chrono can write.
@@ -433,7 +444,17 @@ fn encode(words: &str) -> String {
     out
 }
 
-/// Plugins Shortcut and friends: the theme after `current` in `ids`, or
+/// Icon Export: emoji, each its `:name:` and picture's address, as a
+/// Markdown list headed by the server's name.
+pub fn emoji_markdown(server: &str, emoji: &[(String, String)]) -> String {
+    let mut out = format!("# {server}\n\n");
+    for (name, picture) in emoji {
+        out.push_str(&format!("- {name} {picture}\n"));
+    }
+    out
+}
+
+/// Quick Theme Switcher: the theme after `current` in `ids`, or
 /// before it `back`.
 pub fn next_in<'a>(ids: &[&'a str], current: &str, back: bool) -> Option<&'a str> {
     if ids.is_empty() {
@@ -498,5 +519,9 @@ mod tests {
         assert_eq!(next_in(&["a", "b", "c"], "a", true), Some("c"));
         assert!(search_page(1, "rust lang").ends_with("search=rust+lang"));
         assert!(search_page(0, "a&b").ends_with("q=a%26b"));
+        assert_eq!(
+            emoji_markdown("Home", &[(":pog:".into(), "https://e/1.png".into())]),
+            "# Home\n\n- :pog: https://e/1.png\n"
+        );
     }
 }

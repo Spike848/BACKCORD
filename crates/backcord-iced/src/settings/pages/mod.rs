@@ -1590,13 +1590,15 @@ impl Settings {
             Pref::Tweak(tweak, on) => {
                 prefs.tweaks.insert(tweak.key().to_owned(), on);
                 tweak.set(on);
-                cx.keep("tweaks", &prefs.tweaks);
+                let kept = prefs.tweaks.clone();
+                cx.keep("tweaks", kept);
                 cx.request(Request::Changed(Shown::Rows));
             }
             Pref::TweakText(tweak, typed) => {
                 tweak.set_text(&typed);
                 prefs.tweak_texts.insert(tweak.key().to_owned(), typed);
-                cx.keep("tweak_texts", &prefs.tweak_texts);
+                let kept = prefs.tweak_texts.clone();
+                cx.keep("tweak_texts", kept);
                 cx.request(Request::Changed(Shown::Rows));
             }
             Pref::OpenInApp(on) => {

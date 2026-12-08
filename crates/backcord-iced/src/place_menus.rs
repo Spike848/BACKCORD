@@ -75,6 +75,9 @@ pub fn open_place_menu(app: &mut App, id: &str, at: Point, header: bool) -> Task
         if prefs.server_info.unwrap_or(false) {
             local.push(MenuChoice::ServerInfo);
         }
+        if backcord_core::tweaks::Tweak::IconExport.on() {
+            local.push(MenuChoice::CopyEmojiList);
+        }
         if prefs.mute_all_servers.unwrap_or(false) {
             local.push(MenuChoice::MuteAllServers);
         }
@@ -644,6 +647,24 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
             }
             let sync = app.sync();
             return Task::batch([sync, app.gallery_event(crate::gallery::Event::Open)]);
+        }
+        MenuChoice::CopyEmojiList => {
+            let sets = app.client.app.emoji_sets();
+            let Some(set) = sets
+                .iter()
+                .find(|set| place == set.id || place.ends_with(set.id.as_str()))
+            else {
+                return Task::none();
+            };
+            let emoji: Vec<(String, String)> = set
+                .emoji
+                .iter()
+                .map(|emoji| (emoji.text.clone(), emoji.picture.clone()))
+                .collect();
+            return iced::clipboard::write(backcord_core::tweaks::emoji_markdown(
+                &set.server,
+                &emoji,
+            ));
         }
         MenuChoice::AutoTranslateOn | MenuChoice::AutoTranslateOff => {
             let rooms = &mut app.layout.prefs.auto_translate_rooms;
@@ -1224,6 +1245,7 @@ pub fn group_of(choice: MenuChoice) -> u8 {
         | MenuChoice::JumpToFirst
         | MenuChoice::AutoTranslateOn
         | MenuChoice::Gallery
+        | MenuChoice::CopyEmojiList
         | MenuChoice::AutoTranslateOff => 4,
         MenuChoice::Apps => 10,
         MenuChoice::LocalMute
@@ -1286,6 +1308,7 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::ServerInfo => Icon::CircleInfoFilled,
         C::AutoTranslateOn | C::AutoTranslateOff => Icon::Globe,
         C::Gallery => Icon::Image,
+        C::CopyEmojiList => Icon::SmilePlus,
         C::JoinVoice | C::Call | C::JoinWhenFree => Icon::Phone,
         C::NotifyWhenFree => Icon::Bell,
         C::StopWaitingForSpot => Icon::X,
@@ -1467,6 +1490,7 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::ServerInfo => backcord_iced_kit::i18n::tr("Server Info"),
         MenuChoice::AutoTranslateOn => backcord_iced_kit::i18n::tr("Turn On Auto Translate"),
         MenuChoice::Gallery => backcord_iced_kit::i18n::tr("Gallery"),
+        MenuChoice::CopyEmojiList => backcord_iced_kit::i18n::tr("Copy Emoji List"),
         MenuChoice::AutoTranslateOff => backcord_iced_kit::i18n::tr("Turn Off Auto Translate"),
         MenuChoice::UnmuteServer => backcord_iced_kit::i18n::tr("Unmute server"),
         MenuChoice::ServerNotifications => backcord_iced_kit::i18n::tr("Notification settings"),
