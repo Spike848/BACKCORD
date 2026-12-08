@@ -45,10 +45,14 @@ fn list() -> QuestList {
 
 fn opened() -> Application {
     let mut app = discord_server();
-    assert_eq!(asked(&input(&mut app, QuestInput::Open)), [&QuestAsk::Load]);
-    assert!(
-        input(&mut app, QuestInput::Open).is_empty(),
-        "one read at a time"
+    assert_eq!(
+        asked(&input(&mut app, QuestInput::Open)),
+        [&QuestAsk::Load, &QuestAsk::Claimed, &QuestAsk::Orbs]
+    );
+    assert_eq!(
+        asked(&input(&mut app, QuestInput::Open)),
+        [&QuestAsk::Orbs],
+        "one read of the quests at a time"
     );
     app.apply(Event::Quests(QuestAnswer::List(Ok(list()))));
     app
@@ -91,7 +95,9 @@ fn lists_sorts_and_accepts_quests() {
     }));
     assert!(app.state.quests.quest("2").unwrap().accepted());
     assert_eq!(app.state.quests.accepted.as_deref(), Some("2"));
-    // Claimed Quests read once the tab opens.
+    // Claimed Quests read as the page opens, and again once the tab
+    // opens after.
+    app.apply(Event::Quests(QuestAnswer::Claimed(Ok(Vec::new()))));
     let effects = input(&mut app, QuestInput::Tab(QuestTab::Claimed));
     assert_eq!(asked(&effects), [&QuestAsk::Claimed]);
 }
@@ -505,4 +511,86 @@ fn questify_auto_enrolls_one_quest_at_a_time_until_refused() {
     }));
     assert!(asked(&effects).is_empty());
     assert!(app.state.quests.auto_enroll.stopped);
+}
+
+/// A completed quest: Discord's 260010 for its claim ("already claimed")
+/// marks it claimed, with no error, and reads Claimed Quests again; one
+/// past the time to claim it can't be claimed; Claimed Quests' own mark
+/// one the list has as unclaimed.
+#[test]
+fn an_already_claimed_or_expired_reward_is_not_claimed_again() {
+    let mut app = opened();
+    let now = crate::clock::now_ms();
+    let (_, done) = QuestStatus::parse(&serde_json::json!({
+        "quest_id": "1", "enrolled_at": "2026-01-02T00:00:00+00:00",
+        "completed_at": "2026-01-03T00:00:00+00:00", "progress": {"WATCH_VIDEO": {"value": 30}}
+    }))
+    .unwrap();
+    app.apply(Event::Quests(QuestAnswer::Status {
+        quest: "1".into(),
+        status: done,
+    }));
+    assert!(app.state.quests.quest("1").unwrap().claimable(now));
+    input(&mut app, QuestInput::Claim("1".into()));
+    let effects = app.apply(Event::Quests(QuestAnswer::AlreadyClaimed {
+        quest: "1".into(),
+    }));
+    assert_eq!(asked(&effects), [&QuestAsk::Claimed]);
+    let page = &app.state.quests;
+    assert!(page.errors.is_empty(), "no error for it");
+    assert!(page.busy.is_empty());
+    assert!(page.quest("1").unwrap().claimed());
+    assert!(page.shown(now).iter().all(|quest| quest.id != "1"));
+    assert!(input(&mut app, QuestInput::Claim("1".into())).is_empty());
+    // A reload of the list as Discord had it keeps it claimed.
+    app.apply(Event::Quests(QuestAnswer::List(Ok(list()))));
+    assert!(app.state.quests.quest("1").unwrap().claimed());
+
+    // Past the time to claim it: no claim.
+    let mut expired = list();
+    let quest = &mut expired.quests[1];
+    quest.status = Some(QuestStatus {
+        enrolled_ms: Some(1),
+        completed_ms: Some(2),
+        ..QuestStatus::default()
+    });
+    quest.claim_by_ms = Some(now - 1000);
+    app.apply(Event::Quests(QuestAnswer::List(Ok(expired))));
+    let found = app.state.quests.quest("2").unwrap();
+    assert!(found.completed() && found.claim_expired(now) && !found.claimable(now));
+    assert!(input(&mut app, QuestInput::Claim("2".into())).is_empty());
+
+    // Claimed Quests lists one the list has as unclaimed.
+    let mut app = opened();
+    let claimed = crate::quests::claimed(&serde_json::json!({"quests": [
+        {"id": "2", "config": {"messages": {"quest_name": "2"}},
+         "user_status": {"claimed_at": "2026-03-01T00:00:00+00:00"}}
+    ]}));
+    app.apply(Event::Quests(QuestAnswer::Claimed(Ok(claimed))));
+    assert!(app.state.quests.quest("2").unwrap().claimed());
+}
+
+/// The Orbs balance: read as the page opens, and again after an Orbs
+/// reward is claimed.
+#[test]
+fn reads_the_orbs_balance() {
+    let mut app = opened();
+    app.apply(Event::Quests(QuestAnswer::Orbs(Ok(1500))));
+    assert_eq!(app.state.quests.orbs, Some(1500));
+    app.apply(Event::Quests(QuestAnswer::Orbs(Err("no".into()))));
+    assert_eq!(app.state.quests.orbs, Some(1500), "kept on a failed read");
+    let mut list = list();
+    list.quests[0].rewards[0].kind = crate::quests::RewardKind::Orbs;
+    list.quests[0].status = Some(QuestStatus {
+        enrolled_ms: Some(1),
+        completed_ms: Some(2),
+        ..QuestStatus::default()
+    });
+    app.apply(Event::Quests(QuestAnswer::List(Ok(list))));
+    input(&mut app, QuestInput::Claim("1".into()));
+    let effects = app.apply(Event::Quests(QuestAnswer::Rewarded {
+        quest: "1".into(),
+        result: Ok(()),
+    }));
+    assert_eq!(asked(&effects), [&QuestAsk::Load, &QuestAsk::Orbs]);
 }

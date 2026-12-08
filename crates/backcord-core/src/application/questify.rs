@@ -167,12 +167,14 @@ impl Default for Questify {
 impl Questify {
     /// `quest`'s group at `now`.
     pub fn group(&self, quest: &Quest, now: u64) -> QuestGroup {
-        let expired = quest.expired(now);
+        // Still to do or to claim; completed but past the time to claim
+        // its reward counts as expired.
+        let open = !quest.claim_expired(now) && (quest.completed() || !quest.expired(now));
         if quest.claimed() {
             QuestGroup::Claimed
-        } else if self.ignored.contains(&quest.id) && (!expired || quest.completed()) {
+        } else if self.ignored.contains(&quest.id) && open {
             QuestGroup::Ignored
-        } else if quest.completed() || !expired {
+        } else if open {
             QuestGroup::Unclaimed
         } else {
             QuestGroup::Expired

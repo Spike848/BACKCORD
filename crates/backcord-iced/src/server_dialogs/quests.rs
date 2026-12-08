@@ -99,14 +99,33 @@ impl<'a> View<'a> {
                 Some(quest(QuestInput::Tab(which))),
             ))
         };
-        body.push(
-            row![
-                tab("All Quests", QuestTab::All),
-                tab("Claimed Quests", QuestTab::Claimed)
-            ]
-            .spacing(8)
-            .into(),
-        );
+        let mut tabs = row![
+            tab("All Quests", QuestTab::All),
+            tab("Claimed Quests", QuestTab::Claimed),
+            Space::new().width(Length::Fill),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        // This account's Orbs, as Discord's Quest Home shows them.
+        if let Some(orbs) = page.orbs {
+            tabs = tabs.push(
+                iced::widget::tooltip(
+                    row![
+                        self.cx.look.glyph(Icon::Orbs, 18, theme.text),
+                        text(t(format!("{orbs} Orbs")))
+                            .size(14)
+                            .font(BOLD)
+                            .color(theme.text),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                    backcord_iced_kit::controls::tip(theme, tr("Your Orbs")),
+                    iced::widget::tooltip::Position::Bottom,
+                )
+                .gap(6),
+            );
+        }
+        body.push(tabs.into());
         if let Some(notice) = self.quest_notice(page) {
             body.push(notice);
         }
@@ -387,7 +406,11 @@ impl<'a> View<'a> {
         if !by.is_empty() {
             head = head.push(text(by).size(12).color(theme.muted));
         }
-        let ends = if found.completed() {
+        let ends = if found.completed() && found.claim_expired(now) {
+            found
+                .claim_by_ms
+                .map(|by| t(format!("Expired on {}", day(by))))
+        } else if found.completed() {
             found
                 .claim_by_ms
                 .map(|by| t(format!("Claim by {}", day(by))))
@@ -711,6 +734,15 @@ impl<'a> View<'a> {
                 (busy.is_none() && !blocked && !found.expired(now))
                     .then(|| quest(QuestInput::Accept(found.id.clone()))),
             ));
+        } else if found.completed() && !found.claimable(now) {
+            // Claimed already, or past the time to claim it: no Claim
+            // Reward, which Discord would refuse.
+            let words = if found.claimed() {
+                tr("Reward claimed")
+            } else {
+                tr("Quest expired")
+            };
+            buttons = buttons.push(text(words).size(14).font(BOLD).color(theme.muted));
         } else if found.completed() {
             if let Some(QuestBusy::Captcha(_)) = busy {
                 buttons = buttons.push(action(

@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
@@ -63,6 +63,12 @@ impl Discord {
             captcha,
         )
         .await
+    }
+
+    /// This account's Orbs, as the Quests window shows them.
+    pub async fn orbs_balance(&self) -> Result<u64> {
+        let answer = self.api.orbs_balance().await?;
+        crate::shop::balance(&answer).context("Discord's answer had no Orbs balance")
     }
 
     /// The code a claimed quest's reward gave this account.

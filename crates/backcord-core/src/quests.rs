@@ -305,6 +305,25 @@ impl Quest {
         self.expires_ms.is_some_and(|ends| ends <= now)
     }
 
+    /// Its reward can't be claimed any more at `now`: the time to claim
+    /// it (`rewards_expire_at`) is over.
+    pub fn claim_expired(&self, now: u64) -> bool {
+        self.claim_by_ms.is_some_and(|by| by <= now)
+    }
+
+    /// Whether Claim Reward shows for it at `now`: completed, not yet
+    /// claimed, and still in time.
+    pub fn claimable(&self, now: u64) -> bool {
+        self.completed() && !self.claimed() && !self.claim_expired(now)
+    }
+
+    /// Marks it claimed here, at `at_ms`, as Discord already has it (its
+    /// Claimed Quests, or a claim refused as already made).
+    pub fn mark_claimed(&mut self, at_ms: u64) {
+        let status = self.status.get_or_insert_with(QuestStatus::default);
+        status.claimed_ms.get_or_insert(at_ms);
+    }
+
     /// The task that counts: the first BACKCORD can do, else the first.
     pub fn task(&self) -> Option<&QuestTask> {
         self.tasks.first()
@@ -573,6 +592,8 @@ pub enum QuestAsk {
     Code(String),
     /// Hide This: off the Quest bar.
     Hide(String),
+    /// This account's Orbs balance.
+    Orbs,
     /// The configs of excluded quests, by their ids (`GET /quests/{id}`),
     /// for Questify's new excluded quests.
     Excluded(Vec<String>),
@@ -623,6 +644,13 @@ pub enum QuestAnswer {
         quest: String,
         result: Result<(), String>,
     },
+    /// Discord refused the claim as already made (code 260010): the
+    /// reward is this account's already.
+    AlreadyClaimed {
+        quest: String,
+    },
+    /// This account's Orbs (`GET /users/@me/virtual-currency/balance`).
+    Orbs(Result<u64, String>),
     Code {
         quest: String,
         result: Result<RewardCode, String>,

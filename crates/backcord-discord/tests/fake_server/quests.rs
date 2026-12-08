@@ -35,16 +35,13 @@ async fn accepts_watches_and_claims_quests() {
     .await;
     assert_eq!(told["quest_id"], PLAY);
 
-    // Discord takes heartbeats only from its desktop app; BACKCORD doesn't
-    // claim to be it, so it sends none, and the refusal of one leaves the
-    // login as it was.
-    assert!(!discord.quest_heartbeats_taken());
-    assert!(
-        discord
-            .quest_heartbeat(PLAY, Some(GAME), None, false)
-            .await
-            .is_err()
-    );
+    // Discord takes heartbeats only from its desktop app; BACKCORD's go
+    // with its User-Agent (`client::quest_user_agent`), so they're taken.
+    assert!(discord.quest_heartbeats_taken());
+    discord
+        .quest_heartbeat(PLAY, Some(GAME), None, false)
+        .await
+        .unwrap();
 
     // A video quest's progress, from where it was watched.
     discord.enroll_quest(VIDEO).await.unwrap();
@@ -60,6 +57,15 @@ async fn accepts_watches_and_claims_quests() {
         .await
         .unwrap();
     assert!(claimed["claimed_at"].is_string());
+    // A second claim: Discord's 260010, which the Quests page reads as
+    // claimed already.
+    let again = discord
+        .claim_quest_reward(DONE, 0, |_| panic!("no captcha asked"))
+        .await
+        .unwrap_err();
+    assert_eq!(backcord_discord::api::code(&again), Some(260_010));
+    // The Orbs the Quests window's header shows.
+    assert_eq!(discord.orbs_balance().await.unwrap(), 1500);
     let code = discord.quest_reward_code(DONE).await.unwrap();
     assert_eq!(code["code"], "SPACE-PACK-1234");
     let listed = discord.claimed_quests().await.unwrap();
@@ -70,7 +76,7 @@ async fn accepts_watches_and_claims_quests() {
 
     let state: serde_json::Value =
         serde_json::from_str(&control(server, "GET", "/_control/quest-state", "")).unwrap();
-    assert_eq!(state["heartbeats"], serde_json::json!([]));
+    assert_eq!(state["heartbeats"].as_array().unwrap().len(), 1);
     assert_eq!(
         state["progress"],
         serde_json::json!([{"quest": VIDEO, "timestamp": 10}, {"quest": VIDEO, "timestamp": 30}])
