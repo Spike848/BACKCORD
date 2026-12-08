@@ -370,6 +370,12 @@ pub fn parse(
     let mut parts = Vec::with_capacity(split.len());
     for (index, block) in split.iter().enumerate() {
         let typed = block.text(markdown);
+        // Unindent: a code block without the indent its lines share.
+        let typed = if block.kind == Kind::Code && backcord_core::extras::unindent() {
+            std::borrow::Cow::Owned(backcord_core::extras::unindented(&typed).into_owned())
+        } else {
+            typed
+        };
         let mut table = None;
         let runs = if block.kind == Kind::Code {
             let language = block
@@ -1102,7 +1108,119 @@ pub fn only_emoji(text: &str) -> bool {
             count += 1;
         }
     }
-    (1..=30).contains(&count)
+    (1..=backcord_core::extras::jumbo_limit()).contains(&count)
+}
+
+/// Message Colors: after each `#rrggbb` (or `#rgb`) in `body`'s text, out of
+/// code blocks and covered spoilers, a square of that colour.
+pub fn swatch_colors(body: &mut Body) {
+    for part in &mut body.parts {
+        if part.shape == Shape::Code {
+            continue;
+        }
+        for each in each_runs(part) {
+            if !each.iter().any(|run| run.text.contains('#')) {
+                continue;
+            }
+            let mut runs = Vec::with_capacity(each.len() + 2);
+            for run in std::mem::take(each) {
+                let found = if run.hidden || run.emoji.is_some() {
+                    Vec::new()
+                } else {
+                    backcord_core::extras::colors_in(&run.text)
+                };
+                if found.is_empty() {
+                    runs.push(run);
+                    continue;
+                }
+                let mut at = 0;
+                for (end, rgb) in found {
+                    runs.push(Run {
+                        text: run.text[at..end].to_owned(),
+                        ..run.clone()
+                    });
+                    runs.push(Run {
+                        text: SWATCH.to_owned(),
+                        color: Some(rgb),
+                        bold: false,
+                        code: false,
+                        link: None,
+                        highlight: false,
+                        tint: None,
+                        ..run.clone()
+                    });
+                    at = end;
+                }
+                if at < run.text.len() {
+                    runs.push(Run {
+                        text: run.text[at..].to_owned(),
+                        ..run
+                    });
+                }
+            }
+            *each = runs;
+        }
+    }
+}
+
+/// Whitelisted Emojis: each emoji not on its list shows as its `:name:`
+/// in plain text.
+pub fn limit_emoji(body: &mut Body) {
+    let mut changed = false;
+    for part in &mut body.parts {
+        if part.shape == Shape::Code {
+            continue;
+        }
+        for each in each_runs(part) {
+            for run in each.iter_mut() {
+                let named = if let Some((_, name)) = &run.emoji {
+                    name.clone()
+                } else if run
+                    .link
+                    .as_deref()
+                    .and_then(backcord_core::emoji::card::target)
+                    .is_some_and(|target| {
+                        matches!(target, backcord_core::emoji::card::Target::Unicode(_))
+                    })
+                {
+                    crate::message::emoji_shortcode(&run.text)
+                } else {
+                    continue;
+                };
+                if backcord_core::extras::emoji_allowed(&run.text, &named) {
+                    continue;
+                }
+                run.text = named;
+                run.emoji = None;
+                run.link = None;
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        body.jumbo = false;
+    }
+}
+
+/// Message Colors' square, after a thin space.
+pub const SWATCH: &str = "\u{2009}\u{25a0}";
+
+/// URL Highlighter: the links whose address has one of its words are
+/// highlighted, as a search's words are.
+pub fn highlight_urls(body: &mut Body) {
+    for part in &mut body.parts {
+        for each in each_runs(part) {
+            for run in each.iter_mut() {
+                if run
+                    .link
+                    .as_deref()
+                    .is_some_and(backcord_core::extras::url_highlighted)
+                {
+                    run.highlight = true;
+                }
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

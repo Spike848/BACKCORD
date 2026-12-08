@@ -13,6 +13,8 @@ use crate::app::{App, Message, Messages};
 pub const AUTHOR_LINK: &str = "backcord:author/";
 pub const JUMP_LINK: &str = "backcord:jump/";
 pub const PINS_LINK: &str = "backcord:pins";
+/// What follows it is copied: Rich Magnet Links' Copy.
+pub const COPY_LINK: &str = "backcord:copy/";
 
 /// A link in the timeline's text was clicked: a spoiler shows, a
 /// mention or author opens their card, a jump goes to its message, a
@@ -40,6 +42,12 @@ pub fn follow_link(app: &mut App, link: &str, at: iced::Point) -> Task<Message> 
     if let Some(item) = link.strip_prefix(JUMP_LINK) {
         app.client.dispatch(Action::Jump(item.to_owned()));
         return app.sync();
+    }
+    if let Some(copied) = link.strip_prefix(COPY_LINK) {
+        app.client.dispatch(Action::Notice(
+            backcord_iced_kit::i18n::tr("Copied.").to_owned(),
+        ));
+        return Task::batch([iced::clipboard::write(copied.to_owned()), app.sync()]);
     }
     if link == PINS_LINK {
         app.client.dispatch(Action::ShowPins(true));

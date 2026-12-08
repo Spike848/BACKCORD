@@ -1342,7 +1342,8 @@ pub fn parse(value: &Value) -> Option<Message> {
     } else {
         embed::parse(&Value::Null)
     };
-    if embeds.hides.iter().any(|link| link == content.trim()) {
+    // ImageLink: the link stays over the picture it shows.
+    if !keep_image_links() && embeds.hides.iter().any(|link| link == content.trim()) {
         content.clear();
     }
     // A message of components alone shows its files only where its
@@ -3004,6 +3005,26 @@ fn timestamp_at(seconds: i64, style: Option<&str>, now: i64, format: TimestampFo
     at.format(&pattern).to_string()
 }
 
+/// ImageLink: a message of nothing but a picture's link keeps its link
+/// over the picture, rather than Discord's client's leaving it out.
+static KEEP_IMAGE_LINKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_keep_image_links(on: bool) {
+    KEEP_IMAGE_LINKS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn keep_image_links() -> bool {
+    KEEP_IMAGE_LINKS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Don't Round My Timestamps: relative times count whole units, rounded
+/// down, rather than Discord's rounding.
+static FLOOR_RELATIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_floor_relative(on: bool) {
+    FLOOR_RELATIVE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// `seconds` from now in Discord's words: `in 5 minutes`, `2 days ago`.
 /// Discord's client asks moment's `fromNow` with its thresholds for seconds
 /// and minutes moved up, so minutes count to 59 and seconds don't show:
@@ -3013,7 +3034,14 @@ fn relative(seconds: i64) -> String {
     let span = seconds.unsigned_abs() as f64;
     let days = span / 86_400.0;
     // moment's lengths of a month and a year, in days.
-    let rounded = |units: f64| units.round() as u64;
+    let floor = FLOOR_RELATIVE.load(std::sync::atomic::Ordering::Relaxed);
+    let rounded = |units: f64| {
+        if floor {
+            units.floor() as u64
+        } else {
+            units.round() as u64
+        }
+    };
     let (minutes, hours, whole_days) =
         (rounded(span / 60.0), rounded(span / 3600.0), rounded(days));
     let (months, years) = (rounded(days / 30.436_875), rounded(days / 365.242_5));

@@ -6334,8 +6334,11 @@ impl Application {
         // Block Keywords leaves out others' messages saying one of its words.
         let words = crate::extras::blocks_any() || crate::extras::hides_anyone();
         let hide_blocked = self.state.hide_blocked;
+        // Hide Messages: those hidden here until BACKCORD closes.
+        let items = crate::extras::hidden_items() > 0;
         let hidden = |message: &chat::ChatMessage| {
             (hide_blocked && message.blocked)
+                || (items && crate::extras::hides_item(&message.item))
                 || (words
                     && !message.own
                     && (crate::extras::blocks_text(&message.body)

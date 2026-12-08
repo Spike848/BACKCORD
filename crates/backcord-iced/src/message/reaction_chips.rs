@@ -76,7 +76,12 @@ pub(super) fn reactions<'a>(
     let theme = ctx.look.theme;
     let clicks = message.can_react && reacts(ctx, index) != Reacts::None;
     let mut chips = Vec::with_capacity(message.reactions.len());
-    for reaction in &message.reactions {
+    // Sort Reactions: the most used first, ties as Discord ordered them.
+    let mut reactions: Vec<&backcord_core::chat::Reaction> = message.reactions.iter().collect();
+    if ctx.layout.prefs.sort_reactions.unwrap_or(false) {
+        reactions.sort_by_key(|reaction| std::cmp::Reverse(reaction.count + reaction.burst));
+    }
+    for reaction in reactions {
         // A custom emoji's picture, as the message's own emoji have it,
         // playing when it moves.
         let custom = message

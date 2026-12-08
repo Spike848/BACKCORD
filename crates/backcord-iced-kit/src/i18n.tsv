@@ -7572,3 +7572,109 @@ Gallery	Galleria
 No pictures or videos in the messages loaded. Scroll the chat up to load older ones.	Nessuna immagine o video nei messaggi caricati. Scorri la chat verso l'alto per caricare quelli più vecchi.
 Opening the account in another window...	Apro l'account in un'altra finestra...
 Could not open another window:	Impossibile aprire un'altra finestra:
+No Edited Timestamp	Nascondi "(modificato)"
+Hides the (edited) mark under every edited message.	Nasconde la scritta (modificato) sotto ogni messaggio modificato.
+Pin Icon	Icona puntina
+Puts a pin under the messages pinned in their channel.	Mette una puntina sotto i messaggi fissati nel loro canale.
+Word Count	Conteggio parole
+Shows how many words a message has, small, under it.	Mostra in piccolo, sotto ogni messaggio, quante parole ha.
+Reply Timestamp	Orario delle risposte
+Shows when the message a reply answers was sent, on the line that quotes it.	Mostra quando è stato inviato il messaggio a cui si risponde, nella riga che lo cita.
+Tone Indicators	Indicatori di tono
+Under a message with tone indicators such as /srs or /j, says what each means.	Sotto un messaggio con indicatori di tono come /srs o /j, spiega cosa significa ciascuno.
+Rich Magnet Links	Link magnet in card
+Shows each magnet link in a message as a card with its name and size, to copy or open.	Mostra ogni link magnet di un messaggio come una card con nome e dimensione, da copiare o aprire.
+Song Link	Song Link
+Under Spotify, Apple Music, YouTube Music, Deezer, Tidal and SoundCloud links, a button that opens the song on song.link, for every other streaming service.	Sotto i link di Spotify, Apple Music, YouTube Music, Deezer, Tidal e SoundCloud, un pulsante che apre il brano su song.link, per tutti gli altri servizi di streaming.
+Sort Reactions	Ordina reazioni
+Shows a message's reactions with the most used first.	Mostra le reazioni di un messaggio con le più usate per prime.
+Custom Quick Reactions	Reazioni rapide personalizzate
+The hover bar and a message's menu offer the reactions you choose, more than three, instead of your most used.	La barra al passaggio del mouse e il menu del messaggio offrono le reazioni che scegli, più di tre, invece delle tue più usate.
+Show All Message Buttons	Mostra tutti i pulsanti del messaggio
+A message's hover bar always shows Pin, Create Thread and Reply too, without holding Shift.	La barra di un messaggio mostra sempre anche Fissa, Crea thread e Rispondi, senza tenere premuto Maiusc.
+Quick Mention	Menzione rapida
+Adds a button to a message's hover bar that mentions its author in the composer.	Aggiunge alla barra di un messaggio un pulsante che menziona l'autore nel campo di scrittura.
+Export Message	Esporta messaggio
+Adds Export Message to a message's menu: its text, author, time and attachments' links saved to a file in Downloads.	Aggiunge Esporta messaggio al menu di un messaggio: testo, autore, orario e link degli allegati salvati in un file in Download.
+Find Reply	Trova risposta
+Adds Find Reply to a message's menu: it jumps to the first reply to it among the messages loaded.	Aggiunge Trova risposta al menu di un messaggio: salta alla prima risposta tra i messaggi caricati.
+Hide Messages	Nascondi messaggi
+Adds Hide Message to a message's menu: it leaves the chat here only, until BACKCORD closes or this is turned off.	Aggiunge Nascondi messaggio al menu di un messaggio: sparisce dalla chat solo qui, finché BACKCORD non si chiude o questa opzione non viene spenta.
+Last Active	Ultima attività
+Adds Author's Last Message to a message's menu: it jumps to the newest loaded message of the same person.	Aggiunge Ultimo messaggio dell'autore al menu di un messaggio: salta al messaggio più recente caricato della stessa persona.
+Content Warning	Avviso contenuti
+Covers the messages that say one of the words you choose with a blur: a click shows them.	Copre con una sfocatura i messaggi che contengono una delle parole che scegli: un clic li mostra.
+URL Highlighter	Evidenzia URL
+Highlights the links whose address has one of the words you choose.	Evidenzia i link il cui indirizzo contiene una delle parole che scegli.
+Unindent	Togli rientro
+Takes off the indent all the lines of a code block share, so pasted code starts at the edge.	Toglie il rientro comune a tutte le righe di un blocco di codice, così il codice incollato parte dal bordo.
+More Jumbo Emoji	Più emoji giganti
+A message of nothing but emoji shows them large up to 200 rather than Discord's 30.	Un messaggio fatto solo di emoji le mostra in grande fino a 200 invece delle 30 di Discord.
+Message Colors	Colori nei messaggi
+Puts a square of the colour after each #rrggbb colour code written in a message.	Mette un quadratino del colore dopo ogni codice colore #rrggbb scritto in un messaggio.
+Don't Round My Timestamps	Non arrotondare i tempi
+Relative times in messages count whole units, rounded down: 7.6 years read as 7 years, not 8.	I tempi relativi nei messaggi contano unità intere arrotondate per difetto: 7,6 anni diventano 7 anni, non 8.
+REACTIONS	REAZIONI
+Emoji separated by spaces; the hover bar shows up to six. Empty: your six most used.	Emoji separate da spazi; la barra ne mostra fino a sei. Vuoto: le tue sei più usate.
+Words separated by commas; case doesn't matter.	Parole separate da virgole; maiuscole e minuscole non contano.
+Words separated by commas; a link whose address has one is highlighted.	Parole separate da virgole; viene evidenziato un link il cui indirizzo ne contiene una.
+Their newest messages are translated in every channel and DM, as those of the channels turned on are. User IDs separated by commas.	I loro messaggi più recenti vengono tradotti in ogni canale e DM, come quelli dei canali attivati. ID utente separati da virgole.
+Hidden by Content Warning. Click to show it.	Nascosto da Avviso contenuti. Clicca per mostrarlo.
+Open on song.link	Apri su song.link
+1 word	1 parola
+{n} words	{n} parole
+Magnet link	Link magnet
+Copied.	Copiato.
+Author's Last Message	Ultimo messaggio dell'autore
+Hide Message	Nascondi messaggio
+Saved {name}.	Salvato {name}.
+Could not export the message:	Impossibile esportare il messaggio:
+No reply to this message among those loaded.	Nessuna risposta a questo messaggio tra quelli caricati.
+Message hidden until BACKCORD closes. Turn Hide Messages off to show it again.	Messaggio nascosto finché BACKCORD non si chiude. Spegni Nascondi messaggi per mostrarlo di nuovo.
+joking	scherzo
+half joking	mezzo scherzo
+sarcastic	sarcastico
+serious	serio
+not serious	non serio
+genuine	sincero
+genuine question	domanda sincera
+positive	positivo
+negative	negativo
+platonic	platonico
+romantic	romantico
+lighthearted	scherzoso
+not mad	non arrabbiato
+a little upset	un po' turbato
+nobody here	nessuno qui
+not subtweeting	non è una frecciatina
+not at you	non ce l'ho con te
+at you	ce l'ho con te
+not being rude	non voglio essere scortese
+off topic	fuori tema
+threat	minaccia
+clickbait	acchiappaclic
+fake	falso
+quote	citazione
+lyrics	testo di canzone
+copypasta	copypasta
+metaphorically	in senso metaforico
+literally	letteralmente
+rhetorical	retorico
+teasing	presa in giro
+inside joke	battuta interna
+hyperbole	iperbole
+excited	entusiasta
+reference	riferimento
+exaggeration	esagerazione
+playful/platonic crush	cotta giocosa/platonica
+information	informazione
+not passive aggressive	non passivo-aggressivo
+passive aggressive	passivo-aggressivo
+unintentional	non intenzionale
+unrelated	non correlato
+ImageLink	ImageLink
+A message of nothing but a picture's link keeps the link over the picture, rather than leaving it out as Discord does. For messages that come from now on.	Un messaggio fatto solo del link di un'immagine mantiene il link sopra l'immagine, invece di toglierlo come fa Discord. Vale per i messaggi che arrivano da ora in poi.
+Whitelisted Emojis	Emoji consentite
+Emoji in messages show as their :name: in plain text, but those on your list.	Le emoji nei messaggi si vedono come :nome: in testo semplice, tranne quelle della tua lista.
+EMOJI	EMOJI
+Emoji or their names, separated by spaces or commas.	Emoji o i loro nomi, separati da spazi o virgole.

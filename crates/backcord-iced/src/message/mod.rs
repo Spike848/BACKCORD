@@ -36,6 +36,7 @@ pub mod hover_bar;
 mod invite;
 pub mod linked;
 mod reaction_chips;
+pub mod tc;
 
 pub use activity::ACTIVITY_CARD;
 pub use attachments::files;
@@ -181,7 +182,31 @@ pub fn message_content<'a>(
             .revealed
             .contains(&crate::stream_proof::reveal_key(&message.item))
     {
-        return veiled_row(ctx, index, message, look);
+        return veiled_row(
+            ctx,
+            index,
+            message,
+            look,
+            "Hidden by Stream Proof. Click to show it.",
+        );
+    }
+    // Content Warning: covered while it says one of the words chosen.
+    if !message.own
+        && message.notice.is_none()
+        && backcord_core::extras::content_warned(&message.body)
+        && !ctx
+            .lanes
+            .timeline
+            .revealed
+            .contains(&crate::stream_proof::reveal_key(&message.item))
+    {
+        return veiled_row(
+            ctx,
+            index,
+            message,
+            look,
+            "Hidden by Content Warning. Click to show it.",
+        );
     }
     let theme = ctx.look.theme;
     let compact = ctx.layout.prefs.compact;
@@ -302,7 +327,11 @@ pub fn message_content<'a>(
                 .size(10)
                 .color(theme.danger_text),
         );
-    } else if message.edited && message.notice.is_none() && !editing {
+    } else if message.edited
+        && message.notice.is_none()
+        && !editing
+        && !ctx.layout.prefs.no_edited.unwrap_or(false)
+    {
         content = content.push(
             text(backcord_iced_kit::i18n::tr("(edited)"))
                 .size(10)
@@ -328,6 +357,12 @@ pub fn message_content<'a>(
     }
     if !editing && let Some(translation) = crate::translate::under(ctx, &message.item) {
         content = content.push(translation);
+    }
+    // Tone Indicators, Rich Magnet Links, Song Link, Pin Icon, Word Count.
+    if !editing {
+        for line in tc::under(ctx, message) {
+            content = content.push(line);
+        }
     }
     let gallery = Gallery::of(
         &message.attachments,
@@ -482,6 +517,7 @@ fn veiled_row<'a>(
     index: usize,
     message: &'a ChatMessage,
     look: &'a RowLook,
+    tip: &'static str,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let size = text_size(ctx);
@@ -527,10 +563,7 @@ fn veiled_row<'a>(
     .style(|_, _| button::Style::default());
     let veil = iced::widget::tooltip(
         veil,
-        controls::tip(
-            theme,
-            backcord_iced_kit::i18n::tr("Hidden by Stream Proof. Click to show it."),
-        ),
+        controls::tip(theme, backcord_iced_kit::i18n::tr(tip)),
         iced::widget::tooltip::Position::Top,
     );
     let gutter = gutter(ctx, index, message, look, false);
@@ -764,6 +797,23 @@ fn reply_line<'a>(
                     .color(reply.color.map_or(theme.secondary, hex))
                     .wrapping(text::Wrapping::None),
             );
+        // Reply Timestamp: when the message it answers was sent.
+        if ctx.layout.prefs.reply_timestamp.unwrap_or(false)
+            && let Some(sent) = reply.item.as_deref().and_then(tc::sent_of)
+        {
+            let now = backcord_core::clock::now_ms() / 1000;
+            line = line.push(
+                text(backcord_core::clock::sent(
+                    sent,
+                    now,
+                    ctx.layout.prefs.twelve_hour_clock,
+                    false,
+                ))
+                .size(11)
+                .color(theme.muted)
+                .wrapping(text::Wrapping::None),
+            );
+        }
         // The tag the author wears, a little smaller than a message's.
         if let Some(tag) = ctx.state.cosmetics.tag(reply.tag.as_ref()) {
             let size = 12.0 * 0.9;
