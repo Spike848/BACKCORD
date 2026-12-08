@@ -61,6 +61,7 @@ pub mod oauth;
 pub mod opus;
 pub mod own_activity;
 pub mod peek;
+pub mod people_plus;
 pub mod platforms;
 pub mod plugin_feed;
 pub mod priority;

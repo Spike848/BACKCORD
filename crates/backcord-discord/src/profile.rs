@@ -595,6 +595,11 @@ pub fn parse(value: &Value, guild: Option<&str>) -> Option<Profile> {
             .or_else(|| text(&user["banner"]))
             .map(|hash| ready::banner(&id, hash)),
     };
+    // User Messages Pronouns: their messages show what it says.
+    crate::people_plus::learn_pronouns(
+        &id,
+        text(&server["pronouns"]).or_else(|| text(&own["pronouns"])),
+    );
     Some(Profile {
         name,
         username: user["username"].as_str().unwrap_or_default().to_owned(),

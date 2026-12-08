@@ -1666,14 +1666,21 @@ impl Tracker {
     pub(super) fn preview(&mut self, message: &Message) -> bool {
         let channel = &message.channel_id;
         let peeking = crate::peek::on();
-        let Some(request) = self
-            .private
-            .iter()
-            .find(|private| private.id == *channel)
-            .map(|private| private.request)
-        else {
+        let Some(private) = self.private.iter().find(|private| private.id == *channel) else {
             return false;
         };
+        let request = private.request;
+        // Streaks: a day this account or the other person wrote here.
+        if !private.group
+            && !request
+            && let [person] = private.recipients.as_slice()
+        {
+            crate::people_plus::saw_dm(
+                person,
+                crate::message::snowflake_ms(&message.id),
+                message.author_id == self.me,
+            );
+        }
         if !request && !peeking {
             return false;
         }

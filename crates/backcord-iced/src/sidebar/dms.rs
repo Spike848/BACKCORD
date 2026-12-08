@@ -155,6 +155,17 @@ impl<'a> super::View<'a> {
         if room.call {
             face = face.push(self.cx.look.glyph(Icon::Phone, 16, theme.live));
         }
+        // Streaks: the days in a row you both wrote here.
+        if let Some(days) = room.streak {
+            face = face.push(iced::widget::tooltip(
+                text(format!("🔥{days}")).size(12).color(theme.secondary),
+                controls::tip(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Days in a row you both wrote here"),
+                ),
+                iced::widget::tooltip::Position::Top,
+            ));
+        }
         // Ghosted: they wrote last, and haven't had an answer.
         if room.ghost {
             face = face.push(iced::widget::tooltip(

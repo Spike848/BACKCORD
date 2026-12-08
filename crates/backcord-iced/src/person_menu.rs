@@ -419,6 +419,7 @@ pub fn choose_person(
         MenuChoice::LocalName => Some(ask(PersonAsk::LocalName)),
         MenuChoice::LocalNote => Some(ask(PersonAsk::LocalNote)),
         MenuChoice::LocalFlag => Some(ask(PersonAsk::LocalFlag)),
+        MenuChoice::LocalLook(look) => Some(ask(PersonAsk::LocalLook(look))),
         MenuChoice::NameHistory => Some(ask(PersonAsk::NameHistory)),
         MenuChoice::Unfriend => Some(ask(PersonAsk::Unfriend)),
         MenuChoice::Block => Some(ask(PersonAsk::Block)),
@@ -567,7 +568,9 @@ impl Dialog {
                     return Task::none();
                 }
                 // User Flags: the timeline's rows show the new label.
-                let relabel = dialog.ask == PersonAsk::LocalFlag;
+                let relabel = matches!(dialog.ask, PersonAsk::LocalFlag | PersonAsk::LocalLook(_));
+                // The people plug-ins' looks show in the lists too.
+                let relook = matches!(dialog.ask, PersonAsk::LocalLook(_));
                 if dialog.ask == PersonAsk::Call && self.ticked {
                     cx.dispatch(Action::SkipCallPrompt(true));
                     cx.keep("skip_call_prompt", true);
@@ -576,6 +579,9 @@ impl Dialog {
                 cx.dispatch(Action::AnswerPerson(text));
                 if relabel {
                     cx.request(Request::Changed(crate::ctx::Pref::Rows));
+                }
+                if relook {
+                    cx.request(Request::Changed(crate::ctx::Pref::Lists));
                 }
             }
             Event::Close => cx.dispatch(Action::ClosePersonDialog),
@@ -883,6 +889,7 @@ fn prompt(state: &AppState, dialog: &backcord_core::application::PersonDialog) -
             backcord_iced_kit::i18n::tr("Save"),
             false,
         ),
+        PersonAsk::LocalLook(look) => crate::people_plus::prompt(look, name),
         PersonAsk::Nickname => (
             backcord_iced_kit::i18n::t(format!("Nickname for {name}")),
             backcord_iced_kit::i18n::tr(
@@ -1097,6 +1104,7 @@ pub(crate) fn acts(choice: MenuChoice) -> bool {
             | MenuChoice::CopyProfileColors
             | MenuChoice::LocalNote
             | MenuChoice::LocalFlag
+            | MenuChoice::LocalLook(_)
             | MenuChoice::DisableVideo
     )
 }
@@ -1214,6 +1222,7 @@ pub(crate) fn discord_rank(choice: MenuChoice) -> u8 {
         | MenuChoice::LocalName
         | MenuChoice::LocalNote
         | MenuChoice::LocalFlag
+        | MenuChoice::LocalLook(_)
         | MenuChoice::NameHistory => 6,
         MenuChoice::EditServerProfile => 7,
         MenuChoice::RemoveFromGroup => 8,

@@ -138,6 +138,8 @@ pub enum Event {
     LoadSet(usize),
     KeepSet,
     ForgetSet(usize),
+    /// Server Profiles Toolbox: copy, paste or reset the profile.
+    Toolbox(crate::people_plus::Tool),
     Nitro,
     CopyId,
     Status,
@@ -749,6 +751,10 @@ impl Editor {
                 }
                 let sets = sets.clone();
                 cx.keep("profile_set_list", sets);
+            }
+            Event::Toolbox(tool) => {
+                editor.editing = None;
+                crate::people_plus::use_tool(tool, cx);
             }
             Event::Nitro => cx.dispatch(Action::UnlockNitro),
             Event::CopyId => {

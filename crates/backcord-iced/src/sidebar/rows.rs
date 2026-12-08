@@ -92,6 +92,8 @@ pub struct Room {
     pub kinds: Vec<&'static str>,
     /// Ghosted: a DM whose latest message is the other person's.
     pub ghost: bool,
+    /// Streaks: the days in a row both wrote in a DM, from two.
+    pub streak: Option<u32>,
 }
 
 /// What the plugins add to the rows, as their settings say.
@@ -958,6 +960,11 @@ pub(super) fn room_row(state: &AppState, room: &ChatRoom, made: &Made<'_>) -> Ro
                 .preview
                 .as_deref()
                 .is_some_and(|preview| !preview.own && !preview.text.is_empty()),
+        streak: room
+            .person
+            .as_deref()
+            .filter(|_| room.direct && !room.request && room.network == Network::Discord)
+            .and_then(backcord_core::backcord_discord::people_plus::streak),
     }
 }
 

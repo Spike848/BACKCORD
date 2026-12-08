@@ -830,6 +830,9 @@ pub struct Prefs {
     /// key, and their texts by key.
     pub tweaks: BTreeMap<String, bool>,
     pub tweak_texts: BTreeMap<String, String>,
+    /// The people plug-ins kept on this PC (`settings/pages/people_plus.rs`):
+    /// on or off by key.
+    pub people_plus: BTreeMap<String, bool>,
     /// Favorite Media.
     pub favorite_media: Option<bool>,
     /// Collapsible UI: on, and what Focus View hides beside the server list:

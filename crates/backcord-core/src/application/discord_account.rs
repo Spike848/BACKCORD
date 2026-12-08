@@ -502,6 +502,7 @@ impl Application {
                 let kept = String::new();
                 Some(kept)
             }
+            PersonAsk::LocalLook(look) => Some(crate::people_plus::kept(look, &user)),
             PersonAsk::Call | PersonAsk::Unfriend | PersonAsk::Block => Some(String::new()),
             PersonAsk::ServerNickname | PersonAsk::Timeout | PersonAsk::Kick | PersonAsk::Ban => {
                 return vec![];
@@ -568,6 +569,12 @@ impl Application {
                 } else {
                     backcord_discord::local_notes::FLAGS.set(&user, &text);
                 }
+                self.state.person_dialog = None;
+                self.state.people_changed();
+                return vec![];
+            }
+            PersonAsk::LocalLook(look) => {
+                crate::people_plus::keep(look, &user, &text);
                 self.state.person_dialog = None;
                 self.state.people_changed();
                 return vec![];
@@ -665,6 +672,8 @@ impl Application {
         &mut self,
         snapshot: Arc<backcord_discord::service::Snapshot>,
     ) -> Vec<Effect> {
+        // I Remember You: who and which servers it has now.
+        crate::people_plus::remember(&snapshot);
         self.state.discord_online = snapshot.status == backcord_discord::service::Status::Online;
         if let Some(account) = &snapshot.account {
             self.state.account_username =

@@ -380,6 +380,9 @@ pub enum PersonAsk {
     LocalNote,
     /// User Flags: a label only this account sees, by their messages.
     LocalFlag,
+    /// User PFP, Edit Users, Disguise and Friend Tags: a look of theirs
+    /// only this account sees.
+    LocalLook(crate::people_plus::LocalLook),
     /// Name History: the names they went by, to read.
     NameHistory,
     Unfriend,

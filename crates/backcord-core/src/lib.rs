@@ -103,6 +103,7 @@ pub mod activity_host;
 pub mod friend_link;
 pub mod local_media;
 pub mod narrator;
+pub mod people_plus;
 pub mod perf;
 #[cfg(feature = "discord")]
 pub mod pitch;

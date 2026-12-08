@@ -47,6 +47,9 @@ pub struct Shown {
     pub relations: bool,
     /// User Flags: the labels this account gave people.
     pub flags: bool,
+    /// User Messages Pronouns and Message Listening Cover.
+    pub pronouns: bool,
+    pub covers: bool,
 }
 
 impl Shown {
@@ -66,6 +69,8 @@ impl Shown {
             new_users: prefs.new_user_indicator.unwrap_or(false),
             relations: prefs.relationship_indicators.unwrap_or(false),
             flags: prefs.user_flags.unwrap_or(false),
+            pronouns: crate::settings::people_plus::Switch::Pronouns.on(prefs),
+            covers: crate::settings::people_plus::Switch::ListeningCover.on(prefs),
         }
     }
 
@@ -76,6 +81,8 @@ impl Shown {
             || self.new_users
             || self.relations
             || self.flags
+            || self.pronouns
+            || self.covers
     }
 
     /// Whether Staff Tags marks `staff`.
@@ -102,6 +109,11 @@ pub struct AuthorTags {
     pub bond: Option<Bond>,
     /// User Flags: the label this account gave them.
     pub flag: Option<String>,
+    /// User Messages Pronouns: theirs, as their profile said.
+    pub pronouns: Option<String>,
+    /// Message Listening Cover: the cover of what they listen to, and the
+    /// song.
+    pub cover: Option<(String, String)>,
 }
 
 /// How this account stands with someone, as Relationship Indicators marks.
@@ -197,6 +209,14 @@ pub fn author_tags(
         flag: shown
             .flags
             .then(|| backcord_core::backcord_discord::local_notes::FLAGS.of(user))
+            .flatten(),
+        pronouns: shown
+            .pronouns
+            .then(|| backcord_core::backcord_discord::people_plus::pronouns(user))
+            .flatten(),
+        cover: shown
+            .covers
+            .then(|| crate::people_plus::listening_cover(&app.state, user))
             .flatten(),
     };
     (tags != AuthorTags::default()).then(|| Arc::new(tags))
@@ -390,6 +410,8 @@ mod tests {
             new_users: false,
             relations: false,
             flags: false,
+            pronouns: false,
+            covers: false,
         };
         assert_eq!(
             author_tags(&app, general, &Shown::default(), &said("1", "Al")),

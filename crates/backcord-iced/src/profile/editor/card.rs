@@ -66,6 +66,15 @@ pub(super) fn editor_middle<'a>(
     if ctx.layout.prefs.profile_sets.unwrap_or(false) {
         body = body.push(profile_sets(ctx, main, inks));
     }
+    // Server Profiles Toolbox: copy, paste and reset.
+    if crate::settings::people_plus::Switch::ServerProfilesToolbox.on(&ctx.layout.prefs) {
+        body = body.push(crate::people_plus::toolbox(
+            ctx,
+            main,
+            heading(main, backcord_iced_kit::i18n::tr("Profile Toolbox"), inks),
+            |tool| message(Event::Toolbox(tool)),
+        ));
+    }
     let profile = editor.shown.look.profile();
     if profile.created.is_some() || profile.joined.is_some() {
         body = body.push(

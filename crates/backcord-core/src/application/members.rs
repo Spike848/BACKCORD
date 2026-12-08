@@ -384,6 +384,7 @@ impl Application {
             if crate::extras::user_flags() {
                 choices.push(MenuChoice::LocalFlag);
             }
+            choices.extend(crate::people_plus::menu_choices());
             #[cfg(feature = "discord")]
             if backcord_discord::name_history::on() {
                 choices.push(MenuChoice::NameHistory);

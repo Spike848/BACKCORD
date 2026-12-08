@@ -304,6 +304,14 @@ impl Quick {
             self.made_for = Some(made_for);
             return;
         }
+        // Friend Tags: & and a tag lists the people with it.
+        if backcord_core::backcord_discord::people_plus::tags_on()
+            && let Some(rest) = query.trim_start().strip_prefix('&')
+        {
+            self.places = crate::people_plus::tag_places(state, rest);
+            self.made_for = Some(made_for);
+            return;
+        }
         // Each channel's server, found once.
         let servers: std::collections::HashMap<&str, &str> = state
             .servers

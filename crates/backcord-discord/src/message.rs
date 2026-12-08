@@ -2239,7 +2239,8 @@ impl Names {
     /// Changes whenever what [`Names::name`], [`Names::avatar`],
     /// [`Names::roles`] or [`Names::render`] give may have.
     pub fn version(&self) -> u64 {
-        self.version
+        // What the people plug-ins show changes it too.
+        self.version.wrapping_add(crate::people_plus::generation())
     }
 
     pub fn learn_user(&mut self, user: &Value) {
@@ -2551,6 +2552,14 @@ impl Names {
 
     /// A user's display name or username, outside any server.
     pub fn user_name(&self, user: &str) -> Option<&str> {
+        // Disguise: the name of the person they show as.
+        match crate::people_plus::disguise(user) {
+            Some(other) => self.user_name_of(&other),
+            None => self.user_name_of(user),
+        }
+    }
+
+    fn user_name_of(&self, user: &str) -> Option<&str> {
         let user = id(user)?;
         self.touch(user);
         crate::local_names::get(user).or_else(|| self.users.get(&user).map(String::as_str))
@@ -2563,11 +2572,25 @@ impl Names {
 
     /// A member's nickname in a server, when they set one.
     pub fn nickname(&self, guild: &str, user: &str) -> Option<&str> {
+        match crate::people_plus::disguise(user) {
+            Some(other) => self.nickname_of(guild, &other),
+            None => self.nickname_of(guild, user),
+        }
+    }
+
+    fn nickname_of(&self, guild: &str, user: &str) -> Option<&str> {
         let key = member_key(guild, user)?;
         crate::local_names::get(key.1).or_else(|| self.nicknames.get(&key).map(String::as_str))
     }
 
     pub fn name(&self, guild: &str, user: &str) -> Option<&str> {
+        match crate::people_plus::disguise(user) {
+            Some(other) => self.name_of(guild, &other),
+            None => self.name_of(guild, user),
+        }
+    }
+
+    fn name_of(&self, guild: &str, user: &str) -> Option<&str> {
         let user_id = id(user)?;
         self.touch(user_id);
         if let Some(local) = crate::local_names::get(user_id) {
@@ -2582,6 +2605,13 @@ impl Names {
     /// The address of the avatar Discord shows for a user: their server
     /// avatar in `guild`, else their own, else a default one.
     pub fn avatar(&self, guild: Option<&str>, user: &str) -> String {
+        // Disguise: the avatar of the person they show as; User PFP and
+        // Edit Users: the one chosen here for them.
+        let disguised = crate::people_plus::disguise(user);
+        let user = disguised.as_deref().unwrap_or(user);
+        if let Some(local) = crate::people_plus::avatar(user) {
+            return local;
+        }
         let user_id = id(user);
         if let Some(user_id) = user_id {
             self.touch(user_id);
@@ -4200,6 +4230,34 @@ mod tests {
         names.learn_message(Some("10"), &post(Some("Annie")));
         assert_eq!(names.version(), 1);
         assert_eq!(names.name("10", "7"), Some("Annie"));
+    }
+
+    #[test]
+    fn disguise_and_local_avatars_change_what_names_give() {
+        use crate::people_plus as plus;
+        let mut names = Names::default();
+        names.learn_user(
+            &json!({"id": "9201", "username": "ann", "global_name": "Ann", "avatar": "a"}),
+        );
+        names.learn_user(
+            &json!({"id": "9202", "username": "bob", "global_name": "Bob", "avatar": "b"}),
+        );
+        plus::set_on(true, true, true, true, false);
+        let before = names.version();
+        plus::DISGUISES.set("9201", "9202");
+        assert_ne!(names.version(), before, "what showed is out of date");
+        assert_eq!(names.user_name("9201"), Some("Bob"));
+        assert_eq!(names.name("10", "9201"), Some("Bob"));
+        assert!(names.avatar(None, "9201").contains("/avatars/9202/b"));
+        plus::DISGUISES.set("9201", "");
+        assert_eq!(names.user_name("9201"), Some("Ann"));
+        plus::AVATARS.set("9201", "https://i.imgur.com/ann.gif");
+        assert_eq!(
+            names.avatar(Some("10"), "9201"),
+            "https://i.imgur.com/ann.gif"
+        );
+        plus::AVATARS.set("9201", "");
+        assert!(names.avatar(None, "9201").contains("/avatars/9201/a"));
     }
 
     #[test]

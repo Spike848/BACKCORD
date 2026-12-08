@@ -123,6 +123,7 @@ mod overlay;
 mod paint;
 mod palette;
 mod people;
+mod people_plus;
 mod perf;
 mod permissions;
 mod person_menu;

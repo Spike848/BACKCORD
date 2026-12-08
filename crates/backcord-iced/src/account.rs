@@ -211,6 +211,9 @@ pub enum Event {
     Reconnect,
     /// Mic Test Button: Settings' mic test, from the account card.
     MicTest,
+    /// Account Panel Server Profile: this account's profile as the
+    /// server open shows it.
+    ServerProfile,
 }
 
 pub fn update(app: &mut App, event: Event) -> iced::Task<Message> {
@@ -247,6 +250,15 @@ pub fn update(app: &mut App, event: Event) -> iced::Task<Message> {
         Event::MicTest => {
             let [open, test] = crate::settings::mic_test_messages();
             return app.update(open).chain(iced::Task::done(test));
+        }
+        Event::ServerProfile => {
+            if let Some(me) = app.client.state().discord_user.clone() {
+                app.client
+                    .dispatch(backcord_core::application::Action::ShowProfile {
+                        user: me,
+                        large: true,
+                    });
+            }
         }
     }
     app.sync()
@@ -378,6 +390,13 @@ fn account_row<'a>(ctx: crate::ctx::Ctx<'a>, docked: bool) -> Element<'a, Messag
     )
     .on_enter(Message::Account(Event::Point(true)))
     .on_exit(Message::Account(Event::Point(false)));
+    // Account Panel Server Profile: a right click shows the server's view.
+    let names = if crate::settings::people_plus::Switch::AccountServerProfile.on(&ctx.layout.prefs)
+    {
+        names.on_right_press(Message::Account(Event::ServerProfile))
+    } else {
+        names
+    };
     let names = match open.clone() {
         Some(open) => names
             .on_press(open)
