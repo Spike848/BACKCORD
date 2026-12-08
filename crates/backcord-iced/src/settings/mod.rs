@@ -211,6 +211,36 @@ impl Section {
         }
     }
 
+    /// The name its page's folded sections are kept by.
+    fn key(self) -> &'static str {
+        match self {
+            Section::Account => "account",
+            Section::PasswordSecurity => "password-security",
+            Section::AccountStatus => "account-status",
+            Section::Voice => "voice",
+            Section::Messages => "messages",
+            Section::Notifications => "notifications",
+            Section::Discord => "blocked",
+            Section::Advanced => "advanced",
+            Section::Security => "security",
+            Section::Appearance => "themes",
+            Section::Performance => "performance",
+            Section::Games => "games",
+            Section::Privacy => "privacy",
+            Section::ActivityPrivacy => "activity-privacy",
+            Section::Clips => "clips",
+            Section::Overlay => "overlay",
+            Section::Keybinds => "keybinds",
+            Section::Language => "language",
+            Section::About => "updates",
+            Section::Extras => "plugins",
+            Section::Connections => "connections",
+            Section::AuthorizedApps => "authorized-apps",
+            Section::ServerBoost => "server-boost",
+            Section::GiftInventory => "gift-inventory",
+        }
+    }
+
     /// The page's title in the header.
     fn title(self) -> &'static str {
         match self {
@@ -324,6 +354,11 @@ impl Section {
 /// BACKCORD gives them.
 const LINKED: &str = "Activities & Authorizations";
 const LINKED_PAGES: [Section; 2] = [Section::Connections, Section::AuthorizedApps];
+
+/// The key the column's `group` is kept folded by.
+pub fn nav_key(group: &str) -> String {
+    crate::form::fold_key("nav", group)
+}
 
 /// The pages Account folds under it in the column, as Discord's does.
 const ACCOUNT_PAGES: [Section; 3] = [
@@ -535,6 +570,8 @@ pub enum Event {
     /// Account's row folds its pages away, or unfolds them and shows Account
     /// Info.
     FoldAccount,
+    /// Fold or unfold a section of Settings, by the key it's kept by.
+    Fold(String),
     /// Opens them on the section last shown, as the account card's cog
     /// does.
     Reopen,
@@ -856,6 +893,16 @@ impl Settings {
                     return self.show(Section::Account, cx);
                 }
                 self.account_folded = true;
+            }
+            Event::Fold(key) => {
+                let folded = &mut cx.layout.prefs.folded_settings;
+                if let Some(at) = folded.iter().position(|one| *one == key) {
+                    folded.remove(at);
+                } else {
+                    folded.push(key);
+                }
+                let folded = folded.clone();
+                cx.keep("folded_settings", folded);
             }
             // The root opens them on the section kept, open or not.
             Event::Reopen => {}
@@ -1535,6 +1582,13 @@ impl<'a> Page<'a> {
         let settings = self.s;
         let theme = self.cx.look.theme;
         let section = settings.section();
+        // The page's sections fold while it's built, open during a search.
+        let folding = crate::form::Folding::begin(
+            self.cx.look,
+            section.key(),
+            &self.cx.layout.prefs.folded_settings,
+            !settings.query.trim().is_empty(),
+        );
         let page = match section {
             Section::Account => self.account_page(),
             Section::PasswordSecurity => self.password_security_page(),
@@ -1561,6 +1615,7 @@ impl<'a> Page<'a> {
             Section::ServerBoost => self.server_boost_page(),
             Section::GiftInventory => self.gift_inventory_page(),
         };
+        drop(folding);
         let line = bar(theme.line, Length::Fill, 1);
         let header = column![
             row![
@@ -1703,22 +1758,48 @@ impl<'a> Page<'a> {
         .padding([0, 16]);
         let query = settings.query.to_lowercase();
         let mut entries = column![];
+        let folded_groups = &self.cx.layout.prefs.folded_settings;
         for (index, (group, sections)) in GROUPS.iter().enumerate() {
+            // A group folds under its name with a click; a search shows
+            // every group's sections that match, with no names.
+            let key = nav_key(group);
+            let folded = query.is_empty() && folded_groups.contains(&key);
             if query.is_empty() {
-                entries = entries.push(
-                    container(
+                let chevron = if folded {
+                    Icon::ChevronRight
+                } else {
+                    Icon::ChevronDown
+                };
+                let name = button(
+                    row![
+                        self.cx.look.glyph(chevron, 12, theme.muted),
                         text(backcord_iced_kit::i18n::tr(group))
                             .size(12)
-                            .color(theme.muted),
-                    )
-                    .padding(iced::Padding {
-                        top: if index == 0 { 0.0 } else { 16.0 },
-                        left: 8.0,
-                        ..iced::Padding::ZERO
-                    })
-                    .height(if index == 0 { 24.0 } else { 40.0 })
-                    .align_y(Alignment::Center),
+                            .color(theme.muted)
+                            .wrapping(text::Wrapping::None),
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center)
+                    .height(Length::Fill),
+                )
+                .padding([0, 4])
+                .width(Length::Fill)
+                .height(24)
+                .on_press(Message::Settings(Event::Fold(key)))
+                .style(controls::lit_style(None, theme.wash(0.06), 4.0));
+                entries = entries.push(
+                    container(name)
+                        .padding(iced::Padding {
+                            top: if index == 0 { 0.0 } else { 16.0 },
+                            left: 4.0,
+                            ..iced::Padding::ZERO
+                        })
+                        .height(if index == 0 { 24.0 } else { 40.0 })
+                        .align_y(Alignment::Center),
                 );
+            }
+            if folded {
+                continue;
             }
             if index == 0 {
                 entries = entries.push(self.account_rows(&query));
