@@ -958,6 +958,8 @@ impl App {
             if !alert.call && !alert.relationship && alert.friend.is_none() && !self.lock.locked {
                 tasks.push(crate::overlay::noted(self, &alert.title, &alert.body));
             }
+            // BUZZ!: a buzz shakes the window.
+            tasks.push(crate::mq2::buzz_alert(self, &alert));
             tasks.push(self.alert(alert));
         }
         self.clear_read_notifications();

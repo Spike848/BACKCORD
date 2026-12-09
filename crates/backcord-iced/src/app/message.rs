@@ -249,6 +249,8 @@ pub enum Message {
     Mp6(crate::mp6::Event),
     /// The mq1 plug-ins' answers and Image Markup's dialog (`mq1.rs`).
     Mq1(crate::mq1::Event),
+    /// What the plug-ins of `mq2.rs` ask and are told.
+    Mq2(crate::mq2::Event),
     /// The status plug-ins' ticks and buttons (`status_plugins.rs`).
     StatusPlugins(crate::status_plugins::Event),
     /// The voice plug-ins' clock (`mp4_voice.rs`).

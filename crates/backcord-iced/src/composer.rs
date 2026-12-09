@@ -422,6 +422,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             if pasted.is_some() {
                 let draft = writing(app.ctx(), which);
+                // Auto Code Block: code goes in a block naming its language.
+                let pasted = if plain {
+                    pasted
+                } else {
+                    let (text, caret) = (draft.text(), draft.caret());
+                    let before = text.get(..caret).unwrap_or(&text);
+                    crate::mq2::pasted(&app.layout.prefs, before, pasted)
+                };
                 draft.act(MenuEdit::Paste, pasted);
                 let (text, caret) = (draft.text(), draft.caret());
                 edited(app, which, text, caret);
@@ -904,7 +912,12 @@ fn plus(app: &mut App) -> Task<Message> {
     let too_long = look.count.is_some_and(Count::over);
     let anonli = crate::anonli::ready(&app.layout.prefs);
     let file_hosts = app.layout.prefs.file_hosts.unwrap_or(false);
-    if !look.plus && !too_long && !anonli && !file_hosts {
+    if !look.plus
+        && !too_long
+        && !anonli
+        && !file_hosts
+        && !crate::mq2::has_rows(&app.layout.prefs, app.client.state())
+    {
         return crate::uploads::attach(app);
     }
     let mut rows = vec![MenuRow {
@@ -993,6 +1006,7 @@ fn plus(app: &mut App) -> Task<Message> {
         });
     }
     rows.extend(crate::mp2_actions::composer_rows(app));
+    rows.extend(crate::mq2::composer_rows(app));
     let at = iced::Point::new(
         crate::conversation::chat_left(app) + GUTTER + 10.0,
         composer_top(app) - 8.0,
@@ -1794,7 +1808,8 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
         (look.attach || look.plus).then_some(Message::Write(Event::Plus)),
     );
     // Better Upload Button, in Plugins: a right click opens the menu.
-    let plus: Element<'_, Message> = if ctx.layout.prefs.better_upload.unwrap_or(false) && look.plus
+    let plus: Element<'_, Message> = if ctx.layout.prefs.better_upload.unwrap_or(false)
+        && (look.plus || crate::mq2::has_rows(&ctx.layout.prefs, ctx.state))
     {
         iced::widget::mouse_area(plus)
             .on_right_press(Message::Write(Event::PlusMenu))

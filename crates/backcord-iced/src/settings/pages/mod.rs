@@ -78,6 +78,7 @@ pub mod mp2_plugins;
 pub mod mp3_plugins;
 pub mod mp6_plugins;
 pub mod mq1_plugins;
+pub mod mq2_plugins;
 mod notifications;
 mod notify_plugins;
 pub mod presence_plugins;
@@ -165,6 +166,8 @@ pub enum Pref {
     Mp6(mp6_plugins::Setting),
     /// One of `mq1_plugins.rs`'s switch or setting.
     Mq1(mq1_plugins::Setting),
+    /// The switches and settings of `mq2_plugins.rs`.
+    Mq2(mq2_plugins::Setting),
     /// A status or rich presence plug-in's switch or setting
     /// (`presence_plugins.rs`).
     Presence(presence_plugins::Setting),
@@ -767,6 +770,7 @@ impl Settings {
             Pref::Tools(setting) => tool_plugins::set(setting, cx),
             Pref::Mp6(setting) => mp6_plugins::set(setting, cx),
             Pref::Mq1(setting) => mq1_plugins::set(setting, cx),
+            Pref::Mq2(setting) => mq2_plugins::set(setting, cx),
             Pref::Presence(setting) => presence_plugins::set(setting, cx),
             Pref::GameMode(on) => {
                 prefs.game_mode = Some(on);
