@@ -1,4 +1,4 @@
-//! The small plug-ins of the missing-features list, part 3: No Minimum Window Size, Date Viewer, Zoom per Account, Chat Bubbles, Server Labels, Confetti, Colour Labels.
+//! The small plug-ins of the missing-features list, part 3: No Minimum Window Size, Date Viewer, Zoom per Account, Chat Bubbles, Server Labels, Confetti, Colour Labels, Muted Badges.
 //! Each is off unless turned on. Kept in `layout.json` as `mp3_on` and
 //! `mp3_text`, by key; what they do is the window's (`crate::mp3` and the
 //! other `mp3_*` modules).
@@ -21,15 +21,40 @@ pub enum Mp3 {
     ServerLabels,
     Confetti,
     ColorLabels,
+    MutedBadges,
 }
 
 /// Date Viewer's options, switches kept in `mp3_text`.
 pub const DATE_SECONDS: &str = "date_seconds";
 /// Confetti's words, apart by commas.
 pub const CONFETTI_WORDS: &str = "confetti_words";
+/// Muted Badges' choices, each a switch kept in `mp3_text` as "1" or "0",
+/// with its label and whether it's on until chosen.
+pub const MUTED_CHOICES: [(&str, &str, bool); 4] = [
+    (
+        "muted_no_channel_mentions",
+        "Hide mention badges of muted channels",
+        true,
+    ),
+    (
+        "muted_no_server_mentions",
+        "Hide mention badges of muted servers",
+        false,
+    ),
+    (
+        "muted_server_unread",
+        "Show the unread dot on muted servers",
+        false,
+    ),
+    (
+        "muted_server_voice",
+        "Show who is in voice on muted servers",
+        false,
+    ),
+];
 
 impl Mp3 {
-    pub const ALL: [Mp3; 7] = [
+    pub const ALL: [Mp3; 8] = [
         Mp3::SmallWindow,
         Mp3::DateViewer,
         Mp3::AccountZoom,
@@ -37,6 +62,7 @@ impl Mp3 {
         Mp3::ServerLabels,
         Mp3::Confetti,
         Mp3::ColorLabels,
+        Mp3::MutedBadges,
     ];
 
     /// Its key in `mp3_on`.
@@ -49,6 +75,7 @@ impl Mp3 {
             Mp3::ServerLabels => "server_labels",
             Mp3::Confetti => "confetti",
             Mp3::ColorLabels => "color_labels",
+            Mp3::MutedBadges => "muted_badges",
         }
     }
 
@@ -61,6 +88,7 @@ impl Mp3 {
             Mp3::ServerLabels => "Server Labels",
             Mp3::Confetti => "Confetti",
             Mp3::ColorLabels => "Colour Labels",
+            Mp3::MutedBadges => "Muted Badges",
         }
     }
 
@@ -87,6 +115,9 @@ impl Mp3 {
             Mp3::ColorLabels => {
                 "Gives a server, a channel or a DM a colour of your own from its menu, Colour Label: a dot on a server's icon, the name's colour for a channel or DM. Only you see them."
             }
+            Mp3::MutedBadges => {
+                "Chooses what muted channels and servers still show: their mention badges, a muted server's unread dot and its voice speaker. Its settings say which."
+            }
         }
     }
 
@@ -96,12 +127,13 @@ impl Mp3 {
             Mp3::DateViewer => PluginGroup::People,
             Mp3::ChatBubbles | Mp3::Confetti => PluginGroup::Reading,
             Mp3::ServerLabels | Mp3::ColorLabels => PluginGroup::Servers,
+            Mp3::MutedBadges => PluginGroup::Notifications,
         }
     }
 
     /// Whether its card has a gear.
     fn has_settings(self) -> bool {
-        matches!(self, Mp3::DateViewer | Mp3::Confetti)
+        matches!(self, Mp3::DateViewer | Mp3::Confetti | Mp3::MutedBadges)
     }
 }
 
@@ -118,6 +150,21 @@ pub fn text<'p>(prefs: &'p Prefs, key: &str) -> &'p str {
 /// Whether `key`, one of a plug-in's switches kept in `mp3_text`, is on.
 pub fn flag(prefs: &Prefs, key: &str) -> bool {
     !text(prefs, key).is_empty()
+}
+
+/// Whether Muted Badges' choice `key` is on: as chosen, else as it starts.
+/// Off while the plug-in is.
+pub fn muted_choice(prefs: &Prefs, key: &str) -> bool {
+    if !is_on(prefs, Mp3::MutedBadges) {
+        return false;
+    }
+    match text(prefs, key) {
+        "1" => true,
+        "0" => false,
+        _ => MUTED_CHOICES
+            .iter()
+            .any(|(choice, _, starts)| *choice == key && *starts),
+    }
 }
 
 /// One of these plug-ins' settings changed.
@@ -210,6 +257,25 @@ impl<'a> Page<'a> {
                     tr("Words or emoji apart by commas; a word counts as a whole word, in capitals or not. Empty, the ones shown. Your own messages count too."),
                 ));
             }
+            Mp3::MutedBadges => {
+                options.push(form::heading(theme, tr("MUTED CHANNELS AND SERVERS")));
+                for (key, label, _) in MUTED_CHOICES {
+                    let chosen = muted_choice(prefs, key);
+                    let next = if chosen { "0" } else { "1" };
+                    options.push(
+                        crate::form::switch(
+                            tr(label),
+                            chosen,
+                            Some(set_text(key, next.to_owned())),
+                        )
+                        .view(self.cx.look),
+                    );
+                }
+                options.push(form::note(
+                    theme,
+                    tr("They change the server list and the channel list. To count unread messages on muted servers, see Unread Count Badge."),
+                ));
+            }
             Mp3::SmallWindow
             | Mp3::AccountZoom
             | Mp3::ChatBubbles
@@ -234,5 +300,22 @@ mod tests {
         keys.sort_unstable();
         keys.dedup();
         assert_eq!(keys.len(), Mp3::ALL.len());
+    }
+
+    #[test]
+    fn muted_badges_choices_start_as_listed_and_only_while_on() {
+        let mut prefs = Prefs::default();
+        assert!(!muted_choice(&prefs, "muted_no_channel_mentions"));
+        prefs.mp3_on.insert(Mp3::MutedBadges.key().into(), true);
+        assert!(muted_choice(&prefs, "muted_no_channel_mentions"));
+        assert!(!muted_choice(&prefs, "muted_server_unread"));
+        prefs
+            .mp3_text
+            .insert("muted_no_channel_mentions".into(), "0".into());
+        prefs
+            .mp3_text
+            .insert("muted_server_unread".into(), "1".into());
+        assert!(!muted_choice(&prefs, "muted_no_channel_mentions"));
+        assert!(muted_choice(&prefs, "muted_server_unread"));
     }
 }

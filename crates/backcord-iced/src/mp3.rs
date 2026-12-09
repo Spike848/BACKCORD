@@ -272,6 +272,38 @@ pub fn server_label<'a>(
     )
 }
 
+/// Muted Badges' choices, as the server list and the channel list read
+/// them: all off while the plug-in is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MutedBadges {
+    /// A muted channel's mentions show no badge.
+    pub no_channel_mentions: bool,
+    /// Nor do a muted server's.
+    pub no_server_mentions: bool,
+    /// A muted server shows its unread dot.
+    pub server_unread: bool,
+    /// A muted server shows its voice speaker.
+    pub server_voice: bool,
+}
+
+impl MutedBadges {
+    pub fn of(prefs: &Prefs) -> Self {
+        let on = |key| mp3_plugins::muted_choice(prefs, key);
+        Self {
+            no_channel_mentions: on("muted_no_channel_mentions"),
+            no_server_mentions: on("muted_no_server_mentions"),
+            server_unread: on("muted_server_unread"),
+            server_voice: on("muted_server_voice"),
+        }
+    }
+
+    /// Whether the mentions of a channel show no badge: it's muted, or its
+    /// server is, and that was chosen.
+    pub fn quiet(self, server_muted: bool, channel_muted: bool) -> bool {
+        (self.no_channel_mentions && channel_muted) || (self.no_server_mentions && server_muted)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,5 +345,20 @@ mod tests {
         assert_eq!(labels_width(&prefs), 0.0);
         prefs.mp3_on.insert(Mp3::ServerLabels.key().into(), true);
         assert_eq!(labels_width(&prefs), LABELS);
+    }
+
+    #[test]
+    fn muted_badges_quiets_only_what_was_chosen() {
+        let mut prefs = Prefs::default();
+        assert_eq!(MutedBadges::of(&prefs), MutedBadges::default());
+        assert!(!MutedBadges::of(&prefs).quiet(true, true));
+        prefs.mp3_on.insert(Mp3::MutedBadges.key().into(), true);
+        let chosen = MutedBadges::of(&prefs);
+        assert!(chosen.quiet(false, true), "a muted channel's, as it starts");
+        assert!(!chosen.quiet(true, false), "not a muted server's");
+        prefs
+            .mp3_text
+            .insert("muted_no_server_mentions".into(), "1".into());
+        assert!(MutedBadges::of(&prefs).quiet(true, false));
     }
 }

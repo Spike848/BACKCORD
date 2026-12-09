@@ -8770,3 +8770,11 @@ Colour Label	Etichetta colorata
 Orange	Arancione
 Pink	Rosa
 Grey	Grigio
+Muted Badges	Badge dei silenziati
+Chooses what muted channels and servers still show: their mention badges, a muted server's unread dot and its voice speaker. Its settings say which.	Sceglie cosa mostrano ancora i canali e i server silenziati: i badge di menzione, il pallino dei non letti di un server silenziato e il suo altoparlante vocale. Le sue impostazioni dicono quali.
+MUTED CHANNELS AND SERVERS	CANALI E SERVER SILENZIATI
+Hide mention badges of muted channels	Nascondi i badge di menzione dei canali silenziati
+Hide mention badges of muted servers	Nascondi i badge di menzione dei server silenziati
+Show the unread dot on muted servers	Mostra il pallino dei non letti sui server silenziati
+Show who is in voice on muted servers	Mostra chi è in vocale sui server silenziati
+They change the server list and the channel list. To count unread messages on muted servers, see Unread Count Badge.	Cambiano la lista dei server e la lista dei canali. Per contare i messaggi non letti sui server silenziati, vedi Contatore non letti.

@@ -671,6 +671,8 @@ pub struct Local<'a> {
     pub hidden: &'a [String],
     pub pinned: &'a [String],
     pub hidden_folder: bool,
+    /// Muted Badges' choices (`mp3.rs`).
+    pub muted: crate::mp3::MutedBadges,
 }
 
 impl<'a> Local<'a> {
@@ -680,6 +682,7 @@ impl<'a> Local<'a> {
             hidden: hidden_servers(&layout.prefs),
             pinned: pinned_servers(&layout.prefs),
             hidden_folder: layout.prefs.hidden_servers_folder.unwrap_or(false),
+            muted: crate::mp3::MutedBadges::of(&layout.prefs),
         }
     }
 
@@ -723,6 +726,7 @@ pub fn rail(state: &AppState, local: Local<'_>) -> Vec<RailItem> {
         hidden,
         pinned,
         hidden_folder,
+        muted,
     } = local;
     let is_hidden = |server: &ChatServer| hidden.contains(&server.id);
     let is_pinned = |server: &ChatServer| pinned.contains(&server.id);
@@ -879,13 +883,20 @@ pub fn rail(state: &AppState, local: Local<'_>) -> Vec<RailItem> {
             .filter_map(|channel| rooms.get(channel.as_str()))
             .filter(|room| !room.direct)
         {
+            // Muted Badges: a muted channel's or server's mentions left
+            // out, and a muted server's unread channels marking it.
+            let mentions = if muted.quiet(server.muted, room.muted) {
+                0
+            } else {
+                room.mentions
+            };
             marks.unread = marks.unread
-                || room.mentions > 0
+                || mentions > 0
                 || (room.unread > 0
-                    && !server.muted
+                    && (!server.muted || muted.server_unread)
                     && !room.unlisted
                     && !(server.discord && room.voice));
-            marks.mentions += room.mentions;
+            marks.mentions += mentions;
             if voice && let Some(media) = room_media(room, &hidden) {
                 if counted(server, room) {
                     marks.media = marks.media.max(Some(media));
@@ -899,7 +910,7 @@ pub fn rail(state: &AppState, local: Local<'_>) -> Vec<RailItem> {
         }
         if in_call(server) {
             marks.media = Some(call_media());
-        } else if server.muted {
+        } else if server.muted && !muted.server_voice {
             marks.media = None;
         }
         marks
