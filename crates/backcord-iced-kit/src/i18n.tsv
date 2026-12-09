@@ -8780,3 +8780,5 @@ Show who is in voice on muted servers	Mostra chi è in vocale sui server silenzi
 They change the server list and the channel list. To count unread messages on muted servers, see Unread Count Badge.	Cambiano la lista dei server e la lista dei canali. Per contare i messaggi non letti sui server silenziati, vedi Contatore non letti.
 GIF Roulette	Roulette delle GIF
 Write /gifroulette (or /roulette) alone and press Enter: one of your favourite GIFs, picked at random, is sent in its place.	Scrivi /gifroulette (o /roulette) da solo e premi Invio: al suo posto viene inviata una delle tue GIF preferite, scelta a caso.
+Audio Scope	Oscilloscopio audio
+While a voice message or a sound file plays, an oscilloscope of its sound moves over its bar.	Mentre un messaggio vocale o un file audio viene riprodotto, un oscilloscopio del suo suono si muove sopra la sua barra.

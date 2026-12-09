@@ -1,4 +1,4 @@
-//! The small plug-ins of the missing-features list, part 3: No Minimum Window Size, Date Viewer, Zoom per Account, Chat Bubbles, Server Labels, Confetti, Colour Labels, Muted Badges, GIF Roulette.
+//! The small plug-ins of the missing-features list, part 3: No Minimum Window Size, Date Viewer, Zoom per Account, Chat Bubbles, Server Labels, Confetti, Colour Labels, Muted Badges, GIF Roulette, Audio Scope.
 //! Each is off unless turned on. Kept in `layout.json` as `mp3_on` and
 //! `mp3_text`, by key; what they do is the window's (`crate::mp3` and the
 //! other `mp3_*` modules).
@@ -23,6 +23,7 @@ pub enum Mp3 {
     ColorLabels,
     MutedBadges,
     GifRoulette,
+    AudioScope,
 }
 
 /// Date Viewer's options, switches kept in `mp3_text`.
@@ -55,7 +56,7 @@ pub const MUTED_CHOICES: [(&str, &str, bool); 4] = [
 ];
 
 impl Mp3 {
-    pub const ALL: [Mp3; 9] = [
+    pub const ALL: [Mp3; 10] = [
         Mp3::SmallWindow,
         Mp3::DateViewer,
         Mp3::AccountZoom,
@@ -65,6 +66,7 @@ impl Mp3 {
         Mp3::ColorLabels,
         Mp3::MutedBadges,
         Mp3::GifRoulette,
+        Mp3::AudioScope,
     ];
 
     /// Its key in `mp3_on`.
@@ -79,6 +81,7 @@ impl Mp3 {
             Mp3::ColorLabels => "color_labels",
             Mp3::MutedBadges => "muted_badges",
             Mp3::GifRoulette => "gif_roulette",
+            Mp3::AudioScope => "audio_scope",
         }
     }
 
@@ -93,6 +96,7 @@ impl Mp3 {
             Mp3::ColorLabels => "Colour Labels",
             Mp3::MutedBadges => "Muted Badges",
             Mp3::GifRoulette => "GIF Roulette",
+            Mp3::AudioScope => "Audio Scope",
         }
     }
 
@@ -125,6 +129,9 @@ impl Mp3 {
             Mp3::GifRoulette => {
                 "Write /gifroulette (or /roulette) alone and press Enter: one of your favourite GIFs, picked at random, is sent in its place."
             }
+            Mp3::AudioScope => {
+                "While a voice message or a sound file plays, an oscilloscope of its sound moves over its bar."
+            }
         }
     }
 
@@ -136,6 +143,7 @@ impl Mp3 {
             Mp3::ServerLabels | Mp3::ColorLabels => PluginGroup::Servers,
             Mp3::MutedBadges => PluginGroup::Notifications,
             Mp3::GifRoulette => PluginGroup::Writing,
+            Mp3::AudioScope => PluginGroup::Media,
         }
     }
 
@@ -289,7 +297,8 @@ impl<'a> Page<'a> {
             | Mp3::ChatBubbles
             | Mp3::ServerLabels
             | Mp3::ColorLabels
-            | Mp3::GifRoulette => {}
+            | Mp3::GifRoulette
+            | Mp3::AudioScope => {}
         }
         (tr(plugin.name()), tr(plugin.about()), options)
     }

@@ -73,6 +73,8 @@ pub fn sync(app: &mut App) -> Task<Message> {
         }
     }
     tasks.push(sync_zoom(app));
+    // Audio Scope: the core keeps what plays only while it's on.
+    backcord_core::mp3_scope::set_on(is_on(&app.layout.prefs, Mp3::AudioScope));
     // GIF Roulette: the favourite GIFs, asked for once, ahead of its command.
     if is_on(&app.layout.prefs, Mp3::GifRoulette)
         && !app.mp3.gifs_asked
