@@ -132,6 +132,9 @@ pub enum Extra {
     Tool(super::tool_plugins::Tool),
     /// One of the small tools' settings (`mp6_plugins.rs`).
     Mp6(super::mp6_plugins::Mp6),
+    /// Soundboard Log's, Voice Priority Ducking's or Network Diagnostic's
+    /// settings (`mq6_plugins.rs`).
+    Mq6(super::mq6_plugins::Mq6),
     /// A status or rich presence plug-in (`presence_plugins.rs`).
     Presence(super::presence_plugins::Plugin),
 }
@@ -909,6 +912,7 @@ impl PluginGroup {
             Pref::Mp5(super::mp5_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Tools(super::tool_plugins::Setting::On(tool, _)) => tool.group(),
             Pref::Mp6(super::mp6_plugins::Setting::On(plugin, _)) => plugin.group(),
+            Pref::Mq6(super::mq6_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Presence(super::presence_plugins::Setting::On(plugin, _)) => plugin.group(),
             _ => return None,
         })
@@ -2361,6 +2365,7 @@ impl<'a> Page<'a> {
         .chain(self.mp5_cards())
         .chain(self.tool_cards())
         .chain(self.mp6_cards())
+        .chain(self.mq6_cards())
         .chain(self.presence_cards())
         .flatten()
         .collect();
@@ -2823,6 +2828,7 @@ impl<'a> Page<'a> {
             Extra::Mp5(plugin) => self.mp5_extra(plugin),
             Extra::Tool(tool) => self.tool_extra(tool),
             Extra::Mp6(plugin) => self.mp6_extra(plugin),
+            Extra::Mq6(plugin) => self.mq6_extra(plugin),
             Extra::Presence(plugin) => self.presence_extra(plugin),
             Extra::EmulatePlatforms => {
                 let chosen = prefs.emulated_platform.unwrap_or(0);

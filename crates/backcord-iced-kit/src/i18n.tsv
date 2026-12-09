@@ -9053,3 +9053,40 @@ Save Cover	Salva copertina
 Pick Colour	Preleva colore
 {} copied	{} copiato
 Click a point of the picture to copy its colour	Clicca un punto dell'immagine per copiarne il colore
+Soundboard Log	Registro soundboard
+Voice Priority Ducking	Priorità vocale con attenuazione
+Network Diagnostic	Diagnostica di rete
+Keeps a list of the soundboard sounds others play in your calls: who played what and when, to hear again, save as a file or copy its link.	Tiene un elenco dei suoni della soundboard che gli altri riproducono nelle tue chiamate: chi ha riprodotto cosa e quando, per riascoltarli, salvarli come file o copiarne il link.
+Give each person in a call a priority from 0 to 10: while someone speaks, those with a lower priority play quieter, the more the further below.	Dai a ogni persona in chiamata una priorità da 0 a 10: mentre qualcuno parla, chi ha una priorità più bassa si sente più piano, tanto più quanto è più sotto.
+Checks whether this network allows direct connections, as a stream between two people needs: the kind of NAT, whether UDP is blocked and the signalling, with a report to copy into a bug report.	Controlla se questa rete permette connessioni dirette, come serve a una diretta tra due persone: il tipo di NAT, se l'UDP è bloccato e il signaling, con un rapporto da copiare in una segnalazione.
+SOUNDS PLAYED	SUONI RIPRODOTTI
+Nothing yet: sounds others play in your calls are listed here while this is on.	Ancora niente: i suoni che gli altri riproducono nelle tue chiamate compaiono qui mentre è acceso.
+Hear	Ascolta
+{} older sounds aren't shown.	{} suoni più vecchi non sono mostrati.
+Empty the Log	Svuota il registro
+The log lasts until BACKCORD closes and holds the last 200 sounds. Hear plays a sound for you only, in a call whose soundboard has it. A file comes from Discord's CDN, without your account.	Il registro dura finché BACKCORD resta aperto e tiene gli ultimi 200 suoni. Ascolta riproduce un suono solo per te, in una chiamata la cui soundboard lo ha. Il file arriva dalla CDN di Discord, senza il tuo account.
+QUIETER FOR EACH LEVEL BELOW	PIÙ PIANO PER OGNI LIVELLO SOTTO
+PEOPLE IN THIS CALL	PERSONE IN QUESTA CHIAMATA
+Join a Discord call with others to give them priorities.	Entra in una chiamata Discord con altri per dare loro una priorità.
+OTHERS WITH A PRIORITY	ALTRI CON UNA PRIORITÀ
+Everyone starts at 5. While someone speaks, each person under the highest priority speaking plays quieter by that much for each level between them, never silent, and comes back when they stop. It works in Discord calls, on top of each person's own volume.	Tutti partono da 5. Mentre qualcuno parla, chi è sotto la priorità più alta che sta parlando si sente più piano di quel tanto per ogni livello di distanza, mai muto, e torna su quando smettono. Funziona nelle chiamate Discord, in aggiunta al volume di ciascuno.
+Run the Check	Esegui il controllo
+RESULT	RISULTATO
+REPORT	RAPPORTO
+Copy Report	Copia rapporto
+Copy With Full Addresses	Copia con gli indirizzi interi
+One UDP socket asks two public STUN servers (Google's and Cloudflare's) what address they see, and a TCP connection is opened to Discord's gateway. Nothing of your account is sent; the questions leave this PC directly, not through a proxy. Discord's own calls and streams go through its servers, so they work even where direct connections don't.	Un socket UDP chiede a due server STUN pubblici (di Google e di Cloudflare) che indirizzo vedono, e viene aperta una connessione TCP al gateway di Discord. Non viene inviato nulla del tuo account; le richieste partono direttamente da questo PC, non da un proxy. Le chiamate e le dirette di Discord passano dai suoi server, quindi funzionano anche dove le connessioni dirette no.
+Save sound	Salva suono
+Sound saved to {}	Suono salvato in {}
+Sound {}	Suono {}
+UDP blocked	UDP bloccato
+No STUN server answered: a firewall or the network blocks UDP, so direct connections can't be made and calls may fall back to slower routes.	Nessun server STUN ha risposto: un firewall o la rete blocca l'UDP, quindi le connessioni dirette non si possono fare e le chiamate possono ripiegare su percorsi più lenti.
+No NAT (public address)	Nessun NAT (indirizzo pubblico)
+This PC has a public address: direct connections work unless a firewall stops them.	Questo PC ha un indirizzo pubblico: le connessioni dirette funzionano, a meno che un firewall non le fermi.
+Cone NAT (one address for every destination)	NAT a cono (un indirizzo per ogni destinazione)
+The router keeps one address and port whoever this PC talks to: direct connections should work.	Il router tiene un solo indirizzo e una sola porta con chiunque parli questo PC: le connessioni dirette dovrebbero funzionare.
+Symmetric NAT (an address per destination)	NAT simmetrico (un indirizzo per destinazione)
+The router gives a new port for each destination: direct connections mostly fail unless the other side has an open or cone NAT, and a relay is needed otherwise.	Il router dà una porta nuova per ogni destinazione: le connessioni dirette per lo più falliscono, a meno che l'altro lato abbia un NAT aperto o a cono, e altrimenti serve un relay.
+UDP works, NAT kind unknown	L'UDP funziona, tipo di NAT sconosciuto
+Only one STUN server answered, so the kind of NAT couldn't be told. Run it again.	Ha risposto un solo server STUN, quindi non si è potuto capire il tipo di NAT. Riprova.
+The check stopped before it ended.	Il controllo si è fermato prima di finire.

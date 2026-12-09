@@ -50,6 +50,8 @@ pub struct Hearing {
     room: Mutex<crate::room::Room>,
     /// Stereo Guard: those it silenced, with the 20 ms frames left.
     guarded: Mutex<HashMap<u64, u32>>,
+    /// Voice Priority Ducking's gains, while it's on.
+    mq6_duck: Mutex<crate::mq6_duck::Ducker>,
     ended: UnboundedSender<String>,
 }
 
@@ -76,6 +78,7 @@ impl Hearing {
             pitched: Mutex::default(),
             room: Mutex::default(),
             guarded: Mutex::default(),
+            mq6_duck: Mutex::default(),
             ended,
         }
     }
@@ -177,12 +180,26 @@ impl Listener for Hearing {
             }
             guarded.keys().copied().collect::<Vec<u64>>()
         };
+        // Voice Priority Ducking: those under the highest priority
+        // speaking play lower.
+        let mq6_ducked = if crate::mq6_duck::on() {
+            let heard: Vec<u64> = voices.iter().map(|(user, _)| *user).collect();
+            let loud: Vec<u64> = voices
+                .iter()
+                .filter(|(_, samples)| decibels(samples) > SPEAKING_FLOOR)
+                .map(|(user, _)| *user)
+                .collect();
+            self.mq6_duck.lock().unwrap().frame(&heard, &loud, now)
+        } else {
+            Vec::new()
+        };
         let volume = |user: u64| {
             if guarded.contains(&user) {
                 return 0.0;
             }
             crate::volume::heard(crate::volume::Kind::Voice, &user.to_string())
                 * backcord_discord::priority::duck(user, ducking)
+                * crate::mq6_duck::gain(&mq6_ducked, user)
         };
         // Voices whose pitch is changed, shifted first.
         let mut pitched = self.pitched.lock().unwrap();
