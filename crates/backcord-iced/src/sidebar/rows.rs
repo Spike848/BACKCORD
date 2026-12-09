@@ -394,7 +394,8 @@ pub fn side_header(app: &Application) -> SideHeader {
                 server: Some(server.id.clone()),
                 name: server.name.clone(),
                 community: server.community,
-                verified: server.verified,
+                verified: server.verified
+                    || crate::settings::mp4_plugins::fake_verified(&server.id),
                 tier: server.premium_tier,
                 banner: server.banner.clone(),
                 invite: app.header_choices(id).contains(&MenuChoice::Invite),
@@ -574,7 +575,11 @@ pub fn sidebar(
                 badge: if extras.no_pending {
                     String::new()
                 } else {
-                    count_badge(crate::friends::waiting(state) as u64)
+                    // Local Fakes: the count it says.
+                    count_badge(
+                        crate::settings::mp4_plugins::fake_requests()
+                            .unwrap_or(crate::friends::waiting(state) as u64),
+                    )
                 },
             });
         }

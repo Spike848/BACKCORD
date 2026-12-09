@@ -965,6 +965,7 @@ pub fn call_sync(app: &mut App) {
     crate::call::dock::time_people(app);
     ring(app);
     crate::call::stage::place_videos(app);
+    crate::mp4_voice::synced(app);
 }
 
 /// One of BACKCORD's sounds, as loud as Voice's settings say, unless a

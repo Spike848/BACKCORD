@@ -1330,8 +1330,15 @@ pub fn parse(value: &Value) -> Option<Message> {
     // client does, without the rule's other fields.
     let flagged = (kind == AUTO_MODERATION_ACTION).then(|| {
         let words = &shown["embeds"][0]["description"];
-        match words {
-            Value::String(_) => serde_json::json!([{"description": words}]),
+        match (words, automod_context_link(shown)) {
+            // AutoMod Context: the card's title goes to the messages
+            // around the one flagged.
+            (Value::String(_), Some(link)) => serde_json::json!([{
+                "title": "Jump to the messages around it",
+                "url": link,
+                "description": words,
+            }]),
+            (Value::String(_), None) => serde_json::json!([{"description": words}]),
             _ => Value::Null,
         }
     });
@@ -3153,6 +3160,39 @@ fn local(seconds: i64) -> chrono::DateTime<chrono::Local> {
 
 /// Unlock Embeds: pictures and videos linked in a message without a
 /// preview show anyway, fetched from where they are.
+static AUTOMOD_CONTEXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// AutoMod Context: AutoMod's alerts link to the messages around the one
+/// flagged, from the next alert parsed on.
+pub fn set_automod_context(on: bool) {
+    AUTOMOD_CONTEXT.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The link to where AutoMod flagged a message, from its alert: the
+/// channel its embed names, at the message flagged when it was let
+/// through, else at the alert's own moment. None while AutoMod Context is
+/// off, or the alert doesn't say its server or channel.
+fn automod_context_link(alert: &Value) -> Option<String> {
+    if !AUTOMOD_CONTEXT.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    let field = |name: &str| {
+        alert["embeds"][0]["fields"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|field| field["name"] == name)
+            .and_then(|field| field["value"].as_str())
+            .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+    };
+    let guild = alert["guild_id"].as_str()?;
+    let channel = field("channel_id")?;
+    let message = field("flagged_message_id").or_else(|| alert["id"].as_str())?;
+    Some(format!(
+        "https://discord.com/channels/{guild}/{channel}/{message}"
+    ))
+}
+
 static UNLOCK_EMBEDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn set_unlock_embeds(on: bool) {
@@ -3359,6 +3399,28 @@ mod tests {
             Some("AutoMod flagged a message from Bob. Rule: No swearing")
         );
         assert_eq!(flagged.embeds.len(), 1, "the words flagged, in a card");
+        // AutoMod Context: off, no link; on, to the message flagged, or to
+        // the alert's own moment in the channel when it was blocked.
+        let alert = |message: Option<&str>| {
+            let mut fields = vec![json!({"name": "channel_id", "value": "11"})];
+            if let Some(message) = message {
+                fields.push(json!({"name": "flagged_message_id", "value": message}));
+            }
+            json!({"id": "5", "guild_id": "10",
+                "embeds": [{"description": "bad word", "fields": fields}]})
+        };
+        assert_eq!(automod_context_link(&alert(Some("12"))), None);
+        set_automod_context(true);
+        assert_eq!(
+            automod_context_link(&alert(Some("12"))).as_deref(),
+            Some("https://discord.com/channels/10/11/12")
+        );
+        assert_eq!(
+            automod_context_link(&alert(None)).as_deref(),
+            Some("https://discord.com/channels/10/11/5")
+        );
+        assert_eq!(automod_context_link(&json!({"id": "5"})), None);
+        set_automod_context(false);
         let subscribed = |months: u64, renewal: bool| {
             said(
                 25,

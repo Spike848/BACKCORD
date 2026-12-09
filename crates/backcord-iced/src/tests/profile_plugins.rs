@@ -108,6 +108,7 @@ fn relationship_indicators_tell_friends_requests_and_the_blocked() {
         avatar: None,
         incoming,
         spam: false,
+        since: None,
     };
     state.friend_requests = vec![request("12", true), request("13", false)];
     state.discord_blocked = vec![Blocked {

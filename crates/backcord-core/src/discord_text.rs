@@ -59,6 +59,7 @@ mod inventory;
 mod linked;
 mod logger;
 mod membership;
+mod mp4;
 mod open_channel;
 mod overwrites;
 mod own_profile;

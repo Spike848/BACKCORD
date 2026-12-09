@@ -44,6 +44,7 @@ fn everyone() -> Snapshot {
                 avatar: String::new(),
                 incoming: true,
                 spam: false,
+                since: None,
             },
             FriendRequest {
                 user_id: "5".into(),
@@ -52,6 +53,7 @@ fn everyone() -> Snapshot {
                 avatar: String::new(),
                 incoming: false,
                 spam: false,
+                since: None,
             },
         ]
         .into(),

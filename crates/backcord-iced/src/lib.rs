@@ -121,6 +121,7 @@ mod layout;
 mod link_dialogs;
 mod links;
 mod loading_tips;
+mod mp4_voice;
 use backcord_iced_kit::look;
 mod bot_modal;
 mod crop_step;

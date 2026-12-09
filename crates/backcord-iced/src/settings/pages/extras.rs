@@ -124,6 +124,8 @@ pub enum Extra {
     Mp2(super::mp2_plugins::Mp2),
     /// One of the plug-ins of `mp3_plugins.rs`.
     Mp3(super::mp3_plugins::Mp3),
+    /// One of the "mp4" plug-ins (`mp4_plugins.rs`).
+    Mp4(super::mp4_plugins::Mp4),
     /// A tool's settings (`tool_plugins.rs`).
     Tool(super::tool_plugins::Tool),
     /// A status or rich presence plug-in (`presence_plugins.rs`).
@@ -898,6 +900,7 @@ impl PluginGroup {
             Pref::Look(super::look_plugins::Setting::On(look, _)) => look.group(),
             Pref::Mp2(super::mp2_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Mp3(super::mp3_plugins::Setting::On(plugin, _)) => plugin.group(),
+            Pref::Mp4(super::mp4_plugins::Setting::On(mp4, _)) => mp4.group(),
             Pref::Tools(super::tool_plugins::Setting::On(tool, _)) => tool.group(),
             Pref::Presence(super::presence_plugins::Setting::On(plugin, _)) => plugin.group(),
             _ => return None,
@@ -2347,6 +2350,7 @@ impl<'a> Page<'a> {
         .chain(self.look_cards())
         .chain(self.mp2_cards())
         .chain(self.mp3_cards())
+        .chain(self.mp4_cards())
         .chain(self.tool_cards())
         .chain(self.presence_cards())
         .flatten()
@@ -2806,6 +2810,7 @@ impl<'a> Page<'a> {
             Extra::Look(look) => self.look_extra(look),
             Extra::Mp2(plugin) => self.mp2_extra(plugin),
             Extra::Mp3(plugin) => self.mp3_extra(plugin),
+            Extra::Mp4(mp4) => self.mp4_extra(mp4),
             Extra::Tool(tool) => self.tool_extra(tool),
             Extra::Presence(plugin) => self.presence_extra(plugin),
             Extra::EmulatePlatforms => {

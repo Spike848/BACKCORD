@@ -209,6 +209,9 @@ pub fn command(
     let Some(command) = super::reaction_notices::command(command, discord, events) else {
         return;
     };
+    let Some(command) = super::mp4::command(command, discord, events) else {
+        return;
+    };
     let Some(command) = super::events::command(command, discord, events) else {
         return;
     };

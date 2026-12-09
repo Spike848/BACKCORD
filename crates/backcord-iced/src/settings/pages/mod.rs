@@ -54,6 +54,7 @@ pub mod server_plugins;
 pub use server_plugins::apply as apply_server_plugins;
 mod clip_editor;
 pub mod localedit;
+pub mod mp4_plugins;
 pub mod people_plus;
 pub use clip_editor::{ClipEditor, EditorEvent};
 mod clips;
@@ -147,6 +148,7 @@ pub enum Pref {
     Mp2(mp2_plugins::Setting),
     /// The plug-ins of `mp3_plugins.rs`.
     Mp3(mp3_plugins::Setting),
+    Mp4(mp4_plugins::Setting),
     /// A tool's switch or setting (`tool_plugins.rs`).
     Tools(tool_plugins::Setting),
     /// A status or rich presence plug-in's switch or setting
@@ -746,6 +748,7 @@ impl Settings {
             Pref::Look(setting) => look_plugins::set(setting, cx),
             Pref::Mp2(setting) => mp2_plugins::set(setting, cx),
             Pref::Mp3(setting) => mp3_plugins::set(setting, cx),
+            Pref::Mp4(setting) => mp4_plugins::set(setting, cx),
             Pref::Tools(setting) => tool_plugins::set(setting, cx),
             Pref::Presence(setting) => presence_plugins::set(setting, cx),
             Pref::GameMode(on) => {

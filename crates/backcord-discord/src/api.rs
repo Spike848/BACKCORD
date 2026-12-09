@@ -1083,6 +1083,25 @@ impl Api {
         self.empty(self.request(Method::DELETE, &path)).await
     }
 
+    /// Joins HypeSquad Online in a house (1 Bravery, 2 Brilliance, 3
+    /// Balance), or leaves it for none. USER_UPDATE follows with the
+    /// account's new flags.
+    pub async fn set_hypesquad(&self, house: Option<u8>) -> Result<()> {
+        match house {
+            Some(house) => {
+                self.empty(with_json(
+                    self.request(Method::POST, "/hypesquad/online"),
+                    &json!({"house_id": house}),
+                ))
+                .await
+            }
+            None => {
+                self.empty(self.request(Method::DELETE, "/hypesquad/online"))
+                    .await
+            }
+        }
+    }
+
     /// Changes this account's voice state on a stage of `guild`: whether
     /// it's in the audience, and when it asked to speak.
     pub async fn modify_own_voice_state(&self, guild: &str, body: &Value) -> Result<()> {

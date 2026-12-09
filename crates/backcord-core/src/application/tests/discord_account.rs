@@ -710,6 +710,7 @@ fn a_friend_request_that_comes_notifies_with_its_sender() {
         avatar: String::new(),
         incoming: true,
         spam,
+        since: None,
     };
     let alerts = |effects: Vec<Effect>| -> Vec<chat::Alert> {
         effects

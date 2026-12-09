@@ -74,6 +74,8 @@ pub struct Post {
     pub tags_menu: bool,
     /// Sort & View's menu is open.
     pub sort_menu: bool,
+    /// Forum New First: only new posts and posts with new replies show.
+    pub new_only: bool,
     pub guidelines_hidden: bool,
     guidelines: Option<(Arc<Topic>, Body)>,
     cards: Vec<Card>,
@@ -155,6 +157,8 @@ pub enum Event {
     Gallery(bool),
     FilterTag(String),
     ClearTags,
+    /// Forum New First's New only.
+    NewOnly(bool),
     /// Edit Tags, with Manage Channels; a tag's emoji as typed, by its
     /// place.
     Tags(ForumTagsInput),
@@ -200,6 +204,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return crate::place_menus::choose_place(app, room, MenuChoice::CopyLink);
         }
         Event::SortMenu(open) => app.forum_post.sort_menu = open,
+        Event::NewOnly(only) => {
+            app.forum_post.new_only = only;
+            app.forum_post.shown = None;
+        }
         Event::Sort(sort) => {
             app.forum_post.sort_menu = false;
             app.client
@@ -367,6 +375,23 @@ pub fn forum_sync(app: &mut App) {
         ),
         None => (None, false),
     };
+    // Forum New First: new posts and those with new replies first, or
+    // alone.
+    let new_first = crate::settings::mp4_plugins::is_on(
+        &app.layout.prefs,
+        crate::settings::mp4_plugins::Mp4::ForumNewFirst,
+    );
+    let new_only = new_first && app.forum_post.new_only;
+    let note = match note {
+        None if new_only
+            && posts.found.is_none()
+            && cards > 0
+            && !posts.active.iter().chain(&posts.older).any(fresh) =>
+        {
+            Some(backcord_iced_kit::i18n::tr("No new posts or replies.").to_owned())
+        }
+        note => note,
+    };
     app.forum_post.note = note;
     app.forum_post.empty = empty;
     app.forum_post.searched = posts.found.is_some();
@@ -394,7 +419,7 @@ pub fn forum_sync(app: &mut App) {
     }
     let now = backcord_core::clock::now_ms();
     let mut hasher = std::hash::DefaultHasher::new();
-    (&posts, &room, now / 60_000).hash(&mut hasher);
+    (&posts, &room, now / 60_000, new_first, new_only).hash(&mut hasher);
     let shown = hasher.finish();
     if app.forum_post.shown == Some(shown) {
         return;
@@ -404,10 +429,14 @@ pub fn forum_sync(app: &mut App) {
     app.forum_post.cards = match &posts.found {
         Some(Some(Ok(found))) => found.iter().map(card).collect(),
         _ => {
-            let mut cards: Vec<Card> = posts.active.iter().map(card).collect();
-            let older = posts
-                .older
-                .iter()
+            let (active, older) = if new_first {
+                fresh_first(&posts.active, &posts.older, new_only)
+            } else {
+                (posts.active.iter().collect(), posts.older.iter().collect())
+            };
+            let mut cards: Vec<Card> = active.into_iter().map(card).collect();
+            let older = older
+                .into_iter()
                 .map(card)
                 .enumerate()
                 .map(|(index, mut card)| {
@@ -420,6 +449,25 @@ pub fn forum_sync(app: &mut App) {
             cards
         }
     };
+}
+
+/// Whether a post is new, or has replies this account hasn't read.
+fn fresh(post: &ForumPost) -> bool {
+    post.new || post.thread.unread
+}
+
+/// Forum New First: the active posts with the new ones, and those with
+/// new replies, before the rest, pinned ones still on top; only those of
+/// the active and the older ones when asked.
+fn fresh_first<'p>(
+    active: &'p [ForumPost],
+    older: &'p [ForumPost],
+    only: bool,
+) -> (Vec<&'p ForumPost>, Vec<&'p ForumPost>) {
+    let keep = |post: &&ForumPost| !only || fresh(post);
+    let mut active: Vec<&ForumPost> = active.iter().filter(keep).collect();
+    active.sort_by_key(|post| (!post.thread.pinned, !fresh(post)));
+    (active, older.iter().filter(keep).collect())
 }
 
 /// The message a post opens with, by the post's room: its id is the
@@ -793,6 +841,31 @@ fn filter_row<'a>(
             )
             .padding(0)
             .on_press(Message::Forum(Event::FilterTag(tag.id)))
+            .style(controls::lit_style(Some(rest), theme.active, 14.0)),
+        );
+    }
+    // Forum New First: New only, lit while on.
+    if crate::settings::mp4_plugins::is_on(
+        &ctx.layout.prefs,
+        crate::settings::mp4_plugins::Mp4::ForumNewFirst,
+    ) {
+        let lit = ctx.forum_post.new_only;
+        let ink = if lit { theme.on_accent } else { theme.text };
+        let rest = if lit { theme.accent } else { theme.raised };
+        line = line.push(
+            button(
+                container(
+                    text(backcord_iced_kit::i18n::tr("New only"))
+                        .size(14)
+                        .font(SEMIBOLD)
+                        .color(ink),
+                )
+                .padding([0, 10])
+                .height(28)
+                .align_y(Alignment::Center),
+            )
+            .padding(0)
+            .on_press(Message::Forum(Event::NewOnly(!lit)))
             .style(controls::lit_style(Some(rest), theme.active, 14.0)),
         );
     }
@@ -1565,6 +1638,43 @@ mod tests {
             name: name.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn forum_new_first_puts_new_posts_and_new_replies_before_the_rest() {
+        let post = |name: &str, pinned, new, unread| {
+            let mut post = ForumPost {
+                new,
+                ..ForumPost::default()
+            };
+            post.thread.name = name.into();
+            post.thread.pinned = pinned;
+            post.thread.unread = unread;
+            post
+        };
+        let active = [
+            post("pinned", true, false, false),
+            post("read", false, false, false),
+            post("replied", false, false, true),
+            post("read too", false, false, false),
+            post("new", false, true, false),
+        ];
+        let older = [
+            post("old", false, false, false),
+            post("old replied", false, false, true),
+        ];
+        let names = |posts: Vec<&ForumPost>| -> Vec<String> {
+            posts.iter().map(|post| post.thread.name.clone()).collect()
+        };
+        let (first, rest) = fresh_first(&active, &older, false);
+        assert_eq!(
+            names(first),
+            ["pinned", "replied", "new", "read", "read too"]
+        );
+        assert_eq!(names(rest), ["old", "old replied"]);
+        let (first, rest) = fresh_first(&active, &older, true);
+        assert_eq!(names(first), ["replied", "new"]);
+        assert_eq!(names(rest), ["old replied"]);
     }
 
     #[test]

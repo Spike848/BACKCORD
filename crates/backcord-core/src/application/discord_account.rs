@@ -928,6 +928,7 @@ impl Application {
                     avatar: Some(request.avatar.clone()),
                     incoming: request.incoming,
                     spam: request.spam,
+                    since: request.since,
                 })
                 .collect();
             self.state.people_changed();

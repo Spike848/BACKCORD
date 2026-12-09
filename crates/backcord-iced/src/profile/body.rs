@@ -317,7 +317,11 @@ pub(super) fn profile_body<'a>(
         body = body.push(roles.push(role_chips(ctx, shown, &inks, managing)));
     }
     // Show Connections: on the small card too.
-    if (mode.large() || plugin_on(ctx, Plugin::ShowConnections)) && !profile.connections.is_empty()
+    // Fake Connections: one's own profile always has those made up.
+    let fakes =
+        look.own && !crate::settings::mp4_plugins::fake_connections(&ctx.layout.prefs).is_empty();
+    if (mode.large() || plugin_on(ctx, Plugin::ShowConnections))
+        && (!profile.connections.is_empty() || fakes)
     {
         body = body.push(connections(ctx, shown, &inks));
     }
@@ -1951,9 +1955,15 @@ fn connections<'a>(
 ) -> Element<'a, Message> {
     let profile = shown.look.profile();
     let mut list = column![title(backcord_iced_kit::i18n::tr("Connections"), inks.ink)].spacing(8);
-    for connection in &profile.connections {
+    // Fake Connections: those made up, after one's own real ones.
+    let fakes = if shown.look.own {
+        crate::settings::mp4_plugins::fake_connections(&ctx.layout.prefs)
+    } else {
+        Vec::new()
+    };
+    for connection in profile.connections.iter().chain(&fakes) {
         let mut name = row![
-            text(connection.name.as_str())
+            text(connection.name.clone())
                 .size(14)
                 .font(MEDIUM)
                 .color(inks.ink)

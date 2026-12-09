@@ -8914,3 +8914,69 @@ GIF Roulette	Roulette delle GIF
 Write /gifroulette (or /roulette) alone and press Enter: one of your favourite GIFs, picked at random, is sent in its place.	Scrivi /gifroulette (o /roulette) da solo e premi Invio: al suo posto viene inviata una delle tue GIF preferite, scelta a caso.
 Audio Scope	Oscilloscopio audio
 While a voice message or a sound file plays, an oscilloscope of its sound moves over its bar.	Mentre un messaggio vocale o un file audio viene riprodotto, un oscilloscopio del suo suono si muove sopra la sua barra.
+Muted Mic Alert	Avviso microfono muto
+Plays the mute sound when you talk in a call while your microphone is muted.	Riproduce il suono del muto quando parli in chiamata con il microfono muto.
+Call Sleep Timer	Timer di spegnimento chiamata
+Leaves each call after the time you choose, from 15 to 120 minutes, and tells you a minute before.	Esce da ogni chiamata dopo il tempo che scegli, da 15 a 120 minuti, e ti avvisa un minuto prima.
+Input Mode per Channel	Modalità di ingresso per canale
+Switches between push to talk and voice activity by itself as you join a voice channel, by the rule you gave that channel or its server.	Passa da solo tra push to talk e attivazione vocale quando entri in un canale vocale, secondo la regola che hai dato a quel canale o al suo server.
+Unmirrored Camera	Camera non specchiata
+Shows your own camera as others see it, rather than flipped as a mirror would.	Mostra la tua camera come la vedono gli altri, invece che ribaltata come in uno specchio.
+SENSITIVITY	SENSIBILITÀ
+How loud the microphone must hear you before the sound plays. Nothing plays while you're deafened.	Quanto forte il microfono deve sentirti prima che parta il suono. Non suona nulla mentre hai l'audio disattivato.
+LEAVE THE CALL AFTER	ESCI DALLA CHIAMATA DOPO
+This call ends in {} min.	Questa chiamata termina tra {} min.
+The timer starts as you join a call, and again when you change its length.	Il timer parte quando entri in una chiamata, e riparte quando ne cambi la durata.
+Start Again	Ricomincia
+Stop for This Call	Ferma per questa chiamata
+THE CALL YOU'RE IN	LA CHIAMATA IN CUI SEI
+ITS SERVER	IL SUO SERVER
+Join a voice channel or a call, then open these settings to give it, or its server, a rule.	Entra in un canale vocale o in una chiamata, poi apri queste impostazioni per dare una regola al canale o al suo server.
+A channel's rule comes before its server's. Where neither has one, Voice's Input Mode stands.	La regola di un canale viene prima di quella del server. Dove non ce n'è nessuna, vale la Modalità di ingresso di Voce.
+Global setting	Impostazione globale
+BACKCORD leaves this call in a minute.	BACKCORD esce da questa chiamata tra un minuto.
+Call Sleep Timer's time was up.	Il tempo del Timer di spegnimento chiamata è scaduto.
+15 min	15 min
+45 min	45 min
+60 min	60 min
+90 min	90 min
+120 min	120 min
+Sort Friends by Date	Ordina amici per data
+Lists your friends by when you became friends rather than by name, with the date on each, and shows on friend requests when they were sent.	Elenca gli amici per data di amicizia invece che per nome, con la data su ognuno, e mostra sulle richieste di amicizia quando sono state inviate.
+ORDER	ORDINE
+Newest first	Prima i più recenti
+Oldest first	Prima i più vecchi
+Show the dates	Mostra le date
+Since when on each friend, and when it was sent on each friend request.	Da quando su ogni amico, e quando è stata inviata su ogni richiesta di amicizia.
+Change HypeSquad	Cambio casa HypeSquad
+Puts your account in the HypeSquad house you choose (Bravery, Brilliance or Balance), or takes it out of HypeSquad, from this card's settings. It's your real badge, which everyone sees.	Mette il tuo account nella casa HypeSquad che scegli (Bravery, Brilliance o Balance), o lo toglie da HypeSquad, dalle impostazioni di questa scheda. È il tuo badge vero, che vedono tutti.
+JOIN A HOUSE	ENTRA IN UNA CASA
+Bravery	Bravery
+Brilliance	Brilliance
+Balance	Balance
+Leave HypeSquad	Lascia HypeSquad
+Discord changes the badge on your profile at once; a line over the window says how it went.	Discord cambia subito il badge sul tuo profilo; una riga sopra la finestra dice com'è andata.
+Turn the plug-in on to use these buttons.	Accendi il plugin per usare questi pulsanti.
+You're now in HypeSquad Bravery.	Ora sei in HypeSquad Bravery.
+You're now in HypeSquad Brilliance.	Ora sei in HypeSquad Brilliance.
+You're now in HypeSquad Balance.	Ora sei in HypeSquad Balance.
+You left HypeSquad.	Hai lasciato HypeSquad.
+Couldn't change your HypeSquad house: {}	Impossibile cambiare la tua casa HypeSquad: {}
+Fake Connections	Connessioni finte
+Adds connected accounts you make up (Steam, Spotify, GitHub and the rest) to your own profile. Only you see them, in BACKCORD on this computer.	Aggiunge al tuo profilo account collegati inventati (Steam, Spotify, GitHub e gli altri). Li vedi solo tu, in BACKCORD su questo computer.
+Local Fakes	Finti locali
+Shows the servers you choose as verified, and the number of friend requests you like on the Requests row. Only on your screen: nothing is sent to Discord.	Mostra come verificati i server che scegli, e il numero di richieste di amicizia che vuoi sulla riga Richieste. Solo sul tuo schermo: nulla viene inviato a Discord.
+ACCOUNTS	ACCOUNT
+Each as service:name, apart by commas. Services: steam, spotify, github, youtube, twitch, xbox, playstation, battlenet, reddit, twitter, tiktok, instagram, facebook, epicgames, riotgames, bluesky, roblox, paypal, ebay, crunchyroll, mastodon, domain.	Ognuno come servizio:nome, separati da virgole. Servizi: steam, spotify, github, youtube, twitch, xbox, playstation, battlenet, reddit, twitter, tiktok, instagram, facebook, epicgames, riotgames, bluesky, roblox, paypal, ebay, crunchyroll, mastodon, domain.
+They show under Connections on your own profile, after your real ones.	Compaiono sotto Connessioni nel tuo profilo, dopo quelle vere.
+VERIFIED SERVERS	SERVER VERIFICATI
+Server IDs, apart by commas: each shows the verified tick by its name over its channels. Copy ID is in a server's menu with Developer Mode on.	ID dei server, separati da virgole: ognuno mostra la spunta di verifica accanto al nome sopra i canali. Copia ID è nel menu del server con la Modalità sviluppatore attiva.
+FRIEND REQUESTS SHOWN	RICHIESTE DI AMICIZIA MOSTRATE
+The number on the Requests row of the DM list; empty, the real one. Fake Nitro months are Badge Spoofer's Nitro badges.	Il numero sulla riga Richieste della lista DM; vuoto, quello vero. I mesi di Nitro finti sono i badge Nitro di Badge Spoofer.
+Forum New First	Forum: prima i nuovi
+In a forum, new posts and posts with replies you haven't read come before the rest, and a New only button over the posts shows just those.	In un forum, i post nuovi e quelli con risposte che non hai letto vengono prima degli altri, e un pulsante Solo nuovi sopra i post mostra solo quelli.
+New only	Solo nuovi
+No new posts or replies.	Nessun post nuovo e nessuna risposta nuova.
+AutoMod Context	Contesto AutoMod
+AutoMod's alerts get a link over the words flagged that jumps to the messages around them in the channel where it happened.	Gli avvisi di AutoMod hanno un link sopra le parole segnalate che salta ai messaggi attorno, nel canale dove è successo.
+Jump to the messages around it	Salta ai messaggi attorno

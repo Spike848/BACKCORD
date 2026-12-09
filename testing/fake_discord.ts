@@ -141,6 +141,9 @@
 // first, and POST clears the list.
 // GET /_control/acks lists Alice's read acknowledgements, oldest first: each
 // request's channels, several for POST /read-states/ack-bulk.
+// POST /hypesquad/online joins the HypeSquad house `house_id` (1 to 3) and
+// DELETE leaves it; GET /_control/hypesquad lists the houses asked for,
+// oldest first, 0 for leaving.
 // GET /_control/manual-acks lists her manual ones, Mark Unread's, oldest
 // first: each one's channel_id, message_id and mention_count, which
 // MESSAGE_ACK sends back with `manual`.
@@ -4181,6 +4184,16 @@ async function accountSecurity(req: Request, method: string, path: string): Prom
     const hashes: string[] = ((await body()).session_id_hashes ?? []).map(String);
     if (hashes.length === 0 || hashes.length > 64) return fieldError("session_id_hashes", "BASE_TYPE_BAD_LENGTH", "Must be between 1 and 64 in length.");
     authSessions = authSessions.filter((session) => !hashes.includes(session.id_hash));
+    return empty();
+  }
+  if (method === "POST" && path === "/hypesquad/online") {
+    const house = Number((await body()).house_id);
+    if (![1, 2, 3].includes(house)) return fieldError("house_id", "BASE_TYPE_CHOICES", "Value must be one of (1, 2, 3).");
+    hypesquad.push(house);
+    return empty();
+  }
+  if (method === "DELETE" && path === "/hypesquad/online") {
+    hypesquad.push(0);
     return empty();
   }
   if (method === "POST" && path === "/users/@me/pomelo-attempt") {
@@ -12492,6 +12505,8 @@ const typed: string[] = [];
 const acks: string[][] = [];
 /** Alice's manual acknowledgements, Mark Unread's, oldest first. */
 const manualAcks: { channel_id: string; message_id: string; mention_count: number }[] = [];
+// The HypeSquad houses Alice asked for, oldest first; 0 for leaving.
+const hypesquad: number[] = [];
 /** Each GET /users/@me/mentions's query string, oldest first, and the
  *  mentions Alice took off her list. */
 const mentionQueries: string[] = [];
@@ -13525,6 +13540,9 @@ const server = Bun.serve<SocketData>({
     }
     if (req.method === "GET" && path === "/_control/acks") {
       return Response.json(acks);
+    }
+    if (req.method === "GET" && path === "/_control/hypesquad") {
+      return Response.json(hypesquad);
     }
     if (req.method === "GET" && path === "/_control/manual-acks") {
       return Response.json(manualAcks);

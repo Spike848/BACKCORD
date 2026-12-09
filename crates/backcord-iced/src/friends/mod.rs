@@ -882,6 +882,7 @@ fn list_lines<'a>(ctx: crate::ctx::Ctx<'a>) -> (Vec<sections::Placed<'a>>, f32) 
             backcord_iced_kit::i18n::tr("Online")
         },
         searching: !ctx.friends.filter.trim().is_empty(),
+        by_date: crate::settings::mp4_plugins::friends_by_date(&ctx.layout.prefs),
     };
     let made = sections::sections(&shown, list, &around);
     sections::place(made, &list.collapsed, HEAD, ROW)
@@ -1299,8 +1300,14 @@ fn friend_row<'a>(
         )
     ]
     .spacing(10);
+    // Sort Friends by Date: since when, before the buttons.
+    let since = crate::settings::mp4_plugins::friend_date(&ctx.layout.prefs, friend.since);
     let content = row![
         ctx.person(Person::new(face, name).sub(sub)),
+        text(since)
+            .size(13)
+            .color(theme.muted)
+            .wrapping(text::Wrapping::None),
         container(buttons).padding(Padding::ZERO.top(2))
     ]
     .spacing(12)

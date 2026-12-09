@@ -116,6 +116,10 @@ impl App {
         if let Some(tick) = crate::mp3::subscription(self) {
             subscriptions.push(tick);
         }
+        // The voice plug-ins' clock, while a call needs it.
+        if let Some(tick) = crate::mp4_voice::subscription(self) {
+            subscriptions.push(tick);
+        }
         // Custom plug-ins' notifications, while one runs.
         if backcord_core::plugins::running() {
             subscriptions.push(iced::time::every(Duration::from_secs(1)).map(|_| Message::Plugins));

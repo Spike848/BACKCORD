@@ -61,6 +61,7 @@ pub use pages::message_size;
 pub use pages::mp1_settings;
 pub use pages::mp2_plugins;
 pub use pages::mp3_plugins;
+pub use pages::mp4_plugins;
 pub use pages::people_plus;
 pub use pages::presence_plugins;
 pub use pages::profile_plugins;

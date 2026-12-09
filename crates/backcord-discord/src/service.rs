@@ -265,6 +265,9 @@ pub struct FriendRequest {
     pub incoming: bool,
     /// Discord took it for spam.
     pub spam: bool,
+    /// When it was sent, in Unix milliseconds, when Discord says.
+    #[serde(default)]
+    pub since: Option<u64>,
 }
 
 /// Someone this account blocked, as the blocked list shows them.
@@ -7191,6 +7194,12 @@ impl Discord {
         self.api
             .set_frecency_settings(&soundboard::write_favorites(favorites))
             .await
+    }
+
+    /// Change HypeSquad: joins the house (1 Bravery, 2 Brilliance, 3
+    /// Balance) or leaves HypeSquad for none.
+    pub async fn set_hypesquad(&self, house: Option<u8>) -> Result<()> {
+        self.api.set_hypesquad(house).await
     }
 
     /// Sets which reactions to this account's messages notify it, for every

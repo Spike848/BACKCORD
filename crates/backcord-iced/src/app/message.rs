@@ -247,6 +247,8 @@ pub enum Message {
     ToolJob(crate::settings::ToolJob),
     /// The status plug-ins' ticks and buttons (`status_plugins.rs`).
     StatusPlugins(crate::status_plugins::Event),
+    /// The voice plug-ins' clock (`mp4_voice.rs`).
+    Mp4Voice(crate::mp4_voice::Event),
     /// The thread beside the channel, or the New Thread form (`thread.rs`).
     Thread(crate::thread::Event),
     Popover(crate::header_popovers::Event),
