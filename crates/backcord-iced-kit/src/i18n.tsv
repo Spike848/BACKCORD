@@ -9053,3 +9053,53 @@ Save Cover	Salva copertina
 Pick Colour	Preleva colore
 {} copied	{} copiato
 Click a point of the picture to copy its colour	Clicca un punto dell'immagine per copiarne il colore
+Custom Menu	Menu personalizzato
+Share Setup	Condividi configurazione
+Channel Bridge	Ponte tra canali
+Giveaway Joiner	Partecipa ai giveaway
+Import from Other Mods	Importa da altre mod
+Soften Messages	Ammorbidisci messaggi
+Your own rows in a message's menu: each sends, writes, copies or opens a text you choose, with the message's words, author and link put in.	Voci tue nel menu di un messaggio: ognuna invia, scrive, copia o apre un testo a tua scelta, con dentro il testo, l'autore e il link del messaggio.
+Attaches your BACKCORD settings to the open conversation for a friend, without logins or webhooks; Import Shared Setup on such a file shows what it changes before Apply.	Allega le tue impostazioni di BACKCORD alla conversazione aperta per un amico, senza accessi né webhook; Importa configurazione condivisa su quel file mostra cosa cambia prima di Applica.
+Copies every message and file of the channels you choose into another channel, through a Discord webhook, with each author's name and avatar.	Copia ogni messaggio e file dei canali che scegli in un altro canale, tramite un webhook di Discord, con nome e avatar di ogni autore.
+Tells you of each giveaway a bot posts in your servers and enters it: its 🎉, Enter or Join button pressed, or a 🎉 added.	Ti avvisa di ogni giveaway che un bot pubblica nei tuoi server e ci partecipa: preme il suo pulsante 🎉, Enter o Join, oppure aggiunge una 🎉.
+Reads the settings of Vencord, Equicord, Vesktop, Equibop or BetterDiscord on this PC: turns on BACKCORD's plugins of the same name and imports their themes' colours. Logins are never read.	Legge le impostazioni di Vencord, Equicord, Vesktop, Equibop o BetterDiscord su questo PC: attiva i plugin di BACKCORD con lo stesso nome e importa i colori dei loro temi. Gli accessi non vengono mai letti.
+Rewrites your old messages in a channel, or one of them, with Text Replace's rules and, if you set one, a language model, then edits them.	Riscrive i tuoi vecchi messaggi in un canale, o uno solo, con le regole di Sostituzione testo e, se ne imposti uno, un modello linguistico, poi li modifica.
+ROWS	VOCI
+Name in the menu	Nome nel menu
+Start what it does with send:, reply:, write: (into the message box), copy: or open: (a web address); with none, it's written. {content}, {author}, {author_id}, {message_id}, {channel_id}, {server_id} and {link} become the message's.	Inizia l'azione con send: (invia), reply: (rispondi), write: (scrivi nella casella), copy: (copia) o open: (apri un indirizzo web); senza, viene scritto. {content}, {author}, {author_id}, {message_id}, {channel_id}, {server_id} e {link} diventano quelli del messaggio.
+Send the background, icon and sound files too	Invia anche sfondo, icona e file audio
+Attach My Setup Here	Allega qui la mia configurazione
+The file goes into the open conversation's message box: send it as any file. It has your settings as Settings Backup writes them, without webhooks; a friend right-clicks it and chooses Import Shared Setup.	Il file va nella casella della conversazione aperta: invialo come un file qualsiasi. Contiene le tue impostazioni come le scrive Backup impostazioni, senza webhook; un amico ci fa clic destro e sceglie Importa configurazione condivisa.
+Channel IDs to copy, apart by commas	ID dei canali da copiare, separati da virgole
+Make the webhook in the channel that gets the copies (Edit Channel → Integrations). The webhook's own posts aren't copied again.	Crea il webhook nel canale che riceve le copie (Modifica canale → Integrazioni). I messaggi del webhook stesso non vengono ricopiati.
+Only tell me, don't enter	Avvisami soltanto, non partecipare
+Server IDs (empty: all)	ID dei server (vuoto: tutti)
+A giveaway is a bot's message that says giveaway and isn't over; a notice tells of each.	Un giveaway è un messaggio di un bot che dice giveaway e non è finito; un avviso ti segnala ognuno.
+Look for Other Mods	Cerca altre mod
+Choose a File…	Scegli un file…
+{} plugins on there; {} of BACKCORD's have their names: {}	{} plugin attivi lì; {} di BACKCORD hanno il loro nome: {}
+Themes with colours BACKCORD can use: {}	Temi con colori che BACKCORD può usare: {}
+Turn These On	Attiva questi
+Import Themes	Importa temi
+Only plugins' switches and themes' colours are taken: their other settings and CSS don't work in BACKCORD. Nothing is turned off.	Si prendono solo gli interruttori dei plugin e i colori dei temi: le altre impostazioni e il CSS non funzionano in BACKCORD. Niente viene spento.
+IN THE OPEN CHANNEL	NEL CANALE APERTO
+How many of the latest messages (100)	Quanti degli ultimi messaggi (100)
+Soften My Messages Here	Ammorbidisci qui i miei messaggi
+Looked at {}, edited {}, failed {}	Esaminati {}, modificati {}, falliti {}
+LANGUAGE MODEL	MODELLO LINGUISTICO
+Model, such as gpt-4o-mini	Modello, ad esempio gpt-4o-mini
+Its API key (empty for a local one)	La sua chiave API (vuota per uno locale)
+What it's told (empty: soften)	Cosa gli si chiede (vuoto: ammorbidire)
+The rules are Text Replace's, which also change what you send from now on. With an address, each message then goes to that model, with its own key and nothing of your account: any OpenAI-compatible one, such as Ollama's http://localhost:11434/v1/chat/completions. Empty, only the rules run.	Le regole sono quelle di Sostituzione testo, che cambiano anche quello che invii da ora in poi. Con un indirizzo, ogni messaggio va poi a quel modello, con la sua chiave e niente del tuo account: uno qualsiasi compatibile con OpenAI, come http://localhost:11434/v1/chat/completions di Ollama. Vuoto, si applicano solo le regole.
+Giveaway entered: {}	Partecipazione al giveaway: {}
+Giveaway seen: {}	Giveaway trovato: {}
+Open a conversation to attach it to.	Apri una conversazione a cui allegarla.
+Your setup is in the message box: send it.	La tua configurazione è nella casella del messaggio: inviala.
+Another mod's settings or theme	Impostazioni o tema di un'altra mod
+No other mod's settings were found.	Non sono state trovate impostazioni di altre mod.
+Plugins turned on: {}	Plugin attivati: {}
+Softening your messages…	Ammorbidisco i tuoi messaggi…
+Soften Messages is already at work.	Ammorbidisci messaggi è già al lavoro.
+Import Shared Setup	Importa configurazione condivisa
+Soften This Message	Ammorbidisci questo messaggio

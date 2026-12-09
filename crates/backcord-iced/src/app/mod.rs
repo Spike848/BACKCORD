@@ -818,6 +818,7 @@ impl App {
             Message::RiskyJob(job) => crate::settings::run_risky_job(self, job),
             Message::ToolJob(job) => crate::settings::run_tool_job(self, job),
             Message::Mp6(event) => crate::mp6::update(self, event),
+            Message::Mq9(event) => crate::mq9::update(self, event),
             Message::StatusPlugins(event) => crate::status_plugins::update(self, event),
             Message::Mp4Voice(event) => crate::mp4_voice::update(self, event),
             Message::RiskyNotice(notice) => {
