@@ -63,6 +63,7 @@ mod mp2_actions;
 mod mp2_text;
 mod mp6;
 mod mq5;
+mod mq5_bot;
 mod mq5_regex;
 mod slot;
 mod sysplus_awake;

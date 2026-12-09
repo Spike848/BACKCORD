@@ -9060,3 +9060,37 @@ No match.	Nessuna corrispondenza.
 1 match	1 corrispondenza
 {} matches	{} corrispondenze
 Not a pattern: {}	Non è un pattern: {}
+Bot API Explorer	Esplora API con token bot
+Bot Stats	Statistiche del bot
+In this card's gear: call Discord's API with a bot's token and read the answer. Choose the method, write the path and, where one is needed, a JSON body. The token goes to discord.com only and is forgotten when BACKCORD closes.	Nell'ingranaggio di questa scheda: chiama le API di Discord con il token di un bot e leggi la risposta. Scegli il metodo, scrivi il percorso e, dove serve, un corpo JSON. Il token va solo a discord.com ed è dimenticato alla chiusura di BACKCORD.
+In this card's gear, a panel for the account BACKCORD runs as, made for bots: how long the gateway has been connected, its ping, the memory in use, the number of servers, and the gateway's messages as they come.	Nell'ingranaggio di questa scheda, un pannello per l'account con cui gira BACKCORD, pensato per i bot: da quanto è connesso il gateway, il suo ping, la memoria in uso, il numero di server e i messaggi del gateway man mano che arrivano.
+BOT TOKEN	TOKEN DEL BOT
+The bot's token	Il token del bot
+REQUEST	RICHIESTA
+JSON body, for POST, PATCH and PUT	Corpo JSON, per POST, PATCH e PUT
+The bot	Il bot
+Its servers	I suoi server
+Its application	La sua applicazione
+Its commands	I suoi comandi
+Its gateway	Il suo gateway
+Copy Answer	Copia risposta
+ANSWER	RISPOSTA
+The answer goes on: Copy Answer takes it whole.	La risposta continua: Copia risposta la prende tutta.
+Paths are under https://discord.com/api/v10. The token is sent to discord.com only, as Discord asks of bots, and is never written to disk.	I percorsi sono sotto https://discord.com/api/v10. Il token è inviato solo a discord.com, come Discord chiede ai bot, e non viene mai scritto su disco.
+Asking Discord...	Chiedo a Discord...
+Write the bot's token first.	Scrivi prima il token del bot.
+Write a path, such as /users/@me.	Scrivi un percorso, ad esempio /users/@me.
+Only addresses under https://discord.com/api are asked.	Si chiedono solo indirizzi sotto https://discord.com/api.
+That isn't a path.	Non è un percorso.
+That method isn't offered.	Quel metodo non è previsto.
+The body isn't JSON.	Il corpo non è JSON.
+Not read yet.	Non ancora letto.
+GATEWAY LOG	LOG DEL GATEWAY
+Read again every two seconds while this is open. The log is the newest 30 messages between BACKCORD and Discord's gateway, newest first; DevTools (F12) shows what they carried.	Riletto ogni due secondi mentre questa finestra è aperta. Il log sono gli ultimi 30 messaggi tra BACKCORD e il gateway di Discord, dal più recente; DevTools (F12) mostra cosa contenevano.
+not known yet	non ancora noto
+not signed in to Discord	nessun accesso a Discord
+{} (a bot)	{} (un bot)
+{} (not a bot)	{} (non un bot)
+Gateway connected for	Gateway connesso da
+Ping	Ping
+Memory in use	Memoria in uso

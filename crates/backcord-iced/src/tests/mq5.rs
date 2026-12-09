@@ -1,11 +1,11 @@
 //! The plug-ins of settings/pages/mq5_plugins.rs and mq5.rs.
 
-use super::{preview, shows};
+use super::{interact, preview, shows};
 use crate::{
     app::{App, Message},
     mq5::Event as Mq5Event,
     settings::{
-        Event, PluginGroup, Pref, Section,
+        Event, Extra, PluginGroup, Pref, Section,
         mq5_plugins::{self, Mq5, Setting},
     },
 };
@@ -99,4 +99,69 @@ fn regex_tester_goes_under_regex_blocks_while_on() {
     set(&mut app, Setting::On(Mq5::RegexTester, false));
     crate::mq5::sync(&mut app);
     assert_eq!(crate::mq5_regex::shown(&block), None);
+}
+
+fn dialog(app: &mut App, plugin: Mq5) {
+    open(app, Section::Extras);
+    let _ = app.update(Message::Settings(Event::Extra(Some(Extra::Mq5(plugin)))));
+}
+
+/// Bot Stats' panel reads the account, the gateway and the servers when
+/// asked, only while it's on.
+#[test]
+fn bot_stats_reads_its_numbers_into_its_dialog() {
+    let (mut app, folder) = preview();
+    let _ = app.update(Message::Mq5(Mq5Event::BotTick));
+    assert!(mq5_plugins::text_of(&app.layout.prefs, crate::mq5_bot::STATS).is_empty());
+    set(&mut app, Setting::On(Mq5::BotStats, true));
+    dialog(&mut app, Mq5::BotStats);
+    assert!(shows(&app, "Not read yet."));
+    interact(&mut app, |ui| {
+        ui.click("Refresh").expect("the button");
+    });
+    let stats = mq5_plugins::text_of(&app.layout.prefs, crate::mq5_bot::STATS).to_owned();
+    assert!(stats.contains("Servers: "), "{stats}");
+    assert!(stats.contains("Ping: "), "{stats}");
+    assert!(shows(&app, "GATEWAY LOG"));
+    assert!(stored(&folder)["mq5_text"].is_null(), "nothing of it is kept");
+}
+
+/// Bot API Explorer keeps the method, path and body, never the token; a
+/// ready call fills them, and the answer shows with its status.
+#[test]
+fn bot_api_explorer_keeps_the_request_and_never_the_token() {
+    let (mut app, folder) = preview();
+    set(&mut app, Setting::On(Mq5::ApiExplorer, true));
+    set(
+        &mut app,
+        Setting::Text(crate::mq5_bot::API_TOKEN, "secret.token".into()),
+    );
+    dialog(&mut app, Mq5::ApiExplorer);
+    interact(&mut app, |ui| {
+        ui.click("DELETE").expect("the method");
+    });
+    assert_eq!(stored(&folder)["mq5_text"]["api_method"], "DELETE");
+    interact(&mut app, |ui| {
+        ui.click("Its servers").expect("the ready call");
+    });
+    let kept = stored(&folder);
+    assert_eq!(
+        kept["mq5_text"],
+        serde_json::json!({"api_method": "GET", "api_path": "/users/@me/guilds"})
+    );
+    assert!(!kept.to_string().contains("secret.token"));
+    let _ = app.update(Message::Mq5(Mq5Event::ApiCame(Ok(
+        backcord_core::backcord_discord::mq5_bot_api::Answer {
+            status: 200,
+            reason: "OK".into(),
+            ms: 5,
+            body: "{\n  \"id\": \"1\"\n}".into(),
+        },
+    ))));
+    assert!(shows(&app, "200 OK · 5 ms"));
+    assert!(shows(&app, "Copy Answer"));
+    let _ = app.update(Message::Mq5(Mq5Event::ApiCame(Err(
+        "Write the bot's token first.".into(),
+    ))));
+    assert!(shows(&app, "Write the bot's token first."));
 }

@@ -4,32 +4,46 @@
 //! only for the moment (a key starting with ~) isn't kept.
 
 use backcord_iced_kit::i18n::tr;
-use iced::Element;
+use iced::{Element, widget::text};
 
 use super::extras::{Card, Extra, PluginGroup};
 use super::{Pref, pref};
 use crate::settings::Page;
-use crate::{app::Message, ctx::Cx, form, layout::Prefs};
+use crate::controls::{Kind, action};
+use crate::{
+    app::Message,
+    ctx::Cx,
+    form,
+    layout::Prefs,
+    mq5::Event,
+    mq5_bot::{self as bot},
+};
 
 /// One of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mq5 {
     RegexTester,
+    ApiExplorer,
+    BotStats,
 }
 
 impl Mq5 {
-    pub const ALL: [Mq5; 1] = [Mq5::RegexTester];
+    pub const ALL: [Mq5; 3] = [Mq5::RegexTester, Mq5::ApiExplorer, Mq5::BotStats];
 
     /// Its key in mq5_on.
     pub fn key(self) -> &'static str {
         match self {
             Mq5::RegexTester => "regex_tester",
+            Mq5::ApiExplorer => "api_explorer",
+            Mq5::BotStats => "bot_stats",
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
             Mq5::RegexTester => "Regex Tester",
+            Mq5::ApiExplorer => "Bot API Explorer",
+            Mq5::BotStats => "Bot Stats",
         }
     }
 
@@ -39,12 +53,18 @@ impl Mq5 {
             Mq5::RegexTester => {
                 "Under a code block marked regex, a field to try its pattern on a text of yours: the matches, their places and their groups show as you type. The pattern runs apart, so a heavy one can't freeze BACKCORD."
             }
+            Mq5::ApiExplorer => {
+                "In this card's gear: call Discord's API with a bot's token and read the answer. Choose the method, write the path and, where one is needed, a JSON body. The token goes to discord.com only and is forgotten when BACKCORD closes."
+            }
+            Mq5::BotStats => {
+                "In this card's gear, a panel for the account BACKCORD runs as, made for bots: how long the gateway has been connected, its ping, the memory in use, the number of servers, and the gateway's messages as they come."
+            }
         }
     }
 
     pub fn group(self) -> PluginGroup {
         match self {
-            Mq5::RegexTester => PluginGroup::Tools,
+            Mq5::RegexTester | Mq5::ApiExplorer | Mq5::BotStats => PluginGroup::Tools,
         }
     }
 
@@ -69,11 +89,28 @@ pub fn text_of<'p>(prefs: &'p Prefs, key: &str) -> &'p str {
 pub enum Setting {
     On(Mq5, bool),
     Text(&'static str, String),
+    /// Bot API Explorer: a method and a path ready to send.
+    ApiPreset(&'static str, &'static str),
 }
 
+/// Bot API Explorer's ready calls: what each is for, its method and path.
+pub const API_PRESETS: [(&str, &str, &str); 5] = [
+    ("The bot", "GET", "/users/@me"),
+    ("Its servers", "GET", "/users/@me/guilds"),
+    ("Its application", "GET", "/applications/@me"),
+    ("Its commands", "GET", "/applications/@me/commands"),
+    ("Its gateway", "GET", "/gateway/bot"),
+];
+
 pub fn set(setting: Setting, cx: &mut Cx<'_>) {
+    if let Setting::ApiPreset(method, path) = setting {
+        set(Setting::Text(bot::API_METHOD, method.to_owned()), cx);
+        set(Setting::Text(bot::API_PATH, path.to_owned()), cx);
+        return;
+    }
     let prefs = &mut cx.layout.prefs;
     match setting {
+        Setting::ApiPreset(..) => {}
         Setting::On(plugin, on) => {
             prefs.mq5_on.insert(plugin.key().to_owned(), on);
             cx.keep("mq5_on", &cx.layout.prefs.mq5_on);
@@ -95,7 +132,6 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
 }
 
 /// A field of a dialog: its key in mq5_text, what it shows empty.
-#[allow(dead_code)]
 pub(crate) fn field<'a>(
     theme: &crate::theme::Theme,
     prefs: &'a Prefs,
@@ -137,8 +173,133 @@ impl<'a> Page<'a> {
         if !on {
             options.push(form::note(theme, tr("Turn it on to use this.")));
         }
+        let small = |words: String| -> Element<'a, Message> {
+            text(words).size(13).color(theme.secondary).into()
+        };
+        let mono = |words: String| -> Element<'a, Message> {
+            text(words)
+                .size(13)
+                .font(iced::Font::MONOSPACE)
+                .color(theme.text)
+                .into()
+        };
         match plugin {
             Mq5::RegexTester => {}
+            Mq5::ApiExplorer => {
+                options.push(form::heading(theme, tr("BOT TOKEN")));
+                options.push(
+                    field(theme, prefs, bot::API_TOKEN, tr("The bot's token"))
+                        .secure(true)
+                        .into(),
+                );
+                options.push(form::heading(theme, tr("REQUEST")));
+                let chosen = match text_of(prefs, bot::API_METHOD) {
+                    "" => "GET",
+                    method => method,
+                };
+                options.push(form::buttons(
+                    backcord_core::backcord_discord::mq5_bot_api::METHODS.map(|method| {
+                        action(
+                            theme,
+                            method,
+                            if method == chosen {
+                                Kind::Primary
+                            } else {
+                                Kind::Plain
+                            },
+                            Some(pref(Pref::Mq5(Setting::Text(
+                                bot::API_METHOD,
+                                method.to_owned(),
+                            )))),
+                        )
+                        .into()
+                    }),
+                ));
+                options.push(field(theme, prefs, bot::API_PATH, "/users/@me").into());
+                options.push(
+                    field(
+                        theme,
+                        prefs,
+                        bot::API_BODY,
+                        tr("JSON body, for POST, PATCH and PUT"),
+                    )
+                    .into(),
+                );
+                options.push(form::buttons(API_PRESETS.map(|(label, method, path)| {
+                    action(
+                        theme,
+                        tr(label),
+                        Kind::Plain,
+                        Some(pref(Pref::Mq5(Setting::ApiPreset(method, path)))),
+                    )
+                    .into()
+                })));
+                let answer = text_of(prefs, bot::API_ANSWER);
+                options.push(form::buttons([
+                    action(
+                        theme,
+                        tr("Send"),
+                        Kind::Primary,
+                        on.then_some(Message::Mq5(Event::ApiSend)),
+                    )
+                    .into(),
+                    action(
+                        theme,
+                        tr("Copy Answer"),
+                        Kind::Plain,
+                        (!answer.is_empty()).then_some(Message::Mq5(Event::ApiCopy)),
+                    )
+                    .into(),
+                ]));
+                let said = text_of(prefs, bot::API_SAID);
+                if !said.is_empty() {
+                    options.push(form::heading(theme, tr("ANSWER")));
+                    options.push(small(said.to_owned()));
+                }
+                if !answer.is_empty() {
+                    let shown = bot::shown(answer);
+                    options.push(mono(shown.to_owned()));
+                    if shown.len() < answer.len() {
+                        options.push(form::note(
+                            theme,
+                            tr("The answer goes on: Copy Answer takes it whole."),
+                        ));
+                    }
+                }
+                options.push(form::note(
+                    theme,
+                    tr("Paths are under https://discord.com/api/v10. The token is sent to discord.com only, as Discord asks of bots, and is never written to disk."),
+                ));
+            }
+            Mq5::BotStats => {
+                options.push(form::heading(theme, tr("NOW")));
+                let stats = text_of(prefs, bot::STATS);
+                options.push(small(if stats.is_empty() {
+                    tr("Not read yet.").to_owned()
+                } else {
+                    stats.to_owned()
+                }));
+                options.push(
+                    action(
+                        theme,
+                        tr("Refresh"),
+                        Kind::Plain,
+                        on.then_some(Message::Mq5(Event::BotTick)),
+                    )
+                    .into(),
+                );
+                options.push(form::heading(theme, tr("GATEWAY LOG")));
+                let log = text_of(prefs, bot::LOG);
+                options.push(if log.is_empty() {
+                    small(tr("Nothing yet.").to_owned())
+                } else {
+                    mono(log.to_owned())
+                });
+                options.push(form::note(
+                    theme,
+                    tr("Read again every two seconds while this is open. The log is the newest 30 messages between BACKCORD and Discord's gateway, newest first; DevTools (F12) shows what they carried."),
+                ));
+            }
         }
         (tr(plugin.name()), tr(plugin.about()), options)
     }

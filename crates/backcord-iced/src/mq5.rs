@@ -13,19 +13,45 @@ pub enum Event {
     /// Regex Tester: text typed under a block, and what its pattern found.
     RegexTyped(String, String),
     RegexTested(String, String, crate::mq5_regex::Tested),
+    /// Bot Stats' clock, and its Refresh.
+    BotTick,
+    /// Bot API Explorer: Send, what came, and Copy Answer.
+    ApiSend,
+    ApiCame(Result<backcord_core::backcord_discord::mq5_bot_api::Answer, String>),
+    ApiCopy,
 }
 
 /// What they keep while BACKCORD runs.
 #[derive(Default)]
-pub struct State {}
+pub struct State {
+    /// Bot API Explorer: a call is out.
+    pub api_busy: bool,
+}
 
 pub fn on(prefs: &Prefs, plugin: Mq5) -> bool {
     plugins::is_on(prefs, plugin)
 }
 
 /// Their clocks, while on.
-pub fn subscriptions(_app: &App) -> Vec<Subscription<Message>> {
-    Vec::new()
+pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
+    let prefs = &app.layout.prefs;
+    let mut subscriptions = Vec::new();
+    // Bot Stats reads again every two seconds while its dialog is open.
+    if on(prefs, Mq5::BotStats) && dialog_open(app, Mq5::BotStats) {
+        subscriptions.push(
+            iced::time::every(std::time::Duration::from_secs(2))
+                .map(|_| Message::Mq5(Event::BotTick)),
+        );
+    }
+    subscriptions
+}
+
+/// Whether Settings shows the plug-in's dialog.
+fn dialog_open(app: &App, plugin: Mq5) -> bool {
+    app.win
+        .settings
+        .get()
+        .is_some_and(|settings| settings.extra_open() == Some(crate::settings::Extra::Mq5(plugin)))
 }
 
 /// After each change: what they follow.
@@ -45,5 +71,21 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             crate::mq5_regex::tested(&block, &typed, &tested);
             Task::none()
         }
+        Event::BotTick => {
+            if !on(&app.layout.prefs, Mq5::BotStats) {
+                return Task::none();
+            }
+            crate::mq5_bot::tick(app)
+        }
+        Event::ApiSend => {
+            if !on(&app.layout.prefs, Mq5::ApiExplorer) {
+                return Task::none();
+            }
+            crate::mq5_bot::send(app)
+        }
+        Event::ApiCame(came) => crate::mq5_bot::came(app, came),
+        Event::ApiCopy => iced::clipboard::write(
+            plugins::text_of(&app.layout.prefs, crate::mq5_bot::API_ANSWER).to_owned(),
+        ),
     }
 }

@@ -2008,3 +2008,10 @@ pub struct Build {
     /// Its version, such as `0.4.1` or `0.5.0-nightly.20261107.12`.
     pub version: String,
 }
+
+impl Settings {
+    /// The feature whose settings' dialog is open, if any.
+    pub fn extra_open(&self) -> Option<pages::Extra> {
+        self.extra
+    }
+}
