@@ -203,7 +203,8 @@ pub fn layout(mut layout: Layout) -> Layout {
 /// that acts by itself, which stays the main window's: keybinds, the
 /// automations, the presence and status plug-ins, the tools that listen,
 /// scheduled messages, Message Logger's log, the update check, sounds.
-/// What changes how a message is written or sent stays as it is.
+/// What changes how a message is written or sent stays as it is: Secret
+/// Guard, Undo Send and Confirm Mass Mentions among it.
 fn chat_layout(layout: &mut Layout) {
     layout.focus_view = true;
     layout.keybinds.clear();
@@ -224,6 +225,10 @@ fn chat_layout(layout: &mut Layout) {
     prefs.scheduled_messages = Some(false);
     prefs.message_logger = Some(false);
     prefs.relationship_notifier = Some(false);
+    // Status Alerts and Keep Awake in Calls are the main window's too:
+    // told once, asked of the desktop once.
+    prefs.status_alerts = Some(false);
+    prefs.sysplus_keep_awake = Some(false);
     prefs.check_for_updates = Some(false);
     prefs.island = Some(false);
     prefs.perf_bar = Some(false);
@@ -355,6 +360,10 @@ fn spawn(root: &Path, room: &str, preview: bool) -> std::io::Result<Open> {
     let mut command = Command::new(program);
     if preview {
         command.arg("--preview");
+    }
+    // Safe Mode is the chat windows' too.
+    if backcord_core::sysplus_safe::active() {
+        command.arg("--safe-mode");
     }
     // The renderer this one draws with, which started.
     command.args([
@@ -748,7 +757,18 @@ mod tests {
         let mut layout = Layout::default();
         layout.prefs.risky_on.insert("auto_reply".into(), true);
         layout.prefs.chatwin = Some(true);
+        layout.prefs.status_alerts = Some(true);
+        layout.prefs.sysplus_keep_awake = Some(true);
+        layout.prefs.secret_guard = Some(true);
+        layout.prefs.undo_send = Some(true);
+        layout.prefs.confirm_mentions = Some(true);
         chat_layout(&mut layout);
+        assert_eq!(layout.prefs.status_alerts, Some(false));
+        assert_eq!(crate::sysplus_awake::wanted(&layout.prefs, true), None);
+        // What a message passes as it's sent is the chat window's too.
+        assert!(crate::settings::sendguard_settings::secret_guard(&layout.prefs).is_some());
+        assert!(crate::settings::sendguard_settings::undo_send(&layout.prefs).is_some());
+        assert!(crate::settings::sendguard_settings::confirm_mentions(&layout.prefs).is_some());
         assert!(crate::conversation::hides_channels(&layout));
         assert!(crate::conversation::hides_card(&layout));
         assert_eq!(crate::conversation::navigation(&layout), 0.0);

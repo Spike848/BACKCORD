@@ -308,6 +308,18 @@ fn a_chat_window_shows_its_conversation_alone_and_keeps_its_own_place() {
         std::fs::read(folder.path().join("layout.json")).expect("the layout"),
         before
     );
+    // The culprit finder's search is the main window's: a chat window
+    // neither takes it up nor touches its file.
+    let search = backcord_core::sysplus_safe::Culprit::begin(vec!["a".into(), "b".into()])
+        .expect("a search");
+    search.write(folder.path());
+    let _ = crate::sysplus_safe::boot(&mut app);
+    assert!(app.sysplus.culprit.is_none());
+    assert_eq!(
+        backcord_core::sysplus_safe::Culprit::read(folder.path()),
+        Some(search)
+    );
+    backcord_core::sysplus_safe::Culprit::forget(folder.path());
     // Closed by its own button, it's no longer one of the windows open.
     chatwin::closing(&app);
     let kept: Kept = chatwin::read_kept(folder.path());

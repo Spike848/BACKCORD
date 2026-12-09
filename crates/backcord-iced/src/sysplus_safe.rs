@@ -120,6 +120,23 @@ fn flip_to(app: &mut App, wanted: impl Fn(&str) -> Option<bool>) -> Task<Message
 /// search a restart left, where it was.
 pub fn boot(app: &mut App) -> Task<Message> {
     let root = app.client.root().to_owned();
+    // A chat window (Pop Out Chat) follows the main window's: Safe Mode
+    // with it, and the custom plug-ins its search keeps off; the search
+    // and its file are the main window's, whose settings it read.
+    if crate::chatwin::is_child() {
+        if core::active() {
+            return enter(app);
+        }
+        let held = Culprit::read(&root)
+            .filter(|culprit| culprit.applied)
+            .map(|culprit| culprit.custom_off())
+            .unwrap_or_default();
+        if !held.is_empty() {
+            core::hold(held);
+            backcord_core::plugins::rescan();
+        }
+        return Task::none();
+    }
     if core::active() {
         // A search that turned nothing off yet is asked for again from here.
         if Culprit::read(&root).is_some_and(|culprit| !culprit.applied) {
@@ -244,6 +261,10 @@ fn restart(app: &mut App) -> Task<Message> {
 }
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
+    // The way out of Safe Mode and the search are the main window's.
+    if crate::chatwin::is_child() {
+        return Task::none();
+    }
     let root = app.client.root().to_owned();
     match event {
         Event::ExitSafe => {
@@ -316,10 +337,15 @@ pub fn banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     let (words, buttons): (String, Vec<Element<'a, Message>>) = if state.safe {
         (
             tr(SAFE).to_owned(),
-            vec![
-                button("Find the culprit", Kind::Plain, Event::FindCulprit),
-                button("Exit Safe Mode", Kind::Primary, Event::ExitSafe),
-            ],
+            // A chat window only says so: the way out is the main window's.
+            if crate::chatwin::is_child() {
+                Vec::new()
+            } else {
+                vec![
+                    button("Find the culprit", Kind::Plain, Event::FindCulprit),
+                    button("Exit Safe Mode", Kind::Primary, Event::ExitSafe),
+                ]
+            },
         )
     } else {
         let culprit = state.culprit.as_ref()?;

@@ -213,6 +213,64 @@ fn the_culprit_finder_asked_in_safe_mode_starts_at_the_next_start() {
     assert_eq!(on(&app), before);
 }
 
+/// Safe Mode works off Plugins' cards, so it covers the plugins of the
+/// other families too, each with a key of its own for the culprit finder.
+#[test]
+fn safe_mode_turns_off_the_newer_plugins_too() {
+    const NEWER: [&str; 10] = [
+        "Secret Guard",
+        "Undo Send",
+        "Confirm Mass Mentions",
+        "Bot Accounts",
+        "Keep Awake in Calls",
+        "Status Alerts",
+        "Local Edits",
+        "Emoji Packs",
+        "Twitch Emotes",
+        "Pop Out Chat",
+    ];
+    let (mut app, _folder) = preview();
+    for name in NEWER {
+        let card = crate::settings::plugin_switches(app.ctx())
+            .into_iter()
+            .find(|switch| switch.name == name)
+            .unwrap_or_else(|| panic!("{name}'s card"));
+        if !card.on {
+            set(&mut app, card.flip);
+        }
+    }
+    let before = on(&app);
+    for name in NEWER {
+        assert!(before.contains(&name.to_owned()), "{name} is on");
+    }
+    let keys: Vec<String> = crate::settings::plugin_switches(app.ctx())
+        .iter()
+        .map(|switch| sysplus_safe::key(&switch.flip))
+        .collect();
+    let mut unique = keys.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), keys.len(), "each card has its own key");
+
+    let _ = sysplus_safe::enter(&mut app);
+    assert_eq!(on(&app), Vec::<String>::new(), "every card is off");
+    let prefs = &app.layout.prefs;
+    assert!(crate::settings::sendguard_settings::secret_guard(prefs).is_none());
+    assert!(crate::settings::sendguard_settings::undo_send(prefs).is_none());
+    assert!(crate::settings::sendguard_settings::confirm_mentions(prefs).is_none());
+    assert!(!crate::chatwin::on(prefs));
+    assert!(!crate::settings::localedit::edits_on(prefs));
+    assert_eq!(prefs.status_alerts, Some(false));
+    assert_eq!(crate::sysplus_awake::wanted(prefs, true), None);
+    assert_ne!(
+        prefs
+            .tweaks
+            .get(backcord_core::tweaks::Tweak::BotAccounts.key()),
+        Some(&true)
+    );
+    assert_eq!(crate::emojiplus::chosen(prefs), None);
+}
+
 /// Keep Awake in Calls is a card in Voice and calls, off as it starts;
 /// its gear has the display's switch, and both are kept. It asks for the
 /// system only in a call, with the display unless that's off.

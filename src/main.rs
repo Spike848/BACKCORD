@@ -467,7 +467,9 @@ fn launch(
     backcord_core::keep_discord_files(&root);
     // Counts this start, and says whether it's in Safe Mode: asked for, or
     // after three in a row that didn't last.
-    backcord_core::sysplus_safe::begin(&root, start.safe_mode, !preview);
+    // A chat window's start isn't one: it only follows the flag, which the
+    // BACKCORD that opened it gives it in Safe Mode.
+    backcord_core::sysplus_safe::begin(&root, start.safe_mode, !preview && !chat_window);
     let runtime = std::sync::Arc::new(runtime);
     let shell = desktop::Shell::new(runtime.clone(), preview, instance);
     // The last start's crash report, unless a start has told of it.
@@ -502,7 +504,7 @@ fn launch(
     );
     // The window ended as it should (closed, quit, restarting): this start
     // didn't fail, however short it was. A crash or a kill never gets here.
-    if ran.is_ok() && !preview {
+    if ran.is_ok() && !preview && !chat_window {
         backcord_core::sysplus_safe::ended(&root);
     }
     shell.closed();
