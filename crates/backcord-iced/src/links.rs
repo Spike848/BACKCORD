@@ -35,6 +35,10 @@ pub fn follow_link(app: &mut App, link: &str, at: iced::Point) -> Task<Message> 
         }
         return Task::none();
     }
+    // Twitch Emotes: an emote's link only names it under the pointer.
+    if backcord_core::emojiplus_emotes::is_link(link) {
+        return Task::none();
+    }
     // An emoji opens its card under it.
     if let Some(target) = backcord_core::emoji::card::target(link) {
         return app.show_expression(crate::info_cards::Expression::Emoji(target));

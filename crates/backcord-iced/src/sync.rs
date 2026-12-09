@@ -1251,6 +1251,10 @@ impl App {
             for emoji in &message.emoji {
                 want(Some(&emoji.picture));
             }
+            // Twitch Emotes: the emotes its text names.
+            if let Some(look) = look {
+                crate::emojiplus::pictures_of(&look.body.body, |url| want(Some(url)));
+            }
             // Its cards' authors' and footers' icons.
             for embed in &message.embeds {
                 want(embed.author_icon.as_deref());

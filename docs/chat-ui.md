@@ -157,6 +157,27 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   call, nor with Ctrl, Alt or Super held, nor for a push-to-talk key while
   unmuted in a call. Stepping through the messages, only letters and digits go.
 - Clicking a mention, a link to a Matrix user, opens their profile card.
+- Emoji Packs, in Plugins (off unless turned on), draws every emoji from
+  another set: Noto Color Emoji, Fluent Emoji 3D, OpenMoji, the system's
+  emoji font or a font file chosen. The set is downloaded once into
+  `emojiplus-packs` in BACKCORD's folder, with no account's token, and the
+  window makes the emoji font again of its pictures
+  (`crates/backcord-iced/src/emojiplus_packs.rs`): a font's glyphs are drawn
+  with swash, which draws colour bitmaps (CBDT, sbix) and COLR version 0
+  layers, not COLR version 1 gradients or SVG. An emoji the set lacks keeps
+  Twemoji's picture. The font made is kept beside the set and mapped from
+  its file.
+- Twitch Emotes, in Plugins (off unless turned on), shows the emotes of
+  7TV, BetterTTV and FrankerFaceZ (their global sets, and those of the
+  Twitch channels named in its settings) where a message's text names one:
+  the word's run takes the emote's picture as a custom emoji's does, an
+  animated one playing, with the emote's name and source over it under the
+  pointer. A whole word names an emote, in its exact case, unless its
+  settings say otherwise. The lists come from the three services' public
+  APIs, kept in `emojiplus/emotes.json` for a day; the pictures come from
+  their CDNs through the picture loader, with no token. `:name` suggests
+  them after the emoji, and the emoji picker lists them under Twitch where
+  an emoji is written; both write the emote's plain name.
 - Emoji in message text are drawn by Twemoji's picture of them, as the picker's
   are, in a colour bitmap font made of them when BACKCORD is built
   (`crates/backcord-iced/build.rs`); see [Discord](discord/messages.md) for

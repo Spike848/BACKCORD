@@ -560,6 +560,7 @@ dependencies = [
  "directories",
  "emojis",
  "ffmpeg-src",
+ "flate2",
  "futures-util",
  "gif",
  "hayro",

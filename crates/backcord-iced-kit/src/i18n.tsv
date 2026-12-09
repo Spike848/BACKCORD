@@ -8708,3 +8708,37 @@ Seconds after someone's alert before they notify again; 0 for none.	Secondi dopo
 No alerts while I'm in Do Not Disturb	Nessun avviso mentre sono in Non disturbare
 Shown only on this PC once saved (Save, or Enter); Discord isn't told, and what you change on Discord starts from its own names. A field left empty stays as Discord has it. Colours are written as #rrggbb; a picture is a link or a PNG, JPEG, WebP or GIF file.	Mostrato solo su questo PC dopo il salvataggio (Salva, o Invio); Discord non lo sa, e ciò che modifichi su Discord parte dai suoi nomi veri. Un campo lasciato vuoto resta come su Discord. I colori si scrivono come #rrggbb; un'immagine è un link o un file PNG, JPEG, WebP o GIF.
 Choose a picture file…	Scegli un file immagine…
+Emoji Packs	Pacchetti emoji
+Twitch Emotes	Emote di Twitch
+Draws every emoji from the set you choose in place of Twemoji: Noto Color Emoji, Fluent Emoji 3D, OpenMoji, your system's or a font file of yours, downloaded once and kept in BACKCORD's folder.	Disegna tutte le emoji con il set che scegli al posto di Twemoji: Noto Color Emoji, Fluent Emoji 3D, OpenMoji, quello del sistema o un tuo file di font, scaricato una volta sola e tenuto nella cartella di BACKCORD.
+Shows 7TV, BetterTTV and FrankerFaceZ emotes as pictures where a message names one, such as KEKW, and offers them when you type :name and in the emoji picker.	Mostra le emote di 7TV, BetterTTV e FrankerFaceZ come immagini dove un messaggio ne nomina una, per esempio KEKW, e le propone quando scrivi :nome e nel selettore emoji.
+EMOJI SET	SET DI EMOJI
+Built in: the emoji Discord draws.	Incorporato: le emoji che disegna Discord.
+Google's, as on Android. Downloaded once from its repository on GitHub (11 MB).	Di Google, come su Android. Scaricato una volta dal suo repository su GitHub (11 MB).
+Microsoft's, in 3D. Downloaded once from npm, the package @lobehub/fluent-emoji-3d (16 MB).	Di Microsoft, in 3D. Scaricato una volta da npm, pacchetto @lobehub/fluent-emoji-3d (16 MB).
+The open source set with black outlines. Downloaded once from its repository on GitHub (3 MB).	Il set open source con i contorni neri. Scaricato una volta dal suo repository su GitHub (3 MB).
+This computer's own emoji font: Segoe UI Emoji on Windows, in its flat colours.	Il font emoji di questo computer: Segoe UI Emoji su Windows, nei suoi colori piatti.
+Custom font file	File di font personalizzato
+A colour emoji font of yours (.ttf, .otf or .ttc) with colour bitmaps or COLR version 0 layers.	Un tuo font di emoji a colori (.ttf, .otf o .ttc) con bitmap a colori o livelli COLR versione 0.
+Choose Font File…	Scegli file di font…
+Choose an Emoji Font	Scegli un font di emoji
+The plug-in must be on.	Il plugin deve essere attivo.
+Getting the set and making its font: a few seconds, once.	Scarico il set e ne preparo il font: qualche secondo, una volta sola.
+The set is shown.	Il set è in uso.
+An emoji the set lacks keeps Twemoji's picture. Fonts with only COLR version 1 gradients or SVG pictures can't be drawn. Only the set's address is asked for; nothing of your account goes with it.	Un'emoji che manca nel set resta quella di Twemoji. I font con soli gradienti COLR versione 1 o immagini SVG non si possono disegnare. Viene richiesto solo l'indirizzo del set; niente del tuo account viene inviato.
+This font has no colour emoji BACKCORD can draw.	Questo font non ha emoji a colori che BACKCORD sa disegnare.
+This file isn't a font.	Questo file non è un font.
+This emoji pack has too few emoji BACKCORD can draw.	Questo pacchetto ha troppo poche emoji che BACKCORD sa disegnare.
+The emoji pack couldn't be downloaded.	Non è stato possibile scaricare il pacchetto emoji.
+The emoji pack's font couldn't be loaded.	Non è stato possibile caricare il font del pacchetto emoji.
+The font's file couldn't be read.	Non è stato possibile leggere il file del font.
+This computer has no emoji font BACKCORD knows of.	Questo computer non ha un font emoji che BACKCORD conosce.
+EXTRA TWITCH CHANNELS	CANALI TWITCH AGGIUNTIVI
+Twitch channel names or IDs, apart by commas: their 7TV, BetterTTV and FrankerFaceZ emotes join the global ones.	Nomi o ID di canali Twitch, separati da virgole: le loro emote 7TV, BetterTTV e FrankerFaceZ si aggiungono a quelle globali.
+Load Channels	Carica canali
+Reload Emotes	Ricarica emote
+Only whole words	Solo parole intere
+Match upper and lower case exactly	Rispetta maiuscole e minuscole
+No emotes loaded yet.	Nessuna emote caricata per ora.
+A message that names an emote shows its picture; type :name to find one, or pick it under Twitch in the emoji picker, which writes its name. The lists and pictures come from the three services, without your Discord account; the lists are kept for a day.	Un messaggio che nomina un'emote ne mostra l'immagine; scrivi :nome per trovarne una, o sceglila sotto Twitch nel selettore emoji, che ne scrive il nome. Elenchi e immagini arrivano dai tre servizi, senza il tuo account Discord; gli elenchi valgono un giorno.
+{} emotes loaded: 7TV {}, BetterTTV {}, FrankerFaceZ {}.	{} emote caricate: 7TV {}, BetterTTV {}, FrankerFaceZ {}.

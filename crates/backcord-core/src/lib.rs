@@ -55,6 +55,10 @@ mod discord_voice;
 pub mod dominant_colour;
 pub mod emoji;
 pub mod emoji_studio;
+#[cfg(feature = "discord")]
+pub mod emojiplus_emotes;
+#[cfg(feature = "discord")]
+pub mod emojiplus_packs;
 pub mod emoticons;
 #[cfg(feature = "discord")]
 pub mod encode;

@@ -27,6 +27,8 @@ pub enum Look {
     InvisibleChat,
     LoginWithQr,
     PasswordProtect,
+    EmojiPacks,
+    TwitchEmotes,
 }
 
 /// Font Loader's family as typed, and the one loaded with its button.
@@ -36,7 +38,7 @@ pub const FONT_CHOSEN: &str = "font_applied";
 pub const FOLDER_ICON: &str = "folder_icon:";
 
 impl Look {
-    pub const ALL: [Look; 11] = [
+    pub const ALL: [Look; 13] = [
         Look::CustomFolderIcons,
         Look::FontLoader,
         Look::FreezePresence,
@@ -48,6 +50,8 @@ impl Look {
         Look::InvisibleChat,
         Look::LoginWithQr,
         Look::PasswordProtect,
+        Look::EmojiPacks,
+        Look::TwitchEmotes,
     ];
 
     /// Its key in `look_on`.
@@ -64,6 +68,8 @@ impl Look {
             Look::InvisibleChat => "invisible_chat",
             Look::LoginWithQr => "login_with_qr",
             Look::PasswordProtect => "password_protect",
+            Look::EmojiPacks => "emoji_packs",
+            Look::TwitchEmotes => "twitch_emotes",
         }
     }
 
@@ -80,6 +86,8 @@ impl Look {
             Look::InvisibleChat => "Invisible Chat",
             Look::LoginWithQr => "Login With QR",
             Look::PasswordProtect => "Password Protect",
+            Look::EmojiPacks => "Emoji Packs",
+            Look::TwitchEmotes => "Twitch Emotes",
         }
     }
 
@@ -115,6 +123,12 @@ impl Look {
             Look::PasswordProtect => {
                 "Servers, channels and DMs you choose ask for your App Lock password each time they're opened."
             }
+            Look::EmojiPacks => {
+                "Draws every emoji from the set you choose in place of Twemoji: Noto Color Emoji, Fluent Emoji 3D, OpenMoji, your system's or a font file of yours, downloaded once and kept in BACKCORD's folder."
+            }
+            Look::TwitchEmotes => {
+                "Shows 7TV, BetterTTV and FrankerFaceZ emotes as pictures where a message names one, such as KEKW, and offers them when you type :name and in the emoji picker."
+            }
             Look::MetadataScanner => {
                 "Adds Scan Metadata to the menu of messages with pictures: what each file says of itself, such as the camera, the program, the dates and where it was taken (GPS)."
             }
@@ -127,7 +141,7 @@ impl Look {
             Look::FreezePresence => PluginGroup::People,
             Look::LivingAccent => PluginGroup::Activity,
             Look::MetadataScanner => PluginGroup::Media,
-            Look::SmoothMessages => PluginGroup::Reading,
+            Look::SmoothMessages | Look::EmojiPacks | Look::TwitchEmotes => PluginGroup::Reading,
             Look::TypingSettings | Look::InvisibleChat => PluginGroup::Writing,
             Look::FontLoader | Look::PanelLayout | Look::LoginWithQr | Look::PasswordProtect => {
                 PluginGroup::Tools
@@ -280,6 +294,8 @@ impl<'a> Page<'a> {
                         | Look::TypingSettings
                         | Look::InvisibleChat
                         | Look::PasswordProtect
+                        | Look::EmojiPacks
+                        | Look::TwitchEmotes
                 )
                 .then_some(Extra::Look(*look));
                 self.plugin(
@@ -477,6 +493,17 @@ impl<'a> Page<'a> {
                     } else {
                         tr("Set a password in Settings → Security → App Lock first: until then nothing is locked.")
                     },
+                ));
+            }
+            Look::EmojiPacks => {
+                options.extend(crate::emojiplus::pack_options(theme, prefs, set_text));
+            }
+            Look::TwitchEmotes => {
+                options.extend(crate::emojiplus::emote_options(
+                    theme,
+                    prefs,
+                    self.cx.look,
+                    set_text,
                 ));
             }
             Look::LivingAccent

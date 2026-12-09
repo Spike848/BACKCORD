@@ -18,7 +18,7 @@ pub mod kit;
 mod stickers;
 
 use backcord_core::application::Action;
-pub use emoji::drawn;
+pub use emoji::{drawn, forget_made};
 use iced::{
     Color, Element, Length, Padding, Point, Size, Task,
     widget::{column, container, operation, scrollable::AbsoluteOffset, scrollable::Viewport},
@@ -683,6 +683,10 @@ pub fn picker_event(app: &mut App, event: Event) -> Task<Message> {
 /// What an emoji puts in a field: a custom one in Discord's form, which the
 /// field shows as its picture.
 pub fn emoji_text(app: &App, key: &str) -> String {
+    // Twitch Emotes: an emote is written as its name.
+    if let Some(name) = crate::emojiplus::written(key) {
+        return name;
+    }
     let id = key.split_once(':').map(|(_, id)| id);
     let custom = id.and_then(|id| {
         let ids = std::collections::HashSet::from([id]);
@@ -698,7 +702,18 @@ pub fn emoji_text(app: &App, key: &str) -> String {
 /// composer's text, the edit's, a reaction, the custom status or a
 /// poll's answer.
 pub fn place_emoji(app: &mut App, target: Target, key: String, burst: bool) -> Task<Message> {
-    let text = emoji_text(app, &key);
+    let mut text = emoji_text(app, &key);
+    // Twitch Emotes: an emote is only ever written, as its name, with a
+    // space after it so the next word doesn't join it.
+    if crate::emojiplus::written(&key).is_some() {
+        if !matches!(
+            target,
+            Target::Composer | Target::Edit | Target::Bio(_) | Target::AutoStatus(_)
+        ) {
+            return Task::none();
+        }
+        text.push(' ');
+    }
     match target {
         Target::Composer => crate::composer::insert(app, Writing::Draft, &text),
         Target::Edit => crate::composer::insert(app, Writing::Edit, &text),

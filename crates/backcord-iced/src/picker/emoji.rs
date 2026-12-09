@@ -67,6 +67,14 @@ fn made() -> &'static std::sync::Mutex<HashMap<(&'static str, u32), Handle>> {
     MADE.get_or_init(Default::default)
 }
 
+/// Emoji Packs: the pictures made from the emoji font before go, as the
+/// font is another now.
+pub fn forget_made() {
+    if let Ok(mut made) = made().lock() {
+        made.clear();
+    }
+}
+
 /// A category: its rail icon, heading and emoji.
 struct Category {
     icon: &'static str,
@@ -258,7 +266,15 @@ impl Picker {
     /// the picker's target.
     fn emoji_lists(&self, app: &Application) -> Lists {
         let query = self.field.text().trim().trim_matches(':').to_lowercase();
-        let sets = app.emoji_sets();
+        let mut sets = app.emoji_sets();
+        // Twitch Emotes: its emotes in a section of their own, where an
+        // emoji is written.
+        if matches!(
+            self.target,
+            Target::Composer | Target::Edit | Target::Bio(_) | Target::AutoStatus(_)
+        ) {
+            sets.extend(crate::emojiplus::picker_set());
+        }
         let (favorites, frequent) = if query.is_empty() {
             let by_id: HashMap<&str, &CustomEmoji> = sets
                 .iter()
@@ -554,7 +570,10 @@ impl Picker {
     pub(super) fn emoji_star(&self, index: usize, cx: &mut Cx<'_>) {
         let Some(name) = self
             .emoji_cell(index)
-            .and_then(|(face, _)| names::discord_name(&face.key()))
+            .map(|(face, _)| face.key())
+            // Twitch Emotes: an emote isn't Discord's to keep.
+            .filter(|key| crate::emojiplus::written(key).is_none())
+            .and_then(|key| names::discord_name(&key))
         else {
             return;
         };
@@ -817,7 +836,12 @@ impl<'a> View<'a> {
         let foot: Element<'a, Message> = match (pointed, section) {
             (Some(face), _) => row![
                 self.foot_face(tab, face),
-                kit::foot_words(names::title(&face.key()), true, theme)
+                kit::foot_words(
+                    crate::emojiplus::title(&face.key())
+                        .unwrap_or_else(|| names::title(&face.key())),
+                    true,
+                    theme
+                )
             ]
             .spacing(10)
             .align_y(Alignment::Center)
