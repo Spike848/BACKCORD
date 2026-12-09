@@ -177,13 +177,18 @@ impl<'a> Page<'a> {
         let tr = backcord_iced_kit::i18n::tr;
         let t = backcord_iced_kit::i18n::t;
         let service = service_name(&found.kind);
-        let mut name = row![
+        let mut name = row![crate::mp5_private::veil(
+            theme,
+            crate::mp5_private::on(&self.cx.layout.prefs),
+            &found.name,
             text(found.name.as_str())
                 .size(16)
                 .font(BOLD)
                 .color(theme.text)
-                .wrapping(text::Wrapping::None)
-        ]
+                .wrapping(text::Wrapping::None),
+            16.0,
+            theme.text,
+        )]
         .spacing(4)
         .align_y(Alignment::Center);
         if found.verified {

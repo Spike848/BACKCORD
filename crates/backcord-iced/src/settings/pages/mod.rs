@@ -95,13 +95,19 @@ mod questify;
 pub use questify::QuestifyChange;
 mod security;
 pub use security::network;
+pub mod mp5_plugins;
 mod sysplus_system;
 mod tweaks;
 pub use tweaks::{Tweak, auto_theme, clean_name};
 
 /// The choices of Messages' animations, of the date's order, of the sound
 /// set and of the text's size, in the order they show.
-const ANIMATES: [Animate; 3] = [Animate::Focused, Animate::Always, Animate::Never];
+const ANIMATES: [Animate; 4] = [
+    Animate::Focused,
+    Animate::Always,
+    Animate::Never,
+    Animate::Pointed,
+];
 
 /// A preference changed, by a switch, a choice or a slider (with whether
 /// the slider was let go, when it's kept).
@@ -149,6 +155,8 @@ pub enum Pref {
     /// The plug-ins of `mp3_plugins.rs`.
     Mp3(mp3_plugins::Setting),
     Mp4(mp4_plugins::Setting),
+    /// The plug-ins of `mp5_plugins.rs`.
+    Mp5(mp5_plugins::Setting),
     /// A tool's switch or setting (`tool_plugins.rs`).
     Tools(tool_plugins::Setting),
     /// A status or rich presence plug-in's switch or setting
@@ -638,7 +646,7 @@ impl Settings {
                 cx.request(Request::Changed(Shown::Rows));
             }
             Pref::Animate(index) => {
-                let animate = ANIMATES[index.min(2)];
+                let animate = ANIMATES[index.min(ANIMATES.len() - 1)];
                 prefs.animate = animate;
                 cx.keep("animate", animate);
             }
@@ -749,6 +757,7 @@ impl Settings {
             Pref::Mp2(setting) => mp2_plugins::set(setting, cx),
             Pref::Mp3(setting) => mp3_plugins::set(setting, cx),
             Pref::Mp4(setting) => mp4_plugins::set(setting, cx),
+            Pref::Mp5(setting) => mp5_plugins::set(setting, cx),
             Pref::Tools(setting) => tool_plugins::set(setting, cx),
             Pref::Presence(setting) => presence_plugins::set(setting, cx),
             Pref::GameMode(on) => {

@@ -111,7 +111,7 @@ impl<'a> Page<'a> {
                 form::heading(theme, backcord_iced_kit::i18n::tr("PLAY GIFS, EMOJI AND STICKERS")),
                 choices(
                     theme,
-                    &[backcord_iced_kit::i18n::tr("While BACKCORD is focused"), backcord_iced_kit::i18n::tr("Always"), backcord_iced_kit::i18n::tr("Never")],
+                    &[backcord_iced_kit::i18n::tr("While BACKCORD is focused"), backcord_iced_kit::i18n::tr("Always"), backcord_iced_kit::i18n::tr("Never"), backcord_iced_kit::i18n::tr("Only the message under the pointer")],
                     animate,
                     |index| pref(Pref::Animate(index)),
                 ),

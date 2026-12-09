@@ -225,6 +225,8 @@ pub struct Rotator {
     /// The servers whose nickname turns.
     pub nick_servers: Vec<String>,
     pub minutes: u64,
+    /// Avatar pictures, each a file's path.
+    pub avatars: Vec<String>,
 }
 
 impl Rotator {
@@ -236,6 +238,7 @@ impl Rotator {
             nicks: Vec::new(),
             nick_servers: Vec::new(),
             minutes: 0,
+            avatars: Vec::new(),
         }
     }
 
@@ -244,6 +247,7 @@ impl Rotator {
         !self.bios.is_empty()
             || !self.pronouns.is_empty()
             || !self.names.is_empty()
+            || !self.avatars.is_empty()
             || (!self.nicks.is_empty() && !self.nick_servers.is_empty())
     }
 
@@ -264,6 +268,9 @@ impl Rotator {
         if let Some(name) = pick(&self.names) {
             acts.push(Act::Name(name));
         }
+        if let Some(avatar) = pick(&self.avatars) {
+            acts.push(Act::Avatar(avatar));
+        }
         if let Some(nick) = pick(&self.nicks) {
             for guild in &self.nick_servers {
                 acts.push(Act::Nick {
@@ -274,6 +281,103 @@ impl Rotator {
         }
         acts
     }
+}
+
+/// How many gift codes tried are remembered.
+const GIFTS_KEPT: usize = 2000;
+/// What Gift Auto Redeem did last, newest last, for its settings to show.
+static GIFT_NOTES: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+
+/// The codes of the gift links in `content`: what follows discord.gift/,
+/// discord.com/gifts/ or discordapp.com/gifts/, 16 to 24 letters and
+/// digits, each once.
+pub fn gift_codes(content: &str) -> Vec<String> {
+    let mut codes: Vec<String> = Vec::new();
+    for marker in [
+        "discord.gift/",
+        "discord.com/gifts/",
+        "discordapp.com/gifts/",
+    ] {
+        for (at, _) in content.match_indices(marker) {
+            let code: String = content[at + marker.len()..]
+                .chars()
+                .take_while(char::is_ascii_alphanumeric)
+                .collect();
+            if (16..=24).contains(&code.len()) && !codes.contains(&code) {
+                codes.push(code);
+            }
+        }
+    }
+    codes
+}
+
+/// A gift code with only its first four characters showing.
+fn masked_code(code: &str) -> String {
+    let shown: String = code.chars().take(4).collect();
+    format!("{shown}…")
+}
+
+fn note_gift(line: String) {
+    let mut notes = GIFT_NOTES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if notes.len() >= 5 {
+        notes.pop_front();
+    }
+    notes.push_back(line);
+}
+
+/// What Gift Auto Redeem did with the last gifts it saw, oldest first.
+pub fn gift_notes() -> Vec<String> {
+    GIFT_NOTES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .cloned()
+        .collect()
+}
+
+/// Tells a webhook of a gift redeemed: a request of its own, without the
+/// account's token or anything else of it.
+async fn tell_webhook(webhook: &str, line: &str) {
+    if !webhook.starts_with("https://") {
+        return;
+    }
+    let client = crate::net::configure(
+        reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)),
+    )
+    .build();
+    let Ok(client) = client else { return };
+    let body = json!({"content": format!("BACKCORD: {line}")});
+    let sent = client
+        .post(webhook)
+        .header("content-type", "application/json")
+        .body(body.to_string())
+        .send()
+        .await;
+    if let Err(error) = sent {
+        tracing::warn!(%error, "Gift Auto Redeem: the webhook didn't answer");
+    }
+}
+
+/// A picture file as Discord takes an avatar: a data URI of its kind, by
+/// the file's extension.
+fn avatar_data(path: &str, bytes: &[u8]) -> anyhow::Result<String> {
+    use base64::Engine;
+    let extension = std::path::Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_lowercase();
+    let kind = match extension.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        _ => anyhow::bail!("{path} isn't a PNG, JPEG, GIF or WebP picture"),
+    };
+    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Ok(format!("data:{kind};base64,{data}"))
 }
 
 /// Lines, or parts apart by |, each trimmed, empty ones left out.
@@ -311,6 +415,9 @@ pub struct Config {
     pub hops: Vec<HopRule>,
     /// Rotator Suite.
     pub rotator: Rotator,
+    /// Gift Auto Redeem: none while off, else the webhook told of each
+    /// gift redeemed, empty for none.
+    pub gifts: Option<String>,
 }
 
 static CONFIG: RwLock<Config> = RwLock::new(Config {
@@ -327,6 +434,7 @@ static CONFIG: RwLock<Config> = RwLock::new(Config {
     anti_group: None,
     hops: Vec::new(),
     rotator: Rotator::empty(),
+    gifts: None,
 });
 static QUEUE: Mutex<VecDeque<Act>> = Mutex::new(VecDeque::new());
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| Mutex::new(State::new()));
@@ -430,6 +538,14 @@ pub(crate) enum Act {
         guild: String,
         nick: String,
     },
+    /// Rotator Suite: this account's avatar, from a picture file.
+    Avatar(String),
+    /// Gift Auto Redeem: redeems a gift link's code, seen in `channel`.
+    Redeem {
+        code: String,
+        channel: String,
+        webhook: String,
+    },
     /// The mass actions' steps.
     Unfriend {
         user: String,
@@ -491,6 +607,8 @@ pub(crate) struct State {
     hopped: HashMap<(String, String), u64>,
     /// Hop On's patterns, made once each; none for one that isn't valid.
     patterns: HashMap<String, Option<regex::Regex>>,
+    /// The gift codes Gift Auto Redeem tried.
+    gifts: HashSet<String>,
 }
 
 impl State {
@@ -505,6 +623,7 @@ impl State {
             expected: Vec::new(),
             hopped: HashMap::new(),
             patterns: HashMap::new(),
+            gifts: HashSet::new(),
         }
     }
 }
@@ -675,6 +794,21 @@ fn on_message(
     let lower = content.to_lowercase();
     let guild = data["guild_id"].as_str();
     let mut acts = Vec::new();
+    // Gift Auto Redeem: each gift link's code, tried once.
+    if let Some(webhook) = &config.gifts {
+        for code in gift_codes(content) {
+            if state.gifts.len() >= GIFTS_KEPT {
+                state.gifts.clear();
+            }
+            if state.gifts.insert(code.clone()) {
+                acts.push(Act::Redeem {
+                    code,
+                    channel: channel.to_owned(),
+                    webhook: webhook.clone(),
+                });
+            }
+        }
+    }
     // Hop On: each rule whose pattern the message matches opens its page.
     for rule in &config.hops {
         if rule
@@ -863,6 +997,7 @@ pub(super) fn note(world: &impl World, event: &Event, data: &Value) {
         && config.locked.is_none()
         && config.anti_group.is_none()
         && config.hops.is_empty()
+        && config.gifts.is_none()
     {
         return;
     }
@@ -973,6 +1108,26 @@ async fn perform(api: &Api, act: &Act) -> anyhow::Result<()> {
         Act::Open(_) => Ok(()),
         Act::Profile(body) => api.modify_profile_me(body).await.map(drop),
         Act::Name(name) => api.modify_me(&json!({"global_name": name})).await.map(drop),
+        Act::Avatar(path) => {
+            let picture = avatar_data(path, &tokio::fs::read(path).await?)?;
+            api.modify_me(&json!({"avatar": picture})).await.map(drop)
+        }
+        Act::Redeem {
+            code,
+            channel,
+            webhook,
+        } => {
+            let result = api.redeem_gift_code(code, Some(channel)).await;
+            let line = match &result {
+                Ok(_) => format!("Redeemed {}", masked_code(code)),
+                Err(error) => format!("{}: {error}", masked_code(code)),
+            };
+            note_gift(line.clone());
+            if result.is_ok() && !webhook.is_empty() {
+                tell_webhook(webhook, &line).await;
+            }
+            result.map(drop)
+        }
         Act::Nick { guild, nick } => api.set_member_nick(guild, None, nick).await,
         Act::Unfriend { user } => api.remove_relationship(user, "Friends").await,
         Act::LeaveServer { guild } => api.leave_guild(guild).await,
@@ -1553,6 +1708,62 @@ mod tests {
             ]
         );
         assert!(acts.iter().all(Act::direct));
+    }
+
+    #[test]
+    fn the_rotator_turns_avatars_too() {
+        let rotator = Rotator {
+            avatars: parse_list("/a/one.png | /a/two.gif"),
+            ..Rotator::default()
+        };
+        assert!(rotator.is_on());
+        assert_eq!(rotator.acts(3), [Act::Avatar("/a/two.gif".into())]);
+        assert_eq!(
+            avatar_data("/a/One.PNG", &[0]).unwrap(),
+            "data:image/png;base64,AA=="
+        );
+        assert!(avatar_data("/a/notes.txt", &[0]).is_err());
+    }
+
+    #[test]
+    fn gift_links_are_redeemed_once_while_gift_auto_redeem_is_on() {
+        assert_eq!(
+            gift_codes("take https://discord.gift/AbCdEfGhIjKlMnOp and discord.com/gifts/short"),
+            ["AbCdEfGhIjKlMnOp"]
+        );
+        assert!(gift_codes("discord.gift/ nothing").is_empty());
+        let world = Fake {
+            voice: None,
+            permissions: 0,
+            owner: None,
+        };
+        let message = json!({
+            "id": "m1", "channel_id": "c1", "type": 0,
+            "author": {"id": "someone"},
+            "content": "free nitro https://discord.gift/AbCdEfGhIjKlMnOp",
+        });
+        let mut state = State::new();
+        let off = Config::default();
+        assert!(decide(&world, &mut state, &off, &Event::MessageCreate, &message, 0).is_empty());
+        let on = Config {
+            gifts: Some(String::new()),
+            ..Config::default()
+        };
+        let acts = decide(&world, &mut state, &on, &Event::MessageCreate, &message, 0);
+        assert_eq!(
+            acts,
+            [Act::Redeem {
+                code: "AbCdEfGhIjKlMnOp".into(),
+                channel: "c1".into(),
+                webhook: String::new(),
+            }]
+        );
+        assert!(acts.iter().all(Act::direct), "at once");
+        assert!(
+            decide(&world, &mut state, &on, &Event::MessageCreate, &message, 1).is_empty(),
+            "a code is tried once"
+        );
+        assert_eq!(masked_code("AbCdEfGhIjKlMnOp"), "AbCd…");
     }
 
     #[test]

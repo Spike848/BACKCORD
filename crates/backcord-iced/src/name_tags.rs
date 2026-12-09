@@ -53,6 +53,8 @@ pub struct Shown {
     /// Show Badges in Chat and Dead Members.
     pub badges: bool,
     pub departed: bool,
+    /// Impersonation Alert (`mp5_lookalike.rs`).
+    pub lookalikes: bool,
 }
 
 impl Shown {
@@ -76,6 +78,10 @@ impl Shown {
             covers: crate::settings::people_plus::Switch::ListeningCover.on(prefs),
             badges: prefs.show_badges_in_chat.unwrap_or(false),
             departed: prefs.dead_members.unwrap_or(false),
+            lookalikes: crate::settings::mp5_plugins::is_on(
+                prefs,
+                crate::settings::mp5_plugins::Mp5::Lookalike,
+            ),
         }
     }
 
@@ -90,6 +96,7 @@ impl Shown {
             || self.covers
             || self.badges
             || self.departed
+            || self.lookalikes
     }
 
     /// Whether Staff Tags marks `staff`.
@@ -125,6 +132,8 @@ pub struct AuthorTags {
     pub badges: Vec<(&'static str, &'static str)>,
     /// Dead Members: they're no longer in the server.
     pub left: bool,
+    /// Impersonation Alert: the friend whose name theirs passes for.
+    pub lookalike: Option<String>,
 }
 
 /// How this account stands with someone, as Relationship Indicators marks.
@@ -232,6 +241,9 @@ pub fn author_tags(
         cover: shown
             .covers
             .then(|| crate::people_plus::listening_cover(&app.state, user))
+            .flatten(),
+        lookalike: (shown.lookalikes && !message.bot)
+            .then(|| crate::mp5_lookalike::of(&app.state, user, &message.author))
             .flatten(),
     };
     (tags != AuthorTags::default()).then(|| Arc::new(tags))
@@ -429,6 +441,7 @@ mod tests {
             covers: false,
             badges: false,
             departed: false,
+            lookalikes: false,
         };
         assert_eq!(
             author_tags(&app, general, &Shown::default(), &said("1", "Al")),

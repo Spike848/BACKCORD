@@ -95,6 +95,23 @@ const IS_VOICE_MESSAGE: u64 = 1 << 13;
 const FORWARD: u64 = 1;
 /// The most messages one history request returns.
 pub const PAGE: usize = 50;
+/// How many messages a history request asks for now: [`PAGE`], or more
+/// with Better Backreading, up to Discord's most.
+static PAGE_NOW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(PAGE);
+
+/// How many messages one history request asks for.
+pub fn page() -> usize {
+    PAGE_NOW.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Sets how many messages a history request asks for: [`PAGE`] at least,
+/// [`EXPORT_PAGE`], Discord's most, at most.
+pub fn set_page(count: usize) {
+    PAGE_NOW.store(
+        count.clamp(PAGE, EXPORT_PAGE),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
 /// The most messages one request for a channel's history may ask for,
 /// as Export Chat asks a page at a time.
 pub const EXPORT_PAGE: usize = 100;
@@ -1795,9 +1812,9 @@ impl Api {
         self.empty(self.request(Method::DELETE, &path)).await
     }
 
-    /// Up to [`PAGE`] messages of a channel, newest first, as [`Span`] says.
+    /// Up to [`page`] messages of a channel, newest first, as [`Span`] says.
     pub async fn messages(&self, channel: &str, span: Span<'_>) -> Result<Vec<Value>> {
-        let mut path = format!("/channels/{channel}/messages?limit={PAGE}");
+        let mut path = format!("/channels/{channel}/messages?limit={}", page());
         let from = match span {
             Span::Latest => None,
             Span::Before(id) => Some(("before", id)),

@@ -2147,6 +2147,7 @@ fn an_authors_other_names_role_and_staff_mark_show_by_their_name() {
         cover: None,
         badges: Vec::new(),
         left: false,
+        lookalike: None,
     }));
     for text in ["(ann.lee)", "Wardens", "ADMIN", "Guild lead", "they/them"] {
         assert!(shows(&app, text), "{text:?} shows");

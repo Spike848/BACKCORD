@@ -119,7 +119,14 @@ impl<'a> Page<'a> {
                     .size(12)
                     .font(BOLD)
                     .color(theme.text),
-                text(detail.join(" · ")).size(14).color(theme.muted),
+                crate::mp5_private::veil(
+                    theme,
+                    crate::mp5_private::on(&self.cx.layout.prefs),
+                    &detail.join(" · "),
+                    text(detail.join(" · ")).size(14).color(theme.muted),
+                    14.0,
+                    theme.muted,
+                ),
             ]
             .spacing(2)
             .width(Length::Fill);

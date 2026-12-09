@@ -1,0 +1,58 @@
+//! Hide Personal Info (`settings/pages/mp5_plugins.rs`): what Settings
+//! shows of this account's sessions (where and when) and linked accounts'
+//! names is drawn as dots, and shows in full while the pointer is on it.
+//! The email and the phone number are masked until revealed already.
+
+use iced::{
+    Color, Element,
+    widget::{text, tooltip},
+};
+
+use crate::{app::Message, controls, settings::mp5_plugins};
+
+/// Whether Hide Personal Info is on.
+pub fn on(prefs: &crate::layout::Prefs) -> bool {
+    mp5_plugins::is_on(prefs, mp5_plugins::Mp5::PrivateInfo)
+}
+
+/// `value` as dots: as many as its characters, twelve at most, so its
+/// length tells little.
+pub fn dots(value: &str) -> String {
+    "•".repeat(value.chars().count().clamp(4, 12))
+}
+
+/// `label`, which says `value`, covered while `covered`: dots in its
+/// place, and the value under the pointer.
+pub fn veil<'a>(
+    theme: &crate::theme::Theme,
+    covered: bool,
+    value: &str,
+    label: iced::widget::Text<'a>,
+    size: f32,
+    ink: Color,
+) -> Element<'a, Message> {
+    if !covered || value.is_empty() {
+        return label.into();
+    }
+    tooltip(
+        text(dots(value)).size(size).color(ink),
+        controls::tip(theme, value.to_owned()),
+        tooltip::Position::Top,
+    )
+    .gap(6)
+    .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dots;
+
+    #[test]
+    fn dots_say_little_of_the_length() {
+        assert_eq!(dots("ab"), "••••");
+        assert_eq!(
+            dots("Milan, Lombardy, Italy · 2 hours ago").chars().count(),
+            12
+        );
+    }
+}

@@ -72,7 +72,20 @@ impl WebVideo {
     /// The site's embedded player, as Discord's client frames it: playing
     /// at once, with sound, from the start asked.
     pub fn player(&self) -> String {
+        self.player_on(crate::mp5_invidious::host().as_deref())
+    }
+
+    /// [`Self::player`], a YouTube video's on the Invidious instance
+    /// `invidious` when Invidious Embeds has one (`mp5_invidious.rs`).
+    pub fn player_on(&self, invidious: Option<&str>) -> String {
         let id = &self.id;
+        if let (Site::YouTube, Some(host)) = (self.site, invidious) {
+            return if self.start > 0 {
+                format!("https://{host}/embed/{id}?autoplay=1&start={}", self.start)
+            } else {
+                format!("https://{host}/embed/{id}?autoplay=1")
+            };
+        }
         match self.site {
             Site::YouTube if self.start > 0 => format!(
                 "https://www.youtube.com/embed/{id}?autoplay=1&start={}",
@@ -265,6 +278,26 @@ mod tests {
         WebVideo::of(url)
             .filter(|video| video.site == Site::YouTube)
             .map(|video| video.id)
+    }
+
+    #[test]
+    fn invidious_embeds_plays_youtube_alone_on_the_instance() {
+        let video = WebVideo::of("https://youtu.be/dQw4w9WgXcQ?t=90").unwrap();
+        assert_eq!(
+            video.player_on(Some("yewtu.be")),
+            "https://yewtu.be/embed/dQw4w9WgXcQ?autoplay=1&start=90"
+        );
+        assert_eq!(
+            video.player_on(None),
+            "https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=1&start=90"
+        );
+        let short = WebVideo::of("https://www.youtube.com/shorts/dQw4w9WgXcQ").unwrap();
+        assert_eq!(
+            short.player_on(Some("inv.example.org")),
+            "https://inv.example.org/embed/dQw4w9WgXcQ?autoplay=1"
+        );
+        let tiktok = WebVideo::of("https://www.tiktok.com/@a/video/7234567890123456789").unwrap();
+        assert_eq!(tiktok.player_on(Some("yewtu.be")), tiktok.player_on(None));
     }
 
     #[test]

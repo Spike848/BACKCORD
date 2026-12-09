@@ -183,6 +183,7 @@ pub fn timeline_row<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Element<'a, M
     // still on its message.
     let pointed = ctx.pointed.message.as_deref() == Some(message.item.as_str())
         || crate::web_video::pointed_at(ctx, &message.item);
+    let ctx = crate::mp5_animate::for_message(ctx, pointed);
     let jumped = ctx.lanes.timeline.jump_lit.as_deref() == Some(message.item.as_str());
     let edited = ctx.composer.editing.as_deref() == Some(message.item.as_str());
     // The message a reply being written answers is blurple, not gold.

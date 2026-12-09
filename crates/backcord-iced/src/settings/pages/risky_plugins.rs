@@ -248,7 +248,7 @@ impl Risky {
                 "Opens a page in the browser when a message, in a channel you choose or anywhere, matches a pattern."
             }
             Risky::Rotator => {
-                "Wears your bios, pronouns, display names and server nicknames in turn, changing every so many minutes."
+                "Wears your bios, pronouns, display names, server nicknames and avatars in turn, changing every so many minutes."
             }
             Risky::StatusInVoice => {
                 "Changes your status while you're in voice, and gives the one before back as you leave."
@@ -388,6 +388,11 @@ impl Risky {
                     "rotator_nick_servers",
                     "123456789012345678",
                     "IDs of the servers whose nickname turns, separated by commas.",
+                ),
+                (
+                    "rotator_avatars",
+                    "/home/me/one.png | /home/me/two.gif",
+                    "Avatars in turn: picture files' full paths (PNG, JPEG, GIF or WebP), apart by |. Discord takes only a few avatar changes an hour.",
                 ),
                 (
                     "rotator_minutes",

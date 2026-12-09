@@ -126,6 +126,8 @@ pub enum Extra {
     Mp3(super::mp3_plugins::Mp3),
     /// One of the "mp4" plug-ins (`mp4_plugins.rs`).
     Mp4(super::mp4_plugins::Mp4),
+    /// One of `mp5_plugins.rs`'s.
+    Mp5(super::mp5_plugins::Mp5),
     /// A tool's settings (`tool_plugins.rs`).
     Tool(super::tool_plugins::Tool),
     /// A status or rich presence plug-in (`presence_plugins.rs`).
@@ -176,6 +178,7 @@ const BLOCK_KEYWORDS_ABOUT: &str = "Hides messages that say one of the words you
 /// `prefs` has them, each off unless turned on.
 pub fn apply_av(prefs: &crate::layout::Prefs) {
     super::risky_plugins::apply(prefs);
+    super::mp5_plugins::apply(prefs);
     super::tool_plugins::apply(prefs);
     super::presence_plugins::apply(prefs);
     use backcord_core::backcord_discord::{opus, stream_connection};
@@ -901,6 +904,7 @@ impl PluginGroup {
             Pref::Mp2(super::mp2_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Mp3(super::mp3_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Mp4(super::mp4_plugins::Setting::On(mp4, _)) => mp4.group(),
+            Pref::Mp5(super::mp5_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Tools(super::tool_plugins::Setting::On(tool, _)) => tool.group(),
             Pref::Presence(super::presence_plugins::Setting::On(plugin, _)) => plugin.group(),
             _ => return None,
@@ -2351,6 +2355,7 @@ impl<'a> Page<'a> {
         .chain(self.mp2_cards())
         .chain(self.mp3_cards())
         .chain(self.mp4_cards())
+        .chain(self.mp5_cards())
         .chain(self.tool_cards())
         .chain(self.presence_cards())
         .flatten()
@@ -2811,6 +2816,7 @@ impl<'a> Page<'a> {
             Extra::Mp2(plugin) => self.mp2_extra(plugin),
             Extra::Mp3(plugin) => self.mp3_extra(plugin),
             Extra::Mp4(mp4) => self.mp4_extra(mp4),
+            Extra::Mp5(plugin) => self.mp5_extra(plugin),
             Extra::Tool(tool) => self.tool_extra(tool),
             Extra::Presence(plugin) => self.presence_extra(plugin),
             Extra::EmulatePlatforms => {
