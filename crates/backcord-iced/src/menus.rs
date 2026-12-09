@@ -371,6 +371,8 @@ pub enum MenuAct {
     /// Colour Labels' row and its colours, by the row's `key`
     /// (`mp3_labels::chosen`).
     Mp3Label,
+    /// A row of the "mq8b" plug-ins', by its `key` (`mq8b::menu_act`).
+    Mq8b,
 }
 
 #[derive(Clone)]
@@ -1245,6 +1247,7 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             crate::mp3_labels::chosen(app, &row.key);
             focus
         }
+        MenuAct::Mq8b => crate::mq8b::menu_act(app, &row.key, focus),
         MenuAct::TogglePinTab | MenuAct::CloseTab => {
             let index = row.key.parse().unwrap_or(usize::MAX);
             let event = if row.act == MenuAct::CloseTab {
@@ -1750,6 +1753,7 @@ pub fn act(
         | MenuAct::ServerPlugin
         | MenuAct::Mp2
         | MenuAct::Mp3Label
+        | MenuAct::Mq8b
         | MenuAct::RemoveReactions
         | MenuAct::Remind
         // A section's header, which `choose` unfolds.

@@ -58,6 +58,7 @@ pub mod member_list;
 pub mod membership;
 pub mod message;
 pub mod mfa;
+pub mod mq8b_paths;
 pub mod music_presence;
 pub mod name_history;
 pub mod net;

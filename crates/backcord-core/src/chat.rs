@@ -4907,6 +4907,12 @@ pub enum DiscordCommand {
     /// Balance), or leave HypeSquad for none; [`Event::HypesquadSet`]
     /// follows.
     Hypesquad(Option<u8>),
+    /// A read for the "mq8b" plug-ins (Summaries, Server Hub): `path`'s
+    /// JSON, which [`Event::Mq8bRead`] brings back under `key`.
+    Mq8bRead {
+        key: String,
+        path: String,
+    },
     /// List every sound the account may join calls with;
     /// [`Event::SoundCatalog`] follows.
     SoundCatalog,
@@ -7422,6 +7428,11 @@ pub enum Event {
     },
     /// Inviting to listen along didn't go.
     ListenInviteFailed(String),
+    /// What [`DiscordCommand::Mq8bRead`] read, under its key.
+    Mq8bRead {
+        key: String,
+        body: Result<serde_json::Value, String>,
+    },
     /// How [`DiscordCommand::Hypesquad`] went: the house asked for, and
     /// what Discord said when it refused.
     HypesquadSet {

@@ -485,10 +485,16 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             if !entered {
                 app.sidebar.voice_card_off = false;
             }
+            // Channel Preview reads the channel's kept messages.
+            let preview = if entered {
+                crate::mq8b::pointed(app, &id)
+            } else {
+                Task::none()
+            };
             crate::app::point(&mut app.pointed.side, id, entered);
             // A DM's nameplate and moving decoration come as it's
             // pointed at.
-            return app.ask();
+            return Task::batch([app.ask(), preview]);
         }
         Event::Select(id) => {
             // Pop Out Chat: Ctrl+Shift opens it in a window of its own.

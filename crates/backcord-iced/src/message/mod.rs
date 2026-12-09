@@ -1073,10 +1073,16 @@ fn author_line<'a>(
     );
     // Custom User Colors: a colour of your own for them, before any other.
     let own_color = crate::user_colors::of(&ctx.layout.prefs, &message.sender);
+    // Local Roles: the account's own name in its roles' colours and icon.
+    let local = message.own.then(|| crate::mq8b::own_name(ctx)).flatten();
+    let (gradient, role_color) = match local.as_ref().and_then(|(colour, _)| *colour) {
+        Some((first, second)) => (second.map(|second| (second, None)), Some(first)),
+        None => (message.gradient, message.color),
+    };
     // IRC Colors: a colour of their own for those without a role's.
     let irc = backcord_core::tweaks::Tweak::IrcColors.on() && !message.bot;
     let color = own_color
-        .or(message.color)
+        .or(role_color)
         .or_else(|| irc.then(|| backcord_core::tweaks::irc_color(&message.sender, theme.dark)))
         .map_or(theme.channel_white, hex);
     // Out of a server a whole style shows; its first colour stands in
@@ -1094,7 +1100,7 @@ fn author_line<'a>(
     )
     .into_owned();
     // A gradient or holographic role draws the name in its colours.
-    let spans = match (message.gradient, message.color) {
+    let spans = match (gradient, role_color) {
         (Some(rest), Some(first)) if ctx.in_server && own_color.is_none() => {
             gradient_letters(&shown, first, rest)
                 .into_iter()
@@ -1133,6 +1139,9 @@ fn author_line<'a>(
     let mut line = row![person_menu(ctx, index, message, name)]
         .spacing(8)
         .align_y(Alignment::Center);
+    if let Some((_, Some(icon))) = local {
+        line = line.push(text(icon).size(text_size(ctx)));
+    }
     // Show Me Your Name's other names, Show Roles in Chat's role and Staff
     // Tags' mark, as worked out with the row.
     let tags = ctx.row_look(index).and_then(|look| look.author.as_deref());

@@ -579,6 +579,10 @@ fn place_menu(
     if !header && (server || state.rooms.iter().any(|room| room.id == id)) {
         rows.extend(crate::mp3_labels::rows(&app.layout.prefs, id));
     }
+    // Channel Statistics, Conversation Summaries and Server Hub.
+    if !header {
+        rows.extend(crate::mq8b::place_rows(app, id, server));
+    }
     if rows.is_empty() {
         return Task::none();
     }
