@@ -874,8 +874,12 @@ pub fn media_act(app: &mut App, act: MenuAct, item: String, index: usize) -> Tas
             focus
         }
         // Image Compare: the first picture, or the one compared with it.
-        MenuAct::Mq5ComparePick => Task::batch([focus, crate::mq5_compare::pick(app, &item, index)]),
-        MenuAct::Mq5CompareWith => Task::batch([focus, crate::mq5_compare::with(app, &item, index)]),
+        MenuAct::Mq5ComparePick => {
+            Task::batch([focus, crate::mq5_compare::pick(app, &item, index)])
+        }
+        MenuAct::Mq5CompareWith => {
+            Task::batch([focus, crate::mq5_compare::with(app, &item, index)])
+        }
         // Image Colour Picker: the viewer, opened if it isn't, picking.
         MenuAct::Mp6PickColour => {
             let open = if app.client.state().viewer.is_none() {

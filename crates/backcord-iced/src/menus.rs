@@ -302,6 +302,8 @@ pub enum MenuAct {
     SearchImage(u8),
     /// Image Colour Picker: the viewer opens on the picture, picking.
     Mp6PickColour,
+    /// Server Archive: the message forwarded to the archive (`mq5_archive.rs`).
+    Mq5Archive,
     /// Image Compare: this picture is the first, or is compared with it.
     Mq5ComparePick,
     Mq5CompareWith,
@@ -650,6 +652,7 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
             Icon::Forward,
         ));
     }
+    rows.extend(crate::mq5_archive::row(app, &message.item));
     let selected = selection_forwards(app);
     if selected.len() >= 2 && crate::forward::allowed(app.client.state()) {
         rows.push(MenuRow {
@@ -1528,6 +1531,7 @@ pub fn act(
             app.client.dispatch(Action::StartForward(item));
             Task::batch([app.sync(), app.forward.open(app.client.state())])
         }
+        MenuAct::Mq5Archive => crate::mq5_archive::save(app, item),
         MenuAct::ForwardSelection => {
             let items = selection_forwards(app);
             crate::forward::start_many(app, items)

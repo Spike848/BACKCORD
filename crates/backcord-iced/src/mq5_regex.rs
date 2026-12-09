@@ -60,7 +60,11 @@ pub fn said(tested: &Tested) -> String {
         let mut line = format!("{}: “{}”", one.at, one.whole);
         for (number, group) in one.groups.iter().enumerate() {
             if let Some(group) = group {
-                line.push_str(&format!("  #{}=“{group}”", number + 1));
+                line.push_str("  #");
+                line.push_str(&(number + 1).to_string());
+                line.push_str("=“");
+                line.push_str(group);
+                line.push('”');
             }
         }
         lines.push(line);

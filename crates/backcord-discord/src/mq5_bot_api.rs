@@ -51,9 +51,13 @@ pub fn address(path: &str) -> Result<String, String> {
         return Err("Write a path, such as /users/@me.".into());
     }
     let whole = if let Some(rest) = path.strip_prefix("https://") {
-        let under = ["discord.com/api/", "canary.discord.com/api/", "ptb.discord.com/api/"]
-            .iter()
-            .any(|host| rest.starts_with(host));
+        let under = [
+            "discord.com/api/",
+            "canary.discord.com/api/",
+            "ptb.discord.com/api/",
+        ]
+        .iter()
+        .any(|host| rest.starts_with(host));
         if !under {
             return Err("Only addresses under https://discord.com/api are asked.".into());
         }
@@ -64,7 +68,10 @@ pub fn address(path: &str) -> Result<String, String> {
         format!("{API}/{}", path.trim_start_matches('/'))
     };
     let url = url::Url::parse(&whole).map_err(|_| "That isn't a path.".to_owned())?;
-    if url.host_str().is_none_or(|host| !host.ends_with("discord.com")) {
+    if url
+        .host_str()
+        .is_none_or(|host| !host.ends_with("discord.com"))
+    {
         return Err("Only addresses under https://discord.com/api are asked.".into());
     }
     Ok(url.into())
@@ -176,7 +183,12 @@ mod tests {
     #[tokio::test]
     async fn a_call_without_a_token_or_with_a_bad_body_never_leaves() {
         let call = |token: &str, method: &str, body: &str| {
-            call(token.into(), method.into(), "/users/@me".into(), body.into())
+            call(
+                token.into(),
+                method.into(),
+                "/users/@me".into(),
+                body.into(),
+            )
         };
         assert!(call("", "GET", "").await.is_err());
         assert_eq!(

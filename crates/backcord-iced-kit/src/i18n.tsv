@@ -9115,3 +9115,14 @@ Reads what the media player of this PC plays and controls it: on Linux any playe
 NOW PLAYING	IN RIPRODUZIONE
 No player is playing anything.	Nessun lettore sta riproducendo qualcosa.
 On Linux the player followed is the first one playing, else the first paused with a song, among those on the session bus (MPRIS); nothing is sent anywhere. On Windows it's the Spotify app, through Windows' media controls.	Su Linux il lettore seguito è il primo in riproduzione, altrimenti il primo in pausa con un brano, tra quelli sul bus di sessione (MPRIS); niente viene inviato altrove. Su Windows è l'app Spotify, tramite i controlli multimediali di Windows.
+Server Archive	Archivio su server privato
+Keeps a channel of a server of yours as a personal archive: choose it in this card's gear, then Save to Archive in a message's menu forwards the message there, files and all, in one click, and leaves you where you were.	Usa un canale di un tuo server come archivio personale: sceglilo nell'ingranaggio di questa scheda, poi Salva nell'archivio nel menu di un messaggio lo inoltra lì, file compresi, con un clic, e ti lascia dov'eri.
+Save to Archive	Salva nell'archivio
+Saved to the archive.	Salvato nell'archivio.
+The archive can't take this message: choose its channel again in Server Archive's settings.	L'archivio non può ricevere questo messaggio: scegli di nuovo il canale nelle impostazioni di Archivio su server privato.
+ARCHIVE CHANNEL	CANALE DELL'ARCHIVIO
+None chosen yet.	Nessuno scelto.
+A channel this account can't see now.	Un canale che questo account ora non vede.
+Use the Open Channel	Usa il canale aperto
+Forget It	Dimenticalo
+Make a server only you are in, open a channel of it and press Use the Open Channel. Save to Archive then shows in the menu of every message that can be forwarded. To archive files of your own, upload them in that channel as in any other: Discord keeps them as long as the server is there.	Crea un server in cui ci sei solo tu, apri un suo canale e premi Usa il canale aperto. Salva nell'archivio compare poi nel menu di ogni messaggio inoltrabile. Per archiviare file tuoi, caricali in quel canale come in qualsiasi altro: Discord li conserva finché il server esiste.

@@ -90,9 +90,8 @@ pub fn subscription(app: &App) -> Option<Subscription<Message>> {
         return None;
     }
     let playing = song(&app.client.state().discord_activities).is_some();
-    (playing || app.mq5.lyrics.before.is_some() || app.mq5.lyrics.song.is_some()).then(|| {
-        iced::time::every(Duration::from_secs(1)).map(|_| Message::Mq5(Event::LyricsTick))
-    })
+    (playing || app.mq5.lyrics.before.is_some() || app.mq5.lyrics.song.is_some())
+        .then(|| iced::time::every(Duration::from_secs(1)).map(|_| Message::Mq5(Event::LyricsTick)))
 }
 
 fn say(app: &mut App, said: String) {
@@ -172,7 +171,7 @@ pub fn tick(app: &mut App, now_ms: u64) -> Task<Message> {
                     })?;
                 core::synced(&body)
             },
-            move |came| Message::Mq5(Event::LyricsCame(key.clone(), came)),
+            move |came| Message::Mq5(Event::LyricsCame(key, came)),
         );
     }
     let status = match &app.mq5.lyrics.lines {

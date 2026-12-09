@@ -18,7 +18,10 @@ fn encoded(text: &str) -> String {
         if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
             encoded.push(char::from(byte));
         } else {
-            encoded.push_str(&format!("%{byte:02X}"));
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+            encoded.push('%');
+            encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+            encoded.push(char::from(HEX[usize::from(byte & 15)]));
         }
     }
     encoded
@@ -71,7 +74,10 @@ pub fn parse(lrc: &str) -> Vec<Line> {
 pub fn synced(body: &[u8]) -> Result<Vec<Line>, String> {
     let answer: serde_json::Value = serde_json::from_slice(body)
         .map_err(|_| "lrclib.net's answer couldn't be read.".to_owned())?;
-    let lines = answer["syncedLyrics"].as_str().map(parse).unwrap_or_default();
+    let lines = answer["syncedLyrics"]
+        .as_str()
+        .map(parse)
+        .unwrap_or_default();
     if lines.is_empty() {
         return Err("This song has no timed lyrics on lrclib.net.".into());
     }

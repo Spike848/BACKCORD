@@ -33,7 +33,9 @@ pub struct Seen {
 /// the first with one.
 pub fn pick(seen: &[Seen]) -> Option<&Seen> {
     let titled = || seen.iter().filter(|player| !player.title.trim().is_empty());
-    titled().find(|player| player.playing).or_else(|| titled().next())
+    titled()
+        .find(|player| player.playing)
+        .or_else(|| titled().next())
 }
 
 /// The file a cover's address names, when it's one on this PC.
@@ -139,13 +141,10 @@ mod imp {
     }
 
     /// The session bus, kept by the thread that reads.
+    #[derive(Default)]
     pub struct Bus(Option<Connection>);
 
     impl Bus {
-        pub const fn new() -> Self {
-            Bus(None)
-        }
-
         /// What the player followed plays; the cover is read again only for
         /// another song.
         pub fn read(&mut self, last: Option<&Local>) -> Option<Local> {

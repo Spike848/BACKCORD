@@ -202,6 +202,7 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::Translate
         | MenuAct::Forward
         | MenuAct::ForwardSelection
+        | MenuAct::Mq5Archive
         | MenuAct::CopySelection
         | MenuAct::SearchWeb(_)
         | MenuAct::CopyWords

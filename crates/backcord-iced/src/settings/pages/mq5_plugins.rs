@@ -8,8 +8,8 @@ use iced::{Element, widget::text};
 
 use super::extras::{Card, Extra, PluginGroup};
 use super::{Pref, pref};
-use crate::settings::Page;
 use crate::controls::{Kind, action};
+use crate::settings::Page;
 use crate::{
     app::Message,
     ctx::Cx,
@@ -28,16 +28,18 @@ pub enum Mq5 {
     ImageCompare,
     LyricStatus,
     MediaControls,
+    Archive,
 }
 
 impl Mq5 {
-    pub const ALL: [Mq5; 6] = [
+    pub const ALL: [Mq5; 7] = [
         Mq5::RegexTester,
         Mq5::ApiExplorer,
         Mq5::BotStats,
         Mq5::ImageCompare,
         Mq5::LyricStatus,
         Mq5::MediaControls,
+        Mq5::Archive,
     ];
 
     /// Its key in mq5_on.
@@ -49,6 +51,7 @@ impl Mq5 {
             Mq5::ImageCompare => "image_compare",
             Mq5::LyricStatus => "lyric_status",
             Mq5::MediaControls => "media_controls",
+            Mq5::Archive => "archive",
         }
     }
 
@@ -60,6 +63,7 @@ impl Mq5 {
             Mq5::ImageCompare => "Image Compare",
             Mq5::LyricStatus => "Spotify Lyrics Status",
             Mq5::MediaControls => "System Media Controls",
+            Mq5::Archive => "Server Archive",
         }
     }
 
@@ -84,12 +88,17 @@ impl Mq5 {
             Mq5::MediaControls => {
                 "Reads what the media player of this PC plays and controls it: on Linux any player that speaks MPRIS (Spotify, VLC, mpv, a browser), on Windows the Spotify app. The song with Previous, Play or Pause and Next is in this card's gear, and in the Dynamic Island's player when that's on."
             }
+            Mq5::Archive => {
+                "Keeps a channel of a server of yours as a personal archive: choose it in this card's gear, then Save to Archive in a message's menu forwards the message there, files and all, in one click, and leaves you where you were."
+            }
         }
     }
 
     pub fn group(self) -> PluginGroup {
         match self {
-            Mq5::RegexTester | Mq5::ApiExplorer | Mq5::BotStats => PluginGroup::Tools,
+            Mq5::RegexTester | Mq5::ApiExplorer | Mq5::BotStats | Mq5::Archive => {
+                PluginGroup::Tools
+            }
             Mq5::ImageCompare => PluginGroup::Media,
             Mq5::LyricStatus | Mq5::MediaControls => PluginGroup::Activity,
         }
@@ -296,6 +305,49 @@ impl<'a> Page<'a> {
                 options.push(form::note(
                     theme,
                     tr("Paths are under https://discord.com/api/v10. The token is sent to discord.com only, as Discord asks of bots, and is never written to disk."),
+                ));
+            }
+            Mq5::Archive => {
+                let state = self.cx.state;
+                let kept = text_of(prefs, crate::mq5_archive::ARCHIVE);
+                options.push(form::heading(theme, tr("ARCHIVE CHANNEL")));
+                let name = state
+                    .rooms
+                    .iter()
+                    .find(|room| room.id == kept)
+                    .map(|room| room.name.clone());
+                options.push(small(match name {
+                    Some(name) => name,
+                    None if kept.is_empty() => tr("None chosen yet.").to_owned(),
+                    None => tr("A channel this account can't see now.").to_owned(),
+                }));
+                let open = state.selected_room().map(|room| room.id.clone());
+                options.push(form::buttons([
+                    action(
+                        theme,
+                        tr("Use the Open Channel"),
+                        Kind::Primary,
+                        open.filter(|open| open != kept).map(|open| {
+                            pref(Pref::Mq5(Setting::Text(crate::mq5_archive::ARCHIVE, open)))
+                        }),
+                    )
+                    .into(),
+                    action(
+                        theme,
+                        tr("Forget It"),
+                        Kind::Plain,
+                        (!kept.is_empty()).then(|| {
+                            pref(Pref::Mq5(Setting::Text(
+                                crate::mq5_archive::ARCHIVE,
+                                String::new(),
+                            )))
+                        }),
+                    )
+                    .into(),
+                ]));
+                options.push(form::note(
+                    theme,
+                    tr("Make a server only you are in, open a channel of it and press Use the Open Channel. Save to Archive then shows in the menu of every message that can be forwarded. To archive files of your own, upload them in that channel as in any other: Discord keeps them as long as the server is there."),
                 ));
             }
             Mq5::MediaControls => {

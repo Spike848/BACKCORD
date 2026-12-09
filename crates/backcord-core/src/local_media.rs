@@ -228,7 +228,7 @@ mod imp {
     use std::sync::atomic::Ordering;
 
     pub(super) fn run() {
-        let mut bus = crate::mq5_mpris::Bus::new();
+        let mut bus = crate::mq5_mpris::Bus::default();
         loop {
             if super::WANTED.load(Ordering::Relaxed) {
                 let local = if crate::mq5_mpris::on() {

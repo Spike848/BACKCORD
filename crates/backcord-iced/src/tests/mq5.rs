@@ -48,7 +48,7 @@ fn the_mq5_plugins_start_off_and_keep_their_switches() {
     }
     let kept = crate::layout::Layout::read(folder.path());
     assert!(
-        mq5_plugins::is_on(&kept.prefs, Mq5::RegexTester),
+        mq5_plugins::is_on(&kept.prefs, Mq5::Archive),
         "after a restart"
     );
 }
@@ -70,7 +70,10 @@ fn regex_tester_goes_under_regex_blocks_while_on() {
     assert_eq!(marked, [true, false]);
     let block = body.parts[0].plain();
     crate::mq5::sync(&mut app);
-    assert!(crate::mq5_regex::under(app.ctx().look.theme, block.clone()).is_none(), "off");
+    assert!(
+        crate::mq5_regex::under(app.ctx().look.theme, block.clone()).is_none(),
+        "off"
+    );
     set(&mut app, Setting::On(Mq5::RegexTester, true));
     crate::mq5::sync(&mut app);
     assert!(crate::mq5_regex::under(app.ctx().look.theme, block.clone()).is_some());
@@ -123,7 +126,10 @@ fn bot_stats_reads_its_numbers_into_its_dialog() {
     assert!(stats.contains("Servers: "), "{stats}");
     assert!(stats.contains("Ping: "), "{stats}");
     assert!(shows(&app, "GATEWAY LOG"));
-    assert!(stored(&folder)["mq5_text"].is_null(), "nothing of it is kept");
+    assert!(
+        stored(&folder)["mq5_text"].is_null(),
+        "nothing of it is kept"
+    );
 }
 
 /// Bot API Explorer keeps the method, path and body, never the token; a
@@ -217,7 +223,11 @@ fn image_compare_picks_two_pictures_from_their_menus() {
         ui.click("Swap").expect("the button");
     });
     assert_eq!(
-        app.mq5.compare.first.as_ref().map(|shot| shot.name.as_str()),
+        app.mq5
+            .compare
+            .first
+            .as_ref()
+            .map(|shot| shot.name.as_str()),
         Some("a.png")
     );
     // A file that came for a picture no longer picked is dropped.
@@ -228,7 +238,11 @@ fn image_compare_picks_two_pictures_from_their_menus() {
         Ok(flat(2, 2, [9, 9, 9, 255])),
     )));
     assert_eq!(
-        app.mq5.compare.first.as_ref().map(|shot| shot.picture.width),
+        app.mq5
+            .compare
+            .first
+            .as_ref()
+            .map(|shot| shot.picture.width),
         Some(800)
     );
     interact(&mut app, |ui| {
@@ -257,11 +271,8 @@ fn image_compare_draws_each_picture_on_its_side() {
     };
     // Where each colour is drawn, across: its first and last column.
     let spans = |app: &App| {
-        let mut ui = iced_test::Simulator::with_size(
-            iced::Settings::default(),
-            app.shell.frame,
-            app.view(),
-        );
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
         let (wide, _, rgba) = super::drawn(&mut ui);
         let mut spans = [None::<(u32, u32)>; 2];
         for (at, pixel) in rgba.chunks_exact(4).enumerate() {
@@ -357,7 +368,7 @@ fn spotify_lyrics_status_follows_the_song_line_by_line() {
     );
     tick(&mut app, 1000);
     assert_eq!(app.mq5.lyrics.shown.as_deref(), Some("♪"));
-    assert_eq!(app.mq5.lyrics.before, Some(Some(before.clone())));
+    assert_eq!(app.mq5.lyrics.before, Some(Some(before)));
     tick(&mut app, 2500);
     assert_eq!(app.mq5.lyrics.shown.as_deref(), Some("♪ one"));
     set(
@@ -410,4 +421,60 @@ fn system_media_controls_follow_the_player_only_while_on() {
         PluginGroup::of(&Pref::Mq5(Setting::On(Mq5::MediaControls, true))),
         Some(PluginGroup::Activity)
     );
+}
+
+/// Server Archive takes the open channel as the archive, kept; Save to
+/// Archive is in a message's menu only while it's on with a channel
+/// chosen, and never in the archive itself.
+#[test]
+fn server_archive_takes_the_open_channel_and_offers_save_to_archive() {
+    let (mut app, folder) = preview();
+    super::a_picture_shown(&mut app);
+    let open_room = app
+        .client
+        .state()
+        .selected_room()
+        .map(|room| room.id.clone())
+        .expect("an open room");
+    super::change(&mut app, |state| {
+        let mut messages = (*state.messages).clone();
+        if let Some(message) = messages.first_mut() {
+            std::sync::Arc::make_mut(message).can_forward = true;
+        }
+        state.messages = std::sync::Arc::new(messages);
+    });
+    assert!(crate::mq5_archive::row(&app, "i0").is_none(), "off");
+    set(&mut app, Setting::On(Mq5::Archive, true));
+    assert!(crate::mq5_archive::row(&app, "i0").is_none(), "none chosen");
+    set(
+        &mut app,
+        Setting::Text(crate::mq5_archive::ARCHIVE, "elsewhere".into()),
+    );
+    assert!(crate::mq5_archive::row(&app, "i0").is_some());
+    // A channel that can't take it: said, and nothing is left half done.
+    let _ = crate::mq5_archive::save(&mut app, "i0".into());
+    assert!(app.client.state().forwarding.is_none());
+    assert_eq!(
+        app.client.state().notice.as_deref(),
+        Some(
+            "The archive can't take this message: choose its channel again in Server Archive's settings."
+        )
+    );
+    dialog(&mut app, Mq5::Archive);
+    assert!(shows(&app, "A channel this account can't see now."));
+    interact(&mut app, |ui| {
+        ui.click("Use the Open Channel").expect("the button");
+    });
+    assert_eq!(
+        stored(&folder)["mq5_text"]["archive_room"],
+        open_room.as_str()
+    );
+    assert!(
+        crate::mq5_archive::row(&app, "i0").is_none(),
+        "not in the archive itself"
+    );
+    interact(&mut app, |ui| {
+        ui.click("Forget It").expect("the button");
+    });
+    assert_eq!(crate::mq5_archive::archive(&app.layout.prefs), None);
 }
