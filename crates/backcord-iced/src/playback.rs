@@ -581,7 +581,7 @@ pub fn voice_card<'a>(
         .released(Message::Voice(Event::Released(released, 0)))
         .into()
     } else {
-        wave.into()
+        wave
     };
     let error = playback.and_then(|playback| playback.error.as_deref());
     let started = playback.is_some_and(|playback| playback.playing || playback.position_ms > 0);
@@ -773,7 +773,7 @@ pub fn sound_player<'a>(
         .released(Message::Voice(Event::Released(released, index)))
         .into()
     } else {
-        track.into()
+        track
     };
     let error = playback.and_then(|playback| playback.error.as_deref());
     let (time, ink) = match (error, playback) {
