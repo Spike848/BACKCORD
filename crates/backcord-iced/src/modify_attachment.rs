@@ -187,6 +187,20 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
             .into(),
         );
     }
+    // Image Markup, in Plugins: the picture cut and drawn on.
+    if shown.image && crate::mq1::markup(&ctx.layout.prefs) {
+        body.push(
+            action(
+                theme,
+                tr("Crop and Draw…"),
+                Kind::Plain,
+                Some(Message::Mq1(crate::mq1::Event::Markup(
+                    crate::mq1_markup::Event::Open(shown.aside, shown.index),
+                ))),
+            )
+            .into(),
+        );
+    }
     if spoilers {
         body.push(
             form::switch(

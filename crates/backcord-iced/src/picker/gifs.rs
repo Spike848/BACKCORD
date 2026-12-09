@@ -428,10 +428,16 @@ impl<'a> View<'a> {
                     .size(34.0, 20),
             );
         }
+        // GIF Provider, in Plugins: who's searched, and a button to change.
+        let searched = crate::mq1::gif_searched(&self.cx.layout.prefs);
         let placeholder = if view == GifView::Favorites {
             backcord_iced_kit::i18n::tr("Search Favorites")
         } else {
-            backcord_iced_kit::i18n::tr("Search Klipy")
+            match searched {
+                Some("Tenor") => backcord_iced_kit::i18n::tr("Search Tenor"),
+                Some("Giphy") => backcord_iced_kit::i18n::tr("Search Giphy"),
+                _ => backcord_iced_kit::i18n::tr("Search Klipy"),
+            }
         };
         let field = kit::search_field(&picker.field, placeholder, theme);
         if view == GifView::Trending {
@@ -454,6 +460,17 @@ impl<'a> View<'a> {
             ]);
         } else {
             header = header.push(field);
+        }
+        if let Some(searched) = searched {
+            header = header.push(
+                crate::controls::action(
+                    theme,
+                    searched,
+                    crate::controls::Kind::Plain,
+                    Some(Message::Mq1(crate::mq1::Event::GifNext)),
+                )
+                .small(),
+            );
         }
         let header = container(header).padding(Padding::ZERO.left(16).right(16).bottom(12));
         // GIF Collections: All, each collection, and New, over Favorites.

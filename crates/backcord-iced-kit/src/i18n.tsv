@@ -9053,3 +9053,59 @@ Save Cover	Salva copertina
 Pick Colour	Preleva colore
 {} copied	{} copiato
 Click a point of the picture to copy its colour	Clicca un punto dell'immagine per copiarne il colore
+Upload Details	Dettagli degli invii
+Image Lens	Lente sulle immagini
+Fake Messages	Messaggi finti
+More Image Formats	Altri formati immagine
+GIF Provider	Fornitore di GIF
+Image Commands	Comandi immagine
+Image Markup	Ritaglia e annota
+While a message's files go, the line under it also says how fast and how long is left, and the window's title shows the share sent, which the taskbar shows too.	Mentre i file di un messaggio vengono inviati, la riga sotto dice anche la velocità e il tempo residuo, e il titolo della finestra mostra la percentuale inviata, che si vede anche nella barra delle applicazioni.
+In the image viewer, hold Alt over the picture for a lens that enlarges what's under the pointer; the wheel changes how much while it's held.	Nel visualizzatore di immagini, tieni premuto Alt sopra l'immagine per una lente che ingrandisce ciò che sta sotto il puntatore; con Alt premuto la rotellina cambia l'ingrandimento.
+Messages, reactions, Discord's own lines and name tags that show only on your screen, written with /fake, /fakesystem, /fakereact and /faketag; /fakeclear takes them away. Nothing is sent.	Messaggi, reazioni, righe di sistema di Discord e tag accanto ai nomi visibili solo sul tuo schermo, scritti con /fake, /fakesystem, /fakereact e /faketag; /fakeclear li toglie. Non viene inviato nulla.
+An SVG, BMP, ICO or TIFF attachment's card gets Expand, which draws the picture in chat instead of leaving it a file to save.	La scheda di un allegato SVG, BMP, ICO o TIFF ha Espandi, che disegna l'immagine in chat invece di lasciarla come file da salvare.
+The GIF picker searches Tenor or Giphy, with your own API key, instead of Discord's provider; a button by its search field changes provider.	Il selettore GIF cerca su Tenor o Giphy, con la tua chiave API, invece che sul fornitore di Discord; un pulsante accanto al campo di ricerca cambia fornitore.
+/img in the composer: a reaction GIF (/img hug), a meme from a template or a picture you reply to, or an overlay on an avatar. The picture goes as a link.	/img nel campo di scrittura: una GIF di reazione (/img hug), un meme da un modello o da un'immagine a cui rispondi, o una sovrapposizione su un avatar. L'immagine viene inviata come link.
+A picture waiting to be sent gets Crop and Draw in its Modify Attachment, the pencil on its tile: crop it, cover parts with a mosaic, and draw frames and arrows before it goes.	Un'immagine in attesa di invio ha Ritaglia e disegna in Modifica allegato, la matita sul suo riquadro: ritagliala, copri delle parti con un mosaico e disegna riquadri e frecce prima di inviarla.
+ENLARGEMENT	INGRANDIMENTO
+How many times larger the lens shows the picture, from 1.5 to 10.	Quante volte più grande la lente mostra l'immagine, da 1,5 a 10.
+LENS SIZE	DIMENSIONE DELLA LENTE
+How many pixels across the lens is, from 80 to 600.	Quanti pixel è larga la lente, da 80 a 600.
+/fake TEXT: a message from whoever you're replying to, or from you.	/fake TESTO: un messaggio di chi stai citando in risposta, oppure tuo.
+/fakesystem TEXT: one of Discord's own lines, as "NAME TEXT".	/fakesystem TESTO: una riga di sistema di Discord, come "NOME TESTO".
+/fakereact EMOJI NUMBER: a reaction on the message you're replying to, or the last one.	/fakereact EMOJI NUMERO: una reazione sul messaggio a cui stai rispondendo, o sull'ultimo.
+/faketag TEXT: a tag by the name of whoever you're replying to; with no text, their own again.	/faketag TESTO: un tag accanto al nome di chi stai citando in risposta; senza testo torna il suo.
+/fakeclear: every fake goes.	/fakeclear: toglie tutti i finti.
+{} fakes now. They're kept until BACKCORD closes and are never sent.	{} finti al momento. Restano finché BACKCORD non si chiude e non vengono mai inviati.
+PROVIDER	FORNITORE
+TENOR API KEY	CHIAVE API DI TENOR
+Your key from Google Cloud's Tenor API	La tua chiave dell'API Tenor di Google Cloud
+GIPHY API KEY	CHIAVE API DI GIPHY
+Your key from developers.giphy.com	La tua chiave da developers.giphy.com
+Each provider is asked with your key and what you search, and nothing of your Discord account. Without a key for the provider chosen, Discord's is asked.	A ogni fornitore arrivano la tua chiave e ciò che cerchi, e nulla del tuo account Discord. Senza una chiave per il fornitore scelto si usa quello di Discord.
+/img hug (or pat, kiss, cuddle, poke, slap, wave, highfive, cry, dance, laugh, smile, blush, wink, facepalm, thumbsup) and what to say: a reaction GIF from nekos.best, put in the composer to send.	/img hug (o pat, kiss, cuddle, poke, slap, wave, highfive, cry, dance, laugh, smile, blush, wink, facepalm, thumbsup) e cosa dire: una GIF di reazione da nekos.best, messa nel campo di scrittura pronta da inviare.
+/img meme TEMPLATE | TOP | BOTTOM: a meme from memegen.link's templates, such as drake, doge, fry or buzz.	/img meme MODELLO | SOPRA | SOTTO: un meme dai modelli di memegen.link, come drake, doge, fry o buzz.
+/img caption TOP | BOTTOM, replying to a picture: that picture with the words on it.	/img caption SOPRA | SOTTO, rispondendo a un'immagine: quell'immagine con le scritte sopra.
+/img overlay KIND: the avatar of whoever you're replying to, or yours, under gay, glass, wasted, passed, jail, comrade or triggered, from some-random-api.com.	/img overlay TIPO: l'avatar di chi stai citando in risposta, o il tuo, sotto gay, glass, wasted, passed, jail, comrade o triggered, da some-random-api.com.
+Only what the command says goes to those sites, never your account; the picture is a link in your message, which Discord shows.	A quei siti arriva solo ciò che dice il comando, mai il tuo account; l'immagine è un link nel tuo messaggio, che Discord mostra.
+Crop	Ritaglia
+Mosaic	Mosaico
+Frame	Riquadro
+Arrow	Freccia
+Drag over the part to keep. The rest is cut away when you save.	Trascina sulla parte da tenere. Il resto viene tagliato al salvataggio.
+Drag over a part to cover it with a mosaic.	Trascina su una parte per coprirla con un mosaico.
+Drag to draw a frame.	Trascina per disegnare un riquadro.
+Drag from the arrow's tail to its tip.	Trascina dalla coda alla punta della freccia.
+BACKCORD can't draw on this picture.	BACKCORD non può disegnare su questa immagine.
+Saving…	Salvataggio…
+BACKCORD couldn't save the picture.	BACKCORD non è riuscito a salvare l'immagine.
+Crop and Draw…	Ritaglia e disegna…
+Search Tenor	Cerca su Tenor
+Search Giphy	Cerca su Giphy
+{}/s, {} left	{}/s, mancano {}
+Reply to a message with a picture to caption it.	Rispondi a un messaggio con un'immagine per metterci le scritte.
+There's no avatar to put the overlay on.	Non c'è un avatar su cui mettere la sovrapposizione.
+Image Commands: /img hug, /img meme TEMPLATE | TOP | BOTTOM, /img caption TOP | BOTTOM or /img overlay KIND. Its gear in Plugins lists them all.	Comandi immagine: /img hug, /img meme MODELLO | SOPRA | SOTTO, /img caption SOPRA | SOTTO o /img overlay TIPO. L'ingranaggio nei Plugin li elenca tutti.
+nekos.best sent no GIF.	nekos.best non ha inviato nessuna GIF.
+BACKCORD can't draw this picture. Save it to open it elsewhere.	BACKCORD non può disegnare questa immagine. Salvala per aprirla altrove.
+about {} left	mancano circa {}

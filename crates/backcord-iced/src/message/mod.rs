@@ -1476,6 +1476,10 @@ fn delivery_line<'a>(
         line = line
             .push(bar)
             .push(text(format!("{percent}%")).size(14).color(theme.muted));
+        // Upload Details: how fast, and how long is left.
+        if let Some(detail) = crate::mq1::upload_detail(&ctx.layout.prefs, message) {
+            line = line.push(text(detail).size(14).color(theme.muted));
+        }
     }
     let item = &message.item;
     if retry {

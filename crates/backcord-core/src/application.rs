@@ -6434,9 +6434,19 @@ impl Application {
                     && (crate::extras::blocks_text(&message.body)
                         || crate::extras::hides_person(&message.sender)))
         };
+        // Fake Messages, in Plugins: what shows only here, among them.
+        let room = self.state.selected.clone();
         if !messages.iter().any(|message| hidden(message)) {
-            self.with_blocked = None;
-            return messages;
+            return match crate::mq1::with_fakes(room.as_deref(), &messages) {
+                Some(faked) => {
+                    self.with_blocked = Some((messages, faked.clone()));
+                    faked
+                }
+                None => {
+                    self.with_blocked = None;
+                    messages
+                }
+            };
         }
         let shown: TimelineArc = Arc::new(
             messages
@@ -6445,6 +6455,7 @@ impl Application {
                 .cloned()
                 .collect(),
         );
+        let shown = crate::mq1::with_fakes(room.as_deref(), &shown).unwrap_or(shown);
         self.with_blocked = Some((messages, shown.clone()));
         shown
     }

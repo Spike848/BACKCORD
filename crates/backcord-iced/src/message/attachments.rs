@@ -658,6 +658,18 @@ fn file_preview<'a>(
                 .into();
         }
         FilePreview::Shown(text, cut) => (&**text, *cut),
+        // More Image Formats: the picture alone, as large as it is.
+        FilePreview::Pages(pages, _) if backcord_core::mq1::odd_image_kind(name).is_some() => {
+            let mut shown = column![].spacing(8);
+            for page in pages {
+                shown = shown.push(
+                    iced::widget::image(crate::pictures::shared(page))
+                        .width(Length::Shrink)
+                        .content_fit(iced::ContentFit::ScaleDown),
+                );
+            }
+            return container(shown).max_height(520.0).into();
+        }
         FilePreview::Pages(pages, total) => {
             let mut shown = column![].spacing(8);
             for page in pages {

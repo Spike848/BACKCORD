@@ -2605,6 +2605,8 @@ pub fn preview_limit(name: &str) -> Option<u64> {
         Some(PDF_PREVIEW_LIMIT)
     } else if crate::office::is_office_file(name) && crate::extras::office_preview() {
         Some(crate::office::OFFICE_PREVIEW_LIMIT)
+    } else if crate::mq1::is_odd_image(name) {
+        Some(crate::mq1::ODD_IMAGE_LIMIT)
     } else {
         None
     }

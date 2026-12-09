@@ -381,6 +381,9 @@ impl App {
         {
             layers = layers.push(self.popup(L(Layer::ModifyAttachment), dialog));
         }
+        if let Some(dialog) = crate::mq1_markup::view(self.mq1.markup.as_ref(), self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::ModifyAttachment), dialog));
+        }
         if let Some(dialog) = crate::link_check::view(self.link_check.as_ref(), self.ctx()) {
             layers = layers.push(self.popup(L(Layer::LinkCheck), dialog));
         }
