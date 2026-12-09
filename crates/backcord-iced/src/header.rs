@@ -267,7 +267,15 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         text(header.name.as_str())
             .size(16)
             .font(SEMIBOLD)
-            .color(theme.channel_white)
+            // Local Edits: the colour chosen here for a channel's name.
+            .color(
+                ctx.state
+                    .selected
+                    .as_deref()
+                    .filter(|_| !header.direct)
+                    .and_then(crate::settings::localedit::channel_ink)
+                    .unwrap_or(theme.channel_white),
+            )
             .wrapping(text::Wrapping::None),
     )
     .clip(true);

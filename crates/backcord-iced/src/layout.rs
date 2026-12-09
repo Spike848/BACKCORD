@@ -973,6 +973,22 @@ pub struct Prefs {
     pub anti_mod: Option<bool>,
     pub typing_alerts: Option<bool>,
     pub typing_alert_names: Option<String>,
+    /// Status Alerts (`settings/pages/localedit.rs`): on, whether every
+    /// friend tells and of which events, the people chosen by user id with
+    /// their name and events, the cooldown in seconds as written, and
+    /// whether it sounds.
+    pub status_alerts: Option<bool>,
+    pub status_alerts_friends: Option<bool>,
+    pub status_alerts_friend_events: Option<u8>,
+    pub status_alert_people: BTreeMap<String, (String, u8)>,
+    pub status_alerts_cooldown: Option<String>,
+    pub status_alerts_sound: Option<bool>,
+    /// Status Alerts stay quiet in Do Not Disturb, unless turned off.
+    pub status_alerts_dnd: Option<bool>,
+    /// Local Edits: on; and what its dialog is editing, which isn't kept.
+    pub local_edits: Option<bool>,
+    #[serde(skip)]
+    pub localedit_target: Option<crate::settings::localedit::Target>,
     /// Invite Defaults, with its time and uses as places in
     /// `INVITE_AGES` and `INVITE_USES`.
     pub invite_defaults: Option<bool>,

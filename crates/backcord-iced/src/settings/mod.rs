@@ -55,6 +55,7 @@ pub use pages::apply_av;
 pub use pages::apply_local_decoration;
 #[cfg(test)]
 pub use pages::blocked_matching;
+pub use pages::localedit;
 pub use pages::look_plugins;
 pub use pages::message_size;
 pub use pages::people_plus;
@@ -1176,6 +1177,10 @@ impl Settings {
                 crate::browser::open_folder(&folder.path(cx.client.root()));
             }
             Event::Pref(pref) => {
+                // Local Edits' file dialog, for a server's icon or banner.
+                if let pages::Pref::LocalEdit(pages::localedit::Setting::PickFile(field)) = &pref {
+                    return pages::localedit::pick_file(*field);
+                }
                 self.pref(pref, cx);
                 if self.extra == Some(pages::Extra::CustomActivity) {
                     self.show_activity(cx);

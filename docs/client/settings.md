@@ -643,6 +643,34 @@ Local Blur and Auto Stream Proof on:
   `extras::set_relationship_alerts`, none while it's off. Its alerts list
   in the inbox's Friend Alerts tab (`window_bar.rs`), with Clear alerts; see
   [relationship alerts](../discord/people.md#relationship-alerts).
+- Status Alerts (`pages/localedit.rs`; `status_alerts`, off by default,
+  with `status_alerts_friends` and `status_alerts_friend_events` for every
+  friend, `status_alert_people` for the people chosen from their menu's
+  Status alerts…, each with their name and events, `status_alerts_cooldown`
+  in seconds and `status_alerts_sound`): handed to the core as
+  `localedit_status::set`, which compares each Discord snapshot's friends
+  and DMs with the last (`localedit_status::watch`) and notifies as
+  `OwnNotice::Status`: coming online, going offline, a change of status,
+  an activity started or stopped, a custom status changed. Nothing tells
+  for 15 s after Discord connects, within a person's cooldown, or in Do
+  Not Disturb unless `status_alerts_dnd` is turned off; nothing is asked
+  of Discord.
+- Local Edits (`pages/localedit.rs`; `local_edits`, off by default): Edit
+  locally… in a Discord server's, channel's and category's menu opens its
+  dialog on that place; a server's roles are picked there. The edits (name,
+  icon and banner links, colour, emoji) are kept beside the cache in
+  `local-edits.json` (`backcord_discord::localedit`) and laid over the copy
+  of each server a snapshot publishes (`service/tracker.rs`), so the
+  lists, headers, mentions and role names read them; a channel's colour is
+  read where its row and the header draw (`sidebar/channels.rs`,
+  `header.rs`) and given to its mentions (`discord_text/render.rs`). The
+  dialog writes a draft, kept on Save or Enter; an icon or banner is a link
+  or a picture file, kept as a `file://` address that only a kept edit's
+  picture is read for. Discord isn't told: the published copy holds the
+  server as Discord has it (`Server::real`), which the names that seed a
+  channel's settings, a copy of it and the Server Profile page come from,
+  and `localedit::real_out` takes a name or colour that is only shown here
+  out of the bodies that change or make a server, channel or role.
 - The notification plug-ins (`pages/notify_plugins.rs`, each off by
   default, its settings in its dialog), handed to Discord's side as
   `extras::set_notify_rules` (see [messages](../discord/messages.md)):

@@ -378,6 +378,9 @@ impl Application {
             if crate::extras::local_nicknames() {
                 choices.push(MenuChoice::LocalName);
             }
+            if crate::localedit_status::on() {
+                choices.push(MenuChoice::StatusAlerts);
+            }
             if crate::extras::user_notes() {
                 choices.push(MenuChoice::LocalNote);
             }

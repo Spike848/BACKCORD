@@ -50,6 +50,7 @@ pub mod live_watch;
 pub mod local_look;
 pub mod local_names;
 pub mod local_notes;
+pub mod localedit;
 pub mod marked;
 pub mod media_presence;
 pub mod member_list;

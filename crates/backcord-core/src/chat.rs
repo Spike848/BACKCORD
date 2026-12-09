@@ -8923,6 +8923,10 @@ pub enum OwnNotice {
     /// something. Its title is the plug-in's name, English like its body;
     /// it shows in front of its conversation too.
     Watched,
+    /// Status Alerts': someone watched came, went or changed what they
+    /// show. Like `Watched`, but its sound plays only where the window's
+    /// Status Alerts say so.
+    Status,
 }
 
 /// What woke the actor. Each network's own events are handled by its module.

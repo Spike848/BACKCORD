@@ -106,6 +106,26 @@ pub fn open_place_menu(app: &mut App, id: &str, at: Point, header: bool) -> Task
             .unwrap_or(choices.len());
         choices.splice(at_end..at_end, local);
     }
+    // Local Edits: a Discord server's, channel's or category's menu,
+    // before View Icons and copying.
+    if !header
+        && crate::settings::localedit::edits_on(&app.layout.prefs)
+        && crate::settings::localedit::target_of(&core.state, id).is_some()
+    {
+        let at_end = choices
+            .iter()
+            .position(|choice| {
+                matches!(
+                    choice,
+                    MenuChoice::ViewIcon
+                        | MenuChoice::ViewBanner
+                        | MenuChoice::CopyLink
+                        | MenuChoice::CopyId
+                )
+            })
+            .unwrap_or(choices.len());
+        choices.insert(at_end, MenuChoice::EditLocally);
+    }
     // Bypass Do Not Disturb: a Discord server's, channel's or DM's box,
     // before View Icons and copying, while the plug-in is on.
     if !header && crate::settings::notify_menus(&app.layout.prefs).2 && bypassable(core, id) {
@@ -652,6 +672,7 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
         }
         MenuChoice::CloseAllFolders => return crate::rail::close_all_folders(app),
         MenuChoice::ServerInfo => return open_server_info(app, place, Point::ORIGIN),
+        MenuChoice::EditLocally => return crate::settings::localedit::open_edit(app, &place),
         MenuChoice::CopyServer => {
             return crate::settings::run_risky_job(
                 app,
@@ -1281,6 +1302,7 @@ pub fn group_of(choice: MenuChoice) -> u8 {
         | MenuChoice::UnfollowCategory
         | MenuChoice::SetChannelStatus => 3,
         MenuChoice::ServerInfo
+        | MenuChoice::EditLocally
         | MenuChoice::CopyServer
         | MenuChoice::ServerNickname
         | MenuChoice::Roles
@@ -1355,6 +1377,8 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::JumpToDate => Icon::Calendar,
         C::JumpToFirst => Icon::ChevronUp,
         C::ServerInfo => Icon::CircleInfoFilled,
+        C::EditLocally => Icon::Pencil,
+        C::StatusAlerts => Icon::Bell,
         C::CopyServer => Icon::Copy,
         C::AutoTranslateOn | C::AutoTranslateOff => Icon::Globe,
         C::Gallery => Icon::Image,
@@ -1480,6 +1504,8 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::EditNickname => backcord_iced_kit::i18n::tr("Change friend nickname"),
         MenuChoice::LocalName => backcord_iced_kit::i18n::tr("Local nickname"),
         MenuChoice::NameHistory => backcord_iced_kit::i18n::tr("Name history"),
+        MenuChoice::StatusAlerts => backcord_iced_kit::i18n::tr("Status alerts…"),
+        MenuChoice::EditLocally => backcord_iced_kit::i18n::tr("Edit locally…"),
         MenuChoice::CloseDm => backcord_iced_kit::i18n::tr("Close DM"),
         MenuChoice::LeaveGroup => backcord_iced_kit::i18n::tr("Leave group"),
         MenuChoice::EditGroup => backcord_iced_kit::i18n::tr("Edit Group"),

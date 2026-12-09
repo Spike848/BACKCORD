@@ -118,6 +118,7 @@ pub mod dearrow;
 #[cfg(feature = "discord")]
 pub mod friend_link;
 pub mod local_media;
+pub mod localedit_status;
 #[cfg(feature = "discord")]
 pub mod media_sessions;
 pub mod narrator;

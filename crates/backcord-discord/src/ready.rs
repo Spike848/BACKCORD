@@ -239,6 +239,11 @@ pub struct Server {
     /// server list leaves out of who is in voice.
     #[serde(default)]
     pub afk_channel: Option<String>,
+    /// Local Edits: the server as Discord has it, on a copy that shows
+    /// names, pictures or colours given here ([`crate::localedit`]). What
+    /// is sent to Discord starts from [`Server::real`], never from the copy.
+    #[serde(skip)]
+    pub real: Option<Arc<Server>>,
     /// This account's timeout here while it lasts, set on a copy of the
     /// server when the service publishes it; see [`crate::marked`] for the
     /// rest of what's this account's.
@@ -1389,6 +1394,23 @@ impl Server {
     }
 
     /// A text or voice channel, or a thread, by id.
+    /// The server as Discord has it: itself, unless Local Edits lie over it.
+    pub fn real(&self) -> &Server {
+        self.real.as_deref().unwrap_or(self)
+    }
+
+    /// A channel's, thread's or category's name as Discord has it.
+    pub fn real_name(&self, id: &str) -> Option<&str> {
+        let real = self.real();
+        real.channel(id)
+            .map(|channel| channel.name.as_str())
+            .or_else(|| {
+                real.categories
+                    .get(id)
+                    .map(|category| category.name.as_str())
+            })
+    }
+
     pub fn channel(&self, id: &str) -> Option<&Channel> {
         self.text_channels
             .iter()
