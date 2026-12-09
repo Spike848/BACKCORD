@@ -283,6 +283,10 @@ pub trait Desktop: Send + Sync {
         _own_title_bar: bool,
     ) {
     }
+    /// Window Material: Windows 11's system backdrop `material` (2 Mica,
+    /// 3 Acrylic, 4 Tabbed), dark or light, behind a window made
+    /// see-through (`mq10.rs`).
+    fn window_material(&self, _window: &dyn iced::window::Window, _material: u8, _dark: bool) {}
     /// Asks where the pointer is over `window`, whose physical pixels are
     /// `scale` of its logical ones; none where the platform says itself
     /// (Wayland) or won't.

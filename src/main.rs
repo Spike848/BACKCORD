@@ -43,6 +43,8 @@ mod activity_window;
 #[cfg(all(windows, feature = "desktop"))]
 mod captcha_window;
 #[cfg(all(windows, feature = "desktop"))]
+mod mq10_material;
+#[cfg(all(windows, feature = "desktop"))]
 mod overlay_window;
 #[cfg(feature = "desktop")]
 mod sysplus_awake;
