@@ -127,6 +127,10 @@ pub mod localedit_status;
 #[cfg(feature = "discord")]
 pub mod media_sessions;
 pub mod mp5_invidious;
+pub mod mq11_integrity;
+pub mod mq11_memory;
+pub mod mq11_totp;
+pub mod mq11_vless;
 pub mod narrator;
 pub mod people_plus;
 pub mod perf;
