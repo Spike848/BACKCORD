@@ -1134,7 +1134,9 @@ impl Host {
                     manifest.api
                 ));
             }
-            if !on {
+            if !on || crate::sysplus_safe::held(&id) {
+                // Off, or kept from running by Safe Mode or the culprit
+                // finder, its switch as it is.
                 self.stop(&id);
             } else if error.is_none() && !self.vms.contains_key(&id) {
                 match Vm::start(&self.root, &id, &manifest, &permissions) {

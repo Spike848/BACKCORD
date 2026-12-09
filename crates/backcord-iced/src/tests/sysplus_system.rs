@@ -1,0 +1,260 @@
+//! Safe Mode, the culprit finder and Keep Awake in Calls
+//! (`sysplus_safe.rs`, `sysplus_awake.rs`).
+
+use backcord_core::sysplus_safe::Culprit;
+
+use super::{interact, preview, shows, start};
+use crate::{
+    app::{App, Message},
+    settings::{Event, Extra, Pref, Section},
+    sysplus_safe::{self, Event as Safe},
+};
+
+fn open(app: &mut App, section: Section) {
+    app.shell.frame.height = 2400.0;
+    crate::window_bar::fit_window(app);
+    let _ = app.update(Message::Settings(Event::Open(section)));
+}
+
+fn stored(folder: &tempfile::TempDir) -> serde_json::Value {
+    crate::layout::flush(folder.path());
+    std::fs::read(folder.path().join("layout.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// The plugin cards on, by name.
+fn on(app: &App) -> Vec<String> {
+    crate::settings::plugin_switches(app.ctx())
+        .into_iter()
+        .filter(|switch| switch.on)
+        .map(|switch| switch.name)
+        .collect()
+}
+
+fn set(app: &mut App, pref: Pref) {
+    let _ = app.settings_apply(Event::Pref(pref));
+}
+
+fn safe(app: &mut App, event: Safe) {
+    let _ = app.update(Message::SysplusSafe(event));
+}
+
+/// Safe Mode turns every card off for the run and says so; the file keeps
+/// the switches it turned off as they were, whatever is done to them
+/// meanwhile, while any other setting is kept as ever.
+#[test]
+fn safe_mode_turns_every_plugin_off_and_keeps_none_of_it() {
+    let (mut app, folder) = preview();
+    set(&mut app, Pref::SendQueue(true));
+    set(&mut app, Pref::UniversalVolume(true));
+    app.themes.choose(folder.path(), "sakura");
+    let before = on(&app);
+    assert!(before.len() > 2, "some start on: {before:?}");
+    assert_eq!(stored(&folder)["send_queue"], true);
+    let kept = stored(&folder);
+
+    let _ = sysplus_safe::enter(&mut app);
+    assert!(app.sysplus.safe);
+    assert_eq!(on(&app), Vec::<String>::new(), "every card is off");
+    assert_eq!(app.layout.prefs.send_queue, Some(false));
+    assert_eq!(app.sysplus.masked.len(), before.len());
+    assert_eq!(stored(&folder), kept, "nothing of it is written");
+    assert!(shows(&app, sysplus_safe::SAFE));
+    assert!(shows(&app, "Exit Safe Mode"));
+    assert_ne!(app.themes.chosen_id(), "sakura", "the default theme shows");
+    assert_eq!(stored(&folder)["theme"], "sakura", "the chosen one is kept");
+
+    // The switch of a plugin it turned off works for the run, and the
+    // file still has it on.
+    set(&mut app, Pref::SendQueue(true));
+    assert_eq!(app.layout.prefs.send_queue, Some(true));
+    set(&mut app, Pref::SendQueue(false));
+    assert_eq!(stored(&folder), kept);
+    // Anything else is kept as ever.
+    set(&mut app, Pref::StereoGuard(true));
+    set(&mut app, Pref::SysplusAwakeDisplay(false));
+    assert_eq!(stored(&folder)["stereo_guard"], true);
+    assert_eq!(stored(&folder)["sysplus_awake_display"], false);
+    assert_eq!(stored(&folder)["send_queue"], true);
+    assert_eq!(stored(&folder)["universal_volume"], true);
+
+    // Plugins says so, with the way out.
+    open(&mut app, Section::Extras);
+    assert!(shows(&app, "Restart in Safe Mode") || shows(&app, "Exit Safe Mode"));
+    assert!(shows(
+        &app,
+        "Safe Mode turned your plugins off for this run only: they're on again at the next usual start, whatever their switches say now."
+    ));
+    // The next start, a usual one, has them as they were.
+    drop(app);
+    let app = start(&folder, true);
+    assert!(on(&app).contains(&"Send Queue".to_owned()));
+    assert!(on(&app).contains(&"Universal Volume".to_owned()));
+}
+
+/// The culprit finder turns half of the plugins on off, halves again with
+/// each answer, names the one left and turns only it off; the others are
+/// as they were, and its file is gone.
+#[test]
+fn the_culprit_finder_narrows_down_to_one_plugin_and_turns_it_off() {
+    let (mut app, folder) = preview();
+    set(&mut app, Pref::SendQueue(true));
+    set(&mut app, Pref::UniversalVolume(true));
+    set(&mut app, Pref::StereoGuard(true));
+    let before = on(&app);
+    let guilty = "Universal Volume".to_owned();
+
+    open(&mut app, Section::Extras);
+    interact(&mut app, |ui| {
+        ui.click("Find the culprit").expect("the button");
+    });
+    let _ = app.update(Message::Settings(Event::Close));
+    let search = app.sysplus.culprit.clone().expect("a search");
+    assert_eq!(search.original.len(), before.len());
+    assert_eq!(on(&app).len(), before.len() - search.off.len(), "half off");
+    assert_eq!(
+        Culprit::read(folder.path()),
+        Some(search),
+        "kept for a restart"
+    );
+    assert!(shows(&app, "Yes, it still happens"));
+
+    let mut asked = 0;
+    while app.sysplus.culprit.as_ref().is_some_and(Culprit::asking) {
+        // The problem is there while the guilty one is on.
+        let still = on(&app).contains(&guilty);
+        safe(&mut app, Safe::Answer(still));
+        asked += 1;
+        assert!(asked < 20, "the search ends");
+    }
+    assert_eq!(app.sysplus.found_name, guilty);
+    assert!(shows(&app, "The culprit is Universal Volume."));
+    interact(&mut app, |ui| {
+        ui.click("Turn it off").expect("the button");
+    });
+    assert!(app.sysplus.culprit.is_none());
+    assert_eq!(Culprit::read(folder.path()), None);
+    let after: Vec<String> = before.into_iter().filter(|name| *name != guilty).collect();
+    assert_eq!(on(&app), after, "only the culprit is off");
+    assert_eq!(stored(&folder)["universal_volume"], false);
+    assert_eq!(stored(&folder)["send_queue"], true);
+}
+
+/// A restart in the middle goes on where the search was; cancelling puts
+/// every plugin back; and a problem no plugin makes ends with all on.
+#[test]
+fn the_culprit_finder_survives_a_restart_and_restores_on_cancel() {
+    let (mut app, folder) = preview();
+    set(&mut app, Pref::SendQueue(true));
+    set(&mut app, Pref::StereoGuard(true));
+    let before = on(&app);
+    safe(&mut app, Safe::FindCulprit);
+    safe(&mut app, Safe::Answer(true));
+    let search = app.sysplus.culprit.clone().expect("a search");
+    let half = on(&app);
+    assert!(half.len() < before.len());
+    crate::layout::flush(folder.path());
+    drop(app);
+
+    let mut app = start(&folder, true);
+    assert_eq!(on(&app), half, "off in the settings, so still off");
+    let _ = sysplus_safe::boot(&mut app);
+    assert_eq!(app.sysplus.culprit, Some(search));
+    assert_eq!(on(&app), half);
+    assert!(shows(&app, "No, it's gone"));
+    interact(&mut app, |ui| {
+        ui.click("Cancel").expect("the button");
+    });
+    assert_eq!(on(&app), before, "as they were");
+    assert_eq!(Culprit::read(folder.path()), None);
+    assert!(!shows(&app, "No, it's gone"));
+
+    // It still happens whatever is off: no plugin makes it.
+    safe(&mut app, Safe::FindCulprit);
+    let mut asked = 0;
+    while app.sysplus.culprit.as_ref().is_some_and(Culprit::asking) {
+        safe(&mut app, Safe::Answer(true));
+        asked += 1;
+        assert!(asked < 20, "the search ends");
+    }
+    assert!(shows(&app, sysplus_safe::CLEARED));
+    assert_eq!(on(&app), before, "all on again");
+    interact(&mut app, |ui| {
+        ui.click("Done").expect("the button");
+    });
+    assert!(app.sysplus.culprit.is_none());
+    assert_eq!(on(&app), before);
+}
+
+/// Asked for in Safe Mode, the search is kept for the next start, which
+/// turns the first half off.
+#[test]
+fn the_culprit_finder_asked_in_safe_mode_starts_at_the_next_start() {
+    let (mut app, folder) = preview();
+    set(&mut app, Pref::SendQueue(true));
+    let before = on(&app);
+    let kept = stored(&folder);
+    let _ = sysplus_safe::enter(&mut app);
+    safe(&mut app, Safe::FindCulprit);
+    let search = Culprit::read(folder.path()).expect("kept for the next start");
+    assert!(!search.applied);
+    assert_eq!(search.original.len(), before.len());
+    assert_eq!(stored(&folder), kept, "nothing turned off yet");
+    drop(app);
+
+    let mut app = start(&folder, true);
+    assert_eq!(on(&app), before);
+    let _ = sysplus_safe::boot(&mut app);
+    assert_eq!(on(&app).len(), before.len() - search.off.len());
+    assert!(Culprit::read(folder.path()).is_some_and(|search| search.applied));
+    safe(&mut app, Safe::Cancel);
+    assert_eq!(on(&app), before);
+}
+
+/// Keep Awake in Calls is a card in Voice and calls, off as it starts;
+/// its gear has the display's switch, and both are kept. It asks for the
+/// system only in a call, with the display unless that's off.
+#[test]
+fn keep_awake_in_calls_starts_off_and_keeps_its_settings() {
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Extras);
+    let _ = app.update(Message::Settings(Event::PluginSearch(
+        "Keep Awake in Calls".into(),
+    )));
+    assert!(shows(&app, "Keep Awake in Calls"));
+    assert_eq!(app.layout.prefs.sysplus_keep_awake, None);
+    assert_eq!(
+        crate::settings::PluginGroup::of(&Pref::SysplusKeepAwake(true)),
+        Some(crate::settings::PluginGroup::Voice)
+    );
+    assert_eq!(crate::sysplus_awake::wanted(&app.layout.prefs, true), None);
+
+    set(&mut app, Pref::SysplusKeepAwake(true));
+    assert_eq!(stored(&folder)["sysplus_keep_awake"], true);
+    assert_eq!(
+        crate::sysplus_awake::wanted(&app.layout.prefs, true),
+        Some(true),
+        "the display too, unless turned off"
+    );
+    assert_eq!(
+        crate::sysplus_awake::wanted(&app.layout.prefs, false),
+        None,
+        "only in a call"
+    );
+    assert_eq!(app.sysplus.awake, None, "no call is on");
+
+    let _ = app.update(Message::Settings(Event::Extra(Some(
+        Extra::SysplusKeepAwake,
+    ))));
+    interact(&mut app, |ui| {
+        ui.click("Also keep the display on").expect("the switch");
+    });
+    assert_eq!(app.layout.prefs.sysplus_awake_display, Some(false));
+    assert_eq!(stored(&folder)["sysplus_awake_display"], false);
+    assert_eq!(
+        crate::sysplus_awake::wanted(&app.layout.prefs, true),
+        Some(false)
+    );
+}

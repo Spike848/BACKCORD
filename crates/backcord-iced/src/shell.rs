@@ -922,6 +922,7 @@ impl App {
     pub fn shell_sync(&mut self) -> Task<Message> {
         self.show_tray();
         self.show_badge();
+        crate::sysplus_awake::sync(self);
         backcord_iced_kit::widgets::set_game_mode(crate::pictures::game_mode(self));
         let mut tasks = vec![self.follow_alone()];
         for alert in self.client.take_alerts() {

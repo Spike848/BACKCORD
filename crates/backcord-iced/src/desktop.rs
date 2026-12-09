@@ -260,6 +260,9 @@ pub trait Desktop: Send + Sync {
     /// The number on BACKCORD's taskbar or dock icon, as Discord's badge:
     /// the mentions and unread DMs waiting; 0 takes it away.
     fn taskbar_badge(&self, _count: u64) {}
+    /// Keep Awake in Calls: keeps the system from sleeping while idle, and
+    /// with `true` the display on too; none lets both go again.
+    fn keep_awake(&self, _wanted: Option<bool>) {}
     fn notifier(&self, _root: &Path, _tell: Tell) -> Option<Box<dyn Notifier>> {
         None
     }

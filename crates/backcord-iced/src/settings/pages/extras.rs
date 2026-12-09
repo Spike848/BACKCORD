@@ -97,6 +97,8 @@ pub enum Extra {
     SoloAudio,
     UniversalVolume,
     IgnoreCalls,
+    /// Keep Awake in Calls (`sysplus_system.rs`).
+    SysplusKeepAwake,
     /// A tweak's settings (`tweaks.rs`).
     Tweak(super::tweaks::Tweak),
     /// One of Testcord's small plugins (`ui_tweaks.rs`).
@@ -827,6 +829,7 @@ impl PluginGroup {
             | Pref::ForceMono(..)
             | Pref::SoloAudio(..)
             | Pref::UniversalVolume(..)
+            | Pref::SysplusKeepAwake(..)
             | Pref::StereoGuard(..)
             | Pref::IgnoreCalls(..)
             | Pref::CameraSounds(..)
@@ -2096,6 +2099,13 @@ impl<'a> Page<'a> {
                 Some(Extra::UniversalVolume),
             ),
             self.plugin(
+                tr("Keep Awake in Calls"),
+                tr(super::sysplus_system::KEEP_AWAKE_ABOUT),
+                prefs.sysplus_keep_awake.unwrap_or(false),
+                Pref::SysplusKeepAwake(!prefs.sysplus_keep_awake.unwrap_or(false)),
+                Some(Extra::SysplusKeepAwake),
+            ),
+            self.plugin(
                 tr("Stereo Guard"),
                 tr("Silences, only for you, anyone in your Discord calls whose sound comes in stereo, panned or widened, as earrape and soundboard tricks often do, for 3 seconds after the last such sound."),
                 stereo_guard,
@@ -2414,6 +2424,8 @@ impl<'a> Page<'a> {
             search.into(),
             grid.into(),
         ];
+        // Safe Mode and the culprit finder, above the cards.
+        parts.splice(2..2, self.sysplus_safe_row());
         parts.extend(self.custom_plugins());
         form::page(parts)
     }
@@ -3726,6 +3738,7 @@ impl<'a> Page<'a> {
                 )
             }
             Extra::UiTweak(tweak) => self.ui_tweak_extra(tweak),
+            Extra::SysplusKeepAwake => self.sysplus_awake_extra(),
             Extra::RememberYou => super::people_plus::dialog(self.cx),
             Extra::ClientBlock => (
                 tr("Client Side Block"),

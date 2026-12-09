@@ -43,6 +43,7 @@ impl App {
             stream_hidden: self.stream_hidden(),
             gpu_notice: self.shell.gpu_notice,
             crash_report: self.shell.crash_report.as_deref(),
+            sysplus: &self.sysplus,
             tray: self
                 .shell
                 .tray

@@ -33,6 +33,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> impl Iterator<Item = Element<'a, Me
         view_as_banner(ctx),
         notice_banner(ctx),
         spot_banner(ctx),
+        crate::sysplus_safe::banner(ctx),
     ]
     .into_iter()
     .flatten()
@@ -51,6 +52,7 @@ pub fn height(ctx: crate::ctx::Ctx<'_>) -> f32 {
         view_as_banner(ctx).is_some(),
         notice_banner(ctx).is_some(),
         spot_banner(ctx).is_some(),
+        crate::sysplus_safe::shows_banner(ctx),
     ]
     .into_iter()
     .filter(|shown| *shown)

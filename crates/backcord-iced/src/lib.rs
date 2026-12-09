@@ -59,6 +59,8 @@ mod ctx;
 mod desktop;
 mod devtools;
 mod slot;
+mod sysplus_awake;
+mod sysplus_safe;
 mod tts_panel;
 use backcord_iced_kit::dialog;
 mod dialogs;
@@ -349,7 +351,9 @@ pub fn run(
             .expect("iced boots the window once");
         let (mut app, task) = App::new(client, size);
         let shell = app.start_shell(start);
-        (app, Task::batch([task, shell]))
+        // Safe Mode, or the culprit finder where a restart left it.
+        let safe = sysplus_safe::boot(&mut app);
+        (app, Task::batch([task, shell, safe]))
     };
     tracing::info!(
         background = options.background,
