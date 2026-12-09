@@ -366,6 +366,9 @@ pub enum MenuAct {
     ServerPlugin,
     /// A row of the "mp2" plug-ins', by its `key` (`mp2_actions::menu_act`).
     Mp2,
+    /// Colour Labels' row and its colours, by the row's `key`
+    /// (`mp3_labels::chosen`).
+    Mp3Label,
 }
 
 #[derive(Clone)]
@@ -1235,6 +1238,10 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
         MenuAct::BotCommand => crate::mod_tools::write_command(app, &row.key),
         MenuAct::ServerPlugin => crate::server_plugins::menu_act(app, &row.key, menu.at, focus),
         MenuAct::Mp2 => crate::mp2_actions::menu_act(app, &row.key, menu.item.clone(), focus),
+        MenuAct::Mp3Label => {
+            crate::mp3_labels::chosen(app, &row.key);
+            focus
+        }
         MenuAct::TogglePinTab | MenuAct::CloseTab => {
             let index = row.key.parse().unwrap_or(usize::MAX);
             let event = if row.act == MenuAct::CloseTab {
@@ -1738,6 +1745,7 @@ pub fn act(
         | MenuAct::BotCommand
         | MenuAct::ServerPlugin
         | MenuAct::Mp2
+        | MenuAct::Mp3Label
         | MenuAct::RemoveReactions
         | MenuAct::Remind
         // A section's header, which `choose` unfolds.

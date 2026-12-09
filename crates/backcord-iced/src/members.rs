@@ -730,6 +730,7 @@ impl<'a> View<'a> {
             .push(self.summary_row())
             .push(note)
             .push(list)
+            .push(crate::mp3::date_line(self.cx))
             .into();
         let list = container(row![bar(edge, 1, Length::Fill), list])
             .width(width(self.cx.layout))

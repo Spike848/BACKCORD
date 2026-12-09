@@ -216,6 +216,8 @@ pub enum Message {
     LinkCheck(crate::link_check::Event),
     /// The look plug-ins (`look_plugins.rs`).
     Look(crate::look_plugins::Event),
+    /// The plug-ins of `mp3.rs`.
+    Mp3(crate::mp3::Event),
     /// View Raw's, Decode Base64's and Unit Converter's dialog
     /// (`text_tools.rs`).
     TextTool(crate::text_tools::Event),

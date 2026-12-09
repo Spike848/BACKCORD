@@ -8882,3 +8882,35 @@ As Sent	Com'era
 Edited only for you	Modificato solo per te
 This message is old. Add your reaction to it all the same?	Questo messaggio è vecchio. Aggiungere comunque la tua reazione?
 Start a call here? It rings this chat.	Avviare una chiamata qui? Farà squillare questa chat.
+No Minimum Window Size	Finestra senza dimensione minima
+The window shrinks below its usual least size of 1000 by 600, down to 320 by 240.	La finestra si rimpicciolisce sotto la sua dimensione minima abituale di 1000 per 600, fino a 320 per 240.
+Date Viewer	Data e ora
+Shows the time, the weekday and the date at the foot of the member list.	Mostra l'ora, il giorno della settimana e la data in fondo alla lista membri.
+Zoom per Account	Zoom per account
+Each account keeps its own zoom: switching accounts brings back the level you last set with it.	Ogni account ha il suo zoom: cambiando account torna il livello che avevi impostato l'ultima volta con quello.
+The clock follows 12-hour or 24-hour time as Settings → Messages has it.	L'orologio segue il formato a 12 o 24 ore scelto in Impostazioni → Messaggi.
+Chat Bubbles	Fumetti di chat
+Draws a rounded bubble behind each message, yours in the accent's colour.	Disegna un fumetto arrotondato dietro ogni messaggio, i tuoi nel colore d'accento.
+Server Labels	Nomi dei server
+Shows each server's name beside its icon on the server list, which grows wider for them.	Mostra il nome di ogni server accanto alla sua icona nella lista dei server, che si allarga per farli stare.
+Confetti	Coriandoli
+A burst of confetti falls over the window when a new message in the open chat says one of the words you choose.	Una pioggia di coriandoli scende sulla finestra quando un nuovo messaggio nella chat aperta contiene una delle parole che scegli.
+Words or emoji apart by commas; a word counts as a whole word, in capitals or not. Empty, the ones shown. Your own messages count too.	Parole o emoji separate da virgole; una parola vale come parola intera, maiuscole o no. Vuoto, valgono quelle mostrate. Contano anche i tuoi messaggi.
+Colour Labels	Etichette colorate
+Gives a server, a channel or a DM a colour of your own from its menu, Colour Label: a dot on a server's icon, the name's colour for a channel or DM. Only you see them.	Assegna a un server, a un canale o a un DM un colore tuo dal suo menu, Etichetta colorata: un puntino sull'icona del server, il colore del nome per un canale o un DM. Le vedi solo tu.
+Colour Label	Etichetta colorata
+Orange	Arancione
+Pink	Rosa
+Grey	Grigio
+Muted Badges	Badge dei silenziati
+Chooses what muted channels and servers still show: their mention badges, a muted server's unread dot and its voice speaker. Its settings say which.	Sceglie cosa mostrano ancora i canali e i server silenziati: i badge di menzione, il pallino dei non letti di un server silenziato e il suo altoparlante vocale. Le sue impostazioni dicono quali.
+MUTED CHANNELS AND SERVERS	CANALI E SERVER SILENZIATI
+Hide mention badges of muted channels	Nascondi i badge di menzione dei canali silenziati
+Hide mention badges of muted servers	Nascondi i badge di menzione dei server silenziati
+Show the unread dot on muted servers	Mostra il pallino dei non letti sui server silenziati
+Show who is in voice on muted servers	Mostra chi è in vocale sui server silenziati
+They change the server list and the channel list. To count unread messages on muted servers, see Unread Count Badge.	Cambiano la lista dei server e la lista dei canali. Per contare i messaggi non letti sui server silenziati, vedi Contatore non letti.
+GIF Roulette	Roulette delle GIF
+Write /gifroulette (or /roulette) alone and press Enter: one of your favourite GIFs, picked at random, is sent in its place.	Scrivi /gifroulette (o /roulette) da solo e premi Invio: al suo posto viene inviata una delle tue GIF preferite, scelta a caso.
+Audio Scope	Oscilloscopio audio
+While a voice message or a sound file plays, an oscilloscope of its sound moves over its bar.	Mentre un messaggio vocale o un file audio viene riprodotto, un oscilloscopio del suo suono si muove sopra la sua barra.

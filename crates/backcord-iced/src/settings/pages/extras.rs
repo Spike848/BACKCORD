@@ -122,6 +122,8 @@ pub enum Extra {
     Look(super::look_plugins::Look),
     /// One of the "mp2" plug-ins (`mp2_plugins.rs`).
     Mp2(super::mp2_plugins::Mp2),
+    /// One of the plug-ins of `mp3_plugins.rs`.
+    Mp3(super::mp3_plugins::Mp3),
     /// A tool's settings (`tool_plugins.rs`).
     Tool(super::tool_plugins::Tool),
     /// A status or rich presence plug-in (`presence_plugins.rs`).
@@ -895,6 +897,7 @@ impl PluginGroup {
             Pref::Risky(super::risky_plugins::Setting::On(risky, _)) => risky.group(),
             Pref::Look(super::look_plugins::Setting::On(look, _)) => look.group(),
             Pref::Mp2(super::mp2_plugins::Setting::On(plugin, _)) => plugin.group(),
+            Pref::Mp3(super::mp3_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Tools(super::tool_plugins::Setting::On(tool, _)) => tool.group(),
             Pref::Presence(super::presence_plugins::Setting::On(plugin, _)) => plugin.group(),
             _ => return None,
@@ -2343,6 +2346,7 @@ impl<'a> Page<'a> {
         .chain(self.risky_cards())
         .chain(self.look_cards())
         .chain(self.mp2_cards())
+        .chain(self.mp3_cards())
         .chain(self.tool_cards())
         .chain(self.presence_cards())
         .flatten()
@@ -2801,6 +2805,7 @@ impl<'a> Page<'a> {
             Extra::Risky(risky) => self.risky_extra(risky),
             Extra::Look(look) => self.look_extra(look),
             Extra::Mp2(plugin) => self.mp2_extra(plugin),
+            Extra::Mp3(plugin) => self.mp3_extra(plugin),
             Extra::Tool(tool) => self.tool_extra(tool),
             Extra::Presence(plugin) => self.presence_extra(plugin),
             Extra::EmulatePlatforms => {

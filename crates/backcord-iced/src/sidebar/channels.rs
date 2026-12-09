@@ -1200,6 +1200,8 @@ impl<'a> super::View<'a> {
         } else {
             theme.channel_read
         };
+        // Colour Labels: the name in the colour chosen for it.
+        let ink = crate::mp3_labels::ink(&self.cx.layout.prefs, &room.id).unwrap_or(ink);
         let opacity = if room.muted && !room.selected && !pointed {
             0.5
         } else {

@@ -114,6 +114,8 @@ pub struct Extras {
     pub no_pending: bool,
     /// Ghosted.
     pub ghosted: bool,
+    /// Muted Badges' choices (`mp3.rs`).
+    pub muted: crate::mp3::MutedBadges,
 }
 
 impl Extras {
@@ -129,6 +131,7 @@ impl Extras {
             cleaner_groups: Tweak::CleanerChannelGroups.on(prefs),
             no_pending: Tweak::NoPendingCount.on(prefs),
             ghosted: prefs.ghosted.unwrap_or(false),
+            muted: crate::mp3::MutedBadges::of(prefs),
         }
     }
 
@@ -829,12 +832,16 @@ pub(super) fn room_row(state: &AppState, room: &ChatRoom, made: &Made<'_>) -> Ro
         icon: room_icon(room),
         selected,
         unread,
+        // Muted Badges: a muted channel's mentions left out.
         badge: count_badge(
-            room.mentions
-                + posts
-                    .get(room.id.as_str())
-                    .filter(|_| room.forum)
-                    .map_or(0, |&(_, mentions)| mentions),
+            if !room.direct && extras.muted.quiet(server_muted, room.muted) {
+                0
+            } else {
+                room.mentions
+            } + posts
+                .get(room.id.as_str())
+                .filter(|_| room.forum)
+                .map_or(0, |&(_, mentions)| mentions),
         ),
         posts: posts
             .get(room.id.as_str())

@@ -74,6 +74,7 @@ pub use linked::app_pictures;
 pub mod look_plugins;
 mod messages;
 pub mod mp2_plugins;
+pub mod mp3_plugins;
 mod notifications;
 mod notify_plugins;
 pub mod presence_plugins;
@@ -144,6 +145,8 @@ pub enum Pref {
     Look(look_plugins::Setting),
     /// The "mp2" plug-ins (`mp2_plugins.rs`).
     Mp2(mp2_plugins::Setting),
+    /// The plug-ins of `mp3_plugins.rs`.
+    Mp3(mp3_plugins::Setting),
     /// A tool's switch or setting (`tool_plugins.rs`).
     Tools(tool_plugins::Setting),
     /// A status or rich presence plug-in's switch or setting
@@ -742,6 +745,7 @@ impl Settings {
             Pref::Risky(setting) => risky_plugins::set(setting, cx),
             Pref::Look(setting) => look_plugins::set(setting, cx),
             Pref::Mp2(setting) => mp2_plugins::set(setting, cx),
+            Pref::Mp3(setting) => mp3_plugins::set(setting, cx),
             Pref::Tools(setting) => tool_plugins::set(setting, cx),
             Pref::Presence(setting) => presence_plugins::set(setting, cx),
             Pref::GameMode(on) => {

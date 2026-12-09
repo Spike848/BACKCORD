@@ -524,13 +524,31 @@ pub fn message_content<'a>(
         .into(),
         None => content.into(),
     };
-    let shown = container(row![gutter, content].spacing(16))
+    // Chat Bubbles: a rounded ground behind the message, in the room the
+    // row already has, so nothing moves.
+    let end = if editing { 21.0 } else { END_PAD };
+    let (content, between, end) = match crate::mp3::bubble(ctx, message) {
+        Some(ground) => {
+            let side = crate::mp3::BUBBLE_SIDE.min(end);
+            (
+                container(content)
+                    .width(Length::Fill)
+                    .padding(Padding::ZERO.left(crate::mp3::BUBBLE_SIDE).right(side))
+                    .style(move |_| crate::style::rounded(ground, crate::mp3::BUBBLE_RADIUS))
+                    .into(),
+                16.0 - crate::mp3::BUBBLE_SIDE,
+                end - side,
+            )
+        }
+        None => (content, 16.0, end),
+    };
+    let shown = container(row![gutter, content].spacing(between))
         .width(Length::Fill)
         .padding(Padding {
             top: CONTENT_PAD,
             bottom: CONTENT_PAD,
             left: (GUTTER - AVATAR) / 2.0,
-            right: if editing { 21.0 } else { END_PAD },
+            right: end,
         });
     if !header || compact {
         return shown.into();

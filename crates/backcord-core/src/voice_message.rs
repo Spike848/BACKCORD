@@ -247,6 +247,8 @@ trait Speakers {
 
 impl Speakers for Output<i16> {
     fn write(&mut self, samples: &[i16]) -> Result<()> {
+        // Audio Scope draws it.
+        crate::mp3_scope::feed(samples);
         // A screen shared hears it too.
         crate::stream_media::feed(
             crate::stream_media::Lane::VoiceMessage,

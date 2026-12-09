@@ -571,6 +571,8 @@ pub fn voice_card<'a>(
         );
     }
     let wave = container(wave).height(PILL).align_y(Alignment::Center);
+    // Audio Scope: the oscilloscope over the bars while it plays.
+    let wave = crate::mp3_scope::over(ctx, wave.into(), playing, theme.accent);
     let wave: Element<'a, Message> = if enabled {
         let (seek, released) = (item.clone(), item.clone());
         Scrub::new(wave, move |at| {
@@ -579,7 +581,7 @@ pub fn voice_card<'a>(
         .released(Message::Voice(Event::Released(released, 0)))
         .into()
     } else {
-        wave.into()
+        wave
     };
     let error = playback.and_then(|playback| playback.error.as_deref());
     let started = playback.is_some_and(|playback| playback.playing || playback.position_ms > 0);
@@ -761,6 +763,8 @@ pub fn sound_player<'a>(
         .width(Length::Fill)
         .height(16)
         .align_y(Alignment::Center);
+    // Audio Scope: the oscilloscope over the bar while it plays.
+    let track = crate::mp3_scope::over(ctx, track.into(), playing, theme.accent);
     let track: Element<'a, Message> = if enabled {
         let (seek, released) = (item.to_owned(), item.to_owned());
         Scrub::new(track, move |at| {
@@ -769,7 +773,7 @@ pub fn sound_player<'a>(
         .released(Message::Voice(Event::Released(released, index)))
         .into()
     } else {
-        track.into()
+        track
     };
     let error = playback.and_then(|playback| playback.error.as_deref());
     let (time, ink) = match (error, playback) {

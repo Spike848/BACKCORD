@@ -246,7 +246,11 @@ pub const WIDTH: f32 = 72.0;
 
 /// The rail's width as shown: none in Focus Mode, which hides it.
 pub fn shown(layout: &crate::layout::Layout) -> f32 {
-    if layout.focus_view { 0.0 } else { WIDTH }
+    if layout.focus_view {
+        0.0
+    } else {
+        WIDTH + crate::mp3::labels_width(&layout.prefs)
+    }
 }
 /// A server's tile, a folder's, and the gap after each, as Discord's.
 pub const TILE: f32 = 40.0;
@@ -271,6 +275,8 @@ pub(crate) fn icon_radius(radius: f32) -> f32 {
 /// Room left above each tile for the call speaker, which stands 3 px above
 /// it, and below it for the badge, 4 px past it.
 const ABOVE: f32 = 3.0;
+/// The same, for Server Labels' names beside the tiles (`mp3.rs`).
+pub(crate) const LABEL_TOP: f32 = ABOVE;
 const BELOW: f32 = 4.0;
 /// Discord's colour for a folder that wasn't given one.
 const FOLDER_COLOR: u32 = 0x5865f2;
@@ -665,6 +671,8 @@ pub struct Local<'a> {
     pub hidden: &'a [String],
     pub pinned: &'a [String],
     pub hidden_folder: bool,
+    /// Muted Badges' choices (`mp3.rs`).
+    pub muted: crate::mp3::MutedBadges,
 }
 
 impl<'a> Local<'a> {
@@ -674,6 +682,7 @@ impl<'a> Local<'a> {
             hidden: hidden_servers(&layout.prefs),
             pinned: pinned_servers(&layout.prefs),
             hidden_folder: layout.prefs.hidden_servers_folder.unwrap_or(false),
+            muted: crate::mp3::MutedBadges::of(&layout.prefs),
         }
     }
 
@@ -717,6 +726,7 @@ pub fn rail(state: &AppState, local: Local<'_>) -> Vec<RailItem> {
         hidden,
         pinned,
         hidden_folder,
+        muted,
     } = local;
     let is_hidden = |server: &ChatServer| hidden.contains(&server.id);
     let is_pinned = |server: &ChatServer| pinned.contains(&server.id);
@@ -873,13 +883,20 @@ pub fn rail(state: &AppState, local: Local<'_>) -> Vec<RailItem> {
             .filter_map(|channel| rooms.get(channel.as_str()))
             .filter(|room| !room.direct)
         {
+            // Muted Badges: a muted channel's or server's mentions left
+            // out, and a muted server's unread channels marking it.
+            let mentions = if muted.quiet(server.muted, room.muted) {
+                0
+            } else {
+                room.mentions
+            };
             marks.unread = marks.unread
-                || room.mentions > 0
+                || mentions > 0
                 || (room.unread > 0
-                    && !server.muted
+                    && (!server.muted || muted.server_unread)
                     && !room.unlisted
                     && !(server.discord && room.voice));
-            marks.mentions += room.mentions;
+            marks.mentions += mentions;
             if voice && let Some(media) = room_media(room, &hidden) {
                 if counted(server, room) {
                     marks.media = marks.media.max(Some(media));
@@ -893,7 +910,7 @@ pub fn rail(state: &AppState, local: Local<'_>) -> Vec<RailItem> {
         }
         if in_call(server) {
             marks.media = Some(call_media());
-        } else if server.muted {
+        } else if server.muted && !muted.server_voice {
             marks.media = None;
         }
         marks
@@ -1466,7 +1483,9 @@ impl<'a> View<'a> {
             })
             .forced(self.cx.modifiers.control());
         let line = container(bar(theme.outline, 32, 1)).center_x(WIDTH);
-        let mut items = column![self.home_tile()].spacing(GAP).width(WIDTH);
+        // Server Labels: the names beside the tiles widen the rail.
+        let across = WIDTH + crate::mp3::labels_width(&self.cx.layout.prefs);
+        let mut items = column![self.home_tile()].spacing(GAP).width(across);
         // Online Friends Count: how many friends are online, under the home.
         if backcord_core::tweaks::Tweak::OnlineCount.on() {
             let online = self
@@ -1495,7 +1514,7 @@ impl<'a> View<'a> {
             bottom: 12.0,
             ..Padding::ZERO
         }))
-        .width(WIDTH)
+        .width(across)
         .height(Length::Fill)
         .into()
     }
@@ -1837,6 +1856,13 @@ impl<'a> View<'a> {
         } else {
             self.name_tip(name)
         };
+        // Colour Labels: the dot of the colour chosen for it.
+        let face = crate::mp3_labels::dotted(
+            &self.cx.layout.prefs,
+            &item.id,
+            face,
+            self.cx.look.theme.rail,
+        );
         // Picked with others, a ring in the accent round it.
         let face: Element<'a, Message> = if self.s.picked.contains(&item.id) {
             let accent = self.cx.look.theme.accent;
@@ -1863,6 +1889,8 @@ impl<'a> View<'a> {
         } else {
             face
         };
+        // Server Labels: the name beside the tile, which a click opens too.
+        let label = crate::mp3::server_label(self.cx, item, side, message.clone());
         let cell = self.tile_cell(item.id.clone(), tip, face, (side, ABOVE), marks, message);
         // An open folder's servers sit on a strip of its colour, from the
         // folder down to its last server.
@@ -1891,7 +1919,11 @@ impl<'a> View<'a> {
                 ABOVE,
             ));
         }
-        layers.push(cell).width(WIDTH).height(height + ABOVE).into()
+        let tile = layers.push(cell).width(WIDTH).height(height + ABOVE);
+        match label {
+            Some(label) => iced::widget::row![tile, label].into(),
+            None => tile.into(),
+        }
     }
 
     /// A tile of `side` in its cell across the rail, `above` px under the
