@@ -39,6 +39,11 @@ pub fn raw_address(address: &str) -> String {
 
 /// The file at `address`, which must be HTTPS, up to [`LIMIT`].
 pub async fn get(address: String) -> Result<Vec<u8>, String> {
+    get_up_to(address, LIMIT).await
+}
+
+/// The file at `address`, which must be HTTPS, up to `limit` bytes.
+pub async fn get_up_to(address: String, limit: usize) -> Result<Vec<u8>, String> {
     let url = url::Url::parse(&address).map_err(|_| "That isn't a web address.".to_owned())?;
     if url.scheme() != "https" {
         return Err("Only https:// addresses are taken.".into());
@@ -58,8 +63,11 @@ pub async fn get(address: String) -> Result<Vec<u8>, String> {
         .await
         .map_err(|error| error.without_url().to_string())?
     {
-        if bytes.len() + chunk.len() > LIMIT {
-            return Err("The file is larger than 2 MB.".into());
+        if bytes.len() + chunk.len() > limit {
+            return Err(format!(
+                "The file is larger than {} MB.",
+                limit / (1024 * 1024)
+            ));
         }
         bytes.extend_from_slice(&chunk);
     }

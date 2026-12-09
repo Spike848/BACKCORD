@@ -1049,6 +1049,10 @@ pub(crate) fn send(app: &mut App) -> Task<Message> {
             .state()
             .selected_room()
             .is_some_and(|room| room.network == Network::Discord);
+        // Text to Speech File: /wav's text becomes a .wav waiting to go.
+        if let Some(spoken) = crate::mq3::speech(app, &text) {
+            return spoken;
+        }
         // GIF Roulette: /gifroulette becomes one of the favourite GIFs;
         // with none to send yet, it stays written.
         if discord && crate::mp3::roulette(app, &mut text) {

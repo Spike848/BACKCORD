@@ -336,6 +336,23 @@ fn copied_names(text: &str, names: &[&str], shown: Part) -> String {
         .collect()
 }
 
+/// Reply with Quote, in Plugins: what's selected of the message `item`'s
+/// text, when the selection is all in that one message.
+pub fn selected_in(app: &crate::app::App, item: &str) -> Option<String> {
+    let (sel, _) = app.timeline.selection.as_ref()?;
+    if matches!(sel.lane, Lane::Bio(_)) {
+        return None;
+    }
+    let lanes = crate::timeline::lanes(app);
+    let (from, to) = lanes.marks()?;
+    if from.row != to.row || *lanes.row_message(from.row)?.item != *item {
+        return None;
+    }
+    let look = lanes.row_look(from.row)?;
+    let out = copied_body(&look.body, from, to, from.row, FIRST_PART);
+    (!out.trim().is_empty()).then_some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
