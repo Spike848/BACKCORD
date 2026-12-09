@@ -1845,6 +1845,13 @@ impl<'a> View<'a> {
         } else {
             self.name_tip(name)
         };
+        // Colour Labels: the dot of the colour chosen for it.
+        let face = crate::mp3_labels::dotted(
+            &self.cx.layout.prefs,
+            &item.id,
+            face,
+            self.cx.look.theme.rail,
+        );
         // Picked with others, a ring in the accent round it.
         let face: Element<'a, Message> = if self.s.picked.contains(&item.id) {
             let accent = self.cx.look.theme.accent;

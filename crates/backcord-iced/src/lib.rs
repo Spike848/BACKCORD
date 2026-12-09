@@ -94,6 +94,7 @@ mod mod_view;
 mod modify_attachment;
 mod mp3;
 mod mp3_confetti;
+mod mp3_labels;
 mod pip;
 mod risky_tick;
 mod secret_chat;

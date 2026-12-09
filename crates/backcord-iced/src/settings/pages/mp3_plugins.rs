@@ -1,4 +1,4 @@
-//! The small plug-ins of the missing-features list, part 3: No Minimum Window Size, Date Viewer, Zoom per Account, Chat Bubbles, Server Labels, Confetti.
+//! The small plug-ins of the missing-features list, part 3: No Minimum Window Size, Date Viewer, Zoom per Account, Chat Bubbles, Server Labels, Confetti, Colour Labels.
 //! Each is off unless turned on. Kept in `layout.json` as `mp3_on` and
 //! `mp3_text`, by key; what they do is the window's (`crate::mp3` and the
 //! other `mp3_*` modules).
@@ -20,6 +20,7 @@ pub enum Mp3 {
     ChatBubbles,
     ServerLabels,
     Confetti,
+    ColorLabels,
 }
 
 /// Date Viewer's options, switches kept in `mp3_text`.
@@ -28,13 +29,14 @@ pub const DATE_SECONDS: &str = "date_seconds";
 pub const CONFETTI_WORDS: &str = "confetti_words";
 
 impl Mp3 {
-    pub const ALL: [Mp3; 6] = [
+    pub const ALL: [Mp3; 7] = [
         Mp3::SmallWindow,
         Mp3::DateViewer,
         Mp3::AccountZoom,
         Mp3::ChatBubbles,
         Mp3::ServerLabels,
         Mp3::Confetti,
+        Mp3::ColorLabels,
     ];
 
     /// Its key in `mp3_on`.
@@ -46,6 +48,7 @@ impl Mp3 {
             Mp3::ChatBubbles => "chat_bubbles",
             Mp3::ServerLabels => "server_labels",
             Mp3::Confetti => "confetti",
+            Mp3::ColorLabels => "color_labels",
         }
     }
 
@@ -57,6 +60,7 @@ impl Mp3 {
             Mp3::ChatBubbles => "Chat Bubbles",
             Mp3::ServerLabels => "Server Labels",
             Mp3::Confetti => "Confetti",
+            Mp3::ColorLabels => "Colour Labels",
         }
     }
 
@@ -80,6 +84,9 @@ impl Mp3 {
             Mp3::Confetti => {
                 "A burst of confetti falls over the window when a new message in the open chat says one of the words you choose."
             }
+            Mp3::ColorLabels => {
+                "Gives a server, a channel or a DM a colour of your own from its menu, Colour Label: a dot on a server's icon, the name's colour for a channel or DM. Only you see them."
+            }
         }
     }
 
@@ -88,7 +95,7 @@ impl Mp3 {
             Mp3::SmallWindow | Mp3::AccountZoom => PluginGroup::Tools,
             Mp3::DateViewer => PluginGroup::People,
             Mp3::ChatBubbles | Mp3::Confetti => PluginGroup::Reading,
-            Mp3::ServerLabels => PluginGroup::Servers,
+            Mp3::ServerLabels | Mp3::ColorLabels => PluginGroup::Servers,
         }
     }
 
@@ -203,7 +210,11 @@ impl<'a> Page<'a> {
                     tr("Words or emoji apart by commas; a word counts as a whole word, in capitals or not. Empty, the ones shown. Your own messages count too."),
                 ));
             }
-            Mp3::SmallWindow | Mp3::AccountZoom | Mp3::ChatBubbles | Mp3::ServerLabels => {}
+            Mp3::SmallWindow
+            | Mp3::AccountZoom
+            | Mp3::ChatBubbles
+            | Mp3::ServerLabels
+            | Mp3::ColorLabels => {}
         }
         (tr(plugin.name()), tr(plugin.about()), options)
     }

@@ -8764,3 +8764,9 @@ Shows each server's name beside its icon on the server list, which grows wider f
 Confetti	Coriandoli
 A burst of confetti falls over the window when a new message in the open chat says one of the words you choose.	Una pioggia di coriandoli scende sulla finestra quando un nuovo messaggio nella chat aperta contiene una delle parole che scegli.
 Words or emoji apart by commas; a word counts as a whole word, in capitals or not. Empty, the ones shown. Your own messages count too.	Parole o emoji separate da virgole; una parola vale come parola intera, maiuscole o no. Vuoto, valgono quelle mostrate. Contano anche i tuoi messaggi.
+Colour Labels	Etichette colorate
+Gives a server, a channel or a DM a colour of your own from its menu, Colour Label: a dot on a server's icon, the name's colour for a channel or DM. Only you see them.	Assegna a un server, a un canale o a un DM un colore tuo dal suo menu, Etichetta colorata: un puntino sull'icona del server, il colore del nome per un canale o un DM. Le vedi solo tu.
+Colour Label	Etichetta colorata
+Orange	Arancione
+Pink	Rosa
+Grey	Grigio

@@ -575,6 +575,10 @@ fn place_menu(
             id,
         ));
     }
+    // Colour Labels: a server's, a channel's or a DM's own colour.
+    if !header && (server || state.rooms.iter().any(|room| room.id == id)) {
+        rows.extend(crate::mp3_labels::rows(&app.layout.prefs, id));
+    }
     if rows.is_empty() {
         return Task::none();
     }
