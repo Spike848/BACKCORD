@@ -601,6 +601,7 @@ mod media;
 mod menus;
 mod message_log;
 mod mod_view;
+mod mp3;
 mod navigation;
 mod notify_plugins;
 mod people;
