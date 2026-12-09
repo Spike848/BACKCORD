@@ -226,6 +226,7 @@ pub fn body_of(
         let local = crate::mp2_text::local_text(&mp2, message);
         let mut body = markdown::plain(local.unwrap_or(&message.body));
         crate::mp2_text::dress(&mut body, &mp2, local.is_some());
+        crate::mq3_games::dress(&mut body, mention);
         body
     } else {
         // Edit Messages Locally: its own text, whose mentions are as typed.
@@ -258,6 +259,7 @@ pub fn body_of(
             markdown::highlight_urls(&mut body);
         }
         crate::mp2_text::dress(&mut body, &mp2, local.is_some());
+        crate::mq3_games::dress(&mut body, mention);
         body
     };
     // Zalgo Filter and Hide Embed Links, in Plugins.

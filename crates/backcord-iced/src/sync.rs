@@ -364,6 +364,7 @@ impl App {
         if self.account != account {
             self.account = account;
         }
+        crate::mq3_games::sync(self);
         let mut tasks = vec![
             crate::profile::profile_sync(self),
             self.status.sync(self.client.state()),

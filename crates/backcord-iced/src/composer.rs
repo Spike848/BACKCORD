@@ -904,7 +904,9 @@ fn plus(app: &mut App) -> Task<Message> {
     let too_long = look.count.is_some_and(Count::over);
     let anonli = crate::anonli::ready(&app.layout.prefs);
     let file_hosts = app.layout.prefs.file_hosts.unwrap_or(false);
-    if !look.plus && !too_long && !anonli && !file_hosts {
+    // Game Mentions, in Plugins: Mention a Game is in the menu.
+    let games = !crate::mq3_games::composer_rows(app).is_empty();
+    if !look.plus && !too_long && !anonli && !file_hosts && !games {
         return crate::uploads::attach(app);
     }
     let mut rows = vec![MenuRow {
@@ -993,6 +995,7 @@ fn plus(app: &mut App) -> Task<Message> {
         });
     }
     rows.extend(crate::mp2_actions::composer_rows(app));
+    rows.extend(crate::mq3_games::composer_rows(app));
     let at = iced::Point::new(
         crate::conversation::chat_left(app) + GUTTER + 10.0,
         composer_top(app) - 8.0,

@@ -3335,6 +3335,9 @@ pub enum Action {
     /// Change HypeSquad: join the house (1 Bravery, 2 Brilliance, 3
     /// Balance) with the Discord account, or leave HypeSquad for none.
     SetHypesquad(Option<u8>),
+    /// Game Mentions: ask Discord's games, with the Discord account; the
+    /// window takes the answer ([`chat::Event::Games`]) as it comes.
+    Games(chat::GameAsk),
     /// List the sounds the Discord account may join calls with.
     LoadSoundCatalog,
     /// Set the Discord account's join sound for `server`, or for every
@@ -6023,6 +6026,14 @@ impl Application {
                     DiscordCommand::ReactionNotifications(kind),
                 ))]
             }
+            Action::Games(ask) => {
+                if self.state.preview || self.state.discord_user.is_none() {
+                    return vec![];
+                }
+                vec![Effect::Backend(Command::Discord(DiscordCommand::Games(
+                    ask,
+                )))]
+            }
             Action::SetHypesquad(house) => {
                 if self.state.preview
                     || self.state.discord_user.is_none()
@@ -6825,6 +6836,8 @@ impl Application {
             Event::ListenInviteFailed(error) => {
                 self.state.notice = Some(format!("Couldn't invite to listen along: {error}"));
             }
+            // Game Mentions: the window keeps the games it asked for.
+            Event::Games { .. } => {}
             Event::HypesquadSet { house, error } => {
                 self.state.notice = Some(match (error, house) {
                     (Some(error), _) => format!("Couldn't change your HypeSquad house: {error}"),

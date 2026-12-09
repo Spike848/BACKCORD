@@ -60,6 +60,7 @@ mod linked;
 mod logger;
 mod membership;
 mod mp4;
+mod mq3_games;
 mod open_channel;
 mod overwrites;
 mod own_profile;

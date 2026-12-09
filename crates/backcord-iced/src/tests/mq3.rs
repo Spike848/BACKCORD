@@ -260,3 +260,133 @@ fn a_mermaid_block_is_asked_for_and_drawn_under_its_message() {
     assert_eq!(mq3_mermaid::counts(), (2, 1));
     assert!(!shows(&app, "Drawing the diagram..."));
 }
+
+/// The text a message's row shows.
+fn shown_text(app: &App, holding: &str) -> String {
+    let row = app
+        .timeline
+        .messages
+        .iter()
+        .position(|message| message.body.contains(holding))
+        .expect("the message");
+    app.timeline.looks[row].body.body.plain()
+}
+
+/// Game Mentions: a game's mention shows as a chip with the game's name
+/// once Discord named it, its click opens the game's profile, and the
+/// search writes a mention in the composer.
+#[test]
+fn a_game_mention_is_a_chip_that_opens_the_games_profile() {
+    use backcord_core::chat::{Event as CoreEvent, GameAsk, GameInfo};
+    let (mut app, _folder) = preview();
+    let written = "play <@$7> zanzibar";
+    crate::composer::replace_text(
+        &mut app,
+        crate::composer::Writing::Draft,
+        written.to_owned(),
+        written.len(),
+    );
+    app.client
+        .dispatch(backcord_core::application::Action::Send);
+    let _ = app.sync();
+    assert_eq!(shown_text(&app, "zanzibar"), written, "off");
+
+    set(&mut app, Setting::On(Mq3::GameMentions, true));
+    let _ = app.sync();
+    assert_eq!(shown_text(&app, "zanzibar"), "play @Unknown Game zanzibar");
+
+    let game = GameInfo {
+        id: "7".into(),
+        name: "Starfall Tactics".into(),
+        summary: "Fleets in space.".into(),
+        publishers: vec!["Orbit Games".into()],
+        developers: vec!["Deep Works".into()],
+        released: Some("2019-04-02".into()),
+        links: vec!["https://starfall.example/".into()],
+    };
+    app.client.apply(CoreEvent::Games {
+        ask: GameAsk::Named(vec!["7".into()]),
+        games: Ok(vec![game.clone()]),
+    });
+    let _ = app.sync();
+    assert_eq!(
+        shown_text(&app, "zanzibar"),
+        "play @Starfall Tactics zanzibar"
+    );
+
+    // The chip's click.
+    let _ = app.update(Message::Link(
+        format!("{}7", crate::mq3_games::LINK),
+        iced::Point::ORIGIN,
+    ));
+    assert!(mq3::open(&app.mq3));
+    for words in [
+        "Starfall Tactics",
+        "Fleets in space.",
+        "Publisher: Orbit Games",
+        "Developer: Deep Works",
+        "Released: 2019-04-02",
+        "starfall.example",
+        "Copy Mention",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    let _ = app.update(Message::Mq3(Mq3Event::Close));
+    assert!(!mq3::open(&app.mq3));
+
+    // A game Discord doesn't know.
+    app.client.apply(CoreEvent::Games {
+        ask: GameAsk::Named(vec!["9".into()]),
+        games: Ok(Vec::new()),
+    });
+    let _ = app.update(Message::Link(
+        format!("{}9", crate::mq3_games::LINK),
+        iced::Point::ORIGIN,
+    ));
+    assert!(shows(&app, "Game could not be found."));
+    let _ = app.update(Message::Mq3(Mq3Event::Close));
+
+    // Mention a Game, from the composer's + menu.
+    let _ = app.update(Message::Write(crate::composer::Event::PlusMenu));
+    interact(&mut app, |ui| {
+        ui.click("Mention a Game").expect("Mention a Game");
+    });
+    assert!(shows(&app, "Write two letters or more of the game's name."));
+    let query = |app: &mut App, typed: &str| {
+        let _ = app.update(Message::Mq3(Mq3Event::Game(
+            crate::mq3_games::Event::Query(typed.into()),
+        )));
+    };
+    query(&mut app, "Sta");
+    assert!(shows(&app, "Searching..."));
+    // An answer to something else typed isn't this search's.
+    app.client.apply(CoreEvent::Games {
+        ask: GameAsk::Search("st".into()),
+        games: Ok(Vec::new()),
+    });
+    assert!(shows(&app, "Searching..."));
+    app.client.apply(CoreEvent::Games {
+        ask: GameAsk::Search("sta".into()),
+        games: Ok(vec![GameInfo {
+            id: "7".into(),
+            name: "Starfall Tactics".into(),
+            ..GameInfo::default()
+        }]),
+    });
+    interact(&mut app, |ui| {
+        ui.click("Starfall Tactics").expect("the game found");
+    });
+    assert!(!mq3::open(&app.mq3));
+    assert_eq!(app.composer.draft.text(), "<@$7> ");
+    // What the search gave didn't replace the game's own object.
+    let _ = app.update(Message::Link(
+        format!("{}7", crate::mq3_games::LINK),
+        iced::Point::ORIGIN,
+    ));
+    assert!(shows(&app, "Fleets in space."));
+    let _ = app.update(Message::Mq3(Mq3Event::Close));
+
+    set(&mut app, Setting::On(Mq3::GameMentions, false));
+    let _ = app.sync();
+    assert_eq!(shown_text(&app, "zanzibar"), written, "off again");
+}

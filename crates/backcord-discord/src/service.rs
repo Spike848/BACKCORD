@@ -7198,6 +7198,19 @@ impl Discord {
             .await
     }
 
+    /// Game Mentions: the games Discord's game search finds for `query`, as
+    /// it answers: `[{id, name, icon}]`.
+    pub async fn mq3_game_search(&self, query: &str) -> Result<Value> {
+        self.api.games_autocomplete(query).await
+    }
+
+    /// Game Mentions: the games with these ids, at most
+    /// [`crate::widgets::GAMES_AT_ONCE`], as Discord answers: each with its
+    /// summary, companies and websites; those it doesn't know left out.
+    pub async fn mq3_games(&self, ids: &[&str]) -> Result<Value> {
+        self.api.games(ids).await
+    }
+
     /// Change HypeSquad: joins the house (1 Bravery, 2 Brilliance, 3
     /// Balance) or leaves HypeSquad for none.
     pub async fn set_hypesquad(&self, house: Option<u8>) -> Result<()> {

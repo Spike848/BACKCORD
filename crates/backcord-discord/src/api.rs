@@ -2218,6 +2218,14 @@ impl Api {
         self.json(self.request(Method::GET, &path)).await
     }
 
+    /// Game Mentions: the games whose names match `query`, as the client's
+    /// game search fetches them: `[{id, name, icon}]`.
+    pub async fn games_autocomplete(&self, query: &str) -> Result<Value> {
+        let query: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
+        let path = format!("/games/autocomplete?q={query}&filter_group=default");
+        self.json(self.request(Method::GET, &path)).await
+    }
+
     /// A wishlist, its owner's or anyone's, as the client fetches it for a
     /// profile: `{id, user_id, wishlist_items: [{sku_id, sku_name, sku, ...}]}`.
     pub async fn wishlist(&self, id: &str) -> Result<Value> {

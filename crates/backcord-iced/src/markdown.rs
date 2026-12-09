@@ -71,6 +71,7 @@ fn pilled(link: &str) -> bool {
         || link.starts_with("backcord:role/")
         || link == "backcord:everyone"
         || link.starts_with("backcord:command/")
+        || link.starts_with(crate::mq3_games::LINK)
 }
 
 /// Whether a link is a Discord timestamp's, drawn on a grey pill with its

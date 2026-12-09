@@ -63,6 +63,7 @@ mod mp2_actions;
 mod mp2_text;
 mod mp6;
 mod mq3;
+mod mq3_games;
 mod mq3_mermaid;
 mod slot;
 mod sysplus_awake;

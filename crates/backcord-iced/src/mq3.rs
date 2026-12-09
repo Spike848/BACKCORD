@@ -30,6 +30,7 @@ use crate::{
 /// followed by the attachment's place.
 const QUOTE: &str = "quote";
 const FRAMES: &str = "frames:";
+pub const GAME: &str = "game";
 /// Text to Speech File's commands, before the text.
 pub const SPEECH: [&str; 2] = ["/wav", "/ttsfile"];
 /// The largest GIF the viewer takes, and the most frames it counts.
@@ -56,6 +57,8 @@ pub enum Event {
     /// Mermaid Diagrams: a diagram's picture came, by its key and address
     /// (`mq3_mermaid.rs`).
     Diagram(u64, String, Result<Frame, String>),
+    /// Game Mentions' search and profile (`mq3_games.rs`).
+    Game(crate::mq3_games::Event),
     /// The dialog closes.
     Close,
 }
@@ -66,6 +69,8 @@ pub struct State {
     /// GIF Frame Viewer's dialog, and how many it opened.
     pub frames: Option<Frames>,
     opened: u64,
+    /// Game Mentions' dialog (`mq3_games.rs`).
+    pub game: Option<crate::mq3_games::Dialog>,
 }
 
 /// A GIF as it came: its bytes and how many frames it has.
@@ -170,6 +175,9 @@ pub fn menu_act(
     item: Option<String>,
     focus: Task<Message>,
 ) -> Task<Message> {
+    if key == GAME {
+        return crate::mq3_games::update(app, crate::mq3_games::Event::Search);
+    }
     let Some(item) = item else {
         return focus;
     };
@@ -623,7 +631,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             crate::mq3_mermaid::came(key, address, came);
             crate::mq3_mermaid::sync(app)
         }
+        Event::Game(event) => crate::mq3_games::update(app, event),
         Event::Close => {
+            app.mq3.game = None;
             app.mq3.frames = None;
             crate::composer::refocus(app)
         }
@@ -632,7 +642,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
 
 /// Whether their dialog is open.
 pub fn open(state: &State) -> bool {
-    state.frames.is_some()
+    state.frames.is_some() || state.game.is_some()
 }
 
 /// The dialog's keys: Left and Right step through the frames.
@@ -646,6 +656,9 @@ pub fn key(app: &mut App, named: Option<key::Named>) -> Task<Message> {
 
 /// GIF Frame Viewer's dialog, over everything.
 pub fn view<'a>(state: &'a State, ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
+    if let Some(game) = &state.game {
+        return Some(crate::mq3_games::view(game, ctx));
+    }
     let frames = state.frames.as_ref()?;
     let theme = ctx.look.theme;
     let mut body: Vec<Element<'a, Message>> = vec![

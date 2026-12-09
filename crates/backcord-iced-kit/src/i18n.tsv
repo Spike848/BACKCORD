@@ -9090,3 +9090,14 @@ Drawing the diagram...	Disegno del diagramma...
 Diagram not drawn: {}	Diagramma non disegnato: {}
 The server's answer isn't a picture.	La risposta del server non è un'immagine.
 The diagram couldn't be drawn.	Impossibile disegnare il diagramma.
+Game Mentions	Menzioni di giochi
+A game's mention shows as a chip with the game's name, and a click opens the game's profile: what it is, who made it, its pages. Mention a Game, in the composer's + menu, searches Discord's games and writes one.	La menzione di un gioco appare come chip con il nome del gioco, e un clic apre il profilo del gioco: cos'è, chi l'ha fatto, le sue pagine. Menziona un gioco, nel menu + del campo di scrittura, cerca tra i giochi di Discord e ne scrive uno.
+Mention a Game	Menziona un gioco
+A game's name	Il nome di un gioco
+Write two letters or more of the game's name.	Scrivi almeno due lettere del nome del gioco.
+No games found.	Nessun gioco trovato.
+Unknown Game	Gioco sconosciuto
+Game could not be found.	Impossibile trovare il gioco.
+Publisher	Editore
+Developer	Sviluppatore
+Released	Uscita

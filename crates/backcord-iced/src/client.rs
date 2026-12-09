@@ -127,6 +127,8 @@ impl Client {
         if crate::mp2_actions::quiet(&event) {
             return;
         }
+        // Game Mentions: the games Discord answered with.
+        crate::mq3_games::arrived(&event);
         // Auto-Save Files: the files that came with it, saved once it's in.
         let saves = crate::mp2_actions::arrived(&self.app.state, &event);
         let effects = self.app.apply(event);

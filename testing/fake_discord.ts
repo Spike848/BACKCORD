@@ -141,6 +141,10 @@
 // first, and POST clears the list.
 // GET /_control/acks lists Alice's read acknowledgements, oldest first: each
 // request's channels, several for POST /read-states/ack-bulk.
+// GET /games/autocomplete?q= lists the games whose names hold `q`, each its
+// id and name, and GET /games?game_ids= the game objects with those ids,
+// without those there aren't; GET /_control/game-searches lists what was
+// searched for, oldest first.
 // POST /hypesquad/online joins the HypeSquad house `house_id` (1 to 3) and
 // DELETE leaves it; GET /_control/hypesquad lists the houses asked for,
 // oldest first, 0 for leaving.
@@ -4185,6 +4189,15 @@ async function accountSecurity(req: Request, method: string, path: string): Prom
     if (hashes.length === 0 || hashes.length > 64) return fieldError("session_id_hashes", "BASE_TYPE_BAD_LENGTH", "Must be between 1 and 64 in length.");
     authSessions = authSessions.filter((session) => !hashes.includes(session.id_hash));
     return empty();
+  }
+  if (method === "GET" && path === "/games/autocomplete") {
+    const typed = (new URL(req.url).searchParams.get("q") ?? "").toLowerCase();
+    gameSearches.push(typed);
+    return json(MENTION_GAMES.filter((game) => typed && game.name.toLowerCase().includes(typed)).map((game) => ({ id: game.id, name: game.name, icon: null })));
+  }
+  if (method === "GET" && path === "/games") {
+    const ids = new URL(req.url).searchParams.getAll("game_ids");
+    return json(MENTION_GAMES.filter((game) => ids.includes(game.id)));
   }
   if (method === "POST" && path === "/hypesquad/online") {
     const house = Number((await body()).house_id);
@@ -12505,6 +12518,19 @@ const typed: string[] = [];
 const acks: string[][] = [];
 /** Alice's manual acknowledgements, Mark Unread's, oldest first. */
 const manualAcks: { channel_id: string; message_id: string; mention_count: number }[] = [];
+// Game Mentions' games, as GET /games answers, and what was searched for.
+const MENTION_GAMES = [
+  {
+    id: "1402418696126992445",
+    name: "Starfall Tactics",
+    summary: "Fleets in space.",
+    companies: [{ name: "Orbit Games", roles: [1, 2] }],
+    first_release_date: "2019-04-02T00:00:00+00:00",
+    websites: [{ url: "https://starfall.example", category: 1 }],
+  },
+  { id: "1158877933042143272", name: "Moss Garden", supplemental_game_data: { summary: "A quiet garden." } },
+];
+const gameSearches: string[] = [];
 // The HypeSquad houses Alice asked for, oldest first; 0 for leaving.
 const hypesquad: number[] = [];
 /** Each GET /users/@me/mentions's query string, oldest first, and the
@@ -13540,6 +13566,9 @@ const server = Bun.serve<SocketData>({
     }
     if (req.method === "GET" && path === "/_control/acks") {
       return Response.json(acks);
+    }
+    if (req.method === "GET" && path === "/_control/game-searches") {
+      return Response.json(gameSearches);
     }
     if (req.method === "GET" && path === "/_control/hypesquad") {
       return Response.json(hypesquad);

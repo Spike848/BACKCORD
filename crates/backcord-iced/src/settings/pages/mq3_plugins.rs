@@ -24,14 +24,16 @@ pub enum Mq3 {
     SpeechFile,
     GifFrames,
     Mermaid,
+    GameMentions,
 }
 
 impl Mq3 {
-    pub const ALL: [Mq3; 4] = [
+    pub const ALL: [Mq3; 5] = [
         Mq3::ReplyQuote,
         Mq3::SpeechFile,
         Mq3::GifFrames,
         Mq3::Mermaid,
+        Mq3::GameMentions,
     ];
 
     /// Its key in `mq3_on`.
@@ -41,6 +43,7 @@ impl Mq3 {
             Mq3::SpeechFile => "speech_file",
             Mq3::GifFrames => "gif_frames",
             Mq3::Mermaid => "mermaid",
+            Mq3::GameMentions => "game_mentions",
         }
     }
 
@@ -50,6 +53,7 @@ impl Mq3 {
             Mq3::SpeechFile => "Text to Speech File",
             Mq3::GifFrames => "GIF Frame Viewer",
             Mq3::Mermaid => "Mermaid Diagrams",
+            Mq3::GameMentions => "Game Mentions",
         }
     }
 
@@ -68,6 +72,9 @@ impl Mq3 {
             Mq3::Mermaid => {
                 "Draws mermaid code blocks (flowcharts, sequences, charts) as diagrams under the message. The code goes to mermaid.ink, or the server you set, to be drawn, with nothing of your account."
             }
+            Mq3::GameMentions => {
+                "A game's mention shows as a chip with the game's name, and a click opens the game's profile: what it is, who made it, its pages. Mention a Game, in the composer's + menu, searches Discord's games and writes one."
+            }
         }
     }
 
@@ -75,7 +82,7 @@ impl Mq3 {
         match self {
             Mq3::ReplyQuote | Mq3::SpeechFile => PluginGroup::Writing,
             Mq3::GifFrames => PluginGroup::Media,
-            Mq3::Mermaid => PluginGroup::Reading,
+            Mq3::Mermaid | Mq3::GameMentions => PluginGroup::Reading,
         }
     }
 
@@ -208,7 +215,7 @@ impl<'a> Page<'a> {
                     .view(self.cx.look),
                 );
             }
-            Mq3::ReplyQuote | Mq3::GifFrames => {}
+            Mq3::ReplyQuote | Mq3::GifFrames | Mq3::GameMentions => {}
         }
         (tr(plugin.name()), tr(plugin.about()), options)
     }
