@@ -336,6 +336,13 @@ pub fn caret_moved(app: &mut App, which: Writing, text: &str, caret: usize) {
                     (server, (same > 1).then_some(nth))
                 })
                 .collect();
+            // Twitch Emotes: the emotes of this name, after the emoji, each
+            // with its picture and, where a server's name goes, its source.
+            for (found, picture, source) in crate::emojiplus::suggestions(name, 5) {
+                suggest.emoji.push(found);
+                suggest.emoji_pictures.push(Some(picture));
+                suggest.emoji_from.push((Some(source), None));
+            }
         }
         suggest.emoji_word = word;
     }

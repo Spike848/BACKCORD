@@ -63,9 +63,11 @@ mod tts_panel;
 use backcord_iced_kit::dialog;
 mod dialogs;
 mod edit;
-// build.rs packs Twemoji with it; here its test runs.
-#[cfg(test)]
+// build.rs packs Twemoji with it; Emoji Packs makes the font again of
+// another set with it (`emojiplus_packs.rs`), and here its test runs.
 mod emoji_font_tables;
+mod emojiplus;
+mod emojiplus_packs;
 use backcord_iced_kit::elide;
 use backcord_iced_kit::field;
 use backcord_iced_kit::fonts;

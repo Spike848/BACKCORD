@@ -165,6 +165,51 @@ pub fn drop_custom_face() {
     system.load_font(Cow::Owned(vec![0]));
 }
 
+/// Where the emoji font comes from ([`choose_emoji_face`]).
+pub enum EmojiFace<'a> {
+    /// The font the binary carries.
+    BuiltIn(&'static [u8]),
+    /// A font made of another emoji set, kept in a file, which is mapped
+    /// rather than read.
+    File(&'a std::path::Path),
+}
+
+/// Emoji Packs: draws emoji from `face`, a font of the family [`TWEMOJI`],
+/// from now on, in place of the one that had the name, and has iced shape
+/// its text again. False, and nothing changes, when `face` holds no such
+/// font.
+pub fn choose_emoji_face(face: EmojiFace<'_>) -> bool {
+    use cosmic_text::fontdb::Source;
+    let mut system = font_system().write().expect("font system");
+    let db = system.raw().db_mut();
+    let named = |db: &cosmic_text::fontdb::Database, id| {
+        db.face(id)
+            .is_some_and(|info| info.families.iter().any(|(name, _)| name == TWEMOJI))
+    };
+    let old: Vec<_> = db
+        .faces()
+        .map(|info| info.id)
+        .filter(|id| named(db, *id))
+        .collect();
+    let new = db.load_font_source(match face {
+        EmojiFace::BuiltIn(bytes) => Source::Binary(Arc::new(bytes)),
+        EmojiFace::File(path) => Source::File(path.to_owned()),
+    });
+    if !new.iter().any(|id| named(db, *id)) {
+        for id in new {
+            db.remove_face(id);
+        }
+        return false;
+    }
+    for id in old {
+        db.remove_face(id);
+    }
+    // As in `choose_face`: iced shapes its text again.
+    system.load_font(Cow::Owned(vec![0]));
+    tracing::info!("emoji face");
+    true
+}
+
 /// Gives `face`'s faces in `db` the family [`UI`] as well, in place of
 /// the faces that had it; their own family stays theirs.
 fn alias_ui(db: &mut cosmic_text::fontdb::Database, face: UiFace) {

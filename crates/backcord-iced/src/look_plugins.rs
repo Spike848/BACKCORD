@@ -37,6 +37,8 @@ pub struct State {
     pub scan: Option<Scan>,
     /// The other look plug-ins' (`look_more.rs`).
     pub more: crate::look_more::State,
+    /// Emoji Packs' and Twitch Emotes' (`emojiplus.rs`).
+    pub emojiplus: crate::emojiplus::State,
 }
 
 /// Metadata Scanner's dialog: each file's name and, once read, what it
@@ -62,6 +64,8 @@ pub enum Event {
     FolderIcon(String, Option<PathBuf>),
     /// The other look plug-ins' (`look_more.rs`).
     More(crate::look_more::Event),
+    /// Emoji Packs' and Twitch Emotes' (`emojiplus.rs`).
+    Emojiplus(crate::emojiplus::Event),
 }
 
 fn message(event: Event) -> Message {
@@ -71,7 +75,7 @@ fn message(event: Event) -> Message {
 /// Follows what changed in the core or the settings: Spotify's cover for
 /// Living Accent, the family chosen for Font Loader.
 pub fn sync(app: &mut App) -> Task<Message> {
-    let mut tasks = vec![crate::look_more::sync(app)];
+    let mut tasks = vec![crate::look_more::sync(app), crate::emojiplus::sync(app)];
     let prefs = &app.layout.prefs;
     let cover = is_on(prefs, Look::LivingAccent)
         .then(|| app.client.state().spotify.as_ref())
@@ -144,6 +148,7 @@ pub fn tinted(mut theme: crate::theme::Theme, colour: u32) -> crate::theme::Them
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::More(event) => crate::look_more::update(app, event),
+        Event::Emojiplus(event) => crate::emojiplus::update(app, event),
         Event::Accent(url, colour) => {
             if app.look.cover.as_deref() == Some(url.as_str())
                 && is_on(&app.layout.prefs, Look::LivingAccent)

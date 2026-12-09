@@ -79,6 +79,10 @@ pub fn timed(link: &str) -> bool {
 
 /// What shows over a link under the pointer: a timestamp's full date.
 pub fn link_title(link: &str) -> Option<String> {
+    // Twitch Emotes: an emote's name and where it is from.
+    if let Some(title) = backcord_core::emojiplus_emotes::link_title(link) {
+        return Some(title);
+    }
     match backcord_core::mention::target(link)? {
         backcord_core::mention::Target::Time { seconds, .. } => {
             Some(backcord_core::clock::timestamp(seconds, 'F'))

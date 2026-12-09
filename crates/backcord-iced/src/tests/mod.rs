@@ -590,6 +590,7 @@ mod devtools;
 mod dialogs;
 mod dm_folders;
 mod editor;
+mod emojiplus;
 mod favorites;
 mod header;
 mod link_dialogs;

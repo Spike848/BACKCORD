@@ -233,6 +233,7 @@ pub fn body_of(
         );
         markdown::with_emoji(&mut body, &message.emoji);
         markdown::link_emoji(&mut body, &message.emoji, crate::picker::drawn);
+        crate::emojiplus::with_emotes(&mut body);
         if backcord_core::extras::reveal_links() {
             markdown::reveal_links(&mut body);
         }

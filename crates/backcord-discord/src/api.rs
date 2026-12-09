@@ -5380,6 +5380,7 @@ fn allowed(url: &str) -> Result<()> {
         && !crate::activity::outside_picture(url)
         && !crate::message::unlocked_media(url)
         && !crate::people_plus::picture_allowed(url)
+        && !crate::emojiplus_hosts::picture_allowed(url)
     {
         bail!("not a Discord file");
     }

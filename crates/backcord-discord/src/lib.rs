@@ -25,6 +25,7 @@ pub mod data_privacy;
 mod dave;
 pub mod devtools;
 pub mod embed;
+pub mod emojiplus_hosts;
 pub mod event;
 pub mod explore;
 pub mod favorites;
