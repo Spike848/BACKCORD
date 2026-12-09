@@ -87,7 +87,10 @@ impl App {
         // The Dynamic Island follows the Spotify on this PC while it's on;
         // the title bar's performance readout reads each second.
         let island = self.layout.prefs.island == Some(true);
-        backcord_core::local_media::watch(island);
+        // System Media Controls follows it too, without the Island (`mq5.rs`).
+        let media = crate::mq5::media(&self.layout.prefs);
+        backcord_core::mq5_mpris::set_on(media);
+        backcord_core::local_media::watch(island || media);
         let perf = self.layout.prefs.perf_bar != Some(false);
         backcord_core::perf::watch(perf);
         if island || perf {
@@ -340,6 +343,7 @@ impl App {
         subscriptions.extend(crate::mp6::subscriptions(self));
         subscriptions.extend(crate::mq2::subscriptions(self));
         subscriptions.extend(crate::mq4::subscriptions(self));
+        subscriptions.extend(crate::mq5::subscriptions(self));
         if let Some(path) = control_file::path() {
             subscriptions.push(
                 Subscription::run_with(path, |path| control_file::commands(path.clone()))

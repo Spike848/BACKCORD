@@ -1,0 +1,386 @@
+//! Image Compare (settings/pages/mq5_plugins.rs): two pictures of the
+//! chat, one over the other, with a slider between them. A picture's menu
+//! picks the first, then compares another with it; each shows as the chat
+//! has it until its own file comes, asked of its address with nothing of
+//! the account.
+
+use std::sync::Arc;
+
+use backcord_core::chat::Picture;
+use backcord_iced_kit::i18n::{t, tr};
+use iced::{
+    ContentFit, Element, Length, Rectangle, Size, Task,
+    widget::{Space, container, image, row, slider, text},
+};
+
+use crate::app::{App, Message};
+use crate::controls::{Kind, action};
+use crate::ctx::Ctx;
+use crate::menus::{MenuAct, MenuRow};
+use crate::mq5::Event;
+use crate::settings::mq5_plugins::Mq5;
+
+/// The slider's end: the split is counted in thousandths.
+pub const WHOLE: u32 = 1000;
+/// The largest file asked for, and the longest side decoded.
+const LIMIT: usize = 24 * 1024 * 1024;
+const SIDE: u32 = 4096;
+/// The dialog's most room for the pictures.
+const MOST: Size = Size::new(900.0, 620.0);
+
+/// One of the two pictures: whose it is, its name, and its pixels.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shot {
+    pub item: String,
+    pub index: usize,
+    pub name: String,
+    pub picture: Arc<Picture>,
+}
+
+/// What's picked and shown.
+#[derive(Debug)]
+pub struct Compare {
+    pub first: Option<Shot>,
+    pub second: Option<Shot>,
+    pub open: bool,
+    /// Where the slider is, out of [WHOLE]: the first picture's share.
+    pub split: u32,
+}
+
+impl Default for Compare {
+    fn default() -> Self {
+        Compare {
+            first: None,
+            second: None,
+            open: false,
+            split: WHOLE / 2,
+        }
+    }
+}
+
+/// Whether the dialog is open.
+pub fn open(compare: &Compare) -> bool {
+    compare.open && compare.first.is_some() && compare.second.is_some()
+}
+
+/// Its rows in a picture's menu, with the plug-in on.
+pub fn rows(app: &App, rows: &mut Vec<MenuRow>, item: &str, index: usize, video: bool) {
+    if video || !crate::mq5::on(&app.layout.prefs, Mq5::ImageCompare) {
+        return;
+    }
+    let picked = app.mq5.compare.first.as_ref();
+    if picked.is_some_and(|first| first.item != item || first.index != index) {
+        rows.push(
+            MenuRow::new(
+                MenuAct::Mq5CompareWith,
+                tr("Compare with Picked Picture"),
+                crate::pictures::Icon::Image,
+            )
+            .key(index.to_string()),
+        );
+    }
+    rows.push(
+        MenuRow::new(
+            MenuAct::Mq5ComparePick,
+            tr("Pick to Compare"),
+            crate::pictures::Icon::Image,
+        )
+        .key(index.to_string()),
+    );
+}
+
+/// The picture of a message as the chat has it, and its file's address.
+fn shot(app: &App, item: &str, index: usize) -> Option<(Shot, Option<String>)> {
+    let state = app.client.state();
+    let attachment = state.message(item)?.attachments.get(index)?;
+    // The viewer's own, if it's open on this picture, else the chat's.
+    let viewed = state
+        .viewer
+        .as_ref()
+        .filter(|viewer| viewer.item == item)
+        .and_then(|viewer| viewer.pictures.get(&index))
+        .and_then(|loaded| loaded.as_ref()?.as_ref().ok());
+    let picture = viewed.or(attachment.preview.as_ref())?.clone();
+    let link = attachment
+        .url
+        .as_deref()
+        .filter(|link| link.starts_with("https://"))
+        .map(str::to_owned);
+    Some((
+        Shot {
+            item: item.to_owned(),
+            index,
+            name: attachment.name.clone(),
+            picture,
+        },
+        link,
+    ))
+}
+
+/// The picture's own file, asked for and decoded off the window's thread.
+fn fetch(second: bool, shot: &Shot, link: Option<String>) -> Task<Message> {
+    let Some(link) = link else {
+        return Task::none();
+    };
+    let (item, index) = (shot.item.clone(), shot.index);
+    Task::perform(
+        async move {
+            let bytes = backcord_core::backcord_discord::mq5_fetch::get(link, LIMIT).await?;
+            tokio::task::spawn_blocking(move || {
+                backcord_core::chat::decode_picture(&bytes, SIDE, SIDE)
+                    .filter(|picture| picture.animation.is_none())
+                    .map(Arc::new)
+            })
+            .await
+            .ok()
+            .flatten()
+            .ok_or_else(|| "The picture couldn't be read.".to_owned())
+        },
+        move |came| Message::Mq5(Event::CompareCame(second, item.clone(), index, came)),
+    )
+}
+
+/// Pick to Compare: the first picture.
+pub fn pick(app: &mut App, item: &str, index: usize) -> Task<Message> {
+    let Some((shot, link)) = shot(app, item, index) else {
+        return Task::none();
+    };
+    let task = fetch(false, &shot, link);
+    app.client
+        .dispatch(backcord_core::application::Action::Notice(t(format!(
+            "{} picked: choose Compare with Picked Picture on another.",
+            shot.name
+        ))));
+    app.mq5.compare = Compare {
+        first: Some(shot),
+        ..Compare::default()
+    };
+    task
+}
+
+/// Compare with Picked Picture: the second, and the dialog opens.
+pub fn with(app: &mut App, item: &str, index: usize) -> Task<Message> {
+    if app.mq5.compare.first.is_none() {
+        return Task::none();
+    }
+    let Some((shot, link)) = shot(app, item, index) else {
+        return Task::none();
+    };
+    let task = fetch(true, &shot, link);
+    let compare = &mut app.mq5.compare;
+    compare.second = Some(shot);
+    compare.split = WHOLE / 2;
+    compare.open = true;
+    task
+}
+
+/// A picture's own file came: shown in place of the chat's, if it's still
+/// the one picked.
+pub fn came(
+    app: &mut App,
+    second: bool,
+    item: &str,
+    index: usize,
+    came: Result<Arc<Picture>, String>,
+) {
+    let compare = &mut app.mq5.compare;
+    let shot = if second {
+        compare.second.as_mut()
+    } else {
+        compare.first.as_mut()
+    };
+    if let (Some(shot), Ok(picture)) = (shot, came)
+        && shot.item == item
+        && shot.index == index
+        && picture.width > 0
+        && picture.height > 0
+    {
+        shot.picture = picture;
+    }
+}
+
+/// The slider moved.
+pub fn split(app: &mut App, split: u32) {
+    app.mq5.compare.split = split.min(WHOLE);
+}
+
+/// Swap: the two change sides.
+pub fn swap(app: &mut App) {
+    let compare = &mut app.mq5.compare;
+    std::mem::swap(&mut compare.first, &mut compare.second);
+}
+
+/// Closed: the first stays picked, for another to compare with.
+pub fn close(app: &mut App) {
+    let compare = &mut app.mq5.compare;
+    compare.open = false;
+    compare.second = None;
+}
+
+/// The box both pictures are drawn in: the first one's shape, within the
+/// window and [MOST].
+pub fn room(first: &Picture, window: Size) -> Size {
+    let most = Size::new(
+        MOST.width.min(window.width - 120.0).max(160.0),
+        MOST.height.min(window.height - 280.0).max(120.0),
+    );
+    let (width, height) = (first.width.max(1) as f32, first.height.max(1) as f32);
+    let scale = (most.width / width).min(most.height / height);
+    Size::new((width * scale).round(), (height * scale).round())
+}
+
+/// The part of a picture left of the split, or right of it, as pixels of
+/// its own, and how wide it draws in a box that wide.
+pub fn part(picture: &Picture, split: u32, right: bool, width: f32) -> (Rectangle<u32>, f32) {
+    let share = split.min(WHOLE) as f32 / WHOLE as f32;
+    let at = (picture.width as f32 * share).round() as u32;
+    let across = (width * share).round();
+    if right {
+        (
+            Rectangle {
+                x: at,
+                y: 0,
+                width: picture.width - at,
+                height: picture.height,
+            },
+            width - across,
+        )
+    } else {
+        (
+            Rectangle {
+                x: 0,
+                y: 0,
+                width: at,
+                height: picture.height,
+            },
+            across,
+        )
+    }
+}
+
+/// The dialog, over everything.
+pub fn view<'a>(compare: &'a Compare, ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
+    if !compare.open {
+        return None;
+    }
+    let (first, second) = (compare.first.as_ref()?, compare.second.as_ref()?);
+    let theme = ctx.look.theme;
+    let room = room(&first.picture, ctx.look.window);
+    let side = |shot: &Shot, right: bool| -> Option<Element<'a, Message>> {
+        let (region, across) = part(&shot.picture, compare.split, right, room.width);
+        // The renderer draws a cropped picture whole, moved so the part
+        // asked for lands in its box: drawn as a stack's upper layer, which
+        // a clipping stack cuts to its own box, the rest is cut off.
+        (region.width > 0 && across >= 1.0).then(|| {
+            iced::widget::stack![
+                Space::new().width(across).height(room.height),
+                image(crate::pictures::shared(&shot.picture))
+                    .crop(region)
+                    .content_fit(ContentFit::Fill)
+                    .width(across)
+                    .height(room.height),
+            ]
+            .width(across)
+            .height(room.height)
+            .clip(true)
+            .into()
+        })
+    };
+    let mut pictures = row![].height(room.height);
+    if let Some(left) = side(first, false) {
+        pictures = pictures.push(left);
+    }
+    if let Some(right) = side(second, true) {
+        pictures = pictures.push(right);
+    }
+    // The line between them, over the pictures at the split.
+    let share = compare.split.min(WHOLE) as f32 / WHOLE as f32;
+    let accent = theme.accent;
+    let line = row![
+        Space::new().width((room.width * share - 1.0).max(0.0)),
+        container(Space::new().width(2).height(room.height))
+            .style(move |_| container::Style::default().background(accent)),
+    ];
+    let names = row![
+        text(first.name.clone()).size(13).color(theme.secondary),
+        Space::new().width(Length::Fill),
+        text(second.name.clone()).size(13).color(theme.secondary),
+    ]
+    .width(room.width);
+    let bar = slider(0..=WHOLE, compare.split, |split| {
+        Message::Mq5(Event::CompareSplit(split))
+    })
+    .width(room.width);
+    let body: Vec<Element<'a, Message>> = vec![
+        ctx.look
+            .dialog_head(tr("Image Compare"), Message::Mq5(Event::CompareClose)),
+        container(iced::widget::stack![pictures, line])
+            .width(room.width)
+            .height(room.height)
+            .into(),
+        bar.into(),
+        names.into(),
+        crate::form::buttons([
+            action(
+                theme,
+                tr("Swap"),
+                Kind::Plain,
+                Some(Message::Mq5(Event::CompareSwap)),
+            )
+            .into(),
+            action(
+                theme,
+                tr("Close"),
+                Kind::Primary,
+                Some(Message::Mq5(Event::CompareClose)),
+            )
+            .into(),
+        ]),
+    ];
+    Some(
+        ctx.look
+            .framed(body, room.width + 40.0, Message::Mq5(Event::CompareClose)),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_box_keeps_the_first_pictures_shape() {
+        let wide = Picture {
+            width: 2000,
+            height: 1000,
+            ..Default::default()
+        };
+        assert_eq!(
+            room(&wide, Size::new(1280.0, 800.0)),
+            Size::new(900.0, 450.0)
+        );
+        let tall = Picture {
+            width: 500,
+            height: 1000,
+            ..Default::default()
+        };
+        assert_eq!(
+            room(&tall, Size::new(1280.0, 800.0)),
+            Size::new(260.0, 520.0)
+        );
+    }
+
+    #[test]
+    fn the_split_cuts_each_picture_at_its_own_width() {
+        let picture = Picture {
+            width: 200,
+            height: 100,
+            ..Default::default()
+        };
+        let (left, across) = part(&picture, 250, false, 400.0);
+        assert_eq!((left.x, left.width, across), (0, 50, 100.0));
+        let (right, across) = part(&picture, 250, true, 400.0);
+        assert_eq!((right.x, right.width, across), (50, 150, 300.0));
+        assert_eq!(part(&picture, 0, false, 400.0).0.width, 0);
+        assert_eq!(part(&picture, WHOLE, true, 400.0).0.width, 0);
+    }
+}

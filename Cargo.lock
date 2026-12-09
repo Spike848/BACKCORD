@@ -609,6 +609,7 @@ dependencies = [
  "windows-core 0.62.2",
  "windows-future",
  "x264-src",
+ "zbus",
  "zip 9.9.0",
 ]
 

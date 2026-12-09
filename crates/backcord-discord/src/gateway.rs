@@ -821,6 +821,7 @@ impl Connection {
                         bail!("Discord's gateway stopped answering heartbeats");
                     }
                     self.write(HEARTBEAT, &json!(self.sequence)).await?;
+                    crate::mq5_stats::beat();
                     self.acked = false;
                     self.next_heartbeat += self.interval;
                 }
@@ -922,7 +923,10 @@ impl Connection {
                 return Ok(Some(Dispatch { event, data }));
             }
             Some(HEARTBEAT) => self.write(HEARTBEAT, &json!(self.sequence)).await?,
-            Some(HEARTBEAT_ACK) => self.acked = true,
+            Some(HEARTBEAT_ACK) => {
+                self.acked = true;
+                crate::mq5_stats::acked();
+            }
             Some(RECONNECT) => bail!("Discord asked the gateway to reconnect"),
             // `d` says whether the session may resume.
             Some(INVALID_SESSION) if message["d"] == true => {
@@ -985,6 +989,7 @@ impl Connection {
         // Discord asks for the first heartbeat after a random part of the interval.
         self.next_heartbeat = Instant::now() + self.interval.mul_f64(rand::random::<f64>());
         self.acked = true;
+        crate::mq5_stats::connected();
         Ok(())
     }
 

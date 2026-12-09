@@ -42,7 +42,9 @@ pub fn watch(on: bool) {
         set(None);
         return;
     }
-    if cfg!(windows) && !STARTED.swap(true, Ordering::Relaxed) {
+    // On Linux only System Media Controls reads, over MPRIS (`mq5_mpris.rs`).
+    let reads = cfg!(windows) || (crate::mq5_mpris::SUPPORTED && crate::mq5_mpris::on());
+    if reads && !STARTED.swap(true, Ordering::Relaxed) {
         let started = std::thread::Builder::new()
             .name("backcord-local-media".into())
             .spawn(imp::run);
@@ -219,7 +221,36 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+/// System Media Controls' reader: whichever player MPRIS tells of, each
+/// second while watched and the plug-in is on.
+#[cfg(target_os = "linux")]
+mod imp {
+    use std::sync::atomic::Ordering;
+
+    pub(super) fn run() {
+        let mut bus = crate::mq5_mpris::Bus::default();
+        loop {
+            if super::WANTED.load(Ordering::Relaxed) {
+                let local = if crate::mq5_mpris::on() {
+                    let last = super::now();
+                    bus.read(last.as_ref())
+                } else {
+                    None
+                };
+                super::set(local);
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    }
+
+    pub(super) fn send(control: super::Control) {
+        if crate::mq5_mpris::on() {
+            crate::mq5_mpris::send(control);
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 mod imp {
     pub(super) fn run() {}
     pub(super) fn send(_control: super::Control) {}

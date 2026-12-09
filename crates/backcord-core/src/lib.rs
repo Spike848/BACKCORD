@@ -131,6 +131,9 @@ pub mod mq1;
 pub mod mq2_gif;
 #[cfg(feature = "discord")]
 pub mod mq4_preview;
+pub mod mq5_lyrics;
+pub mod mq5_mpris;
+pub mod mq5_regex;
 pub mod narrator;
 pub mod people_plus;
 pub mod perf;

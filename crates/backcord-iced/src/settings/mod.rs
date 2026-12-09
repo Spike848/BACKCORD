@@ -68,6 +68,7 @@ pub use pages::mq1_plugins;
 pub use pages::mq2_plugins;
 pub use pages::mq3_plugins;
 pub use pages::mq4_plugins;
+pub use pages::mq5_plugins;
 pub use pages::people_plus;
 pub use pages::presence_plugins;
 pub use pages::profile_plugins;
@@ -2010,4 +2011,11 @@ pub struct Build {
     pub summary: String,
     /// Its version, such as `0.4.1` or `0.5.0-nightly.20261107.12`.
     pub version: String,
+}
+
+impl Settings {
+    /// The feature whose settings' dialog is open, if any.
+    pub fn extra_open(&self) -> Option<pages::Extra> {
+        self.extra
+    }
 }

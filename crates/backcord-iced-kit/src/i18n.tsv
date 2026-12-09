@@ -9271,3 +9271,76 @@ Port (7272)	Porta (7272)
 Copy Address	Copia indirizzo
 Give your agent the address {} (MCP over HTTP) and the header Authorization: Bearer with the token. Whoever has the token reads and writes as you: keep it secret.	Dai al tuo agente l'indirizzo {} (MCP su HTTP) e l'intestazione Authorization: Bearer con il token. Chi ha il token legge e scrive a tuo nome: tienilo segreto.
 Tools: list_servers, list_channels, list_dms, current_channel, open_channel, read_messages, search_messages, send_message. Messages are read from the conversation open in the window.	Strumenti: list_servers, list_channels, list_dms, current_channel, open_channel, read_messages, search_messages, send_message. I messaggi sono letti dalla conversazione aperta nella finestra.
+Regex Tester	Prova espressioni regolari
+Under a code block marked regex, a field to try its pattern on a text of yours: the matches, their places and their groups show as you type. The pattern runs apart, so a heavy one can't freeze BACKCORD.	Sotto un blocco di codice marcato regex, una casella per provare il pattern su un tuo testo: le corrispondenze, le loro posizioni e i loro gruppi compaiono mentre scrivi. Il pattern gira a parte, così uno pesante non può bloccare BACKCORD.
+Text to try the pattern on	Testo su cui provare il pattern
+No match.	Nessuna corrispondenza.
+1 match	1 corrispondenza
+{} matches	{} corrispondenze
+Not a pattern: {}	Non è un pattern: {}
+Bot API Explorer	Esplora API con token bot
+Bot Stats	Statistiche del bot
+In this card's gear: call Discord's API with a bot's token and read the answer. Choose the method, write the path and, where one is needed, a JSON body. The token goes to discord.com only and is forgotten when BACKCORD closes.	Nell'ingranaggio di questa scheda: chiama le API di Discord con il token di un bot e leggi la risposta. Scegli il metodo, scrivi il percorso e, dove serve, un corpo JSON. Il token va solo a discord.com ed è dimenticato alla chiusura di BACKCORD.
+In this card's gear, a panel for the account BACKCORD runs as, made for bots: how long the gateway has been connected, its ping, the memory in use, the number of servers, and the gateway's messages as they come.	Nell'ingranaggio di questa scheda, un pannello per l'account con cui gira BACKCORD, pensato per i bot: da quanto è connesso il gateway, il suo ping, la memoria in uso, il numero di server e i messaggi del gateway man mano che arrivano.
+BOT TOKEN	TOKEN DEL BOT
+The bot's token	Il token del bot
+REQUEST	RICHIESTA
+JSON body, for POST, PATCH and PUT	Corpo JSON, per POST, PATCH e PUT
+The bot	Il bot
+Its servers	I suoi server
+Its application	La sua applicazione
+Its commands	I suoi comandi
+Its gateway	Il suo gateway
+Copy Answer	Copia risposta
+ANSWER	RISPOSTA
+The answer goes on: Copy Answer takes it whole.	La risposta continua: Copia risposta la prende tutta.
+Paths are under https://discord.com/api/v10. The token is sent to discord.com only, as Discord asks of bots, and is never written to disk.	I percorsi sono sotto https://discord.com/api/v10. Il token è inviato solo a discord.com, come Discord chiede ai bot, e non viene mai scritto su disco.
+Asking Discord...	Chiedo a Discord...
+Write the bot's token first.	Scrivi prima il token del bot.
+Write a path, such as /users/@me.	Scrivi un percorso, ad esempio /users/@me.
+Only addresses under https://discord.com/api are asked.	Si chiedono solo indirizzi sotto https://discord.com/api.
+That isn't a path.	Non è un percorso.
+That method isn't offered.	Quel metodo non è previsto.
+The body isn't JSON.	Il corpo non è JSON.
+Not read yet.	Non ancora letto.
+GATEWAY LOG	LOG DEL GATEWAY
+Read again every two seconds while this is open. The log is the newest 30 messages between BACKCORD and Discord's gateway, newest first; DevTools (F12) shows what they carried.	Riletto ogni due secondi mentre questa finestra è aperta. Il log sono gli ultimi 30 messaggi tra BACKCORD e il gateway di Discord, dal più recente; DevTools (F12) mostra cosa contenevano.
+not known yet	non ancora noto
+not signed in to Discord	nessun accesso a Discord
+{} (a bot)	{} (un bot)
+{} (not a bot)	{} (non un bot)
+Gateway connected for	Gateway connesso da
+Ping	Ping
+Memory in use	Memoria in uso
+Image Compare	Confronto immagini
+Compares two pictures of the chat, one over the other with a slider between them: Pick to Compare in the first one's menu, then Compare with Picked Picture in the second's.	Confronta due immagini della chat, una sopra l'altra con un cursore in mezzo: Scegli per il confronto nel menu della prima, poi Confronta con l'immagine scelta in quello della seconda.
+Compare with Picked Picture	Confronta con l'immagine scelta
+Pick to Compare	Scegli per il confronto
+{} picked: choose Compare with Picked Picture on another.	{} scelta: usa Confronta con l'immagine scelta su un'altra.
+Swap	Scambia
+The picture couldn't be read.	Impossibile leggere l'immagine.
+Spotify Lyrics Status	Stato con testi dei brani Spotify
+While the Spotify linked to your Discord account plays a song, your custom status is the line being sung, changing with the song. The lyrics come from lrclib.net, asked by title and artist only; when the music stops your status goes back to what it was.	Mentre lo Spotify collegato al tuo account Discord riproduce un brano, il tuo stato personalizzato è il verso cantato in quel momento e cambia con la canzone. I testi arrivano da lrclib.net, chiesti solo con titolo e artista; quando la musica si ferma lo stato torna com'era.
+MARK BEFORE EACH LINE	SEGNO PRIMA DI OGNI VERSO
+No Spotify song is playing.	Nessun brano Spotify in riproduzione.
+It follows the Spotify linked in Connections while it shares what it plays, and needs a song with timed lyrics on lrclib.net. Each line sets your custom status, as often as the song sings one; the mark alone shows in a break.	Segue lo Spotify collegato in Connessioni mentre condivide ciò che riproduce, e serve un brano con testo sincronizzato su lrclib.net. Ogni verso imposta il tuo stato personalizzato, con la frequenza con cui la canzone ne canta uno; nelle pause resta solo il segno.
+{} — looking for its lyrics...	{} — cerco il testo...
+{} — {} lines	{} — {} versi
+This song has no timed lyrics on lrclib.net.	Questo brano non ha un testo sincronizzato su lrclib.net.
+lrclib.net's answer couldn't be read.	Impossibile leggere la risposta di lrclib.net.
+System Media Controls	Controllo dei media di sistema
+Reads what the media player of this PC plays and controls it: on Linux any player that speaks MPRIS (Spotify, VLC, mpv, a browser), on Windows the Spotify app. The song with Previous, Play or Pause and Next is in this card's gear, and in the Dynamic Island's player when that's on.	Legge cosa riproduce il lettore multimediale di questo PC e lo controlla: su Linux qualsiasi lettore che parla MPRIS (Spotify, VLC, mpv, un browser), su Windows l'app Spotify. Il brano con Precedente, Riproduci o Pausa e Successivo è nell'ingranaggio di questa scheda e, se attiva, nel lettore della Dynamic Island.
+NOW PLAYING	IN RIPRODUZIONE
+No player is playing anything.	Nessun lettore sta riproducendo qualcosa.
+On Linux the player followed is the first one playing, else the first paused with a song, among those on the session bus (MPRIS); nothing is sent anywhere. On Windows it's the Spotify app, through Windows' media controls.	Su Linux il lettore seguito è il primo in riproduzione, altrimenti il primo in pausa con un brano, tra quelli sul bus di sessione (MPRIS); niente viene inviato altrove. Su Windows è l'app Spotify, tramite i controlli multimediali di Windows.
+Server Archive	Archivio su server privato
+Keeps a channel of a server of yours as a personal archive: choose it in this card's gear, then Save to Archive in a message's menu forwards the message there, files and all, in one click, and leaves you where you were.	Usa un canale di un tuo server come archivio personale: sceglilo nell'ingranaggio di questa scheda, poi Salva nell'archivio nel menu di un messaggio lo inoltra lì, file compresi, con un clic, e ti lascia dov'eri.
+Save to Archive	Salva nell'archivio
+Saved to the archive.	Salvato nell'archivio.
+The archive can't take this message: choose its channel again in Server Archive's settings.	L'archivio non può ricevere questo messaggio: scegli di nuovo il canale nelle impostazioni di Archivio su server privato.
+ARCHIVE CHANNEL	CANALE DELL'ARCHIVIO
+None chosen yet.	Nessuno scelto.
+A channel this account can't see now.	Un canale che questo account ora non vede.
+Use the Open Channel	Usa il canale aperto
+Forget It	Dimenticalo
+Make a server only you are in, open a channel of it and press Use the Open Channel. Save to Archive then shows in the menu of every message that can be forwarded. To archive files of your own, upload them in that channel as in any other: Discord keeps them as long as the server is there.	Crea un server in cui ci sei solo tu, apri un suo canale e premi Usa il canale aperto. Salva nell'archivio compare poi nel menu di ogni messaggio inoltrabile. Per archiviare file tuoi, caricali in quel canale come in qualsiasi altro: Discord li conserva finché il server esiste.

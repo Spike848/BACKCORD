@@ -831,6 +831,7 @@ pub(crate) fn media_menu(app: &mut App, item: String, index: usize, video: bool)
     crate::mq2::save_row(app, &mut rows, index, video);
     crate::mq3::media_row(app, &mut rows, &item, index);
     crate::mq4::ocr_row(&app.layout.prefs, &mut rows, index, video);
+    crate::mq5_compare::rows(app, &mut rows, &item, index, video);
     if app.client.state().viewer.is_some() || app.playback.clip_full {
         if rows.is_empty() {
             return Task::none();
@@ -921,6 +922,13 @@ pub fn media_act(app: &mut App, act: MenuAct, item: String, index: usize) -> Tas
         }
         // Image Text (OCR): the picture's text, read and copied.
         MenuAct::Mq4ReadText => Task::batch([focus, crate::mq4::ocr_start(app, &item, index)]),
+        // Image Compare: the first picture, or the one compared with it.
+        MenuAct::Mq5ComparePick => {
+            Task::batch([focus, crate::mq5_compare::pick(app, &item, index)])
+        }
+        MenuAct::Mq5CompareWith => {
+            Task::batch([focus, crate::mq5_compare::with(app, &item, index)])
+        }
         // Image Colour Picker: the viewer, opened if it isn't, picking.
         MenuAct::Mp6PickColour => {
             let open = if app.client.state().viewer.is_none() {

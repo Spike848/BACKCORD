@@ -611,6 +611,7 @@ mod mq1;
 mod mq2;
 mod mq3;
 mod mq4;
+mod mq5;
 mod navigation;
 mod notify_plugins;
 mod people;

@@ -72,6 +72,8 @@ pub enum Layer {
     Mq2,
     /// The "mq3" plug-ins' dialog (`mq3.rs`).
     Mq3,
+    /// Image Compare's dialog (`mq5_compare.rs`).
+    Mq5Compare,
     /// Encrypted Messages' password for a chat.
     SecretChat,
     /// A search's Filters dialog.
@@ -163,6 +165,7 @@ const LAYERS: [Layer; 69] = [
     Layer::Mp2,
     Layer::Mq2,
     Layer::Mq3,
+    Layer::Mq5Compare,
     Layer::SecretChat,
     Layer::SearchFilters,
     Layer::Badges,
@@ -301,6 +304,7 @@ impl Layer {
                 | Layer::Mp2
                 | Layer::Mq2
                 | Layer::Mq3
+                | Layer::Mq5Compare
                 | Layer::SecretChat
                 | Layer::SearchFilters
                 | Layer::Badges
@@ -419,6 +423,7 @@ impl Layer {
                 | Layer::Mp2
                 | Layer::Mq2
                 | Layer::Mq3
+                | Layer::Mq5Compare
                 | Layer::SecretChat
                 | Layer::LinkDialog
                 | Layer::SearchFilters
@@ -467,6 +472,7 @@ impl App {
             Layer::Mp2 => crate::mp2_actions::open(&self.mp2),
             Layer::Mq2 => crate::mq2::open(&self.mq2),
             Layer::Mq3 => crate::mq3::open(&self.mq3),
+            Layer::Mq5Compare => crate::mq5_compare::open(&self.mq5.compare),
             Layer::SecretChat => self.secret_chat.is_some(),
             Layer::StatusEditor => state.status_editor.is_some(),
             Layer::AccountPopover => self.status.popover.is_some(),
@@ -851,6 +857,7 @@ impl App {
             Layer::Mp2 => crate::mp2_actions::update(self, crate::mp2_actions::Event::Close),
             Layer::Mq2 => crate::mq2::update(self, crate::mq2::Event::FolderClose),
             Layer::Mq3 => crate::mq3::update(self, crate::mq3::Event::Close),
+            Layer::Mq5Compare => crate::mq5::update(self, crate::mq5::Event::CompareClose),
             Layer::InvisibleChat => crate::look_plugins::update(
                 self,
                 crate::look_plugins::Event::More(crate::look_more::Event::Close),
