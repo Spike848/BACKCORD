@@ -274,7 +274,11 @@ fn a_chat_window_shows_its_conversation_alone_and_keeps_its_own_place() {
     let prefs = &app.layout.prefs;
     assert_ne!(prefs.mp5_on.get("gift_redeem"), Some(&true), "nor redeems");
     assert_ne!(prefs.mp2_on.get("autosave_files"), Some(&true), "nor saves");
-    assert_eq!(prefs.mp5_on.get("mention_shield"), Some(&true), "what shows stays");
+    assert_eq!(
+        prefs.mp5_on.get("mention_shield"),
+        Some(&true),
+        "what shows stays"
+    );
     assert_eq!(prefs.mp2_on.get("greentext"), Some(&true));
     let _ = chatwin::start_child(&mut app);
     assert_eq!(app.shell.size, Some(Size::new(700.0, 500.0)));
