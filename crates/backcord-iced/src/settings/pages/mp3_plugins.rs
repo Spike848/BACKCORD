@@ -1,7 +1,7 @@
-//! The small plug-ins of the missing-features list, part 3: No Minimum
-//! Window Size, Date Viewer and Zoom per Account among them. Each is off
-//! unless turned on. Kept in `layout.json` as `mp3_on` and `mp3_text`, by
-//! key; what they do is the window's (`crate::mp3`).
+//! The small plug-ins of the missing-features list, part 3: No Minimum Window Size, Date Viewer, Zoom per Account, Chat Bubbles, Server Labels.
+//! Each is off unless turned on. Kept in `layout.json` as `mp3_on` and
+//! `mp3_text`, by key; what they do is the window's (`crate::mp3` and the
+//! other `mp3_*` modules).
 
 use backcord_iced_kit::i18n::tr;
 use iced::Element;
@@ -17,13 +17,21 @@ pub enum Mp3 {
     SmallWindow,
     DateViewer,
     AccountZoom,
+    ChatBubbles,
+    ServerLabels,
 }
 
 /// Date Viewer's options, switches kept in `mp3_text`.
 pub const DATE_SECONDS: &str = "date_seconds";
 
 impl Mp3 {
-    pub const ALL: [Mp3; 3] = [Mp3::SmallWindow, Mp3::DateViewer, Mp3::AccountZoom];
+    pub const ALL: [Mp3; 5] = [
+        Mp3::SmallWindow,
+        Mp3::DateViewer,
+        Mp3::AccountZoom,
+        Mp3::ChatBubbles,
+        Mp3::ServerLabels,
+    ];
 
     /// Its key in `mp3_on`.
     pub fn key(self) -> &'static str {
@@ -31,6 +39,8 @@ impl Mp3 {
             Mp3::SmallWindow => "small_window",
             Mp3::DateViewer => "date_viewer",
             Mp3::AccountZoom => "account_zoom",
+            Mp3::ChatBubbles => "chat_bubbles",
+            Mp3::ServerLabels => "server_labels",
         }
     }
 
@@ -39,6 +49,8 @@ impl Mp3 {
             Mp3::SmallWindow => "No Minimum Window Size",
             Mp3::DateViewer => "Date Viewer",
             Mp3::AccountZoom => "Zoom per Account",
+            Mp3::ChatBubbles => "Chat Bubbles",
+            Mp3::ServerLabels => "Server Labels",
         }
     }
 
@@ -53,13 +65,21 @@ impl Mp3 {
             Mp3::AccountZoom => {
                 "Each account keeps its own zoom: switching accounts brings back the level you last set with it."
             }
+            Mp3::ChatBubbles => {
+                "Draws a rounded bubble behind each message, yours in the accent's colour."
+            }
+            Mp3::ServerLabels => {
+                "Shows each server's name beside its icon on the server list, which grows wider for them."
+            }
         }
     }
 
     pub fn group(self) -> PluginGroup {
         match self {
-            Mp3::DateViewer => PluginGroup::People,
             Mp3::SmallWindow | Mp3::AccountZoom => PluginGroup::Tools,
+            Mp3::DateViewer => PluginGroup::People,
+            Mp3::ChatBubbles => PluginGroup::Reading,
+            Mp3::ServerLabels => PluginGroup::Servers,
         }
     }
 
@@ -157,7 +177,7 @@ impl<'a> Page<'a> {
                     tr("The clock follows 12-hour or 24-hour time as Settings → Messages has it."),
                 ));
             }
-            Mp3::SmallWindow | Mp3::AccountZoom => {}
+            Mp3::SmallWindow | Mp3::AccountZoom | Mp3::ChatBubbles | Mp3::ServerLabels => {}
         }
         (tr(plugin.name()), tr(plugin.about()), options)
     }

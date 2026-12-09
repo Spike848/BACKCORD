@@ -8757,3 +8757,7 @@ Shows the time, the weekday and the date at the foot of the member list.	Mostra 
 Zoom per Account	Zoom per account
 Each account keeps its own zoom: switching accounts brings back the level you last set with it.	Ogni account ha il suo zoom: cambiando account torna il livello che avevi impostato l'ultima volta con quello.
 The clock follows 12-hour or 24-hour time as Settings → Messages has it.	L'orologio segue il formato a 12 o 24 ore scelto in Impostazioni → Messaggi.
+Chat Bubbles	Fumetti di chat
+Draws a rounded bubble behind each message, yours in the accent's colour.	Disegna un fumetto arrotondato dietro ogni messaggio, i tuoi nel colore d'accento.
+Server Labels	Nomi dei server
+Shows each server's name beside its icon on the server list, which grows wider for them.	Mostra il nome di ogni server accanto alla sua icona nella lista dei server, che si allarga per farli stare.

@@ -194,6 +194,82 @@ pub fn date_line<'a>(cx: Ctx<'a>) -> Option<Element<'a, Message>> {
     )
 }
 
+/// Chat Bubbles: the room a bubble takes before and after the message,
+/// out of the row's own, and its corners.
+pub const BUBBLE_SIDE: f32 = 8.0;
+pub const BUBBLE_RADIUS: f32 = 12.0;
+
+/// Chat Bubbles: the ground behind `message`, this account's in the accent;
+/// none for a notice, or while it's off.
+pub fn bubble(ctx: Ctx<'_>, message: &backcord_core::chat::ChatMessage) -> Option<iced::Color> {
+    if !is_on(&ctx.layout.prefs, Mp3::ChatBubbles) || message.notice.is_some() {
+        return None;
+    }
+    let theme = ctx.look.theme;
+    Some(if message.own {
+        iced::Color {
+            a: 0.22,
+            ..theme.accent
+        }
+    } else {
+        iced::Color {
+            a: 0.07,
+            ..theme.text
+        }
+    })
+}
+
+/// Server Labels: how much wider the names make the server list.
+pub const LABELS: f32 = 132.0;
+
+/// How much wider Server Labels makes the server list: nothing while off.
+pub fn labels_width(prefs: &Prefs) -> f32 {
+    if is_on(prefs, Mp3::ServerLabels) {
+        LABELS
+    } else {
+        0.0
+    }
+}
+
+/// Server Labels: a row's name beside its tile of `side`, which a click
+/// opens as the tile's.
+pub fn server_label<'a>(
+    cx: Ctx<'a>,
+    item: &'a crate::rail::RailItem,
+    side: f32,
+    press: Message,
+) -> Option<Element<'a, Message>> {
+    if !is_on(&cx.layout.prefs, Mp3::ServerLabels) {
+        return None;
+    }
+    let theme = cx.look.theme;
+    let ink = if item.selected || item.unread {
+        theme.text
+    } else {
+        theme.secondary
+    };
+    let name = container(
+        text(item.name.as_str())
+            .size(13)
+            .color(ink)
+            .wrapping(iced::widget::text::Wrapping::None),
+    )
+    .width(LABELS)
+    .height(side)
+    .padding(iced::Padding::ZERO.right(8))
+    .align_y(iced::Alignment::Center)
+    .clip(true);
+    Some(
+        iced::widget::mouse_area(iced::widget::column![
+            iced::widget::Space::new().height(crate::rail::LABEL_TOP),
+            name
+        ])
+        .interaction(iced::mouse::Interaction::Pointer)
+        .on_press(press)
+        .into(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,5 +303,13 @@ mod tests {
         assert_eq!(kept_zoom(&prefs, "a"), Some(1.25));
         prefs.mp3_text.insert(format!("{ZOOM}b"), "what".into());
         assert_eq!(kept_zoom(&prefs, "b"), None);
+    }
+
+    #[test]
+    fn the_server_list_widens_only_with_server_labels() {
+        let mut prefs = Prefs::default();
+        assert_eq!(labels_width(&prefs), 0.0);
+        prefs.mp3_on.insert(Mp3::ServerLabels.key().into(), true);
+        assert_eq!(labels_width(&prefs), LABELS);
     }
 }
