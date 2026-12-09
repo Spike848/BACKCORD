@@ -108,6 +108,7 @@ impl App {
         // Snowfall and Cursor Buddy over the window, taking no clicks.
         let under = stack![backdrop, base]
             .extend(crate::fun::overlays(self))
+            .extend(crate::mp3_confetti::overlay(self))
             .width(Length::Fill)
             .height(Length::Fill);
         self.solid_look.set(true);

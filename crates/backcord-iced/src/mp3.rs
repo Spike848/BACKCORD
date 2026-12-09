@@ -36,6 +36,8 @@ pub struct State {
     small: bool,
     /// The account whose zoom shows.
     zoom_account: Option<String>,
+    /// Confetti's (`mp3_confetti.rs`).
+    pub confetti: crate::mp3_confetti::State,
 }
 
 pub fn update(_app: &mut App, event: Event) -> Task<Message> {

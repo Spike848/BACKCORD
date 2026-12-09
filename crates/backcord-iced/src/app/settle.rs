@@ -210,6 +210,8 @@ impl App {
         tasks.push(crate::translate::auto(self));
         // Moyai, Sound Triggers and Animalese: the chat's new messages.
         crate::fun::heard(self);
+        // Confetti: the same messages, for its words.
+        crate::mp3_confetti::heard(self);
         // Staff Scanner: who joins the voice channel this account is in.
         crate::mod_tools::scan(self);
         let recording = self.recording_keybind();

@@ -1,4 +1,4 @@
-//! The small plug-ins of the missing-features list, part 3: No Minimum Window Size, Date Viewer, Zoom per Account, Chat Bubbles, Server Labels.
+//! The small plug-ins of the missing-features list, part 3: No Minimum Window Size, Date Viewer, Zoom per Account, Chat Bubbles, Server Labels, Confetti.
 //! Each is off unless turned on. Kept in `layout.json` as `mp3_on` and
 //! `mp3_text`, by key; what they do is the window's (`crate::mp3` and the
 //! other `mp3_*` modules).
@@ -19,18 +19,22 @@ pub enum Mp3 {
     AccountZoom,
     ChatBubbles,
     ServerLabels,
+    Confetti,
 }
 
 /// Date Viewer's options, switches kept in `mp3_text`.
 pub const DATE_SECONDS: &str = "date_seconds";
+/// Confetti's words, apart by commas.
+pub const CONFETTI_WORDS: &str = "confetti_words";
 
 impl Mp3 {
-    pub const ALL: [Mp3; 5] = [
+    pub const ALL: [Mp3; 6] = [
         Mp3::SmallWindow,
         Mp3::DateViewer,
         Mp3::AccountZoom,
         Mp3::ChatBubbles,
         Mp3::ServerLabels,
+        Mp3::Confetti,
     ];
 
     /// Its key in `mp3_on`.
@@ -41,6 +45,7 @@ impl Mp3 {
             Mp3::AccountZoom => "account_zoom",
             Mp3::ChatBubbles => "chat_bubbles",
             Mp3::ServerLabels => "server_labels",
+            Mp3::Confetti => "confetti",
         }
     }
 
@@ -51,6 +56,7 @@ impl Mp3 {
             Mp3::AccountZoom => "Zoom per Account",
             Mp3::ChatBubbles => "Chat Bubbles",
             Mp3::ServerLabels => "Server Labels",
+            Mp3::Confetti => "Confetti",
         }
     }
 
@@ -71,6 +77,9 @@ impl Mp3 {
             Mp3::ServerLabels => {
                 "Shows each server's name beside its icon on the server list, which grows wider for them."
             }
+            Mp3::Confetti => {
+                "A burst of confetti falls over the window when a new message in the open chat says one of the words you choose."
+            }
         }
     }
 
@@ -78,14 +87,14 @@ impl Mp3 {
         match self {
             Mp3::SmallWindow | Mp3::AccountZoom => PluginGroup::Tools,
             Mp3::DateViewer => PluginGroup::People,
-            Mp3::ChatBubbles => PluginGroup::Reading,
+            Mp3::ChatBubbles | Mp3::Confetti => PluginGroup::Reading,
             Mp3::ServerLabels => PluginGroup::Servers,
         }
     }
 
     /// Whether its card has a gear.
     fn has_settings(self) -> bool {
-        matches!(self, Mp3::DateViewer)
+        matches!(self, Mp3::DateViewer | Mp3::Confetti)
     }
 }
 
@@ -175,6 +184,23 @@ impl<'a> Page<'a> {
                 options.push(form::note(
                     theme,
                     tr("The clock follows 12-hour or 24-hour time as Settings → Messages has it."),
+                ));
+            }
+            Mp3::Confetti => {
+                options.push(form::heading(theme, tr("WORDS")));
+                options.push(
+                    form::field(
+                        theme,
+                        CONFETTI_WORDS,
+                        crate::mp3_confetti::WORDS,
+                        text(prefs, CONFETTI_WORDS),
+                    )
+                    .on_input(move |typed| set_text(CONFETTI_WORDS, typed))
+                    .into(),
+                );
+                options.push(form::note(
+                    theme,
+                    tr("Words or emoji apart by commas; a word counts as a whole word, in capitals or not. Empty, the ones shown. Your own messages count too."),
                 ));
             }
             Mp3::SmallWindow | Mp3::AccountZoom | Mp3::ChatBubbles | Mp3::ServerLabels => {}

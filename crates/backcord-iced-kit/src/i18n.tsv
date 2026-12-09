@@ -8761,3 +8761,6 @@ Chat Bubbles	Fumetti di chat
 Draws a rounded bubble behind each message, yours in the accent's colour.	Disegna un fumetto arrotondato dietro ogni messaggio, i tuoi nel colore d'accento.
 Server Labels	Nomi dei server
 Shows each server's name beside its icon on the server list, which grows wider for them.	Mostra il nome di ogni server accanto alla sua icona nella lista dei server, che si allarga per farli stare.
+Confetti	Coriandoli
+A burst of confetti falls over the window when a new message in the open chat says one of the words you choose.	Una pioggia di coriandoli scende sulla finestra quando un nuovo messaggio nella chat aperta contiene una delle parole che scegli.
+Words or emoji apart by commas; a word counts as a whole word, in capitals or not. Empty, the ones shown. Your own messages count too.	Parole o emoji separate da virgole; una parola vale come parola intera, maiuscole o no. Vuoto, valgono quelle mostrate. Contano anche i tuoi messaggi.
