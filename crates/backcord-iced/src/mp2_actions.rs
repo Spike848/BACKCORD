@@ -1,0 +1,725 @@
+//! What the "mp2" plug-ins do outside a message's text
+//! (`settings/pages/mp2_plugins.rs`): Custom Quote's and Edit Messages
+//! Locally's rows in a message's menu, External Editor's in the composer's,
+//! their dialog, Skip Confirmations' and Confirm First's hold on what the
+//! window asks of the core, and Auto-Save Files.
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
+
+use backcord_core::{
+    application::{Action, AppState, PersonAsk},
+    chat::{ChatMessage, Event as CoreEvent},
+};
+use backcord_iced_kit::i18n::tr;
+use iced::{
+    Border, Color, Element, Task,
+    widget::{operation, text, text_editor},
+};
+
+use crate::{
+    app::{App, Message},
+    composer::Writing,
+    controls::{Kind, action},
+    ctx::Ctx,
+    dialog::buttons,
+    form,
+    menus::{MenuAct, MenuRow},
+    mp2_text,
+    pictures::Icon,
+    settings::mp2_plugins::{self as plugins, Mp2},
+};
+
+const WIDTH: f32 = 520.0;
+/// The rows' keys, as `MenuAct::Mp2` carries them.
+const QUOTE: &str = "quote";
+const LOCAL: &str = "local";
+const EDITOR: &str = "editor";
+
+/// The dialog open, if any.
+#[derive(Default)]
+pub struct State {
+    /// Edit Messages Locally's: the message, and its text as it's written.
+    local: Option<(String, text_editor::Content)>,
+    /// External Editor's editor is open on a draft.
+    pub editing: bool,
+}
+
+#[derive(Clone, Debug)]
+pub enum Event {
+    /// Edit Messages Locally's text was typed in, is kept, or goes back to
+    /// what Discord has.
+    Local(text_editor::Action),
+    SaveLocal,
+    ResetLocal,
+    /// Confirm First's answer is yes.
+    Yes,
+    Close,
+    /// External Editor's editor closed: the room the draft was of, and what
+    /// it left, or why there's none.
+    Edited(String, Result<String, String>),
+}
+
+fn message(event: Event) -> Message {
+    Message::Mp2(event)
+}
+
+thread_local! {
+    /// What Confirm First holds until it's answered, with its question.
+    static HELD: RefCell<Option<(Action, &'static str)>> = const { RefCell::new(None) };
+    /// An answer is being carried out: nothing is held.
+    static ANSWERING: Cell<bool> = const { Cell::new(false) };
+    /// Auto-Save Files: the messages looked at, the names of the files being
+    /// saved, and when BACKCORD started watching, in seconds.
+    static SEEN: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    static SAVING: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static SINCE: Cell<u64> = const { Cell::new(0) };
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+/// Whether the dialog shows.
+pub fn open(state: &State) -> bool {
+    state.local.is_some() || HELD.with_borrow(Option::is_some)
+}
+
+// ---------------------------------------------------------------------------
+// What the window asks of the core
+
+/// What goes to the core in `action`'s place, in order: itself, unless
+/// Skip Confirmations answers its question at once or Confirm First holds
+/// it until its own is answered.
+pub fn guard(state: &AppState, action: Action) -> [Option<Action>; 3] {
+    if !matches!(
+        action,
+        Action::RequestDelete(_)
+            | Action::AskPerson { .. }
+            | Action::React { .. }
+            | Action::SuperReact { .. }
+    ) || ANSWERING.get()
+    {
+        return [Some(action), None, None];
+    }
+    let config = mp2_text::config();
+    match action {
+        Action::RequestDelete(item) if config.skip_delete => {
+            [Some(Action::DeleteNow(item)), None, None]
+        }
+        Action::AskPerson {
+            ask: PersonAsk::Block,
+            ..
+        } if config.skip_block => [
+            Some(action),
+            Some(Action::AnswerPerson(String::new())),
+            None,
+        ],
+        // Asked even after "don't ask again", which is put back after.
+        Action::AskPerson {
+            ask: PersonAsk::Call,
+            ..
+        } if config.confirm_calls && state.skip_call_prompt => [
+            Some(Action::SkipCallPrompt(false)),
+            Some(action),
+            Some(Action::SkipCallPrompt(true)),
+        ],
+        Action::React { ref item, ref key } | Action::SuperReact { ref item, ref key }
+            if config
+                .confirm_reaction_days
+                .is_some_and(|days| adds_to_old(state, item, key, days)) =>
+        {
+            HELD.set(Some((
+                action,
+                "This message is old. Add your reaction to it all the same?",
+            )));
+            [None, None, None]
+        }
+        action => [Some(action), None, None],
+    }
+}
+
+/// Whether a reaction with `key` would be a new one of this account's on
+/// a message at least `days` days old.
+fn adds_to_old(state: &AppState, item: &str, key: &str, days: u64) -> bool {
+    state.message(item).is_some_and(|message| {
+        let mine = message
+            .reactions
+            .iter()
+            .any(|reaction| reaction.key == key && (reaction.mine || reaction.burst_mine));
+        !mine
+            && message.timestamp != 0
+            && now().saturating_sub(message.timestamp) >= days.saturating_mul(86_400)
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Auto-Save Files
+
+/// A name as a folder's or file's: without what a path can't hold.
+fn file_safe(name: &str) -> String {
+    let safe: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let safe = safe.trim().trim_matches('.').to_owned();
+    if safe.is_empty() { "_".into() } else { safe }
+}
+
+/// Where a file named `name` goes in `folder`: under its name, or with
+/// " (2)", " (3)"… before its extension while `taken` says the place is.
+fn free_path(folder: &Path, name: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
+    let name = file_safe(name);
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => (stem, format!(".{extension}")),
+        _ => (name.as_str(), String::new()),
+    };
+    let mut path = folder.join(&name);
+    let mut number = 2;
+    while taken(&path) {
+        path = folder.join(format!("{stem} ({number}){extension}"));
+        number += 1;
+    }
+    path
+}
+
+/// The files of `messages` Auto-Save Files saves under `folder`: those of
+/// other people's messages sent since `since` and not looked at before,
+/// each with its place in its person's folder.
+fn to_save(
+    messages: &[std::sync::Arc<ChatMessage>],
+    folder: &Path,
+    since: u64,
+    seen: &mut HashSet<String>,
+    taken: impl Fn(&Path) -> bool,
+) -> Vec<(String, usize, PathBuf)> {
+    let mut files: Vec<(String, usize, PathBuf)> = Vec::new();
+    for message in messages {
+        if message.own
+            || message.deleted
+            || message.attachments.is_empty()
+            || message.timestamp < since
+            || seen.contains(&message.item)
+        {
+            continue;
+        }
+        // A list that only grows would never be let go.
+        if seen.len() > 4096 {
+            seen.clear();
+        }
+        seen.insert(message.item.clone());
+        let person = folder.join(file_safe(&message.author));
+        for (index, attachment) in message.attachments.iter().enumerate() {
+            if attachment.url.is_none() {
+                continue;
+            }
+            let path = free_path(&person, &attachment.name, |path| {
+                taken(path) || files.iter().any(|(_, _, other)| other == path)
+            });
+            files.push((message.item.clone(), index, path));
+        }
+    }
+    files
+}
+
+/// Auto-Save Files: what the core is asked once it has taken `event` in, a
+/// save for each file that came with a DM's or group DM's new messages.
+pub fn arrived(state: &AppState, event: &CoreEvent) -> Vec<Action> {
+    let CoreEvent::Timeline { room, messages } = event else {
+        return Vec::new();
+    };
+    let config = mp2_text::config();
+    let Some(folder) = config.autosave.as_deref() else {
+        return Vec::new();
+    };
+    if state.preview
+        || !state
+            .rooms
+            .iter()
+            .any(|each| each.id == *room && each.direct)
+    {
+        return Vec::new();
+    }
+    if SINCE.get() == 0 {
+        SINCE.set(now());
+    }
+    let files = SEEN
+        .with_borrow_mut(|seen| to_save(messages, folder, SINCE.get(), seen, |path| path.exists()));
+    files
+        .into_iter()
+        .filter_map(|(item, index, path)| {
+            std::fs::create_dir_all(path.parent()?).ok()?;
+            let name = path.file_name()?.to_string_lossy().into_owned();
+            SAVING.with_borrow_mut(|saving| saving.push(name));
+            Some(Action::SaveAttachment { item, index, path })
+        })
+        .collect()
+}
+
+/// Auto-Save Files starts watching, so that only what comes from now on is
+/// saved: as the window starts and as the plug-in is turned on.
+pub fn watch() {
+    if SINCE.get() == 0 {
+        SINCE.set(now());
+    }
+}
+
+/// Whether `event` says one of Auto-Save Files' files was saved, which the
+/// window doesn't tell of: a notice for each would bury the chat.
+pub fn quiet(event: &CoreEvent) -> bool {
+    let CoreEvent::Saved {
+        name,
+        result: Ok(()),
+        ..
+    } = event
+    else {
+        return false;
+    };
+    SAVING.with_borrow_mut(|saving| {
+        let at = saving.iter().position(|saved| saved == name);
+        at.map(|at| saving.swap_remove(at)).is_some()
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Menus
+
+fn row(key: &str, label: &'static str, icon: Icon) -> MenuRow {
+    MenuRow {
+        key: key.to_owned(),
+        ..MenuRow::new(MenuAct::Mp2, tr(label), icon)
+    }
+}
+
+/// Custom Quote's and Edit Messages Locally's rows in `message`'s menu.
+pub fn message_rows(app: &App, message: &ChatMessage) -> Vec<MenuRow> {
+    let prefs = &app.layout.prefs;
+    let mut rows = Vec::new();
+    if message.notice.is_some() || message.body.trim().is_empty() {
+        return rows;
+    }
+    if plugins::is_on(prefs, Mp2::CustomQuote) {
+        rows.push(row(QUOTE, "Quote", Icon::Reply));
+    }
+    if plugins::is_on(prefs, Mp2::LocalEdit) {
+        rows.push(row(LOCAL, "Edit Locally", Icon::SquarePen));
+    }
+    rows
+}
+
+/// External Editor's row in the composer's + menu.
+pub fn composer_rows(app: &App) -> Vec<MenuRow> {
+    if !plugins::is_on(&app.layout.prefs, Mp2::ExternalEditor) || app.mp2.editing {
+        return Vec::new();
+    }
+    vec![row(EDITOR, "Write in External Editor", Icon::Pen)]
+}
+
+/// A row of theirs was chosen, for the message `item` if it's a message's.
+pub fn menu_act(
+    app: &mut App,
+    key: &str,
+    item: Option<String>,
+    focus: Task<Message>,
+) -> Task<Message> {
+    match (key, item) {
+        (QUOTE, Some(item)) => {
+            let state = app.client.state();
+            let Some(found) = state.message(&item) else {
+                return focus;
+            };
+            let link = state
+                .message_link(&item)
+                .map(|(link, _)| link)
+                .unwrap_or_default();
+            let format = plugins::text(&app.layout.prefs, plugins::QUOTE_FORMAT);
+            let quoted = mp2_text::quote(format, found, &link);
+            crate::composer::insert(app, Writing::Draft, &quoted);
+            Task::batch([app.sync(), operation::focus(crate::composer::COMPOSER)])
+        }
+        (LOCAL, Some(item)) => {
+            let config = mp2_text::config();
+            let Some(found) = app.client.state().message(&item) else {
+                return focus;
+            };
+            let written = config.local.get(&item).unwrap_or(&found.body);
+            app.mp2.local = Some((item, text_editor::Content::with_text(written)));
+            Task::none()
+        }
+        (EDITOR, _) => open_editor(app),
+        _ => focus,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// External Editor
+
+/// The editor's command: the one written, or `$VISUAL`, `$EDITOR`, or
+/// Notepad on Windows.
+fn editor_command(written: &str) -> Option<String> {
+    let written = written.trim();
+    if !written.is_empty() {
+        return Some(written.to_owned());
+    }
+    ["VISUAL", "EDITOR"]
+        .iter()
+        .find_map(|name| {
+            std::env::var(name)
+                .ok()
+                .filter(|set| !set.trim().is_empty())
+        })
+        .or_else(|| cfg!(windows).then(|| "notepad.exe".to_owned()))
+}
+
+/// A command's words: apart by spaces, but inside double quotes.
+fn command_words(command: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut quoted = false;
+    for c in command.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            c if c.is_whitespace() && !quoted => {
+                if !word.is_empty() {
+                    words.push(std::mem::take(&mut word));
+                }
+            }
+            c => word.push(c),
+        }
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    words
+}
+
+/// Writes `draft` to a file of its own, runs `command` on it until it
+/// returns, and gives back what the file holds then, without the new line
+/// editors end it with.
+fn edit_outside(command: &str, draft: &str) -> Result<String, String> {
+    let mut words = command_words(command).into_iter();
+    let program = words.next().ok_or_else(|| "no editor".to_owned())?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    let path =
+        std::env::temp_dir().join(format!("backcord-draft-{}-{stamp}.md", std::process::id()));
+    std::fs::write(&path, draft).map_err(|error| error.to_string())?;
+    let ran = std::process::Command::new(&program)
+        .args(words)
+        .arg(&path)
+        .status();
+    let read = std::fs::read_to_string(&path);
+    std::fs::remove_file(&path).ok();
+    match ran {
+        Ok(_) => read
+            .map(|text| text.trim_end_matches(['\r', '\n']).replace("\r\n", "\n"))
+            .map_err(|error| error.to_string()),
+        Err(error) => Err(format!("{program}: {error}")),
+    }
+}
+
+fn open_editor(app: &mut App) -> Task<Message> {
+    let Some(room) = app.client.state().selected.clone() else {
+        return Task::none();
+    };
+    let written = plugins::text(&app.layout.prefs, plugins::EDITOR);
+    let Some(command) = editor_command(written) else {
+        app.client.dispatch(Action::Notice(
+            tr("External Editor has no editor: write its command in the plug-in's settings.")
+                .to_owned(),
+        ));
+        return app.sync();
+    };
+    let draft = app.composer.draft.text();
+    app.mp2.editing = true;
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || edit_outside(&command, &draft))
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()))
+        },
+        move |result| message(Event::Edited(room, result)),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// The dialog
+
+pub fn update(app: &mut App, event: Event) -> Task<Message> {
+    match event {
+        Event::Local(action) => {
+            if let Some((_, content)) = &mut app.mp2.local {
+                content.perform(action);
+            }
+            Task::none()
+        }
+        Event::SaveLocal | Event::ResetLocal => {
+            let Some((item, content)) = app.mp2.local.take() else {
+                return Task::none();
+            };
+            let written = content.text();
+            let written = written.trim_end_matches('\n');
+            let same = app
+                .client
+                .state()
+                .message(&item)
+                .is_none_or(|message| message.body == written);
+            let mut config = (*mp2_text::config()).clone();
+            if matches!(event, Event::ResetLocal) || same {
+                config.local.remove(&item);
+            } else {
+                config.local.insert(item, written.to_owned());
+            }
+            mp2_text::set(config);
+            app.requests
+                .push(crate::ctx::Request::Changed(crate::ctx::Pref::Rows));
+            crate::composer::refocus(app)
+        }
+        Event::Yes => {
+            let Some((action, _)) = HELD.take() else {
+                return Task::none();
+            };
+            ANSWERING.set(true);
+            app.client.dispatch(action);
+            ANSWERING.set(false);
+            Task::batch([app.sync(), crate::composer::refocus(app)])
+        }
+        Event::Close => {
+            app.mp2.local = None;
+            HELD.set(None);
+            crate::composer::refocus(app)
+        }
+        Event::Edited(room, result) => {
+            app.mp2.editing = false;
+            match result {
+                // Back in the chat it was written for; elsewhere it's left
+                // as the draft was.
+                Ok(written) if app.client.state().selected.as_deref() == Some(room.as_str()) => {
+                    let caret = written.len();
+                    crate::composer::replace_text(app, Writing::Draft, written, caret);
+                    Task::batch([app.sync(), operation::focus(crate::composer::COMPOSER)])
+                }
+                Ok(_) => Task::none(),
+                Err(error) => {
+                    app.client.dispatch(Action::Notice(format!(
+                        "{} {error}",
+                        tr("Could not open the external editor:")
+                    )));
+                    app.sync()
+                }
+            }
+        }
+    }
+}
+
+/// The dialog's keys: Enter answers Confirm First's question with yes.
+pub fn key(app: &mut App, named: Option<iced::keyboard::key::Named>) -> Task<Message> {
+    if named == Some(iced::keyboard::key::Named::Enter)
+        && app.mp2.local.is_none()
+        && HELD.with_borrow(Option::is_some)
+    {
+        return update(app, Event::Yes);
+    }
+    Task::none()
+}
+
+/// Confirm First's question, or Edit Messages Locally's text, over
+/// everything.
+pub fn view<'a>(state: &'a State, ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
+    let theme = ctx.look.theme;
+    if let Some((_, content)) = &state.local {
+        let (ground, ink, selection, accent) =
+            (theme.sunken, theme.text, theme.selection, theme.accent);
+        let editor = text_editor(content)
+            .height(180)
+            .size(16)
+            .padding([8, 10])
+            .on_action(|action| message(Event::Local(action)))
+            .style(move |_, status| text_editor::Style {
+                background: ground.into(),
+                border: Border {
+                    color: Color { a: 0.8, ..accent },
+                    width: if matches!(status, text_editor::Status::Focused { .. }) {
+                        1.0
+                    } else {
+                        0.0
+                    },
+                    radius: 6.0.into(),
+                },
+                placeholder: ink,
+                value: ink,
+                selection,
+            });
+        let body: Vec<Element<'a, Message>> = vec![
+            ctx.look
+                .dialog_head(tr("Edit Locally"), message(Event::Close)),
+            form::note(
+                theme,
+                tr(
+                    "Only you see this text, until BACKCORD closes. Discord and everyone else keep the message as it was sent.",
+                ),
+            ),
+            editor.into(),
+            buttons(vec![
+                action(
+                    theme,
+                    tr("As Sent"),
+                    Kind::Plain,
+                    Some(message(Event::ResetLocal)),
+                )
+                .into(),
+                action(
+                    theme,
+                    tr("Cancel"),
+                    Kind::Plain,
+                    Some(message(Event::Close)),
+                )
+                .into(),
+                action(
+                    theme,
+                    tr("Save"),
+                    Kind::Primary,
+                    Some(message(Event::SaveLocal)),
+                )
+                .into(),
+            ]),
+        ];
+        return Some(ctx.look.framed(body, WIDTH, message(Event::Close)));
+    }
+    let question = HELD.with_borrow(|held| held.as_ref().map(|(_, question)| *question))?;
+    let body: Vec<Element<'a, Message>> = vec![
+        ctx.look
+            .dialog_head(tr("Are you sure?"), message(Event::Close)),
+        text(tr(question)).size(16).color(theme.secondary).into(),
+        buttons(vec![
+            action(
+                theme,
+                tr("Cancel"),
+                Kind::Plain,
+                Some(message(Event::Close)),
+            )
+            .into(),
+            action(theme, tr("Yes"), Kind::Primary, Some(message(Event::Yes))).into(),
+        ]),
+    ];
+    Some(ctx.look.framed(body, 420.0, message(Event::Close)))
+}
+
+/// Bridge Names' badge after a relayed message's author, in APP's place.
+pub fn origin_tag<'a>(badge: String) -> Element<'a, Message> {
+    let fill = crate::style::hex(0x5865f2);
+    iced::widget::container(
+        text(badge)
+            .size(10)
+            .font(crate::fonts::BOLD)
+            .color(Color::WHITE),
+    )
+    .padding([0, 4])
+    .height(16)
+    .align_y(iced::Alignment::Center)
+    .style(move |_| crate::style::rounded(fill, 4))
+    .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use backcord_core::chat::Attachment;
+
+    use super::*;
+
+    #[test]
+    fn a_command_comes_apart_into_its_words() {
+        assert_eq!(command_words("code --wait"), ["code", "--wait"]);
+        assert_eq!(
+            command_words(r#""C:\Program Files\Editor\ed.exe"  -w"#),
+            [r"C:\Program Files\Editor\ed.exe", "-w"]
+        );
+        assert!(command_words("   ").is_empty());
+        assert_eq!(editor_command(" kate -b ").as_deref(), Some("kate -b"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_editor_gets_the_draft_and_gives_back_what_it_left() {
+        // An "editor" that adds a line to the file it's given.
+        let folder = tempfile::tempdir().unwrap();
+        let script = folder.path().join("ed.sh");
+        std::fs::write(&script, "#!/bin/sh\nprintf 'more\\n' >> \"$1\"\n").unwrap();
+        let command = format!("sh \"{}\"", script.display());
+        assert_eq!(
+            edit_outside(&command, "draft\n").as_deref(),
+            Ok("draft\nmore")
+        );
+        assert!(edit_outside("/no/such/editor-here", "x").is_err());
+    }
+
+    #[test]
+    fn only_new_files_of_other_people_are_saved_each_in_its_persons_folder() {
+        let file = |name: &str| Attachment {
+            name: name.into(),
+            size: None,
+            image: false,
+            dimensions: None,
+            preview: None,
+            preview_failed: false,
+            placement: Default::default(),
+            spoiler: false,
+            video: false,
+            gif: None,
+            url: Some(Arc::from("https://cdn.discordapp.com/x")),
+            description: None,
+        };
+        let message =
+            |item: &str, author: &str, timestamp: u64, own: bool, files: Vec<Attachment>| {
+                Arc::new(ChatMessage {
+                    item: item.into(),
+                    author: author.into(),
+                    timestamp,
+                    own,
+                    attachments: files,
+                    ..ChatMessage::default()
+                })
+            };
+        let messages = vec![
+            message("1", "Ann", 50, false, vec![file("old.png")]),
+            message(
+                "2",
+                "Ann/Bob:?",
+                150,
+                false,
+                vec![file("a.png"), file("a.png")],
+            ),
+            message("3", "Me", 150, true, vec![file("mine.png")]),
+            message("4", "Carl", 150, false, vec![]),
+        ];
+        let mut seen = HashSet::new();
+        let folder = Path::new("/base");
+        let files = to_save(&messages, folder, 100, &mut seen, |path| {
+            path == Path::new("/base/Ann_Bob__/a (2).png")
+        });
+        let person = folder.join("Ann_Bob__");
+        assert_eq!(
+            files,
+            [
+                ("2".to_owned(), 0, person.join("a.png")),
+                ("2".to_owned(), 1, person.join("a (3).png")),
+            ]
+        );
+        // The same messages again, as a timeline comes again: nothing more.
+        assert!(to_save(&messages, folder, 100, &mut seen, |_| false).is_empty());
+    }
+}

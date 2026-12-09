@@ -990,6 +990,7 @@ fn plus(app: &mut App) -> Task<Message> {
             )
         });
     }
+    rows.extend(crate::mp2_actions::composer_rows(app));
     let at = iced::Point::new(
         crate::conversation::chat_left(app) + GUTTER + 10.0,
         composer_top(app) - 8.0,
@@ -1045,6 +1046,14 @@ pub(crate) fn send(app: &mut App) -> Task<Message> {
         // Fun Commands: the text rewritten, or Chinese Whispers waited for.
         if discord && let Some(waits) = crate::fun::rewrite(app, &mut text) {
             return waits;
+        }
+        // Colour Text: `/color red …` as the ansi block that shows it.
+        if discord
+            && text.trim_start().starts_with('/')
+            && crate::mp2_text::config().colour_text
+            && let Some(coloured) = crate::mp2_text::coloured(&text)
+        {
+            text = coloured;
         }
         if discord && let Some((count, sides)) = backcord_core::dice::asked(&text) {
             text = dice_message(backcord_core::dice::roll(count, sides));

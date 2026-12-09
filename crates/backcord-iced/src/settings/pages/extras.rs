@@ -118,6 +118,8 @@ pub enum Extra {
     LocalEdits,
     /// A look plug-in (`look_plugins.rs`).
     Look(super::look_plugins::Look),
+    /// One of the "mp2" plug-ins (`mp2_plugins.rs`).
+    Mp2(super::mp2_plugins::Mp2),
     /// A tool's settings (`tool_plugins.rs`).
     Tool(super::tool_plugins::Tool),
     /// A status or rich presence plug-in (`presence_plugins.rs`).
@@ -209,6 +211,8 @@ pub fn apply_av(prefs: &crate::layout::Prefs) {
     backcord_core::extras::set_camera_sounds(prefs.camera_sounds.unwrap_or(false));
     backcord_core::extras::set_open_in_app(prefs.open_in_app.unwrap_or(false));
     super::ui_tweaks::apply_tweaks(prefs);
+    super::mp2_plugins::apply(prefs);
+    crate::mp2_actions::watch();
     backcord_core::extras::set_favorite_media(prefs.favorite_media.unwrap_or(false));
     backcord_core::extras::set_office_preview(prefs.office_preview.unwrap_or(false));
     backcord_core::extras::set_fix_file_extensions(prefs.fix_file_extensions.unwrap_or(false));
@@ -887,6 +891,7 @@ impl PluginGroup {
             Pref::LocalEdit(setting) => setting.group(),
             Pref::Risky(super::risky_plugins::Setting::On(risky, _)) => risky.group(),
             Pref::Look(super::look_plugins::Setting::On(look, _)) => look.group(),
+            Pref::Mp2(super::mp2_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Tools(super::tool_plugins::Setting::On(tool, _)) => tool.group(),
             Pref::Presence(super::presence_plugins::Setting::On(plugin, _)) => plugin.group(),
             _ => return None,
@@ -2327,6 +2332,7 @@ impl<'a> Page<'a> {
         .chain(self.ui_tweak_cards())
         .chain(self.risky_cards())
         .chain(self.look_cards())
+        .chain(self.mp2_cards())
         .chain(self.tool_cards())
         .chain(self.presence_cards())
         .flatten()
@@ -2784,6 +2790,7 @@ impl<'a> Page<'a> {
             Extra::Tweak(tweak) => self.tweak_extra(tweak),
             Extra::Risky(risky) => self.risky_extra(risky),
             Extra::Look(look) => self.look_extra(look),
+            Extra::Mp2(plugin) => self.mp2_extra(plugin),
             Extra::Tool(tool) => self.tool_extra(tool),
             Extra::Presence(plugin) => self.presence_extra(plugin),
             Extra::EmulatePlatforms => {

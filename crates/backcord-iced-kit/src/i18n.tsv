@@ -8750,3 +8750,77 @@ The chat windows open when you quit BACKCORD open again the next time it starts.
 New chat windows stay on top	Le nuove finestre di chat restano in primo piano
 A conversation's first window floats above other apps. The pin in a chat window's header changes it for that conversation, which remembers it.	La prima finestra di una conversazione resta sopra le altre app. La puntina nell'intestazione di una finestra di chat lo cambia per quella conversazione, che lo ricorda.
 Could not open the chat in a new window: {}	Impossibile aprire la chat in una nuova finestra: {}
+ANSI Colours	Colori ANSI
+Custom Quote	Citazione personalizzata
+External Editor	Editor esterno
+Highlight Words	Evidenzia parole
+Edit Messages Locally	Modifica locale dei messaggi
+Skip Confirmations	Salta le conferme
+Confirm First	Chiedi conferma prima
+Script Badge	Etichetta alfabeto
+Greentext	Greentext
+Bridge Names	Nomi dei ponti
+Auto-Save Files	Salvataggio automatico dei file
+Colour Text	Testo colorato
+Draws ansi code blocks in their colours, grounds, bold and underline, as Discord does.	Mostra i blocchi di codice ansi con i loro colori, sfondi, grassetto e sottolineato, come fa Discord.
+Adds Quote to a message's menu: the message goes into the composer in the format you choose.	Aggiunge Cita al menu di un messaggio: il messaggio finisce nella casella di scrittura nel formato che scegli.
+Adds Write in External Editor to the composer's + menu: the draft opens in the text editor you choose and comes back when you close it.	Aggiunge Scrivi nell'editor esterno al menu + della casella di scrittura: la bozza si apre nell'editor di testo che scegli e torna indietro quando lo chiudi.
+Colours the words or names you choose wherever they show in messages, only on your screen and without notifying.	Colora le parole o i nomi che scegli ovunque compaiano nei messaggi, solo sul tuo schermo e senza notificare.
+Adds Edit Locally to a message's menu: its text changes only on your screen, until BACKCORD closes. Discord isn't told.	Aggiunge Modifica in locale al menu di un messaggio: il testo cambia solo sul tuo schermo, finché BACKCORD non si chiude. Discord non ne sa nulla.
+Deleting a message and blocking someone happen at once, without the question first.	Eliminare un messaggio e bloccare qualcuno avvengono subito, senza la domanda di conferma.
+Asks before a reaction goes on an old message, and before every call, even after Don't ask again.	Chiede conferma prima di aggiungere una reazione a un messaggio vecchio e prima di ogni chiamata, anche dopo Non chiedere più.
+Marks a message written in an alphabet you don't read, such as Cyrillic or Arabic, with a small line naming it.	Segna i messaggi scritti in un alfabeto che non leggi, come cirillico o arabo, con una riga piccola che lo nomina.
+Lines that start with > right before their text, as >be me, show green. Discord's quotes, with a space after the >, stay as they are.	Le righe che iniziano con > attaccato al testo, come >be me, diventano verdi. Le citazioni di Discord, con uno spazio dopo il >, restano come sono.
+Messages relayed by bridge bots and webhooks show who wrote them: [TG] Alice becomes Alice, with a TG badge in place of APP.	I messaggi inoltrati da bot ponte e webhook mostrano chi li ha scritti: [TG] Alice diventa Alice, con un badge TG al posto di APP.
+Files received in DMs and group DMs while their chat is loaded are saved by themselves, in a folder per person.	I file ricevuti in DM e gruppi mentre la chat è caricata vengono salvati da soli, in una cartella per persona.
+/color red your text sends the message coloured, in one of Discord's ansi code blocks: gray, red, green, yellow, blue, pink, cyan or white, with bold or underline before the colour if you like.	/color red il tuo testo invia il messaggio colorato, in un blocco di codice ansi di Discord: gray, red, green, yellow, blue, pink, cyan o white, con bold o underline prima del colore se vuoi.
+{quote} is the text with > before each line, {text} the text as it is, {author} the name, {mention} a mention, {time} when it was sent, {link} the message's link, and \n a new line.	{quote} è il testo con > davanti a ogni riga, {text} il testo così com'è, {author} il nome, {mention} una menzione, {time} quando è stato inviato, {link} il link del messaggio e \n un a capo.
+EDITOR	EDITOR
+The command that opens a file and returns when it's closed, such as code --wait, gedit --wait or kitty -e nvim; the draft's file goes after it. None written, BACKCORD uses $VISUAL or $EDITOR, or Notepad on Windows.	Il comando che apre un file e termina quando lo chiudi, come code --wait, gedit --wait o kitty -e nvim; il file della bozza viene aggiunto in fondo. Se è vuoto, BACKCORD usa $VISUAL o $EDITOR, oppure il Blocco note su Windows.
+Apart by commas. Whole words only, whatever their case.	Separate da virgole. Solo parole intere, maiuscole o minuscole non contano.
+COLOUR	COLORE
+WITHOUT ASKING	SENZA CHIEDERE
+Delete a message	Eliminare un messaggio
+Block someone	Bloccare qualcuno
+Pinning a message never asks in BACKCORD.	Fissare un messaggio in BACKCORD non chiede mai conferma.
+ASK BEFORE	CHIEDI PRIMA DI
+Reacting to an old message	Reagire a un messaggio vecchio
+Starting a call	Avviare una chiamata
+OLD AFTER THIS MANY DAYS	VECCHIO DOPO QUESTI GIORNI
+Leaving a group DM always asks in BACKCORD.	Uscire da un gruppo DM in BACKCORD chiede sempre conferma.
+ALPHABETS YOU READ	ALFABETI CHE LEGGI
+None chosen counts as Latin.	Se non ne scegli nessuno vale il latino.
+Latin	Latino
+Cyrillic	Cirillico
+Arabic	Arabo
+Hebrew	Ebraico
+Devanagari	Devanagari
+Chinese	Cinese
+Armenian	Armeno
+Georgian	Georgiano
+Written in the Latin alphabet	Scritto in alfabeto latino
+Written in the Cyrillic alphabet	Scritto in alfabeto cirillico
+Written in the Greek alphabet	Scritto in alfabeto greco
+Written in the Arabic alphabet	Scritto in alfabeto arabo
+Written in the Hebrew alphabet	Scritto in alfabeto ebraico
+Written in Devanagari	Scritto in devanagari
+Written in the Thai alphabet	Scritto in alfabeto thailandese
+Written in Chinese characters	Scritto in caratteri cinesi
+Written in Japanese	Scritto in giapponese
+Written in Korean (Hangul)	Scritto in coreano (hangul)
+Written in the Armenian alphabet	Scritto in alfabeto armeno
+Written in the Georgian alphabet	Scritto in alfabeto georgiano
+BRIDGES	PONTI
+Each bridge as name=badge, apart by commas: [Telegram] Alice, [TG] Alice and Alice (Telegram) all show as Alice with the badge TG. Only bots' and webhooks' messages change.	Ogni ponte come nome=badge, separati da virgole: [Telegram] Alice, [TG] Alice e Alice (Telegram) diventano tutti Alice con il badge TG. Cambiano solo i messaggi di bot e webhook.
+FOLDER	CARTELLA
+Files go to {}	I file vanno in {}
+Each person gets a folder under it, by their name. Only files that arrive while BACKCORD is open and the chat is loaded are saved; yours aren't.	Ogni persona ha una sua cartella lì dentro, con il suo nome. Vengono salvati solo i file che arrivano mentre BACKCORD è aperto e la chat è caricata; i tuoi no.
+Quote	Cita
+Edit Locally	Modifica in locale
+Write in External Editor	Scrivi nell'editor esterno
+External Editor has no editor: write its command in the plug-in's settings.	Editor esterno non ha un editor: scrivi il suo comando nelle impostazioni del plugin.
+Could not open the external editor:	Impossibile aprire l'editor esterno:
+Only you see this text, until BACKCORD closes. Discord and everyone else keep the message as it was sent.	Questo testo lo vedi solo tu, finché BACKCORD non si chiude. Discord e tutti gli altri tengono il messaggio com'è stato inviato.
+As Sent	Com'era
+Edited only for you	Modificato solo per te
+This message is old. Add your reaction to it all the same?	Questo messaggio è vecchio. Aggiungere comunque la tua reazione?

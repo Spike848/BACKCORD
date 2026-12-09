@@ -234,6 +234,8 @@ pub struct App {
     pub look: crate::look_plugins::State,
     /// View Raw's, Decode Base64's or Unit Converter's dialog, while open.
     pub text_tool: Option<crate::text_tools::Shown>,
+    /// The "mp2" plug-ins' dialog, while open (`mp2_actions.rs`).
+    pub mp2: crate::mp2_actions::State,
     /// View Icons: the large pictures already downloaded ahead, once each.
     pub icons_ahead: std::collections::HashSet<String>,
     /// Stream Proof, while on.
@@ -507,6 +509,7 @@ impl App {
             devtools: Default::default(),
             tts_panel: Default::default(),
             sysplus: Default::default(),
+            mp2: Default::default(),
             requests: Vec::new(),
             dirty: false,
             focus_asked: false,
@@ -790,6 +793,7 @@ impl App {
             Message::LinkCheck(event) => crate::link_check::update(self, event),
             Message::Look(event) => crate::look_plugins::update(self, event),
             Message::TextTool(event) => crate::text_tools::update(self, event),
+            Message::Mp2(event) => crate::mp2_actions::update(self, event),
             Message::StatusCycler(event) => crate::status_cycler::update(self, event),
             Message::RiskyTick => crate::risky_tick::tick(self),
             Message::Composing(event) => crate::composing::update(self, event),

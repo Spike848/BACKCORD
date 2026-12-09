@@ -113,13 +113,27 @@ impl Client {
     }
 
     pub fn dispatch(&mut self, action: Action) {
-        let effects = self.app.dispatch(action);
-        self.execute(effects);
+        // Skip Confirmations and Confirm First may answer or hold it.
+        for action in crate::mp2_actions::guard(&self.app.state, action)
+            .into_iter()
+            .flatten()
+        {
+            let effects = self.app.dispatch(action);
+            self.execute(effects);
+        }
     }
 
     pub fn apply(&mut self, event: Event) {
+        if crate::mp2_actions::quiet(&event) {
+            return;
+        }
+        // Auto-Save Files: the files that came with it, saved once it's in.
+        let saves = crate::mp2_actions::arrived(&self.app.state, &event);
         let effects = self.app.apply(event);
         self.execute(effects);
+        for save in saves {
+            self.dispatch(save);
+        }
     }
 
     /// Linking's progress, once linking has started; the window hands each
