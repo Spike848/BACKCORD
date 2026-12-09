@@ -42,6 +42,7 @@ mod live;
 mod marks;
 mod member_lists;
 mod member_search;
+pub mod mq9_auto;
 mod new_servers;
 mod publisher;
 mod quests;

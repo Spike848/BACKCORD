@@ -1278,6 +1278,10 @@ pub struct Prefs {
     /// settings as written, by key.
     pub mq8b_on: BTreeMap<String, bool>,
     pub mq8b_text: BTreeMap<String, String>,
+    /// The plugins of `settings/pages/mq9_plugins.rs`: on, and their
+    /// settings as written, by key.
+    pub mq9_on: BTreeMap<String, bool>,
+    pub mq9_text: BTreeMap<String, String>,
 }
 
 /// When GIFs, animated emoji and stickers play, as Messages' choice.

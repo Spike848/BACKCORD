@@ -853,6 +853,7 @@ impl App {
             Message::Mq6(event) => crate::mq6::update(self, event),
             Message::Mq7(event) => crate::mq7::update(self, event),
             Message::Mq8b(event) => crate::mq8b::update(self, event),
+            Message::Mq9(event) => crate::mq9::update(self, event),
             Message::StatusPlugins(event) => crate::status_plugins::update(self, event),
             Message::Mp4Voice(event) => crate::mp4_voice::update(self, event),
             Message::RiskyNotice(notice) => {

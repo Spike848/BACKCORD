@@ -217,7 +217,8 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::Upscale
         | MenuAct::Grid
         | MenuAct::PopOut
-        | MenuAct::StopWatchingStream => Fold::Top,
+        | MenuAct::StopWatchingStream
+        | MenuAct::Mq9 => Fold::Top,
         MenuAct::ViewReactions
         | MenuAct::NewThread
         | MenuAct::ViewThread

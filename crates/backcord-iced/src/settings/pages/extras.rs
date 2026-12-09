@@ -149,6 +149,8 @@ pub enum Extra {
     Mq7(super::mq7_plugins::Mq7),
     /// One of the "mq8b" plug-ins' settings (`mq8b_plugins.rs`).
     Mq8b(super::mq8b_plugins::Mq8b),
+    /// One of the mq9 plugins' settings (`mq9_plugins.rs`).
+    Mq9(super::mq9_plugins::Mq9),
     /// A status or rich presence plug-in (`presence_plugins.rs`).
     Presence(super::presence_plugins::Plugin),
 }
@@ -198,6 +200,7 @@ const BLOCK_KEYWORDS_ABOUT: &str = "Hides messages that say one of the words you
 pub fn apply_av(prefs: &crate::layout::Prefs) {
     super::risky_plugins::apply(prefs);
     super::mp5_plugins::apply(prefs);
+    crate::mq9::configure(prefs);
     super::tool_plugins::apply(prefs);
     super::presence_plugins::apply(prefs);
     use backcord_core::backcord_discord::{opus, stream_connection};
@@ -934,6 +937,7 @@ impl PluginGroup {
             Pref::Mq6(super::mq6_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Mq7(super::mq7_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Mq8b(super::mq8b_plugins::Setting::On(plugin, _)) => plugin.group(),
+            Pref::Mq9(super::mq9_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Presence(super::presence_plugins::Setting::On(plugin, _)) => plugin.group(),
             _ => return None,
         })
@@ -2394,6 +2398,7 @@ impl<'a> Page<'a> {
         .chain(self.mq6_cards())
         .chain(self.mq7_cards())
         .chain(self.mq8b_cards())
+        .chain(self.mq9_cards())
         .chain(self.presence_cards())
         .flatten()
         .collect();
@@ -2864,6 +2869,7 @@ impl<'a> Page<'a> {
             Extra::Mq6(plugin) => self.mq6_extra(plugin),
             Extra::Mq7(plugin) => self.mq7_extra(plugin),
             Extra::Mq8b(plugin) => self.mq8b_extra(plugin),
+            Extra::Mq9(plugin) => self.mq9_extra(plugin),
             Extra::Presence(plugin) => self.presence_extra(plugin),
             Extra::EmulatePlatforms => {
                 let chosen = prefs.emulated_platform.unwrap_or(0);
