@@ -727,7 +727,9 @@ pub(super) fn rendered(
                 }
                 MentionTarget::Channel(id) => {
                     let guild = server.map_or("", |server| server.id.as_str());
-                    (Target::Channel(discord::room_id(guild, &id)), None)
+                    // Local Edits: the colour chosen here for its name.
+                    let color = backcord_discord::localedit::channel_colour(&id);
+                    (Target::Channel(discord::room_id(guild, &id)), color)
                 }
                 MentionTarget::Everyone => (Target::Everyone, None),
                 MentionTarget::Time { seconds, style } => (Target::Time { seconds, style }, None),

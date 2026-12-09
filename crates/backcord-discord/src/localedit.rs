@@ -5,12 +5,15 @@
 //! publishes it ([`apply`]), so everything that draws a server reads them.
 
 use std::{
-    collections::BTreeMap,
+    borrow::Cow,
+    collections::{BTreeMap, HashMap},
     sync::{
         Arc, PoisonError, RwLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
+
+use serde_json::Value;
 
 use crate::ready::Server;
 
@@ -157,6 +160,10 @@ fn touched() {
 /// and the edits stay kept.
 pub fn set_on(on: bool) {
     if ON.swap(on, Ordering::Relaxed) != on {
+        if !on {
+            // Nothing is shown in Discord's place any more.
+            *SHOWN.write().unwrap_or_else(PoisonError::into_inner) = None;
+        }
         touched();
     }
 }
@@ -225,6 +232,14 @@ pub fn set(kind: Kind, id: &str, edit: Edit) {
         }
         serde_json::to_vec_pretty(kept)
     };
+    // What it showed is noted again as the servers publish.
+    if let Some(shown) = SHOWN
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_mut()
+    {
+        shown.remove(&(kind, id.to_owned()));
+    }
     if let Some(file) = file()
         && let Ok(json) = json
         && let Err(error) = crate::cache::write_bytes(&file, &json)
@@ -266,6 +281,132 @@ pub fn channel_colour(channel: &str) -> Option<u32> {
         .rgb()
 }
 
+/// What the edits show now, by kind and id: the name Discord has and the
+/// one shown in its place, and a role's colour shown; noted as the edits
+/// are laid, for [`real_out`].
+static SHOWN: RwLock<Option<HashMap<(Kind, String), Shown>>> = RwLock::new(None);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Shown {
+    real: String,
+    local: String,
+    colour: Option<u32>,
+}
+
+fn note(kind: Kind, id: &str, real: &str, local: &str, colour: Option<u32>) {
+    SHOWN
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_or_insert_with(HashMap::new)
+        .insert(
+            (kind, id.to_owned()),
+            Shown {
+                real: real.to_owned(),
+                local: local.to_owned(),
+                colour,
+            },
+        );
+}
+
+/// A body about to go to Discord for a server, channel or role, with
+/// nothing of Local Edits in it, whatever the form it came from was
+/// seeded with. Changing the one with `id`: a name or colour that is only
+/// what's shown here is left out, so Discord keeps its own. Making a new
+/// one (no `id`): a name that is one shown here goes as the name Discord
+/// has for it.
+pub fn real_out<'a>(kind: Kind, id: Option<&str>, body: &'a Value) -> Cow<'a, Value> {
+    let shown = SHOWN.read().unwrap_or_else(PoisonError::into_inner);
+    let Some(shown) = shown.as_ref().filter(|shown| !shown.is_empty()) else {
+        return Cow::Borrowed(body);
+    };
+    let Some(name) = body["name"].as_str() else {
+        return match id.and_then(|id| shown.get(&(kind, id.to_owned()))) {
+            Some(known)
+                if known.colour.is_some()
+                    && body["color"].as_u64() == known.colour.map(u64::from) =>
+            {
+                let mut body = body.clone();
+                if let Some(fields) = body.as_object_mut() {
+                    fields.remove("color");
+                    fields.remove("colors");
+                }
+                Cow::Owned(body)
+            }
+            _ => Cow::Borrowed(body),
+        };
+    };
+    match id {
+        Some(id) => {
+            let Some(known) = shown.get(&(kind, id.to_owned())) else {
+                return Cow::Borrowed(body);
+            };
+            let masked_name = known.local != known.real && name == known.local;
+            let masked_colour =
+                known.colour.is_some() && body["color"].as_u64() == known.colour.map(u64::from);
+            if !masked_name && !masked_colour {
+                return Cow::Borrowed(body);
+            }
+            let mut body = body.clone();
+            if let Some(fields) = body.as_object_mut() {
+                if masked_name {
+                    fields.remove("name");
+                }
+                if masked_colour {
+                    fields.remove("color");
+                    fields.remove("colors");
+                }
+            }
+            Cow::Owned(body)
+        }
+        None => {
+            let real = shown
+                .iter()
+                .find(|((known, _), shown)| {
+                    *known == kind && shown.local != shown.real && shown.local == name
+                })
+                .map(|(_, shown)| shown.real.clone());
+            match real {
+                Some(real) => {
+                    let mut body = body.clone();
+                    body["name"] = Value::String(real);
+                    Cow::Owned(body)
+                }
+                None => Cow::Borrowed(body),
+            }
+        }
+    }
+}
+
+/// What a local picture's address starts with: a file chosen on this PC
+/// for a server's icon or banner.
+pub const FILE: &str = "file://";
+/// The kinds of picture file an icon or banner may be.
+pub const PICTURES: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
+
+/// The address kept for a picture file chosen on this PC.
+pub fn file_address(path: &std::path::Path) -> String {
+    format!("{FILE}{}", path.to_string_lossy())
+}
+
+/// The file a picture's address names, when it's one a kept edit has for
+/// an icon or banner and a kind of picture: nothing else on this PC is
+/// read for an address.
+pub fn local_file(address: &str) -> Option<std::path::PathBuf> {
+    let path = std::path::Path::new(address.strip_prefix(FILE)?);
+    let kind = path.extension()?.to_str()?.to_lowercase();
+    if !PICTURES.contains(&kind.as_str()) {
+        return None;
+    }
+    loaded();
+    KEPT.read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()?
+        .servers
+        .values()
+        .any(|edit| edit.icon.trim() == address || edit.banner.trim() == address)
+        .then(|| path.to_owned())
+}
+
 /// Lays the edits kept over `server`, a copy about to be published.
 pub fn apply(server: &mut Server) {
     if !on() {
@@ -282,6 +423,7 @@ fn lay(kept: &Kept, server: &mut Server) {
     let text = |written: &str| Some(written.trim().to_owned()).filter(|text| !text.is_empty());
     if let Some(edit) = kept.servers.get(&server.id) {
         if let Some(name) = text(&edit.name) {
+            note(Kind::Server, &server.id, &server.name, &name, None);
             server.name = name;
         }
         if let Some(icon) = text(&edit.icon) {
@@ -302,18 +444,33 @@ fn lay(kept: &Kept, server: &mut Server) {
             .chain(&mut server.threads)
             .filter(|channel| channel.id == *id)
         {
-            channel.name = edit.shown(&channel.name);
+            let shown = edit.shown(&channel.name);
+            note(Kind::Channel, id, &channel.name, &shown, None);
+            channel.name = shown;
         }
         if server.categories.contains_key(id)
             && let Some(category) = Arc::make_mut(&mut server.categories).get_mut(id)
         {
-            category.name = edit.shown(&category.name);
+            let shown = edit.shown(&category.name);
+            note(Kind::Channel, id, &category.name, &shown, None);
+            category.name = shown;
         }
     }
     for (id, edit) in &kept.roles {
-        if edit.server != server.id || !server.role_names.contains_key(id) {
+        let Some(real) = server
+            .role_names
+            .get(id)
+            .filter(|_| edit.server == server.id)
+        else {
             continue;
-        }
+        };
+        note(
+            Kind::Role,
+            id,
+            real,
+            text(&edit.name).as_deref().unwrap_or(real),
+            edit.rgb(),
+        );
         if let Some(name) = text(&edit.name) {
             Arc::make_mut(&mut server.role_names).insert(id.clone(), name);
         }
@@ -452,6 +609,79 @@ mod tests {
         lay(&kept, &mut other);
         assert_eq!(other.name, "Guild");
         assert_eq!(other.text_channels[0].name, "general");
+    }
+
+    #[test]
+    fn nothing_shown_here_goes_out_to_discord() {
+        use serde_json::json;
+        let mut kept = Kept::default();
+        kept.channels
+            .insert("8810".into(), edit("881", "chat", "", "💬"));
+        kept.roles
+            .insert("8820".into(), edit("881", "Sheriffs", "#abcdef", ""));
+        let mut shown = Server {
+            id: "881".into(),
+            text_channels: vec![Channel {
+                id: "8810".into(),
+                name: "general".into(),
+                ..Channel::default()
+            }],
+            role_names: Arc::new(HashMap::from([("8820".to_owned(), "Mods".to_owned())])),
+            ..Server::default()
+        };
+        lay(&kept, &mut shown);
+        // Changing the channel with the name its form showed: the name
+        // stays Discord's, the rest goes.
+        let body = json!({"name": "💬 chat", "topic": "hi"});
+        assert_eq!(
+            *real_out(Kind::Channel, Some("8810"), &body),
+            json!({"topic": "hi"})
+        );
+        // A name written on purpose goes as it is.
+        let renamed = json!({"name": "lobby"});
+        assert_eq!(*real_out(Kind::Channel, Some("8810"), &renamed), renamed);
+        // A copy made from what's shown takes Discord's name.
+        assert_eq!(
+            *real_out(Kind::Channel, None, &json!({"name": "💬 chat", "type": 0})),
+            json!({"name": "general", "type": 0})
+        );
+        // A role's local name and colour stay here.
+        assert_eq!(
+            *real_out(
+                Kind::Role,
+                Some("8820"),
+                &json!({"name": "Sheriffs", "color": 0x00ab_cdef, "hoist": true})
+            ),
+            json!({"hoist": true})
+        );
+        assert_eq!(
+            *real_out(Kind::Role, Some("8820"), &json!({"color": 0x00ab_cdef})),
+            json!({})
+        );
+        // Another's body is left alone.
+        assert_eq!(*real_out(Kind::Channel, Some("1"), &body), body);
+    }
+
+    #[test]
+    fn only_a_kept_edits_picture_file_is_read() {
+        let address = file_address(std::path::Path::new("/tmp/bc-localedit-icon.PNG"));
+        assert_eq!(local_file(&address), None, "not an edit's yet");
+        set(
+            Kind::Server,
+            "8830",
+            Edit {
+                icon: address.clone(),
+                ..Edit::default()
+            },
+        );
+        assert_eq!(
+            local_file(&address),
+            Some(std::path::PathBuf::from("/tmp/bc-localedit-icon.PNG"))
+        );
+        assert_eq!(local_file("file:///etc/passwd"), None);
+        assert_eq!(local_file("https://example.org/a.png"), None);
+        set(Kind::Server, "8830", Edit::default());
+        assert_eq!(local_file(&address), None);
     }
 
     #[test]

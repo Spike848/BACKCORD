@@ -1176,6 +1176,10 @@ impl Settings {
                 crate::browser::open_folder(&folder.path(cx.client.root()));
             }
             Event::Pref(pref) => {
+                // Local Edits' file dialog, for a server's icon or banner.
+                if let pages::Pref::LocalEdit(pages::localedit::Setting::PickFile(field)) = &pref {
+                    return pages::localedit::pick_file(*field);
+                }
                 self.pref(pref, cx);
                 if self.extra == Some(pages::Extra::CustomActivity) {
                     self.show_activity(cx);

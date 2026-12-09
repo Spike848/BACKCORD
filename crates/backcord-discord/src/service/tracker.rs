@@ -2640,6 +2640,7 @@ impl Tracker {
                         };
                         if edited {
                             crate::localedit::apply(&mut copy);
+                            copy.real = Some(server.clone());
                         }
                         Arc::new(copy)
                     } else {

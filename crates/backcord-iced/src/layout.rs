@@ -962,6 +962,8 @@ pub struct Prefs {
     pub status_alert_people: BTreeMap<String, (String, u8)>,
     pub status_alerts_cooldown: Option<String>,
     pub status_alerts_sound: Option<bool>,
+    /// Status Alerts stay quiet in Do Not Disturb, unless turned off.
+    pub status_alerts_dnd: Option<bool>,
     /// Local Edits: on; and what its dialog is editing, which isn't kept.
     pub local_edits: Option<bool>,
     #[serde(skip)]

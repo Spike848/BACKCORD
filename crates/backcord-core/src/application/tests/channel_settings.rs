@@ -422,3 +422,49 @@ fn a_draft_waits_while_discord_reconnects() {
     assert!(input(&mut app, ChannelInput::Confirm).is_empty());
     assert!(screen(&app).permissions.confirm.is_some());
 }
+
+/// Local Edits show a channel under another name, here only: its settings
+/// and a copy of it start from the name Discord has, so the local one is
+/// never sent back.
+#[test]
+fn a_locally_edited_channel_is_renamed_and_copied_from_its_real_name() {
+    const TALK: &str = "discord:10:4";
+    let mut app = discord_server();
+    // Alice may manage channels, and the server is published as Local
+    // Edits lay it: a copy with the names shown, holding the real one.
+    change_server(&mut app, |server| {
+        let roles = Arc::make_mut(&mut server.roles);
+        *roles.get_mut("20").unwrap() |= permission::MANAGE_CHANNELS;
+    });
+    change_server(&mut app, |server| {
+        let real = Arc::new(server.clone());
+        server.text_channels[1].name = "📰 gazette".into();
+        Arc::make_mut(&mut server.categories)
+            .get_mut("4")
+            .unwrap()
+            .name = "Lobby".into();
+        server.real = Some(real);
+    });
+    let listed = |app: &Application, id: &str| {
+        app.state
+            .rooms
+            .iter()
+            .find(|room| room.id == id)
+            .map(|room| room.name.clone())
+    };
+    assert_eq!(listed(&app, NEWS).as_deref(), Some("📰 gazette"), "shown");
+    assert_eq!(app.channel_title(NEWS), "news");
+    assert_eq!(app.channel_title(TALK), "Talk");
+    // A category's settings open on its name at once: the real one.
+    app.dispatch(Action::OpenChannelSettings(TALK.into()));
+    let (original, draft) = screen(&app).overview.clone().expect("its overview");
+    assert_eq!(
+        (original.name.as_str(), draft.name.as_str()),
+        ("Talk", "Talk")
+    );
+    // A copy of the channel is named after the real one too.
+    app.dispatch(Action::AskChannel(ChannelAsk::Duplicate(NEWS.into())));
+    let dialog = app.state.channel_dialog.as_ref().expect("the dialog");
+    assert_eq!(dialog.name, "news");
+    assert_eq!(dialog.settings.as_ref().unwrap().name, "news");
+}

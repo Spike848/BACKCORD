@@ -6652,6 +6652,13 @@ impl Discord {
     }
 
     async fn fetch(&self, url: &str, limit: usize, queued: bool) -> Result<Vec<u8>> {
+        // Local Edits: a server's icon or banner chosen from this PC.
+        if url.starts_with(crate::localedit::FILE) {
+            let path = crate::localedit::local_file(url).context("not a local picture")?;
+            let bytes = tokio::fs::read(path).await?;
+            anyhow::ensure!(bytes.len() <= limit, "the picture is too large");
+            return Ok(bytes);
+        }
         // An activity names a game's icon by the game until Discord says
         // which picture it is.
         let icon;

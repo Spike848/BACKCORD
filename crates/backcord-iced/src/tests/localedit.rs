@@ -75,6 +75,15 @@ fn status_alerts_keep_the_people_chosen_and_their_events() {
     });
     assert!(shows(&app, "FOR EVERY FRIEND"));
     assert_eq!(app.layout.prefs.status_alerts_friends, Some(true));
+    assert_eq!(
+        app.layout.prefs.status_alerts_dnd, None,
+        "quiet unless chosen"
+    );
+    interact(&mut app, |ui| {
+        ui.click("No alerts while I'm in Do Not Disturb")
+            .expect("the switch");
+    });
+    assert_eq!(stored(&folder)["status_alerts_dnd"], false);
     set(&mut app, Setting::StatusCooldown("45s".into()));
     assert_eq!(stored(&folder)["status_alerts_cooldown"], "45");
     interact(&mut app, |ui| {
@@ -114,6 +123,13 @@ fn a_local_edit_is_written_listed_and_removed() {
     assert!(!shows(&app, "Local icon (picture link)"), "a server's");
     set(&mut app, Setting::Edit(Field::Name, "Sheriffs".into()));
     set(&mut app, Setting::Edit(Field::Colour, "#ff8800".into()));
+    // Written, not kept yet: nothing is saved or shown until Save.
+    assert!(
+        edits::get(Kind::Role, role).is_none(),
+        "a draft until saved"
+    );
+    assert!(shows(&app, "Save"));
+    set(&mut app, Setting::EditSave);
     let kept = edits::get(Kind::Role, role).expect("kept");
     assert_eq!(
         (kept.name.as_str(), kept.rgb()),
@@ -128,10 +144,49 @@ fn a_local_edit_is_written_listed_and_removed() {
     assert!(!shows(&app, "Role · Mods → Sheriffs, #ff8800"));
     // Written again, then removed from the list.
     set(&mut app, Setting::Edit(Field::Name, "Sheriffs".into()));
+    interact(&mut app, |ui| {
+        ui.click("Save").expect("the button");
+    });
     assert!(edits::get(Kind::Role, role).is_some());
     set(&mut app, Setting::EditRemove(Kind::Role, role.into()));
     assert!(edits::get(Kind::Role, role).is_none());
     assert_eq!(app.layout.prefs.localedit_target, None);
     set(&mut app, Setting::EditsOn(false));
     assert_eq!(stored(&folder)["local_edits"], false);
+}
+
+#[test]
+fn a_servers_icon_takes_a_picture_file_and_refuses_another_kind() {
+    let (mut app, _folder) = preview();
+    app.shell.frame.height = 2400.0;
+    crate::window_bar::fit_window(&mut app);
+    let _ = app.update(Message::Settings(Event::Open(Section::Extras)));
+    let server = "990000000000000023";
+    app.layout.prefs.localedit_target = Some(Target {
+        kind: Kind::Server,
+        id: server.into(),
+        edit: Edit {
+            was: "Guild".into(),
+            server: server.into(),
+            ..Edit::default()
+        },
+    });
+    let _ = app.update(Message::Settings(Event::Extra(Some(Extra::LocalEdits))));
+    assert!(shows(&app, "Local icon (picture link)"));
+    assert!(shows(&app, "Choose a picture file…"));
+    set(
+        &mut app,
+        Setting::Picked(Field::Icon, Some("/tmp/bc-n4-notes.txt".into())),
+    );
+    assert!(edits::get(Kind::Server, server).is_none(), "not a picture");
+    set(&mut app, Setting::Picked(Field::Icon, None));
+    set(
+        &mut app,
+        Setting::Picked(Field::Banner, Some("/tmp/bc-n4-banner.webp".into())),
+    );
+    let kept = edits::get(Kind::Server, server).expect("kept at once");
+    assert_eq!(kept.banner, "file:///tmp/bc-n4-banner.webp");
+    assert!(edits::local_file(&kept.banner).is_some());
+    set(&mut app, Setting::EditRemove(Kind::Server, server.into()));
+    assert!(edits::get(Kind::Server, server).is_none());
 }

@@ -1194,6 +1194,15 @@ impl Application {
             Some(known) => (known.name.clone(), known.icon.clone()),
             None => (String::new(), None),
         };
+        // As Discord has them, whatever Local Edits shows here: they seed
+        // what the Server Profile page sends back.
+        let (name, icon) = match self.discord_place(&server) {
+            Some((listed, _, _)) if listed.server.real.is_some() => {
+                let real = listed.server.real();
+                (real.name.clone(), real.icon.clone())
+            }
+            _ => (name, icon),
+        };
         let Some(settings) = self.state.server_settings.as_mut() else {
             return vec![];
         };

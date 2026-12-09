@@ -37,6 +37,8 @@ pub struct StatusAlerts {
     /// How long after telling of someone nothing more tells of them, in
     /// milliseconds; 0 for no wait.
     pub cooldown_ms: u64,
+    /// Nothing tells while this account is in Do Not Disturb.
+    pub quiet_in_dnd: bool,
 }
 
 impl StatusAlerts {
@@ -233,10 +235,18 @@ mod discord {
     /// What Status Alerts tells of between two snapshots, at `now` in Unix
     /// milliseconds: nothing while it's off, while Discord isn't connected
     /// in both, or just after it connects.
-    pub fn watch(earlier: Option<&Snapshot>, snapshot: &Snapshot, now: u64) -> Vec<Told> {
+    pub fn watch(
+        earlier: Option<&Snapshot>,
+        snapshot: &Snapshot,
+        now: u64,
+        do_not_disturb: bool,
+    ) -> Vec<Told> {
         let Some(alerts) = alerts() else {
             return Vec::new();
         };
+        if do_not_disturb && alerts.quiet_in_dnd {
+            return Vec::new();
+        }
         watch_with(&alerts, earlier, snapshot, now)
     }
 
@@ -382,6 +392,7 @@ mod discord {
                 friends: ONLINE,
                 people: HashMap::from([("2".to_owned(), EVERY)]),
                 cooldown_ms: 0,
+                quiet_in_dnd: true,
             };
             let before = snapshot(vec![
                 friend("1", None, None),
@@ -474,6 +485,7 @@ mod tests {
             friends: ONLINE | OFFLINE,
             people: HashMap::from([("7".to_owned(), ACTIVITY)]),
             cooldown_ms: 0,
+            quiet_in_dnd: true,
         };
         assert_eq!(alerts.events("1", true), ONLINE | OFFLINE);
         assert_eq!(alerts.events("1", false), 0);

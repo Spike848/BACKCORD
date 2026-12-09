@@ -71,9 +71,18 @@ pub enum Setting {
     /// The cooldown, in seconds as written.
     StatusCooldown(String),
     StatusSound(bool),
+    /// Nothing tells while this account is in Do Not Disturb.
+    StatusDnd(bool),
     EditsOn(bool),
-    /// A field of what's being edited, as written.
+    /// A field of what's being edited, as written: the draft's, kept only
+    /// once saved.
     Edit(Field, String),
+    /// The draft is kept, and shows.
+    EditSave,
+    /// Choose a picture file for the icon or the banner; and the one
+    /// chosen, none when the dialog was closed.
+    PickFile(Field),
+    Picked(Field, Option<std::path::PathBuf>),
     /// What's being edited shows as Discord has it again.
     EditReset,
     /// A kept edit, or a role of the server being edited, to edit.
@@ -93,7 +102,8 @@ impl Setting {
             | Self::StatusPersonEvent(..)
             | Self::StatusRemove(_)
             | Self::StatusCooldown(_)
-            | Self::StatusSound(_) => PluginGroup::Notifications,
+            | Self::StatusSound(_)
+            | Self::StatusDnd(_) => PluginGroup::Notifications,
             _ => PluginGroup::Servers,
         }
     }
@@ -136,6 +146,7 @@ fn alerts(prefs: &Prefs) -> Option<status::StatusAlerts> {
             .map(|(id, (_, events))| (id.clone(), *events))
             .collect(),
         cooldown_ms: cooldown(prefs).saturating_mul(1000),
+        quiet_in_dnd: prefs.status_alerts_dnd.unwrap_or(true),
     })
 }
 
@@ -193,6 +204,10 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
             prefs.status_alerts_sound = Some(on);
             cx.keep("status_alerts_sound", on);
         }
+        Setting::StatusDnd(on) => {
+            prefs.status_alerts_dnd = Some(on);
+            cx.keep("status_alerts_dnd", on);
+        }
         Setting::EditsOn(on) => {
             prefs.local_edits = Some(on);
             cx.keep("local_edits", on);
@@ -208,9 +223,30 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
                     Field::Colour => &mut edit.colour,
                     Field::Emoji => &mut edit.emoji,
                 } = written;
+            }
+        }
+        Setting::EditSave => {
+            if let Some(target) = &prefs.localedit_target {
                 edits::set(target.kind, &target.id, target.edit.clone());
             }
             cx.request(Request::Changed(Shown::Lists));
+        }
+        // The file dialog opens from Settings' update (`pick_file`).
+        Setting::PickFile(_) | Setting::Picked(_, None) => {}
+        Setting::Picked(field, Some(path)) => {
+            let picture = path
+                .extension()
+                .and_then(|kind| kind.to_str())
+                .is_some_and(|kind| edits::PICTURES.contains(&kind.to_lowercase().as_str()));
+            if picture && let Some(target) = &mut prefs.localedit_target {
+                let address = edits::file_address(&path);
+                match field {
+                    Field::Banner => target.edit.banner = address,
+                    _ => target.edit.icon = address,
+                }
+                edits::set(target.kind, &target.id, target.edit.clone());
+                cx.request(Request::Changed(Shown::Lists));
+            }
         }
         Setting::EditReset => {
             if let Some(target) = &mut prefs.localedit_target {
@@ -382,6 +418,22 @@ pub fn open_edit(app: &mut App, place: &str) -> Task<Message> {
     open(app, Extra::LocalEdits)
 }
 
+/// The file dialog for a server's icon or banner, as Custom Folder Icons
+/// opens its own; what's chosen comes back as [`Setting::Picked`].
+pub fn pick_file(field: Field) -> Task<Message> {
+    Task::perform(
+        async {
+            rfd::AsyncFileDialog::new()
+                .set_title(tr("Choose a Picture"))
+                .add_filter("PNG, JPEG, WebP, GIF", &edits::PICTURES)
+                .pick_file()
+                .await
+                .map(|file| file.path().to_owned())
+        },
+        move |path| pref(Pref::LocalEdit(Setting::Picked(field, path))),
+    )
+}
+
 /// The colour Local Edits gives a listed channel's name, by its room id.
 pub fn channel_ink(room: &str) -> Option<iced::Color> {
     if !edits::on() {
@@ -474,10 +526,17 @@ pub fn status_dialog<'a>(ctx: Ctx<'a>) -> (&'a str, &'a str, Vec<Element<'a, Mes
     );
     parts.push(form::note(
         theme,
-        tr(
-            "Seconds after someone's alert before they notify again; 0 for none. Nothing notifies in Do Not Disturb.",
-        ),
+        tr("Seconds after someone's alert before they notify again; 0 for none."),
     ));
+    let quiet = prefs.status_alerts_dnd.unwrap_or(true);
+    parts.push(
+        switch(
+            tr("No alerts while I'm in Do Not Disturb"),
+            quiet,
+            Some(set(Setting::StatusDnd(!quiet))),
+        )
+        .view(ctx.look),
+    );
     let sound = prefs.status_alerts_sound.unwrap_or(true);
     parts.push(
         switch(
@@ -588,19 +647,39 @@ pub fn edits_dialog<'a>(ctx: Ctx<'a>) -> (&'a str, &'a str, Vec<Element<'a, Mess
                     form::field(theme, id, example, written)
                         .padding([8.0, 10.0])
                         .on_input(move |typed| set(Setting::Edit(field, typed)))
+                        .on_submit(set(Setting::EditSave))
                         .into(),
                 );
+                if matches!(field, Field::Icon | Field::Banner) {
+                    parts.push(button(
+                        "Choose a picture file…",
+                        controls::Kind::Plain,
+                        Setting::PickFile(field),
+                    ));
+                }
             }
+            // Kept once saved: Save lights while the draft differs.
+            let kept = edits::get(target.kind, &target.id);
+            let unsaved = match &kept {
+                Some(kept) => *kept != target.edit,
+                None => !target.edit.is_empty(),
+            };
             parts.push(form::note(
                 theme,
                 tr(
-                    "Shown only on this PC; Discord isn't told. A field left empty stays as Discord has it. Colours are written as #rrggbb.",
+                    "Shown only on this PC once saved (Save, or Enter); Discord isn't told, and what you change on Discord starts from its own names. A field left empty stays as Discord has it. Colours are written as #rrggbb; a picture is a link or a PNG, JPEG, WebP or GIF file.",
                 ),
             ));
             parts.push(
                 row![
+                    Element::from(controls::action(
+                        theme,
+                        tr("Save"),
+                        controls::Kind::Primary,
+                        unsaved.then(|| set(Setting::EditSave)),
+                    )),
                     button("Reset", controls::Kind::Danger, Setting::EditReset),
-                    button("Done", controls::Kind::Plain, Setting::EditDone),
+                    button("Close", controls::Kind::Plain, Setting::EditDone),
                 ]
                 .spacing(8)
                 .into(),

@@ -759,13 +759,16 @@ impl Application {
         self.state.discord_ignored = snapshot.ignored.clone();
         self.state.discord_names = Some(snapshot.names.clone());
         // Status Alerts: what the people watched did since the last
-        // snapshot; none in Do Not Disturb.
-        let status: Vec<Effect> =
-            crate::localedit_status::watch(earlier, &snapshot, crate::clock::now_ms())
-                .into_iter()
-                .filter(|_| !self.state.do_not_disturb())
-                .map(|told| Effect::Notify(self.status_alert(told)))
-                .collect();
+        // snapshot; none in Do Not Disturb unless its settings say so.
+        let status: Vec<Effect> = crate::localedit_status::watch(
+            earlier,
+            &snapshot,
+            crate::clock::now_ms(),
+            self.state.do_not_disturb(),
+        )
+        .into_iter()
+        .map(|told| Effect::Notify(self.status_alert(told)))
+        .collect();
         let mut games = Vec::new();
         if changed(|a, b| Arc::ptr_eq(&a.friend_list, &b.friend_list)) {
             // A friend who starts a game notifies, as Phoenix's Friend

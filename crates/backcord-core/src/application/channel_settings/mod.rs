@@ -335,6 +335,15 @@ impl Application {
 
     /// A channel's or category's name, as the sidebar lists it.
     pub fn channel_title(&self, room: &str) -> String {
+        // As Discord has it, whatever Local Edits shows here: the name
+        // seeds what's sent back (its settings, a copy of it).
+        #[cfg(feature = "discord")]
+        if let Some((server, Some(channel), _)) = self.discord_place(room)
+            && server.server.real.is_some()
+            && let Some(real) = server.server.real_name(channel)
+        {
+            return real.to_owned();
+        }
         if let Some(listed) = self.state.rooms.iter().find(|known| known.id == room) {
             return listed.name.clone();
         }

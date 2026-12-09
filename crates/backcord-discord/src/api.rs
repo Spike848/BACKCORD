@@ -3352,6 +3352,7 @@ impl Api {
     /// the guild, and GUILD_UPDATE.
     pub async fn modify_guild(&self, guild: &str, body: &Value) -> Result<Value> {
         let path = format!("/guilds/{guild}");
+        let body = &*crate::localedit::real_out(crate::localedit::Kind::Server, Some(guild), body);
         self.json(with_json(self.request(Method::PATCH, &path), body))
             .await
     }
@@ -3724,6 +3725,7 @@ impl Api {
     /// answers with the role, and GUILD_ROLE_CREATE.
     pub async fn create_role(&self, guild: &str, body: &Value) -> Result<Value> {
         let path = format!("/guilds/{guild}/roles");
+        let body = &*crate::localedit::real_out(crate::localedit::Kind::Role, None, body);
         self.json(with_json(self.request(Method::POST, &path), body))
             .await
     }
@@ -3732,6 +3734,7 @@ impl Api {
     /// and GUILD_ROLE_UPDATE.
     pub async fn modify_role(&self, guild: &str, role: &str, body: &Value) -> Result<Value> {
         let path = format!("/guilds/{guild}/roles/{role}");
+        let body = &*crate::localedit::real_out(crate::localedit::Kind::Role, Some(role), body);
         self.json(with_json(self.request(Method::PATCH, &path), body))
             .await
     }
@@ -4402,6 +4405,7 @@ impl Api {
     /// object's fields; the new channel object. Discord sends CHANNEL_CREATE.
     pub async fn create_channel(&self, guild: &str, body: &Value) -> Result<Value> {
         let path = format!("/guilds/{guild}/channels");
+        let body = &*crate::localedit::real_out(crate::localedit::Kind::Channel, None, body);
         self.json(with_json(self.request(Method::POST, &path), body))
             .await
     }
@@ -4410,6 +4414,8 @@ impl Api {
     /// sends CHANNEL_UPDATE.
     pub async fn edit_channel(&self, channel: &str, body: &Value) -> Result<()> {
         let path = format!("/channels/{channel}");
+        let body =
+            &*crate::localedit::real_out(crate::localedit::Kind::Channel, Some(channel), body);
         self.json(with_json(self.request(Method::PATCH, &path), body))
             .await
             .map(drop)

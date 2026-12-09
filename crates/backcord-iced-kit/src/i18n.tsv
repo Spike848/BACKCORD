@@ -8595,7 +8595,6 @@ Starts or stops an activity	Inizia o smette un'attività
 Changes custom status	Cambia lo stato personalizzato
 Nobody yet. Right-click someone and choose Status alerts…	Ancora nessuno. Fai clic destro su una persona e scegli "Avvisi di stato…"
 COOLDOWN	PAUSA TRA GLI AVVISI
-Seconds after someone's alert before they notify again; 0 for none. Nothing notifies in Do Not Disturb.	Secondi dopo l'avviso di una persona prima che ne arrivi un altro; 0 per nessuna pausa. In Non disturbare non arriva nulla.
 Play a sound	Riproduci un suono
 {} came online	{} è online
 {} went offline	{} è andato offline
@@ -8614,7 +8613,10 @@ Emoji or symbol before the name	Emoji o simbolo prima del nome
 icon	icona
 banner	banner
 Turn it on to show the edits: what's already kept stays.	Accendilo per mostrare le modifiche: quelle già salvate restano.
-Shown only on this PC; Discord isn't told. A field left empty stays as Discord has it. Colours are written as #rrggbb.	Mostrato solo su questo PC; Discord non lo sa. Un campo lasciato vuoto resta come su Discord. I colori si scrivono come #rrggbb.
 ROLES OF THIS SERVER	RUOLI DI QUESTO SERVER
 Right-click a server, a channel or a category and choose Edit locally… A server's roles are listed here once one of its edits is open.	Fai clic destro su un server, un canale o una categoria e scegli "Modifica in locale…". I ruoli di un server compaiono qui quando una sua modifica è aperta.
 EDITS: {count}	MODIFICHE: {count}
+Seconds after someone's alert before they notify again; 0 for none.	Secondi dopo l'avviso di una persona prima che ne arrivi un altro; 0 per nessuna pausa.
+No alerts while I'm in Do Not Disturb	Nessun avviso mentre sono in Non disturbare
+Shown only on this PC once saved (Save, or Enter); Discord isn't told, and what you change on Discord starts from its own names. A field left empty stays as Discord has it. Colours are written as #rrggbb; a picture is a link or a PNG, JPEG, WebP or GIF file.	Mostrato solo su questo PC dopo il salvataggio (Salva, o Invio); Discord non lo sa, e ciò che modifichi su Discord parte dai suoi nomi veri. Un campo lasciato vuoto resta come su Discord. I colori si scrivono come #rrggbb; un'immagine è un link o un file PNG, JPEG, WebP o GIF.
+Choose a picture file…	Scegli un file immagine…
