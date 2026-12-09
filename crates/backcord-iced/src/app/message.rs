@@ -268,6 +268,8 @@ pub enum Message {
     Mq9(crate::mq9::Event),
     /// The look and access plug-ins' clocks and controller (`mq10.rs`).
     Mq10(crate::mq10::Event),
+    /// The system tools' clocks, buttons and commands (`mq11.rs`).
+    Mq11(crate::mq11::Event),
     /// The status plug-ins' ticks and buttons (`status_plugins.rs`).
     StatusPlugins(crate::status_plugins::Event),
     /// The voice plug-ins' clock (`mp4_voice.rs`).

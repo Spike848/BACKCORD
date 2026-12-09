@@ -1,0 +1,341 @@
+//! What the system tools of `settings/pages/mq11_plugins.rs` do:
+//! Command-Line Actions runs a keybind's action a later start hands over;
+//! Authenticator adds, removes and copies TOTP codes; Memory Ceiling checks
+//! BACKCORD's memory against its ceiling; Startup Integrity Check keeps
+//! `layout.json`'s checked copy; VLESS Tunnel starts Xray-core before
+//! Discord connects.
+
+use std::{path::Path, time::Duration};
+
+use backcord_core::{
+    application::Action as CoreAction, keybinds::Action, mq11_integrity, mq11_memory, mq11_totp,
+    mq11_vless,
+};
+use backcord_iced_kit::i18n::{t, tr};
+use iced::{Subscription, Task};
+
+use crate::app::{App, Message};
+use crate::ctx::Cx;
+use crate::layout::Prefs;
+use crate::settings::mq11_plugins::{self as plugins, Mq11};
+
+/// What their dialogs say, for the moment only.
+pub const TOTP_SAID: &str = "~totp_said";
+pub const MEMORY_SAID: &str = "~memory_said";
+pub const INTEGRITY_SAID: &str = "~integrity_said";
+pub const VLESS_SAID: &str = "~vless_said";
+
+/// The settings file the integrity check keeps a copy of.
+const LAYOUT: &str = "layout.json";
+/// VLESS Tunnel's Xray config, in the data folder.
+const VLESS_CONFIG: &str = "vless-tunnel.json";
+
+/// How a later start's command reaches the running BACKCORD: as a link
+/// under this, the action's name after it. Only BACKCORD's own flags make
+/// one; a link handed from outside is never read as one.
+pub const ACTION_LINK: &str = "backcord:action/";
+
+/// Command-Line Actions' flags, as its dialog lists them.
+pub const CLI_FLAGS: [(&str, &str); 7] = [
+    ("--toggle-mic", "Mute or unmute the microphone"),
+    ("--toggle-deafen", "Deafen or undeafen"),
+    (
+        "--toggle-vad",
+        "Switch between push to talk and voice activity",
+    ),
+    ("--disconnect", "Leave the call"),
+    ("--toggle-camera", "Turn the camera on or off in a call"),
+    ("--show", "Bring the window to the front"),
+    ("--run-shortcut NAME", "Run any keybind's action"),
+];
+
+#[derive(Clone, Debug)]
+pub enum Event {
+    /// Words to the clipboard.
+    Copy(String),
+    /// Authenticator: the key typed added, or one removed; its clock.
+    TotpAdd,
+    TotpRemove(usize),
+    Tick,
+    /// Memory Ceiling's check.
+    MemoryCheck,
+    /// Startup Integrity Check's Copy Now.
+    IntegrityBackup,
+    /// A command a start handed over (`ACTION_LINK`).
+    Run(String),
+}
+
+/// What they keep while BACKCORD runs.
+#[derive(Default)]
+pub struct State {
+    /// Memory Ceiling told once that the peak went past the ceiling.
+    peak_told: bool,
+}
+
+fn on(prefs: &Prefs, plugin: Mq11) -> bool {
+    plugins::is_on(prefs, plugin)
+}
+
+fn say(prefs: &mut Prefs, key: &str, words: String) {
+    prefs.mq11_text.insert(key.to_owned(), words);
+}
+
+/// The ceiling, in MB: `--peak-mb`'s for this run, or Memory Ceiling's.
+pub fn ceiling_mb(prefs: &Prefs) -> Option<u64> {
+    mq11_memory::cli_ceiling().or_else(|| {
+        on(prefs, Mq11::MemoryCeiling)
+            .then(|| {
+                plugins::text_of(prefs, plugins::MEMORY_MB)
+                    .trim()
+                    .parse()
+                    .ok()
+            })
+            .flatten()
+            .filter(|mb: &u64| *mb > 0)
+    })
+}
+
+/// Whether a hard ceiling was set this run, so it's lifted only then.
+static HARD_SET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sets the hard ceiling as Memory Ceiling asks, or lifts one set.
+pub fn apply_ceiling(prefs: &Prefs) {
+    use std::sync::atomic::Ordering;
+    let wanted = ceiling_mb(prefs).filter(|_| {
+        on(prefs, Mq11::MemoryCeiling) && plugins::text_of(prefs, plugins::MEMORY_HARD) == "on"
+    });
+    match wanted {
+        Some(mb) => match mq11_memory::hard_ceiling(Some(mb * 1024 * 1024)) {
+            Ok(()) => HARD_SET.store(true, Ordering::Relaxed),
+            Err(error) => tracing::info!(%error, "Memory Ceiling: no hard ceiling"),
+        },
+        None if HARD_SET.swap(false, Ordering::Relaxed) => {
+            if let Err(error) = mq11_memory::hard_ceiling(None) {
+                tracing::warn!(%error, "Memory Ceiling: could not lift the hard ceiling");
+            }
+        }
+        None => {}
+    }
+}
+
+/// As the window opens, before Discord connects: the integrity check's
+/// copy made, the memory ceiling set, and VLESS Tunnel's Xray started,
+/// whose proxy it gives.
+pub fn start(root: &Path, prefs: &mut Prefs) -> Option<String> {
+    if crate::chatwin::is_child() {
+        return None;
+    }
+    if on(prefs, Mq11::Integrity) {
+        let said = integrity_backup(root);
+        say(prefs, INTEGRITY_SAID, said);
+    }
+    apply_ceiling(prefs);
+    if !on(prefs, Mq11::VlessTunnel) {
+        return None;
+    }
+    let (proxy, said) = match tunnel(root, prefs) {
+        Ok(proxy) => (
+            Some(proxy),
+            tr("Xray is running; Discord goes through it.").to_owned(),
+        ),
+        Err(error) => {
+            tracing::warn!(%error, "VLESS Tunnel didn't start");
+            (None, t(format!("Xray didn't start: {error}")))
+        }
+    };
+    say(prefs, VLESS_SAID, said);
+    proxy
+}
+
+fn tunnel(root: &Path, prefs: &Prefs) -> Result<String, String> {
+    let link = mq11_vless::parse(plugins::text_of(prefs, plugins::VLESS_LINK))?;
+    let port = match plugins::text_of(prefs, plugins::VLESS_PORT).trim() {
+        "" => mq11_vless::DEFAULT_PORT,
+        port => port
+            .parse::<u16>()
+            .ok()
+            .filter(|port| *port > 0)
+            .ok_or("the local port isn't a number from 1 to 65535")?,
+    };
+    let xray = match plugins::text_of(prefs, plugins::VLESS_XRAY).trim() {
+        "" => "xray",
+        path => path.trim_matches('"'),
+    };
+    let config = mq11_vless::xray_config(&link, port);
+    mq11_vless::start(Path::new(xray), &root.join(VLESS_CONFIG), &config, port)
+}
+
+fn integrity_backup(root: &Path) -> String {
+    crate::layout::flush(root);
+    match mq11_integrity::back_up(root, LAYOUT) {
+        Ok(sum) => t(format!(
+            "Copy made at {}, SHA-256 {}…",
+            chrono::Local::now().format("%H:%M"),
+            &sum[..16]
+        )),
+        Err(error) => t(error),
+    }
+}
+
+/// A switch turned: the integrity check's copy made or deleted, the
+/// memory ceiling set or lifted.
+pub fn switched(cx: &mut Cx<'_>, plugin: Mq11, on: bool) {
+    match plugin {
+        Mq11::Integrity => {
+            let root = cx.client.root().to_owned();
+            let said = if on {
+                integrity_backup(&root)
+            } else {
+                mq11_integrity::forget(&root, LAYOUT);
+                String::new()
+            };
+            say(&mut cx.layout.prefs, INTEGRITY_SAID, said);
+        }
+        Mq11::MemoryCeiling => apply_ceiling(&cx.layout.prefs),
+        Mq11::CliActions | Mq11::Authenticator | Mq11::VlessTunnel => {}
+    }
+}
+
+/// Authenticator's clock while its dialog is open, and Memory Ceiling's
+/// check while there's a ceiling.
+pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
+    let prefs = &app.layout.prefs;
+    let mut subscriptions = Vec::new();
+    let dialog = app
+        .win
+        .settings
+        .get()
+        .and_then(|settings| settings.mq11_extra());
+    if on(prefs, Mq11::Authenticator)
+        && dialog == Some(crate::settings::Extra::Mq11(Mq11::Authenticator))
+    {
+        subscriptions
+            .push(iced::time::every(Duration::from_secs(1)).map(|_| Message::Mq11(Event::Tick)));
+    }
+    if ceiling_mb(prefs).is_some() && !crate::chatwin::is_child() {
+        subscriptions.push(
+            iced::time::every(Duration::from_secs(5)).map(|_| Message::Mq11(Event::MemoryCheck)),
+        );
+    }
+    subscriptions
+}
+
+pub fn update(app: &mut App, event: Event) -> Task<Message> {
+    match event {
+        Event::Copy(words) => iced::clipboard::write(words),
+        Event::Tick => Task::none(),
+        Event::TotpAdd => {
+            let prefs = &mut app.layout.prefs;
+            let name = plugins::text_of(prefs, plugins::TOTP_NAME).to_owned();
+            let secret = plugins::text_of(prefs, plugins::TOTP_SECRET).to_owned();
+            match mq11_totp::Key::new(&name, &secret) {
+                Some(key) => {
+                    let mut keys = mq11_totp::keys(plugins::text_of(prefs, plugins::TOTP_KEYS));
+                    keys.push(key);
+                    say(prefs, plugins::TOTP_KEYS, mq11_totp::kept(&keys));
+                    say(prefs, plugins::TOTP_NAME, String::new());
+                    say(prefs, plugins::TOTP_SECRET, String::new());
+                    say(prefs, TOTP_SAID, String::new());
+                    plugins::keep_text(app.client.root(), &app.layout.prefs);
+                }
+                None => say(
+                    prefs,
+                    TOTP_SAID,
+                    tr("That isn't a key: paste the setup key in letters A-Z and digits 2-7, or an otpauth://totp link.").to_owned(),
+                ),
+            }
+            app.sync()
+        }
+        Event::TotpRemove(index) => {
+            let prefs = &mut app.layout.prefs;
+            let mut keys = mq11_totp::keys(plugins::text_of(prefs, plugins::TOTP_KEYS));
+            if index < keys.len() {
+                keys.remove(index);
+                say(prefs, plugins::TOTP_KEYS, mq11_totp::kept(&keys));
+                plugins::keep_text(app.client.root(), &app.layout.prefs);
+            }
+            app.sync()
+        }
+        Event::MemoryCheck => {
+            let Some(ceiling) = ceiling_mb(&app.layout.prefs) else {
+                return Task::none();
+            };
+            let Some(reading) = mq11_memory::read() else {
+                return Task::none();
+            };
+            let now = mq11_memory::megabytes(reading.now);
+            let peak = mq11_memory::megabytes(reading.peak);
+            if now > ceiling {
+                backcord_core::memory::trim();
+            }
+            let said = if peak > ceiling {
+                t(format!(
+                    "The peak, {peak} MB, went past the ceiling of {ceiling} MB."
+                ))
+            } else {
+                t(format!(
+                    "The peak, {peak} MB, is under the ceiling of {ceiling} MB."
+                ))
+            };
+            say(&mut app.layout.prefs, MEMORY_SAID, said);
+            if peak > ceiling && !app.mq11.peak_told {
+                app.mq11.peak_told = true;
+                app.client.dispatch(CoreAction::Notice(t(format!(
+                    "BACKCORD's memory peaked at {peak} MB, over its ceiling of {ceiling} MB."
+                ))));
+                return app.sync();
+            }
+            Task::none()
+        }
+        Event::IntegrityBackup => {
+            if !on(&app.layout.prefs, Mq11::Integrity) {
+                return Task::none();
+            }
+            let said = integrity_backup(app.client.root());
+            say(&mut app.layout.prefs, INTEGRITY_SAID, said);
+            app.sync()
+        }
+        Event::Run(link) => run(app, &link),
+    }
+}
+
+/// Whether `link` is a command, not a place to open.
+pub fn is_action(link: &str) -> bool {
+    link.starts_with(ACTION_LINK)
+}
+
+/// The keybind action a command names: its own name, as `toggle_mute`
+/// or `toggle-mute`.
+pub fn action_named(name: &str) -> Option<Action> {
+    let name = name.trim().replace('-', "_").to_ascii_lowercase();
+    let action: Action = serde_json::from_value(serde_json::Value::String(name)).ok()?;
+    (action != Action::Unassigned && !action.holds()).then_some(action)
+}
+
+/// Runs a command a start handed over, while Command-Line Actions is on.
+fn run(app: &mut App, link: &str) -> Task<Message> {
+    if !on(&app.layout.prefs, Mq11::CliActions) {
+        tracing::info!("a command came from the command line; Command-Line Actions is off");
+        return Task::none();
+    }
+    let Some(action) = link.strip_prefix(ACTION_LINK).and_then(action_named) else {
+        tracing::warn!("the command line named no action BACKCORD has");
+        return Task::none();
+    };
+    tracing::info!(?action, "running a command from the command line");
+    crate::keybinds::run_action(app, action)
+}
+
+/// A command handed to this start: taken out of the link to open, and
+/// run once the window has settled.
+pub fn take_start_action(app: &mut App) -> Task<Message> {
+    match app.shell.pending_link.take_if(|link| is_action(link)) {
+        Some(link) => crate::after(Duration::from_secs(3), Message::Mq11(Event::Run(link))),
+        None => Task::none(),
+    }
+}
+
+/// `--repair`: puts `layout.json`'s checked copy back in `root`.
+pub fn repair(root: &Path) -> Result<(), String> {
+    mq11_integrity::repair(root, LAYOUT)
+}

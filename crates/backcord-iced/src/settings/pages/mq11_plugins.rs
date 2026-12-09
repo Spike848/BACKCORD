@@ -1,0 +1,391 @@
+//! System tools other clients have, in Plugins: Command-Line Actions,
+//! Authenticator, Memory Ceiling, Startup Integrity Check and VLESS Tunnel
+//! (`mq11.rs` does their work). Each is off unless turned on. Their
+//! switches and settings are kept in `layout.json` as `mq11_on` and
+//! `mq11_text`, by key; what's only for the moment (a key starting with
+//! `~`) isn't kept.
+
+use backcord_iced_kit::i18n::{t, tr};
+use iced::{
+    Element,
+    widget::{row, text},
+};
+
+use super::extras::{Card, Extra, PluginGroup};
+use super::{Pref, pref};
+use crate::controls::{Kind, action};
+use crate::settings::Page;
+use crate::{
+    app::Message,
+    ctx::Cx,
+    form::{self, switch},
+    layout::Prefs,
+    mq11::{self, Event},
+};
+
+/// One of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mq11 {
+    CliActions,
+    Authenticator,
+    MemoryCeiling,
+    Integrity,
+    VlessTunnel,
+}
+
+impl Mq11 {
+    pub const ALL: [Mq11; 5] = [
+        Mq11::CliActions,
+        Mq11::Authenticator,
+        Mq11::MemoryCeiling,
+        Mq11::Integrity,
+        Mq11::VlessTunnel,
+    ];
+
+    /// Its key in `mq11_on`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Mq11::CliActions => "cli_actions",
+            Mq11::Authenticator => "authenticator",
+            Mq11::MemoryCeiling => "memory_ceiling",
+            Mq11::Integrity => "startup_integrity",
+            Mq11::VlessTunnel => "vless_tunnel",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Mq11::CliActions => "Command-Line Actions",
+            Mq11::Authenticator => "Authenticator",
+            Mq11::MemoryCeiling => "Memory Ceiling",
+            Mq11::Integrity => "Startup Integrity Check",
+            Mq11::VlessTunnel => "VLESS Tunnel",
+        }
+    }
+
+    /// What it does.
+    pub fn about(self) -> &'static str {
+        match self {
+            Mq11::CliActions => {
+                "Lets other apps and scripts act on the running BACKCORD from the command line: backcord --toggle-mic, --toggle-deafen, --toggle-vad, --disconnect or --run-shortcut with any keybind's action."
+            }
+            Mq11::Authenticator => {
+                "Keeps your two-factor (TOTP) keys and shows their 6-digit codes with the seconds left, each copied with a click, as an authenticator app does."
+            }
+            Mq11::MemoryCeiling => {
+                "Watches BACKCORD's memory and its peak against a ceiling you set: over it, BACKCORD hands memory back to the system, and on Windows a hard ceiling can hold it there."
+            }
+            Mq11::Integrity => {
+                "Keeps a SHA-256-checked copy of your settings file, and at start puts it back if the file is missing, empty or broken. backcord --repair puts it back on demand."
+            }
+            Mq11::VlessTunnel => {
+                "Reaches Discord through your own VLESS server where your provider blocks it: BACKCORD starts Xray-core with your vless:// link and goes through it, from the next start."
+            }
+        }
+    }
+
+    pub fn group(self) -> PluginGroup {
+        PluginGroup::Tools
+    }
+}
+
+/// Whether `plugin` is on.
+pub fn is_on(prefs: &Prefs, plugin: Mq11) -> bool {
+    prefs.mq11_on.get(plugin.key()).copied().unwrap_or(false)
+}
+
+/// A setting as written.
+pub fn text_of<'p>(prefs: &'p Prefs, key: &str) -> &'p str {
+    prefs.mq11_text.get(key).map_or("", String::as_str)
+}
+
+/// Authenticator's keys, one a line; the name and secret being typed.
+pub const TOTP_KEYS: &str = "totp_keys";
+pub const TOTP_NAME: &str = "~totp_name";
+pub const TOTP_SECRET: &str = "~totp_secret";
+/// Memory Ceiling's ceiling in MB, and its hard ceiling ("on").
+pub const MEMORY_MB: &str = "memory_mb";
+pub const MEMORY_HARD: &str = "memory_hard";
+/// VLESS Tunnel's link, Xray's program and the local port.
+pub const VLESS_LINK: &str = "vless_link";
+pub const VLESS_XRAY: &str = "vless_xray";
+pub const VLESS_PORT: &str = "vless_port";
+
+/// A setting changed.
+#[derive(Clone, Debug)]
+pub enum Setting {
+    On(Mq11, bool),
+    Text(&'static str, String),
+}
+
+pub fn set(setting: Setting, cx: &mut Cx<'_>) {
+    let prefs = &mut cx.layout.prefs;
+    match setting {
+        Setting::On(plugin, on) => {
+            prefs.mq11_on.insert(plugin.key().to_owned(), on);
+            cx.keep("mq11_on", &cx.layout.prefs.mq11_on);
+            mq11::switched(cx, plugin, on);
+        }
+        Setting::Text(key, written) => {
+            prefs.mq11_text.insert(key.to_owned(), written);
+            if !key.starts_with('~') {
+                keep_text(cx.client.root(), &cx.layout.prefs);
+            }
+            if key == MEMORY_MB || key == MEMORY_HARD {
+                mq11::apply_ceiling(&cx.layout.prefs);
+            }
+        }
+    }
+}
+
+/// Keeps `mq11_text` but what's only for the moment.
+pub fn keep_text(root: &std::path::Path, prefs: &Prefs) {
+    let kept: std::collections::BTreeMap<&String, &String> = prefs
+        .mq11_text
+        .iter()
+        .filter(|(key, _)| !key.starts_with('~'))
+        .collect();
+    crate::layout::store(root, "mq11_text", kept);
+}
+
+/// A field of a dialog: its key in `mq11_text`, what it shows empty.
+fn field<'a>(
+    theme: &crate::theme::Theme,
+    prefs: &'a Prefs,
+    key: &'static str,
+    example: &'a str,
+) -> iced::widget::TextInput<'a, Message> {
+    form::field(theme, key, example, text_of(prefs, key))
+        .on_input(move |typed| pref(Pref::Mq11(Setting::Text(key, typed))))
+}
+
+impl<'a> Page<'a> {
+    /// Their cards.
+    pub(super) fn mq11_cards(self) -> Vec<Option<Card<'a>>> {
+        let prefs = &self.cx.layout.prefs;
+        Mq11::ALL
+            .iter()
+            .map(|plugin| {
+                let on = is_on(prefs, *plugin);
+                self.plugin(
+                    tr(plugin.name()),
+                    tr(plugin.about()),
+                    on,
+                    Pref::Mq11(Setting::On(*plugin, !on)),
+                    Some(Extra::Mq11(*plugin)),
+                )
+            })
+            .collect()
+    }
+
+    /// One's settings, as its dialog shows them.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one dialog for each of five plugins, each short"
+    )]
+    pub(super) fn mq11_extra(
+        self,
+        plugin: Mq11,
+    ) -> (&'static str, &'static str, Vec<Element<'a, Message>>) {
+        let theme = self.cx.look.theme;
+        let prefs = &self.cx.layout.prefs;
+        let on = is_on(prefs, plugin);
+        let small = |words: String| -> Element<'a, Message> {
+            text(words).size(13).color(theme.secondary).into()
+        };
+        let mut options: Vec<Element<'a, Message>> = Vec::new();
+        if !on {
+            options.push(form::note(theme, tr("Turn it on to use this.")));
+        }
+        match plugin {
+            Mq11::CliActions => {
+                options.push(form::heading(theme, tr("COMMANDS")));
+                for (flag, what) in mq11::CLI_FLAGS {
+                    options.push(small(format!("{flag}  —  {}", tr(what))));
+                }
+                options.push(form::note(
+                    theme,
+                    tr("--run-shortcut takes a keybind's action by name, such as toggle_mute, toggle_stream_proof, toggle_camera, save_clip or show_window. Without a BACKCORD running, the command starts one and acts once it's open. Off, a running BACKCORD ignores these commands. --minimized starts in the tray as --background does, and --demo opens the preview with sample data."),
+                ));
+            }
+            Mq11::Authenticator => {
+                let now = backcord_core::clock::now_ms() / 1000;
+                let keys = backcord_core::mq11_totp::keys(text_of(prefs, TOTP_KEYS));
+                options.push(form::heading(theme, tr("CODES")));
+                if keys.is_empty() {
+                    options.push(small(tr("No keys yet.").to_owned()));
+                }
+                for (index, key) in keys.iter().enumerate() {
+                    let Some((code, left)) = key.code(now) else {
+                        continue;
+                    };
+                    let shown = if code.len() == 6 {
+                        format!("{} {}", &code[..3], &code[3..])
+                    } else {
+                        code.clone()
+                    };
+                    options.push(
+                        row![
+                            text(key.name.clone()).size(14).width(iced::Length::Fill),
+                            text(shown).size(20).color(theme.text),
+                            text(t(format!("{left} s"))).size(13).color(theme.secondary),
+                            action(
+                                theme,
+                                tr("Copy"),
+                                Kind::Plain,
+                                on.then(|| Message::Mq11(Event::Copy(code.clone()))),
+                            ),
+                            action(
+                                theme,
+                                tr("Remove"),
+                                Kind::Plain,
+                                Some(Message::Mq11(Event::TotpRemove(index))),
+                            ),
+                        ]
+                        .spacing(10)
+                        .align_y(iced::Alignment::Center)
+                        .into(),
+                    );
+                }
+                options.push(form::heading(theme, tr("ADD A KEY")));
+                options.push(field(theme, prefs, TOTP_NAME, tr("Name, such as GitHub")).into());
+                options.push(
+                    field(
+                        theme,
+                        prefs,
+                        TOTP_SECRET,
+                        tr("Secret key, or an otpauth:// link"),
+                    )
+                    .secure(true)
+                    .into(),
+                );
+                let said = text_of(prefs, mq11::TOTP_SAID);
+                if !said.is_empty() {
+                    options.push(small(said.to_owned()));
+                }
+                options.push(
+                    action(
+                        theme,
+                        tr("Add"),
+                        Kind::Primary,
+                        (!text_of(prefs, TOTP_SECRET).trim().is_empty())
+                            .then_some(Message::Mq11(Event::TotpAdd)),
+                    )
+                    .into(),
+                );
+                options.push(form::note(
+                    theme,
+                    tr("The secret is the setup key a site shows beside its QR code. The keys are kept in BACKCORD's settings file on this PC, unencrypted, as a phone app keeps them: anyone with that file can make your codes."),
+                ));
+            }
+            Mq11::MemoryCeiling => {
+                options.push(form::heading(theme, tr("CEILING")));
+                options.push(field(theme, prefs, MEMORY_MB, tr("MB, such as 400")).into());
+                let hard = text_of(prefs, MEMORY_HARD) == "on";
+                options.push(
+                    switch(
+                        tr("Hard ceiling (Windows)"),
+                        hard,
+                        Some(pref(Pref::Mq11(Setting::Text(
+                            MEMORY_HARD,
+                            if hard { String::new() } else { "on".into() },
+                        )))),
+                    )
+                    .view(self.cx.look),
+                );
+                if let Some(reading) = backcord_core::mq11_memory::read() {
+                    use backcord_core::mq11_memory::megabytes;
+                    options.push(small(t(format!(
+                        "Now {} MB, peak {} MB",
+                        megabytes(reading.now),
+                        megabytes(reading.peak)
+                    ))));
+                }
+                let said = text_of(prefs, mq11::MEMORY_SAID);
+                if !said.is_empty() {
+                    options.push(small(said.to_owned()));
+                }
+                options.push(form::note(
+                    theme,
+                    tr("Checked every 5 seconds. Over the ceiling, BACKCORD hands back the memory it isn't using, and tells you once when its peak goes past it. The hard ceiling makes Windows page out whatever is over it, which can slow BACKCORD down. backcord --peak-mb N sets a ceiling for one run, and on closing ends with an error if the peak went past it."),
+                ));
+            }
+            Mq11::Integrity => {
+                options.push(form::heading(theme, tr("COPY")));
+                let said = text_of(prefs, mq11::INTEGRITY_SAID);
+                options.push(small(if said.is_empty() {
+                    tr("No copy yet.").to_owned()
+                } else {
+                    said.to_owned()
+                }));
+                options.push(
+                    action(
+                        theme,
+                        tr("Copy Now"),
+                        Kind::Primary,
+                        on.then_some(Message::Mq11(Event::IntegrityBackup)),
+                    )
+                    .into(),
+                );
+                options.push(form::note(
+                    theme,
+                    tr("A copy of layout.json, which holds your settings, is made at each start and with Copy Now, with its SHA-256 beside it. When BACKCORD starts and the file is missing, empty or not readable, the copy is put back if its SHA-256 still matches. Turning this off deletes the copy."),
+                ));
+            }
+            Mq11::VlessTunnel => {
+                options.push(form::heading(theme, tr("SERVER")));
+                options.push(
+                    field(theme, prefs, VLESS_LINK, "vless://…")
+                        .secure(true)
+                        .into(),
+                );
+                options.push(form::heading(theme, tr("XRAY-CORE")));
+                options.push(
+                    field(
+                        theme,
+                        prefs,
+                        VLESS_XRAY,
+                        tr("Path to xray.exe (empty: xray on the PATH)"),
+                    )
+                    .into(),
+                );
+                options
+                    .push(field(theme, prefs, VLESS_PORT, tr("Local port (empty: 10808)")).into());
+                let link = text_of(prefs, VLESS_LINK);
+                if !link.trim().is_empty()
+                    && let Err(error) = backcord_core::mq11_vless::parse(link)
+                {
+                    options.push(small(t(error)));
+                }
+                let said = text_of(prefs, mq11::VLESS_SAID);
+                if !said.is_empty() {
+                    options.push(small(said.to_owned()));
+                }
+                options.push(form::note(
+                    theme,
+                    tr("Takes effect at the next start, in place of Security's proxy. Get Xray-core from its project's releases; BACKCORD writes its config to vless-tunnel.json in its data folder, starts it with a SOCKS5 door on this PC only, and stops it on closing. Messages, pictures and the gateway go through it; voice may not."),
+                ));
+            }
+        }
+        (tr(plugin.name()), tr(plugin.about()), options)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_one_starts_off_with_a_key_of_its_own() {
+        let mut prefs = Prefs::default();
+        let mut keys: Vec<&str> = Mq11::ALL.iter().map(|plugin| plugin.key()).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), Mq11::ALL.len());
+        for plugin in Mq11::ALL {
+            assert!(!is_on(&prefs, plugin), "{plugin:?} starts off");
+            prefs.mq11_on.insert(plugin.key().to_owned(), true);
+            assert!(is_on(&prefs, plugin));
+        }
+    }
+}

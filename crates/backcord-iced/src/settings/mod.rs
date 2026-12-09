@@ -73,6 +73,7 @@ pub use pages::mq7_plugins;
 pub use pages::mq8b_plugins;
 pub use pages::mq9_plugins;
 pub use pages::mq10_plugins;
+pub use pages::mq11_plugins;
 pub use pages::people_plus;
 pub use pages::presence_plugins;
 pub use pages::profile_plugins;
@@ -2032,6 +2033,13 @@ pub struct Build {
 impl Settings {
     /// The feature whose settings' dialog is open, if any.
     pub fn extra_open(&self) -> Option<pages::Extra> {
+        self.extra
+    }
+}
+
+impl Settings {
+    /// The plugin whose settings' dialog is open (`mq11.rs`'s clock).
+    pub fn mq11_extra(&self) -> Option<pages::Extra> {
         self.extra
     }
 }

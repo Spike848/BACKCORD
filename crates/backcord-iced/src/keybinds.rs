@@ -255,6 +255,12 @@ fn toggled(app: &mut App, action: Action) -> Task<Message> {
     }
 }
 
+/// A keybind's action run from elsewhere, as its key going down runs it
+/// (Command-Line Actions, `mq11.rs`).
+pub(crate) fn run_action(app: &mut App, action: Action) -> Task<Message> {
+    toggled(app, action)
+}
+
 /// This account is in a call, connected or connecting.
 fn in_call(app: &App) -> bool {
     app.client.state().voice.active()

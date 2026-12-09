@@ -23,6 +23,7 @@ mod icon;
 mod instance;
 #[cfg(feature = "desktop")]
 mod keybinds;
+mod mq11_cli;
 #[cfg(feature = "desktop")]
 mod notify;
 #[cfg(feature = "desktop")]
@@ -104,6 +105,12 @@ fn main() -> Result<()> {
     let renderer = renderer_argument(&mut arguments)?;
     let background = flag_argument(&mut arguments, "--background");
     let safe_mode = flag_argument(&mut arguments, "--safe-mode");
+    // Command-Line Actions, --minimized, --demo, --repair and --peak-mb.
+    let asked = mq11_cli::take(&mut arguments)?;
+    let background = background || asked.minimized;
+    if let Some(mb) = asked.peak_mb {
+        backcord_core::mq11_memory::set_cli_ceiling(mb);
+    }
     let account = account_argument(&mut arguments)?;
     let mut links: Vec<String> = handed.clone().ok().flatten().into_iter().collect();
     if !arguments
@@ -148,6 +155,19 @@ fn main() -> Result<()> {
         }
         written
     });
+    if asked.action.is_some() && open_link.is_some() {
+        bail!("specify a Discord link or an action, not both");
+    }
+    let open_link = asked.action.clone().or(open_link);
+    #[cfg(feature = "desktop")]
+    if asked.repair
+        && let Some(directory) = data_directory(&arguments)
+    {
+        match backcord_iced::mq11_repair(&directory) {
+            Ok(()) => println!("--repair: the settings' checked copy is back."),
+            Err(error) => eprintln!("--repair: {error}"),
+        }
+    }
     backcord_core::init_tls()?;
     // What a portable update put aside, once the BACKCORD it replaced ends.
     #[cfg(feature = "desktop")]
@@ -172,7 +192,7 @@ fn main() -> Result<()> {
         arguments: &arguments,
         open_link,
     };
-    match arguments.as_slice() {
+    let outcome = match arguments.as_slice() {
         [] => launch(runtime, backcord_core::default_directory()?, false, start),
         [argument] if argument == "--preview" => {
             launch(runtime, backcord_core::default_directory()?, true, start)
@@ -224,7 +244,11 @@ fn main() -> Result<()> {
             Ok(())
         }
         _ => bail!("unknown argument; run backcord --help"),
-    }
+    };
+    // VLESS Tunnel's Xray stops with BACKCORD; --peak-mb is checked.
+    backcord_core::mq11_vless::stop();
+    outcome?;
+    backcord_core::mq11_memory::verify_cli_peak().map_err(anyhow::Error::msg)
 }
 
 /// Whether BACKCORD's output reaches someone: a file or pipe it was given, or
@@ -272,6 +296,11 @@ fn help() -> String {
     } else {
         "This build has no window; only the commands below that need none run.\n"
     };
+    let mq11 = if cfg!(feature = "desktop") {
+        mq11_cli::HELP
+    } else {
+        ""
+    };
     let links = if cfg!(feature = "desktop") {
         " | --release-discord-links"
     } else {
@@ -287,7 +316,7 @@ fn help() -> String {
          \x20      backcord session recover --key-stdin [--data-dir PATH]\n\
          \x20      backcord session logout [--data-dir PATH]\n\
          \n\
-         {window}\
+         {window}{mq11}\
          --preview opens local sample conversations without connecting to Matrix.\n\
          --smoke-test checks the linked stack without signing in or opening audio devices.\n\
          --version prints which build this is: its version, whether it is a stable release, a nightly or a development build, and its commit.\n\

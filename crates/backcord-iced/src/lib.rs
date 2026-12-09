@@ -89,6 +89,7 @@ mod mq8b;
 mod mq9;
 mod mq10;
 mod mq10_pad;
+mod mq11;
 mod slot;
 mod sysplus_awake;
 mod sysplus_safe;
@@ -383,7 +384,10 @@ pub fn run(
         background: options.background
             && !options.preview
             && restore
-            && options.open_link.is_none(),
+            && options
+                .open_link
+                .as_deref()
+                .is_none_or(crate::mq11::is_action),
         link: options.open_link.filter(|_| !options.preview),
         gpu_failed: plan.failed,
         crash_report: options.crash_report.filter(|_| !options.preview),
@@ -485,3 +489,13 @@ impl iced::Executor for Exec {
 }
 
 pub(crate) use backcord_iced_kit::timer::after;
+
+/// `--repair`: Startup Integrity Check's checked copy of `layout.json`
+/// put back in `root` (`mq11.rs`).
+pub fn mq11_repair(root: &std::path::Path) -> Result<(), String> {
+    mq11::repair(root)
+}
+
+/// What a command-line action is handed to the running BACKCORD as, its
+/// action's name after it (Command-Line Actions, `mq11.rs`).
+pub const MQ11_ACTION_LINK: &str = mq11::ACTION_LINK;
