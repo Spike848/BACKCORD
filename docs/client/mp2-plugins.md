@@ -1,0 +1,32 @@
+# The "mp2" plug-ins
+
+Twelve small plug-ins, each a card in Settings → Plugins, off unless turned
+on. Their switches are kept in `layout.json` as `mp2_on`, their settings as
+`mp2_text`, both by key (`settings/pages/mp2_plugins.rs`). What they are set
+to is one `mp2_text::Config`, made again as a setting changes and read where
+it's needed.
+
+| Card | What it does | Where |
+| --- | --- | --- |
+| ANSI Colours | An `ansi` code block shows its escape codes' colours, grounds, bold and underline. | `markdown::parse`, `mp2_text::ansi_runs` |
+| Colour Text | `/color red text` is sent as the `ansi` block that shows it coloured. | `composer.rs`, `mp2_text::coloured` |
+| Greentext | A line starting with `>` right before its text shows green. | `mp2_text::greentext` |
+| Highlight Words | The words chosen are coloured in messages, as whole words. | `mp2_text::highlight_words` |
+| Script Badge | A message mostly in a script not among those read gets a small line naming it. | `mp2_text::script_badge` |
+| Bridge Names | A bot's or webhook's "[TG] Alice" shows as Alice with a TG badge in APP's place. | `message/mod.rs`, `mp2_text::bridged` |
+| Custom Quote | Quote, in a message's menu, writes it in the composer in the format chosen. | `mp2_actions::menu_act`, `mp2_text::quote` |
+| Edit Messages Locally | Edit Locally, in a message's menu, changes its text on this screen until BACKCORD closes. | `mp2_actions`, `timeline/rows.rs` |
+| External Editor | Write in External Editor, in the composer's + menu, opens the draft in an editor and takes back what it leaves. | `mp2_actions::open_editor` |
+| Skip Confirmations | Deleting a message and blocking someone don't ask. | `mp2_actions::guard` |
+| Confirm First | A reaction on an old message, and every call, ask first. | `mp2_actions::guard` |
+| Auto-Save Files | Files that come in a DM or group DM while its chat is loaded are saved in a folder per person. | `mp2_actions::arrived` |
+
+The text plug-ins work on a message's body once it's laid out
+(`mp2_text::dress`, from `timeline::rows::body_of`), so a change to their
+settings lays the rows out again. Skip Confirmations and Confirm First stand
+between the window and the core in `Client::dispatch`: `guard` answers a
+question at once, or holds the action until the plug-in's own dialog is
+answered. Auto-Save Files looks at each `Event::Timeline` of a direct room
+in `Client::apply` and asks the core to save the files of other people's
+messages sent since BACKCORD started, through `Action::SaveAttachment`; it
+doesn't tell of each file saved.

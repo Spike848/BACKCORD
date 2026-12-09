@@ -602,6 +602,7 @@ mod menus;
 mod message_log;
 mod mod_view;
 mod mp1;
+mod mp2;
 mod navigation;
 mod notify_plugins;
 mod people;

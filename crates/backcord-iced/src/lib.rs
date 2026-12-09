@@ -59,6 +59,8 @@ mod conversation;
 mod ctx;
 mod desktop;
 mod devtools;
+mod mp2_actions;
+mod mp2_text;
 mod slot;
 mod sysplus_awake;
 mod sysplus_safe;

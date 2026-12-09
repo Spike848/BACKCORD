@@ -1224,6 +1224,10 @@ pub struct Prefs {
     /// does unless turned off).
     pub sysplus_keep_awake: Option<bool>,
     pub sysplus_awake_display: Option<bool>,
+    /// The "mp2" plug-ins' switches and settings as written, by key
+    /// (`settings/pages/mp2_plugins.rs`).
+    pub mp2_on: BTreeMap<String, bool>,
+    pub mp2_text: BTreeMap<String, String>,
 }
 
 /// When GIFs, animated emoji and stickers play, as Messages' choice.

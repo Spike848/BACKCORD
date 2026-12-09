@@ -364,6 +364,8 @@ pub enum MenuAct {
     /// A row of the message and server plug-ins', by its `key`
     /// (`server_plugins::menu_act`).
     ServerPlugin,
+    /// A row of the "mp2" plug-ins', by its `key` (`mp2_actions::menu_act`).
+    Mp2,
 }
 
 #[derive(Clone)]
@@ -947,6 +949,7 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
             Icon::EyeOff,
         ));
     }
+    rows.extend(crate::mp2_actions::message_rows(app, &message));
     if !state.preview {
         for (tool, label, icon) in crate::text_tools::rows(&message.body) {
             rows.push(row(
@@ -1231,6 +1234,7 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
         }
         MenuAct::BotCommand => crate::mod_tools::write_command(app, &row.key),
         MenuAct::ServerPlugin => crate::server_plugins::menu_act(app, &row.key, menu.at, focus),
+        MenuAct::Mp2 => crate::mp2_actions::menu_act(app, &row.key, menu.item.clone(), focus),
         MenuAct::TogglePinTab | MenuAct::CloseTab => {
             let index = row.key.parse().unwrap_or(usize::MAX);
             let event = if row.act == MenuAct::CloseTab {
@@ -1733,6 +1737,7 @@ pub fn act(
         | MenuAct::VoiceAll(_)
         | MenuAct::BotCommand
         | MenuAct::ServerPlugin
+        | MenuAct::Mp2
         | MenuAct::RemoveReactions
         | MenuAct::Remind
         // A section's header, which `choose` unfolds.

@@ -1021,9 +1021,19 @@ fn author_line<'a>(
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let cosmetics = ctx.state.cosmetics;
+    // Bridge Names: a relayed message's author apart from its bridge, whose
+    // badge stands in APP's place.
+    let bridged = message
+        .bot
+        .then(crate::mp2_text::config)
+        .filter(|config| config.bridge)
+        .and_then(|config| crate::mp2_text::bridged(&config.origins, &message.author));
+    let author = bridged
+        .as_ref()
+        .map_or(message.author.as_str(), |(author, _)| author);
     let style = looks::name_look(
         cosmetics.style(message.style.as_deref()),
-        &message.author,
+        author,
         ctx.in_server,
         theme.dark,
     );
@@ -1045,7 +1055,7 @@ fn author_line<'a>(
     };
     let font = style_font(style.as_ref().and_then(crate::looks::NameLook::font), 500);
     let shown = shown_name(
-        &message.author,
+        author,
         style.as_ref().and_then(crate::looks::NameLook::font),
     )
     .into_owned();
@@ -1191,7 +1201,9 @@ fn author_line<'a>(
     if let Some(platforms) = ctx.platforms(&message.sender, 14, 1.0) {
         line = line.push(platforms);
     }
-    if message.bot {
+    if let Some((_, badge)) = bridged {
+        line = line.push(crate::mp2_actions::origin_tag(badge));
+    } else if message.bot {
         line = line.push(ctx.bot_tag(1.0));
     } else if ctx
         .post_author

@@ -60,6 +60,8 @@ pub struct Run {
     pub highlight: bool,
     /// In a code block, what the code is, which colours it.
     pub tint: Option<crate::highlight::Tint>,
+    /// ANSI Colours: the ground an `ansi` block's code asks for, `0xrrggbb`.
+    pub ground: Option<u32>,
 }
 
 /// Whether a coloured link is a mention drawn on a pill: a person's, a
@@ -199,6 +201,7 @@ impl Run {
             && self.hidden == other.hidden
             && self.highlight == other.highlight
             && self.tint == other.tint
+            && self.ground == other.ground
             && self.emoji.is_none()
             && other.emoji.is_none()
     }
@@ -386,6 +389,20 @@ pub fn parse(
                 .runs
                 .first()
                 .map_or("", |run| fence_language(markdown, run.start));
+            if language.eq_ignore_ascii_case("ansi") && crate::mp2_text::ansi_on() {
+                parts.push(Part {
+                    shape: Shape::Code,
+                    quoted: block.quoted,
+                    quote_start: block.quoted && !(index > 0 && split[index - 1].quoted),
+                    quote_end: block.quoted
+                        && !split.get(index + 1).is_some_and(|next| next.quoted),
+                    margin: spacing(&split, index).0,
+                    padding: spacing(&split, index).1,
+                    runs: crate::mp2_text::ansi_runs(&typed),
+                    table: None,
+                });
+                continue;
+            }
             crate::highlight::stretches(language, &typed)
                 .into_iter()
                 .map(|(range, tint)| Run {
@@ -952,6 +969,7 @@ fn inline(markdown: &str) -> Vec<Run> {
             emoji: None,
             highlight: false,
             tint: None,
+            ground: None,
         };
         match runs.last_mut() {
             Some(last) if last.same_style(&run) => last.text.push_str(text),
@@ -1247,7 +1265,14 @@ impl<'c> crate::ctx::Ctx<'c> {
     pub fn run_span<'a>(self, run: &'a Run, ink: Color) -> Span<'a, &'a str, Font> {
         let theme = self.look.theme;
         let font = if run.code {
-            Font::MONOSPACE
+            Font {
+                weight: if run.bold {
+                    iced::font::Weight::Bold
+                } else {
+                    Font::MONOSPACE.weight
+                },
+                ..Font::MONOSPACE
+            }
         } else {
             Font {
                 style: if run.italic {
@@ -1397,7 +1422,9 @@ impl<'c> crate::ctx::Ctx<'c> {
                         }
                         match part.shape {
                             Shape::Heading(_) => span.font(BOLD),
-                            Shape::Code => span.background(Color::TRANSPARENT),
+                            Shape::Code => span.background(
+                                run.ground.map_or(Color::TRANSPARENT, crate::style::hex),
+                            ),
                             _ => span,
                         }
                     })

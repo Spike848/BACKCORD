@@ -219,6 +219,8 @@ pub enum Message {
     /// View Raw's, Decode Base64's and Unit Converter's dialog
     /// (`text_tools.rs`).
     TextTool(crate::text_tools::Event),
+    /// The "mp2" plug-ins' dialog and editor (`mp2_actions.rs`).
+    Mp2(crate::mp2_actions::Event),
     StatusCycler(crate::status_cycler::Event),
     /// The risky plug-ins' tick; see `crate::risky_tick`.
     RiskyTick,

@@ -222,11 +222,22 @@ pub fn body_of(
     let body = if let Some(notice) = &message.notice {
         markdown::notice(message, notice, text, muted)
     } else if !message.formatted {
-        markdown::plain(&message.body)
+        let mp2 = crate::mp2_text::config();
+        let local = crate::mp2_text::local_text(&mp2, message);
+        let mut body = markdown::plain(local.unwrap_or(&message.body));
+        crate::mp2_text::dress(&mut body, &mp2, local.is_some());
+        body
     } else {
+        // Edit Messages Locally: its own text, whose mentions are as typed.
+        let mp2 = crate::mp2_text::config();
+        let local = crate::mp2_text::local_text(&mp2, message);
         let mut body = markdown::parse(
-            &message.body,
-            &message.mentions,
+            local.unwrap_or(&message.body),
+            if local.is_some() {
+                &[]
+            } else {
+                &message.mentions
+            },
             mention,
             &message.item,
             &revealed,
@@ -246,6 +257,7 @@ pub fn body_of(
         if backcord_core::extras::highlights_urls() {
             markdown::highlight_urls(&mut body);
         }
+        crate::mp2_text::dress(&mut body, &mp2, local.is_some());
         body
     };
     // Zalgo Filter and Hide Embed Links, in Plugins.
