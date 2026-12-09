@@ -260,6 +260,8 @@ pub enum Message {
     /// Soundboard Log's, Voice Priority Ducking's and Network Diagnostic's
     /// buttons and answers (`mq6.rs`).
     Mq6(crate::mq6::Event),
+    /// Place Sounds' files and packs, and the like (`mq7.rs`).
+    Mq7(crate::mq7::Event),
     /// The status plug-ins' ticks and buttons (`status_plugins.rs`).
     StatusPlugins(crate::status_plugins::Event),
     /// The voice plug-ins' clock (`mp4_voice.rs`).

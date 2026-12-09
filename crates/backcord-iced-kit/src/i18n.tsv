@@ -9381,3 +9381,55 @@ The router gives a new port for each destination: direct connections mostly fail
 UDP works, NAT kind unknown	L'UDP funziona, tipo di NAT sconosciuto
 Only one STUN server answered, so the kind of NAT couldn't be told. Run it again.	Ha risposto un solo server STUN, quindi non si è potuto capire il tipo di NAT. Riprova.
 The check stopped before it ended.	Il controllo si è fermato prima di finire.
+Stream Crop	Ritaglio stream
+Camera Image	Immagine della camera
+Place Sounds	Suoni per persona e luogo
+Trophies	Trofei
+Taskbar Call Buttons	Pulsanti chiamata nella taskbar
+Cuts a stream you watch to another shape, such as 4:3 or 21:9, or to fill its tile, in place of the bars beside it. The wheel still zooms it and a drag moves it.	Ritaglia uno stream che guardi su un'altra forma, come 4:3 o 21:9, o fino a riempire il riquadro, al posto delle bande ai lati. La rotella continua a ingrandirlo e il trascinamento a spostarlo.
+Sliders for your camera's exposure and saturation, as you see it and as it's sent in calls.	Cursori per esposizione e saturazione della tua camera, come la vedi e come viene inviata in chiamata.
+A notification sound of its own for a person, a server or a channel, chosen in its menu; all of them can be shared as a pack, in one file.	Un suono di notifica proprio per una persona, un server o un canale, scelto dal suo menu; tutti insieme si condividono come pacchetto, in un solo file.
+Trophies from Bronze to Platinum for what you do in BACKCORD: messages, time in calls, days in a row. Kept on this PC; a code compares yours with a friend's.	Trofei da Bronzo a Platino per quello che fai in BACKCORD: messaggi, tempo in chiamata, giorni di fila. Restano su questo PC; un codice confronta i tuoi con quelli di un amico.
+On Windows, buttons for Mute, Deafen, Camera and Disconnect under the window's preview in the taskbar, while you're in a call.	Su Windows, pulsanti Muto, Silenzia audio, Camera e Disconnetti sotto l'anteprima della finestra nella taskbar, mentre sei in chiamata.
+SHAPE	FORMA
+Fill the tile	Riempi il riquadro
+Cut cameras too	Ritaglia anche le camere
+The picture's middle is kept and its edges cut. It's only how you see it: nothing changes for the others.	Resta il centro dell'immagine e i bordi vengono tagliati. È solo come la vedi tu: per gli altri non cambia nulla.
+Exposure	Esposizione
+Saturation	Saturazione
+They change the picture BACKCORD sends, not the camera's own settings: see it in the camera's preview or in a call. At 0 the saturation films in grey.	Cambiano l'immagine che BACKCORD invia, non le impostazioni della camera: guardala nell'anteprima della camera o in chiamata. Con la saturazione a 0 riprende in grigio.
+Right-click a person, a server, a channel or a DM and choose Notification Sound. A person's sound comes first, then the channel's, then the server's; anywhere else the usual sound plays.	Fai clic destro su una persona, un server, un canale o un DM e scegli Suono di notifica. Vale prima il suono della persona, poi quello del canale, poi quello del server; altrove suona quello solito.
+None chosen yet.	Nessuno scelto per ora.
+PACK	PACCHETTO
+Export Pack	Esporta pacchetto
+Import Pack	Importa pacchetto
+A pack is one file with every sound above and whose it is: whoever imports it gets them for the same people, servers and channels.	Un pacchetto è un solo file con tutti i suoni qui sopra e di chi sono: chi lo importa li ottiene per le stesse persone, server e canali.
+There's no sound to export yet.	Non c'è ancora nessun suono da esportare.
+{} sounds exported.	{} suoni esportati.
+{} sounds imported.	{} suoni importati.
+That file isn't a sound pack.	Quel file non è un pacchetto di suoni.
+Notification Sound	Suono di notifica
+Choose a File…	Scegli un file…
+Usual Sound	Suono solito
+YOUR TROPHIES	I TUOI TROFEI
+{}: {}	{}: {}
+  ·  friend: {}	  ·  amico: {}
+Days in a row now: {}	Giorni di fila adesso: {}
+COMPARE WITH A FRIEND	CONFRONTA CON UN AMICO
+Copy My Code	Copia il mio codice
+Paste a friend's code here	Incolla qui il codice di un amico
+Nothing is sent anywhere: send your code to a friend yourself, and paste theirs to see their trophies beside yours. Counting starts when this is turned on.	Non viene inviato nulla: manda tu il codice a un amico e incolla il suo per vedere i suoi trofei accanto ai tuoi. Il conteggio parte da quando lo attivi.
+Trophy earned: {} ({})	Trofeo ottenuto: {} ({})
+Chatterbox	Chiacchierone
+Voice Regular	Habitué della voce
+Loyal	Fedele
+On a Roll	Inarrestabile
+Explorer	Esploratore
+Sociable	Socievole
+Messages sent	Messaggi inviati
+Minutes spent in calls	Minuti passati in chiamata
+Days BACKCORD was used	Giorni in cui hai usato BACKCORD
+Longest run of days in a row	Serie più lunga di giorni di fila
+Servers joined at once	Server in cui sei contemporaneamente
+Friends at once	Amici contemporaneamente
+No trophy yet	Ancora nessun trofeo

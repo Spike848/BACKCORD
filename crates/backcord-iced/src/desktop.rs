@@ -125,6 +125,46 @@ pub enum Heard {
     Updates,
     /// Files dragged over the window, where winit doesn't follow them.
     Drag(Drag),
+    /// Taskbar Call Buttons: one of them was clicked.
+    Thumbar(ThumbarButton),
+}
+
+/// What Taskbar Call Buttons' buttons show, in a call: whether Mute and
+/// Deafen are on, and the camera where the call has one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Thumbar {
+    pub muted: bool,
+    pub deafened: bool,
+    pub camera: Option<bool>,
+}
+
+/// One of those buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThumbarButton {
+    Mute,
+    Deafen,
+    Camera,
+    Disconnect,
+}
+
+impl ThumbarButton {
+    /// What it does now, in the language BACKCORD shows.
+    pub fn label(self, shown: Thumbar) -> &'static str {
+        backcord_iced_kit::i18n::tr(match (self, shown) {
+            (Self::Mute, Thumbar { muted: true, .. }) => "Unmute",
+            (Self::Mute, _) => "Mute",
+            (Self::Deafen, Thumbar { deafened: true, .. }) => "Undeafen",
+            (Self::Deafen, _) => "Deafen",
+            (
+                Self::Camera,
+                Thumbar {
+                    camera: Some(true), ..
+                },
+            ) => "Turn off camera",
+            (Self::Camera, _) => "Turn on camera",
+            (Self::Disconnect, _) => "Disconnect",
+        })
+    }
 }
 
 /// A drag of files over the window, as the root crate's `drop.rs` follows it.
@@ -260,6 +300,9 @@ pub trait Desktop: Send + Sync {
     /// The number on BACKCORD's taskbar or dock icon, as Discord's badge:
     /// the mentions and unread DMs waiting; 0 takes it away.
     fn taskbar_badge(&self, _count: u64) {}
+    /// Taskbar Call Buttons: the buttons under the window's preview in
+    /// Windows' taskbar, as `shown` says; none takes them away.
+    fn thumbar(&self, _shown: Option<Thumbar>) {}
     /// Keep Awake in Calls: keeps the system from sleeping while idle, and
     /// with `true` the display on too; none lets both go again.
     fn keep_awake(&self, _wanted: Option<bool>) {}

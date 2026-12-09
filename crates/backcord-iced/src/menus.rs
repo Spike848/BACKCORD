@@ -382,6 +382,9 @@ pub enum MenuAct {
     /// Colour Labels' row and its colours, by the row's `key`
     /// (`mp3_labels::chosen`).
     Mp3Label,
+    /// Place Sounds' row and what it offers, by the row's `key`
+    /// (`mq7::menu_act`).
+    Mq7Sound,
 }
 
 #[derive(Clone)]
@@ -1263,6 +1266,7 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             crate::mp3_labels::chosen(app, &row.key);
             focus
         }
+        MenuAct::Mq7Sound => crate::mq7::menu_act(app, &row.key, focus),
         MenuAct::TogglePinTab | MenuAct::CloseTab => {
             let index = row.key.parse().unwrap_or(usize::MAX);
             let event = if row.act == MenuAct::CloseTab {
@@ -1774,6 +1778,7 @@ pub fn act(
         | MenuAct::Mq2
         | MenuAct::Mq3
         | MenuAct::Mp3Label
+        | MenuAct::Mq7Sound
         | MenuAct::RemoveReactions
         | MenuAct::Remind
         // A section's header, which `choose` unfolds.

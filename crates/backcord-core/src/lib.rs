@@ -136,6 +136,8 @@ pub mod mq5_mpris;
 pub mod mq5_regex;
 pub mod mq6_duck;
 pub mod mq6_nat;
+pub mod mq7_camera;
+pub mod mq7_notify;
 pub mod narrator;
 pub mod people_plus;
 pub mod perf;

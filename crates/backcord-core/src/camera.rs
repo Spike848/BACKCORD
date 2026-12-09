@@ -321,6 +321,8 @@ impl Camera {
     /// As [`Self::open`], with pictures at most `size`: a camera filming
     /// larger is scaled down to fit. The test pattern keeps its own size.
     pub fn open_at(id: Option<&str>, size: Size, sink: Sink) -> Result<Self> {
+        // Camera Image: its exposure and saturation, on every picture.
+        let sink = crate::mq7_camera::adjusting(sink);
         if let Some(file) = virtual_file() {
             return Self::virtual_camera(&file, size, sink);
         }

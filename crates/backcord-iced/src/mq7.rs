@@ -1,0 +1,833 @@
+//! What the plug-ins of `settings/pages/mq7_plugins.rs` do: Stream Crop
+//! says what shape a watched stream is cut to; Place Sounds keeps a
+//! notification sound for a person, a server or a channel, plays it and
+//! shares them as a pack; Trophies counts what's done in BACKCORD; and
+//! Taskbar Call Buttons tells the desktop what its buttons show. Camera
+//! Image is the core's (`backcord_core::mq7_camera`).
+
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+use backcord_core::{application::Action, sounds::Sound};
+use backcord_iced_kit::i18n::{t, tr};
+use iced::Task;
+
+use crate::app::{App, Message};
+use crate::desktop::{Thumbar, ThumbarButton};
+use crate::layout::Prefs;
+use crate::menus::{MenuAct, MenuRow};
+use crate::settings::mq7_plugins::{self as plugins, Mq7};
+
+/// What Place Sounds' dialog says of the last pack: for the moment only.
+pub const PACK_SAID: &str = "~pack_said";
+/// What a place's sound is kept under, before its id: the file's name in
+/// the data folder's sounds, a bar, and the name it was chosen by.
+const SOUND: &str = "sound:";
+/// A pack's mark, and the most one may weigh.
+const PACK_MARK: &str = "backcord_sound_pack";
+const PACK_LARGEST: u64 = 96 * 1024 * 1024;
+/// Trophies' counts are kept under this and each one's name; the run of
+/// days going now, and the last day counted (days since the year 1).
+const TROPHY: &str = "trophy:";
+pub const STREAK: &str = "trophy:streak";
+const LAST_DAY: &str = "trophy:last";
+/// How often Trophies looks at the day, the servers and the friends.
+const LOOK_EVERY: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Debug)]
+pub enum Event {
+    /// Camera Image: both sliders back to the camera's own.
+    CameraReset,
+    /// Place Sounds: choose a file for the place; the file copied in; play
+    /// the place's sound; take it away.
+    SoundPick(String),
+    SoundCopied(String, Option<Result<crate::layout::ChosenSound, String>>),
+    SoundPlay(String),
+    SoundClear(String),
+    /// Its pack: write one, read one, what was read (each place and what
+    /// it keeps), and what to say of either.
+    PackExport,
+    PackImport,
+    PackRead(Option<Result<Vec<(String, String)>, String>>),
+    PackSaid(Option<String>),
+    /// Words to the clipboard.
+    Copy(String),
+}
+
+/// What they keep while BACKCORD runs.
+#[derive(Default)]
+pub struct State {
+    /// Trophies: since when the call's time is uncounted, the part of a
+    /// minute left over, and when the day is looked at next.
+    voice_since: Option<Instant>,
+    voice_left: Duration,
+    look_due: Option<Instant>,
+    /// Taskbar Call Buttons: what the desktop was last told.
+    thumbar: Option<Option<Thumbar>>,
+}
+
+fn on(prefs: &Prefs, plugin: Mq7) -> bool {
+    plugins::is_on(prefs, plugin)
+}
+
+/// Writes a setting and keeps it; empty takes it away.
+fn put(app: &mut App, key: &str, written: String) {
+    if written.is_empty() {
+        app.layout.prefs.mq7_text.remove(key);
+    } else {
+        app.layout.prefs.mq7_text.insert(key.to_owned(), written);
+    }
+    if !key.starts_with('~') {
+        plugins::keep_text(app.client.root(), &app.layout.prefs);
+    }
+}
+
+// Stream Crop.
+
+/// A shape as written, `4:3`, as width over height; 0, the tile's own,
+/// for anything else.
+pub fn shape(written: &str) -> f32 {
+    written
+        .split_once(':')
+        .and_then(|(width, height)| {
+            let (width, height): (f32, f32) = (width.parse().ok()?, height.parse().ok()?);
+            (width > 0.0 && height > 0.0).then_some(width / height)
+        })
+        .unwrap_or(0.0)
+}
+
+/// What a video is cut to: a stream watched while Stream Crop is on, and
+/// a camera too where that's chosen.
+pub fn crop(prefs: &Prefs, stream: bool, camera: bool) -> Option<f32> {
+    let cut = on(prefs, Mq7::StreamCrop)
+        && (stream || camera && plugins::text_of(prefs, plugins::CROP_CAMERAS) == "on");
+    cut.then(|| shape(plugins::text_of(prefs, plugins::CROP_SHAPE)))
+}
+
+// Place Sounds.
+
+/// The sounds chosen: each place's id, its file and the name it had.
+pub fn place_sounds(prefs: &Prefs) -> Vec<(&str, &str, &str)> {
+    prefs
+        .mq7_text
+        .iter()
+        .filter_map(|(key, kept)| {
+            let (file, name) = kept.split_once('|')?;
+            Some((key.strip_prefix(SOUND)?, file, name))
+        })
+        .collect()
+}
+
+/// The file of the place `id`'s sound, in the data folder `root`.
+fn sound_file(prefs: &Prefs, root: &Path, id: &str) -> Option<PathBuf> {
+    let kept = prefs.mq7_text.get(&format!("{SOUND}{id}"))?;
+    let (file, _) = kept.split_once('|')?;
+    // A name only: nothing outside the sounds' folder.
+    (!file.is_empty() && !file.contains(['/', '\\']) && file != "..")
+        .then(|| root.join(backcord_core::sounds::FOLDER).join(file))
+}
+
+/// The sound for a notification in `room` by `author`, in `server`:
+/// the person's, else the channel's, else the server's.
+pub fn sound_for(
+    prefs: &Prefs,
+    root: &Path,
+    author: Option<&str>,
+    room: &str,
+    server: Option<&str>,
+) -> Option<PathBuf> {
+    if !on(prefs, Mq7::PlaceSounds) {
+        return None;
+    }
+    [author, Some(room), server]
+        .into_iter()
+        .flatten()
+        .find_map(|id| sound_file(prefs, root, id))
+}
+
+/// Plays the sound of its own that a notification in `room` has, as loud
+/// as `sound` would be; false when it has none, and the usual one plays.
+pub fn play_for(app: &App, room: &str, sound: Sound) -> bool {
+    let prefs = &app.layout.prefs;
+    if !on(prefs, Mq7::PlaceSounds) {
+        return false;
+    }
+    let state = app.client.state();
+    let server = state
+        .servers
+        .iter()
+        .find(|server| server.channels.iter().any(|channel| channel == room));
+    let author = backcord_core::mq7_notify::author(room);
+    let root = app.client.root();
+    let Some(file) = sound_for(
+        prefs,
+        root,
+        author.as_deref(),
+        room,
+        server.map(|server| server.id.as_str()),
+    ) else {
+        return false;
+    };
+    if crate::call::audible(app, sound) {
+        backcord_core::sounds::play(
+            root,
+            Some(file),
+            sound,
+            app.layout.voice.sound_gain(sound),
+            state.voice.speaker.as_deref(),
+        );
+    }
+    true
+}
+
+/// What the place `id` is called: a server's or a channel's name, a
+/// friend's, else the id.
+pub fn place_name(state: &backcord_core::application::AppState, id: &str) -> String {
+    if let Some(server) = state.servers.iter().find(|server| server.id == id) {
+        return server.name.clone();
+    }
+    if let Some(room) = state.rooms.iter().find(|room| room.id == id) {
+        return if room.direct {
+            room.name.clone()
+        } else {
+            format!("#{}", room.name)
+        };
+    }
+    state
+        .friends
+        .iter()
+        .find(|friend| friend.id == id)
+        .map_or_else(|| id.to_owned(), |friend| friend.name.clone())
+}
+
+/// Place Sounds' row in the menu of the person, server, channel or DM
+/// `id`: choose a file, hear it, or go back to the usual sound.
+pub fn sound_rows(prefs: &Prefs, id: &str) -> Vec<MenuRow> {
+    if !on(prefs, Mq7::PlaceSounds) || id.is_empty() || id.contains('|') {
+        return Vec::new();
+    }
+    let chosen = prefs
+        .mq7_text
+        .get(&format!("{SOUND}{id}"))
+        .and_then(|kept| kept.split_once('|'))
+        .map(|(_, name)| name.to_owned());
+    let has = chosen.is_some();
+    let submenu = vec![
+        MenuRow::plain(MenuAct::Mq7Sound, tr("Choose a File…")).key(format!("{id}|pick")),
+        MenuRow {
+            disabled: !has,
+            ..MenuRow::plain(MenuAct::Mq7Sound, tr("Play")).key(format!("{id}|play"))
+        },
+        MenuRow {
+            disabled: !has,
+            ..MenuRow::plain(MenuAct::Mq7Sound, tr("Usual Sound")).key(format!("{id}|clear"))
+        },
+    ];
+    vec![MenuRow {
+        separated: true,
+        subtitle: chosen.map(Into::into),
+        submenu,
+        ..MenuRow::new(
+            MenuAct::Mq7Sound,
+            tr("Notification Sound"),
+            crate::pictures::Icon::Bell,
+        )
+    }]
+}
+
+/// A row of that submenu was chosen: `key` is the place's id, a bar and
+/// what to do.
+pub fn menu_act(app: &mut App, key: &str, focus: Task<Message>) -> Task<Message> {
+    let Some((id, act)) = key.rsplit_once('|') else {
+        return focus;
+    };
+    let event = match act {
+        "pick" => Event::SoundPick(id.to_owned()),
+        "play" => Event::SoundPlay(id.to_owned()),
+        "clear" => Event::SoundClear(id.to_owned()),
+        _ => return focus,
+    };
+    Task::batch([focus, update(app, event)])
+}
+
+/// Takes the sound of the place `id` away, and its file.
+fn clear_sound(app: &mut App, id: &str) {
+    if let Some(file) = sound_file(&app.layout.prefs, app.client.root(), id) {
+        std::fs::remove_file(file).ok();
+    }
+    put(app, &format!("{SOUND}{id}"), String::new());
+}
+
+/// A pack of `sounds` (each place's id, its file and its name), as its
+/// file's text.
+fn pack(sounds: &[(String, PathBuf, String)]) -> Result<String, String> {
+    let mut packed = Vec::new();
+    for (id, file, name) in sounds {
+        let data = std::fs::read(file).map_err(|error| format!("{name}: {error}"))?;
+        packed.push(serde_json::json!({
+            "id": id,
+            "name": name,
+            "data": crate::backdrop::base64(&data),
+        }));
+    }
+    Ok(serde_json::json!({ PACK_MARK: 1, "sounds": packed }).to_string())
+}
+
+/// Reads a pack's text and copies its sounds into the data folder
+/// `root`: each place's id and what's kept for it. A sound that can't
+/// be played, or is too large, is left out.
+fn unpack(root: &Path, text: &[u8]) -> Result<Vec<(String, String)>, String> {
+    let not_one = || "That file isn't a sound pack.".to_owned();
+    let pack: serde_json::Value = serde_json::from_slice(text).map_err(|_| not_one())?;
+    if pack[PACK_MARK].as_u64() != Some(1) {
+        return Err(not_one());
+    }
+    let sounds = pack["sounds"].as_array().ok_or_else(not_one)?;
+    let folder = root.join(backcord_core::sounds::FOLDER);
+    std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let mut read = Vec::new();
+    for (index, sound) in sounds.iter().enumerate() {
+        let (Some(id), Some(data)) = (sound["id"].as_str(), sound["data"].as_str()) else {
+            continue;
+        };
+        if id.is_empty() || id.len() > 96 || id.contains(['|', '\n']) {
+            continue;
+        }
+        let Some(data) = crate::backdrop::unbase64(data) else {
+            continue;
+        };
+        if data.len() > backcord_core::sounds::LARGEST_FILE
+            || backcord_core::sounds::check(&data).is_err()
+        {
+            continue;
+        }
+        let name: String = sound["name"]
+            .as_str()
+            .unwrap_or("sound")
+            .chars()
+            .filter(|c| *c != '|' && !c.is_control())
+            .take(80)
+            .collect();
+        let extension = name
+            .rsplit_once('.')
+            .map(|(_, extension)| extension.to_ascii_lowercase())
+            .filter(|extension| {
+                !extension.is_empty()
+                    && extension.len() <= 4
+                    && extension.chars().all(|c| c.is_ascii_alphanumeric())
+            })
+            .unwrap_or_else(|| "mp3".to_owned());
+        let file = format!("mq7-{stamp}-{index}.{extension}");
+        std::fs::write(folder.join(&file), &data).map_err(|error| error.to_string())?;
+        read.push((id.to_owned(), format!("{file}|{name}")));
+    }
+    Ok(read)
+}
+
+// Trophies.
+
+/// A trophy: its name, what earns it, what its count is kept under, and
+/// the counts that earn Bronze, Silver, Gold and Platinum.
+pub struct Trophy {
+    pub name: &'static str,
+    pub about: &'static str,
+    counter: &'static str,
+    letter: char,
+    pub steps: [u64; 4],
+}
+
+pub const TROPHIES: [Trophy; 6] = [
+    Trophy {
+        name: "Chatterbox",
+        about: "Messages sent",
+        counter: "messages",
+        letter: 'm',
+        steps: [10, 100, 1000, 10000],
+    },
+    Trophy {
+        name: "Voice Regular",
+        about: "Minutes spent in calls",
+        counter: "voice",
+        letter: 'v',
+        steps: [60, 600, 6000, 60000],
+    },
+    Trophy {
+        name: "Loyal",
+        about: "Days BACKCORD was used",
+        counter: "days",
+        letter: 'd',
+        steps: [7, 30, 100, 365],
+    },
+    Trophy {
+        name: "On a Roll",
+        about: "Longest run of days in a row",
+        counter: "best",
+        letter: 'b',
+        steps: [3, 7, 30, 100],
+    },
+    Trophy {
+        name: "Explorer",
+        about: "Servers joined at once",
+        counter: "servers",
+        letter: 's',
+        steps: [5, 20, 50, 100],
+    },
+    Trophy {
+        name: "Sociable",
+        about: "Friends at once",
+        counter: "friends",
+        letter: 'f',
+        steps: [5, 25, 50, 100],
+    },
+];
+const MESSAGES: usize = 0;
+const VOICE: usize = 1;
+const DAYS: usize = 2;
+const BEST: usize = 3;
+const SERVERS: usize = 4;
+const FRIENDS: usize = 5;
+
+const TIERS: [&str; 5] = ["No trophy yet", "Bronze", "Silver", "Gold", "Platinum"];
+
+/// A count as kept under `key`.
+pub fn count(prefs: &Prefs, key: &str) -> u64 {
+    plugins::text_of(prefs, key).parse().unwrap_or(0)
+}
+
+/// Every trophy's count, in their order.
+pub fn counts(prefs: &Prefs) -> [u64; 6] {
+    std::array::from_fn(|index| count(prefs, &format!("{TROPHY}{}", TROPHIES[index].counter)))
+}
+
+/// The tier `value` earns: 0 for none, up to 4 for Platinum.
+pub fn tier(trophy: &Trophy, value: u64) -> usize {
+    trophy.steps.iter().filter(|step| value >= **step).count()
+}
+
+/// A trophy's tier and how far it is to the next, in words.
+pub fn progress(trophy: &Trophy, value: u64) -> String {
+    let tier = tier(trophy, value);
+    match trophy.steps.get(tier) {
+        Some(next) => format!("{} ({value} / {next})", tr(TIERS[tier])),
+        None => format!("{} ({value})", tr(TIERS[tier])),
+    }
+}
+
+/// The counts as a code to give a friend.
+pub fn code(counts: &[u64; 6]) -> String {
+    use std::fmt::Write;
+    let mut code = String::from("BCT1");
+    for (trophy, value) in TROPHIES.iter().zip(counts) {
+        write!(code, " {}{value}", trophy.letter).ok();
+    }
+    code
+}
+
+/// A friend's code as its counts; none while it isn't one.
+pub fn read_code(code: &str) -> Option<[u64; 6]> {
+    let mut parts = code.split_whitespace();
+    if parts.next()? != "BCT1" {
+        return None;
+    }
+    let mut counts = [0; 6];
+    for part in parts {
+        let mut letters = part.chars();
+        let letter = letters.next()?;
+        if let Some(index) = TROPHIES.iter().position(|trophy| trophy.letter == letter) {
+            counts[index] = letters.as_str().parse().ok()?;
+        }
+    }
+    Some(counts)
+}
+
+/// A trophy's count becomes `value`, if that's more: kept, and a tier
+/// newly earned is told.
+fn raise(app: &mut App, index: usize, value: u64) {
+    let trophy = &TROPHIES[index];
+    let key = format!("{TROPHY}{}", trophy.counter);
+    let was = count(&app.layout.prefs, &key);
+    if value <= was {
+        return;
+    }
+    put(app, &key, value.to_string());
+    let earned = tier(trophy, value);
+    if earned > tier(trophy, was) {
+        app.client.dispatch(Action::Notice(t(format!(
+            "Trophy earned: {} ({})",
+            tr(trophy.name),
+            tr(TIERS[earned])
+        ))));
+    }
+}
+
+fn add(app: &mut App, index: usize, by: u64) {
+    let now = counts(&app.layout.prefs)[index];
+    raise(app, index, now + by);
+}
+
+/// A day begins: the run of days after `last` (the last day counted)
+/// with `streak` days in it, as `today` makes it; none on the same day.
+pub fn day_run(last: u64, streak: u64, today: u64) -> Option<u64> {
+    match today.checked_sub(last) {
+        Some(0) => None,
+        Some(1) => Some(streak + 1),
+        _ => Some(1),
+    }
+}
+
+/// A message was sent from the composer.
+pub fn sent(app: &mut App) {
+    if on(&app.layout.prefs, Mq7::Trophies) {
+        add(app, MESSAGES, 1);
+    }
+}
+
+/// After each change, in the main window: the taskbar's buttons, and
+/// Trophies' time in calls, days, servers and friends.
+pub fn synced(app: &mut App) {
+    if crate::chatwin::is_child() {
+        return;
+    }
+    thumbar_sync(app);
+    if !on(&app.layout.prefs, Mq7::Trophies) {
+        app.mq7.voice_since = None;
+        return;
+    }
+    let now = Instant::now();
+    if app.client.state().voice.active() {
+        if let Some(since) = app.mq7.voice_since.replace(now) {
+            app.mq7.voice_left += now.saturating_duration_since(since);
+            let minutes = app.mq7.voice_left.as_secs() / 60;
+            if minutes > 0 {
+                app.mq7.voice_left -= Duration::from_secs(minutes * 60);
+                add(app, VOICE, minutes);
+            }
+        }
+    } else {
+        app.mq7.voice_since = None;
+    }
+    if app.mq7.look_due.is_some_and(|due| now < due) {
+        return;
+    }
+    app.mq7.look_due = Some(now + LOOK_EVERY);
+    use chrono::Datelike;
+    let today = u64::try_from(chrono::Local::now().date_naive().num_days_from_ce()).unwrap_or(0);
+    let prefs = &app.layout.prefs;
+    if let Some(run) = day_run(count(prefs, LAST_DAY), count(prefs, STREAK), today) {
+        put(app, LAST_DAY, today.to_string());
+        put(app, STREAK, run.to_string());
+        add(app, DAYS, 1);
+        raise(app, BEST, run);
+    }
+    let state = app.client.state();
+    let (servers, friends) = (state.servers.len() as u64, state.friends.len() as u64);
+    raise(app, SERVERS, servers);
+    raise(app, FRIENDS, friends);
+}
+
+// Taskbar Call Buttons.
+
+/// What the taskbar's buttons show now: none outside a call, or off.
+pub fn thumbar(app: &App) -> Option<Thumbar> {
+    let voice = &app.client.state().voice;
+    (on(&app.layout.prefs, Mq7::Thumbar) && voice.active()).then(|| Thumbar {
+        muted: voice.muted,
+        deafened: voice.deafened,
+        camera: voice
+            .can_film
+            .then(|| voice.camera_phase != backcord_core::voice::CameraPhase::Off),
+    })
+}
+
+/// Tells the desktop when what they show changed.
+fn thumbar_sync(app: &mut App) {
+    let shown = thumbar(app);
+    if app.mq7.thumbar != Some(shown) {
+        // Never told and nothing to show: the desktop has no buttons yet.
+        if app.mq7.thumbar.is_some() || shown.is_some() {
+            crate::desktop::desktop().thumbar(shown);
+        }
+        app.mq7.thumbar = Some(shown);
+    }
+}
+
+/// One of the taskbar's buttons was clicked.
+pub fn thumbar_clicked(app: &mut App, button: ThumbarButton) -> Task<Message> {
+    if !app.client.state().voice.active() {
+        return Task::none();
+    }
+    let done = match button {
+        ThumbarButton::Mute => crate::account::update(app, crate::account::Event::Mute),
+        ThumbarButton::Deafen => crate::account::update(app, crate::account::Event::Deafen),
+        ThumbarButton::Camera => crate::call::update(app, crate::call::Event::Camera),
+        ThumbarButton::Disconnect => {
+            app.client
+                .dispatch(Action::Voice(backcord_core::voice::Command::Leave));
+            Task::none()
+        }
+    };
+    Task::batch([done, app.sync()])
+}
+
+pub fn update(app: &mut App, event: Event) -> Task<Message> {
+    match event {
+        Event::CameraReset => {
+            put(app, plugins::EXPOSURE, String::new());
+            put(app, plugins::SATURATION, String::new());
+            plugins::apply(&app.layout.prefs);
+            Task::none()
+        }
+        Event::SoundPick(id) => {
+            let root = app.client.root().to_owned();
+            Task::perform(
+                async move {
+                    let file = rfd::AsyncFileDialog::new()
+                        .set_title(tr("Choose a sound"))
+                        .add_filter("MP3, Ogg, WAV", &["mp3", "ogg", "wav"])
+                        .pick_file()
+                        .await?;
+                    let path = file.path().to_owned();
+                    Some(
+                        tokio::task::spawn_blocking(move || {
+                            crate::settings::copy_sound(&root, &path)
+                        })
+                        .await
+                        .unwrap_or_else(|error| Err(error.to_string())),
+                    )
+                },
+                move |copied| Message::Mq7(Event::SoundCopied(id, copied)),
+            )
+        }
+        Event::SoundCopied(_, None) => Task::none(),
+        Event::SoundCopied(id, Some(copied)) => {
+            match copied {
+                Ok(chosen) => {
+                    clear_sound(app, &id);
+                    let name = chosen.name.replace('|', " ");
+                    put(
+                        app,
+                        &format!("{SOUND}{id}"),
+                        format!("{}|{name}", chosen.file),
+                    );
+                }
+                Err(error) => app.client.dispatch(Action::Notice(error)),
+            }
+            app.sync()
+        }
+        Event::SoundPlay(id) => {
+            let root = app.client.root();
+            if let Some(file) = sound_file(&app.layout.prefs, root, &id)
+                && crate::call::audible(app, Sound::Message)
+            {
+                backcord_core::sounds::play(
+                    root,
+                    Some(file),
+                    Sound::Message,
+                    app.layout.voice.sound_gain(Sound::Message),
+                    app.client.state().voice.speaker.as_deref(),
+                );
+            }
+            Task::none()
+        }
+        Event::SoundClear(id) => {
+            clear_sound(app, &id);
+            Task::none()
+        }
+        Event::PackExport => {
+            let root = app.client.root();
+            let sounds: Vec<(String, PathBuf, String)> = place_sounds(&app.layout.prefs)
+                .into_iter()
+                .filter_map(|(id, _, name)| {
+                    let file = sound_file(&app.layout.prefs, root, id)?;
+                    Some((id.to_owned(), file, name.to_owned()))
+                })
+                .collect();
+            if sounds.is_empty() {
+                put(
+                    app,
+                    PACK_SAID,
+                    tr("There's no sound to export yet.").to_owned(),
+                );
+                return Task::none();
+            }
+            Task::perform(
+                async move {
+                    let file = rfd::AsyncFileDialog::new()
+                        .set_title(tr("Export Pack"))
+                        .set_file_name("backcord-sounds.json")
+                        .save_file()
+                        .await?;
+                    let path = file.path().to_owned();
+                    let count = sounds.len();
+                    let written = tokio::task::spawn_blocking(move || {
+                        let text = pack(&sounds)?;
+                        std::fs::write(&path, text).map_err(|error| error.to_string())
+                    })
+                    .await
+                    .unwrap_or_else(|error| Err(error.to_string()));
+                    Some(match written {
+                        Ok(()) => t(format!("{count} sounds exported.")),
+                        Err(error) => error,
+                    })
+                },
+                |said| Message::Mq7(Event::PackSaid(said)),
+            )
+        }
+        Event::PackImport => {
+            let root = app.client.root().to_owned();
+            Task::perform(
+                async move {
+                    let file = rfd::AsyncFileDialog::new()
+                        .set_title(tr("Import Pack"))
+                        .add_filter("JSON", &["json"])
+                        .pick_file()
+                        .await?;
+                    let path = file.path().to_owned();
+                    Some(
+                        tokio::task::spawn_blocking(move || {
+                            let large = std::fs::metadata(&path)
+                                .map_err(|error| error.to_string())?
+                                .len();
+                            if large > PACK_LARGEST {
+                                return Err("That file isn't a sound pack.".to_owned());
+                            }
+                            let text = std::fs::read(&path).map_err(|error| error.to_string())?;
+                            unpack(&root, &text)
+                        })
+                        .await
+                        .unwrap_or_else(|error| Err(error.to_string())),
+                    )
+                },
+                |read| Message::Mq7(Event::PackRead(read)),
+            )
+        }
+        Event::PackRead(None) | Event::PackSaid(None) => Task::none(),
+        Event::PackRead(Some(read)) => {
+            let said = match read {
+                Ok(sounds) => {
+                    let count = sounds.len();
+                    for (id, kept) in sounds {
+                        clear_sound(app, &id);
+                        put(app, &format!("{SOUND}{id}"), kept);
+                    }
+                    t(format!("{count} sounds imported."))
+                }
+                Err(error) => t(error),
+            };
+            put(app, PACK_SAID, said);
+            Task::none()
+        }
+        Event::PackSaid(Some(said)) => {
+            put(app, PACK_SAID, said);
+            Task::none()
+        }
+        Event::Copy(words) => iced::clipboard::write(words),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shape_is_read_as_width_over_height() {
+        assert_eq!(shape("4:3"), 4.0 / 3.0);
+        assert_eq!(shape("1:1"), 1.0);
+        assert_eq!(shape(""), 0.0);
+        assert_eq!(shape("0:3"), 0.0);
+        let mut prefs = Prefs::default();
+        assert_eq!(crop(&prefs, true, false), None, "off");
+        prefs.mq7_on.insert(Mq7::StreamCrop.key().into(), true);
+        assert_eq!(crop(&prefs, true, false), Some(0.0));
+        assert_eq!(crop(&prefs, false, true), None, "cameras stay whole");
+        prefs
+            .mq7_text
+            .insert(plugins::CROP_CAMERAS.into(), "on".into());
+        prefs
+            .mq7_text
+            .insert(plugins::CROP_SHAPE.into(), "21:9".into());
+        assert_eq!(crop(&prefs, false, true), Some(21.0 / 9.0));
+        assert_eq!(crop(&prefs, false, false), None, "nor a clip");
+    }
+
+    #[test]
+    fn a_persons_sound_comes_before_the_channels_and_the_servers() {
+        let root = Path::new("/data");
+        let mut prefs = Prefs::default();
+        for (id, file) in [("p1", "a.mp3"), ("c1", "b.mp3"), ("s1", "c.mp3")] {
+            prefs
+                .mq7_text
+                .insert(format!("{SOUND}{id}"), format!("{file}|{file}"));
+        }
+        prefs
+            .mq7_text
+            .insert(format!("{SOUND}bad"), "../x.mp3|x".into());
+        assert_eq!(sound_for(&prefs, root, Some("p1"), "c1", Some("s1")), None);
+        assert!(sound_rows(&prefs, "p1").is_empty());
+        prefs.mq7_on.insert(Mq7::PlaceSounds.key().into(), true);
+        let of = |author, room, server| {
+            sound_for(&prefs, root, author, room, server)
+                .map(|file| file.file_name().unwrap().to_string_lossy().into_owned())
+        };
+        assert_eq!(of(Some("p1"), "c1", Some("s1")).as_deref(), Some("a.mp3"));
+        assert_eq!(of(Some("p2"), "c1", Some("s1")).as_deref(), Some("b.mp3"));
+        assert_eq!(of(None, "c2", Some("s1")).as_deref(), Some("c.mp3"));
+        assert_eq!(of(None, "c2", None), None);
+        assert_eq!(of(None, "bad", None), None, "nothing outside the folder");
+        assert_eq!(place_sounds(&prefs).len(), 4);
+        // The menu's row says the file chosen, and offers the three.
+        let rows = sound_rows(&prefs, "p1");
+        assert_eq!(rows[0].subtitle.as_deref(), Some("a.mp3"));
+        assert_eq!(rows[0].submenu.len(), 3);
+        assert!(sound_rows(&prefs, "p9")[0].submenu[1].disabled);
+    }
+
+    #[test]
+    fn a_pack_that_isnt_one_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        assert!(unpack(folder.path(), b"{}").is_err());
+        assert!(unpack(folder.path(), b"nope").is_err());
+        // What isn't a sound is left out.
+        let pack = serde_json::json!({PACK_MARK: 1, "sounds": [
+            {"id": "p1", "name": "x.mp3", "data": crate::backdrop::base64(b"not a sound")},
+            {"id": "a|b", "name": "x.mp3", "data": ""},
+        ]});
+        assert_eq!(
+            unpack(folder.path(), pack.to_string().as_bytes()),
+            Ok(vec![])
+        );
+    }
+
+    #[test]
+    fn trophies_go_from_bronze_to_platinum() {
+        let chatter = &TROPHIES[MESSAGES];
+        assert_eq!(tier(chatter, 9), 0);
+        assert_eq!(tier(chatter, 10), 1);
+        assert_eq!(tier(chatter, 10_000), 4);
+        assert_eq!(progress(chatter, 120), "Silver (120 / 1000)");
+        assert_eq!(progress(chatter, 20_000), "Platinum (20000)");
+        let counts = [120, 61, 8, 3, 0, 5];
+        let code = code(&counts);
+        assert_eq!(code, "BCT1 m120 v61 d8 b3 s0 f5");
+        assert_eq!(read_code(&code), Some(counts));
+        assert_eq!(read_code("hello"), None);
+        assert_eq!(read_code("BCT1 mx"), None);
+        // A later version's trophy is skipped.
+        assert_eq!(read_code("BCT1 m1 z9"), Some([1, 0, 0, 0, 0, 0]));
+    }
+
+    #[test]
+    fn a_run_of_days_goes_on_the_day_after_and_starts_again_later() {
+        assert_eq!(day_run(100, 4, 100), None);
+        assert_eq!(day_run(100, 4, 101), Some(5));
+        assert_eq!(day_run(100, 4, 103), Some(1));
+        assert_eq!(day_run(0, 0, 739_000), Some(1), "the first day");
+        assert_eq!(day_run(100, 4, 99), Some(1), "the clock went back");
+    }
+}

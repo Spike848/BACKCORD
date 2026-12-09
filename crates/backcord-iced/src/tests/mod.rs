@@ -613,6 +613,7 @@ mod mq3;
 mod mq4;
 mod mq5;
 mod mq6;
+mod mq7;
 mod navigation;
 mod notify_plugins;
 mod people;

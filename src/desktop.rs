@@ -179,6 +179,10 @@ impl backcord_iced::Desktop for Shell {
         crate::taskbar_badge::show(count);
     }
 
+    fn thumbar(&self, shown: Option<backcord_iced::Thumbar>) {
+        crate::mq7_thumbar::show(shown);
+    }
+
     fn keep_awake(&self, wanted: Option<bool>) {
         crate::sysplus_awake::set(wanted);
     }
@@ -225,6 +229,11 @@ impl backcord_iced::Desktop for Shell {
         {
             crate::icon::set_on(handle.hwnd.get());
             crate::taskbar_badge::attach(handle.hwnd.get() as _);
+            let heard = tell.clone();
+            crate::mq7_thumbar::attach(
+                handle.hwnd.get() as _,
+                Arc::new(move |button| heard(Heard::Thumbar(button))),
+            );
         }
         #[cfg(target_os = "linux")]
         watch_wayland_drops(window, tell);

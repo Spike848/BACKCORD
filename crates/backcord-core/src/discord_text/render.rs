@@ -67,11 +67,14 @@ pub(super) fn notification(
             "Sent a message".into()
         };
     }
+    let room = crate::discord::room_id(
+        guild.unwrap_or(backcord_discord::ready::PRIVATE),
+        &message.channel_id,
+    );
+    // Place Sounds: whose message it is, for a person's own sound.
+    crate::mq7_notify::note(&room, &message.author_id);
     Notification {
-        room: crate::discord::room_id(
-            guild.unwrap_or(backcord_discord::ready::PRIVATE),
-            &message.channel_id,
-        ),
+        room,
         author,
         body,
         avatar: Some(discord.avatar(guild, &message.author_id)),

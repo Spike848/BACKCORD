@@ -613,6 +613,7 @@ impl App {
             }
             Heard::Updates => crate::updates::updates_heard(self),
             Heard::Drag(drag) => self.dragged(drag),
+            Heard::Thumbar(button) => crate::mq7::thumbar_clicked(self, button),
         }
     }
 
@@ -942,6 +943,7 @@ impl App {
         crate::mq1::uploads_sync(self);
         crate::mq5::sync(self);
         crate::mq6::sync(self);
+        crate::mq7::synced(self);
         backcord_iced_kit::widgets::set_game_mode(crate::pictures::game_mode(self));
         let mut tasks = vec![
             self.follow_alone(),
@@ -1103,14 +1105,16 @@ impl App {
         let sounds = alert.notice != Some(OwnNotice::Status)
             || self.layout.prefs.status_alerts_sound.unwrap_or(true);
         if !alert.call && !reading && !quiet && !hushed && quest.is_none() && sounds {
-            crate::call::play(
-                self,
-                if alert.mention {
-                    Sound::Mention
-                } else {
-                    Sound::Message
-                },
-            );
+            let sound = if alert.mention {
+                Sound::Mention
+            } else {
+                Sound::Message
+            };
+            // Place Sounds: the person's, channel's or server's own.
+            let own = alert.notice.is_none() && crate::mq7::play_for(self, &alert.room, sound);
+            if !own {
+                crate::call::play(self, sound);
+            }
         }
         let prefs = &self.layout.prefs;
         let mut task = Task::none();

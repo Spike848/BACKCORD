@@ -185,6 +185,8 @@ pub struct App {
     /// What Soundboard Log and Voice Priority Ducking keep while BACKCORD
     /// runs (`mq6.rs`).
     pub mq6: crate::mq6::State,
+    /// What the plug-ins of `mq7.rs` keep while BACKCORD runs.
+    pub mq7: crate::mq7::State,
     /// What the screens' updates asked of the root, and whether they
     /// changed what the window shows: `settle` takes them after each
     /// message.
@@ -394,6 +396,7 @@ impl App {
         crate::settings::localedit::apply(&layout.prefs);
         crate::settings::apply_server_plugins(&layout.prefs);
         crate::settings::mp4_plugins::apply(&layout.prefs);
+        crate::settings::mq7_plugins::apply(&layout.prefs);
         backcord_core::extras::set_account_windows(layout.prefs.account_windows.unwrap_or(false));
         backcord_core::extras::set_reveal_links(layout.prefs.reveal_links.unwrap_or(false));
         crate::highlight::set_on(layout.prefs.code_colours.unwrap_or(true));
@@ -539,6 +542,7 @@ impl App {
             mq4: Default::default(),
             mq5: Default::default(),
             mq6: Default::default(),
+            mq7: Default::default(),
             requests: Vec::new(),
             dirty: false,
             focus_asked: false,
@@ -844,6 +848,7 @@ impl App {
             Message::Mq4(event) => crate::mq4::update(self, event),
             Message::Mq5(event) => crate::mq5::update(self, event),
             Message::Mq6(event) => crate::mq6::update(self, event),
+            Message::Mq7(event) => crate::mq7::update(self, event),
             Message::StatusPlugins(event) => crate::status_plugins::update(self, event),
             Message::Mp4Voice(event) => crate::mp4_voice::update(self, event),
             Message::RiskyNotice(notice) => {

@@ -1204,6 +1204,7 @@ pub(crate) fn send_gated(
     }
     crate::composing::sent(app);
     crate::status_plugins::sent(app);
+    crate::mq7::sent(app);
     if let Some((room, every)) = slowed
         && app.client.state().sending.as_deref() == Some(room.as_str())
     {
