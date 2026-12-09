@@ -59,6 +59,8 @@ pub enum Event {
     Diagram(u64, String, Result<Frame, String>),
     /// Game Mentions' search and profile (`mq3_games.rs`).
     Game(crate::mq3_games::Event),
+    /// Saved Groups' copies (`mq3_groups.rs`).
+    Group(crate::mq3_groups::Event),
     /// The dialog closes.
     Close,
 }
@@ -71,6 +73,8 @@ pub struct State {
     opened: u64,
     /// Game Mentions' dialog (`mq3_games.rs`).
     pub game: Option<crate::mq3_games::Dialog>,
+    /// Saved Groups' dialog: the copy open, by its place (`mq3_groups.rs`).
+    pub group: Option<usize>,
 }
 
 /// A GIF as it came: its bytes and how many frames it has.
@@ -346,8 +350,10 @@ fn speak_into(said: &str, voice: &str, path: &std::path::Path) -> Result<(), Str
         let Ok(mut child) = started else {
             continue;
         };
-        if let Some(mut input) = child.stdin.take() {
-            let _ = input.write_all(said.as_bytes());
+        if let Some(mut input) = child.stdin.take()
+            && input.write_all(said.as_bytes()).is_err()
+        {
+            return Err("espeak-ng couldn't say it.".to_owned());
         }
         return match child.wait() {
             Ok(status) if status.success() => Ok(()),
@@ -632,7 +638,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             crate::mq3_mermaid::sync(app)
         }
         Event::Game(event) => crate::mq3_games::update(app, event),
+        Event::Group(event) => crate::mq3_groups::update(app, event),
         Event::Close => {
+            app.mq3.group = None;
             app.mq3.game = None;
             app.mq3.frames = None;
             crate::composer::refocus(app)
@@ -642,7 +650,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
 
 /// Whether their dialog is open.
 pub fn open(state: &State) -> bool {
-    state.frames.is_some() || state.game.is_some()
+    state.frames.is_some() || state.game.is_some() || state.group.is_some()
 }
 
 /// The dialog's keys: Left and Right step through the frames.
@@ -658,6 +666,9 @@ pub fn key(app: &mut App, named: Option<key::Named>) -> Task<Message> {
 pub fn view<'a>(state: &'a State, ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
     if let Some(game) = &state.game {
         return Some(crate::mq3_games::view(game, ctx));
+    }
+    if let Some(group) = state.group {
+        return Some(crate::mq3_groups::view(group, ctx));
     }
     let frames = state.frames.as_ref()?;
     let theme = ctx.look.theme;

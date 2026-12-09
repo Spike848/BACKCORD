@@ -306,7 +306,7 @@ fn a_game_mention_is_a_chip_that_opens_the_games_profile() {
     };
     app.client.apply(CoreEvent::Games {
         ask: GameAsk::Named(vec!["7".into()]),
-        games: Ok(vec![game.clone()]),
+        games: Ok(vec![game]),
     });
     let _ = app.sync();
     assert_eq!(
@@ -389,4 +389,72 @@ fn a_game_mention_is_a_chip_that_opens_the_games_profile() {
     set(&mut app, Setting::On(Mq3::GameMentions, false));
     let _ = app.sync();
     assert_eq!(shown_text(&app, "zanzibar"), written, "off again");
+}
+
+/// Saved Groups: a group DM that goes from the list is kept as a copy with
+/// the messages loaded of it, shown from the card's settings and forgotten
+/// from there.
+#[test]
+fn a_group_that_goes_is_saved_with_its_loaded_messages() {
+    use backcord_core::network::Network;
+    let (mut app, folder) = preview();
+    // A group DM: the preview's open room, made one.
+    let dm = app.client.state().selected.clone().expect("a room open");
+    let rooms = &mut app.client.app.state.rooms;
+    let at = rooms.iter().position(|room| room.id == dm).expect("listed");
+    let mut group = (*rooms[at]).clone();
+    group.network = Network::Discord;
+    group.direct = true;
+    group.person = None;
+    group.request = false;
+    group.name = "Hikers".into();
+    rooms[at] = std::sync::Arc::new(group);
+    let _ = app.sync();
+    let loaded = app.timeline.messages.len();
+    assert!(loaded > 0, "the DM has messages");
+
+    // Off, a group that goes leaves nothing.
+    let _ = app.sync();
+    set(&mut app, Setting::On(Mq3::SavedGroups, true));
+    let _ = app.sync();
+    assert!(crate::mq3_groups::saved(folder.path()).is_empty());
+
+    app.client.app.state.rooms.retain(|room| room.id != dm);
+    let _ = app.sync();
+    let saved = crate::mq3_groups::saved(folder.path());
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].name, "Hikers");
+    assert_eq!(saved[0].lines.len(), loaded.min(200));
+    let first = saved[0].lines[0].clone();
+    let kept: Vec<crate::mq3_groups::Saved> = serde_json::from_slice(
+        &std::fs::read(folder.path().join(crate::mq3_groups::FILE)).expect("the file"),
+    )
+    .expect("read");
+    assert_eq!(kept, saved, "kept in the data folder");
+    let _ = app.sync();
+    assert_eq!(crate::mq3_groups::saved(folder.path()).len(), 1, "once");
+
+    // Its card's settings list it; Open shows the copy over the chat.
+    open(&mut app, Section::Extras);
+    let _ = app.update(Message::Settings(Event::PluginSearch(
+        "Saved Groups".into(),
+    )));
+    let _ = app.update(Message::Settings(Event::Extra(Some(
+        crate::settings::Extra::Mq3(Mq3::SavedGroups),
+    ))));
+    assert!(shows(&app, "SAVED GROUPS") && shows(&app, "Hikers"));
+    let _ = app.update(Message::Mq3(Mq3Event::Group(
+        crate::mq3_groups::Event::Open(0),
+    )));
+    assert!(mq3::open(&app.mq3));
+    assert!(
+        shows(&app, "Hikers") && shows(&app, &first.body),
+        "{first:?}"
+    );
+    assert!(shows(&app, "Copy All"));
+    let _ = app.update(Message::Mq3(Mq3Event::Group(
+        crate::mq3_groups::Event::Forget(0),
+    )));
+    assert!(!mq3::open(&app.mq3));
+    assert!(crate::mq3_groups::saved(folder.path()).is_empty());
 }

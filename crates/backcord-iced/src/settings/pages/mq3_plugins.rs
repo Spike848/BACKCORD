@@ -25,15 +25,17 @@ pub enum Mq3 {
     GifFrames,
     Mermaid,
     GameMentions,
+    SavedGroups,
 }
 
 impl Mq3 {
-    pub const ALL: [Mq3; 5] = [
+    pub const ALL: [Mq3; 6] = [
         Mq3::ReplyQuote,
         Mq3::SpeechFile,
         Mq3::GifFrames,
         Mq3::Mermaid,
         Mq3::GameMentions,
+        Mq3::SavedGroups,
     ];
 
     /// Its key in `mq3_on`.
@@ -44,6 +46,7 @@ impl Mq3 {
             Mq3::GifFrames => "gif_frames",
             Mq3::Mermaid => "mermaid",
             Mq3::GameMentions => "game_mentions",
+            Mq3::SavedGroups => "saved_groups",
         }
     }
 
@@ -54,6 +57,7 @@ impl Mq3 {
             Mq3::GifFrames => "GIF Frame Viewer",
             Mq3::Mermaid => "Mermaid Diagrams",
             Mq3::GameMentions => "Game Mentions",
+            Mq3::SavedGroups => "Saved Groups",
         }
     }
 
@@ -75,6 +79,9 @@ impl Mq3 {
             Mq3::GameMentions => {
                 "A game's mention shows as a chip with the game's name, and a click opens the game's profile: what it is, who made it, its pages. Mention a Game, in the composer's + menu, searches Discord's games and writes one."
             }
+            Mq3::SavedGroups => {
+                "Keeps a read-only copy of a group DM you're removed from, or leave: its name and the messages BACKCORD had loaded of it, to read from this card's settings."
+            }
         }
     }
 
@@ -82,13 +89,14 @@ impl Mq3 {
         match self {
             Mq3::ReplyQuote | Mq3::SpeechFile => PluginGroup::Writing,
             Mq3::GifFrames => PluginGroup::Media,
+            Mq3::SavedGroups => PluginGroup::People,
             Mq3::Mermaid | Mq3::GameMentions => PluginGroup::Reading,
         }
     }
 
     /// Whether its gear opens settings.
     fn has_settings(self) -> bool {
-        matches!(self, Mq3::SpeechFile | Mq3::Mermaid)
+        matches!(self, Mq3::SpeechFile | Mq3::Mermaid | Mq3::SavedGroups)
     }
 }
 
@@ -215,6 +223,7 @@ impl<'a> Page<'a> {
                     .view(self.cx.look),
                 );
             }
+            Mq3::SavedGroups => options.extend(crate::mq3_groups::settings(self.cx)),
             Mq3::ReplyQuote | Mq3::GifFrames | Mq3::GameMentions => {}
         }
         (tr(plugin.name()), tr(plugin.about()), options)

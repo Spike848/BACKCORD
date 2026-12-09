@@ -46,6 +46,9 @@ enum Known {
     Unknown,
 }
 
+/// What was searched for, and the ids found or why not, once answered.
+type Search = (String, Option<Result<Vec<String>, String>>);
+
 #[derive(Default)]
 struct Games {
     /// The plug-in is on, as the last sync saw it.
@@ -56,7 +59,7 @@ struct Games {
     /// A game came: the messages that mention games are laid out again.
     changed: bool,
     /// The last search, and its answer once it came.
-    search: Option<(String, Option<Result<Vec<String>, String>>)>,
+    search: Option<Search>,
 }
 
 thread_local! {

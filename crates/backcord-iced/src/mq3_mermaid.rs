@@ -178,7 +178,7 @@ fn picture(bytes: &[u8]) -> Result<Frame, String> {
 
 /// After the window took in what changed: the blocks of the messages
 /// loaded that aren't drawn yet are asked for, a few at a time.
-pub fn sync(app: &mut App) -> Task<Message> {
+pub fn sync(app: &App) -> Task<Message> {
     let prefs = &app.layout.prefs;
     if !plugins::is_on(prefs, Mq3::Mermaid) {
         return Task::none();
@@ -242,7 +242,7 @@ pub fn sync(app: &mut App) -> Task<Message> {
                     .await
                     .unwrap_or_else(|_| Err("The diagram couldn't be drawn.".to_owned()))
             },
-            move |came| Message::Mq3(Event::Diagram(key, address.clone(), came)),
+            move |came| Message::Mq3(Event::Diagram(key, address, came)),
         )
     }))
 }

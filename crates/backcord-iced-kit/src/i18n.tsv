@@ -9101,3 +9101,13 @@ Game could not be found.	Impossibile trovare il gioco.
 Publisher	Editore
 Developer	Sviluppatore
 Released	Uscita
+Saved Groups	Gruppi salvati
+Keeps a read-only copy of a group DM you're removed from, or leave: its name and the messages BACKCORD had loaded of it, to read from this card's settings.	Tiene una copia in sola lettura di un gruppo DM da cui vieni tolto, o che lasci: il nome e i messaggi che BACKCORD ne aveva caricato, da leggere dalle impostazioni di questa scheda.
+SAVED GROUPS	GRUPPI SALVATI
+No group saved yet.	Nessun gruppo salvato per ora.
+Gone {} · {} people · {} messages	Uscito {} · {} persone · {} messaggi
+Forget	Dimentica
+A copy has the messages BACKCORD had loaded of the group since it started: open a group now and then to have them. Discord gives nothing more of a group once you're out of it.	Una copia contiene i messaggi che BACKCORD aveva caricato del gruppo dall'avvio: apri un gruppo ogni tanto per averli. Discord non dà più nulla di un gruppo una volta che ne sei fuori.
+A read-only copy: you're no longer in this group. Gone {}.	Copia in sola lettura: non sei più in questo gruppo. Uscito {}.
+BACKCORD had no messages of this group loaded.	BACKCORD non aveva messaggi caricati di questo gruppo.
+Copy All	Copia tutto
