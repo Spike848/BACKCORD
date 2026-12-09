@@ -440,7 +440,10 @@ before sending) and the limit is checked.
   ("Discord token: MTIz•••89AB"), with Edit, which leaves the text in the
   composer, and Send Anyway; Enter doesn't answer it and Escape is Edit.
   Set to block, it only goes back. The thread's composer and an edit
-  saved (unless its text didn't change) are asked the same way.
+  saved (unless its text didn't change) are asked the same way, and so
+  are the message added in Forward To, as it's sent, and Schedule
+  Message's text, as it's scheduled (the question shows over their
+  dialogs, which stay open under Edit).
 - Confirm Mass Mentions asks before a message with @everyone or @here
   outside code goes, in a Discord server's channel or a group DM
   (`Application::sendguard_mentions`): which it mentions, and how many
@@ -448,9 +451,12 @@ before sending) and the limit is checked.
   @everyone and those online for @here. Where this account's roles don't
   give Mention Everyone in the channel it doesn't ask, unless "Ask
   everywhere" is on. "Ask for roles too" asks for a role the channel's
-  suggestions offer; how many hold a role isn't known without asking
-  Discord, so it isn't counted. Enter says yes. An edit isn't asked, as it
-  notifies nobody.
+  suggestions offer, and says how many of the members BACKCORD already
+  has for the room hold it (`MassRole`: the member list's and those found
+  by name, by their role ids), "at least" that many while the list has
+  fewer members than the room counts; Discord isn't asked. With a number
+  written under it, only roles with more loaded members than that ask.
+  Enter says yes. An edit isn't asked, as it notifies nobody.
 - Undo Send holds the message (`application/sendguard_hold.rs`,
   `Action::Sendguard`): the core makes it as `Action::Send` would, so
   commands, Word Guard, the signature, the split into parts and the
@@ -466,9 +472,11 @@ before sending) and the limit is checked.
   what's held goes at once before another room shows
   (`Application::select_showing`) and as BACKCORD quits, which then waits a
   moment and a half before ending. One the backend refuses comes back to
-  its room's composer under why. App commands, Plus Reacts, Sed Edit,
-  Message Burst's edit, the thread's composer, edits and Scheduled
-  Messages aren't held.
+  its room's composer under why. The thread's composer holds the same
+  way (`SendguardAct::HoldAside`), its bar in the thread's pane, and what
+  it holds goes as the thread closes (`close_aside`). App commands, Plus
+  Reacts, Sed Edit, Message Burst's edit, edits and Scheduled Messages
+  aren't held.
 
 ## Apps' forms and commands
 

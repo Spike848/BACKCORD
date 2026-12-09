@@ -73,7 +73,7 @@ mod quests;
 mod scheduled;
 mod sendguard_hold;
 pub use scheduled::{SCHEDULE_DELAYS, ScheduleAction, ScheduleDialog, Scheduled, ScheduledMessage};
-pub use sendguard_hold::{HeldSend, MassMentions, SendguardAct};
+pub use sendguard_hold::{HeldSend, MassMentions, MassRole, SendguardAct};
 mod shop;
 pub mod steal;
 mod view_as;

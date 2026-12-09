@@ -8604,7 +8604,6 @@ A held message goes at once when you open another channel or quit BACKCORD. Comm
 Ask everywhere	Chiedi ovunque
 On, it asks even in channels where your @everyone and @here notify nobody; off, only where you may mention everyone.	Attivo, chiede anche nei canali dove i tuoi @everyone e @here non avvisano nessuno; spento, solo dove puoi menzionare tutti.
 Ask for roles too	Chiedi anche per i ruoli
-Asks before a message that mentions a role, too. How many members a role has isn't known here.	Chiede conferma anche prima di un messaggio che menziona un ruolo. Quanti membri ha un ruolo qui non si sa.
 Sending in {}…	Invio tra {}…
 Undo	Annulla
 Send Now	Invia ora
@@ -8631,3 +8630,9 @@ About {} people would be notified.	Verrebbero avvisate circa {} persone.
 Everyone online here would be notified.	Verrebbero avvisati tutti quelli online qui.
 Mention everyone?	Menzionare tutti?
 Send Anyway	Invia comunque
+Asks before a message that mentions a role, too, with how many of the members already loaded for the server hold it.	Chiede conferma anche prima di un messaggio che menziona un ruolo, dicendo quanti dei membri già caricati per il server lo hanno.
+ONLY ROLES WITH MORE MEMBERS THAN	SOLO RUOLI CON PIÙ MEMBRI DI
+Counted among the members BACKCORD has loaded, without asking Discord: a role may have more. At 0 it asks for every role.	Contati tra i membri che BACKCORD ha già caricato, senza chiedere a Discord: un ruolo può averne di più. Con 0 chiede per ogni ruolo.
+How many members @{} has isn't known: the member list isn't loaded.	Non si sa quanti membri ha @{}: la lista membri non è caricata.
+@{} has at least {} members: only part of the member list is loaded.	@{} ha almeno {} membri: la lista membri è caricata solo in parte.
+@{} has {} members.	@{} ha {} membri.

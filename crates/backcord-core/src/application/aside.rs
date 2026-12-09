@@ -177,12 +177,18 @@ impl Application {
         self.pending_aside = None;
         // A new thread's first message stays in its composer.
         self.first_message = None;
+        // Undo Send: what it holds for the thread goes before it closes.
+        let mut effects = match self.state.aside.as_ref().map(|aside| aside.room.clone()) {
+            Some(room) => self.sendguard_flush_in(&room),
+            None => vec![],
+        };
         if self.state.aside.take().is_none() {
             return vec![];
         }
         self.let_go_unread();
         self.aside_visible.clear();
-        vec![Effect::Backend(Command::Aside(None))]
+        effects.push(Effect::Backend(Command::Aside(None)));
+        effects
     }
 
     /// Shows the thread beside the open channel in place of the channel.

@@ -127,6 +127,8 @@ pub enum Layer {
 /// Every layer, in the order they take keys and Escape.
 const LAYERS: [Layer; 67] = [
     Layer::TtsPanel,
+    // Over Schedule Message and Forward To, which it may ask about.
+    Layer::Sendguard,
     Layer::CustomReminder,
     Layer::ScheduleMessage,
     Layer::Inbox,
@@ -174,7 +176,6 @@ const LAYERS: [Layer; 67] = [
     Layer::FriendGroup,
     Layer::Leaving,
     Layer::TooLong,
-    Layer::Sendguard,
     Layer::Menu,
     Layer::CallPopup,
     Layer::ClipFull,

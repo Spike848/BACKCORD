@@ -46,6 +46,9 @@ pub struct Sendguard {
     /// Timed Messages' clock was lit when these were held: by held id, the
     /// time each is deleted after, armed as it goes.
     timed: Vec<(u64, u64)>,
+    /// Send Anyway over a forward or a scheduled message: it goes on
+    /// without being asked again.
+    bypass: bool,
 }
 
 /// Where the text asked about is written.
@@ -57,6 +60,10 @@ pub enum Target {
     Aside,
     /// A message of one's own, edited in its row.
     Edit,
+    /// The message added to what's forwarded, as Forward To sends.
+    Forward,
+    /// Schedule Message's text, as it's scheduled.
+    Schedule,
 }
 
 /// The questions a text was already asked, and sent anyway.
@@ -102,11 +109,16 @@ pub enum Event {
 /// Mass Mentions has something to ask that wasn't `passed` already: the
 /// question shows and nothing goes.
 pub fn gate(app: &mut App, target: Target, passed: Passed) -> Option<Task<Message>> {
+    let outside = matches!(target, Target::Forward | Target::Schedule);
+    if outside && std::mem::take(&mut app.sendguard.bypass) {
+        return None;
+    }
     let prefs = &app.layout.prefs;
     let secrets = settings::secret_guard(prefs).filter(|_| !passed.secrets);
-    // An edit notifies nobody.
-    let mentions =
-        settings::confirm_mentions(prefs).filter(|_| !passed.mentions && target != Target::Edit);
+    // An edit notifies nobody; a forward's note and a scheduled message
+    // are only looked in for secrets.
+    let mentions = settings::confirm_mentions(prefs)
+        .filter(|_| !passed.mentions && target != Target::Edit && !outside);
     if secrets.is_none() && mentions.is_none() {
         return None;
     }
@@ -123,6 +135,11 @@ pub fn gate(app: &mut App, target: Target, passed: Passed) -> Option<Task<Messag
             }
             (edit.room.clone(), written)
         }
+        Target::Forward => (String::new(), app.forward.note().to_owned()),
+        Target::Schedule => {
+            let dialog = state.scheduled.dialog.as_ref()?;
+            (dialog.room.clone(), dialog.text.clone())
+        }
     };
     let found = secrets
         .map(|(rules, blocked)| (scan(&written, &rules), blocked))
@@ -130,12 +147,15 @@ pub fn gate(app: &mut App, target: Target, passed: Passed) -> Option<Task<Messag
     let what = match found {
         Some((found, blocked)) => What::Secrets { found, blocked },
         None => {
-            let (always, roles) = mentions?;
+            let asks = mentions?;
             let mut found = app.client.app.sendguard_mentions(&room, &written);
-            if !roles {
+            if !asks.roles {
                 found.roles.clear();
             }
-            if !always && found.may_ping == Some(false) {
+            if asks.roles_over > 0 {
+                found.roles.retain(|role| role.loaded > asks.roles_over);
+            }
+            if !asks.always && found.may_ping == Some(false) {
                 found.everyone = false;
                 found.here = false;
             }
@@ -153,16 +173,19 @@ pub fn gate(app: &mut App, target: Target, passed: Passed) -> Option<Task<Messag
     Some(operation::focus(NOBODY))
 }
 
-/// Undo Send, on the channel's composer's Enter: none while it's off, when
-/// the caller sends as ever. On, whether the message is held; what isn't
-/// a message to hold has gone as ever. `timed` is Timed Messages' time,
-/// while its clock is lit.
-pub fn hold(app: &mut App, timed: Option<u64>) -> Option<bool> {
+/// Undo Send, on Enter in the channel's composer, or with `aside` the
+/// thread's: none while it's off, when the caller sends as ever. On,
+/// whether the message is held; what isn't a message to hold has gone as
+/// ever. `timed` is Timed Messages' time, while its clock is lit.
+pub fn hold(app: &mut App, timed: Option<u64>, aside: bool) -> Option<bool> {
     let wait = settings::undo_send(&app.layout.prefs)?;
     let before = app.client.app.sendguard_held().len();
-    app.client.dispatch(Action::Sendguard(SendguardAct::Hold(
-        SystemTime::now() + wait,
-    )));
+    let until = SystemTime::now() + wait;
+    app.client.dispatch(Action::Sendguard(if aside {
+        SendguardAct::HoldAside(until)
+    } else {
+        SendguardAct::Hold(until)
+    }));
     let held = app.client.app.sendguard_held();
     if held.len() <= before {
         return Some(false);
@@ -225,7 +248,9 @@ fn release(app: &mut App, id: u64) {
     }
     app.sendguard.timed.retain(|(held, _)| *held != id);
     crate::status_plugins::sent(app);
+    // The countdown is the channel's own composer's.
     if let Some(every) = slowmode
+        && app.client.state().selected.as_deref() == Some(room.as_str())
         && app.client.state().sending.as_deref() == Some(room.as_str())
     {
         let until = std::time::Instant::now()
@@ -267,6 +292,19 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 Target::Draft => crate::composer::send_gated(app, false, passed),
                 Target::Aside => crate::thread::send_aside_gated(app, passed),
                 Target::Edit => crate::edit::save_edit_gated(app, passed),
+                Target::Forward => {
+                    app.sendguard.bypass = true;
+                    app.update(Message::Forward(crate::forward::Event::Send))
+                }
+                Target::Schedule => {
+                    app.sendguard.bypass = true;
+                    crate::composing::update(
+                        app,
+                        crate::composing::Event::Schedule(
+                            backcord_core::application::ScheduleAction::Set,
+                        ),
+                    )
+                }
             }
         }
         Event::Enter => match app.sendguard.ask.as_ref().map(|ask| &ask.what) {
@@ -283,13 +321,27 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                     operation::focus(crate::thread::field_id(crate::composer::Writing::Aside))
                 }
                 Target::Edit => operation::focus(crate::composer::EDIT),
+                // Their dialogs are still open under the question.
+                Target::Forward | Target::Schedule => Task::none(),
             }
         }
         Event::Undo(id) => {
+            let aside = app.client.state().aside.as_ref().is_some_and(|aside| {
+                app.client
+                    .app
+                    .sendguard_held()
+                    .iter()
+                    .any(|held| held.id == id && held.room == aside.room)
+            });
             app.client
                 .dispatch(Action::Sendguard(SendguardAct::Undo(id)));
             app.sendguard.timed.retain(|(held, _)| *held != id);
-            Task::batch([app.sync(), crate::composer::refocus(app)])
+            let focus = if aside {
+                operation::focus(crate::thread::field_id(crate::composer::Writing::Aside))
+            } else {
+                crate::composer::refocus(app)
+            };
+            Task::batch([app.sync(), focus])
         }
         Event::SendNow(id) => {
             release(app, id);
@@ -323,10 +375,10 @@ pub fn subscription(app: &App) -> Option<Subscription<Message>> {
         .then(|| iced::time::every(BEAT).map(|_| Message::Sendguard(Event::Tick)))
 }
 
-/// Undo Send's bar over the composer: a line for each message held in the
-/// open room, with how long until it goes, Undo and Send Now.
-pub fn bar<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
-    let room = ctx.state.selected.as_deref()?;
+/// Undo Send's bar over a composer, the channel's or the thread's: a line
+/// for each message held in `room`, with how long until it goes, Undo and
+/// Send Now.
+pub fn bar<'a>(ctx: Ctx<'a>, room: &str) -> Option<Element<'a, Message>> {
     let theme = ctx.look.theme;
     let now = SystemTime::now();
     let word = |label: &'a str, event: Event| -> Element<'a, Message> {
@@ -425,7 +477,7 @@ pub fn view<'a>(guard: &'a Sendguard, cx: Ctx<'a>) -> Option<Element<'a, Message
             if found.here {
                 names.push("@here".into());
             }
-            names.extend(found.roles.iter().map(|role| format!("@{role}")));
+            names.extend(found.roles.iter().map(|role| format!("@{}", role.name)));
             let names = names.join(", ");
             let mut lines = vec![t(format!("This message mentions {names}."))];
             if found.may_ping == Some(false) && (found.everyone || found.here) {
@@ -437,6 +489,21 @@ pub fn view<'a>(guard: &'a Sendguard, cx: Ctx<'a>) -> Option<Element<'a, Message
                 lines.push(t(format!("About {count} people would be notified.")));
             } else if found.here && !found.everyone {
                 lines.push(tr("Everyone online here would be notified.").to_owned());
+            }
+            // A role's holders among the members already loaded.
+            for role in &found.roles {
+                let (name, count) = (&role.name, role.loaded);
+                lines.push(if role.partial && count == 0 {
+                    t(format!(
+                        "How many members @{name} has isn't known: the member list isn't loaded."
+                    ))
+                } else if role.partial {
+                    t(format!(
+                        "@{name} has at least {count} members: only part of the member list is loaded."
+                    ))
+                } else {
+                    t(format!("@{name} has {count} members."))
+                });
             }
             (tr("Mention everyone?"), lines)
         }

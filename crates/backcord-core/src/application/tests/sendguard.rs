@@ -141,6 +141,41 @@ fn a_release_waits_its_turn_and_flush_sends_everything() {
 }
 
 #[test]
+fn the_threads_composer_holds_too_and_lets_go_as_the_thread_closes() {
+    let mut app = connected();
+    app.state.aside = Some(Default::default());
+    let aside = app.state.aside.as_mut().expect("the thread beside");
+    aside.room = "general".into();
+    aside.ready = true;
+    app.dispatch(Action::SetDraft("In the channel".into()));
+    app.dispatch(Action::SetAsideDraft("In the thread".into()));
+    let effects = app.dispatch(Action::Sendguard(SendguardAct::HoldAside(
+        SystemTime::now() + Duration::from_secs(5),
+    )));
+    assert!(sends(&effects).is_empty());
+    let [held] = app.sendguard_held() else {
+        panic!("one message held");
+    };
+    assert_eq!(
+        (held.room.as_str(), held.text.as_str()),
+        ("general", "In the thread")
+    );
+    assert_eq!(app.state.aside_draft(), "");
+    assert_eq!(app.state.draft(), "In the channel", "the channel's stays");
+    let effects = app.dispatch(Action::CloseAside);
+    let sent = effects
+        .iter()
+        .position(|effect| matches!(effect, Effect::Backend(Command::Send { room, .. }) if room == "general"))
+        .expect("it goes as the thread closes");
+    let closed = effects
+        .iter()
+        .position(|effect| matches!(effect, Effect::Backend(Command::Aside(None))))
+        .expect("the thread closes");
+    assert!(sent < closed, "before it closes");
+    assert!(app.sendguard_held().is_empty());
+}
+
+#[test]
 fn nothing_written_holds_nothing() {
     let mut app = connected();
     assert!(hold(&mut app).is_empty());
@@ -173,8 +208,31 @@ fn mass_mentions_are_found_outside_code() {
     assert_eq!(found.notified(), Some(120));
     let found = app.sendguard_mentions(&room, "@here and @Mods");
     assert!(found.here && !found.everyone);
-    assert_eq!(found.roles, ["Mods"]);
     assert_eq!(found.notified(), Some(30));
+    assert_eq!(
+        found.roles,
+        [MassRole {
+            name: "Mods".into(),
+            loaded: 0,
+            partial: true,
+        }],
+        "nobody loaded yet"
+    );
+    // Two of the three members loaded hold it; the room has 120.
+    let holder = |id: &str, roles: &[&str]| ChatMember {
+        roles: roles.iter().map(|role| (*role).to_owned()).collect(),
+        ..member(id, id)
+    };
+    app.state.members = Some(Ok(Arc::new(vec![
+        holder("1", &["77"]),
+        holder("2", &["5"]),
+    ])));
+    app.state.found_members = vec![holder("3", &["77", "5"]), holder("1", &["77"])];
+    let found = app.sendguard_mentions(&room, "@Mods");
+    assert_eq!((found.roles[0].loaded, found.roles[0].partial), (2, true));
+    Arc::make_mut(&mut app.state.rooms[0]).members = 3;
+    let found = app.sendguard_mentions(&room, "@Mods");
+    assert_eq!((found.roles[0].loaded, found.roles[0].partial), (2, false));
     assert!(
         !app.sendguard_mentions(&room, "write `@everyone` to ping")
             .any()

@@ -678,6 +678,16 @@ impl App {
             Message::OpenPicker(target, tab) => crate::picker::open_picker(self, target, tab),
             Message::Picker(event) => crate::picker::picker_event(self, event),
             Message::Forward(event) => {
+                // Secret Guard looks in the message added before it goes.
+                if matches!(event, crate::forward::Event::Send)
+                    && let Some(asks) = crate::sendguard::gate(
+                        self,
+                        crate::sendguard::Target::Forward,
+                        Default::default(),
+                    )
+                {
+                    return asks;
+                }
                 let mut cx = crate::ctx::cx!(self);
                 self.forward.update(event, &mut cx)
             }

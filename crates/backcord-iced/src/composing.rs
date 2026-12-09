@@ -81,6 +81,16 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::batch([app.sync(), crate::composer::refocus(app)])
         }
         Event::Schedule(action) => {
+            // Secret Guard looks in a message as it's scheduled.
+            if matches!(action, ScheduleAction::Set)
+                && let Some(asks) = crate::sendguard::gate(
+                    app,
+                    crate::sendguard::Target::Schedule,
+                    Default::default(),
+                )
+            {
+                return asks;
+            }
             let opens = matches!(action, ScheduleAction::Open | ScheduleAction::Edit(_));
             let was_open = app.client.state().scheduled.dialog.is_some();
             app.client.dispatch(Action::Schedule(action));

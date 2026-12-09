@@ -933,6 +933,9 @@ pub struct Prefs {
     pub confirm_mentions: Option<bool>,
     pub confirm_mentions_always: Option<bool>,
     pub confirm_mentions_roles: Option<bool>,
+    /// It asks only for roles with more loaded members than this, as
+    /// written.
+    pub confirm_mentions_roles_over: Option<String>,
     pub plus_reacts: Option<bool>,
     pub sed_edit: Option<bool>,
     pub message_burst: Option<bool>,

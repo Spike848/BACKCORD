@@ -38,6 +38,8 @@ pub enum Setting {
     CustomSecs(String),
     MentionsAlways(bool),
     MentionsRoles(bool),
+    /// It asks only for roles with more loaded members than this.
+    RolesOver(String),
 }
 
 /// Undo Send's times, in seconds, and the one it starts with.
@@ -154,14 +156,26 @@ pub fn undo_send(prefs: &Prefs) -> Option<std::time::Duration> {
     })
 }
 
-/// Confirm Mass Mentions, while it's on: whether it asks even where this
-/// account's @everyone notifies nobody, and for roles too.
-pub fn confirm_mentions(prefs: &Prefs) -> Option<(bool, bool)> {
-    Switch::ConfirmMentions.on(prefs).then(|| {
-        (
-            prefs.confirm_mentions_always.unwrap_or(false),
-            prefs.confirm_mentions_roles.unwrap_or(false),
-        )
+/// Confirm Mass Mentions, while it's on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mentions {
+    /// It asks even where this account's @everyone notifies nobody.
+    pub always: bool,
+    /// It asks for roles too: those with more loaded members than
+    /// `roles_over`, every role at 0.
+    pub roles: bool,
+    pub roles_over: u64,
+}
+
+pub fn confirm_mentions(prefs: &Prefs) -> Option<Mentions> {
+    Switch::ConfirmMentions.on(prefs).then(|| Mentions {
+        always: prefs.confirm_mentions_always.unwrap_or(false),
+        roles: prefs.confirm_mentions_roles.unwrap_or(false),
+        roles_over: prefs
+            .confirm_mentions_roles_over
+            .as_deref()
+            .and_then(|written| written.parse().ok())
+            .unwrap_or(0),
     })
 }
 
@@ -224,6 +238,15 @@ pub fn change(setting: Setting, cx: &mut Cx<'_>) {
         Setting::MentionsRoles(on) => {
             prefs.confirm_mentions_roles = Some(on);
             cx.keep("confirm_mentions_roles", on);
+        }
+        Setting::RolesOver(written) => {
+            let digits: String = written
+                .chars()
+                .filter(char::is_ascii_digit)
+                .take(6)
+                .collect();
+            prefs.confirm_mentions_roles_over = Some(digits.clone());
+            cx.keep("confirm_mentions_roles_over", digits);
         }
     }
 }
@@ -335,10 +358,7 @@ pub fn dialog<'a>(ctx: Ctx<'a>, extra: Extra) -> (&'a str, &'a str, Vec<Element<
         Extra::ConfirmMentions => {
             let always = prefs.confirm_mentions_always.unwrap_or(false);
             let roles = prefs.confirm_mentions_roles.unwrap_or(false);
-            (
-                tr("Confirm Mass Mentions"),
-                tr(Switch::ConfirmMentions.card().1),
-                vec![
+            let mut rows = vec![
                     switch(
                         tr("Ask everywhere"),
                         always,
@@ -354,10 +374,39 @@ pub fn dialog<'a>(ctx: Ctx<'a>, extra: Extra) -> (&'a str, &'a str, Vec<Element<
                         Some(set(Setting::MentionsRoles(!roles))),
                     )
                     .description(tr(
-                        "Asks before a message that mentions a role, too. How many members a role has isn't known here.",
+                        "Asks before a message that mentions a role, too, with how many of the members already loaded for the server hold it.",
                     ))
                     .view(look),
-                ],
+            ];
+            if roles {
+                rows.push(form::heading(
+                    theme,
+                    tr("ONLY ROLES WITH MORE MEMBERS THAN"),
+                ));
+                rows.push(
+                    form::field(
+                        theme,
+                        "confirm-mentions-roles-over",
+                        "0",
+                        prefs
+                            .confirm_mentions_roles_over
+                            .as_deref()
+                            .unwrap_or_default(),
+                    )
+                    .on_input(|typed| set(Setting::RolesOver(typed)))
+                    .into(),
+                );
+                rows.push(form::note(
+                    theme,
+                    tr(
+                        "Counted among the members BACKCORD has loaded, without asking Discord: a role may have more. At 0 it asks for every role.",
+                    ),
+                ));
+            }
+            (
+                tr("Confirm Mass Mentions"),
+                tr(Switch::ConfirmMentions.card().1),
+                rows,
             )
         }
         _ => (tr("Plugins"), "", Vec::new()),
@@ -385,7 +434,14 @@ mod tests {
             Some(std::time::Duration::from_secs(5)),
             "five seconds unless chosen"
         );
-        assert_eq!(confirm_mentions(&prefs), Some((false, false)));
+        assert_eq!(
+            confirm_mentions(&prefs),
+            Some(Mentions {
+                always: false,
+                roles: false,
+                roles_over: 0,
+            })
+        );
     }
 
     #[test]

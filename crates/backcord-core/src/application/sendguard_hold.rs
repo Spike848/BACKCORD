@@ -23,6 +23,8 @@ pub enum SendguardAct {
     /// Enter: what the selected room's composer holds is held until then,
     /// if it's a message; anything else goes as [`Action::Send`] has it.
     Hold(SystemTime),
+    /// The same for the composer of the thread beside.
+    HoldAside(SystemTime),
     /// Undo: back in its room's composer.
     Undo(u64),
     /// Its time came, or Send Now: it goes; with Send Queue during a
@@ -84,13 +86,23 @@ impl Sendguard {
     }
 }
 
+/// A role a text mentions: its name, and how many of the members BACKCORD
+/// has loaded for the room hold it. With `partial`, not every member is
+/// loaded, so at least that many do.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MassRole {
+    pub name: String,
+    pub loaded: u64,
+    pub partial: bool,
+}
+
 /// Who a text would call on, for Confirm Mass Mentions.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MassMentions {
     pub everyone: bool,
     pub here: bool,
-    /// The roles it mentions, by name.
-    pub roles: Vec<String>,
+    /// The roles it mentions.
+    pub roles: Vec<MassRole>,
     /// Whether this account's @everyone and @here notify in the room, as
     /// its permissions say; none where that isn't known.
     pub may_ping: Option<bool>,
@@ -107,7 +119,8 @@ impl MassMentions {
     }
 
     /// How many people it would notify, where that's known: the room's for
-    /// @everyone, those online for @here alone. A role's aren't counted.
+    /// @everyone, those online for @here alone. A role's are its own
+    /// ([`MassRole::loaded`]).
     pub fn notified(&self) -> Option<u64> {
         if self.everyone {
             self.members
@@ -158,14 +171,21 @@ impl Application {
         };
         // The roles the room's suggestions offer, as the message will
         // carry them.
+        let mut roles = Vec::new();
         if plain.contains('@') {
             let wired = mention::wire(text, &self.state.mention_candidates());
-            found.roles = self
+            roles = self
                 .state
                 .mention_groups
                 .iter()
                 .filter(|group| group.mention.starts_with("<@&") && wired.contains(&group.mention))
-                .map(|group| group.name.clone())
+                .collect();
+            found.roles = roles
+                .iter()
+                .map(|group| MassRole {
+                    name: group.name.clone(),
+                    ..MassRole::default()
+                })
                 .collect();
         }
         if !found.any() {
@@ -184,12 +204,41 @@ impl Application {
             // A group DM, where everyone may.
             found.may_ping = Some(true);
         }
+        // How many of the members already here hold each role: those the
+        // member list has and those found by name, nobody asked for anew.
+        if !roles.is_empty() {
+            let mut seen = HashSet::new();
+            let loaded: Vec<&ChatMember> = self
+                .state
+                .members
+                .iter()
+                .flatten()
+                .flat_map(|members| members.iter())
+                .chain(&self.state.found_members)
+                .filter(|member| seen.insert(member.id.as_str()))
+                .collect();
+            let partial = found
+                .members
+                .is_none_or(|members| (loaded.len() as u64) < members);
+            for (role, group) in found.roles.iter_mut().zip(&roles) {
+                let id = group
+                    .mention
+                    .trim_start_matches("<@&")
+                    .trim_end_matches('>');
+                role.loaded = loaded
+                    .iter()
+                    .filter(|member| member.roles.iter().any(|held| held == id))
+                    .count() as u64;
+                role.partial = partial;
+            }
+        }
         found
     }
 
     pub(super) fn sendguard_act(&mut self, act: SendguardAct) -> Vec<Effect> {
         match act {
-            SendguardAct::Hold(until) => self.sendguard_hold(until),
+            SendguardAct::Hold(until) => self.sendguard_hold(false, until),
+            SendguardAct::HoldAside(until) => self.sendguard_hold(true, until),
             SendguardAct::Undo(id) => {
                 match self.sendguard.held.iter().position(|held| held.id == id) {
                     Some(at) => {
@@ -204,12 +253,17 @@ impl Application {
         }
     }
 
-    fn sendguard_hold(&mut self, until: SystemTime) -> Vec<Effect> {
-        let Some(room) = self.state.selected.clone() else {
+    fn sendguard_hold(&mut self, aside: bool, until: SystemTime) -> Vec<Effect> {
+        let room = if aside {
+            self.state.aside.as_ref().map(|aside| aside.room.clone())
+        } else {
+            self.state.selected.clone()
+        };
+        let Some(room) = room else {
             return vec![];
         };
         // A command isn't a message: it runs as ever.
-        if self.state.command_draft().is_some() || self.state.slash_query().is_some() {
+        if !aside && (self.state.command_draft().is_some() || self.state.slash_query().is_some()) {
             return self.send();
         }
         if !self.state.can_send_in(&room) {
@@ -376,10 +430,24 @@ impl Application {
     }
 
     /// Everything held goes now: before another room shows, since the
-    /// backend sends only in the one on screen, and as BACKCORD quits.
+    /// backend sends only in those on screen, and as BACKCORD quits.
     pub(super) fn sendguard_flush(&mut self) -> Vec<Effect> {
+        self.sendguard_flush_where(|_| true)
+    }
+
+    /// What's held for `room` goes now: the thread beside, as it closes.
+    pub(super) fn sendguard_flush_in(&mut self, room: &str) -> Vec<Effect> {
+        self.sendguard_flush_where(|held| held.room == room)
+    }
+
+    fn sendguard_flush_where(&mut self, goes: impl Fn(&HeldSend) -> bool) -> Vec<Effect> {
         let mut effects = Vec::new();
-        for mut held in std::mem::take(&mut self.sendguard.held) {
+        let (going, staying): (Vec<HeldSend>, Vec<HeldSend>) =
+            std::mem::take(&mut self.sendguard.held)
+                .into_iter()
+                .partition(goes);
+        self.sendguard.held = staying;
+        for mut held in going {
             if self.state.preview {
                 effects.extend(self.sendguard_send_preview(held));
                 continue;

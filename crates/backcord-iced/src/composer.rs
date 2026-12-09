@@ -1132,7 +1132,7 @@ pub(crate) fn send_gated(
     let held = if commanding {
         None
     } else {
-        crate::sendguard::hold(app, timed.as_ref().map(|(_, after)| *after))
+        crate::sendguard::hold(app, timed.as_ref().map(|(_, after)| *after), false)
     };
     match held {
         Some(true) => {
@@ -1430,7 +1430,9 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         if let Some(translation) = crate::translate::bar(ctx) {
             compose = compose.push(translation);
         }
-        if let Some(held) = crate::sendguard::bar(ctx) {
+        if let Some(room) = ctx.state.selected.as_deref()
+            && let Some(held) = crate::sendguard::bar(ctx, room)
+        {
             compose = compose.push(held);
         }
         if let Some(preview) = preview_bar(ctx) {

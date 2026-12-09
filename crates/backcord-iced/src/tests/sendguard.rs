@@ -303,3 +303,152 @@ fn their_settings_open_from_the_gear_and_are_kept() {
     assert_eq!(kept.prefs.undo_send_custom, Some(true));
     assert_eq!(kept.prefs.secret_guard_cards, Some(false));
 }
+
+#[test]
+fn undo_send_holds_the_threads_messages_under_a_bar_of_its_own() {
+    use std::sync::Arc;
+    let (mut app, _folder) = preview();
+    super::change(&mut app, |state| {
+        let channel = state.selected.clone().expect("an open channel");
+        let mut thread = (*state.rooms[0]).clone();
+        thread.id = "plans".into();
+        thread.name = "Plans".into();
+        thread.parent = Some(channel);
+        state.rooms.push(Arc::new(thread));
+        state.aside = Some(Default::default());
+        let aside = state.aside.as_mut().expect("the thread beside");
+        aside.room = "plans".into();
+        aside.ready = true;
+        aside.history_start = true;
+    });
+    app.layout.prefs.undo_send = Some(true);
+    interact(&mut app, |ui| {
+        ui.click(Id::new(crate::thread::COMPOSER))
+            .expect("the thread's composer");
+        ui.typewrite("in the thread");
+    });
+    let _ = app.update(Message::Thread(crate::thread::Event::Send));
+    let [held] = app.client.app.sendguard_held() else {
+        panic!("one message held");
+    };
+    assert_eq!(
+        (held.room.as_str(), held.text.as_str()),
+        ("plans", "in the thread")
+    );
+    assert_eq!(app.client.state().aside_draft(), "", "its composer is free");
+    assert!(
+        shows(&app, "Sending in 5…"),
+        "the bar, in the thread's pane"
+    );
+    interact(&mut app, |ui| {
+        ui.click("Undo").expect("Undo");
+    });
+    assert_eq!(app.client.state().aside_draft(), "in the thread");
+    assert!(app.client.app.sendguard_held().is_empty());
+    assert_eq!(
+        app.client.state().draft(),
+        "",
+        "the channel's stays its own"
+    );
+}
+
+#[test]
+fn secret_guard_looks_in_a_forwards_note_and_a_scheduled_message() {
+    use backcord_core::application::{Action, ScheduleAction};
+    let (mut app, _folder) = preview();
+    app.layout.prefs.secret_guard = Some(true);
+    // The message added to what's forwarded.
+    let own = app
+        .client
+        .state()
+        .messages
+        .iter()
+        .find(|message| message.own)
+        .expect("a message of one's own")
+        .item
+        .clone();
+    app.client.dispatch(Action::StartForward(own));
+    let first = app
+        .client
+        .state()
+        .forward_places()
+        .first()
+        .map(|room| room.id.clone())
+        .expect("somewhere to forward to");
+    let forward = |app: &mut App, event| {
+        let _ = app.update(Message::Forward(event));
+    };
+    forward(&mut app, crate::forward::Event::Choose(first));
+    forward(
+        &mut app,
+        crate::forward::Event::Note("password: hunter2!".into()),
+    );
+    forward(&mut app, crate::forward::Event::Send);
+    assert!(shows(&app, "This message may contain a secret"));
+    assert!(app.client.state().forwarding.is_some(), "not forwarded yet");
+    let _ = app.update(Message::Sendguard(Event::Back));
+    assert!(app.sendguard.ask.is_none());
+    assert!(app.client.state().forwarding.is_some(), "still open");
+    forward(&mut app, crate::forward::Event::Send);
+    let _ = app.update(Message::Sendguard(Event::Proceed));
+    assert!(app.sendguard.ask.is_none());
+    assert!(app.client.state().forwarding.is_none(), "forwarded");
+    // A message as it's scheduled, which Discord's channels offer.
+    let (mut app, _folder) = in_general(0);
+    app.layout.prefs.secret_guard = Some(true);
+    let written = "pwd=Tr0ub4dor";
+    crate::composer::replace_text(
+        &mut app,
+        crate::composer::Writing::Draft,
+        written.into(),
+        written.len(),
+    );
+    let schedule = |app: &mut App, action| {
+        let _ = app.update(Message::Composing(crate::composing::Event::Schedule(
+            action,
+        )));
+    };
+    schedule(&mut app, ScheduleAction::Open);
+    assert!(app.client.state().scheduled.dialog.is_some());
+    schedule(&mut app, ScheduleAction::In(60));
+    schedule(&mut app, ScheduleAction::Set);
+    assert!(app.sendguard.ask.is_some(), "asked as it's scheduled");
+    assert!(app.client.state().scheduled.list.is_empty());
+    let _ = app.update(Message::Sendguard(Event::Proceed));
+    assert!(app.sendguard.ask.is_none());
+    assert_eq!(app.client.state().scheduled.list.len(), 1, "scheduled");
+}
+
+#[test]
+fn a_role_mentioned_asks_with_what_is_known_of_its_members() {
+    let (mut app, _folder) = in_general(0);
+    super::change(&mut app, |state| {
+        state.mention_groups = vec![backcord_core::chat::MentionGroup {
+            name: "Mods".into(),
+            mention: "<@&20>".into(),
+            color: None,
+            channel: false,
+            voice: false,
+        }];
+    });
+    app.layout.prefs.confirm_mentions = Some(true);
+    // Roles aren't asked about unless set to.
+    enter(&mut app, "ping @Mods");
+    assert_eq!(held(&app), ["ping @Mods"]);
+    app.layout.prefs.confirm_mentions_roles = Some(true);
+    enter(&mut app, "again @Mods");
+    assert!(shows(&app, "This message mentions @Mods."));
+    assert!(shows(
+        &app,
+        "How many members @Mods has isn't known: the member list isn't loaded."
+    ));
+    let _ = app.update(Message::Sendguard(Event::Back));
+    // Past the number written, only roles with more loaded members ask.
+    app.layout.prefs.confirm_mentions_roles_over = Some("5".into());
+    let _ = app.update(Message::Write(crate::composer::Event::Field(
+        crate::composer::Writing::Draft,
+        crate::field::Event::Send,
+    )));
+    assert!(app.sendguard.ask.is_none());
+    assert_eq!(held(&app).len(), 2, "it went on");
+}
