@@ -19,6 +19,10 @@ use crate::settings::mq4_plugins::{self as plugins, Mq4};
 pub const ANIME_SAID: &str = "~anime_said";
 pub const ANIME_FOUND: &str = "~anime_found";
 pub const AURORA_SAID: &str = "~aurora_said";
+/// The text Image Text (OCR) last read, for its dialog, and how much of
+/// it the notice shows.
+pub const OCR_TEXT: &str = "~ocr_text";
+const OCR_SHOWN: usize = 80;
 /// The most titles a search shows, and the most of a synopsis.
 const ANIME_MOST: usize = 5;
 const SYNOPSIS_MOST: usize = 400;
@@ -54,6 +58,8 @@ pub enum Event {
     AuroraSent(Result<(), String>),
     /// DM by User ID's Open DM.
     OpenDm,
+    /// Image Text (OCR): the text read of a picture, or why not.
+    OcrCame(Result<String, String>),
 }
 
 /// What they keep while BACKCORD runs.
@@ -64,6 +70,8 @@ pub struct State {
     /// Aurora: the port and state last sent, and a send under way.
     aurora: Option<(u16, String)>,
     aurora_sending: bool,
+    /// Image Text (OCR) is reading a picture.
+    ocr_reading: bool,
 }
 
 fn on(prefs: &Prefs, plugin: Mq4) -> bool {
@@ -132,6 +140,29 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             say(app, AURORA_SAID, said);
             // What changed meanwhile goes now.
             aurora_sync(app)
+        }
+        Event::OcrCame(came) => {
+            app.mq4.ocr_reading = false;
+            let (notice, copied) = match came {
+                Ok(text) if text.is_empty() => {
+                    (tr("No text was found in the image.").to_owned(), None)
+                }
+                Ok(text) => {
+                    let start: String = text.chars().take(OCR_SHOWN).collect();
+                    let start = start.replace('\n', " ");
+                    (t(format!("Text copied: {start}")), Some(text))
+                }
+                Err(error) => (t(error), None),
+            };
+            app.client.dispatch(Action::Notice(notice));
+            let copy = match copied {
+                Some(text) => {
+                    say(app, OCR_TEXT, text.clone());
+                    iced::clipboard::write(text)
+                }
+                None => Task::none(),
+            };
+            Task::batch([app.sync(), copy])
         }
         Event::OpenDm => {
             let prefs = &app.layout.prefs;
@@ -419,6 +450,116 @@ fn aurora_sync(app: &mut App) -> Task<Message> {
     Task::perform(aurora_post(port, json), |sent| {
         Message::Mq4(Event::AuroraSent(sent))
     })
+}
+
+// Image Text (OCR).
+
+/// Read Text in a picture's menu, with the plugin on.
+pub fn ocr_row(prefs: &Prefs, rows: &mut Vec<crate::menus::MenuRow>, index: usize, video: bool) {
+    if on(prefs, Mq4::Ocr) && !video {
+        rows.push(
+            crate::menus::MenuRow::new(
+                crate::menus::MenuAct::Mq4ReadText,
+                tr("Copy Text in Image"),
+                crate::pictures::Icon::Image,
+            )
+            .key(index.to_string()),
+        );
+    }
+}
+
+/// Reads the text of the picture `index` of the message `item`: the
+/// file itself, asked of where the message has it with nothing of the
+/// account, or else the picture as BACKCORD shows it.
+pub fn ocr_start(app: &mut App, item: &str, index: usize) -> Task<Message> {
+    let prefs = &app.layout.prefs;
+    if !on(prefs, Mq4::Ocr) || app.mq4.ocr_reading {
+        return Task::none();
+    }
+    let state = app.client.state();
+    let Some(attachment) = state
+        .message(item)
+        .and_then(|message| message.attachments.get(index))
+    else {
+        return Task::none();
+    };
+    let shown = state
+        .viewer
+        .as_ref()
+        .filter(|viewer| viewer.item == item)
+        .and_then(|viewer| match viewer.pictures.get(&index) {
+            Some(Some(Ok(picture))) => Some(picture.clone()),
+            _ => None,
+        })
+        .or_else(|| attachment.preview.clone());
+    let address = attachment
+        .url
+        .as_deref()
+        .filter(|url| url.starts_with("https://") && !state.preview)
+        .map(str::to_owned);
+    let language = plugins::text_of(prefs, plugins::OCR_LANGUAGE)
+        .trim()
+        .to_owned();
+    app.mq4.ocr_reading = true;
+    app.client
+        .dispatch(Action::Notice(tr("Reading the image's text…").to_owned()));
+    let read = Task::perform(
+        async move {
+            let file = match address {
+                Some(address) => backcord_core::backcord_discord::plugin_fetch::get(address)
+                    .await
+                    .ok(),
+                None => None,
+            };
+            tokio::task::spawn_blocking(move || ocr_read(file, shown.as_deref(), &language))
+                .await
+                .unwrap_or_else(|_| Err("The text reader stopped.".to_owned()))
+        },
+        |came| Message::Mq4(Event::OcrCame(came)),
+    );
+    Task::batch([app.sync(), read])
+}
+
+/// The text of a picture, from its `file` as downloaded or, failing
+/// that, from its pixels as `shown`: each written to the temporary folder
+/// for the reader and removed after.
+fn ocr_read(
+    file: Option<Vec<u8>>,
+    shown: Option<&backcord_core::chat::Picture>,
+    language: &str,
+) -> Result<String, String> {
+    let beside = std::env::temp_dir().join(format!(
+        "backcord-ocr-{}-{}",
+        std::process::id(),
+        backcord_core::clock::now_ms()
+    ));
+    let mut text = Err("The image isn't loaded yet.".to_owned());
+    if let Some(bytes) = file
+        && let Some(extension) = crate::mq4_ocr::extension(&bytes)
+    {
+        let path = beside.with_extension(extension);
+        if std::fs::write(&path, &bytes).is_ok() {
+            text = crate::mq4_ocr::read(&path, language);
+            std::fs::remove_file(&path).ok();
+        }
+    }
+    if text.is_err()
+        && let Some(picture) = shown
+    {
+        let path = beside.with_extension("png");
+        let saved = image::save_buffer(
+            &path,
+            &picture.rgba,
+            picture.width,
+            picture.height,
+            image::ExtendedColorType::Rgba8,
+        );
+        if saved.is_ok() {
+            text = crate::mq4_ocr::read(&path, language);
+        }
+        std::fs::remove_file(&path).ok();
+    }
+    text
 }
 
 // DM by User ID.

@@ -25,10 +25,11 @@ pub enum Mq4 {
     AnimeSearch,
     Aurora,
     DmById,
+    Ocr,
 }
 
 impl Mq4 {
-    pub const ALL: [Mq4; 3] = [Mq4::AnimeSearch, Mq4::Aurora, Mq4::DmById];
+    pub const ALL: [Mq4; 4] = [Mq4::AnimeSearch, Mq4::Aurora, Mq4::DmById, Mq4::Ocr];
 
     /// Its key in `mq4_on`.
     pub fn key(self) -> &'static str {
@@ -36,6 +37,7 @@ impl Mq4 {
             Mq4::AnimeSearch => "anime_search",
             Mq4::Aurora => "aurora",
             Mq4::DmById => "dm_by_id",
+            Mq4::Ocr => "ocr",
         }
     }
 
@@ -44,6 +46,7 @@ impl Mq4 {
             Mq4::AnimeSearch => "Anime and Manga Search",
             Mq4::Aurora => "Aurora RGB Lighting",
             Mq4::DmById => "DM by User ID",
+            Mq4::Ocr => "Image Text (OCR)",
         }
     }
 
@@ -56,6 +59,9 @@ impl Mq4 {
             Mq4::Aurora => {
                 "Tells Project Aurora on this PC your status, mute, deafen, mentions, unread messages, calls and where you are, for the keyboard's lights, as BetterDiscord's AuroraGSI does."
             }
+            Mq4::Ocr => {
+                "Copy Text in Image, in a picture's menu, reads the text in it and copies it: read on this PC, by Windows' own reader or by Tesseract elsewhere."
+            }
             Mq4::DmById => {
                 "Opens the DM with anyone from their user ID, in its settings. As a bot account, it also lists the DMs people write to the bot, to answer them by hand."
             }
@@ -66,6 +72,7 @@ impl Mq4 {
         match self {
             Mq4::AnimeSearch | Mq4::Aurora => PluginGroup::Tools,
             Mq4::DmById => PluginGroup::People,
+            Mq4::Ocr => PluginGroup::Media,
         }
     }
 
@@ -90,6 +97,8 @@ pub fn text_of<'p>(prefs: &'p Prefs, key: &str) -> &'p str {
 /// User ID's id.
 pub const ANIME_SOURCE: &str = "anime_source";
 pub const AURORA_PORT: &str = "aurora_port";
+/// The language Image Text (OCR) reads in.
+pub const OCR_LANGUAGE: &str = "ocr_language";
 pub const ANIME_QUERY: &str = "~anime_query";
 pub const DM_ID: &str = "~dm_id";
 
@@ -242,6 +251,33 @@ impl<'a> Page<'a> {
                     theme,
                     tr("Sent to Aurora on 127.0.0.1 only, each time one of these changes: your id and status, mute and deafen, whether you have mentions or unread messages, whether someone is calling, and the server, channel and call you're in."),
                 ));
+            }
+            Mq4::Ocr => {
+                options.push(form::heading(theme, tr("LANGUAGE")));
+                let example = if cfg!(windows) {
+                    tr("Such as en-US or it-IT (empty: yours)")
+                } else {
+                    tr("Such as eng or ita+eng (empty: Tesseract's)")
+                };
+                options.push(field(theme, prefs, OCR_LANGUAGE, example).into());
+                options.push(form::note(
+                    theme,
+                    tr("On Windows, a language reads only if its pack is installed in Windows' settings. Elsewhere the tesseract program must be installed, with the languages' data."),
+                ));
+                let read = text_of(prefs, mq4::OCR_TEXT);
+                if !read.is_empty() {
+                    options.push(form::heading(theme, tr("LAST TEXT READ")));
+                    options.push(text(read.to_owned()).size(13).into());
+                    options.push(
+                        action(
+                            theme,
+                            tr("Copy"),
+                            Kind::Plain,
+                            Some(Message::Mq4(Event::Copy(read.to_owned()))),
+                        )
+                        .into(),
+                    );
+                }
             }
             Mq4::DmById => {
                 options.push(form::heading(theme, tr("USER ID")));

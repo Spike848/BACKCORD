@@ -63,6 +63,7 @@ mod mp2_actions;
 mod mp2_text;
 mod mp6;
 mod mq4;
+mod mq4_ocr;
 mod slot;
 mod sysplus_awake;
 mod sysplus_safe;

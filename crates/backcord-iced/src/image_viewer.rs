@@ -784,6 +784,7 @@ pub(crate) fn media_menu(app: &mut App, item: String, index: usize, video: bool)
         .unwrap_or_default();
     let mut rows = media_rows(index, video, preview, !link.is_empty());
     crate::mp6::pick_row(&app.layout.prefs, &mut rows, index, video);
+    crate::mq4::ocr_row(&app.layout.prefs, &mut rows, index, video);
     if app.client.state().viewer.is_some() || app.playback.clip_full {
         if rows.is_empty() {
             return Task::none();
@@ -872,6 +873,8 @@ pub fn media_act(app: &mut App, act: MenuAct, item: String, index: usize) -> Tas
             }
             focus
         }
+        // Image Text (OCR): the picture's text, read and copied.
+        MenuAct::Mq4ReadText => Task::batch([focus, crate::mq4::ocr_start(app, &item, index)]),
         // Image Colour Picker: the viewer, opened if it isn't, picking.
         MenuAct::Mp6PickColour => {
             let open = if app.client.state().viewer.is_none() {

@@ -9081,3 +9081,21 @@ Such as 80351110224678912	Ad esempio 80351110224678912
 Open DM	Apri DM
 Copy User ID is in a person's menu. A bot may write only to people who share a server with it or wrote to it first.	Copia ID utente è nel menu di una persona. Un bot può scrivere solo a chi condivide un server con lui o gli ha scritto per primo.
 A user ID is 17 to 20 digits.	Un ID utente ha da 17 a 20 cifre.
+Image Text (OCR)	Testo dalle immagini (OCR)
+Copy Text in Image, in a picture's menu, reads the text in it and copies it: read on this PC, by Windows' own reader or by Tesseract elsewhere.	Copia testo dell'immagine, nel menu di un'immagine, legge il testo che contiene e lo copia: letto su questo PC, dal lettore di Windows o altrove da Tesseract.
+Copy Text in Image	Copia testo dell'immagine
+LANGUAGE	LINGUA
+Such as en-US or it-IT (empty: yours)	Ad esempio en-US o it-IT (vuoto: la tua)
+Such as eng or ita+eng (empty: Tesseract's)	Ad esempio eng o ita+eng (vuoto: quella di Tesseract)
+On Windows, a language reads only if its pack is installed in Windows' settings. Elsewhere the tesseract program must be installed, with the languages' data.	Su Windows una lingua viene letta solo se il suo pacchetto è installato nelle impostazioni di Windows. Altrove dev'essere installato il programma tesseract, con i dati delle lingue.
+LAST TEXT READ	ULTIMO TESTO LETTO
+Reading the image's text…	Lettura del testo dell'immagine…
+No text was found in the image.	Nessun testo trovato nell'immagine.
+Text copied: {}	Testo copiato: {}
+The image isn't loaded yet.	L'immagine non è ancora caricata.
+The text reader stopped.	Il lettore del testo si è interrotto.
+Could not write to the temporary folder.	Impossibile scrivere nella cartella temporanea.
+Windows PowerShell wasn't found to read the text.	Windows PowerShell non trovato per leggere il testo.
+Windows couldn't read the text of this image.	Windows non è riuscito a leggere il testo di questa immagine.
+Tesseract isn't installed: install it to read the text of images.	Tesseract non è installato: installalo per leggere il testo delle immagini.
+Tesseract couldn't read the text of this image.	Tesseract non è riuscito a leggere il testo di questa immagine.

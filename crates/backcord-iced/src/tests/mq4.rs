@@ -159,3 +159,49 @@ fn dm_by_user_id_asks_for_a_real_id() {
     // Not a bot here, so nothing lists by itself whatever the switch.
     assert!(!botlogin::lists_dms());
 }
+
+/// Image Text (OCR): a picture's menu has Copy Text in Image only while
+/// it's on, not for a video; what's read is copied and said, and its
+/// dialog keeps the last text for the moment.
+#[test]
+fn image_text_reads_from_a_pictures_menu() {
+    let (mut app, folder) = preview();
+    super::a_picture_shown(&mut app);
+    let rows = |app: &App, video| {
+        let mut rows = Vec::new();
+        crate::mq4::ocr_row(&app.layout.prefs, &mut rows, 0, video);
+        rows.len()
+    };
+    assert_eq!(rows(&app, false), 0, "off");
+    let _ = crate::mq4::ocr_start(&mut app, "i0", 0);
+    assert_eq!(app.client.state().notice, None, "off");
+    set(&mut app, Setting::On(Mq4::Ocr, true));
+    assert_eq!(rows(&app, false), 1);
+    assert_eq!(rows(&app, true), 0, "not for a video");
+    let _ = crate::mq4::ocr_start(&mut app, "i0", 0);
+    assert_eq!(
+        app.client.state().notice.as_deref(),
+        Some("Reading the image's text…")
+    );
+    let _ = app.update(Message::Mq4(Mq4Event::OcrCame(Ok("Hello\nworld".into()))));
+    assert_eq!(
+        app.client.state().notice.as_deref(),
+        Some("Text copied: Hello world")
+    );
+    dialog(&mut app, Mq4::Ocr);
+    assert!(shows(&app, "LAST TEXT READ"));
+    assert!(shows(&app, "LANGUAGE"));
+    let _ = app.update(Message::Mq4(Mq4Event::OcrCame(Ok(String::new()))));
+    assert_eq!(
+        app.client.state().notice.as_deref(),
+        Some("No text was found in the image.")
+    );
+    set(
+        &mut app,
+        Setting::Text(mq4_plugins::OCR_LANGUAGE, "it-IT".into()),
+    );
+    assert_eq!(
+        stored(&folder)["mq4_text"],
+        serde_json::json!({"ocr_language": "it-IT"})
+    );
+}
