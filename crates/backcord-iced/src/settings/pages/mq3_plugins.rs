@@ -10,7 +10,12 @@ use iced::Element;
 use super::extras::{Card, Extra, PluginGroup};
 use super::{Pref, pref};
 use crate::settings::Page;
-use crate::{app::Message, ctx::Cx, form, layout::Prefs};
+use crate::{
+    app::Message,
+    ctx::Cx,
+    form::{self, switch},
+    layout::Prefs,
+};
 
 /// One of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,10 +23,16 @@ pub enum Mq3 {
     ReplyQuote,
     SpeechFile,
     GifFrames,
+    Mermaid,
 }
 
 impl Mq3 {
-    pub const ALL: [Mq3; 3] = [Mq3::ReplyQuote, Mq3::SpeechFile, Mq3::GifFrames];
+    pub const ALL: [Mq3; 4] = [
+        Mq3::ReplyQuote,
+        Mq3::SpeechFile,
+        Mq3::GifFrames,
+        Mq3::Mermaid,
+    ];
 
     /// Its key in `mq3_on`.
     pub fn key(self) -> &'static str {
@@ -29,6 +40,7 @@ impl Mq3 {
             Mq3::ReplyQuote => "reply_quote",
             Mq3::SpeechFile => "speech_file",
             Mq3::GifFrames => "gif_frames",
+            Mq3::Mermaid => "mermaid",
         }
     }
 
@@ -37,6 +49,7 @@ impl Mq3 {
             Mq3::ReplyQuote => "Reply with Quote",
             Mq3::SpeechFile => "Text to Speech File",
             Mq3::GifFrames => "GIF Frame Viewer",
+            Mq3::Mermaid => "Mermaid Diagrams",
         }
     }
 
@@ -52,6 +65,9 @@ impl Mq3 {
             Mq3::GifFrames => {
                 "View Frame by Frame in a GIF's menu: step through it one frame at a time and save any frame as a picture."
             }
+            Mq3::Mermaid => {
+                "Draws mermaid code blocks (flowcharts, sequences, charts) as diagrams under the message. The code goes to mermaid.ink, or the server you set, to be drawn, with nothing of your account."
+            }
         }
     }
 
@@ -59,12 +75,13 @@ impl Mq3 {
         match self {
             Mq3::ReplyQuote | Mq3::SpeechFile => PluginGroup::Writing,
             Mq3::GifFrames => PluginGroup::Media,
+            Mq3::Mermaid => PluginGroup::Reading,
         }
     }
 
     /// Whether its gear opens settings.
     fn has_settings(self) -> bool {
-        matches!(self, Mq3::SpeechFile)
+        matches!(self, Mq3::SpeechFile | Mq3::Mermaid)
     }
 }
 
@@ -78,8 +95,11 @@ pub fn text_of<'p>(prefs: &'p Prefs, key: &str) -> &'p str {
     prefs.mq3_text.get(key).map_or("", String::as_str)
 }
 
-/// Text to Speech File's voice, by its name.
+/// Text to Speech File's voice, by its name; Mermaid Diagrams' server and
+/// "light" for diagrams on white.
 pub const SPEECH_VOICE: &str = "speech_voice";
+pub const MERMAID_SERVER: &str = "mermaid_server";
+pub const MERMAID_LOOK: &str = "mermaid_look";
 
 /// A setting changed.
 #[derive(Clone, Debug)]
@@ -159,6 +179,34 @@ impl<'a> Page<'a> {
                     theme,
                     tr("On Windows, one of the voices Windows has installed, such as Microsoft Elsa Desktop or Roberto. Elsewhere, one of espeak-ng's, such as it or en-us; espeak-ng must be installed."),
                 ));
+            }
+            Mq3::Mermaid => {
+                options.push(form::heading(theme, tr("SERVER")));
+                options.push(
+                    field(
+                        theme,
+                        prefs,
+                        MERMAID_SERVER,
+                        crate::mq3_mermaid::MERMAID_INK,
+                    )
+                    .into(),
+                );
+                options.push(form::note(
+                    theme,
+                    tr("Any https server that draws as mermaid.ink does, such as one of your own. Each diagram's code is part of the address asked for."),
+                ));
+                let light = text_of(prefs, MERMAID_LOOK) == "light";
+                options.push(
+                    switch(
+                        tr("Light diagrams"),
+                        light,
+                        Some(pref(Pref::Mq3(Setting::Text(
+                            MERMAID_LOOK,
+                            if light { String::new() } else { "light".into() },
+                        )))),
+                    )
+                    .view(self.cx.look),
+                );
             }
             Mq3::ReplyQuote | Mq3::GifFrames => {}
         }

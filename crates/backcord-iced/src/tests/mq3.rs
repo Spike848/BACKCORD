@@ -195,3 +195,68 @@ fn the_frame_viewer_steps_through_a_gif() {
     )));
     assert!(shows(&app, "This GIF couldn't be read."));
 }
+
+/// Mermaid Diagrams: a message's mermaid block is asked for once, and its
+/// picture shows under the message when it comes.
+#[test]
+fn a_mermaid_block_is_asked_for_and_drawn_under_its_message() {
+    use crate::mq3_mermaid;
+    let (mut app, _folder) = preview();
+    let code = "```mermaid\ngraph TD\n  A-->B\n```";
+    crate::composer::replace_text(
+        &mut app,
+        crate::composer::Writing::Draft,
+        code.to_owned(),
+        code.len(),
+    );
+    app.client
+        .dispatch(backcord_core::application::Action::Send);
+    let _ = app.sync();
+    assert!(
+        app.client
+            .state()
+            .messages
+            .iter()
+            .any(|message| message.body.contains("graph TD")),
+        "the block is in the timeline"
+    );
+    assert_eq!(mq3_mermaid::counts(), (0, 0), "off");
+
+    set(&mut app, Setting::On(Mq3::Mermaid, true));
+    let _ = app.sync();
+    let asking = mq3_mermaid::asking();
+    assert_eq!(asking.len(), 1);
+    assert!(shows(&app, "Drawing the diagram..."));
+    let _ = app.sync();
+    assert_eq!(mq3_mermaid::counts(), (1, 0), "asked for once");
+
+    let _ = app.update(Message::Mq3(Mq3Event::Diagram(
+        asking[0],
+        "https://mermaid.ink/img/x".into(),
+        Err("The site answered 400 Bad Request.".into()),
+    )));
+    assert!(shows(
+        &app,
+        "Diagram not drawn: The site answered 400 Bad Request."
+    ));
+
+    // Another look is another picture.
+    set(
+        &mut app,
+        Setting::Text(mq3_plugins::MERMAID_LOOK, "light".into()),
+    );
+    let _ = app.sync();
+    let asking = mq3_mermaid::asking();
+    assert_eq!(asking.len(), 1);
+    let _ = app.update(Message::Mq3(Mq3Event::Diagram(
+        asking[0],
+        "https://mermaid.ink/img/x".into(),
+        Ok(mq3::Frame {
+            width: 2,
+            height: 1,
+            rgba: vec![255; 8],
+        }),
+    )));
+    assert_eq!(mq3_mermaid::counts(), (2, 1));
+    assert!(!shows(&app, "Drawing the diagram..."));
+}

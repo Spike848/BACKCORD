@@ -369,6 +369,7 @@ impl App {
             self.status.sync(self.client.state()),
             crate::look_plugins::sync(self),
             crate::mp3::sync(self),
+            crate::mq3_mermaid::sync(self),
         ];
         if to_top {
             tasks.push(iced::widget::operation::snap_to(

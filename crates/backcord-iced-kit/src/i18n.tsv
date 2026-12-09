@@ -9081,3 +9081,12 @@ Save This Frame	Salva questo fotogramma
 The voice's name (empty: this PC's usual one)	Il nome della voce (vuoto: quella predefinita di questo PC)
 On Windows, one of the voices Windows has installed, such as Microsoft Elsa Desktop or Roberto. Elsewhere, one of espeak-ng's, such as it or en-us; espeak-ng must be installed.	Su Windows, una delle voci installate in Windows, come Microsoft Elsa Desktop o Roberto. Altrove, una di espeak-ng, come it o en-us; espeak-ng deve essere installato.
 The file is larger than 25 MB.	Il file supera i 25 MB.
+Mermaid Diagrams	Diagrammi Mermaid
+Draws mermaid code blocks (flowcharts, sequences, charts) as diagrams under the message. The code goes to mermaid.ink, or the server you set, to be drawn, with nothing of your account.	Disegna i blocchi di codice mermaid (flowchart, sequenze, grafici) come diagrammi sotto il messaggio. Il codice va a mermaid.ink, o al server che imposti, per essere disegnato, senza nulla del tuo account.
+SERVER	SERVER
+Any https server that draws as mermaid.ink does, such as one of your own. Each diagram's code is part of the address asked for.	Qualsiasi server https che disegna come mermaid.ink, per esempio uno tuo. Il codice di ogni diagramma fa parte dell'indirizzo richiesto.
+Light diagrams	Diagrammi chiari
+Drawing the diagram...	Disegno del diagramma...
+Diagram not drawn: {}	Diagramma non disegnato: {}
+The server's answer isn't a picture.	La risposta del server non è un'immagine.
+The diagram couldn't be drawn.	Impossibile disegnare il diagramma.

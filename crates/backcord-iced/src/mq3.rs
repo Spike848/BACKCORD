@@ -53,6 +53,9 @@ pub enum Event {
     FrameSave,
     FramePath(usize, Option<PathBuf>),
     FrameSaved(Result<(), String>),
+    /// Mermaid Diagrams: a diagram's picture came, by its key and address
+    /// (`mq3_mermaid.rs`).
+    Diagram(u64, String, Result<Frame, String>),
     /// The dialog closes.
     Close,
 }
@@ -615,6 +618,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             };
             app.client.dispatch(Action::Notice(notice));
             app.sync()
+        }
+        Event::Diagram(key, address, came) => {
+            crate::mq3_mermaid::came(key, address, came);
+            crate::mq3_mermaid::sync(app)
         }
         Event::Close => {
             app.mq3.frames = None;

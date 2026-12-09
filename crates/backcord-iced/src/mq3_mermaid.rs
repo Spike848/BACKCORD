@@ -1,0 +1,385 @@
+//! Mermaid Diagrams, in Plugins (`settings/pages/mq3_plugins.rs`): each
+//! `mermaid` code block of the messages loaded is drawn as a picture under
+//! its message. BACKCORD has no mermaid of its own: the block's code goes
+//! to mermaid.ink, or the server set, in the address of the picture asked
+//! for, with no cookie or account (`plugin_fetch`). The pictures are kept
+//! while BACKCORD runs, the last [`KEPT`] of them.
+
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    hash::{Hash, Hasher},
+    sync::Arc,
+};
+
+use backcord_core::chat::ChatMessage;
+use backcord_iced_kit::i18n::{t, tr};
+use iced::{
+    Element, Task,
+    widget::{image::Handle, mouse_area, text},
+};
+
+use crate::{
+    app::{App, Message},
+    ctx::Ctx,
+    layout::Prefs,
+    mq3::{Event, Frame},
+    settings::mq3_plugins::{self as plugins, Mq3},
+};
+
+/// The server that draws unless another is set.
+pub const MERMAID_INK: &str = "https://mermaid.ink";
+/// How a block starts.
+const FENCE: &str = "```mermaid";
+/// The longest code drawn, the most diagrams kept, the most asked for at
+/// once, and the widest and tallest one shows.
+const LONGEST: usize = 6000;
+const KEPT: usize = 24;
+const AT_ONCE: usize = 4;
+const WIDEST: f32 = 520.0;
+const TALLEST: f32 = 640.0;
+/// The largest side of a picture taken.
+const SIDE: u32 = 4096;
+
+enum Diagram {
+    Asking,
+    Drawn {
+        picture: Handle,
+        width: u32,
+        height: u32,
+        /// The picture's address, which a click opens.
+        address: String,
+    },
+    Failed(String),
+}
+
+#[derive(Default)]
+struct Diagrams {
+    /// By the key of server, look and code, oldest first.
+    known: VecDeque<(u64, Diagram)>,
+    /// What the messages loaded were when they were last read for blocks.
+    read: u64,
+}
+
+thread_local! {
+    static DIAGRAMS: RefCell<Diagrams> = RefCell::default();
+}
+
+/// The `mermaid` blocks' code in a message's text, each trimmed.
+pub fn blocks(body: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut rest = body;
+    while let Some(at) = find_fence(rest) {
+        let after = &rest[at + FENCE.len()..];
+        // The language ends its line.
+        let Some(line_end) = after.find('\n') else {
+            break;
+        };
+        if !after[..line_end].trim().is_empty() {
+            rest = after;
+            continue;
+        }
+        let code = &after[line_end + 1..];
+        let Some(end) = code.find("```") else {
+            break;
+        };
+        let block = code[..end].trim();
+        if !block.is_empty() && block.len() <= LONGEST {
+            found.push(block);
+        }
+        rest = &code[end + 3..];
+    }
+    found
+}
+
+fn find_fence(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut from = 0;
+    while let Some(at) = text[from..].find("```") {
+        let at = from + at;
+        let end = at + FENCE.len();
+        if bytes.len() >= end && bytes[at..end].eq_ignore_ascii_case(FENCE.as_bytes()) {
+            return Some(at);
+        }
+        from = at + 3;
+    }
+    None
+}
+
+/// Whether a message's text may hold a block, cheaply.
+fn may_hold(body: &str) -> bool {
+    find_fence(body).is_some()
+}
+
+/// The server set, without a slash at its end.
+fn server(prefs: &Prefs) -> &str {
+    let set = plugins::text_of(prefs, plugins::MERMAID_SERVER).trim();
+    if set.is_empty() { MERMAID_INK } else { set }.trim_end_matches('/')
+}
+
+fn light(prefs: &Prefs) -> bool {
+    plugins::text_of(prefs, plugins::MERMAID_LOOK) == "light"
+}
+
+fn key(prefs: &Prefs, code: &str) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    server(prefs).hash(&mut hasher);
+    light(prefs).hash(&mut hasher);
+    code.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// `bytes` in base64's alphabet for addresses, padded.
+fn base64(bytes: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let group = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let bits = u32::from(group[0]) << 16 | u32::from(group[1]) << 8 | u32::from(group[2]);
+        for (place, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+            if place <= chunk.len() {
+                out.push(char::from(LETTERS[(bits >> shift & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// The address of `code`'s picture on `server`, as mermaid.ink takes it.
+pub fn address(server: &str, light: bool, code: &str) -> String {
+    let look = if light {
+        "theme=default&bgColor=!white"
+    } else {
+        "theme=dark&bgColor=1e1f22"
+    };
+    format!("{server}/img/{}?type=png&{look}", base64(code.as_bytes()))
+}
+
+fn picture(bytes: &[u8]) -> Result<Frame, String> {
+    let unread = || "The server's answer isn't a picture.".to_owned();
+    let picture = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+        .map_err(|_| unread())?
+        .into_rgba8();
+    if picture.width() == 0 || picture.width() > SIDE || picture.height() > SIDE {
+        return Err(unread());
+    }
+    Ok(Frame {
+        width: picture.width(),
+        height: picture.height(),
+        rgba: picture.into_raw(),
+    })
+}
+
+/// After the window took in what changed: the blocks of the messages
+/// loaded that aren't drawn yet are asked for, a few at a time.
+pub fn sync(app: &mut App) -> Task<Message> {
+    let prefs = &app.layout.prefs;
+    if !plugins::is_on(prefs, Mq3::Mermaid) {
+        return Task::none();
+    }
+    let lanes = crate::timeline::lanes(app);
+    let aside = lanes.aside.map_or(&[][..], |aside| &aside.messages[..]);
+    let messages = || lanes.timeline.messages.iter().chain(aside);
+    // Read again only when a message came, went or changed, or a setting.
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    key(prefs, "").hash(&mut hasher);
+    for message in messages() {
+        Arc::as_ptr(message).hash(&mut hasher);
+    }
+    let read = hasher.finish();
+    let wanted: Vec<(u64, String)> = DIAGRAMS.with_borrow_mut(|diagrams| {
+        // Some are still on their way: what's left is asked for after.
+        let asking = diagrams
+            .known
+            .iter()
+            .filter(|(_, diagram)| matches!(diagram, Diagram::Asking))
+            .count();
+        if diagrams.read == read && asking == 0 {
+            return Vec::new();
+        }
+        diagrams.read = read;
+        let mut wanted: Vec<(u64, String)> = Vec::new();
+        // The newest first: they're the ones in view.
+        let newest: Vec<&Arc<ChatMessage>> = messages().collect();
+        'read: for message in newest.into_iter().rev() {
+            if !may_hold(&message.body) {
+                continue;
+            }
+            for code in blocks(&message.body) {
+                let key = key(prefs, code);
+                if asking + wanted.len() >= AT_ONCE {
+                    // Read again once these came.
+                    diagrams.read = 0;
+                    break 'read;
+                }
+                if diagrams.known.iter().all(|(known, _)| *known != key)
+                    && wanted.iter().all(|(known, _)| *known != key)
+                {
+                    wanted.push((key, address(server(prefs), light(prefs), code)));
+                }
+            }
+        }
+        for (key, _) in &wanted {
+            if diagrams.known.len() >= KEPT {
+                diagrams.known.pop_front();
+            }
+            diagrams.known.push_back((*key, Diagram::Asking));
+        }
+        wanted
+    });
+    Task::batch(wanted.into_iter().map(|(key, address)| {
+        let asked = address.clone();
+        Task::perform(
+            async move {
+                let bytes = backcord_core::backcord_discord::plugin_fetch::get(asked).await?;
+                tokio::task::spawn_blocking(move || picture(&bytes))
+                    .await
+                    .unwrap_or_else(|_| Err("The diagram couldn't be drawn.".to_owned()))
+            },
+            move |came| Message::Mq3(Event::Diagram(key, address.clone(), came)),
+        )
+    }))
+}
+
+/// A diagram's picture came, or why not.
+pub fn came(key: u64, address: String, came: Result<Frame, String>) {
+    DIAGRAMS.with_borrow_mut(|diagrams| {
+        let Some((_, diagram)) = diagrams.known.iter_mut().find(|(known, _)| *known == key) else {
+            return;
+        };
+        *diagram = match came {
+            Ok(frame) => Diagram::Drawn {
+                picture: Handle::from_rgba(frame.width, frame.height, frame.rgba),
+                width: frame.width,
+                height: frame.height,
+                address,
+            },
+            Err(error) => Diagram::Failed(error),
+        };
+    });
+}
+
+/// Under a message's text: its blocks' diagrams, as far as they came.
+pub fn under<'a>(ctx: Ctx<'a>, message: &ChatMessage) -> Vec<Element<'a, Message>> {
+    let prefs = &ctx.layout.prefs;
+    if !plugins::is_on(prefs, Mq3::Mermaid) || !may_hold(&message.body) {
+        return Vec::new();
+    }
+    let theme = ctx.look.theme;
+    let small =
+        |words: String| -> Element<'a, Message> { text(words).size(13).color(theme.muted).into() };
+    DIAGRAMS.with_borrow(|diagrams| {
+        blocks(&message.body)
+            .into_iter()
+            .filter_map(|code| {
+                let key = key(prefs, code);
+                let (_, diagram) = diagrams.known.iter().find(|(known, _)| *known == key)?;
+                Some(match diagram {
+                    Diagram::Asking => small(tr("Drawing the diagram...").to_owned()),
+                    Diagram::Failed(error) => {
+                        small(t(format!("Diagram not drawn: {}", t(error.clone()))))
+                    }
+                    Diagram::Drawn {
+                        picture,
+                        width,
+                        height,
+                        address,
+                    } => {
+                        #[expect(clippy::cast_precision_loss, reason = "a picture's sides")]
+                        let (wide, tall) = (*width as f32, *height as f32);
+                        let scale = (WIDEST / wide).min(TALLEST / tall).min(1.0);
+                        mouse_area(
+                            iced::widget::image(picture.clone())
+                                .width(wide * scale)
+                                .height(tall * scale),
+                        )
+                        .interaction(iced::mouse::Interaction::Pointer)
+                        .on_press(Message::Link(address.clone(), iced::Point::ORIGIN))
+                        .into()
+                    }
+                })
+            })
+            .collect()
+    })
+}
+
+/// How many diagrams are known, and how many of them drawn, for the tests.
+#[cfg(test)]
+pub fn counts() -> (usize, usize) {
+    DIAGRAMS.with_borrow(|diagrams| {
+        (
+            diagrams.known.len(),
+            diagrams
+                .known
+                .iter()
+                .filter(|(_, diagram)| matches!(diagram, Diagram::Drawn { .. }))
+                .count(),
+        )
+    })
+}
+
+/// The keys of the diagrams being asked for, for the tests.
+#[cfg(test)]
+pub fn asking() -> Vec<u64> {
+    DIAGRAMS.with_borrow(|diagrams| {
+        diagrams
+            .known
+            .iter()
+            .filter(|(_, diagram)| matches!(diagram, Diagram::Asking))
+            .map(|(key, _)| *key)
+            .collect()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mermaid_blocks_are_found_and_others_left() {
+        let body = "look:\n```mermaid\ngraph TD\n  A-->B\n```\nand\n```rust\nfn x() {}\n```\n```Mermaid\npie\n \"a\": 1\n```";
+        assert_eq!(blocks(body), ["graph TD\n  A-->B", "pie\n \"a\": 1"]);
+        assert!(blocks("```mermaids\nx\n```").is_empty());
+        assert!(blocks("```mermaid\nnever closed").is_empty());
+        assert!(blocks("```mermaid\n\n```").is_empty());
+        assert!(!may_hold("no code here") && may_hold(body));
+    }
+
+    #[test]
+    fn a_diagrams_address_carries_its_code() {
+        assert_eq!(base64(b"a"), "YQ==");
+        assert_eq!(base64(b"ab"), "YWI=");
+        assert_eq!(base64(b"abc"), "YWJj");
+        assert_eq!(base64(b"\xfb\xff"), "-_8=");
+        assert_eq!(
+            address(MERMAID_INK, false, "graph TD\nA-->B"),
+            "https://mermaid.ink/img/Z3JhcGggVEQKQS0tPkI=?type=png&theme=dark&bgColor=1e1f22"
+        );
+        assert!(
+            address("https://my.example", true, "x")
+                .starts_with("https://my.example/img/eA==?type=png&theme=default")
+        );
+    }
+
+    #[test]
+    fn only_a_png_is_a_picture() {
+        assert!(picture(b"<html>").is_err());
+        let mut png = Vec::new();
+        image::ImageEncoder::write_image(
+            image::codecs::png::PngEncoder::new(&mut png),
+            &[0, 0, 0, 255, 255, 255, 255, 255],
+            2,
+            1,
+            image::ExtendedColorType::Rgba8,
+        )
+        .expect("a PNG");
+        let read = picture(&png).expect("read");
+        assert_eq!((read.width, read.height, read.rgba.len()), (2, 1, 8));
+    }
+}
