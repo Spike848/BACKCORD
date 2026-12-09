@@ -214,6 +214,7 @@ fn open() -> Option<std::fs::File> {
 /// kind (1 a button, 2 an axis, with 0x80 for the first state) and its
 /// number, in the Xbox layout: buttons A, B, X, Y, LB, RB, Back, Start; the
 /// D-pad as axes 6 and 7.
+#[cfg_attr(windows, allow(dead_code))]
 pub fn joystick(mut held: u16, event: &[u8; 8]) -> u16 {
     let value = i16::from_le_bytes([event[4], event[5]]);
     let kind = event[6] & !0x80;
