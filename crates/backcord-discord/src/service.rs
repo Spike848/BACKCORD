@@ -1072,6 +1072,11 @@ enum Request {
     Peek {
         guild: String,
     },
+    /// DM by User ID: a DM a bot opened, from its channel object, for the
+    /// tracker to list as a CHANNEL_CREATE would.
+    PutDm {
+        channel: Value,
+    },
     /// A thread about to open, from its channel object, for the tracker to
     /// know and list: in place of the channel on screen, or beside it.
     OpenThread {
@@ -6853,9 +6858,14 @@ impl Discord {
                 wait.as_secs().div_ceil(60)
             );
         }
-        let dm = self.api.open_dm(user).await?;
+        let channel = self.api.open_dm_channel(user).await?;
+        let dm = channel["id"].as_str().unwrap_or_default().to_owned();
         if person {
             self.lock_new_dms().push(Instant::now());
+        }
+        // DM by User ID: a bot gets no CHANNEL_CREATE for the DM it opens.
+        if crate::botlogin::lists_dms() {
+            let _ = self.requests.send(Request::PutDm { channel });
         }
         Ok(dm)
     }

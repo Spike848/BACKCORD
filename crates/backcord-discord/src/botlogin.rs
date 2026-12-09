@@ -166,6 +166,21 @@ pub fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
+/// DM by User ID (Plugins) is on: a bot's DMs list as they're opened or
+/// written in.
+static LISTS_DMS: AtomicBool = AtomicBool::new(false);
+
+/// Turns DM by User ID's listing of a bot's DMs on or off.
+pub fn list_dms(on: bool) {
+    LISTS_DMS.store(on, Ordering::Relaxed);
+}
+
+/// Whether a DM a bot opens, or is written to in, is listed: Discord
+/// gives a bot no list of its DMs and no CHANNEL_CREATE for one.
+pub fn lists_dms() -> bool {
+    active() && LISTS_DMS.load(Ordering::Relaxed)
+}
+
 /// The privileged intents the bot BACKCORD runs as goes without, by their
 /// names in Discord's Developer Portal.
 pub fn missing_intents() -> Vec<&'static str> {

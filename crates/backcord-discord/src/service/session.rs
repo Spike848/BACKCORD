@@ -624,6 +624,12 @@ impl Session<'_> {
                 self.publisher.changed();
                 Ok(())
             }
+            Request::PutDm { channel } => {
+                if self.tracker.apply(&Event::ChannelCreate, &channel) {
+                    self.publisher.changed();
+                }
+                Ok(())
+            }
             Request::Events { guild, events } => {
                 if self.tracker.put_events(&guild, events) {
                     self.publisher.changed();

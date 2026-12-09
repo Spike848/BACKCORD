@@ -940,7 +940,11 @@ impl App {
         crate::sysplus_awake::sync(self);
         crate::mp6::voice_sync(self);
         backcord_iced_kit::widgets::set_game_mode(crate::pictures::game_mode(self));
-        let mut tasks = vec![self.follow_alone(), crate::chatwin::sync(self)];
+        let mut tasks = vec![
+            self.follow_alone(),
+            crate::chatwin::sync(self),
+            crate::mq4::sync(self),
+        ];
         for alert in self.client.take_alerts() {
             // App Lock: while shut, only that something came.
             let alert = if self.lock.locked {

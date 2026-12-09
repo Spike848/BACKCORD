@@ -9053,3 +9053,31 @@ Save Cover	Salva copertina
 Pick Colour	Preleva colore
 {} copied	{} copiato
 Click a point of the picture to copy its colour	Clicca un punto dell'immagine per copiarne il colore
+Anime and Manga Search	Ricerca anime e manga
+Aurora RGB Lighting	Illuminazione RGB (Aurora)
+DM by User ID	DM da ID utente
+Looks up an anime, a manga or a light novel on Kitsu or MyAnimeList from its settings and shows its card: only the words you search leave, with nothing of your account.	Cerca un anime, un manga o una light novel su Kitsu o MyAnimeList dalle sue impostazioni e ne mostra la scheda: escono solo le parole cercate, niente del tuo account.
+Tells Project Aurora on this PC your status, mute, deafen, mentions, unread messages, calls and where you are, for the keyboard's lights, as BetterDiscord's AuroraGSI does.	Comunica a Project Aurora su questo PC stato, muto, silenziamento audio, menzioni, messaggi non letti, chiamate e dove ti trovi, per le luci della tastiera, come fa AuroraGSI di BetterDiscord.
+Opens the DM with anyone from their user ID, in its settings. As a bot account, it also lists the DMs people write to the bot, to answer them by hand.	Apre il DM con chiunque partendo dal suo ID utente, nelle sue impostazioni. Con un account bot elenca anche i DM che le persone scrivono al bot, per rispondere a mano.
+SEARCH	RICERCA
+A title, such as Frieren	Un titolo, ad esempio Frieren
+Search Anime	Cerca anime
+Search Manga and Novels	Cerca manga e novel
+Search MyAnimeList instead of Kitsu	Cerca su MyAnimeList invece che su Kitsu
+Nothing found.	Nessun risultato.
+Open Its Page	Apri la pagina
+Kitsu's answer couldn't be read.	Impossibile leggere la risposta di Kitsu.
+MyAnimeList's answer couldn't be read.	Impossibile leggere la risposta di MyAnimeList.
+{} episodes	{} episodi
+{} chapters	{} capitoli
+{} volumes	{} volumi
+AURORA	AURORA
+Port (9088)	Porta (9088)
+Aurora took it.	Aurora l'ha ricevuto.
+Aurora isn't answering on this port.	Aurora non risponde su questa porta.
+Sent to Aurora on 127.0.0.1 only, each time one of these changes: your id and status, mute and deafen, whether you have mentions or unread messages, whether someone is calling, and the server, channel and call you're in.	Inviato ad Aurora solo su 127.0.0.1, ogni volta che cambia uno di questi: il tuo ID e stato, muto e silenziamento audio, se hai menzioni o messaggi non letti, se qualcuno ti sta chiamando, e il server, il canale e la chiamata in cui sei.
+USER ID	ID UTENTE
+Such as 80351110224678912	Ad esempio 80351110224678912
+Open DM	Apri DM
+Copy User ID is in a person's menu. A bot may write only to people who share a server with it or wrote to it first.	Copia ID utente è nel menu di una persona. Un bot può scrivere solo a chi condivide un server con lui o gli ha scritto per primo.
+A user ID is 17 to 20 digits.	Un ID utente ha da 17 a 20 cifre.

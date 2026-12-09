@@ -64,6 +64,7 @@ pub use pages::mp3_plugins;
 pub use pages::mp4_plugins;
 pub use pages::mp5_plugins;
 pub use pages::mp6_plugins;
+pub use pages::mq4_plugins;
 pub use pages::people_plus;
 pub use pages::presence_plugins;
 pub use pages::profile_plugins;

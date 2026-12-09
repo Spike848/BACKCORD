@@ -172,6 +172,8 @@ pub struct App {
     pub sysplus: crate::sysplus_safe::State,
     /// What the small tools keep while BACKCORD runs (`mp6.rs`).
     pub mp6: crate::mp6::State,
+    /// What the integrations keep while BACKCORD runs (`mq4.rs`).
+    pub mq4: crate::mq4::State,
     /// What the screens' updates asked of the root, and whether they
     /// changed what the window shows: `settle` takes them after each
     /// message.
@@ -519,6 +521,7 @@ impl App {
             sysplus: Default::default(),
             mp2: Default::default(),
             mp6: Default::default(),
+            mq4: Default::default(),
             requests: Vec::new(),
             dirty: false,
             focus_asked: false,
@@ -818,6 +821,7 @@ impl App {
             Message::RiskyJob(job) => crate::settings::run_risky_job(self, job),
             Message::ToolJob(job) => crate::settings::run_tool_job(self, job),
             Message::Mp6(event) => crate::mp6::update(self, event),
+            Message::Mq4(event) => crate::mq4::update(self, event),
             Message::StatusPlugins(event) => crate::status_plugins::update(self, event),
             Message::Mp4Voice(event) => crate::mp4_voice::update(self, event),
             Message::RiskyNotice(notice) => {

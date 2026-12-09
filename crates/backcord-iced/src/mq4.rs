@@ -1,0 +1,517 @@
+//! What the integrations of `settings/pages/mq4_plugins.rs` do: Anime and
+//! Manga Search asks Kitsu or MyAnimeList (through Jikan) for a title and
+//! keeps what came for its dialog; Aurora RGB Lighting posts the account's
+//! state to Project Aurora on this PC as it changes; DM by User ID opens
+//! the DM with whoever has the id written.
+
+use std::time::Duration;
+
+use backcord_core::application::{Action, AppState};
+use backcord_iced_kit::i18n::{t, tr};
+use iced::{Subscription, Task};
+
+use crate::app::{App, Message};
+use crate::layout::Prefs;
+use crate::settings::mq4_plugins::{self as plugins, Mq4};
+
+/// What Anime and Manga Search's dialog says of the last search and what
+/// it found, and what Aurora's says of the last send: for the moment only.
+pub const ANIME_SAID: &str = "~anime_said";
+pub const ANIME_FOUND: &str = "~anime_found";
+pub const AURORA_SAID: &str = "~aurora_said";
+/// The most titles a search shows, and the most of a synopsis.
+const ANIME_MOST: usize = 5;
+const SYNOPSIS_MOST: usize = 400;
+/// Aurora's port unless set otherwise, as AuroraGSI has it.
+pub const AURORA_PORT: u16 = 9088;
+
+/// What Anime and Manga Search looks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Anime,
+    /// Manga and light novels: both sites list them together.
+    Manga,
+}
+
+/// A title found: its name, its facts in a line, the start of its
+/// synopsis, and its page.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Found {
+    pub title: String,
+    pub facts: String,
+    pub synopsis: String,
+    pub link: String,
+}
+
+#[derive(Clone, Debug)]
+pub enum Event {
+    /// Anime and Manga Search: Search, and what came.
+    AnimeSearch(Kind),
+    AnimeCame(Result<Vec<Found>, String>),
+    /// Words to the clipboard.
+    Copy(String),
+    /// Aurora took the state, or didn't.
+    AuroraSent(Result<(), String>),
+    /// DM by User ID's Open DM.
+    OpenDm,
+}
+
+/// What they keep while BACKCORD runs.
+#[derive(Default)]
+pub struct State {
+    /// Anime and Manga Search is asking.
+    anime_asking: bool,
+    /// Aurora: the port and state last sent, and a send under way.
+    aurora: Option<(u16, String)>,
+    aurora_sending: bool,
+}
+
+fn on(prefs: &Prefs, plugin: Mq4) -> bool {
+    plugins::is_on(prefs, plugin)
+}
+
+/// Their clocks and listeners, while on.
+pub fn subscriptions(_app: &App) -> Vec<Subscription<Message>> {
+    Vec::new()
+}
+
+fn say(app: &mut App, key: &str, words: String) {
+    app.layout.prefs.mq4_text.insert(key.to_owned(), words);
+}
+
+pub fn update(app: &mut App, event: Event) -> Task<Message> {
+    match event {
+        Event::AnimeSearch(kind) => {
+            let prefs = &app.layout.prefs;
+            let query = plugins::text_of(prefs, plugins::ANIME_QUERY)
+                .trim()
+                .to_owned();
+            if !on(prefs, Mq4::AnimeSearch) || app.mq4.anime_asking || query.is_empty() {
+                return Task::none();
+            }
+            let mal = plugins::text_of(prefs, plugins::ANIME_SOURCE) == "mal";
+            app.mq4.anime_asking = true;
+            say(app, ANIME_SAID, tr("Searching…").to_owned());
+            Task::perform(
+                async move {
+                    let body = backcord_core::backcord_discord::plugin_fetch::get(anime_address(
+                        kind, mal, &query,
+                    ))
+                    .await?;
+                    if mal {
+                        jikan_found(&body)
+                    } else {
+                        kitsu_found(&body)
+                    }
+                },
+                |came| Message::Mq4(Event::AnimeCame(came)),
+            )
+        }
+        Event::AnimeCame(came) => {
+            app.mq4.anime_asking = false;
+            let (said, found) = match came {
+                Ok(found) if found.is_empty() => (tr("Nothing found.").to_owned(), found),
+                Ok(found) => (String::new(), found),
+                Err(error) => (t(error), Vec::new()),
+            };
+            say(app, ANIME_SAID, said);
+            say(
+                app,
+                ANIME_FOUND,
+                serde_json::to_string(&found).unwrap_or_default(),
+            );
+            Task::none()
+        }
+        Event::Copy(words) => iced::clipboard::write(words),
+        Event::AuroraSent(sent) => {
+            app.mq4.aurora_sending = false;
+            let said = match sent {
+                Ok(()) => "Aurora took it.".to_owned(),
+                Err(error) => error,
+            };
+            say(app, AURORA_SAID, said);
+            // What changed meanwhile goes now.
+            aurora_sync(app)
+        }
+        Event::OpenDm => {
+            let prefs = &app.layout.prefs;
+            let Some(id) = user_id(plugins::text_of(prefs, plugins::DM_ID)) else {
+                app.client.dispatch(Action::Notice(
+                    tr("A user ID is 17 to 20 digits.").to_owned(),
+                ));
+                return app.sync();
+            };
+            if !on(prefs, Mq4::DmById) {
+                return Task::none();
+            }
+            app.client.dispatch(Action::MessageById(id));
+            app.layout.prefs.mq4_text.remove(plugins::DM_ID);
+            Task::batch([
+                app.sync(),
+                Task::done(Message::Settings(crate::settings::Event::Close)),
+            ])
+        }
+    }
+}
+
+/// After each change: what they follow of the app's state.
+pub fn sync(app: &mut App) -> Task<Message> {
+    backcord_core::backcord_discord::botlogin::list_dms(on(&app.layout.prefs, Mq4::DmById));
+    aurora_sync(app)
+}
+
+// Anime and Manga Search.
+
+/// `words` as a query's value in an address.
+fn encoded(words: &str) -> String {
+    let mut out = String::with_capacity(words.len());
+    for byte in words.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// Where a search is asked: Kitsu's API, or Jikan's, which reads
+/// MyAnimeList without a key.
+pub fn anime_address(kind: Kind, mal: bool, query: &str) -> String {
+    let what = match kind {
+        Kind::Anime => "anime",
+        Kind::Manga => "manga",
+    };
+    let query = encoded(query);
+    if mal {
+        format!("https://api.jikan.moe/v4/{what}?q={query}&limit={ANIME_MOST}&sfw=true")
+    } else {
+        format!(
+            "https://kitsu.app/api/edge/{what}?filter%5Btext%5D={query}&page%5Blimit%5D={ANIME_MOST}"
+        )
+    }
+}
+
+/// The start of a synopsis, in one paragraph.
+fn synopsis(words: &str) -> String {
+    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    if words.chars().count() <= SYNOPSIS_MOST {
+        return words;
+    }
+    let mut cut: String = words.chars().take(SYNOPSIS_MOST).collect();
+    cut.push('…');
+    cut
+}
+
+/// A title's facts in a line, those known.
+fn facts(parts: &[Option<String>]) -> String {
+    parts
+        .iter()
+        .flatten()
+        .filter(|part| !part.is_empty())
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// How many of something, such as "28 episodes".
+fn count(value: &serde_json::Value, what: &str) -> Option<String> {
+    let count = value.as_u64().filter(|count| *count > 0)?;
+    Some(t(format!("{count} {what}")))
+}
+
+/// The titles of Kitsu's answer.
+pub fn kitsu_found(body: &[u8]) -> Result<Vec<Found>, String> {
+    let unread = || "Kitsu's answer couldn't be read.".to_owned();
+    let answer: serde_json::Value = serde_json::from_slice(body).map_err(|_| unread())?;
+    let listed = answer["data"].as_array().ok_or_else(unread)?;
+    Ok(listed
+        .iter()
+        .filter_map(|entry| {
+            let about = &entry["attributes"];
+            let words = |key: &str| about[key].as_str().map(str::to_owned);
+            let kind = entry["type"].as_str()?;
+            let dates = match (words("startDate"), words("endDate")) {
+                (Some(start), Some(end)) if start != end => Some(format!("{start} – {end}")),
+                (Some(start), _) => Some(start),
+                _ => None,
+            };
+            Some(Found {
+                title: words("canonicalTitle")?,
+                facts: facts(&[
+                    words("subtype"),
+                    count(&about["episodeCount"], "episodes"),
+                    count(&about["chapterCount"], "chapters"),
+                    count(&about["volumeCount"], "volumes"),
+                    words("status"),
+                    words("averageRating").map(|rating| format!("★ {rating}%")),
+                    dates,
+                ]),
+                synopsis: synopsis(about["synopsis"].as_str().unwrap_or_default()),
+                link: format!("https://kitsu.app/{kind}/{}", words("slug")?),
+            })
+        })
+        .collect())
+}
+
+/// The titles of Jikan's answer, which are MyAnimeList's.
+pub fn jikan_found(body: &[u8]) -> Result<Vec<Found>, String> {
+    let unread = || "MyAnimeList's answer couldn't be read.".to_owned();
+    let answer: serde_json::Value = serde_json::from_slice(body).map_err(|_| unread())?;
+    let listed = answer["data"].as_array().ok_or_else(unread)?;
+    Ok(listed
+        .iter()
+        .filter_map(|entry| {
+            let words = |key: &str| entry[key].as_str().map(str::to_owned);
+            let dates = ["aired", "published"]
+                .iter()
+                .find_map(|key| entry[*key]["string"].as_str().map(str::to_owned));
+            Some(Found {
+                title: words("title")?,
+                facts: facts(&[
+                    words("type"),
+                    count(&entry["episodes"], "episodes"),
+                    count(&entry["chapters"], "chapters"),
+                    count(&entry["volumes"], "volumes"),
+                    words("status"),
+                    entry["score"]
+                        .as_f64()
+                        .filter(|score| *score > 0.0)
+                        .map(|score| format!("★ {score:.2}")),
+                    dates,
+                ]),
+                synopsis: synopsis(entry["synopsis"].as_str().unwrap_or_default()),
+                link: words("url").filter(|link| link.starts_with("https://"))?,
+            })
+        })
+        .collect())
+}
+
+/// What the last search found, for the dialog.
+pub fn anime_found(prefs: &Prefs) -> Vec<Found> {
+    serde_json::from_str(plugins::text_of(prefs, ANIME_FOUND)).unwrap_or_default()
+}
+
+// Aurora RGB Lighting.
+
+/// The account's state as AuroraGSI tells it to Aurora.
+pub fn aurora_json(state: &AppState) -> String {
+    use serde_json::{Value, json};
+    let nowhere = || json!({"id": -1, "name": "", "type": -1});
+    let listed = |room: &&std::sync::Arc<backcord_core::chat::ChatRoom>| state.in_scope(room);
+    let place = |id: &str, name: &str, voice: bool| -> (Value, Option<String>) {
+        let parsed = backcord_core::discord::parse_room(id);
+        let server = parsed
+            .map(|(server, _)| server)
+            .filter(|server| *server != backcord_core::discord::DM_GUILD);
+        let kind = match (server.is_some(), voice) {
+            (true, true) => 2,
+            (true, false) => 0,
+            (false, _) => 1,
+        };
+        let channel = parsed.map_or(id, |(_, channel)| channel);
+        (
+            json!({"id": channel, "name": name, "type": kind}),
+            server.map(str::to_owned),
+        )
+    };
+    let open = state
+        .selected
+        .as_deref()
+        .and_then(|id| state.rooms.iter().find(|room| room.id == id));
+    let (text, server) = open.map_or_else(
+        || (nowhere(), None),
+        |room| place(&room.id, &room.name, false),
+    );
+    let guild = server
+        .and_then(|id| {
+            let name = state
+                .servers
+                .iter()
+                .find(|server| server.id == id)
+                .map(|server| server.name.clone())?;
+            Some(json!({"id": id, "name": name}))
+        })
+        .unwrap_or_else(|| json!({"id": -1, "name": ""}));
+    let call = &state.voice;
+    let voice = call
+        .room
+        .as_deref()
+        .filter(|_| call.active())
+        .map_or_else(nowhere, |id| place(id, &call.name, true).0);
+    json!({
+        "provider": {"name": "discord", "appid": -1},
+        "user": {
+            "id": state.discord_user.as_deref().map_or(json!(-1), |id| json!(id)),
+            "status": state.discord_presence.as_deref().unwrap_or("online"),
+            "self_mute": call.muted,
+            "self_deafen": call.deafened,
+            "mentions": state.rooms.iter().filter(listed).any(|room| room.mentions > 0),
+            "unread_messages": state
+                .rooms
+                .iter()
+                .filter(listed)
+                .any(|room| room.unread > 0 && !room.muted),
+            "being_called": state.rooms.iter().any(|room| room.incoming),
+        },
+        "guild": guild,
+        "text": text,
+        "voice": voice,
+    })
+    .to_string()
+}
+
+/// Aurora's port as set, or its own.
+pub fn aurora_port(prefs: &Prefs) -> u16 {
+    plugins::text_of(prefs, plugins::AURORA_PORT)
+        .trim()
+        .parse()
+        .ok()
+        .filter(|port| *port != 0)
+        .unwrap_or(AURORA_PORT)
+}
+
+/// Posts `body` to Aurora's listener on this PC.
+async fn aurora_post(port: u16, body: String) -> Result<(), String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let post = async {
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
+        let head = format!(
+            "POST / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(head.as_bytes()).await?;
+        stream.write_all(body.as_bytes()).await?;
+        // Its answer says nothing BACKCORD uses; read so the post isn't cut.
+        let mut answer = [0u8; 64];
+        let _ = stream.read(&mut answer).await;
+        std::io::Result::Ok(())
+    };
+    match tokio::time::timeout(Duration::from_secs(3), post).await {
+        Ok(Ok(())) => Ok(()),
+        _ => Err("Aurora isn't answering on this port.".to_owned()),
+    }
+}
+
+/// After each change: posts the state again when what Aurora is told of
+/// it changed, from the main window of a real account. One post at a
+/// time; what changes meanwhile goes after it.
+fn aurora_sync(app: &mut App) -> Task<Message> {
+    if !on(&app.layout.prefs, Mq4::Aurora) {
+        app.mq4.aurora = None;
+        return Task::none();
+    }
+    if app.mq4.aurora_sending || crate::chatwin::is_child() || app.client.state().preview {
+        return Task::none();
+    }
+    let port = aurora_port(&app.layout.prefs);
+    let json = aurora_json(app.client.state());
+    if app
+        .mq4
+        .aurora
+        .as_ref()
+        .is_some_and(|(at, sent)| *at == port && *sent == json)
+    {
+        return Task::none();
+    }
+    app.mq4.aurora = Some((port, json.clone()));
+    app.mq4.aurora_sending = true;
+    Task::perform(aurora_post(port, json), |sent| {
+        Message::Mq4(Event::AuroraSent(sent))
+    })
+}
+
+// DM by User ID.
+
+/// A Discord user id as written, with what's around it: 17 to 20 digits.
+pub fn user_id(written: &str) -> Option<String> {
+    let id = written
+        .trim()
+        .trim_start_matches("<@")
+        .trim_start_matches('!')
+        .trim_end_matches('>');
+    ((17..=20).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_digit()))
+        .then(|| id.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_search_is_asked_with_its_words_encoded() {
+        assert_eq!(
+            anime_address(Kind::Anime, false, "one piece & co"),
+            "https://kitsu.app/api/edge/anime?filter%5Btext%5D=one%20piece%20%26%20co&page%5Blimit%5D=5"
+        );
+        assert_eq!(
+            anime_address(Kind::Manga, true, "葬"),
+            "https://api.jikan.moe/v4/manga?q=%E8%91%AC&limit=5&sfw=true"
+        );
+    }
+
+    #[test]
+    fn kitsu_and_myanimelist_titles_are_read() {
+        let kitsu = br#"{"data":[{"id":"1","type":"anime","attributes":{
+            "slug":"sousou-no-frieren","canonicalTitle":"Sousou no Frieren","subtype":"TV",
+            "episodeCount":28,"status":"finished","averageRating":"88.86",
+            "startDate":"2023-09-29","endDate":"2024-03-22","synopsis":"After  the party\n\nof heroes."}},
+            {"id":"2","type":"manga","attributes":{"slug":"x","canonicalTitle":"X","subtype":"novel",
+            "chapterCount":null,"volumeCount":3,"status":"current","startDate":"2020-04-28","endDate":null}},
+            {"id":"3","type":"anime","attributes":{"slug":"untitled"}}]}"#;
+        let found = kitsu_found(kitsu).expect("read");
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].title, "Sousou no Frieren");
+        assert_eq!(
+            found[0].facts,
+            "TV · 28 episodes · finished · ★ 88.86% · 2023-09-29 – 2024-03-22"
+        );
+        assert_eq!(found[0].synopsis, "After the party of heroes.");
+        assert_eq!(found[0].link, "https://kitsu.app/anime/sousou-no-frieren");
+        assert_eq!(found[1].facts, "novel · 3 volumes · current · 2020-04-28");
+        assert!(kitsu_found(b"<html>").is_err());
+        assert!(kitsu_found(b"{}").is_err());
+
+        let jikan = br#"{"data":[{"mal_id":1,"url":"https://myanimelist.net/manga/126287/x",
+            "title":"Sousou no Frieren","type":"Manga","chapters":null,"volumes":null,
+            "status":"Publishing","score":8.91,"published":{"string":"Apr 28, 2020 to ?"},
+            "synopsis":null},{"title":"no page"}]}"#;
+        let found = jikan_found(jikan).expect("read");
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].facts,
+            "Manga · Publishing · ★ 8.91 · Apr 28, 2020 to ?"
+        );
+        assert!(jikan_found(b"{\"status\":429}").is_err());
+        let long = "word ".repeat(200);
+        assert_eq!(synopsis(&long).chars().count(), SYNOPSIS_MOST + 1);
+    }
+
+    #[test]
+    fn aurora_is_told_a_state_of_auroragsis_shape() {
+        let json: serde_json::Value =
+            serde_json::from_str(&aurora_json(&AppState::default())).expect("json");
+        assert_eq!(json["provider"]["name"], "discord");
+        assert_eq!(json["user"]["id"], -1);
+        assert_eq!(json["user"]["status"], "online");
+        assert_eq!(json["user"]["mentions"], false);
+        assert_eq!(json["guild"]["id"], -1);
+        assert_eq!(json["text"]["type"], -1);
+        assert_eq!(json["voice"]["id"], -1);
+    }
+
+    #[test]
+    fn a_user_id_is_read_from_what_is_written() {
+        assert_eq!(
+            user_id(" 80351110224678912 ").as_deref(),
+            Some("80351110224678912")
+        );
+        assert_eq!(
+            user_id("<@!80351110224678912>").as_deref(),
+            Some("80351110224678912")
+        );
+        assert_eq!(user_id("12345"), None);
+        assert_eq!(user_id("8035111022467891x"), None);
+        assert_eq!(user_id(""), None);
+    }
+}

@@ -607,6 +607,7 @@ mod mp3;
 mod mp4;
 mod mp5;
 mod mp6;
+mod mq4;
 mod navigation;
 mod notify_plugins;
 mod people;

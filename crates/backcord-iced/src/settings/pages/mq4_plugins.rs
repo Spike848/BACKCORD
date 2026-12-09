@@ -1,0 +1,289 @@
+//! Integrations other clients have, in Plugins: Anime and Manga Search,
+//! Aurora RGB Lighting and DM by User ID (`mq4.rs` does their work). Each
+//! is off unless turned on. Their switches and settings are kept in
+//! `layout.json` as `mq4_on` and `mq4_text`, by key; what's only for
+//! the moment (a key starting with `~`) isn't kept.
+
+use backcord_iced_kit::i18n::{t, tr};
+use iced::{Element, widget::text};
+
+use super::extras::{Card, Extra, PluginGroup};
+use super::{Pref, pref};
+use crate::controls::{Kind, action};
+use crate::settings::Page;
+use crate::{
+    app::Message,
+    ctx::Cx,
+    form::{self, switch},
+    layout::Prefs,
+    mq4::{self, Event},
+};
+
+/// One of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mq4 {
+    AnimeSearch,
+    Aurora,
+    DmById,
+}
+
+impl Mq4 {
+    pub const ALL: [Mq4; 3] = [Mq4::AnimeSearch, Mq4::Aurora, Mq4::DmById];
+
+    /// Its key in `mq4_on`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Mq4::AnimeSearch => "anime_search",
+            Mq4::Aurora => "aurora",
+            Mq4::DmById => "dm_by_id",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Mq4::AnimeSearch => "Anime and Manga Search",
+            Mq4::Aurora => "Aurora RGB Lighting",
+            Mq4::DmById => "DM by User ID",
+        }
+    }
+
+    /// What it does.
+    pub fn about(self) -> &'static str {
+        match self {
+            Mq4::AnimeSearch => {
+                "Looks up an anime, a manga or a light novel on Kitsu or MyAnimeList from its settings and shows its card: only the words you search leave, with nothing of your account."
+            }
+            Mq4::Aurora => {
+                "Tells Project Aurora on this PC your status, mute, deafen, mentions, unread messages, calls and where you are, for the keyboard's lights, as BetterDiscord's AuroraGSI does."
+            }
+            Mq4::DmById => {
+                "Opens the DM with anyone from their user ID, in its settings. As a bot account, it also lists the DMs people write to the bot, to answer them by hand."
+            }
+        }
+    }
+
+    pub fn group(self) -> PluginGroup {
+        match self {
+            Mq4::AnimeSearch | Mq4::Aurora => PluginGroup::Tools,
+            Mq4::DmById => PluginGroup::People,
+        }
+    }
+
+    /// Whether its gear opens settings.
+    fn has_settings(self) -> bool {
+        true
+    }
+}
+
+/// Whether `plugin` is on.
+pub fn is_on(prefs: &Prefs, plugin: Mq4) -> bool {
+    prefs.mq4_on.get(plugin.key()).copied().unwrap_or(false)
+}
+
+/// A setting as written.
+pub fn text_of<'p>(prefs: &'p Prefs, key: &str) -> &'p str {
+    prefs.mq4_text.get(key).map_or("", String::as_str)
+}
+
+/// Anime and Manga Search's "mal" when MyAnimeList is asked, Aurora's
+/// port, and what's typed for the moment: the words searched and DM by
+/// User ID's id.
+pub const ANIME_SOURCE: &str = "anime_source";
+pub const AURORA_PORT: &str = "aurora_port";
+pub const ANIME_QUERY: &str = "~anime_query";
+pub const DM_ID: &str = "~dm_id";
+
+/// A setting changed.
+#[derive(Clone, Debug)]
+pub enum Setting {
+    On(Mq4, bool),
+    Text(&'static str, String),
+}
+
+pub fn set(setting: Setting, cx: &mut Cx<'_>) {
+    let prefs = &mut cx.layout.prefs;
+    match setting {
+        Setting::On(plugin, on) => {
+            prefs.mq4_on.insert(plugin.key().to_owned(), on);
+            cx.keep("mq4_on", &cx.layout.prefs.mq4_on);
+        }
+        Setting::Text(key, written) => {
+            prefs.mq4_text.insert(key.to_owned(), written);
+            if !key.starts_with('~') {
+                let kept: std::collections::BTreeMap<&String, &String> = cx
+                    .layout
+                    .prefs
+                    .mq4_text
+                    .iter()
+                    .filter(|(key, _)| !key.starts_with('~'))
+                    .collect();
+                cx.keep("mq4_text", kept);
+            }
+        }
+    }
+}
+
+/// A field of a dialog: its key in `mq4_text`, what it shows empty.
+fn field<'a>(
+    theme: &crate::theme::Theme,
+    prefs: &'a Prefs,
+    key: &'static str,
+    example: &'a str,
+) -> iced::widget::TextInput<'a, Message> {
+    form::field(theme, key, example, text_of(prefs, key))
+        .on_input(move |typed| pref(Pref::Mq4(Setting::Text(key, typed))))
+}
+
+impl<'a> Page<'a> {
+    /// Their cards.
+    pub(super) fn mq4_cards(self) -> Vec<Option<Card<'a>>> {
+        let prefs = &self.cx.layout.prefs;
+        Mq4::ALL
+            .iter()
+            .map(|plugin| {
+                let on = is_on(prefs, *plugin);
+                self.plugin(
+                    tr(plugin.name()),
+                    tr(plugin.about()),
+                    on,
+                    Pref::Mq4(Setting::On(*plugin, !on)),
+                    plugin.has_settings().then_some(Extra::Mq4(*plugin)),
+                )
+            })
+            .collect()
+    }
+
+    /// One's settings, as its dialog shows them.
+    pub(super) fn mq4_extra(
+        self,
+        plugin: Mq4,
+    ) -> (&'static str, &'static str, Vec<Element<'a, Message>>) {
+        let theme = self.cx.look.theme;
+        let prefs = &self.cx.layout.prefs;
+        let on = is_on(prefs, plugin);
+        let small = |words: String| -> Element<'a, Message> {
+            text(words).size(13).color(theme.secondary).into()
+        };
+        let mut options: Vec<Element<'a, Message>> = Vec::new();
+        if !on {
+            options.push(form::note(theme, tr("Turn it on to use this.")));
+        }
+        match plugin {
+            Mq4::AnimeSearch => {
+                options.push(form::heading(theme, tr("SEARCH")));
+                options.push(
+                    field(theme, prefs, ANIME_QUERY, tr("A title, such as Frieren"))
+                        .on_submit(Message::Mq4(Event::AnimeSearch(mq4::Kind::Anime)))
+                        .into(),
+                );
+                let ask = |label, kind| {
+                    action(
+                        theme,
+                        label,
+                        Kind::Primary,
+                        on.then_some(Message::Mq4(Event::AnimeSearch(kind))),
+                    )
+                    .into()
+                };
+                options.push(form::buttons([
+                    ask(tr("Search Anime"), mq4::Kind::Anime),
+                    ask(tr("Search Manga and Novels"), mq4::Kind::Manga),
+                ]));
+                let mal = text_of(prefs, ANIME_SOURCE) == "mal";
+                options.push(
+                    switch(
+                        tr("Search MyAnimeList instead of Kitsu"),
+                        mal,
+                        Some(pref(Pref::Mq4(Setting::Text(
+                            ANIME_SOURCE,
+                            if mal { String::new() } else { "mal".into() },
+                        )))),
+                    )
+                    .view(self.cx.look),
+                );
+                let said = text_of(prefs, mq4::ANIME_SAID);
+                if !said.is_empty() {
+                    options.push(small(said.to_owned()));
+                }
+                for found in mq4::anime_found(prefs) {
+                    options.push(form::heading(theme, found.title.clone()));
+                    if !found.facts.is_empty() {
+                        options.push(small(found.facts.clone()));
+                    }
+                    if !found.synopsis.is_empty() {
+                        options.push(text(found.synopsis.clone()).size(13).into());
+                    }
+                    options.push(form::buttons([
+                        action(
+                            theme,
+                            tr("Copy Link"),
+                            Kind::Plain,
+                            Some(Message::Mq4(Event::Copy(found.link.clone()))),
+                        )
+                        .into(),
+                        action(
+                            theme,
+                            tr("Open Its Page"),
+                            Kind::Plain,
+                            Some(Message::Link(found.link, iced::Point::ORIGIN)),
+                        )
+                        .into(),
+                    ]));
+                }
+            }
+            Mq4::Aurora => {
+                options.push(form::heading(theme, tr("AURORA")));
+                options.push(field(theme, prefs, AURORA_PORT, tr("Port (9088)")).into());
+                let said = text_of(prefs, mq4::AURORA_SAID);
+                if !said.is_empty() {
+                    options.push(small(t(said.to_owned())));
+                }
+                options.push(form::note(
+                    theme,
+                    tr("Sent to Aurora on 127.0.0.1 only, each time one of these changes: your id and status, mute and deafen, whether you have mentions or unread messages, whether someone is calling, and the server, channel and call you're in."),
+                ));
+            }
+            Mq4::DmById => {
+                options.push(form::heading(theme, tr("USER ID")));
+                options.push(
+                    field(theme, prefs, DM_ID, tr("Such as 80351110224678912"))
+                        .on_submit(Message::Mq4(Event::OpenDm))
+                        .into(),
+                );
+                options.push(
+                    action(
+                        theme,
+                        tr("Open DM"),
+                        Kind::Primary,
+                        on.then_some(Message::Mq4(Event::OpenDm)),
+                    )
+                    .into(),
+                );
+                options.push(form::note(
+                    theme,
+                    tr("Copy User ID is in a person's menu. A bot may write only to people who share a server with it or wrote to it first."),
+                ));
+            }
+        }
+        (tr(plugin.name()), tr(plugin.about()), options)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_one_starts_off_with_a_key_of_its_own() {
+        let mut prefs = Prefs::default();
+        let mut keys: Vec<&str> = Mq4::ALL.iter().map(|plugin| plugin.key()).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), Mq4::ALL.len());
+        for plugin in Mq4::ALL {
+            assert!(!is_on(&prefs, plugin), "{plugin:?} starts off");
+            prefs.mq4_on.insert(plugin.key().to_owned(), true);
+            assert!(is_on(&prefs, plugin));
+        }
+    }
+}
