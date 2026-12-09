@@ -3326,6 +3326,9 @@ pub enum Action {
     /// Set which reactions to this account's messages notify it: 0 for
     /// all, 1 for those in DMs, 2 for none, as Discord's settings keep it.
     ReactionNotifications(u8),
+    /// Change HypeSquad: join the house (1 Bravery, 2 Brilliance, 3
+    /// Balance) with the Discord account, or leave HypeSquad for none.
+    SetHypesquad(Option<u8>),
     /// List the sounds the Discord account may join calls with.
     LoadSoundCatalog,
     /// Set the Discord account's join sound for `server`, or for every
@@ -6013,6 +6016,17 @@ impl Application {
                     DiscordCommand::ReactionNotifications(kind),
                 ))]
             }
+            Action::SetHypesquad(house) => {
+                if self.state.preview
+                    || self.state.discord_user.is_none()
+                    || house.is_some_and(|house| !(1..=3).contains(&house))
+                {
+                    return vec![];
+                }
+                vec![Effect::Backend(Command::Discord(
+                    DiscordCommand::Hypesquad(house),
+                ))]
+            }
             Action::SoundboardVolume(slider) => {
                 // Discord keeps the volume on its slider's curve.
                 let volume = crate::volume::from_slider(slider.clamp(0.0, 100.0)) * 100.0;
@@ -6803,6 +6817,15 @@ impl Application {
             }
             Event::ListenInviteFailed(error) => {
                 self.state.notice = Some(format!("Couldn't invite to listen along: {error}"));
+            }
+            Event::HypesquadSet { house, error } => {
+                self.state.notice = Some(match (error, house) {
+                    (Some(error), _) => format!("Couldn't change your HypeSquad house: {error}"),
+                    (None, Some(1)) => "You're now in HypeSquad Bravery.".to_owned(),
+                    (None, Some(2)) => "You're now in HypeSquad Brilliance.".to_owned(),
+                    (None, Some(_)) => "You're now in HypeSquad Balance.".to_owned(),
+                    (None, None) => "You left HypeSquad.".to_owned(),
+                });
             }
             Event::AskedToJoin(error) => {
                 self.state.notice = Some(format!("Couldn't ask to join: {error}"));

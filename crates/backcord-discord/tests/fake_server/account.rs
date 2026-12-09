@@ -2356,3 +2356,16 @@ fn passkey(options: &str, key: &[u8]) -> String {
     }
     .credential_json()
 }
+
+/// Change HypeSquad: a house is joined with its number, HypeSquad left
+/// with a DELETE, and a house Discord doesn't have is refused.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn joins_and_leaves_a_hypesquad_house() {
+    let fixture = Fixture::start("joins_and_leaves_a_hypesquad_house").await;
+    let (discord, server) = (&fixture.discord, fixture.server);
+    discord.set_hypesquad(Some(2)).await.unwrap();
+    discord.set_hypesquad(None).await.unwrap();
+    assert!(discord.set_hypesquad(Some(9)).await.is_err());
+    assert_eq!(control(server, "GET", "/_control/hypesquad", ""), "[2,0]");
+}

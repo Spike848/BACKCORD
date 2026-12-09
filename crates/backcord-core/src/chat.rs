@@ -4903,6 +4903,10 @@ pub enum DiscordCommand {
     /// settings keep it (`backcord_discord::settings::REACTIONS_ALL` and
     /// the others); the next snapshot follows.
     ReactionNotifications(u8),
+    /// Change HypeSquad: join the house (1 Bravery, 2 Brilliance, 3
+    /// Balance), or leave HypeSquad for none; [`Event::HypesquadSet`]
+    /// follows.
+    Hypesquad(Option<u8>),
     /// List every sound the account may join calls with;
     /// [`Event::SoundCatalog`] follows.
     SoundCatalog,
@@ -7418,6 +7422,12 @@ pub enum Event {
     },
     /// Inviting to listen along didn't go.
     ListenInviteFailed(String),
+    /// How [`DiscordCommand::Hypesquad`] went: the house asked for, and
+    /// what Discord said when it refused.
+    HypesquadSet {
+        house: Option<u8>,
+        error: Option<String>,
+    },
     /// The answer to [`DiscordCommand::ActivityPeople`].
     ActivityPeople {
         room: String,

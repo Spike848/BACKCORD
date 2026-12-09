@@ -351,6 +351,7 @@ mod mentions;
 mod menus;
 #[cfg(feature = "discord")]
 mod moderation;
+mod mp4;
 mod navigation;
 #[cfg(feature = "discord")]
 mod ownership;

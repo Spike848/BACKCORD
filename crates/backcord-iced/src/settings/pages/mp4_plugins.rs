@@ -20,6 +20,7 @@ pub enum Mp4 {
     InputModePerChannel,
     UnmirroredCamera,
     SortFriendsByDate,
+    ChangeHypesquad,
 }
 
 /// Call Sleep Timer's minutes, as chosen; [SLEEP_DEFAULT] unless set.
@@ -33,12 +34,13 @@ pub const ALERT_LEVEL: &str = "muted_alert_level";
 pub const INPUT_MODE: &str = "input_mode:";
 
 impl Mp4 {
-    pub const ALL: [Mp4; 5] = [
+    pub const ALL: [Mp4; 6] = [
         Mp4::MutedMicAlert,
         Mp4::SleepTimer,
         Mp4::InputModePerChannel,
         Mp4::UnmirroredCamera,
         Mp4::SortFriendsByDate,
+        Mp4::ChangeHypesquad,
     ];
 
     /// Its key in mp4_on.
@@ -49,6 +51,7 @@ impl Mp4 {
             Mp4::InputModePerChannel => "input_mode_per_channel",
             Mp4::UnmirroredCamera => "unmirrored_camera",
             Mp4::SortFriendsByDate => "sort_friends_by_date",
+            Mp4::ChangeHypesquad => "change_hypesquad",
         }
     }
 
@@ -59,6 +62,7 @@ impl Mp4 {
             Mp4::InputModePerChannel => "Input Mode per Channel",
             Mp4::UnmirroredCamera => "Unmirrored Camera",
             Mp4::SortFriendsByDate => "Sort Friends by Date",
+            Mp4::ChangeHypesquad => "Change HypeSquad",
         }
     }
 
@@ -76,6 +80,9 @@ impl Mp4 {
             Mp4::UnmirroredCamera => {
                 "Shows your own camera as others see it, rather than flipped as a mirror would."
             }
+            Mp4::ChangeHypesquad => {
+                "Puts your account in the HypeSquad house you choose (Bravery, Brilliance or Balance), or takes it out of HypeSquad, from this card's settings. It's your real badge, which everyone sees."
+            }
             Mp4::SortFriendsByDate => {
                 "Lists your friends by when you became friends rather than by name, with the date on each, and shows on friend requests when they were sent."
             }
@@ -87,6 +94,7 @@ impl Mp4 {
             Mp4::MutedMicAlert | Mp4::SleepTimer | Mp4::InputModePerChannel => PluginGroup::Voice,
             Mp4::UnmirroredCamera => PluginGroup::Streams,
             Mp4::SortFriendsByDate => PluginGroup::People,
+            Mp4::ChangeHypesquad => PluginGroup::Profile,
         }
     }
 
@@ -162,6 +170,8 @@ pub fn friend_date(prefs: &Prefs, since: Option<u64>) -> String {
 pub enum Act {
     RestartTimer,
     StopTimer,
+    /// Change HypeSquad: join the house, 1 to 3, or leave for none.
+    Hypesquad(Option<u8>),
 }
 
 /// One of their settings changed.
@@ -200,6 +210,11 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
         }
         Setting::Act(Act::RestartTimer) => crate::mp4_voice::restart_timer(),
         Setting::Act(Act::StopTimer) => crate::mp4_voice::stop_timer(),
+        Setting::Act(Act::Hypesquad(house)) => {
+            if is_on(&cx.layout.prefs, Mp4::ChangeHypesquad) {
+                cx.dispatch(backcord_core::application::Action::SetHypesquad(house));
+            }
+        }
     }
     apply(&cx.layout.prefs);
     *cx.dirty = true;
@@ -386,6 +401,34 @@ impl<'a> Page<'a> {
                 options.push(form::note(
                     theme,
                     tr("A channel's rule comes before its server's. Where neither has one, Voice's Input Mode stands."),
+                ));
+            }
+            Mp4::ChangeHypesquad => {
+                let on = is_on(prefs, mp4);
+                let house =
+                    |name: &'static str, house: Option<u8>, kind: Kind| -> Element<'a, Message> {
+                        action(
+                            theme,
+                            tr(name),
+                            kind,
+                            on.then(|| pref(Pref::Mp4(Setting::Act(Act::Hypesquad(house))))),
+                        )
+                        .into()
+                    };
+                options.push(form::heading(theme, tr("JOIN A HOUSE")));
+                options.push(form::buttons([
+                    house("Bravery", Some(1), Kind::Primary),
+                    house("Brilliance", Some(2), Kind::Primary),
+                    house("Balance", Some(3), Kind::Primary),
+                    house("Leave HypeSquad", None, Kind::Plain),
+                ]));
+                options.push(form::note(
+                    theme,
+                    if on {
+                        tr("Discord changes the badge on your profile at once; a line over the window says how it went.")
+                    } else {
+                        tr("Turn the plug-in on to use these buttons.")
+                    },
                 ));
             }
             Mp4::SortFriendsByDate => {

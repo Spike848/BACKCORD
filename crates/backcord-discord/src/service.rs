@@ -7196,6 +7196,12 @@ impl Discord {
             .await
     }
 
+    /// Change HypeSquad: joins the house (1 Bravery, 2 Brilliance, 3
+    /// Balance) or leaves HypeSquad for none.
+    pub async fn set_hypesquad(&self, house: Option<u8>) -> Result<()> {
+        self.api.set_hypesquad(house).await
+    }
+
     /// Sets which reactions to this account's messages notify it, for every
     /// client of the account: `settings::REACTIONS_ALL`, `REACTIONS_ONLY_DMS`
     /// or `REACTIONS_NEVER`. The settings come back in
