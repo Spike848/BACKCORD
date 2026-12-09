@@ -1858,7 +1858,19 @@ A bot's login is kept as `Bot <token>`, the value of its requests'
   counts as read.
 
 While BACKCORD runs as a bot, the rail's Add a server, Quests and Explore
-and the DM list's Friends, Requests and Shop hide. Member lists stay empty,
-as they come only to a subscribed person's session. The fake's bots are
+and the DM list's Friends, Requests and Shop hide and don't open, and with
+no DM open it lands on its first server.
+
+Member lists come only to a person's subscribed session, so a bot's is laid
+out here (`service/botlogin_members.rs`): the server's members, asked with
+gateway op 8 (`query` empty, `limit` 0, with presences when the bot has the
+Presence intent), or with `GET /guilds/{id}/members` when the gateway holds
+member requests back or left one unanswered, become the
+GUILD_MEMBER_LIST_UPDATE a person would get: those who can read the channel,
+under their highest hoisted role, then online, then offline. Both take the
+Server Members intent; without it the list is empty. Up to 2000 members of
+the server on screen are kept, those around first; the list is as it was
+asked, so who joins, leaves or comes online later shows when the server is
+opened again. The fake's bots are
 `backcord-test-bot-token` and `backcord-test-bot-limited`
 (`tests/fake_server/botlogin.rs`).

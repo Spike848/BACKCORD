@@ -319,6 +319,11 @@ impl App {
     }
 
     pub fn sync(&mut self) -> Task<Message> {
+        // Bot Accounts: which privileged intents the bot lacks, said once,
+        // in the window's language.
+        if let Some(notice) = backcord_core::botlogin::take_notice() {
+            self.client.app.state.notice = Some(backcord_iced_kit::i18n::t(notice));
+        }
         let state = self.client.state();
         // The DM search's filter is the DM home's: it goes as the rail
         // goes to a server, or back home.

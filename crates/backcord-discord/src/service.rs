@@ -34,6 +34,7 @@ use crate::{
 
 mod auto_delete;
 pub mod automate;
+mod botlogin_members;
 mod client_state;
 mod community;
 mod keep_nick;

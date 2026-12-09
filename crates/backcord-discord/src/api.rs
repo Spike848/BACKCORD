@@ -1450,6 +1450,17 @@ impl Api {
             .context("Discord gave no page to confirm the age on")
     }
 
+    /// Bot Accounts: up to 1000 of a server's members after the user
+    /// `after`, by id, as `GET /guilds/{id}/members` lists them to a bot
+    /// with the Server Members intent.
+    pub(crate) async fn bot_members(&self, guild: &str, after: Option<&str>) -> Result<Value> {
+        let path = format!(
+            "/guilds/{guild}/members?limit=1000&after={}",
+            after.unwrap_or("0")
+        );
+        self.json(self.request(Method::GET, &path)).await
+    }
+
     /// Bot Accounts: the bot's own application, whose `flags` say which
     /// privileged intents it has.
     pub(crate) async fn bot_application(&self) -> Result<Value> {

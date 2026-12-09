@@ -100,8 +100,32 @@ async fn a_bot_signs_in_with_its_token() {
     discord.typing(&general).await.unwrap();
 
     // A channel on screen subscribes a person's session, which a bot's
-    // gateway would close for; members are asked a server at a time.
+    // gateway would close for; members are asked a server at a time. A
+    // bot's member list comes from the server's members, laid out here.
+    let mut live = discord.live();
     discord.view(&guild, Some(&general));
+    let listed = live_where(&mut live, |live| match live {
+        Live::Members { channel, members } if channel == general && members.len() > 1 => {
+            Some(members)
+        }
+        _ => None,
+    })
+    .await;
+    assert!(
+        listed
+            .iter()
+            .any(|member| member.presence != Presence::Offline)
+    );
+    assert!(
+        listed.iter().all(|member| !member.group.is_empty()),
+        "{listed:?}"
+    );
+    let groups: Vec<&str> = listed.iter().map(|member| member.group.as_str()).collect();
+    assert!(
+        groups.last().is_none_or(|last| last.starts_with("Offline")
+            || groups.iter().all(|group| !group.starts_with("Offline"))),
+        "the offline come last: {groups:?}"
+    );
     discord.mark_read(&guild, &general, true);
     let found = discord.search_members(&guild, "car").await.unwrap();
     assert!(!found.is_empty());

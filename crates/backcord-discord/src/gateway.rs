@@ -565,6 +565,39 @@ impl Gateway {
         .await
     }
 
+    /// Bot Accounts: whether the session is a bot's.
+    pub fn bot(&self) -> bool {
+        self.bot
+    }
+
+    /// Bot Accounts: asks for every member of a server, which takes the
+    /// Server Members intent, with their presences when `presences`, which
+    /// takes the Presence intent; they arrive as GUILD_MEMBERS_CHUNKs
+    /// carrying `nonce`. Whether it was asked: not while Discord holds
+    /// member requests for the server back.
+    pub async fn request_all_members(
+        &mut self,
+        guild_id: &str,
+        presences: bool,
+        nonce: &str,
+    ) -> Result<bool> {
+        if self.members_held(guild_id) {
+            return Ok(false);
+        }
+        self.send(
+            REQUEST_GUILD_MEMBERS,
+            json!({
+                "guild_id": guild_id,
+                "query": "",
+                "limit": 0,
+                "presences": presences,
+                "nonce": nonce,
+            }),
+        )
+        .await?;
+        Ok(true)
+    }
+
     /// Whether Discord asked BACKCORD to wait before asking about `guild_id`'s
     /// members again; requests until then aren't sent.
     pub fn members_held(&mut self, guild_id: &str) -> bool {

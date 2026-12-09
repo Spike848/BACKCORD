@@ -3,7 +3,7 @@
 //! marks the bots there, and hides what only a person's account has while
 //! BACKCORD runs as one.
 
-pub use backcord_discord::botlogin::{active, is_bot_account, missing_intents};
+pub use backcord_discord::botlogin::{active, is_bot_account, missing_intents, take_notice};
 
 use crate::activity_host::on_runtime;
 

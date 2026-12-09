@@ -5398,6 +5398,10 @@ function gatewayMessage(ws: Socket, text: string) {
           members: found.map((user) => member(user)),
           chunk_index: 0,
           chunk_count: 1,
+          // Bot Accounts: who is around comes with them when asked for.
+          ...(d.presences
+            ? { presences: found.filter((user) => presences[user.id] && presences[user.id]!.status !== "offline").map((user) => ({ user: { id: user.id }, ...presences[user.id] })) }
+            : {}),
           ...(d.nonce ? { nonce: d.nonce } : {}),
         });
         break;
@@ -8054,6 +8058,17 @@ async function api(req: Request, path: string, origin: string): Promise<Response
         .filter((name) => req.headers.has(name)),
       agent: req.headers.get("user-agent") ?? "",
     });
+    // A server's members, a page after a user, as a bot lists them.
+    const listed = path.match(/^\/guilds\/(\d+)\/members$/);
+    if (req.method === "GET" && listed) {
+      const query = new URL(req.url).searchParams;
+      const after = BigInt(query.get("after") ?? "0");
+      return json(Object.values(users)
+        .filter((user) => !removed.has(user.id) && BigInt(user.id) > after)
+        .sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1))
+        .slice(0, Number(query.get("limit") ?? 1))
+        .map((user) => member(user)));
+    }
     if (req.method === "GET" && path === "/applications/@me") {
       const has = botIntents(botAuthorization[1]!);
       // The "limited" flags of a bot in under 100 servers.

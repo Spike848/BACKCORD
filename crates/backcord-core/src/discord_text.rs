@@ -615,17 +615,10 @@ impl Chat {
                 {
                     channel.refresh(&self.discord, &self.done);
                 }
-                // Bot Accounts: a bot has no quests, and hears once which
-                // privileged intents its application lacks.
+                // Bot Accounts: a bot has no quests.
                 let bot = backcord_discord::botlogin::active();
                 if online && !self.online && !bot {
                     self.quests.start(&self.discord, events);
-                }
-                if online
-                    && !self.online
-                    && let Some(notice) = backcord_discord::botlogin::take_notice()
-                {
-                    let _ = events.send(Event::Error(notice));
                 }
                 self.online = online;
                 // A thread a message leads to shows its new count on the link.

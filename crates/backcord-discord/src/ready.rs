@@ -193,6 +193,9 @@ pub struct Server {
     pub role_positions: Arc<HashMap<String, i64>>,
     /// Roles anyone may mention, by id.
     pub mentionable_roles: Arc<HashSet<String>>,
+    /// Roles the member list shows apart from the rest, by id.
+    #[serde(default)]
+    pub hoisted_roles: Arc<HashSet<String>>,
     /// Roles an integration such as a bot or boosting manages, by id: nobody
     /// grants or takes them by hand.
     #[serde(default)]
@@ -1756,6 +1759,11 @@ impl Server {
             } else {
                 Arc::make_mut(&mut self.managed_roles).remove(&id);
             }
+            if value["hoist"].as_bool() == Some(true) {
+                Arc::make_mut(&mut self.hoisted_roles).insert(id.clone());
+            } else if self.hoisted_roles.contains(&id) {
+                Arc::make_mut(&mut self.hoisted_roles).remove(&id);
+            }
             if value["mentionable"].as_bool() == Some(true) {
                 Arc::make_mut(&mut self.mentionable_roles).insert(id.clone());
             } else {
@@ -1819,6 +1827,9 @@ impl Server {
         Arc::make_mut(&mut self.role_positions).remove(id);
         Arc::make_mut(&mut self.mentionable_roles).remove(id);
         Arc::make_mut(&mut self.managed_roles).remove(id);
+        if self.hoisted_roles.contains(id) {
+            Arc::make_mut(&mut self.hoisted_roles).remove(id);
+        }
     }
 
     /// Whether `user`, holding `roles`, may mention @everyone, @here and every role
