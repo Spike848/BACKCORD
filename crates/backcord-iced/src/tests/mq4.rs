@@ -205,3 +205,56 @@ fn image_text_reads_from_a_pictures_menu() {
         serde_json::json!({"ocr_language": "it-IT"})
     );
 }
+
+/// Music Previews: a message with a music link gets Play Preview only
+/// while it's on; pressed, it loads, and what comes for a link no longer
+/// asked for is dropped. A failure is said.
+#[test]
+fn music_previews_offer_a_button_under_a_music_link() {
+    use crate::mq4::{PREVIEW_LOADING, PREVIEW_PLAYING};
+    let (mut app, _folder) = preview();
+    let link = "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT";
+    super::change(&mut app, |state| {
+        state.messages = std::sync::Arc::new(vec![std::sync::Arc::new(
+            backcord_core::chat::ChatMessage {
+                item: "i0".into(),
+                author: "Sam".into(),
+                body: format!("listen {link}"),
+                ..Default::default()
+            },
+        )]);
+    });
+    assert!(!shows(&app, "Play Preview"), "off");
+    set(&mut app, Setting::On(Mq4::MusicPreview, true));
+    assert!(shows(&app, "Play Preview"));
+    let said = |app: &App, key| mq4_plugins::text_of(&app.layout.prefs, key).to_owned();
+    let _ = app.update(Message::Mq4(Mq4Event::PreviewToggle(link.into())));
+    assert_eq!(said(&app, PREVIEW_LOADING), link);
+    assert!(shows(&app, "Loading preview…"));
+    // Pressed again while loading, it's given up, and what comes is dropped.
+    let _ = app.update(Message::Mq4(Mq4Event::PreviewToggle(link.into())));
+    assert_eq!(said(&app, PREVIEW_LOADING), "");
+    let _ = app.update(Message::Mq4(Mq4Event::PreviewCame(
+        link.into(),
+        Ok(b"not a sound".to_vec().into()),
+    )));
+    assert_eq!(said(&app, PREVIEW_PLAYING), "");
+    let _ = app.update(Message::Mq4(Mq4Event::PreviewToggle(link.into())));
+    let _ = app.update(Message::Mq4(Mq4Event::PreviewCame(
+        link.into(),
+        Err("This song has no preview.".into()),
+    )));
+    assert_eq!(
+        app.client.state().notice.as_deref(),
+        Some("This song has no preview.")
+    );
+    assert!(shows(&app, "Play Preview"));
+    // What plays shows Stop Preview until the clock sees it ended.
+    app.layout
+        .prefs
+        .mq4_text
+        .insert(PREVIEW_PLAYING.into(), link.into());
+    assert!(shows(&app, "Stop Preview"));
+    let _ = app.update(Message::Mq4(Mq4Event::PreviewTick));
+    assert!(shows(&app, "Play Preview"));
+}

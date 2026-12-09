@@ -23,6 +23,9 @@ pub const AURORA_SAID: &str = "~aurora_said";
 /// it the notice shows.
 pub const OCR_TEXT: &str = "~ocr_text";
 const OCR_SHOWN: usize = 80;
+/// Music Previews: the link whose preview plays, and the one asked for.
+pub const PREVIEW_PLAYING: &str = "~preview_playing";
+pub const PREVIEW_LOADING: &str = "~preview_loading";
 /// The most titles a search shows, and the most of a synopsis.
 const ANIME_MOST: usize = 5;
 const SYNOPSIS_MOST: usize = 400;
@@ -60,6 +63,11 @@ pub enum Event {
     OpenDm,
     /// Image Text (OCR): the text read of a picture, or why not.
     OcrCame(Result<String, String>),
+    /// Music Previews: a link's button pressed; its preview, downloaded;
+    /// and the clock that sees it end.
+    PreviewToggle(String),
+    PreviewCame(String, Result<std::sync::Arc<[u8]>, String>),
+    PreviewTick,
 }
 
 /// What they keep while BACKCORD runs.
@@ -79,8 +87,14 @@ fn on(prefs: &Prefs, plugin: Mq4) -> bool {
 }
 
 /// Their clocks and listeners, while on.
-pub fn subscriptions(_app: &App) -> Vec<Subscription<Message>> {
-    Vec::new()
+pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
+    let mut subscriptions = Vec::new();
+    if !plugins::text_of(&app.layout.prefs, PREVIEW_PLAYING).is_empty() {
+        subscriptions.push(
+            iced::time::every(Duration::from_millis(500)).map(|_| Message::Mq4(Event::PreviewTick)),
+        );
+    }
+    subscriptions
 }
 
 fn say(app: &mut App, key: &str, words: String) {
@@ -163,6 +177,48 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 None => Task::none(),
             };
             Task::batch([app.sync(), copy])
+        }
+        Event::PreviewToggle(link) => {
+            let prefs = &app.layout.prefs;
+            let playing = plugins::text_of(prefs, PREVIEW_PLAYING) == link;
+            let loading = plugins::text_of(prefs, PREVIEW_LOADING) == link;
+            backcord_core::mq4_preview::stop();
+            app.layout.prefs.mq4_text.remove(PREVIEW_PLAYING);
+            app.layout.prefs.mq4_text.remove(PREVIEW_LOADING);
+            if playing || loading || !on(&app.layout.prefs, Mq4::MusicPreview) {
+                return Task::none();
+            }
+            say(app, PREVIEW_LOADING, link.clone());
+            Task::perform(crate::mq4_music::fetch(link.clone()), move |came| {
+                Message::Mq4(Event::PreviewCame(link.clone(), came))
+            })
+        }
+        Event::PreviewCame(link, came) => {
+            // Another was asked for meanwhile, or this one stopped.
+            if plugins::text_of(&app.layout.prefs, PREVIEW_LOADING) != link {
+                return Task::none();
+            }
+            app.layout.prefs.mq4_text.remove(PREVIEW_LOADING);
+            match came {
+                Ok(preview) if on(&app.layout.prefs, Mq4::MusicPreview) => {
+                    let volume = app.layout.audio_volume.unwrap_or(1.0);
+                    let speaker = app.client.state().voice.speaker.clone();
+                    backcord_core::mq4_preview::play(preview, volume, speaker.as_deref());
+                    say(app, PREVIEW_PLAYING, link);
+                    Task::none()
+                }
+                Ok(_) => Task::none(),
+                Err(error) => {
+                    app.client.dispatch(Action::Notice(t(error)));
+                    app.sync()
+                }
+            }
+        }
+        Event::PreviewTick => {
+            if !backcord_core::mq4_preview::playing() {
+                app.layout.prefs.mq4_text.remove(PREVIEW_PLAYING);
+            }
+            Task::none()
         }
         Event::OpenDm => {
             let prefs = &app.layout.prefs;

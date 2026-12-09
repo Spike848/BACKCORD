@@ -26,10 +26,17 @@ pub enum Mq4 {
     Aurora,
     DmById,
     Ocr,
+    MusicPreview,
 }
 
 impl Mq4 {
-    pub const ALL: [Mq4; 4] = [Mq4::AnimeSearch, Mq4::Aurora, Mq4::DmById, Mq4::Ocr];
+    pub const ALL: [Mq4; 5] = [
+        Mq4::AnimeSearch,
+        Mq4::Aurora,
+        Mq4::DmById,
+        Mq4::Ocr,
+        Mq4::MusicPreview,
+    ];
 
     /// Its key in `mq4_on`.
     pub fn key(self) -> &'static str {
@@ -38,6 +45,7 @@ impl Mq4 {
             Mq4::Aurora => "aurora",
             Mq4::DmById => "dm_by_id",
             Mq4::Ocr => "ocr",
+            Mq4::MusicPreview => "music_preview",
         }
     }
 
@@ -47,6 +55,7 @@ impl Mq4 {
             Mq4::Aurora => "Aurora RGB Lighting",
             Mq4::DmById => "DM by User ID",
             Mq4::Ocr => "Image Text (OCR)",
+            Mq4::MusicPreview => "Music Previews",
         }
     }
 
@@ -62,6 +71,9 @@ impl Mq4 {
             Mq4::Ocr => {
                 "Copy Text in Image, in a picture's menu, reads the text in it and copies it: read on this PC, by Windows' own reader or by Tesseract elsewhere."
             }
+            Mq4::MusicPreview => {
+                "Under a message with a Spotify, Apple Music, Deezer or Tidal link, Play Preview plays the song's 30-second preview here. Only the song's id goes to its service, with nothing of your account."
+            }
             Mq4::DmById => {
                 "Opens the DM with anyone from their user ID, in its settings. As a bot account, it also lists the DMs people write to the bot, to answer them by hand."
             }
@@ -72,13 +84,13 @@ impl Mq4 {
         match self {
             Mq4::AnimeSearch | Mq4::Aurora => PluginGroup::Tools,
             Mq4::DmById => PluginGroup::People,
-            Mq4::Ocr => PluginGroup::Media,
+            Mq4::Ocr | Mq4::MusicPreview => PluginGroup::Media,
         }
     }
 
     /// Whether its gear opens settings.
     fn has_settings(self) -> bool {
-        true
+        !matches!(self, Mq4::MusicPreview)
     }
 }
 
@@ -279,6 +291,7 @@ impl<'a> Page<'a> {
                     );
                 }
             }
+            Mq4::MusicPreview => {}
             Mq4::DmById => {
                 options.push(form::heading(theme, tr("USER ID")));
                 options.push(

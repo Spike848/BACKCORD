@@ -9099,3 +9099,12 @@ Windows PowerShell wasn't found to read the text.	Windows PowerShell non trovato
 Windows couldn't read the text of this image.	Windows non è riuscito a leggere il testo di questa immagine.
 Tesseract isn't installed: install it to read the text of images.	Tesseract non è installato: installalo per leggere il testo delle immagini.
 Tesseract couldn't read the text of this image.	Tesseract non è riuscito a leggere il testo di questa immagine.
+Music Previews	Anteprime musicali
+Under a message with a Spotify, Apple Music, Deezer or Tidal link, Play Preview plays the song's 30-second preview here. Only the song's id goes to its service, with nothing of your account.	Sotto un messaggio con un link Spotify, Apple Music, Deezer o Tidal, Riproduci anteprima fa sentire qui i 30 secondi di anteprima del brano. Al servizio va solo l'ID del brano, niente del tuo account.
+Play Preview	Riproduci anteprima
+Stop Preview	Ferma anteprima
+Loading preview…	Caricamento anteprima…
+This song has no preview.	Questo brano non ha anteprima.
+This link has no preview.	Questo link non ha anteprima.
+Deezer's answer couldn't be read.	Impossibile leggere la risposta di Deezer.
+Apple's answer couldn't be read.	Impossibile leggere la risposta di Apple.
