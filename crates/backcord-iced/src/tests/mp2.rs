@@ -262,6 +262,22 @@ fn confirm_first_holds_a_reaction_on_an_old_message_until_yes() {
     app.client.dispatch(react());
     assert!(!mp2_actions::open(&app.mp2));
 
+    // A call started from a DM's header is held too.
+    if let Some(room) = app
+        .client
+        .state()
+        .rooms
+        .iter()
+        .find(|room| room.direct && room.people.is_empty())
+        .map(|room| room.id.clone())
+    {
+        app.client.dispatch(Action::StartVideoCall(room));
+        assert!(mp2_actions::open(&app.mp2));
+        assert!(shows(&app, "Start a call here? It rings this chat."));
+        let _ = app.update(Message::Mp2(mp2_actions::Event::Close));
+        assert!(!mp2_actions::open(&app.mp2));
+    }
+
     // A new message's reaction isn't held.
     write(&mut app, mp2_plugins::REACTION_DAYS, "100000");
     app.client.dispatch(Action::React {

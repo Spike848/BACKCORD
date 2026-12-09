@@ -103,6 +103,8 @@ pub fn guard(state: &AppState, action: Action) -> [Option<Action>; 3] {
             | Action::AskPerson { .. }
             | Action::React { .. }
             | Action::SuperReact { .. }
+            | Action::RequestJoinVoice(_)
+            | Action::StartVideoCall(_)
     ) || ANSWERING.get()
     {
         return [Some(action), None, None];
@@ -138,6 +140,18 @@ pub fn guard(state: &AppState, action: Action) -> [Option<Action>; 3] {
                 action,
                 "This message is old. Add your reaction to it all the same?",
             )));
+            [None, None, None]
+        }
+        // The header's call buttons, which ask nothing of their own: only
+        // a call that starts, ringing the others, not one joined.
+        Action::RequestJoinVoice(ref room) | Action::StartVideoCall(ref room)
+            if config.confirm_calls
+                && state
+                    .rooms
+                    .iter()
+                    .any(|each| each.id == *room && each.direct && each.people.is_empty()) =>
+        {
+            HELD.set(Some((action, "Start a call here? It rings this chat.")));
             [None, None, None]
         }
         action => [Some(action), None, None],
