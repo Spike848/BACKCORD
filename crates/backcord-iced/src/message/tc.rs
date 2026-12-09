@@ -242,6 +242,8 @@ pub fn under<'a>(ctx: crate::ctx::Ctx<'a>, message: &'a ChatMessage) -> Vec<Elem
             );
         }
     }
+    // Music Previews: a button a link with a preview.
+    lines.extend(crate::mq4_music::lines(ctx, message));
     let mut meta = row![].spacing(8).align_y(Alignment::Center);
     let mut any = false;
     if prefs.pin_icon.unwrap_or(false) && message.pinned {

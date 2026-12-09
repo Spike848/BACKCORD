@@ -129,6 +129,8 @@ pub mod media_sessions;
 pub mod mp5_invidious;
 pub mod mq1;
 pub mod mq2_gif;
+#[cfg(feature = "discord")]
+pub mod mq4_preview;
 pub mod narrator;
 pub mod people_plus;
 pub mod perf;

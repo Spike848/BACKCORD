@@ -722,6 +722,13 @@ pub enum GameJoin {
     NotRunning,
 }
 
+/// The snapshot a READY gives, for tests outside this module.
+#[cfg(test)]
+pub(crate) fn snapshot_of_ready(ready: &Value) -> Snapshot {
+    let me = ready["user"]["id"].as_str().unwrap_or_default().to_owned();
+    tracker::Tracker::from_ready(me, ready, Default::default()).snapshot()
+}
+
 /// Between the local RPC server and the window: its asks, their answers,
 /// and the call's state.
 pub(crate) struct RpcBridge {
@@ -795,6 +802,12 @@ impl RpcBridge {
     /// Gateway events from now on.
     pub(crate) fn live(&self) -> broadcast::Receiver<Live> {
         self.live.subscribe()
+    }
+
+    /// Stream Deck: asks for these servers' soundboard sounds, which come
+    /// as [`Live::SoundboardSounds`]; false with no server or no session.
+    pub(crate) fn request_soundboard(&self, guilds: Vec<String>) -> bool {
+        !guilds.is_empty() && self.requests.send(Request::Soundboard { guilds }).is_ok()
     }
 
     /// The gateway session's id, which a Rich Presence invite names.
@@ -1071,6 +1084,11 @@ enum Request {
     /// A server pointed at on the rail, by its id.
     Peek {
         guild: String,
+    },
+    /// DM by User ID: a DM a bot opened, from its channel object, for the
+    /// tracker to list as a CHANNEL_CREATE would.
+    PutDm {
+        channel: Value,
     },
     /// A thread about to open, from its channel object, for the tracker to
     /// know and list: in place of the channel on screen, or beside it.
@@ -6853,9 +6871,14 @@ impl Discord {
                 wait.as_secs().div_ceil(60)
             );
         }
-        let dm = self.api.open_dm(user).await?;
+        let channel = self.api.open_dm_channel(user).await?;
+        let dm = channel["id"].as_str().unwrap_or_default().to_owned();
         if person {
             self.lock_new_dms().push(Instant::now());
+        }
+        // DM by User ID: a bot gets no CHANNEL_CREATE for the DM it opens.
+        if crate::botlogin::lists_dms() {
+            let _ = self.requests.send(Request::PutDm { channel });
         }
         Ok(dm)
     }

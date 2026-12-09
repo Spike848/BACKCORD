@@ -95,6 +95,10 @@ fn voice_state(member: &VoiceMember) -> Value {
 
 /// RPC's voice settings: only mute and deafen, which BACKCORD shares.
 pub(super) fn settings(call: &RpcVoice) -> Value {
+    // Stream Deck: in the whole shape Discord's client gives them.
+    if super::mq4_deck::on() {
+        return super::mq4_deck::settings(call);
+    }
     json!({"mute": call.mute, "deaf": call.deaf})
 }
 

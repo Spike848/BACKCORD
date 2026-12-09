@@ -34,6 +34,7 @@ use crate::{
     service::{RpcBridge, Snapshot, Status},
 };
 
+mod mq4_deck;
 mod session;
 mod voice;
 mod web;

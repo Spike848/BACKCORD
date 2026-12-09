@@ -2596,17 +2596,29 @@ impl Api {
 
     /// Opens the DM with `user`, or finds the one already open; returns its channel id.
     pub async fn open_dm(&self, user: &str) -> Result<String> {
-        let body = json!({"recipients": [user]});
+        let channel = self.open_dm_channel(user).await?;
+        channel["id"]
+            .as_str()
+            .map(str::to_owned)
+            .context("Discord didn't open the DM.")
+    }
+
+    /// The DM with `user` as Discord opens it: its channel object. A bot
+    /// names the person as `recipient_id`, as Discord documents for bots.
+    pub async fn open_dm_channel(&self, user: &str) -> Result<Value> {
+        let body = if crate::botlogin::is_bot(&self.token()) {
+            json!({"recipient_id": user})
+        } else {
+            json!({"recipients": [user]})
+        };
         let channel = self
             .json(with_json(
                 self.request(Method::POST, "/users/@me/channels"),
                 &body,
             ))
             .await?;
-        channel["id"]
-            .as_str()
-            .map(str::to_owned)
-            .context("Discord didn't open the DM.")
+        anyhow::ensure!(channel["id"].is_string(), "Discord didn't open the DM.");
+        Ok(channel)
     }
 
     /// Makes a group DM with `recipients`, as adding friends to a one-to-one

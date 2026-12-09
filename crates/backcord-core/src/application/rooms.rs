@@ -931,6 +931,22 @@ impl Application {
         vec![Effect::Backend(Command::StartDm { id: user, discord })]
     }
 
+    /// DM by User ID: as [`Self::message_person`], for anyone on Discord.
+    pub(super) fn message_by_id(&mut self, user: String) -> Vec<Effect> {
+        if let Some(room) = self.state.dm_with(&user) {
+            let room = room.id.clone();
+            return self.dispatch(Action::Open(room));
+        }
+        if self.state.preview || self.state.discord_user.is_none() {
+            return vec![];
+        }
+        self.starting_dm = true;
+        vec![Effect::Backend(Command::StartDm {
+            id: user,
+            discord: true,
+        })]
+    }
+
     pub(super) fn message_from_profile(&mut self, user: String, text: String) -> Vec<Effect> {
         if text.trim().is_empty()
             || !self

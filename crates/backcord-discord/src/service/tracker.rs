@@ -970,7 +970,10 @@ impl Tracker {
             // A DM moves to the top of the list with each new message.
             Event::MessageCreate if data["guild_id"].is_null() => {
                 let channel = data["channel_id"].as_str().unwrap_or_default();
-                self.private.iter().any(|private| private.id == channel)
+                if self.private.iter().any(|private| private.id == channel) {
+                    return true;
+                }
+                crate::botlogin::lists_dms() && self.list_written_dm(data)
             }
             // Friends' presences, and a server's for the people of DMs; the
             // member list takes servers' presences too.
@@ -1577,6 +1580,23 @@ impl Tracker {
 
     /// Adds a DM or group DM from a channel object, learning the users it
     /// carries.
+    /// DM by User ID: a bot learns of a DM only as someone writes to it
+    /// there, so the DM of `message` lists then, with who wrote it.
+    fn list_written_dm(&mut self, message: &Value) -> bool {
+        let author = &message["author"];
+        let Some(channel) = message["channel_id"].as_str() else {
+            return false;
+        };
+        if author["id"].as_str().is_none_or(|id| id == self.me) {
+            return false;
+        }
+        self.put_private(&serde_json::json!({
+            "id": channel, "type": 1, "recipients": [author],
+            "last_message_id": message["id"],
+        }));
+        true
+    }
+
     fn put_private(&mut self, channel: &Value) {
         let Some(private) = ready::private_channel(channel) else {
             return;
@@ -3270,6 +3290,29 @@ mod tests {
             "gone from the last server"
         );
         assert_eq!(snapshot.voice["21"].len(), 1);
+    }
+
+    /// DM by User ID: a bot's DM lists once someone writes in it, not for
+    /// what the bot itself wrote.
+    #[test]
+    fn a_dm_written_to_a_bot_lists_with_who_wrote() {
+        let ready = json!({"session_id": "here", "user": {"id": "1", "username": "bot"}});
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let said = |author: &str| {
+            json!({"id": "900", "channel_id": "50", "content": "hi",
+                   "author": {"id": author, "username": "ann", "global_name": "Ann"}})
+        };
+        assert!(!tracker.list_written_dm(&said("1")), "its own message");
+        assert!(tracker.snapshot().conversations.is_empty());
+        assert!(tracker.list_written_dm(&said("2")));
+        let snapshot = tracker.snapshot();
+        let dm = &snapshot.conversations[0];
+        assert_eq!((dm.id.as_str(), dm.group), ("50", false));
+        assert_eq!(dm.person.as_deref(), Some("2"));
+        assert_eq!(dm.name, "Ann");
+        // Listed, the next message there only moves it up.
+        assert!(tracker.apply(&Event::MessageCreate, &said("2")));
+        assert_eq!(tracker.snapshot().conversations.len(), 1);
     }
 
     #[test]

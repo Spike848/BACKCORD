@@ -232,6 +232,7 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::OpenMediaLink
         | MenuAct::SearchImage(_)
         | MenuAct::Mp6PickColour
+        | MenuAct::Mq4ReadText
         | MenuAct::SaveAllAttachments
         | MenuAct::QuoteImage
         | MenuAct::Mp2

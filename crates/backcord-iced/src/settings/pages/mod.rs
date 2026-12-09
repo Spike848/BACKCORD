@@ -80,6 +80,7 @@ pub mod mp6_plugins;
 pub mod mq1_plugins;
 pub mod mq2_plugins;
 pub mod mq3_plugins;
+pub mod mq4_plugins;
 mod notifications;
 mod notify_plugins;
 pub mod presence_plugins;
@@ -171,6 +172,8 @@ pub enum Pref {
     Mq2(mq2_plugins::Setting),
     /// The plug-ins of `mq3_plugins.rs`.
     Mq3(mq3_plugins::Setting),
+    /// One of the integrations' switch or setting (`mq4_plugins.rs`).
+    Mq4(mq4_plugins::Setting),
     /// A status or rich presence plug-in's switch or setting
     /// (`presence_plugins.rs`).
     Presence(presence_plugins::Setting),
@@ -775,6 +778,7 @@ impl Settings {
             Pref::Mq1(setting) => mq1_plugins::set(setting, cx),
             Pref::Mq2(setting) => mq2_plugins::set(setting, cx),
             Pref::Mq3(setting) => mq3_plugins::set(setting, cx),
+            Pref::Mq4(setting) => mq4_plugins::set(setting, cx),
             Pref::Presence(setting) => presence_plugins::set(setting, cx),
             Pref::GameMode(on) => {
                 prefs.game_mode = Some(on);
