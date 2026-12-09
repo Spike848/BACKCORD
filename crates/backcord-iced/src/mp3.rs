@@ -36,6 +36,8 @@ pub struct State {
     small: bool,
     /// The account whose zoom shows.
     zoom_account: Option<String>,
+    /// GIF Roulette asked Discord for the favourite GIFs.
+    gifs_asked: bool,
     /// Confetti's (`mp3_confetti.rs`).
     pub confetti: crate::mp3_confetti::State,
 }
@@ -71,6 +73,16 @@ pub fn sync(app: &mut App) -> Task<Message> {
         }
     }
     tasks.push(sync_zoom(app));
+    // GIF Roulette: the favourite GIFs, asked for once, ahead of its command.
+    if is_on(&app.layout.prefs, Mp3::GifRoulette)
+        && !app.mp3.gifs_asked
+        && app.client.state().discord_online
+        && app.client.state().favorite_gifs.is_none()
+    {
+        app.mp3.gifs_asked = true;
+        app.client
+            .dispatch(backcord_core::application::Action::LoadFavoriteGifs);
+    }
     Task::batch(tasks)
 }
 
@@ -304,6 +316,54 @@ impl MutedBadges {
     }
 }
 
+/// GIF Roulette's commands, as written alone in the composer.
+pub const ROULETTE: [&str; 2] = ["/gifroulette", "/roulette"];
+
+/// Whether `text` is GIF Roulette's command and nothing else.
+pub fn roulette_asked(text: &str) -> bool {
+    let text = text.trim();
+    ROULETTE
+        .iter()
+        .any(|command| text.eq_ignore_ascii_case(command))
+}
+
+/// One of `favorites`' pages, by `seed`; none of none.
+pub fn roulette_pick(favorites: &[backcord_core::chat::FavoriteGif], seed: u64) -> Option<&str> {
+    let count = u64::try_from(favorites.len())
+        .ok()
+        .filter(|count| *count > 0)?;
+    let at = usize::try_from(seed % count).ok()?;
+    favorites.get(at).map(|favorite| favorite.url.as_str())
+}
+
+/// GIF Roulette, at Enter in a Discord conversation's composer: its
+/// command becomes one of the favourite GIFs' links, which goes as the
+/// message. True when it was asked with no favourite to send: the command
+/// stays written, and the favourites are asked for.
+pub fn roulette(app: &mut App, text: &mut String) -> bool {
+    if !is_on(&app.layout.prefs, Mp3::GifRoulette) || !roulette_asked(text) {
+        return false;
+    }
+    let picked = app
+        .client
+        .state()
+        .favorite_gifs
+        .as_deref()
+        .and_then(|favorites| roulette_pick(favorites, backcord_core::fun_text::seed()))
+        .map(str::to_owned);
+    match picked {
+        Some(link) => {
+            *text = link;
+            false
+        }
+        None => {
+            app.client
+                .dispatch(backcord_core::application::Action::LoadFavoriteGifs);
+            true
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -360,5 +420,21 @@ mod tests {
             .mp3_text
             .insert("muted_no_server_mentions".into(), "1".into());
         assert!(MutedBadges::of(&prefs).quiet(true, false));
+    }
+
+    #[test]
+    fn gif_roulette_reads_its_command_alone_and_picks_a_favourite() {
+        assert!(roulette_asked(" /GifRoulette "));
+        assert!(roulette_asked("/roulette"));
+        assert!(!roulette_asked("/roulette now"));
+        assert!(!roulette_asked("roulette"));
+        let favourite = |url: &str| backcord_core::chat::FavoriteGif {
+            url: url.into(),
+            ..Default::default()
+        };
+        assert_eq!(roulette_pick(&[], 5), None);
+        let kept = [favourite("a"), favourite("b"), favourite("c")];
+        assert_eq!(roulette_pick(&kept, 0), Some("a"));
+        assert_eq!(roulette_pick(&kept, 5), Some("c"));
     }
 }

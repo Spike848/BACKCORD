@@ -8778,3 +8778,5 @@ Hide mention badges of muted servers	Nascondi i badge di menzione dei server sil
 Show the unread dot on muted servers	Mostra il pallino dei non letti sui server silenziati
 Show who is in voice on muted servers	Mostra chi è in vocale sui server silenziati
 They change the server list and the channel list. To count unread messages on muted servers, see Unread Count Badge.	Cambiano la lista dei server e la lista dei canali. Per contare i messaggi non letti sui server silenziati, vedi Contatore non letti.
+GIF Roulette	Roulette delle GIF
+Write /gifroulette (or /roulette) alone and press Enter: one of your favourite GIFs, picked at random, is sent in its place.	Scrivi /gifroulette (o /roulette) da solo e premi Invio: al suo posto viene inviata una delle tue GIF preferite, scelta a caso.

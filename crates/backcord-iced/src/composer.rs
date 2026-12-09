@@ -1042,6 +1042,11 @@ pub(crate) fn send(app: &mut App) -> Task<Message> {
             .state()
             .selected_room()
             .is_some_and(|room| room.network == Network::Discord);
+        // GIF Roulette: /gifroulette becomes one of the favourite GIFs;
+        // with none to send yet, it stays written.
+        if discord && crate::mp3::roulette(app, &mut text) {
+            return Task::none();
+        }
         // Fun Commands: the text rewritten, or Chinese Whispers waited for.
         if discord && let Some(waits) = crate::fun::rewrite(app, &mut text) {
             return waits;
