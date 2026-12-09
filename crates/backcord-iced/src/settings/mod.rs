@@ -63,6 +63,7 @@ pub use pages::profile_plugins;
 pub use pages::risky_plugins::{
     Job as RiskyJob, Risky, is_on as risky_on, run_job as run_risky_job,
 };
+pub use pages::sendguard_settings;
 pub use pages::timed_messages;
 pub use pages::tool_plugins::{self, Job as ToolJob, run_job as run_tool_job};
 pub(crate) use pages::{People, listed_person, mark_person, notify_menus, notify_rules, quiet_now};

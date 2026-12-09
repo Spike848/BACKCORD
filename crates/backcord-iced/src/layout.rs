@@ -915,6 +915,27 @@ pub struct Prefs {
     pub word_guard: Option<bool>,
     pub word_guard_words: Option<String>,
     pub word_guard_blocks: Option<bool>,
+    /// Secret Guard, Undo Send and Confirm Mass Mentions
+    /// (`settings/pages/sendguard_settings.rs`): each switch and its
+    /// settings. Secret Guard's kinds are on unless turned off.
+    pub secret_guard: Option<bool>,
+    pub secret_guard_tokens: Option<bool>,
+    pub secret_guard_keys: Option<bool>,
+    pub secret_guard_private_keys: Option<bool>,
+    pub secret_guard_cards: Option<bool>,
+    pub secret_guard_passwords: Option<bool>,
+    pub secret_guard_blocks: Option<bool>,
+    pub secret_guard_patterns: Option<String>,
+    pub undo_send: Option<bool>,
+    pub undo_send_secs: Option<u64>,
+    pub undo_send_custom: Option<bool>,
+    pub undo_send_written: Option<String>,
+    pub confirm_mentions: Option<bool>,
+    pub confirm_mentions_always: Option<bool>,
+    pub confirm_mentions_roles: Option<bool>,
+    /// It asks only for roles with more loaded members than this, as
+    /// written.
+    pub confirm_mentions_roles_over: Option<String>,
     pub plus_reacts: Option<bool>,
     pub sed_edit: Option<bool>,
     pub message_burst: Option<bool>,

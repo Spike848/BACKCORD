@@ -607,6 +607,7 @@ mod profile_plugins;
 mod quick_tools;
 mod reporting;
 mod rows;
+mod sendguard;
 mod server;
 mod server_dialogs;
 mod server_list;

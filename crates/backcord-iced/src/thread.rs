@@ -574,9 +574,21 @@ pub fn aside_rows_in_view(app: &App) -> std::ops::Range<usize> {
 }
 
 fn send_aside(app: &mut App) -> Task<Message> {
+    send_aside_gated(app, crate::sendguard::Passed::default())
+}
+
+/// The thread's draft sent, past Secret Guard's and Confirm Mass Mentions'
+/// questions unless `passed` says they were answered (`sendguard.rs`).
+pub(crate) fn send_aside_gated(app: &mut App, passed: crate::sendguard::Passed) -> Task<Message> {
+    if let Some(asks) = crate::sendguard::gate(app, crate::sendguard::Target::Aside, passed) {
+        return asks;
+    }
     app.client
         .dispatch(Action::SetAsideDraft(app.drafts.aside.text()));
-    app.client.dispatch(Action::SendAside);
+    // Undo Send, in Plugins: the message waits under its bar.
+    if crate::sendguard::hold(app, None, true).is_none() {
+        app.client.dispatch(Action::SendAside);
+    }
     app.composer.suggest.clear(&mut app.client);
     let to_end = operation::scroll_to(
         LIST,
@@ -989,15 +1001,20 @@ fn aside_composer<'a>(ctx: crate::ctx::Ctx<'a>, aside: &'a Aside) -> Element<'a,
             .aside_can_attach()
             .then_some(Message::Thread(Event::Attach)),
     );
-    // Discord's notice over a locked thread's composer, level with it.
-    match crate::composer::thread_notice(ctx, &aside.room) {
-        Some(notice) => column![
-            container(notice).padding(Padding::ZERO.left(12).right(12)),
-            composer.view(ctx),
-        ]
-        .into(),
-        None => composer.view(ctx),
+    // Undo Send's bar and Discord's notice over a locked thread's
+    // composer, level with it.
+    let over = [
+        crate::sendguard::bar(ctx, &aside.room),
+        crate::composer::thread_notice(ctx, &aside.room),
+    ];
+    if over.iter().all(Option::is_none) {
+        return composer.view(ctx);
     }
+    let mut stack = column![];
+    for bar in over.into_iter().flatten() {
+        stack = stack.push(container(bar).padding(Padding::ZERO.left(12).right(12)));
+    }
+    stack.push(composer.view(ctx)).into()
 }
 
 /// Discord's New Thread form, beside the channel.

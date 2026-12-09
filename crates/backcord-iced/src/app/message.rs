@@ -86,6 +86,9 @@ pub enum Message {
     Day,
     /// The composer's and the inline edit's fields, bars and buttons.
     Write(crate::composer::Event),
+    /// Secret Guard's and Confirm Mass Mentions' question, and Undo Send's
+    /// bar (`sendguard.rs`).
+    Sendguard(crate::sendguard::Event),
     /// The text formatting button and its panel.
     Format(crate::format::Event),
     /// The expression picker: opened for the composer, the edit or a

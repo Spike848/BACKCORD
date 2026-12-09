@@ -186,6 +186,8 @@ pub struct App {
     pub server_dialogs: crate::server_dialogs::Dialogs,
     /// What's chosen in an event's, gift's or authorization's dialog.
     pub link_dialogs: crate::link_dialogs::LinkDialogs,
+    /// Secret Guard's and Confirm Mass Mentions' question (`sendguard.rs`).
+    pub sendguard: crate::sendguard::Sendguard,
     /// Whether Discord heard nobody is using BACKCORD.
     pub away: crate::away::Away,
     pub channel_screen: crate::slot::Slot<crate::channel_settings::Screen>,
@@ -505,6 +507,7 @@ impl App {
             server_screen: Default::default(),
             server_dialogs: Default::default(),
             link_dialogs: Default::default(),
+            sendguard: Default::default(),
             away: Default::default(),
             channel_screen: Default::default(),
             status: Default::default(),
@@ -670,10 +673,21 @@ impl App {
             Message::Minute => crate::timeline::clocks::minute_turned(self),
             Message::Day => crate::timeline::clocks::day_turned(self),
             Message::Write(event) => crate::composer::update(self, event),
+            Message::Sendguard(event) => crate::sendguard::update(self, event),
             Message::Format(event) => crate::format::update(self, event),
             Message::OpenPicker(target, tab) => crate::picker::open_picker(self, target, tab),
             Message::Picker(event) => crate::picker::picker_event(self, event),
             Message::Forward(event) => {
+                // Secret Guard looks in the message added before it goes.
+                if matches!(event, crate::forward::Event::Send)
+                    && let Some(asks) = crate::sendguard::gate(
+                        self,
+                        crate::sendguard::Target::Forward,
+                        Default::default(),
+                    )
+                {
+                    return asks;
+                }
                 let mut cx = crate::ctx::cx!(self);
                 self.forward.update(event, &mut cx)
             }

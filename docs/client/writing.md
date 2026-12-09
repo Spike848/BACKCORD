@@ -415,6 +415,69 @@ it (Ctrl+Shift+V keeps it text). As a file, the text is written to
 (`backcord-text-files`) and waits with the message's files; the
 composer empties once it's staged.
 
+### Secret Guard, Undo Send and Confirm Mass Mentions
+
+Three plug-ins in Plugins › Writing and sending, each off until its card
+turns it on, their settings behind its gear
+(`settings/pages/sendguard_settings.rs`; the window's side is
+`sendguard.rs`). What Enter sends from the channel's composer passes them
+in this order, after the text is made (Fun Commands, the dice, Translate
+before sending) and the limit is checked.
+
+- Secret Guard looks in the text for what seems a secret
+  (`backcord-core/src/sendguard_secrets.rs`): a Discord token (a user's or
+  a bot's, whose first part must be an account's id in base64, and
+  `mfa.` ones), a Discord webhook's address, the keys of AWS, GitHub,
+  GitLab, Slack, Stripe, Google and `sk-` ones, a JSON Web Token, a
+  private key's PEM header, a card number (13 to 19 digits, alone or in
+  groups, with a start and a length a card network issues and Luhn's check
+  digit, which keeps Discord's ids out) and a "password: ..." pair (also
+  pwd, pass, secret, token, api key, with `:` or `=`) whose value has a
+  digit, a symbol or mixed capitals. Its gear turns each kind off, adds
+  regular expressions of one's own (parted by `;;`; one that can't be read
+  is skipped) and chooses blocking over asking. Found, a question shows
+  over the window (`Layer::Sendguard`) listing each with its middle hidden
+  ("Discord token: MTIz•••89AB"), with Edit, which leaves the text in the
+  composer, and Send Anyway; Enter doesn't answer it and Escape is Edit.
+  Set to block, it only goes back. The thread's composer and an edit
+  saved (unless its text didn't change) are asked the same way, and so
+  are the message added in Forward To, as it's sent, and Schedule
+  Message's text, as it's scheduled (the question shows over their
+  dialogs, which stay open under Edit).
+- Confirm Mass Mentions asks before a message with @everyone or @here
+  outside code goes, in a Discord server's channel or a group DM
+  (`Application::sendguard_mentions`): which it mentions, and how many
+  people that would notify where known, the channel's members for
+  @everyone and those online for @here. Where this account's roles don't
+  give Mention Everyone in the channel it doesn't ask, unless "Ask
+  everywhere" is on. "Ask for roles too" asks for a role the channel's
+  suggestions offer, and says how many of the members BACKCORD already
+  has for the room hold it (`MassRole`: the member list's and those found
+  by name, by their role ids), "at least" that many while the list has
+  fewer members than the room counts; Discord isn't asked. With a number
+  written under it, only roles with more loaded members than that ask.
+  Enter says yes. An edit isn't asked, as it notifies nobody.
+- Undo Send holds the message (`application/sendguard_hold.rs`,
+  `Action::Sendguard`): the core makes it as `Action::Send` would, so
+  commands, Word Guard, the signature, the split into parts and the
+  encryption have done their part, keeps the `Command::Send`s back and
+  takes the text, the reply and the files out of the composer. A bar over
+  the composer counts down ("Sending in 5…", a line a message) with Undo,
+  which puts all three back (before anything written since), and Send
+  Now. The time is 3, 5 (as it starts) or 10 seconds, or one written, up
+  to 120. When it ends the window lets it go on its next beat, one message
+  at a time; in a slowed channel it waits the slowmode out, or with Send
+  Queue goes into the queue. Timed Messages' clock, lit when it was held,
+  arms as it goes. The backend sends only in the channel on screen, so
+  what's held goes at once before another room shows
+  (`Application::select_showing`) and as BACKCORD quits, which then waits a
+  moment and a half before ending. One the backend refuses comes back to
+  its room's composer under why. The thread's composer holds the same
+  way (`SendguardAct::HoldAside`), its bar in the thread's pane, and what
+  it holds goes as the thread closes (`close_aside`). App commands, Plus
+  Reacts, Sed Edit, Message Burst's edit, edits and Scheduled Messages
+  aren't held.
+
 ## Apps' forms and commands
 
 An app's form (`bot_modal.rs`) shows over

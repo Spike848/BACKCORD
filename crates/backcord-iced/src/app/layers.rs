@@ -98,6 +98,8 @@ pub enum Layer {
     Leaving,
     /// "Your message is too long.", offering it as a file.
     TooLong,
+    /// Secret Guard's and Confirm Mass Mentions' question (`sendguard.rs`).
+    Sendguard,
     Menu,
     CallPopup,
     ClipFull,
@@ -123,8 +125,10 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 66] = [
+const LAYERS: [Layer; 67] = [
     Layer::TtsPanel,
+    // Over Schedule Message and Forward To, which it may ask about.
+    Layer::Sendguard,
     Layer::CustomReminder,
     Layer::ScheduleMessage,
     Layer::Inbox,
@@ -306,6 +310,7 @@ impl Layer {
                 | Layer::FriendGroup
                 | Layer::Leaving
                 | Layer::TooLong
+                | Layer::Sendguard
                 | Layer::ServerCard
                 | Layer::ExpressionCard
                 | Layer::TagCard
@@ -463,6 +468,7 @@ impl App {
             Layer::FriendGroup => self.friends.group.is_some(),
             Layer::Leaving => self.leaving.is_some(),
             Layer::TooLong => self.composer.too_long.is_some(),
+            Layer::Sendguard => crate::sendguard::is_open(self),
             Layer::Menu => self.win.menu.is_some(),
             Layer::CallPopup => self.call.popup.is_some() || self.call.share_listing.is_some(),
             Layer::ClipFull => self.playback.clip_full,
@@ -753,6 +759,9 @@ impl App {
             (Layer::TooLong, Some(key::Named::Enter)) => {
                 crate::composer::update(self, crate::composer::Event::TooLong(true))
             }
+            (Layer::Sendguard, Some(key::Named::Enter)) => {
+                crate::sendguard::update(self, crate::sendguard::Event::Enter)
+            }
             (_, Some(key::Named::Escape)) => self.shut(layer),
             _ => Task::none(),
         }
@@ -899,6 +908,7 @@ impl App {
             }
             Layer::Leaving => crate::dialogs::leave(self, false),
             Layer::TooLong => crate::composer::update(self, crate::composer::Event::TooLong(false)),
+            Layer::Sendguard => crate::sendguard::update(self, crate::sendguard::Event::Back),
             Layer::Menu => {
                 self.win.menu = None;
                 crate::composer::refocus(self)

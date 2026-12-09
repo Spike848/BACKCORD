@@ -1071,19 +1071,37 @@ pub(crate) fn send(app: &mut App) -> Task<Message> {
             app.composer.too_long = Some((length, limit));
             return operation::focus(NOBODY);
         }
-        // Timed Messages: the message this sends goes after its time.
-        if app.composer.timed
-            && let Some(after) = backcord_core::extras::timed_messages()
-            && let Some((_, channel)) = app
-                .client
-                .state()
-                .selected
-                .as_deref()
-                .and_then(backcord_core::discord::parse_room)
-        {
-            backcord_core::extras::arm_timed(channel, after);
-        }
     }
+    send_gated(app, commanding, crate::sendguard::Passed::default())
+}
+
+/// What Enter sends, ready to go: past Secret Guard's and Confirm Mass
+/// Mentions' questions (`sendguard.rs`), unless `passed` says they were
+/// answered, it goes, or Undo Send holds it.
+pub(crate) fn send_gated(
+    app: &mut App,
+    commanding: bool,
+    passed: crate::sendguard::Passed,
+) -> Task<Message> {
+    if !commanding
+        && let Some(asks) = crate::sendguard::gate(app, crate::sendguard::Target::Draft, passed)
+    {
+        return asks;
+    }
+    // Timed Messages: the message this sends goes after its time.
+    let timed = (!commanding && app.composer.timed)
+        .then(backcord_core::extras::timed_messages)
+        .flatten()
+        .and_then(|after| {
+            let room = app.client.state().selected.as_deref()?;
+            let (_, channel) = backcord_core::discord::parse_room(room)?;
+            Some((channel.to_owned(), after))
+        });
+    let arm_timed = || {
+        if let Some((channel, after)) = &timed {
+            backcord_core::extras::arm_timed(channel, *after);
+        }
+    };
     // A slowmode this account waits out: nothing goes until its countdown
     // ends, as Discord's composer holds it, and a message sent starts it.
     let slowed = app
@@ -1110,10 +1128,26 @@ pub(crate) fn send(app: &mut App) -> Task<Message> {
             to_end = crate::timeline::scroll::go_to_end(app);
         }
     }
-    app.client.dispatch(match hold {
-        Some(left) => Action::SendHeld(std::time::SystemTime::now() + left),
-        None => Action::Send,
-    });
+    // Undo Send, in Plugins: the message waits under its bar.
+    let held = if commanding {
+        None
+    } else {
+        crate::sendguard::hold(app, timed.as_ref().map(|(_, after)| *after), false)
+    };
+    match held {
+        Some(true) => {
+            app.composer.suggest.clear(&mut app.client);
+            return Task::batch([to_end, app.sync()]);
+        }
+        Some(false) => arm_timed(),
+        None => {
+            arm_timed();
+            app.client.dispatch(match hold {
+                Some(left) => Action::SendHeld(std::time::SystemTime::now() + left),
+                None => Action::Send,
+            });
+        }
+    }
     crate::composing::sent(app);
     crate::status_plugins::sent(app);
     if let Some((room, every)) = slowed
@@ -1395,6 +1429,11 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         }
         if let Some(translation) = crate::translate::bar(ctx) {
             compose = compose.push(translation);
+        }
+        if let Some(room) = ctx.state.selected.as_deref()
+            && let Some(held) = crate::sendguard::bar(ctx, room)
+        {
+            compose = compose.push(held);
         }
         if let Some(preview) = preview_bar(ctx) {
             compose = compose.push(preview);

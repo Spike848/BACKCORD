@@ -58,6 +58,15 @@ pub fn take_edit(app: &mut App) -> Task<Message> {
 /// Enter in the edit, or the hint's save: the core saves it, or asks
 /// whether to delete a message emptied.
 pub fn save_edit(app: &mut App) -> Task<Message> {
+    save_edit_gated(app, crate::sendguard::Passed::default())
+}
+
+/// The edit saved, past Secret Guard's question unless `passed` says it
+/// was answered (`sendguard.rs`).
+pub fn save_edit_gated(app: &mut App, passed: crate::sendguard::Passed) -> Task<Message> {
+    if let Some(asks) = crate::sendguard::gate(app, crate::sendguard::Target::Edit, passed) {
+        return asks;
+    }
     app.client
         .dispatch(Action::SetEditText(app.composer.edit.text()));
     app.client.dispatch(Action::SaveEdit);

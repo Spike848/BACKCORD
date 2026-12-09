@@ -66,6 +66,11 @@ pub fn allowed(state: &AppState) -> bool {
 }
 
 impl Forward {
+    /// The message added, as written so far.
+    pub fn note(&self) -> &str {
+        &self.note
+    }
+
     /// The dialog opens: its note starts as the core's, and its search
     /// takes the keys.
     pub fn open(&mut self, state: &AppState) -> Task<Message> {
