@@ -1,0 +1,231 @@
+//! What the window does for the plug-ins of the missing-features list,
+//! part 3 (`settings/pages/mp3_plugins.rs`): No Minimum Window Size's
+//! least size, Date Viewer's line under the member list and Zoom per
+//! Account's levels.
+
+use std::time::Duration;
+
+use iced::{Element, Length, Size, Subscription, Task, widget::container, widget::text};
+
+use crate::{
+    app::{App, Message},
+    ctx::Ctx,
+    layout::Prefs,
+    settings::mp3_plugins::{self, Mp3, flag, is_on},
+};
+
+/// The least the window shrinks to with No Minimum Window Size.
+pub const SMALL: Size = Size::new(320.0, 240.0);
+/// Date Viewer's line: its height.
+const DATE_HEIGHT: f32 = 52.0;
+/// What a level of Zoom per Account is kept under in `mp3_text`, before
+/// the account's id.
+pub const ZOOM: &str = "zoom:";
+
+#[derive(Clone, Debug)]
+pub enum Event {
+    /// Date Viewer's clock moved on: the window draws again.
+    Tick,
+}
+
+/// What these plug-ins keep while BACKCORD runs.
+#[derive(Default)]
+pub struct State {
+    /// Whether the window's least size is the small one, as last told to
+    /// the desktop.
+    small: bool,
+    /// The account whose zoom shows.
+    zoom_account: Option<String>,
+}
+
+pub fn update(_app: &mut App, event: Event) -> Task<Message> {
+    match event {
+        Event::Tick => Task::none(),
+    }
+}
+
+/// The main window's least size: the usual one, or [`SMALL`] with No
+/// Minimum Window Size.
+pub fn min_size(prefs: &Prefs) -> Size {
+    if is_on(prefs, Mp3::SmallWindow) {
+        SMALL
+    } else {
+        crate::shell::MIN_SIZE
+    }
+}
+
+/// Follows what changed in the settings or the core: the window's least
+/// size, and the account whose zoom shows.
+pub fn sync(app: &mut App) -> Task<Message> {
+    let mut tasks = Vec::new();
+    let small = is_on(&app.layout.prefs, Mp3::SmallWindow);
+    if small != app.mp3.small {
+        app.mp3.small = small;
+        if let Some(window) = app.shell.window.filter(|_| !crate::chatwin::is_child()) {
+            tasks.push(iced::window::set_min_size(
+                window,
+                Some(min_size(&app.layout.prefs)),
+            ));
+        }
+    }
+    tasks.push(sync_zoom(app));
+    Task::batch(tasks)
+}
+
+/// The level Zoom per Account keeps for `account`.
+pub fn kept_zoom(prefs: &Prefs, account: &str) -> Option<f32> {
+    mp3_plugins::text(prefs, &format!("{ZOOM}{account}"))
+        .parse::<f32>()
+        .ok()
+        .filter(|level| level.is_finite())
+        .map(|level| backcord_core::zoom::saved(Some(level)))
+}
+
+/// Zoom per Account: an account just switched to takes the level kept for
+/// it, if one was.
+fn sync_zoom(app: &mut App) -> Task<Message> {
+    if !is_on(&app.layout.prefs, Mp3::AccountZoom) {
+        app.mp3.zoom_account = None;
+        return Task::none();
+    }
+    let account = app.client.state().account.clone();
+    if account == app.mp3.zoom_account {
+        return Task::none();
+    }
+    app.mp3.zoom_account.clone_from(&account);
+    match account.and_then(|account| kept_zoom(&app.layout.prefs, &account)) {
+        Some(level) => app.zoom_to(level),
+        None => Task::none(),
+    }
+}
+
+/// The window was zoomed to `level`: Zoom per Account keeps it for the
+/// account signed in.
+pub fn zoomed(app: &mut App, level: f32) {
+    if !is_on(&app.layout.prefs, Mp3::AccountZoom) {
+        return;
+    }
+    let Some(account) = app.client.state().account.clone() else {
+        return;
+    };
+    app.layout
+        .prefs
+        .mp3_text
+        .insert(format!("{ZOOM}{account}"), level.to_string());
+    crate::layout::store(app.client.root(), "mp3_text", &app.layout.prefs.mp3_text);
+}
+
+/// Date Viewer's clock, while its line may show.
+pub fn subscription(app: &App) -> Option<Subscription<Message>> {
+    let prefs = &app.layout.prefs;
+    if !is_on(prefs, Mp3::DateViewer) || app.roster.hidden {
+        return None;
+    }
+    let every = if flag(prefs, mp3_plugins::DATE_SECONDS) {
+        Duration::from_secs(1)
+    } else {
+        Duration::from_secs(15)
+    };
+    Some(iced::time::every(every).map(|_| Message::Mp3(Event::Tick)))
+}
+
+/// Date Viewer's words at `now`: the time, then the weekday and the date.
+pub fn date_words(
+    now: chrono::DateTime<chrono::Local>,
+    seconds: bool,
+    twelve: bool,
+) -> (String, String) {
+    let time = match (twelve, seconds) {
+        (true, true) => "%I:%M:%S %p",
+        (true, false) => "%I:%M %p",
+        (false, true) => "%H:%M:%S",
+        (false, false) => "%H:%M",
+    };
+    let weekday = backcord_iced_kit::i18n::tr(match chrono::Datelike::weekday(&now) {
+        chrono::Weekday::Mon => "Monday",
+        chrono::Weekday::Tue => "Tuesday",
+        chrono::Weekday::Wed => "Wednesday",
+        chrono::Weekday::Thu => "Thursday",
+        chrono::Weekday::Fri => "Friday",
+        chrono::Weekday::Sat => "Saturday",
+        chrono::Weekday::Sun => "Sunday",
+    });
+    (
+        now.format(time).to_string(),
+        format!("{weekday}, {}", now.format("%d/%m/%Y")),
+    )
+}
+
+/// Date Viewer's line under the member list, while it's on.
+pub fn date_line<'a>(cx: Ctx<'a>) -> Option<Element<'a, Message>> {
+    let prefs = &cx.layout.prefs;
+    if !is_on(prefs, Mp3::DateViewer) {
+        return None;
+    }
+    let theme = cx.look.theme;
+    let (time, date) = date_words(
+        chrono::Local::now(),
+        flag(prefs, mp3_plugins::DATE_SECONDS),
+        prefs.twelve_hour_clock,
+    );
+    let line = theme.outline_chat;
+    Some(
+        container(
+            iced::widget::column![
+                text(time).size(14).color(theme.text),
+                text(date).size(12).color(theme.muted),
+            ]
+            .spacing(2)
+            .align_x(iced::Alignment::Center),
+        )
+        .width(Length::Fill)
+        .height(DATE_HEIGHT)
+        .center_x(Length::Fill)
+        .center_y(DATE_HEIGHT)
+        .style(move |_| container::Style {
+            border: iced::Border {
+                color: line,
+                width: 1.0,
+                radius: 0.0.into(),
+            },
+            ..Default::default()
+        })
+        .into(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_least_size_is_the_usual_one_until_the_plugin_is_on() {
+        let mut prefs = Prefs::default();
+        assert_eq!(min_size(&prefs), crate::shell::MIN_SIZE);
+        prefs.mp3_on.insert(Mp3::SmallWindow.key().into(), true);
+        assert_eq!(min_size(&prefs), SMALL);
+    }
+
+    #[test]
+    fn the_date_reads_on_either_clock() {
+        use chrono::TimeZone as _;
+        let at = chrono::Local
+            .with_ymd_and_hms(2026, 12, 9, 15, 4, 5)
+            .single()
+            .expect("a time");
+        assert_eq!(date_words(at, false, false).0, "15:04");
+        assert_eq!(date_words(at, true, false).0, "15:04:05");
+        assert_eq!(date_words(at, false, true).0, "03:04 PM");
+        assert_eq!(date_words(at, false, false).1, "Wednesday, 09/12/2026");
+    }
+
+    #[test]
+    fn an_accounts_zoom_is_one_of_the_levels() {
+        let mut prefs = Prefs::default();
+        assert_eq!(kept_zoom(&prefs, "a"), None);
+        prefs.mp3_text.insert(format!("{ZOOM}a"), "1.25".into());
+        assert_eq!(kept_zoom(&prefs, "a"), Some(1.25));
+        prefs.mp3_text.insert(format!("{ZOOM}b"), "what".into());
+        assert_eq!(kept_zoom(&prefs, "b"), None);
+    }
+}

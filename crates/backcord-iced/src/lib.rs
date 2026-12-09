@@ -92,6 +92,7 @@ mod message_log;
 mod message_tools;
 mod mod_view;
 mod modify_attachment;
+mod mp3;
 mod pip;
 mod risky_tick;
 mod secret_chat;

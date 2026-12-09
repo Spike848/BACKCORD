@@ -415,11 +415,12 @@ impl App {
             return;
         };
         let zoom = self.shell.zoom;
+        let least = crate::mp3::min_size(&self.layout.prefs);
         // What the window's settings take: the app's units.
         let size = Size::new(kept.width as f32 / zoom, kept.height as f32 / zoom);
         self.shell.size = Some(Size::new(
-            size.width.clamp(MIN_SIZE.width, MOST),
-            size.height.clamp(MIN_SIZE.height, MOST),
+            size.width.clamp(least.width, MOST),
+            size.height.clamp(least.height, MOST),
         ));
         self.shell.position = kept.position;
         self.shell.maximized = kept.maximized;
@@ -437,8 +438,8 @@ impl App {
         let frame = self.shell.frame;
         if self.shell.window.is_none()
             || self.shell.full_screen
-            || frame.width < MIN_SIZE.width
-            || frame.height < MIN_SIZE.height
+            || frame.width < crate::mp3::min_size(&self.layout.prefs).width
+            || frame.height < crate::mp3::min_size(&self.layout.prefs).height
         {
             return;
         }
@@ -648,7 +649,7 @@ impl App {
         let mut settings = window::Settings {
             size: self.shell.size.unwrap_or(self.shell.frame),
             visible: self.shell.position.is_none(),
-            min_size: Some(MIN_SIZE),
+            min_size: Some(crate::mp3::min_size(&self.layout.prefs)),
             decorations: !self.shell.own_title_bar,
             exit_on_close_request: false,
             icon: desktop::desktop()
@@ -1351,6 +1352,7 @@ impl App {
             refitted = self.refit();
             crate::call::stage::place_videos(self);
             crate::layout::store(self.client.root(), "zoom", next);
+            crate::mp3::zoomed(self, next);
         }
         let count = self.shell.zoom_note.map_or(0, |count| count + 1);
         self.shell.zoom_note = Some(count);
@@ -1358,6 +1360,25 @@ impl App {
             refitted,
             after(ZOOM_NOTE, Message::Shell(Event::ZoomNoted(count))),
         ])
+    }
+
+    /// Zooms to `level`, as far as the window's room allows, without
+    /// keeping it: Zoom per Account's, for the account switched to.
+    pub(crate) fn zoom_to(&mut self, wanted: f32) -> Task<Message> {
+        let level = self.shell.zoom;
+        let width = (self.shell.frame.width * level) as u32;
+        let height = (self.shell.frame.height * level) as u32;
+        let next = wanted
+            .min(zoom::most(width, height, 1.0))
+            .max(zoom::LEVELS[0]);
+        if (next - level).abs() < f32::EPSILON {
+            return Task::none();
+        }
+        self.shell.zoom = next;
+        self.shell.frame = self.shell.frame * (level / next);
+        let refitted = self.refit();
+        crate::call::stage::place_videos(self);
+        refitted
     }
 
     /// The window's room changed, by a resize or a zoom: the room under the

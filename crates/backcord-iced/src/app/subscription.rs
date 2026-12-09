@@ -113,6 +113,9 @@ impl App {
         if let Some(tick) = crate::status_plugins::subscription(self) {
             subscriptions.push(tick);
         }
+        if let Some(tick) = crate::mp3::subscription(self) {
+            subscriptions.push(tick);
+        }
         // Custom plug-ins' notifications, while one runs.
         if backcord_core::plugins::running() {
             subscriptions.push(iced::time::every(Duration::from_secs(1)).map(|_| Message::Plugins));
