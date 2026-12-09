@@ -213,10 +213,17 @@ impl<'a, M: Clone + 'a> From<Action<'a, M>> for Element<'a, M> {
             button::Style {
                 background: Some(faces.ground[lit].into()),
                 text_color: faces.ink[lit],
-                border: Border {
-                    color: faces.ring.unwrap_or(Color::TRANSPARENT),
-                    width: if faces.ring.is_some() { 2.0 } else { 0.0 },
-                    radius: 6.0.into(),
+                border: {
+                    let border = Border {
+                        color: faces.ring.unwrap_or(Color::TRANSPARENT),
+                        width: if faces.ring.is_some() { 2.0 } else { 0.0 },
+                        radius: 6.0.into(),
+                    };
+                    if faces.ring.is_some() {
+                        crate::mq10_focus::focused(border)
+                    } else {
+                        border
+                    }
                 },
                 ..Default::default()
             }
@@ -315,14 +322,18 @@ pub fn field_style(
     );
     move |_, status| text_input::Style {
         background: ground.into(),
-        border: Border {
-            color: Color { a: 0.8, ..accent },
-            width: if matches!(status, text_input::Status::Focused { .. }) {
-                1.0
+        border: {
+            let focused = matches!(status, text_input::Status::Focused { .. });
+            let border = Border {
+                color: Color { a: 0.8, ..accent },
+                width: if focused { 1.0 } else { 0.0 },
+                radius: 6.0.into(),
+            };
+            if focused {
+                crate::mq10_focus::focused(border)
             } else {
-                0.0
-            },
-            radius: 6.0.into(),
+                border
+            }
         },
         icon: ink,
         placeholder: if enabled { hint } else { faint },
@@ -1277,13 +1288,16 @@ impl<'a, M: Clone + 'a> Slider<'a, M> {
                     .align_x(iced::alignment::Horizontal::Right)
                     .style(move |_, status| iced::widget::text_input::Style {
                         background: field.into(),
-                        border: Border::default().rounded(4).width(1).color(
-                            if matches!(status, iced::widget::text_input::Status::Focused { .. }) {
-                                accent
-                            } else {
-                                line
-                            },
-                        ),
+                        border: if matches!(
+                            status,
+                            iced::widget::text_input::Status::Focused { .. }
+                        ) {
+                            crate::mq10_focus::focused(
+                                Border::default().rounded(4).width(1).color(accent),
+                            )
+                        } else {
+                            Border::default().rounded(4).width(1).color(line)
+                        },
                         icon: ink,
                         placeholder: ink,
                         value: ink,

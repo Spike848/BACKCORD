@@ -18,6 +18,8 @@ pub mod frames;
 pub mod i18n;
 pub mod icons;
 pub mod look;
+/// High Contrast Focus's ring (`mq10_focus.rs`).
+pub mod mq10_focus;
 pub mod piece;
 pub mod popover;
 pub mod renderer;
