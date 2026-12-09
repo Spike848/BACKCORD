@@ -312,6 +312,9 @@ pub struct Part {
     pub runs: Vec<Run>,
     /// A table's cells, laid out.
     pub table: Option<Box<Table>>,
+    /// A code block whose fence names `regex`: Regex Tester's field goes
+    /// under it (`mq5_regex.rs`).
+    pub regex: bool,
 }
 
 impl Part {
@@ -384,6 +387,7 @@ pub fn parse(
             typed
         };
         let mut table = None;
+        let mut regex = false;
         let runs = if block.kind == Kind::Code {
             let language = block
                 .runs
@@ -400,9 +404,11 @@ pub fn parse(
                     padding: spacing(&split, index).1,
                     runs: crate::mp2_text::ansi_runs(&typed),
                     table: None,
+                    regex: false,
                 });
                 continue;
             }
+            regex = backcord_core::mq5_regex::is_regex(language);
             crate::highlight::stretches(language, &typed)
                 .into_iter()
                 .map(|(range, tint)| Run {
@@ -459,6 +465,7 @@ pub fn parse(
             padding,
             runs,
             table,
+            regex,
         });
     }
     let body = Body {
@@ -736,6 +743,7 @@ pub fn plain(text: &str) -> Body {
             padding: 0.0,
             runs,
             table: None,
+            regex: false,
         }],
     }
 }
@@ -822,6 +830,7 @@ pub fn notice(message: &ChatMessage, notice: &Notice, text: u32, muted: u32) -> 
             padding: 0.0,
             runs,
             table: None,
+            regex: false,
         }],
     }
 }
@@ -1467,13 +1476,22 @@ impl<'c> crate::ctx::Ctx<'c> {
                             Message::Timeline(crate::timeline::Event::CopyCode(part.plain())),
                         )
                         .size(24.0, 16);
-                    iced::widget::hover(
+                    let block = iced::widget::hover(
                         block,
                         container(copy)
                             .width(Length::Fill)
                             .align_x(iced::Alignment::End)
                             .padding(4),
-                    )
+                    );
+                    // Regex Tester's field, under a regex block.
+                    match part
+                        .regex
+                        .then(|| crate::mq5_regex::under(theme, part.plain()))
+                        .flatten()
+                    {
+                        Some(tester) => column![block, tester].spacing(4).into(),
+                        None => block,
+                    }
                 } else {
                     piece.into()
                 };

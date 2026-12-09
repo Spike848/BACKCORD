@@ -9053,3 +9053,10 @@ Save Cover	Salva copertina
 Pick Colour	Preleva colore
 {} copied	{} copiato
 Click a point of the picture to copy its colour	Clicca un punto dell'immagine per copiarne il colore
+Regex Tester	Prova espressioni regolari
+Under a code block marked regex, a field to try its pattern on a text of yours: the matches, their places and their groups show as you type. The pattern runs apart, so a heavy one can't freeze BACKCORD.	Sotto un blocco di codice marcato regex, una casella per provare il pattern su un tuo testo: le corrispondenze, le loro posizioni e i loro gruppi compaiono mentre scrivi. Il pattern gira a parte, così uno pesante non può bloccare BACKCORD.
+Text to try the pattern on	Testo su cui provare il pattern
+No match.	Nessuna corrispondenza.
+1 match	1 corrispondenza
+{} matches	{} corrispondenze
+Not a pattern: {}	Non è un pattern: {}

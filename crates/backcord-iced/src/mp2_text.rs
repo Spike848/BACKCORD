@@ -549,6 +549,7 @@ fn note(words: &str) -> Part {
             ..Run::default()
         }],
         table: None,
+        regex: false,
     }
 }
 

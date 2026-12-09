@@ -283,6 +283,7 @@ fn safe_mode_turns_off_the_newer_plugins_too() {
         (&prefs.mp4_on, "call_sleep_timer"),
         (&prefs.mp5_on, "mention_shield"),
         (&prefs.mp6_on, "discord_status"),
+        (&prefs.mq5_on, "regex_tester"),
     ] {
         assert_ne!(family.get(key), Some(&true), "{key} is off");
     }

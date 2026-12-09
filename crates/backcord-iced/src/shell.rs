@@ -939,6 +939,7 @@ impl App {
         self.show_badge();
         crate::sysplus_awake::sync(self);
         crate::mp6::voice_sync(self);
+        crate::mq5::sync(self);
         backcord_iced_kit::widgets::set_game_mode(crate::pictures::game_mode(self));
         let mut tasks = vec![self.follow_alone(), crate::chatwin::sync(self)];
         for alert in self.client.take_alerts() {
