@@ -430,6 +430,17 @@ mod tests {
         );
     }
 
+    /// The real servers, over the network: run it alone, with
+    /// `cargo test -p backcord-core mq6_nat -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "asks public STUN servers"]
+    fn the_real_servers_answer() {
+        let report = check(&STUN_SERVERS, SIGNALLING, WAIT);
+        println!("{}", report.text(true));
+        assert_ne!(report.verdict, Verdict::UdpBlocked);
+        assert!(report.signalling.is_ok());
+    }
+
     #[test]
     fn the_check_asks_the_servers_and_writes_its_report() {
         // Two servers that see this PC as it is: no NAT between them.
