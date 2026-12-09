@@ -23,7 +23,6 @@ pub mod keybinds;
 mod pages;
 mod theme_parts;
 mod theme_preview;
-#[cfg(test)]
 pub(crate) use pages::copy_sound;
 pub mod updates;
 

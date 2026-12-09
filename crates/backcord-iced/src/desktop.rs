@@ -147,6 +147,26 @@ pub enum ThumbarButton {
     Disconnect,
 }
 
+impl ThumbarButton {
+    /// What it does now, in the language BACKCORD shows.
+    pub fn label(self, shown: Thumbar) -> &'static str {
+        backcord_iced_kit::i18n::tr(match (self, shown) {
+            (Self::Mute, Thumbar { muted: true, .. }) => "Unmute",
+            (Self::Mute, _) => "Mute",
+            (Self::Deafen, Thumbar { deafened: true, .. }) => "Undeafen",
+            (Self::Deafen, _) => "Deafen",
+            (
+                Self::Camera,
+                Thumbar {
+                    camera: Some(true), ..
+                },
+            ) => "Turn off camera",
+            (Self::Camera, _) => "Turn on camera",
+            (Self::Disconnect, _) => "Disconnect",
+        })
+    }
+}
+
 /// A drag of files over the window, as the root crate's `drop.rs` follows it.
 #[derive(Clone, Debug)]
 pub enum Drag {

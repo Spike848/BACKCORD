@@ -255,7 +255,7 @@ pub fn menu_act(app: &mut App, key: &str, focus: Task<Message>) -> Task<Message>
 /// Takes the sound of the place `id` away, and its file.
 fn clear_sound(app: &mut App, id: &str) {
     if let Some(file) = sound_file(&app.layout.prefs, app.client.root(), id) {
-        let _ = std::fs::remove_file(file);
+        std::fs::remove_file(file).ok();
     }
     put(app, &format!("{SOUND}{id}"), String::new());
 }
@@ -421,9 +421,10 @@ pub fn progress(trophy: &Trophy, value: u64) -> String {
 
 /// The counts as a code to give a friend.
 pub fn code(counts: &[u64; 6]) -> String {
+    use std::fmt::Write;
     let mut code = String::from("BCT1");
     for (trophy, value) in TROPHIES.iter().zip(counts) {
-        code.push_str(&format!(" {}{value}", trophy.letter));
+        write!(code, " {}{value}", trophy.letter).ok();
     }
     code
 }
@@ -600,7 +601,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                         .unwrap_or_else(|error| Err(error.to_string())),
                     )
                 },
-                move |copied| Message::Mq7(Event::SoundCopied(id.clone(), copied)),
+                move |copied| Message::Mq7(Event::SoundCopied(id, copied)),
             )
         }
         Event::SoundCopied(_, None) => Task::none(),

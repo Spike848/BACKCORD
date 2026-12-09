@@ -508,3 +508,22 @@ off, the display on; it lets go as the call ends. The root crate's
 `SetThreadExecutionState`, on Linux logind's `sleep:idle` inhibitor and
 `org.freedesktop.ScreenSaver.Inhibit` over D-Bus, with `systemd-inhibit`
 where logind doesn't answer.
+
+## The mq7 plug-ins
+
+- Stream Crop (Plugins, off unless on): a watched stream's tile shows the
+  middle of the picture at the shape chosen (4:3, 16:10, 16:9, 21:9, 1:1 or
+  the tile's own), the rest cut (`video::Video::crop`, asked by
+  `mq7::crop`); cameras too where its dialog says. The wheel zooms and
+  the drag moves the picture within the part shown.
+- Camera Image: exposure and saturation are tables applied to each camera
+  picture's planes before it's shown and sent
+  (`backcord_core::mq7_camera::adjusting`, wrapped round the sink in
+  `Camera::open_at`); at rest a picture passes through with no copy.
+- Taskbar Call Buttons: on Windows, Mute, Deafen, Camera and Disconnect
+  under the taskbar's preview while in a call (`src/mq7_thumbar.rs`,
+  told by `mq7::thumbar` through `Desktop::thumbar`); a click comes back
+  as `Heard::Thumbar`.
+- Place Sounds and Trophies are in `mq7.rs` too: a notification plays the
+  sound kept for its author (`backcord_core::mq7_notify`), else its
+  channel's, else its server's; trophies count in `mq7_text`.

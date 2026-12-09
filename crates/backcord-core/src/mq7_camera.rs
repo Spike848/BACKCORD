@@ -89,11 +89,11 @@ mod tests {
     #[test]
     fn the_tables_leave_a_picture_alone_at_rest_and_stay_in_range() {
         let (luma, chroma) = (luma_table(0), chroma_table(100));
-        for value in 16..=235usize {
-            assert_eq!(usize::from(luma[value]), value);
+        for value in 16..=235u8 {
+            assert_eq!(luma[usize::from(value)], value);
         }
-        for value in 16..=240usize {
-            assert_eq!(usize::from(chroma[value]), value);
+        for value in 16..=240u8 {
+            assert_eq!(chroma[usize::from(value)], value);
         }
         // Brighter and darker round black; grey with no saturation.
         assert!(luma_table(50)[100] > 100 && luma_table(-50)[100] < 100);
