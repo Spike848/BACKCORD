@@ -36,6 +36,8 @@ const ROW: f32 = 40.0;
 const DOT: f32 = 20.0;
 const DIALOG: f32 = 460.0;
 pub const FIELD: &str = "status-text";
+/// Bot Accounts: its token's field.
+const BOT_FIELD: &str = "bot-token";
 /// The most statuses Status Presets keeps.
 const MOST_PRESETS: usize = 20;
 /// What Clear After offers, as minutes where it's a time.
@@ -88,6 +90,12 @@ pub enum Event {
     AddAccount,
     /// Forgets a saved account, by its id.
     ForgetAccount(String),
+    /// Bot Accounts: Add a Bot Account's field shows or goes, what's
+    /// written in it, its Add, and how adding went.
+    BotField,
+    BotToken(Hidden),
+    AddBot,
+    BotAdded(Result<String, String>),
     /// Account Windows: a saved account, by its id, in a window of its own.
     OpenWindow(String),
     /// Focus Mode's row: on, or off.
@@ -126,6 +134,25 @@ fn message(event: Event) -> Message {
     Message::Status(event)
 }
 
+/// Whether Bot Accounts is on, as the window's settings keep it.
+fn bot_accounts(prefs: &crate::layout::Prefs) -> bool {
+    prefs
+        .tweaks
+        .get(backcord_core::tweaks::Tweak::BotAccounts.key())
+        .copied()
+        .unwrap_or(false)
+}
+
+/// Bot Accounts: a token as it's typed, which no log line of an event tells.
+#[derive(Clone)]
+pub struct Hidden(pub String);
+
+impl std::fmt::Debug for Hidden {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("..")
+    }
+}
+
 /// The popover, while it's open.
 #[derive(Default)]
 pub struct AccountPopover {
@@ -136,6 +163,9 @@ pub struct AccountPopover {
     accounts: bool,
     /// Turning Focus Mode on in Do Not Disturb asks about going Online.
     focus_asks: bool,
+    /// Bot Accounts: the token being written, while its field shows; kept
+    /// only here.
+    bot: Option<String>,
 }
 
 /// The popover and the dialog, while each is open.
@@ -220,6 +250,49 @@ impl Status {
                 cx.dispatch(Action::SwitchAccount(None));
             }
             Event::ForgetAccount(id) => cx.dispatch(Action::ForgetAccount(id)),
+            Event::BotField => {
+                if let Some(popover) = &mut self.popover {
+                    popover.bot = match popover.bot {
+                        Some(_) => None,
+                        None => Some(String::new()),
+                    };
+                    if popover.bot.is_some() {
+                        return operation::focus(BOT_FIELD);
+                    }
+                }
+                return Task::none();
+            }
+            Event::BotToken(Hidden(token)) => {
+                if let Some(popover) = &mut self.popover
+                    && popover.bot.is_some()
+                {
+                    popover.bot = Some(token);
+                }
+                return Task::none();
+            }
+            Event::AddBot => {
+                let token = self
+                    .popover
+                    .as_mut()
+                    .and_then(|popover| popover.bot.take())
+                    .unwrap_or_default();
+                if token.trim().is_empty() || !bot_accounts(&cx.layout.prefs) {
+                    return Task::none();
+                }
+                cx.dispatch(Action::Notice(
+                    backcord_iced_kit::i18n::tr("Checking the bot's token...").to_owned(),
+                ));
+                return Task::perform(backcord_core::botlogin::add(token), |added| {
+                    message(Event::BotAdded(added))
+                });
+            }
+            Event::BotAdded(added) => {
+                cx.dispatch(Action::Notice(backcord_iced_kit::i18n::t(
+                    added.unwrap_or_else(|error| error),
+                )));
+                cx.dispatch(Action::LoadAccounts);
+                return Task::none();
+            }
             Event::OpenWindow(id) => {
                 self.popover = None;
                 let notice = match open_window(cx.client.root(), &id) {
@@ -583,6 +656,17 @@ impl<'a> View<'a> {
                     Icon::UserPlus,
                     message(Event::AddAccount),
                 ));
+                // Bot Accounts: a bot's token, kept beside the accounts.
+                if bot_accounts(&self.cx.layout.prefs) {
+                    accounts = accounts.push(self.popover_row(
+                        backcord_iced_kit::i18n::tr("Add a Bot Account"),
+                        Icon::CirclePlus,
+                        message(Event::BotField),
+                    ));
+                    if let Some(token) = &popover.bot {
+                        accounts = accounts.push(self.bot_field(token));
+                    }
+                }
                 second = second.push(accounts);
             }
         }
@@ -862,6 +946,36 @@ impl<'a> View<'a> {
         .into()
     }
 
+    /// Bot Accounts: where a bot's token is written, hidden as it's typed,
+    /// and its Add.
+    fn bot_field(self, token: &'a str) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let ready = !token.trim().is_empty();
+        row![
+            form::field(
+                theme,
+                BOT_FIELD,
+                backcord_iced_kit::i18n::tr("Bot token"),
+                token,
+            )
+            .secure(true)
+            .on_input(|typed| message(Event::BotToken(Hidden(typed))))
+            .on_submit(message(Event::AddBot))
+            .size(14),
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("Add"),
+                Kind::Primary,
+                ready.then(|| message(Event::AddBot)),
+            )
+            .small(),
+        ]
+        .spacing(6)
+        .padding([4, 8])
+        .align_y(Alignment::Center)
+        .into()
+    }
+
     /// A saved account: pressed, BACKCORD switches to it; its cross forgets
     /// it.
     fn saved_account(self, saved: &'a backcord_core::chat::SavedAccount) -> Element<'a, Message> {
@@ -901,6 +1015,10 @@ impl<'a> View<'a> {
             .clip(true),
         ];
         let mut line = line;
+        // Bot Accounts: a bot wears its badge.
+        if backcord_core::botlogin::is_bot_account(&saved.id) {
+            line = line.push(self.cx.blurple_tag("BOT", 1.0));
+        }
         if let Some(window) = window {
             line = line.push(window);
         }

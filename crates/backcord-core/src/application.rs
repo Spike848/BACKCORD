@@ -6736,6 +6736,17 @@ impl Application {
                 let snapshot = self.viewed_as(snapshot);
                 let awaited = self.awaited_events();
                 let mut effects = self.show_snapshot(snapshot);
+                // Bot Accounts: a bot has no friends page and, until it
+                // opens one, no DMs: it lands on its first server.
+                #[cfg(feature = "discord")]
+                if crate::botlogin::active()
+                    && self.state.navigation == Navigation::DirectMessages
+                    && self.state.selected.is_none()
+                    && !self.state.rooms.iter().any(|room| room.direct)
+                    && let Some(server) = self.state.servers.first().map(|server| server.id.clone())
+                {
+                    effects.extend(self.navigate(Navigation::Server(server)));
+                }
                 effects.extend(self.started_events(&awaited));
                 effects.extend(self.ask_bookmarks());
                 self.load_scheduled();

@@ -54,7 +54,8 @@ pub fn group(tweak: Tweak) -> PluginGroup {
         | Tweak::PluginsButton
         | Tweak::ThemeSwitcher
         | Tweak::WindowTitle
-        | Tweak::NoRpc => PluginGroup::Tools,
+        | Tweak::NoRpc
+        | Tweak::BotAccounts => PluginGroup::Tools,
     }
 }
 
@@ -68,6 +69,7 @@ fn has_settings(tweak: Tweak) -> bool {
             | Tweak::WindowTitle
             | Tweak::SearchSelection
             | Tweak::CustomIdle
+            | Tweak::BotAccounts
     )
 }
 
@@ -196,6 +198,39 @@ impl<'a> Page<'a> {
                         )
                         .view(look),
                     );
+                }
+                rows
+            }
+            Tweak::BotAccounts => {
+                let missing = backcord_core::botlogin::missing_intents();
+                let mut rows = vec![
+                    form::heading(theme, tr("HOW IT WORKS")),
+                    form::note(
+                        theme,
+                        tr(
+                            "Open your account's menu (a click on your avatar at the bottom left), then Switch Accounts → Add a Bot Account, and paste the token from Discord's Developer Portal. It stays in the system's credential store.",
+                        ),
+                    ),
+                    form::note(
+                        theme,
+                        tr(
+                            "As a bot, BACKCORD reads, sends, edits and deletes messages, reacts, moderates and joins voice. Friends, the DM list, search, quests, Nitro and read marks on Discord are only for people, so they hide or stay on this device.",
+                        ),
+                    ),
+                ];
+                if backcord_core::botlogin::active() {
+                    rows.push(form::heading(theme, tr("PRIVILEGED INTENTS")));
+                    rows.push(form::note(
+                        theme,
+                        if missing.is_empty() {
+                            tr("This bot has every privileged intent BACKCORD asks for.").to_owned()
+                        } else {
+                            t(format!(
+                                "This bot lacks privileged intents: {}. Turn them on in Discord's Developer Portal (Bot → Privileged Gateway Intents) to get what they carry.",
+                                missing.join(", ")
+                            ))
+                        },
+                    ));
                 }
                 rows
             }

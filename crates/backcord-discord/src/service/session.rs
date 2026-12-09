@@ -108,7 +108,7 @@ pub(super) async fn run(
         let connect = async {
             // Without one kept, the page goes first, so the first identify
             // says the current build.
-            if !crate::client::has_build_number() {
+            if !crate::client::has_build_number() && !crate::botlogin::is_bot(&token) {
                 shared.api.learn_build_number().await;
             }
             let playing = *shared.show_game.borrow();
@@ -147,6 +147,11 @@ pub(super) async fn run(
             lasted_s = up.map(|up| up.as_secs()),
             "Discord connection ended"
         );
+        // Bot Accounts: a bot refused for its privileged intents identifies
+        // again without those its application lacks.
+        if crate::botlogin::without_refused_intents(&shared.api, &token, &error).await {
+            continue;
+        }
         // Discord may end the session of a login it replaced, such as the
         // one a new password replaced; the new one connects again.
         let replaced = {
@@ -342,6 +347,8 @@ async fn connected_session(
         streams: StreamOpenings::new(),
         searches: MemberSearches::default(),
         previews: mpsc::unbounded_channel(),
+        bot_members: Default::default(),
+        bot_chunks: mpsc::unbounded_channel(),
         asked_in_call: std::collections::HashSet::new(),
         // Discord asks for a wait of up to two seconds first.
         deletes_due: Box::pin(tokio::time::sleep(Duration::from_millis(
@@ -398,6 +405,10 @@ struct Session<'a> {
     away_changes: Pin<Box<Sleep>>,
     /// Discord's answers when asked for message requests' latest messages.
     previews: (mpsc::UnboundedSender<Value>, mpsc::UnboundedReceiver<Value>),
+    /// Bot Accounts: the members a bot's member list is laid out from, and
+    /// those asked over HTTP as they come.
+    bot_members: super::botlogin_members::BotMembers,
+    bot_chunks: (mpsc::UnboundedSender<Value>, mpsc::UnboundedReceiver<Value>),
     /// Those in this account's call whose server profile it asked for, by
     /// server and user, to tell bots: each asked once a session.
     asked_in_call: std::collections::HashSet<(String, String)>,
@@ -434,10 +445,28 @@ impl Session<'_> {
             .lists
             .connect(&self.tracker, &mut self.gateway)
             .await?;
+        self.show_bot_members().await?;
         // Every server with a call going, so its statuses show as it opens.
         self.shared
             .lists
             .ask_all_busy(&self.tracker, &mut self.gateway)
+            .await
+    }
+
+    /// Bot Accounts: the member list on screen, which a bot lays out from
+    /// the server's members; whether its counts changed.
+    async fn show_bot_members(&mut self) -> Result<bool> {
+        if !self.gateway.bot() {
+            return Ok(false);
+        }
+        self.bot_members
+            .show(
+                &self.tracker,
+                &mut self.shared.lists,
+                &mut self.gateway,
+                &self.shared.api,
+                &self.bot_chunks.0,
+            )
             .await
     }
 
@@ -491,6 +520,15 @@ impl Session<'_> {
                 }
                 Some(found) = self.previews.1.recv() => {
                     if self.tracker.put_previews(&found) {
+                        self.publisher.changed();
+                    }
+                    Ok(())
+                }
+                Some(chunk) = self.bot_chunks.1.recv() => {
+                    // Learned as a chunk off the gateway is.
+                    self.tracker.apply(&Event::GuildMembersChunk, &chunk);
+                    let counted = self.bot_members.chunk(&self.tracker, &mut self.shared.lists, &chunk);
+                    if counted == Some(true) {
                         self.publisher.changed();
                     }
                     Ok(())
@@ -604,6 +642,7 @@ impl Session<'_> {
                     .lists
                     .view(&self.tracker, gateway, guild, channel)
                     .await?;
+                let listed = self.show_bot_members().await? || listed;
                 if listed || threads {
                     self.publisher.changed();
                 }
@@ -889,6 +928,19 @@ impl Session<'_> {
             }
             Event::GuildMembersChunk | Event::RateLimited => {
                 applied = self.searches.answer(&mut self.tracker, &dispatch);
+                // Bot Accounts: the members a bot's list asked for, once
+                // the tracker learned them.
+                if *event == Event::GuildMembersChunk && data["nonce"] == "botlogin-list" {
+                    let changed = applied.unwrap_or_else(|| self.tracker.apply(event, data));
+                    applied = Some(changed);
+                    if self
+                        .bot_members
+                        .chunk(&self.tracker, &mut self.shared.lists, data)
+                        == Some(true)
+                    {
+                        self.publisher.changed();
+                    }
+                }
             }
             _ => {}
         }

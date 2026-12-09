@@ -752,7 +752,8 @@ pub fn rail(state: &AppState, local: Local<'_>) -> Vec<RailItem> {
         .collect();
     // Add a server, Quests and Explore servers, under the DMs and above the
     // servers.
-    if state.discord_online || state.preview {
+    // Bot Accounts: joining servers, Quests and Explore are a person's.
+    if (state.discord_online || state.preview) && !backcord_core::botlogin::active() {
         items.push(RailItem {
             id: ADD.into(),
             name: backcord_iced_kit::i18n::tr("Add a server").into(),

@@ -7,6 +7,7 @@ pub mod anonli;
 pub mod api;
 pub mod auto_bump;
 pub mod badges;
+pub mod botlogin;
 pub mod cache;
 mod call_connection;
 pub mod call_stats;

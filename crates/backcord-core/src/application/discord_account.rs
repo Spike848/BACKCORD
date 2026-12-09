@@ -9,6 +9,11 @@ impl Application {
         {
             return vec![];
         }
+        // Bot Accounts: friends, requests and the shop are a person's.
+        #[cfg(feature = "discord")]
+        if crate::botlogin::active() {
+            return vec![];
+        }
         let open = self.state.dm_screen.is_some();
         // The add-friend page is part of the friends screen.
         self.state.add_friend = None;

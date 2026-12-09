@@ -1150,10 +1150,17 @@ fn saved_accounts<'a>(cx: Ctx<'a>, open: bool) -> Element<'a, Message> {
                 .color(theme.text)
                 .wrapping(text::Wrapping::None)
                 .width(Length::Fill),
-            cx.look.glyph(Icon::ArrowRight, 16, theme.muted),
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center);
+        ];
+        // Bot Accounts: a bot wears its badge.
+        let line = if backcord_core::botlogin::is_bot_account(&saved.id) {
+            line.push(cx.blurple_tag("BOT", 1.0))
+        } else {
+            line
+        };
+        let line = line
+            .push(cx.look.glyph(Icon::ArrowRight, 16, theme.muted))
+            .spacing(10)
+            .align_y(Alignment::Center);
         list = list.push(
             button(line)
                 .padding([8, 10])

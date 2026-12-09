@@ -493,9 +493,16 @@ const DOWNLOADS: usize = 8;
 impl Api {
     pub fn new(token: String) -> Result<Self> {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-        let http = crate::net::configure(Client::builder())
-            .user_agent(client::user_agent())
-            .cookie_provider(crate::cookies::jar())
+        // Bot Accounts: a bot's requests say they're a bot's, and carry
+        // none of the cookies Discord gave this device's people.
+        let http = if crate::botlogin::is_bot(&token) {
+            crate::net::configure(Client::builder()).user_agent(crate::botlogin::user_agent())
+        } else {
+            crate::net::configure(Client::builder())
+                .user_agent(client::user_agent())
+                .cookie_provider(crate::cookies::jar())
+        };
+        let http = http
             .connect_timeout(std::time::Duration::from_secs(15))
             // Requests to a host share one HTTP/2 connection. While some are
             // waiting, a ping that goes unanswered closes it, so the next
@@ -536,7 +543,8 @@ impl Api {
     pub async fn learn_build_number(&self) {
         /// The page sets it near the top; the whole page is about 75 KiB.
         const READ: usize = 256 << 10;
-        if client::test_server().is_some() {
+        // Bot Accounts: a bot says no client's build.
+        if client::test_server().is_some() || crate::botlogin::is_bot(&self.token()) {
             return;
         }
         if client::knows_build_number() {
@@ -632,6 +640,13 @@ impl Api {
         // it changes through a run, so each request makes it again. The
         // web client sends its language and time zone with every request
         // too, and a request without them looks less like it.
+        // Bot Accounts: a bot's requests describe no client.
+        if crate::botlogin::is_bot(&self.token()) {
+            return self
+                .http
+                .request(method, format!("{}{path}", self.base))
+                .header(header::USER_AGENT, crate::botlogin::user_agent());
+        }
         let mut request = self
             .http
             .request(method, format!("{}{path}", self.base))
@@ -1433,6 +1448,24 @@ impl Api {
             .as_str()
             .map(str::to_owned)
             .context("Discord gave no page to confirm the age on")
+    }
+
+    /// Bot Accounts: up to 1000 of a server's members after the user
+    /// `after`, by id, as `GET /guilds/{id}/members` lists them to a bot
+    /// with the Server Members intent.
+    pub(crate) async fn bot_members(&self, guild: &str, after: Option<&str>) -> Result<Value> {
+        let path = format!(
+            "/guilds/{guild}/members?limit=1000&after={}",
+            after.unwrap_or("0")
+        );
+        self.json(self.request(Method::GET, &path)).await
+    }
+
+    /// Bot Accounts: the bot's own application, whose `flags` say which
+    /// privileged intents it has.
+    pub(crate) async fn bot_application(&self) -> Result<Value> {
+        self.json(self.request(Method::GET, "/applications/@me"))
+            .await
     }
 
     /// The account the token belongs to.
@@ -4876,6 +4909,22 @@ impl Api {
         let path = request.url().path().to_owned();
         let method = request.method().clone();
         let host = request.url().host_str().unwrap_or_default().to_owned();
+        // Bot Accounts: what only a person's account may ask never leaves.
+        let bot = sent_with.as_deref().is_some_and(crate::botlogin::is_bot);
+        if bot {
+            match crate::botlogin::verdict(method.as_str(), &path) {
+                crate::botlogin::Verdict::Send => {}
+                crate::botlogin::Verdict::Refuse => {
+                    tracing::debug!(%method, %path, "not asked as a bot");
+                    return Err(crate::botlogin::BotOnly.into());
+                }
+                crate::botlogin::Verdict::Done => {
+                    return Ok(Response::from(
+                        tokio_tungstenite::tungstenite::http::Response::new("{}"),
+                    ));
+                }
+            }
+        }
         let mut retried = !again;
         loop {
             match self.refusals.check() {
@@ -4978,7 +5027,7 @@ impl Api {
                         "a 401 for a login Discord already replaced; the new one goes on"
                     );
                 }
-                if body["code"] == 0 && !heartbeat && current {
+                if body["code"] == 0 && !heartbeat && current && !bot {
                     tracing::warn!("Discord refused the login; BACKCORD stops asking");
                     self.refusals.unauthorized();
                 }

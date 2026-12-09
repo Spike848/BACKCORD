@@ -27,6 +27,7 @@ use backcord_discord::{
 use tokio::time::timeout;
 
 mod account;
+mod botlogin;
 mod calls;
 mod direct_messages;
 mod expressions;
@@ -266,6 +267,35 @@ impl Fixture {
     }
 
     async fn open(name: &str, games: bool) -> Fixture {
+        let (fake, server) = Self::launch(name, games).await;
+        // A test that refreshed the login, or failed, may have left another.
+        token::store(client::TEST_TOKEN).unwrap();
+        let token = token::load().unwrap();
+        let discord = Discord::start(token).unwrap();
+        let snapshot = snapshot_where(&discord, |snapshot| {
+            snapshot.status == Status::Online && !snapshot.voice.is_empty()
+        })
+        .await;
+        let shown = &snapshot.servers[0];
+        let guild = shown.id.clone();
+        let general = shown.text_channels().next().unwrap().id.clone();
+        let lounge = shown.voice_channels[0].id.clone();
+        let bob = snapshot.voice[&lounge][0].user_id.clone();
+        Fixture {
+            _fake: fake,
+            guild,
+            general,
+            lounge,
+            bob,
+            discord,
+            server,
+            snapshot,
+        }
+    }
+
+    /// Starts the fake alone, for a test that signs in its own way, and
+    /// says where it listens.
+    async fn launch(name: &str, games: bool) -> (Fake, &'static str) {
         static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         static PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
         let turn = TURN.lock().await;
@@ -321,29 +351,7 @@ impl Fixture {
             server, address,
             "the test server was read before the fake started"
         );
-        // A test that refreshed the login, or failed, may have left another.
-        token::store(client::TEST_TOKEN).unwrap();
-        let token = token::load().unwrap();
-        let discord = Discord::start(token).unwrap();
-        let snapshot = snapshot_where(&discord, |snapshot| {
-            snapshot.status == Status::Online && !snapshot.voice.is_empty()
-        })
-        .await;
-        let shown = &snapshot.servers[0];
-        let guild = shown.id.clone();
-        let general = shown.text_channels().next().unwrap().id.clone();
-        let lounge = shown.voice_channels[0].id.clone();
-        let bob = snapshot.voice[&lounge][0].user_id.clone();
-        Fixture {
-            _fake: fake,
-            guild,
-            general,
-            lounge,
-            bob,
-            discord,
-            server,
-            snapshot,
-        }
+        (fake, server)
     }
 }
 

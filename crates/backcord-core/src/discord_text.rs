@@ -615,7 +615,9 @@ impl Chat {
                 {
                     channel.refresh(&self.discord, &self.done);
                 }
-                if online && !self.online {
+                // Bot Accounts: a bot has no quests.
+                let bot = backcord_discord::botlogin::active();
+                if online && !self.online && !bot {
                     self.quests.start(&self.discord, events);
                 }
                 self.online = online;

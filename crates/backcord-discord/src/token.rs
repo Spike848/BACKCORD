@@ -147,17 +147,24 @@ fn kept(id: &str) -> Result<Option<Kept>> {
 
 /// The accounts kept to switch to, the last used first.
 pub fn saved() -> Vec<Saved> {
-    ids()
+    // Bot Accounts: which of them are bots, for their badge.
+    let mut bots = std::collections::HashSet::new();
+    let saved = ids()
         .into_iter()
         .filter_map(|id| {
             let kept = kept(&id).ok().flatten()?;
+            if crate::botlogin::is_bot(&kept.token) {
+                bots.insert(id.clone());
+            }
             Some(Saved {
                 id,
                 name: kept.name,
                 avatar: kept.avatar,
             })
         })
-        .collect()
+        .collect();
+    crate::botlogin::listed(bots);
+    saved
 }
 
 fn save_list(list: &[String]) -> Result<()> {
@@ -451,6 +458,11 @@ pub fn forget() -> Result<()> {
 /// without surrounding quotes or whitespace.
 pub fn clean(token: &str) -> Result<String> {
     let token = token.trim().trim_matches(['"', '\'']).trim();
+    // Bot Accounts: a bot's login is its token after `Bot `.
+    if crate::botlogin::is_bot(token) {
+        return crate::botlogin::login(token)
+            .ok_or_else(|| anyhow!("That doesn't look like a Discord token."));
+    }
     if token.is_empty() || token.contains(char::is_whitespace) {
         bail!("That doesn't look like a Discord token.");
     }

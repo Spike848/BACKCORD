@@ -102,6 +102,17 @@ impl MemberLists {
         self.shown.as_ref().and_then(listed)
     }
 
+    /// Bot Accounts: the server, channel and readers of the list on screen.
+    pub(super) fn showing(&self) -> Option<(String, String, String)> {
+        self.shown.as_ref().map(|list| {
+            (
+                list.guild().to_owned(),
+                list.channel().to_owned(),
+                list.readers().to_owned(),
+            )
+        })
+    }
+
     /// Picks up the list on screen in a new session, which has no
     /// subscriptions: those of servers on screen go again. The server whose
     /// channel is on screen is asked again when its voice channels' calls

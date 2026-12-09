@@ -250,6 +250,8 @@ pub struct Gateway {
     /// Servers whose members Discord said BACKCORD asked about too often, with
     /// when it may ask again.
     members_held: HashMap<String, Instant>,
+    /// Bot Accounts: the session is a bot's.
+    bot: bool,
 }
 
 impl Drop for Gateway {
@@ -261,17 +263,25 @@ impl Drop for Gateway {
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// Opens a gateway connection to `url`, as the web client does.
-async fn open(url: &str) -> Result<Socket> {
+async fn open(url: &str, bot: bool) -> Result<Socket> {
     let mut request = url.into_client_request()?;
     let headers = request.headers_mut();
-    headers.insert(
-        header::USER_AGENT,
-        HeaderValue::from_str(&client::user_agent())?,
-    );
-    headers.insert(
-        header::ORIGIN,
-        HeaderValue::from_static("https://discord.com"),
-    );
+    if bot {
+        // Bot Accounts: a bot's connection describes no client.
+        headers.insert(
+            header::USER_AGENT,
+            HeaderValue::from_str(&crate::botlogin::user_agent())?,
+        );
+    } else {
+        headers.insert(
+            header::USER_AGENT,
+            HeaderValue::from_str(&client::user_agent())?,
+        );
+        headers.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("https://discord.com"),
+        );
+    }
     let (noted, started) = crate::devtools::websocket(url);
     let opened = timeout(IO_TIMEOUT, websocket::connect(request))
         .await
@@ -347,7 +357,10 @@ impl Gateway {
         limiter: Limiter,
     ) -> Result<(Self, Value)> {
         crate::startup::connecting();
-        let socket = open(url).await?;
+        // Bot Accounts: a bot identifies with intents, as itself; Emulate
+        // Platforms is for a person's session.
+        let bot = crate::botlogin::is_bot(token);
+        let socket = open(url, bot).await?;
         crate::startup::opened();
         let mut connection = Connection {
             socket,
@@ -356,14 +369,15 @@ impl Gateway {
             interval: Duration::from_secs(40),
             next_heartbeat: Instant::now(),
             acked: true,
-            token: token.to_owned(),
+            token: crate::botlogin::raw(token).to_owned(),
+            bot,
             session_id: None,
             resume_url: None,
             limiter,
             presences: Limiter::new(PRESENCE_LIMIT, presence_window()),
             presence: None,
             resumes: 0,
-            emulated: client::emulated(),
+            emulated: if bot { None } else { client::emulated() },
             wire: 0,
             json: 0,
         };
@@ -374,14 +388,18 @@ impl Gateway {
             login = %crate::token::fingerprint(token),
             "identifying with Discord's gateway"
         );
-        let identify = json!({
-            "token": token,
-            "capabilities": CAPABILITIES,
-            "properties": client::identify_properties_as(connection.emulated),
-            "presence": presence,
-            "compress": false,
-            "client_state": client_state,
-        });
+        let identify = if bot {
+            crate::botlogin::identify(token, &presence)
+        } else {
+            json!({
+                "token": token,
+                "capabilities": CAPABILITIES,
+                "properties": client::identify_properties_as(connection.emulated),
+                "presence": presence,
+                "compress": false,
+                "client_state": client_state,
+            })
+        };
         connection.write(IDENTIFY, &identify).await?;
 
         let (commands, commands_received) = mpsc::unbounded_channel();
@@ -392,6 +410,7 @@ impl Gateway {
             events,
             task,
             members_held: HashMap::new(),
+            bot,
         };
         loop {
             let event = gateway.next().await?;
@@ -404,6 +423,15 @@ impl Gateway {
     /// Queues a command, which goes when Discord's send limit allows,
     /// after resuming the session if the connection was lost.
     async fn send(&mut self, op: u64, data: Value) -> Result<()> {
+        // Bot Accounts: only what a bot may send, as a bot sends it.
+        if self.bot {
+            for (op, data) in crate::botlogin::commands(op, data) {
+                if self.commands.send(Command::Send(op, data)).is_err() {
+                    return Err(self.ended().await);
+                }
+            }
+            return Ok(());
+        }
         if self.commands.send(Command::Send(op, data)).is_ok() {
             return Ok(());
         }
@@ -535,6 +563,39 @@ impl Gateway {
             json!({"guild_id": guild_id, "fields": ["status", "voice_start_time"]}),
         )
         .await
+    }
+
+    /// Bot Accounts: whether the session is a bot's.
+    pub fn bot(&self) -> bool {
+        self.bot
+    }
+
+    /// Bot Accounts: asks for every member of a server, which takes the
+    /// Server Members intent, with their presences when `presences`, which
+    /// takes the Presence intent; they arrive as GUILD_MEMBERS_CHUNKs
+    /// carrying `nonce`. Whether it was asked: not while Discord holds
+    /// member requests for the server back.
+    pub async fn request_all_members(
+        &mut self,
+        guild_id: &str,
+        presences: bool,
+        nonce: &str,
+    ) -> Result<bool> {
+        if self.members_held(guild_id) {
+            return Ok(false);
+        }
+        self.send(
+            REQUEST_GUILD_MEMBERS,
+            json!({
+                "guild_id": guild_id,
+                "query": "",
+                "limit": 0,
+                "presences": presences,
+                "nonce": nonce,
+            }),
+        )
+        .await?;
+        Ok(true)
     }
 
     /// Whether Discord asked BACKCORD to wait before asking about `guild_id`'s
@@ -697,6 +758,8 @@ struct Connection {
     /// answering is dead, and resumes.
     acked: bool,
     token: String,
+    /// Bot Accounts: the session is a bot's.
+    bot: bool,
     /// The session, and where it resumes, from READY.
     session_id: Option<String>,
     resume_url: Option<String>,
@@ -929,7 +992,13 @@ impl Connection {
     /// `lost`; Discord then replays what was missed, ending with RESUMED.
     /// Passes on `lost` when the session can't resume.
     async fn resume(&mut self, lost: anyhow::Error) -> Result<()> {
-        let resumable = resumable(&lost, self.emulated);
+        // A bot's session never said a platform, so none can have changed.
+        let said = if self.bot {
+            client::emulated()
+        } else {
+            self.emulated
+        };
+        let resumable = resumable(&lost, said);
         let (Some(session_id), Some(resume_url), true) =
             (self.session_id.clone(), self.resume_url.clone(), resumable)
         else {
@@ -964,7 +1033,7 @@ impl Connection {
     async fn reconnect(&mut self, url: &str, session_id: &str) -> Result<()> {
         // Dropping the old connection without a close frame keeps the
         // session; a normal close would end it.
-        self.socket = open(url).await?;
+        self.socket = open(url, self.bot).await?;
         self.inflater = Decompressor::default();
         self.limiter.sent.clear();
         self.greeted().await?;
@@ -1209,7 +1278,8 @@ mod tests {
     #[tokio::test]
     async fn dispatch_moves_the_payload_without_copying_it() {
         let discord = Discord::new().await;
-        let (socket, _peer) = tokio::join!(open(&discord.url), discord.accept(SLOW_HEARTBEAT));
+        let (socket, _peer) =
+            tokio::join!(open(&discord.url, false), discord.accept(SLOW_HEARTBEAT));
         let mut connection = Connection {
             socket: socket.unwrap(),
             inflater: Decompressor::default(),
@@ -1225,6 +1295,7 @@ mod tests {
             presence: None,
             resumes: 0,
             emulated: None,
+            bot: false,
             wire: 0,
             json: 0,
         };
