@@ -1,0 +1,291 @@
+//! Seven plug-ins other clients have, in Plugins: Auto Code Block, Remember
+//! Reading Position, JSON Tree, LaTeX Preview, BUZZ!, Image Folder and GIF
+//! Converter (`mq2.rs` and the `mq2_*.rs` beside it do their work). Each is
+//! off unless turned on. Their switches and settings are kept in
+//! `layout.json` as `mq2_on` and `mq2_text`, by key.
+
+use backcord_iced_kit::i18n::{t, tr};
+use iced::{Element, widget::text};
+
+use super::extras::{Card, Extra, PluginGroup};
+use super::{Pref, pref};
+use crate::controls::{Kind, action};
+use crate::settings::Page;
+use crate::{app::Message, ctx::Cx, form, layout::Prefs, mq2::Event};
+
+/// One of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mq2 {
+    AutoCodeBlock,
+    ReadingPlace,
+    JsonTree,
+    MathPreview,
+    Buzz,
+    ImageFolder,
+    GifConverter,
+}
+
+impl Mq2 {
+    pub const ALL: [Mq2; 7] = [
+        Mq2::AutoCodeBlock,
+        Mq2::ReadingPlace,
+        Mq2::JsonTree,
+        Mq2::MathPreview,
+        Mq2::Buzz,
+        Mq2::ImageFolder,
+        Mq2::GifConverter,
+    ];
+
+    /// Its key in `mq2_on`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Mq2::AutoCodeBlock => "auto_code_block",
+            Mq2::ReadingPlace => "reading_place",
+            Mq2::JsonTree => "json_tree",
+            Mq2::MathPreview => "math_preview",
+            Mq2::Buzz => "buzz",
+            Mq2::ImageFolder => "image_folder",
+            Mq2::GifConverter => "gif_converter",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Mq2::AutoCodeBlock => "Auto Code Block",
+            Mq2::ReadingPlace => "Remember Reading Position",
+            Mq2::JsonTree => "JSON Tree",
+            Mq2::MathPreview => "LaTeX Preview",
+            Mq2::Buzz => "BUZZ!",
+            Mq2::ImageFolder => "Image Folder",
+            Mq2::GifConverter => "GIF Converter",
+        }
+    }
+
+    /// What it does.
+    pub fn about(self) -> &'static str {
+        match self {
+            Mq2::AutoCodeBlock => {
+                "Code of several lines pasted in the composer is wrapped in a code block with the language it looks written in, so it's coloured. Paste as Plain Text leaves it as it is."
+            }
+            Mq2::ReadingPlace => {
+                "Remembers the message you were reading in each channel and chat when you leave it scrolled up, and goes back there when you open it again, after a restart too."
+            }
+            Mq2::JsonTree => {
+                "Shows a message's ```json blocks as a tree under it: click an object or a list to fold or unfold it."
+            }
+            Mq2::MathPreview => {
+                "Shows the LaTeX formulas a message writes between $$ and $$ as equations under it: fractions, roots, powers, Greek letters and the common symbols."
+            }
+            Mq2::Buzz => {
+                "BUZZ! in a DM's + menu sends a buzz, and a buzz you get shakes BACKCORD's window with a sound, as the old messengers did. It works with people who use BACKCORD with BUZZ! on, or Buzzcord; others see the message BUZZ!!!"
+            }
+            Mq2::ImageFolder => {
+                "Image Folder in the composer's + menu shows the pictures of a folder of this PC you choose: click one to attach it to your message. Save to Image Folder in a picture's menu puts a copy there."
+            }
+            Mq2::GifConverter => {
+                "Convert to GIF in the composer's + menu makes a picture or a video of this PC into a GIF and attaches it to your message."
+            }
+        }
+    }
+
+    pub fn group(self) -> PluginGroup {
+        match self {
+            Mq2::AutoCodeBlock => PluginGroup::Writing,
+            Mq2::ReadingPlace | Mq2::JsonTree | Mq2::MathPreview => PluginGroup::Reading,
+            Mq2::Buzz => PluginGroup::People,
+            Mq2::ImageFolder | Mq2::GifConverter => PluginGroup::Media,
+        }
+    }
+
+    /// Whether its gear opens settings.
+    fn has_settings(self) -> bool {
+        matches!(
+            self,
+            Mq2::ReadingPlace | Mq2::Buzz | Mq2::ImageFolder | Mq2::GifConverter
+        )
+    }
+}
+
+/// Whether `plugin` is on.
+pub fn is_on(prefs: &Prefs, plugin: Mq2) -> bool {
+    prefs.mq2_on.get(plugin.key()).copied().unwrap_or(false)
+}
+
+/// A setting as written.
+pub fn text_of<'p>(prefs: &'p Prefs, key: &str) -> &'p str {
+    prefs.mq2_text.get(key).map_or("", String::as_str)
+}
+
+/// Image Folder's folder, GIF Converter's side and frames a second, and
+/// "off" for a BUZZ! that makes no sound or moves no window.
+pub const FOLDER: &str = "folder";
+pub const GIF_SIDE: &str = "gif_side";
+pub const GIF_FPS: &str = "gif_fps";
+pub const BUZZ_SOUND: &str = "buzz_sound";
+pub const BUZZ_SHAKE: &str = "buzz_shake";
+
+/// A setting changed.
+#[derive(Clone, Debug)]
+pub enum Setting {
+    On(Mq2, bool),
+    Text(&'static str, String),
+    /// Remember Reading Position forgets every place.
+    ForgetPlaces,
+}
+
+pub fn set(setting: Setting, cx: &mut Cx<'_>) {
+    let prefs = &mut cx.layout.prefs;
+    match setting {
+        Setting::On(plugin, on) => {
+            prefs.mq2_on.insert(plugin.key().to_owned(), on);
+            cx.keep("mq2_on", &cx.layout.prefs.mq2_on);
+        }
+        Setting::Text(key, written) => {
+            if written.is_empty() {
+                prefs.mq2_text.remove(key);
+            } else {
+                prefs.mq2_text.insert(key.to_owned(), written);
+            }
+            cx.keep("mq2_text", &cx.layout.prefs.mq2_text);
+        }
+        Setting::ForgetPlaces => {
+            prefs.mq2_places.clear();
+            cx.keep("mq2_places", &cx.layout.prefs.mq2_places);
+        }
+    }
+}
+
+/// A field of a dialog: its key in `mq2_text`, what it shows empty.
+fn field<'a>(
+    theme: &crate::theme::Theme,
+    prefs: &'a Prefs,
+    key: &'static str,
+    example: &'a str,
+) -> iced::widget::TextInput<'a, Message> {
+    form::field(theme, key, example, text_of(prefs, key))
+        .on_input(move |typed| pref(Pref::Mq2(Setting::Text(key, typed))))
+}
+
+impl<'a> Page<'a> {
+    /// Their cards.
+    pub(super) fn mq2_cards(self) -> Vec<Option<Card<'a>>> {
+        let prefs = &self.cx.layout.prefs;
+        Mq2::ALL
+            .iter()
+            .map(|plugin| {
+                let on = is_on(prefs, *plugin);
+                self.plugin(
+                    tr(plugin.name()),
+                    tr(plugin.about()),
+                    on,
+                    Pref::Mq2(Setting::On(*plugin, !on)),
+                    plugin.has_settings().then_some(Extra::Mq2(*plugin)),
+                )
+            })
+            .collect()
+    }
+
+    /// One's settings, as its dialog shows them.
+    pub(super) fn mq2_extra(
+        self,
+        plugin: Mq2,
+    ) -> (&'static str, &'static str, Vec<Element<'a, Message>>) {
+        let theme = self.cx.look.theme;
+        let prefs = &self.cx.layout.prefs;
+        let small = |words: String| -> Element<'a, Message> {
+            text(words).size(13).color(theme.secondary).into()
+        };
+        let switch = |label: &'static str, key: &'static str| -> Element<'a, Message> {
+            let on = text_of(prefs, key) != "off";
+            form::switch(
+                tr(label),
+                on,
+                Some(pref(Pref::Mq2(Setting::Text(
+                    key,
+                    if on { "off".into() } else { String::new() },
+                )))),
+            )
+            .view(self.cx.look)
+        };
+        let mut options: Vec<Element<'a, Message>> = Vec::new();
+        if !is_on(prefs, plugin) {
+            options.push(form::note(theme, tr("Turn it on to use this.")));
+        }
+        match plugin {
+            Mq2::ReadingPlace => {
+                let count = prefs.mq2_places.len();
+                options.push(small(t(format!("Places remembered: {count}"))));
+                options.push(
+                    action(
+                        theme,
+                        tr("Forget Them All"),
+                        Kind::Plain,
+                        (count > 0).then(|| pref(Pref::Mq2(Setting::ForgetPlaces))),
+                    )
+                    .into(),
+                );
+                options.push(form::note(
+                    theme,
+                    tr("A place is kept while you leave a conversation scrolled up, and forgotten once you read it to its end. The last 200 are kept."),
+                ));
+            }
+            Mq2::Buzz => {
+                options.push(switch("Shake the window", BUZZ_SHAKE));
+                options.push(switch("Play the buzz", BUZZ_SOUND));
+                options.push(form::note(
+                    theme,
+                    tr("A buzz is the message BUZZ!!! alone in a DM or a group chat. One shakes the window at most every few seconds."),
+                ));
+            }
+            Mq2::ImageFolder => {
+                options.push(form::heading(theme, tr("FOLDER")));
+                options
+                    .push(field(theme, prefs, FOLDER, tr("The folder's path on this PC")).into());
+                options.push(
+                    action(
+                        theme,
+                        tr("Choose Folder"),
+                        Kind::Primary,
+                        Some(Message::Mq2(Event::PickFolder)),
+                    )
+                    .into(),
+                );
+                options.push(form::note(
+                    theme,
+                    tr("PNG, JPEG, GIF and WebP pictures in the folder show, newest first; those in its folders don't."),
+                ));
+            }
+            Mq2::GifConverter => {
+                options.push(form::heading(theme, tr("LARGEST SIDE, IN PIXELS")));
+                options.push(field(theme, prefs, GIF_SIDE, "480").into());
+                options.push(form::heading(theme, tr("FRAMES A SECOND, AT MOST")));
+                options.push(field(theme, prefs, GIF_FPS, "15").into());
+                options.push(form::note(
+                    theme,
+                    tr("A video gives at most its first minute. A larger side or more frames make a larger file, which Discord may refuse."),
+                ));
+            }
+            Mq2::AutoCodeBlock | Mq2::JsonTree | Mq2::MathPreview => {}
+        }
+        (tr(plugin.name()), tr(plugin.about()), options)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_one_starts_off_with_a_key_of_its_own() {
+        let mut prefs = Prefs::default();
+        let mut keys: Vec<&str> = Mq2::ALL.iter().map(|plugin| plugin.key()).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), Mq2::ALL.len());
+        for plugin in Mq2::ALL {
+            assert!(!is_on(&prefs, plugin), "{plugin:?} starts off");
+            prefs.mq2_on.insert(plugin.key().to_owned(), true);
+            assert!(is_on(&prefs, plugin));
+        }
+    }
+}

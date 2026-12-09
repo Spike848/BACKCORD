@@ -1244,6 +1244,12 @@ pub struct Prefs {
     /// settings as written, by key.
     pub mp6_on: BTreeMap<String, bool>,
     pub mp6_text: BTreeMap<String, String>,
+    /// The plug-ins of `settings/pages/mq2_plugins.rs`: on, and their
+    /// settings as written, by key; and Remember Reading Position's places,
+    /// a conversation and the message read there, the oldest first.
+    pub mq2_on: BTreeMap<String, bool>,
+    pub mq2_text: BTreeMap<String, String>,
+    pub mq2_places: Vec<(String, String)>,
 }
 
 /// When GIFs, animated emoji and stickers play, as Messages' choice.

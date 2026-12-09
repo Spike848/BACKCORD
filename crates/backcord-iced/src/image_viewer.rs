@@ -784,6 +784,7 @@ pub(crate) fn media_menu(app: &mut App, item: String, index: usize, video: bool)
         .unwrap_or_default();
     let mut rows = media_rows(index, video, preview, !link.is_empty());
     crate::mp6::pick_row(&app.layout.prefs, &mut rows, index, video);
+    crate::mq2::save_row(app, &mut rows, index, video);
     if app.client.state().viewer.is_some() || app.playback.clip_full {
         if rows.is_empty() {
             return Task::none();

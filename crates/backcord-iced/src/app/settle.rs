@@ -185,6 +185,8 @@ impl App {
     /// recorded. It touches nothing while nothing was asked.
     pub fn settle(&mut self) -> Task<Message> {
         let mut tasks = Vec::new();
+        // Remember Reading Position: the place read, and the way back to it.
+        crate::mq2::place_sync(self);
         // A sync may close a screen the core closed, whose close asks
         // more; a few passes are enough for any chain the screens make.
         for _ in 0..PASSES {
@@ -212,6 +214,8 @@ impl App {
         crate::fun::heard(self);
         // Confetti: the same messages, for its words.
         crate::mp3_confetti::heard(self);
+        // BUZZ!: the same messages, for a buzz.
+        tasks.push(crate::mq2::buzz_heard(self));
         // Staff Scanner: who joins the voice channel this account is in.
         crate::mod_tools::scan(self);
         let recording = self.recording_keybind();

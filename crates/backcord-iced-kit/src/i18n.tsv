@@ -9053,3 +9053,43 @@ Save Cover	Salva copertina
 Pick Colour	Preleva colore
 {} copied	{} copiato
 Click a point of the picture to copy its colour	Clicca un punto dell'immagine per copiarne il colore
+Auto Code Block	Blocco di codice automatico
+Remember Reading Position	Ricorda la posizione di lettura
+JSON Tree	Albero JSON
+LaTeX Preview	Anteprima LaTeX
+BUZZ!	BUZZ!
+Image Folder	Cartella di immagini
+GIF Converter	Convertitore in GIF
+Code of several lines pasted in the composer is wrapped in a code block with the language it looks written in, so it's coloured. Paste as Plain Text leaves it as it is.	Il codice di più righe incollato nel campo del messaggio viene avvolto in un blocco di codice con il linguaggio in cui sembra scritto, così è colorato. Incolla come testo normale lo lascia com'è.
+Remembers the message you were reading in each channel and chat when you leave it scrolled up, and goes back there when you open it again, after a restart too.	Ricorda il messaggio che stavi leggendo in ogni canale e chat quando lo lasci scorso in alto, e ci torna quando lo riapri, anche dopo un riavvio.
+Shows a message's ```json blocks as a tree under it: click an object or a list to fold or unfold it.	Mostra i blocchi ```json di un messaggio come albero sotto di esso: clicca un oggetto o una lista per chiuderlo o aprirlo.
+Shows the LaTeX formulas a message writes between $$ and $$ as equations under it: fractions, roots, powers, Greek letters and the common symbols.	Mostra le formule LaTeX che un messaggio scrive tra $$ e $$ come equazioni sotto di esso: frazioni, radici, potenze, lettere greche e i simboli comuni.
+BUZZ! in a DM's + menu sends a buzz, and a buzz you get shakes BACKCORD's window with a sound, as the old messengers did. It works with people who use BACKCORD with BUZZ! on, or Buzzcord; others see the message BUZZ!!!	BUZZ! nel menu + di un DM manda un trillo, e un trillo che ricevi scuote la finestra di BACKCORD con un suono, come nei vecchi messenger. Funziona con chi usa BACKCORD con BUZZ! acceso, o Buzzcord; gli altri vedono il messaggio BUZZ!!!
+Image Folder in the composer's + menu shows the pictures of a folder of this PC you choose: click one to attach it to your message. Save to Image Folder in a picture's menu puts a copy there.	Cartella di immagini nel menu + del campo del messaggio mostra le immagini di una cartella di questo PC scelta da te: clicca su una per allegarla al messaggio. Salva nella cartella di immagini nel menu di un'immagine ne mette lì una copia.
+Convert to GIF in the composer's + menu makes a picture or a video of this PC into a GIF and attaches it to your message.	Converti in GIF nel menu + del campo del messaggio trasforma un'immagine o un video di questo PC in una GIF e la allega al messaggio.
+Places remembered: {}	Posizioni ricordate: {}
+Forget Them All	Dimenticale tutte
+A place is kept while you leave a conversation scrolled up, and forgotten once you read it to its end. The last 200 are kept.	Una posizione resta finché lasci una conversazione scorsa in alto, e viene dimenticata quando la leggi fino in fondo. Si tengono le ultime 200.
+Shake the window	Scuoti la finestra
+Play the buzz	Riproduci il trillo
+A buzz is the message BUZZ!!! alone in a DM or a group chat. One shakes the window at most every few seconds.	Un trillo è il messaggio BUZZ!!! da solo in un DM o in una chat di gruppo. La finestra si scuote al massimo ogni pochi secondi.
+The folder's path on this PC	Il percorso della cartella su questo PC
+Choose Folder	Scegli cartella
+PNG, JPEG, GIF and WebP pictures in the folder show, newest first; those in its folders don't.	Si vedono le immagini PNG, JPEG, GIF e WebP della cartella, dalla più recente; quelle nelle sue sottocartelle no.
+LARGEST SIDE, IN PIXELS	LATO PIÙ LUNGO, IN PIXEL
+FRAMES A SECOND, AT MOST	FOTOGRAMMI AL SECONDO, AL MASSIMO
+A video gives at most its first minute. A larger side or more frames make a larger file, which Discord may refuse.	Di un video si prende al massimo il primo minuto. Un lato più lungo o più fotogrammi danno un file più grande, che Discord può rifiutare.
+You got a BUZZ!	Hai ricevuto un BUZZ!
+{} sent you a BUZZ!	{} ti ha mandato un BUZZ!
+Convert to GIF	Converti in GIF
+Save to Image Folder	Salva nella cartella di immagini
+Image Folder's folder isn't there: choose it again in its settings.	La cartella di Cartella di immagini non c'è: sceglila di nuovo nelle sue impostazioni.
+Converting to GIF…	Conversione in GIF…
+Looking in the folder…	Guardo nella cartella…
+Choose the folder whose pictures show here.	Scegli la cartella le cui immagini compaiono qui.
+No PNG, JPEG, GIF or WebP pictures in this folder.	In questa cartella non ci sono immagini PNG, JPEG, GIF o WebP.
+BACKCORD couldn't read the folder.	BACKCORD non è riuscito a leggere la cartella.
+BACKCORD couldn't read the file.	BACKCORD non è riuscito a leggere il file.
+The file is too large to convert to a GIF.	Il file è troppo grande per convertirlo in GIF.
+This file is neither a picture nor a video BACKCORD can read.	Questo file non è né un'immagine né un video che BACKCORD sa leggere.
+BACKCORD couldn't write the GIF.	BACKCORD non è riuscito a scrivere la GIF.

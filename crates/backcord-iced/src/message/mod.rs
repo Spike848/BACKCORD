@@ -387,6 +387,10 @@ pub fn message_content<'a>(
         for line in tc::under(ctx, message) {
             content = content.push(line);
         }
+        // LaTeX Preview and JSON Tree.
+        for line in crate::mq2::under(ctx, message) {
+            content = content.push(line);
+        }
     }
     // Hide Media: the message's media folded away, a line in their place.
     let media_hidden = ctx.layout.prefs.hide_media.unwrap_or(false)

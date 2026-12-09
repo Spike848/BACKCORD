@@ -396,6 +396,9 @@ impl App {
         if let Some(dialog) = crate::mp2_actions::view(&self.mp2, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::Mp2), dialog));
         }
+        if let Some(dialog) = crate::mq2::view(&self.mq2, self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::Mq2), dialog));
+        }
         if let Some(dialog) = crate::secret_chat::view(self.secret_chat.as_ref(), self.ctx()) {
             layers = layers.push(self.popup(L(Layer::SecretChat), dialog));
         }

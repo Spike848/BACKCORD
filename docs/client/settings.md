@@ -794,3 +794,35 @@ Messages' Animate has a fourth choice, "Only the message under the pointer"
 (`mp5_animate.rs`); Keybinds offers Show BACKCORD and Switch to Next and
 Previous Account (`mp5_keys.rs`); Rotator Suite also turns avatars, from
 picture files.
+
+### The mq2 plug-ins
+
+Seven cards of Plugins live in `settings/pages/mq2_plugins.rs`, kept in
+`layout.json` as `mq2_on` and `mq2_text` by key, each off unless turned on:
+
+- **Auto Code Block** (Writing): code of two lines or more pasted in a
+  composer goes in a code block naming the language its lines look written in
+  (`mq2_code.rs`); prose, Paste as Plain Text and a paste inside a block left
+  open stay as they are.
+- **Remember Reading Position** (Reading): the message at the view's top as a
+  conversation is left scrolled up is kept (`mq2_places`, the last 200), and
+  opening the conversation jumps back to it (`mq2::place_sync`, after each
+  message); read to its end, the place is forgotten, as is one whose message
+  is gone.
+- **JSON Tree** (Reading): each `json` block of a message that parses shows
+  under it as a tree whose objects and lists fold at a click (`mq2_json.rs`).
+- **LaTeX Preview** (Reading): formulas between `$$` and in `latex` blocks
+  are drawn under the message from a small reader of its own
+  (`mq2_math.rs`): fractions, roots, scripts, Greek letters and common signs.
+- **BUZZ!** (People): the + menu of a DM or group chat sends the message
+  `BUZZ!!!`, as Buzzcord does; one received there shakes the window
+  (`window::move_to`, sixteen moves) with a sound BACKCORD makes, at most
+  every four seconds.
+- **Image Folder** (Media): the + menu opens a dialog of the pictures of a
+  folder of this PC, 24 a page, whose tiles are decoded off the window's
+  thread for the page showing only; a click stages the file. A picture's menu
+  has Save to Image Folder.
+- **GIF Converter** (Media): the + menu's Convert to GIF asks for a picture
+  or a video and stages the GIF made of it (`backcord_core::mq2_gif`), frame
+  by frame straight to a file in the temporary folder, within the side and
+  frames a second its settings give (480, 15).
