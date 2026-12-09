@@ -118,6 +118,8 @@ pub enum Extra {
     LocalEdits,
     /// A look plug-in (`look_plugins.rs`).
     Look(super::look_plugins::Look),
+    /// One of `mp5_plugins.rs`'s.
+    Mp5(super::mp5_plugins::Mp5),
     /// A tool's settings (`tool_plugins.rs`).
     Tool(super::tool_plugins::Tool),
     /// A status or rich presence plug-in (`presence_plugins.rs`).
@@ -168,6 +170,7 @@ const BLOCK_KEYWORDS_ABOUT: &str = "Hides messages that say one of the words you
 /// `prefs` has them, each off unless turned on.
 pub fn apply_av(prefs: &crate::layout::Prefs) {
     super::risky_plugins::apply(prefs);
+    super::mp5_plugins::apply(prefs);
     super::tool_plugins::apply(prefs);
     super::presence_plugins::apply(prefs);
     use backcord_core::backcord_discord::{opus, stream_connection};
@@ -887,6 +890,7 @@ impl PluginGroup {
             Pref::LocalEdit(setting) => setting.group(),
             Pref::Risky(super::risky_plugins::Setting::On(risky, _)) => risky.group(),
             Pref::Look(super::look_plugins::Setting::On(look, _)) => look.group(),
+            Pref::Mp5(super::mp5_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Tools(super::tool_plugins::Setting::On(tool, _)) => tool.group(),
             Pref::Presence(super::presence_plugins::Setting::On(plugin, _)) => plugin.group(),
             _ => return None,
@@ -2327,6 +2331,7 @@ impl<'a> Page<'a> {
         .chain(self.ui_tweak_cards())
         .chain(self.risky_cards())
         .chain(self.look_cards())
+        .chain(self.mp5_cards())
         .chain(self.tool_cards())
         .chain(self.presence_cards())
         .flatten()
@@ -2784,6 +2789,7 @@ impl<'a> Page<'a> {
             Extra::Tweak(tweak) => self.tweak_extra(tweak),
             Extra::Risky(risky) => self.risky_extra(risky),
             Extra::Look(look) => self.look_extra(look),
+            Extra::Mp5(plugin) => self.mp5_extra(plugin),
             Extra::Tool(tool) => self.tool_extra(tool),
             Extra::Presence(plugin) => self.presence_extra(plugin),
             Extra::EmulatePlatforms => {

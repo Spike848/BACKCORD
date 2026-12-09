@@ -15,7 +15,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use crate::{
     activity, activity_feed,
-    api::{self, Api, PAGE, Span},
+    api::{self, Api, Span},
     auto_bump, cache, commands, forum, gift, guild, interactions, invite, limits,
     marked::MarkedServer,
     member_list::{ListedMember, Presence},
@@ -1883,6 +1883,8 @@ impl Discord {
             Span::Around(id) => id.parse::<u64>().ok(),
             _ => None,
         };
+        // As many as were asked for, Better Backreading's count or the usual.
+        let page = api::page();
         let values = self.api.messages(channel, span).await?;
         // The open channel shows them again once their authors arrive.
         let (mut messages, _) = self.learn(guild, &values, false);
@@ -1899,11 +1901,11 @@ impl Discord {
             Some(around) => {
                 let before = ids().filter(|&id| id < around).count();
                 (
-                    before + 1 >= PAGE.div_ceil(2),
-                    values.len() - before < PAGE / 2,
+                    before + 1 >= page.div_ceil(2),
+                    values.len() - before < page / 2,
                 )
             }
-            None => (values.len() >= PAGE, false),
+            None => (values.len() >= page, false),
         };
         Ok(Page {
             messages,

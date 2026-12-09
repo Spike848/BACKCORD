@@ -208,6 +208,22 @@ pub fn message_content<'a>(
             "Hidden by Content Warning. Click to show it.",
         );
     }
+    // Mass Mention Shield: covered while it mentions many people.
+    if crate::mp5_shield::covers(&ctx.layout.prefs, message)
+        && !ctx
+            .lanes
+            .timeline
+            .revealed
+            .contains(&crate::stream_proof::reveal_key(&message.item))
+    {
+        return veiled_row(
+            ctx,
+            index,
+            message,
+            look,
+            "Hidden by Mass Mention Shield. Click to show it.",
+        );
+    }
     let theme = ctx.look.theme;
     let compact = ctx.layout.prefs.compact;
     let header = message.reply.is_some() || message.used.is_some();
@@ -1103,6 +1119,9 @@ fn author_line<'a>(
         }
         if let Some(days) = tags.new_days {
             line = line.push(crate::name_tags::new_mark(ctx.look, days, 14.0));
+        }
+        if let Some(friend) = &tags.lookalike {
+            line = line.push(crate::mp5_lookalike::mark(ctx.look, friend, 14.0));
         }
         // User Messages Pronouns and Message Listening Cover.
         if let Some(pronouns) = &tags.pronouns {

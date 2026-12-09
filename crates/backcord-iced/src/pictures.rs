@@ -480,7 +480,9 @@ pub fn plays(app: &App) -> bool {
     match app.layout.prefs.animate {
         crate::layout::Animate::Focused => app.shell.focused,
         crate::layout::Animate::Always => true,
-        crate::layout::Animate::Never => false,
+        // Only a pointed message's, which its row turns on for itself
+        // (`mp5_animate.rs`).
+        crate::layout::Animate::Never | crate::layout::Animate::Pointed => false,
     }
 }
 

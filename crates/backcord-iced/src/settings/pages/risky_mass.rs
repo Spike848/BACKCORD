@@ -63,6 +63,7 @@ pub fn apply(prefs: &Prefs) {
                     .parse()
                     .unwrap_or(10)
                     .max(automate::ROTATOR_MIN_MINUTES),
+                avatars: automate::parse_list(text(prefs, "rotator_avatars")),
             }
         } else {
             Rotator::default()

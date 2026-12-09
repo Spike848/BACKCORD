@@ -753,3 +753,32 @@ Local Blur and Auto Stream Proof on:
   subsorts, Quest Page Memory). They reach the core as
   `QuestInput::Questify` and `extras::set_quests_off`, at start too; see
   [Questify](../discord/quests.md#questify).
+
+### The mp5 plug-ins
+
+Six cards of Plugins live in `settings/pages/mp5_plugins.rs`, kept in
+`layout.json` as `mp5_on` and `mp5_text` by key, each off unless turned on:
+
+- **Better Backreading** (Reading): a history request asks for the count
+  chosen, 50 to 100 (`backcord_discord::api::set_page`), in place of 50.
+- **Invidious Embeds** (Media): a YouTube card's player is an Invidious
+  instance's (`backcord_core::mp5_invidious`, `WebVideo::player_on`): the one
+  typed, or the fastest of the healthiest api.invidious.io lists, timed once a
+  run. Only the video's id goes there.
+- **Impersonation Alert** (People): a warning triangle by the name of someone
+  who isn't a friend but writes under a name that passes for a friend's
+  (`mp5_lookalike.rs`, among `name_tags`' author tags).
+- **Hide Personal Info** (Tools): the sessions' places and times and the
+  linked accounts' names show as dots, and in full under the pointer
+  (`mp5_private.rs`).
+- **Mass Mention Shield** (Reading): a message mentioning the count chosen of
+  people and roles (5), or @everyone, is covered as Content Warning's until
+  clicked (`mp5_shield.rs`).
+- **Gift Auto Redeem** (Tools): the automations redeem each gift link's code
+  once as its message arrives (`service/automate.rs`), and tell a webhook,
+  without the token, when one is given.
+
+Messages' Animate has a fourth choice, "Only the message under the pointer"
+(`mp5_animate.rs`); Keybinds offers Show BACKCORD and Switch to Next and
+Previous Account (`mp5_keys.rs`); Rotator Suite also turns avatars, from
+picture files.

@@ -8756,3 +8756,34 @@ Switch to Previous Account	Passa all'account precedente
 Bring BACKCORD's window to the front from any app, opening it from the tray if it was closed there.	Porta in primo piano la finestra di BACKCORD da qualsiasi app, riaprendola dalla tray se era stata chiusa lì.
 Switch to the next of the Discord accounts BACKCORD keeps signed in, in turn.	Passa al successivo degli account Discord di cui BACKCORD conserva l'accesso, a rotazione.
 Switch to the previous of the Discord accounts BACKCORD keeps signed in, in turn.	Passa al precedente degli account Discord di cui BACKCORD conserva l'accesso, a rotazione.
+Only the message under the pointer	Solo il messaggio sotto il puntatore
+Wears your bios, pronouns, display names, server nicknames and avatars in turn, changing every so many minutes.	Usa a turno le tue bio, pronomi, nomi visualizzati, nickname nei server e avatar, cambiandoli ogni tot minuti.
+Avatars in turn: picture files' full paths (PNG, JPEG, GIF or WebP), apart by |. Discord takes only a few avatar changes an hour.	Avatar a turno: percorsi completi dei file immagine (PNG, JPEG, GIF o WebP), separati da |. Discord accetta solo pochi cambi di avatar all'ora.
+Better Backreading	Lettura all'indietro migliorata
+Invidious Embeds	Video YouTube con Invidious
+Impersonation Alert	Avviso di nome sosia
+Hide Personal Info	Nascondi dati personali
+Mass Mention Shield	Scudo menzioni di massa
+Gift Auto Redeem	Riscatto automatico dei regali
+Loads more messages at a time as you scroll back through a chat: up to 100, Discord's most, in place of 50.	Carica più messaggi per volta quando scorri indietro in una chat: fino a 100, il massimo di Discord, invece di 50.
+YouTube videos in messages play in an Invidious instance's player in place of YouTube's own, without Google's tracking: yours, or the fastest one found by itself.	I video YouTube nei messaggi si riproducono nel player di un'istanza Invidious invece che in quello di YouTube, senza il tracciamento di Google: la tua, o la più veloce trovata da sola.
+Marks in chat whoever isn't your friend but writes under a name almost the same as a friend's, as scammers do.	Segnala in chat chi non è tuo amico ma scrive con un nome quasi uguale a quello di un amico, come fanno i truffatori.
+Covers, in Settings, where and when your sessions were used and your linked accounts' names, as your email and phone number already are until revealed; each shows while the pointer is on it.	Copre, nelle Impostazioni, dove e quando sono state usate le tue sessioni e i nomi degli account collegati, come già email e telefono finché non li riveli; ognuno si mostra mentre il puntatore è sopra.
+Covers messages that mention many people, or @everyone and @here, until you click them.	Copre i messaggi che menzionano molte persone, o @everyone e @here, finché non li clicchi.
+Redeems by itself, at once, every gift link that arrives in a chat, and can tell a webhook of each one it gets.	Riscatta da solo, subito, ogni link regalo che arriva in una chat, e può avvisare un webhook di ogni regalo ottenuto.
+MESSAGES AT A TIME	MESSAGGI PER VOLTA
+From 50 to 100, which is the most Discord gives in one answer; empty, 100.	Da 50 a 100, che è il massimo che Discord dà in una risposta; vuoto, 100.
+INSTANCE	ISTANZA
+An Invidious instance's address. Empty, BACKCORD times the healthiest instances api.invidious.io lists as the first video plays and takes the fastest; until one answers, YouTube's own player shows.	L'indirizzo di un'istanza Invidious. Vuoto, BACKCORD cronometra le istanze più sane elencate da api.invidious.io quando parte il primo video e prende la più veloce; finché nessuna risponde, si vede il player di YouTube.
+Looking for the fastest instance...	Ricerca dell'istanza più veloce...
+Chosen by itself: {}	Scelta da sola: {}
+No instance chosen yet.	Nessuna istanza scelta per ora.
+Find the Fastest Again	Cerca di nuovo la più veloce
+Only the video's address goes to the instance, and nothing of your account.	All'istanza va solo l'indirizzo del video, e nulla del tuo account.
+PEOPLE MENTIONED	PERSONE MENZIONATE
+A message that mentions this many people or roles, or more, is covered; empty, 5.	Un messaggio che menziona almeno così tante persone o ruoli viene coperto; vuoto, 5.
+Also cover @everyone and @here	Copri anche @everyone e @here
+Optional: a webhook's address, told of each gift redeemed. Your token never goes to it. A gift that asks for a captcha is left to redeem by hand from its link.	Facoltativo: l'indirizzo di un webhook, avvisato di ogni regalo riscattato. Il tuo token non gli arriva mai. Un regalo che chiede un captcha resta da riscattare a mano dal suo link.
+LAST GIFTS	ULTIMI REGALI
+Hidden by Mass Mention Shield. Click to show it.	Nascosto dallo Scudo menzioni di massa. Clicca per mostrarlo.
+Not your friend {name}: only the name is alike	Non è il tuo amico {name}: solo il nome è simile
