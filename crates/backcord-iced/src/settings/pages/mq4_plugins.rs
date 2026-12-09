@@ -28,16 +28,18 @@ pub enum Mq4 {
     Ocr,
     MusicPreview,
     StreamDeck,
+    Mcp,
 }
 
 impl Mq4 {
-    pub const ALL: [Mq4; 6] = [
+    pub const ALL: [Mq4; 7] = [
         Mq4::AnimeSearch,
         Mq4::Aurora,
         Mq4::DmById,
         Mq4::Ocr,
         Mq4::MusicPreview,
         Mq4::StreamDeck,
+        Mq4::Mcp,
     ];
 
     /// Its key in `mq4_on`.
@@ -49,6 +51,7 @@ impl Mq4 {
             Mq4::Ocr => "ocr",
             Mq4::MusicPreview => "music_preview",
             Mq4::StreamDeck => "stream_deck",
+            Mq4::Mcp => "mcp",
         }
     }
 
@@ -60,6 +63,7 @@ impl Mq4 {
             Mq4::Ocr => "Image Text (OCR)",
             Mq4::MusicPreview => "Music Previews",
             Mq4::StreamDeck => "Stream Deck",
+            Mq4::Mcp => "MCP Server",
         }
     }
 
@@ -75,6 +79,9 @@ impl Mq4 {
             Mq4::Ocr => {
                 "Copy Text in Image, in a picture's menu, reads the text in it and copies it: read on this PC, by Windows' own reader or by Tesseract elsewhere."
             }
+            Mq4::Mcp => {
+                "A local MCP server for an AI agent on this PC: with your secret token it lists servers, channels and DMs, reads and searches the conversation open, opens a channel and sends messages as you. 127.0.0.1 only."
+            }
             Mq4::StreamDeck => {
                 "Elgato's Discord plugin for Stream Deck already mutes and deafens through BACKCORD; this also answers its lists of servers and channels, opens a text channel, and lists and plays soundboard sounds."
             }
@@ -89,7 +96,7 @@ impl Mq4 {
 
     pub fn group(self) -> PluginGroup {
         match self {
-            Mq4::AnimeSearch | Mq4::Aurora => PluginGroup::Tools,
+            Mq4::AnimeSearch | Mq4::Aurora | Mq4::Mcp => PluginGroup::Tools,
             Mq4::DmById => PluginGroup::People,
             Mq4::Ocr | Mq4::MusicPreview => PluginGroup::Media,
             Mq4::StreamDeck => PluginGroup::Voice,
@@ -117,6 +124,9 @@ pub fn text_of<'p>(prefs: &'p Prefs, key: &str) -> &'p str {
 /// User ID's id.
 pub const ANIME_SOURCE: &str = "anime_source";
 pub const AURORA_PORT: &str = "aurora_port";
+/// The MCP server's port and secret token.
+pub const MCP_PORT: &str = "mcp_port";
+pub const MCP_TOKEN: &str = "mcp_token";
 /// The language Image Text (OCR) reads in.
 pub const OCR_LANGUAGE: &str = "ocr_language";
 pub const ANIME_QUERY: &str = "~anime_query";
@@ -135,6 +145,10 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
         Setting::On(plugin, on) => {
             prefs.mq4_on.insert(plugin.key().to_owned(), on);
             cx.keep("mq4_on", &cx.layout.prefs.mq4_on);
+            // The MCP server listens only with a token: its first is made here.
+            if plugin == Mq4::Mcp && on && text_of(&cx.layout.prefs, MCP_TOKEN).trim().is_empty() {
+                set(Setting::Text(MCP_TOKEN, crate::mq4_mcp::new_token()), cx);
+            }
         }
         Setting::Text(key, written) => {
             prefs.mq4_text.insert(key.to_owned(), written);
@@ -300,6 +314,61 @@ impl<'a> Page<'a> {
                 }
             }
             Mq4::MusicPreview => {}
+            Mq4::Mcp => {
+                options.push(form::heading(theme, tr("MCP SERVER")));
+                options.push(field(theme, prefs, MCP_PORT, tr("Port (7272)")).into());
+                options.push(
+                    field(
+                        theme,
+                        prefs,
+                        MCP_TOKEN,
+                        tr("Secret token, 16 characters at least"),
+                    )
+                    .secure(true)
+                    .into(),
+                );
+                let token = text_of(prefs, MCP_TOKEN).trim();
+                let address = format!("http://127.0.0.1:{}/mcp", mq4::mcp_port(prefs));
+                options.push(form::buttons([
+                    action(
+                        theme,
+                        tr("New Token"),
+                        Kind::Plain,
+                        Some(pref(Pref::Mq4(Setting::Text(
+                            MCP_TOKEN,
+                            crate::mq4_mcp::new_token(),
+                        )))),
+                    )
+                    .into(),
+                    action(
+                        theme,
+                        tr("Copy Token"),
+                        Kind::Plain,
+                        (!token.is_empty()).then(|| Message::Mq4(Event::Copy(token.to_owned()))),
+                    )
+                    .into(),
+                    action(
+                        theme,
+                        tr("Copy Address"),
+                        Kind::Plain,
+                        Some(Message::Mq4(Event::Copy(address.clone()))),
+                    )
+                    .into(),
+                ]));
+                if token.len() < 16 {
+                    options.push(form::note(
+                        theme,
+                        tr("It listens only once it has a token."),
+                    ));
+                }
+                options.push(small(t(format!(
+                    "Give your agent the address {address} (MCP over HTTP) and the header Authorization: Bearer with the token. Whoever has the token reads and writes as you: keep it secret."
+                ))));
+                options.push(form::note(
+                    theme,
+                    tr("Tools: list_servers, list_channels, list_dms, current_channel, open_channel, read_messages, search_messages, send_message. Messages are read from the conversation open in the window."),
+                ));
+            }
             Mq4::StreamDeck => {
                 options.push(form::note(
                     theme,

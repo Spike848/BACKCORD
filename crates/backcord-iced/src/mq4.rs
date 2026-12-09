@@ -68,6 +68,8 @@ pub enum Event {
     PreviewToggle(String),
     PreviewCame(String, Result<std::sync::Arc<[u8]>, String>),
     PreviewTick,
+    /// MCP Server: a request from a program on this PC.
+    Mcp(crate::mq4_mcp::Ask),
 }
 
 /// What they keep while BACKCORD runs.
@@ -89,6 +91,18 @@ fn on(prefs: &Prefs, plugin: Mq4) -> bool {
 /// Their clocks and listeners, while on.
 pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
     let mut subscriptions = Vec::new();
+    let prefs = &app.layout.prefs;
+    let token = plugins::text_of(prefs, plugins::MCP_TOKEN)
+        .trim()
+        .to_owned();
+    if on(prefs, Mq4::Mcp) && token.len() >= 16 && !crate::chatwin::is_child() {
+        subscriptions.push(
+            Subscription::run_with((mcp_port(prefs), token), |(port, token)| {
+                crate::mq4_mcp::listen(*port, token.clone())
+            })
+            .map(|ask| Message::Mq4(Event::Mcp(ask))),
+        );
+    }
     if !plugins::text_of(&app.layout.prefs, PREVIEW_PLAYING).is_empty() {
         subscriptions.push(
             iced::time::every(Duration::from_millis(500)).map(|_| Message::Mq4(Event::PreviewTick)),
@@ -219,6 +233,19 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 app.layout.prefs.mq4_text.remove(PREVIEW_PLAYING);
             }
             Task::none()
+        }
+        Event::Mcp(ask) => {
+            if !on(&app.layout.prefs, Mq4::Mcp) {
+                ask.answer(None);
+                return Task::none();
+            }
+            let (answer, acts) = crate::mq4_mcp::answer(app.client.state(), &ask.request);
+            let acted = !acts.is_empty();
+            for act in acts {
+                app.client.dispatch(act);
+            }
+            ask.answer(answer);
+            if acted { app.sync() } else { Task::none() }
         }
         Event::OpenDm => {
             let prefs = &app.layout.prefs;
@@ -619,6 +646,18 @@ fn ocr_read(
         std::fs::remove_file(&path).ok();
     }
     text
+}
+
+// MCP Server.
+
+/// The MCP server's port as set, or its own.
+pub fn mcp_port(prefs: &Prefs) -> u16 {
+    plugins::text_of(prefs, plugins::MCP_PORT)
+        .trim()
+        .parse()
+        .ok()
+        .filter(|port| *port != 0)
+        .unwrap_or(crate::mq4_mcp::PORT)
 }
 
 // DM by User ID.

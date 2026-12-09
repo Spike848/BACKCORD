@@ -258,3 +258,60 @@ fn music_previews_offer_a_button_under_a_music_link() {
     let _ = app.update(Message::Mq4(Mq4Event::PreviewTick));
     assert!(shows(&app, "Play Preview"));
 }
+
+/// MCP Server: turned on, it has a token of its own, kept; its tools read
+/// the preview's servers and the conversation open, and send_message
+/// writes there. Off, a request gets no answer.
+#[test]
+fn the_mcp_server_answers_tools_over_what_the_window_has() {
+    use serde_json::json;
+    let (mut app, folder) = preview();
+    assert_eq!(crate::mq4::mcp_port(&app.layout.prefs), 7272);
+    set(&mut app, Setting::On(Mq4::Mcp, true));
+    let token = mq4_plugins::text_of(&app.layout.prefs, mq4_plugins::MCP_TOKEN).to_owned();
+    assert_eq!(token.len(), 48);
+    assert_eq!(stored(&folder)["mq4_text"]["mcp_token"], token.as_str());
+    dialog(&mut app, Mq4::Mcp);
+    assert!(shows(&app, "Copy Token"));
+    assert!(shows(&app, "Copy Address"));
+    let call = |app: &App, name: &str, arguments: serde_json::Value| {
+        let request = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": name, "arguments": arguments}});
+        let (answer, acts) = crate::mq4_mcp::answer(app.client.state(), &request);
+        let result = answer.expect("an answer")["result"].clone();
+        let text = result["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        (result["isError"] == true, text, acts)
+    };
+    let (failed, servers, _) = call(&app, "list_servers", json!({}));
+    assert!(!failed);
+    let servers: serde_json::Value = serde_json::from_str(&servers).expect("json");
+    assert!(
+        servers
+            .as_array()
+            .is_some_and(|servers| !servers.is_empty())
+    );
+    let (failed, open, _) = call(&app, "current_channel", json!({}));
+    assert!(!failed, "{open}");
+    let (failed, read, _) = call(&app, "read_messages", json!({"limit": 3}));
+    assert!(!failed, "{read}");
+    let read: serde_json::Value = serde_json::from_str(&read).expect("json");
+    assert!(
+        read["messages"]
+            .as_array()
+            .is_some_and(|read| read.len() <= 3)
+    );
+    let (failed, _, acts) = call(&app, "open_channel", json!({"channel_id": "nowhere"}));
+    assert!(failed && acts.is_empty());
+    let (failed, _, acts) = call(
+        &app,
+        "send_message",
+        json!({"content": "hi from the agent"}),
+    );
+    assert_eq!(failed, app.client.state().selected.is_none());
+    assert_eq!(acts.len(), usize::from(!failed));
+    let (failed, _, _) = call(&app, "delete_everything", json!({}));
+    assert!(failed);
+}
