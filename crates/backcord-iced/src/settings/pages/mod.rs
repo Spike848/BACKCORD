@@ -53,6 +53,7 @@ pub mod server_plugins;
 pub use server_plugins::apply as apply_server_plugins;
 mod clip_editor;
 pub mod localedit;
+pub mod mp4_plugins;
 pub mod people_plus;
 pub use clip_editor::{ClipEditor, EditorEvent};
 mod clips;
@@ -140,6 +141,7 @@ pub enum Pref {
     Risky(risky_plugins::Setting),
     /// The look plug-ins (`look_plugins.rs`).
     Look(look_plugins::Setting),
+    Mp4(mp4_plugins::Setting),
     /// A tool's switch or setting (`tool_plugins.rs`).
     Tools(tool_plugins::Setting),
     /// A status or rich presence plug-in's switch or setting
@@ -735,6 +737,7 @@ impl Settings {
             Pref::Tweak(setting) => tweaks::set(setting, cx),
             Pref::Risky(setting) => risky_plugins::set(setting, cx),
             Pref::Look(setting) => look_plugins::set(setting, cx),
+            Pref::Mp4(setting) => mp4_plugins::set(setting, cx),
             Pref::Tools(setting) => tool_plugins::set(setting, cx),
             Pref::Presence(setting) => presence_plugins::set(setting, cx),
             Pref::GameMode(on) => {

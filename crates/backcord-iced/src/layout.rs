@@ -1216,6 +1216,10 @@ pub struct Prefs {
     /// settings as written, by key.
     pub look_on: BTreeMap<String, bool>,
     pub look_text: BTreeMap<String, String>,
+    /// The "mp4" plug-ins (`settings/pages/mp4_plugins.rs`): on, and their
+    /// settings as written, by key.
+    pub mp4_on: BTreeMap<String, bool>,
+    pub mp4_text: BTreeMap<String, String>,
     /// Keep Awake in Calls: on, and whether the display stays on too (it
     /// does unless turned off).
     pub sysplus_keep_awake: Option<bool>,

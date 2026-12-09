@@ -65,7 +65,8 @@ impl Keybinds {
 /// (either kind) only in push to talk, Voice Activity Priority only in voice
 /// activity, and none unassigned, switched off or without keys.
 pub fn watched(layout: &Layout) -> Vec<Watched> {
-    let talking = layout.voice.input_mode == InputMode::PushToTalk;
+    // Input Mode per Channel's rule for the call comes first.
+    let talking = crate::mp4_voice::push_to_talk(layout.voice.input_mode == InputMode::PushToTalk);
     let talk = layout
         .voice
         .push_to_talk_key

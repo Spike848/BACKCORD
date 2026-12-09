@@ -371,6 +371,7 @@ impl App {
         crate::settings::people_plus::apply(&layout.prefs);
         crate::settings::localedit::apply(&layout.prefs);
         crate::settings::apply_server_plugins(&layout.prefs);
+        crate::settings::mp4_plugins::apply(&layout.prefs);
         backcord_core::extras::set_account_windows(layout.prefs.account_windows.unwrap_or(false));
         backcord_core::extras::set_reveal_links(layout.prefs.reveal_links.unwrap_or(false));
         crate::highlight::set_on(layout.prefs.code_colours.unwrap_or(true));
@@ -801,6 +802,7 @@ impl App {
             Message::RiskyJob(job) => crate::settings::run_risky_job(self, job),
             Message::ToolJob(job) => crate::settings::run_tool_job(self, job),
             Message::StatusPlugins(event) => crate::status_plugins::update(self, event),
+            Message::Mp4Voice(event) => crate::mp4_voice::update(self, event),
             Message::RiskyNotice(notice) => {
                 self.client
                     .dispatch(backcord_core::application::Action::Notice(notice));

@@ -118,6 +118,8 @@ pub enum Extra {
     LocalEdits,
     /// A look plug-in (`look_plugins.rs`).
     Look(super::look_plugins::Look),
+    /// One of the "mp4" plug-ins (`mp4_plugins.rs`).
+    Mp4(super::mp4_plugins::Mp4),
     /// A tool's settings (`tool_plugins.rs`).
     Tool(super::tool_plugins::Tool),
     /// A status or rich presence plug-in (`presence_plugins.rs`).
@@ -887,6 +889,7 @@ impl PluginGroup {
             Pref::LocalEdit(setting) => setting.group(),
             Pref::Risky(super::risky_plugins::Setting::On(risky, _)) => risky.group(),
             Pref::Look(super::look_plugins::Setting::On(look, _)) => look.group(),
+            Pref::Mp4(super::mp4_plugins::Setting::On(mp4, _)) => mp4.group(),
             Pref::Tools(super::tool_plugins::Setting::On(tool, _)) => tool.group(),
             Pref::Presence(super::presence_plugins::Setting::On(plugin, _)) => plugin.group(),
             _ => return None,
@@ -2327,6 +2330,7 @@ impl<'a> Page<'a> {
         .chain(self.ui_tweak_cards())
         .chain(self.risky_cards())
         .chain(self.look_cards())
+        .chain(self.mp4_cards())
         .chain(self.tool_cards())
         .chain(self.presence_cards())
         .flatten()
@@ -2784,6 +2788,7 @@ impl<'a> Page<'a> {
             Extra::Tweak(tweak) => self.tweak_extra(tweak),
             Extra::Risky(risky) => self.risky_extra(risky),
             Extra::Look(look) => self.look_extra(look),
+            Extra::Mp4(mp4) => self.mp4_extra(mp4),
             Extra::Tool(tool) => self.tool_extra(tool),
             Extra::Presence(plugin) => self.presence_extra(plugin),
             Extra::EmulatePlatforms => {

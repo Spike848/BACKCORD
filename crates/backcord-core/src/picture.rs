@@ -283,6 +283,15 @@ pub fn fit(width: u32, height: u32, (max_width, max_height): (u32, u32)) -> (u32
     )
 }
 
+/// Unmirrored Camera: this account's own camera shows as others see it.
+static UNMIRRORED: AtomicBool = AtomicBool::new(false);
+
+/// Sets whether this account's own camera shows unmirrored, as others see
+/// it, rather than as a mirror would.
+pub fn set_unmirrored(on: bool) {
+    UNMIRRORED.store(on, Ordering::Relaxed);
+}
+
 /// How a picture turns to stand upright: quarter turns clockwise, then a
 /// flip left to right, as a phone's camera says of each frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -566,8 +575,16 @@ impl Feed {
     /// As [`Self::sink`], mirrored, as people see themselves: a camera
     /// filming its own person shows them as a mirror would.
     pub fn mirrored_sink(&self) -> impl FnMut(&I420<'_>) + Send + 'static {
-        let mut sink = self.turning_sink(true);
-        move |picture| sink(picture, Turn::default())
+        let mut sink = self.turning_sink(false);
+        // Unmirrored Camera shows it as others see it, from the next
+        // picture on.
+        move |picture| {
+            let turn = Turn {
+                turns: 0,
+                flip: !UNMIRRORED.load(Ordering::Relaxed),
+            };
+            sink(picture, turn)
+        }
     }
 
     /// As [`Self::sink`], each picture turned upright as it says first, as
