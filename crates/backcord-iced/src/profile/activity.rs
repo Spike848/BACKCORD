@@ -214,6 +214,32 @@ pub fn activity_card_view<'a>(
         };
         card = card.push(card_button(ctx, label.as_str(), press));
     }
+    // Copy Spotify Song: the song's words, its page and its cover.
+    if let Some(song) = crate::mp6::song(&ctx.layout.prefs, activity) {
+        use crate::mp6::Event;
+        let tr = backcord_iced_kit::i18n::tr;
+        let mut copies = row![card_button(
+            ctx,
+            tr("Copy Song"),
+            Some(Message::Mp6(Event::Copy(song.words))),
+        )]
+        .spacing(8);
+        if let Some(link) = song.link {
+            copies = copies.push(card_button(
+                ctx,
+                tr("Copy Link"),
+                Some(Message::Mp6(Event::Copy(link))),
+            ));
+        }
+        card = card.push(copies);
+        if let Some((cover, name)) = song.cover {
+            card = card.push(card_button(
+                ctx,
+                tr("Save Cover"),
+                Some(Message::Mp6(Event::SaveCover(cover, name))),
+            ));
+        }
+    }
     // Someone else's Spotify song: Listen Along plays it on this account's
     // Spotify, which needs Premium, as Discord's does.
     if menu == Some(false) && activity.listen_along && !activity.user.is_empty() {

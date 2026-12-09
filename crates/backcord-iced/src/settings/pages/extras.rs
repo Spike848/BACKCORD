@@ -130,6 +130,8 @@ pub enum Extra {
     Mp5(super::mp5_plugins::Mp5),
     /// A tool's settings (`tool_plugins.rs`).
     Tool(super::tool_plugins::Tool),
+    /// One of the small tools' settings (`mp6_plugins.rs`).
+    Mp6(super::mp6_plugins::Mp6),
     /// A status or rich presence plug-in (`presence_plugins.rs`).
     Presence(super::presence_plugins::Plugin),
 }
@@ -906,6 +908,7 @@ impl PluginGroup {
             Pref::Mp4(super::mp4_plugins::Setting::On(mp4, _)) => mp4.group(),
             Pref::Mp5(super::mp5_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Tools(super::tool_plugins::Setting::On(tool, _)) => tool.group(),
+            Pref::Mp6(super::mp6_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Presence(super::presence_plugins::Setting::On(plugin, _)) => plugin.group(),
             _ => return None,
         })
@@ -2357,6 +2360,7 @@ impl<'a> Page<'a> {
         .chain(self.mp4_cards())
         .chain(self.mp5_cards())
         .chain(self.tool_cards())
+        .chain(self.mp6_cards())
         .chain(self.presence_cards())
         .flatten()
         .collect();
@@ -2818,6 +2822,7 @@ impl<'a> Page<'a> {
             Extra::Mp4(mp4) => self.mp4_extra(mp4),
             Extra::Mp5(plugin) => self.mp5_extra(plugin),
             Extra::Tool(tool) => self.tool_extra(tool),
+            Extra::Mp6(plugin) => self.mp6_extra(plugin),
             Extra::Presence(plugin) => self.presence_extra(plugin),
             Extra::EmulatePlatforms => {
                 let chosen = prefs.emulated_platform.unwrap_or(0);

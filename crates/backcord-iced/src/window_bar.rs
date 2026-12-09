@@ -844,6 +844,18 @@ pub fn window_bar(app: &App) -> Option<Element<'_, Message>> {
                 .padding(iced::Padding::ZERO.right(8)),
             );
         }
+        // World Clock: the time in the places chosen.
+        if let Some(clock) = crate::mp6::clock(&app.layout.prefs) {
+            tools = tools.push(
+                container(
+                    text(clock)
+                        .size(12)
+                        .color(app.theme.muted)
+                        .wrapping(iced::widget::text::Wrapping::None),
+                )
+                .padding(iced::Padding::ZERO.right(8)),
+            );
+        }
         // Stream Proof's button, before the Inbox, unless Extra Features
         // put it elsewhere.
         if crate::stream_proof::location(&app.layout.prefs, true)

@@ -300,6 +300,8 @@ pub enum MenuAct {
     /// Reverse Image Search: the picture searched with the engine at this
     /// place of `image_viewer::IMAGE_SEARCHES`.
     SearchImage(u8),
+    /// Image Colour Picker: the viewer opens on the picture, picking.
+    Mp6PickColour,
     /// Save All Attachments: every file of the message, in a folder.
     SaveAllAttachments,
     /// Quote as Image: a picture of the message, staged to send.
@@ -1221,6 +1223,7 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
         | MenuAct::SetAsBanner
         | MenuAct::CopyMediaLink
         | MenuAct::OpenMediaLink
+        | MenuAct::Mp6PickColour
         | MenuAct::SearchImage(_) => {
             let item = menu.item.clone().unwrap_or_default();
             let index = row.key.parse().unwrap_or_default();
@@ -1737,6 +1740,7 @@ pub fn act(
         | MenuAct::CopyMediaLink
         | MenuAct::OpenMediaLink
         | MenuAct::SearchImage(_)
+        | MenuAct::Mp6PickColour
         | MenuAct::CopyTextLink
         | MenuAct::OpenTextLink
         | MenuAct::DownloadVideo
