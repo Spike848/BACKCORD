@@ -24,6 +24,7 @@ pub enum Mp4 {
     FakeConnections,
     LocalFakes,
     ForumNewFirst,
+    AutomodContext,
 }
 
 /// Call Sleep Timer's minutes, as chosen; [SLEEP_DEFAULT] unless set.
@@ -37,7 +38,7 @@ pub const ALERT_LEVEL: &str = "muted_alert_level";
 pub const INPUT_MODE: &str = "input_mode:";
 
 impl Mp4 {
-    pub const ALL: [Mp4; 9] = [
+    pub const ALL: [Mp4; 10] = [
         Mp4::MutedMicAlert,
         Mp4::SleepTimer,
         Mp4::InputModePerChannel,
@@ -47,6 +48,7 @@ impl Mp4 {
         Mp4::FakeConnections,
         Mp4::LocalFakes,
         Mp4::ForumNewFirst,
+        Mp4::AutomodContext,
     ];
 
     /// Its key in mp4_on.
@@ -61,6 +63,7 @@ impl Mp4 {
             Mp4::FakeConnections => "fake_connections",
             Mp4::LocalFakes => "local_fakes",
             Mp4::ForumNewFirst => "forum_new_first",
+            Mp4::AutomodContext => "automod_context",
         }
     }
 
@@ -75,6 +78,7 @@ impl Mp4 {
             Mp4::FakeConnections => "Fake Connections",
             Mp4::LocalFakes => "Local Fakes",
             Mp4::ForumNewFirst => "Forum New First",
+            Mp4::AutomodContext => "AutoMod Context",
         }
     }
 
@@ -101,6 +105,9 @@ impl Mp4 {
             Mp4::LocalFakes => {
                 "Shows the servers you choose as verified, and the number of friend requests you like on the Requests row. Only on your screen: nothing is sent to Discord."
             }
+            Mp4::AutomodContext => {
+                "AutoMod's alerts get a link over the words flagged that jumps to the messages around them in the channel where it happened."
+            }
             Mp4::ForumNewFirst => {
                 "In a forum, new posts and posts with replies you haven't read come before the rest, and a New only button over the posts shows just those."
             }
@@ -115,14 +122,17 @@ impl Mp4 {
             Mp4::MutedMicAlert | Mp4::SleepTimer | Mp4::InputModePerChannel => PluginGroup::Voice,
             Mp4::UnmirroredCamera => PluginGroup::Streams,
             Mp4::SortFriendsByDate => PluginGroup::People,
-            Mp4::ForumNewFirst => PluginGroup::Servers,
+            Mp4::ForumNewFirst | Mp4::AutomodContext => PluginGroup::Servers,
             Mp4::ChangeHypesquad | Mp4::FakeConnections | Mp4::LocalFakes => PluginGroup::Profile,
         }
     }
 
     /// Whether its card has a gear.
     fn has_settings(self) -> bool {
-        !matches!(self, Mp4::UnmirroredCamera | Mp4::ForumNewFirst)
+        !matches!(
+            self,
+            Mp4::UnmirroredCamera | Mp4::ForumNewFirst | Mp4::AutomodContext
+        )
     }
 }
 
@@ -275,6 +285,10 @@ pub enum Setting {
 /// Hands the core what it decides, as prefs keeps them.
 pub fn apply(prefs: &Prefs) {
     backcord_core::picture::set_unmirrored(is_on(prefs, Mp4::UnmirroredCamera));
+    backcord_core::backcord_discord::message::set_automod_context(is_on(
+        prefs,
+        Mp4::AutomodContext,
+    ));
     let (servers, count) = local_fakes(prefs);
     *VERIFIED
         .write()
@@ -614,7 +628,7 @@ impl<'a> Page<'a> {
                     .view(self.cx.look),
                 );
             }
-            Mp4::UnmirroredCamera | Mp4::ForumNewFirst => {}
+            Mp4::UnmirroredCamera | Mp4::ForumNewFirst | Mp4::AutomodContext => {}
         }
         (tr(mp4.name()), tr(mp4.about()), options)
     }

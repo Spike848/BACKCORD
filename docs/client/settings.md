@@ -753,3 +753,15 @@ Local Blur and Auto Stream Proof on:
   subsorts, Quest Page Memory). They reach the core as
   `QuestInput::Questify` and `extras::set_quests_off`, at start too; see
   [Questify](../discord/quests.md#questify).
+
+### The "mp4" plug-ins
+
+`pages/mp4_plugins.rs` holds ten cards, each off unless turned on, kept in
+`layout.json` as `mp4_on` and `mp4_text` by key: Muted Mic Alert, Call
+Sleep Timer and Input Mode per Channel (Voice and calls; their clock is
+`mp4_voice.rs`, which ticks only while a call is on), Unmirrored Camera
+(Streams and camera), Sort Friends by Date (People and friends), Change
+HypeSquad, Fake Connections and Local Fakes (Profile and Nitro), Forum New
+First and AutoMod Context (Servers and lists). Change HypeSquad is the only
+one that asks Discord for anything (`POST` or `DELETE /hypesquad/online`).
+AutoMod Context links an alert only when it carries its server's id.

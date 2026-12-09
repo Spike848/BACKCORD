@@ -583,7 +583,7 @@ impl Feed {
                 turns: 0,
                 flip: !UNMIRRORED.load(Ordering::Relaxed),
             };
-            sink(picture, turn)
+            sink(picture, turn);
         }
     }
 

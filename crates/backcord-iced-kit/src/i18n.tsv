@@ -8813,3 +8813,6 @@ Forum New First	Forum: prima i nuovi
 In a forum, new posts and posts with replies you haven't read come before the rest, and a New only button over the posts shows just those.	In un forum, i post nuovi e quelli con risposte che non hai letto vengono prima degli altri, e un pulsante Solo nuovi sopra i post mostra solo quelli.
 New only	Solo nuovi
 No new posts or replies.	Nessun post nuovo e nessuna risposta nuova.
+AutoMod Context	Contesto AutoMod
+AutoMod's alerts get a link over the words flagged that jumps to the messages around them in the channel where it happened.	Gli avvisi di AutoMod hanno un link sopra le parole segnalate che salta ai messaggi attorno, nel canale dove è successo.
+Jump to the messages around it	Salta ai messaggi attorno
