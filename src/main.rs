@@ -45,6 +45,8 @@ mod captcha_window;
 #[cfg(feature = "desktop")]
 mod mq7_thumbar;
 #[cfg(all(windows, feature = "desktop"))]
+mod mq10_material;
+#[cfg(all(windows, feature = "desktop"))]
 mod overlay_window;
 #[cfg(feature = "desktop")]
 mod sysplus_awake;

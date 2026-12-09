@@ -243,6 +243,15 @@ impl backcord_iced::Desktop for Shell {
         let _ = window;
     }
 
+    fn window_material(&self, window: &dyn backcord_iced::Window, material: u8, dark: bool) {
+        #[cfg(windows)]
+        if let Some(window) = win32(window) {
+            crate::mq10_material::set(window, material, dark);
+        }
+        #[cfg(not(windows))]
+        let _ = (window, material, dark);
+    }
+
     fn round_window(
         &self,
         window: &dyn backcord_iced::Window,

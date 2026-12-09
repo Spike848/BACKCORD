@@ -1,0 +1,61 @@
+//! Window Material on Windows 11: the system backdrop (Mica, Acrylic or
+//! Tabbed) behind the window, which BACKCORD made see-through as it
+//! started (`backcord-iced/src/mq10.rs`), with the frame stretched over
+//! all of it so the backdrop fills the client area too. Before Windows 11
+//! 22H2 the attribute isn't there and the window stays as it was.
+
+use std::ffi::c_void;
+
+use windows_sys::Win32::{Foundation::HWND, Graphics::Dwm::DwmSetWindowAttribute};
+
+/// `DWMWA_SYSTEMBACKDROP_TYPE` and `DWMWA_USE_IMMERSIVE_DARK_MODE`.
+const SYSTEMBACKDROP_TYPE: u32 = 38;
+const IMMERSIVE_DARK_MODE: u32 = 20;
+
+/// `MARGINS`, which windows-sys keeps behind a feature of its own.
+#[repr(C)]
+struct Margins {
+    left: i32,
+    right: i32,
+    top: i32,
+    bottom: i32,
+}
+
+#[link(name = "dwmapi", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn DwmExtendFrameIntoClientArea(window: *mut c_void, margins: *const Margins) -> i32;
+}
+
+/// Gives `window` the backdrop `kind` (2 Mica, 3 Acrylic, 4 Tabbed), in
+/// its dark or light version.
+pub fn set(window: HWND, kind: u8, dark: bool) {
+    let kind = i32::from(kind);
+    let dark = i32::from(dark);
+    let margins = Margins {
+        left: -1,
+        right: -1,
+        top: -1,
+        bottom: -1,
+    };
+    // SAFETY: the handle is the window's, alive while iced runs this; each
+    // attribute is read from the i32 passed, of its size, and the margins
+    // from the struct passed.
+    let result = unsafe {
+        DwmSetWindowAttribute(
+            window,
+            IMMERSIVE_DARK_MODE,
+            (&raw const dark).cast(),
+            std::mem::size_of_val(&dark) as u32,
+        );
+        DwmExtendFrameIntoClientArea(window as *mut c_void, &raw const margins);
+        DwmSetWindowAttribute(
+            window,
+            SYSTEMBACKDROP_TYPE,
+            (&raw const kind).cast(),
+            std::mem::size_of_val(&kind) as u32,
+        )
+    };
+    if result != 0 {
+        tracing::debug!(result, "Windows did not take the window's material");
+    }
+}

@@ -1979,6 +1979,7 @@ impl Tracker {
         if let Some(favorites) = crate::favorites::read(encoded) {
             self.set_favorites(favorites);
         }
+        crate::mq10_client_theme::learn(encoded);
     }
 
     /// The Favorites as the settings hold them, or as this session just

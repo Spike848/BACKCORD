@@ -87,6 +87,8 @@ mod mq6;
 mod mq7;
 mod mq8b;
 mod mq9;
+mod mq10;
+mod mq10_pad;
 mod slot;
 mod sysplus_awake;
 mod sysplus_safe;

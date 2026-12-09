@@ -72,6 +72,7 @@ pub use pages::mq6_plugins;
 pub use pages::mq7_plugins;
 pub use pages::mq8b_plugins;
 pub use pages::mq9_plugins;
+pub use pages::mq10_plugins;
 pub use pages::people_plus;
 pub use pages::presence_plugins;
 pub use pages::profile_plugins;
@@ -1672,7 +1673,9 @@ impl<'a> Page<'a> {
         .id(iced::widget::Id::new(PAGE))
         .style(scrollbar(theme))
         .height(Length::Fill);
-        let panel = theme.panel;
+        // Settings Theme's gradient behind the card, its grounds over it.
+        let themed = crate::mq10::settings_ground(self.cx);
+        let panel = crate::mq10::over_ground(theme.panel, themed.is_some());
         let radius = crate::sheet::RADIUS;
         let content = container(column![header, body])
             .width(Length::Fill)
@@ -1680,7 +1683,7 @@ impl<'a> Page<'a> {
             .style(move |_| {
                 crate::style::rounded(panel, crate::style::corners([0.0, radius, radius, 0.0]))
             });
-        let chat = theme.chat;
+        let chat = crate::mq10::over_ground(theme.chat, themed.is_some());
         let card = row![
             container(self.nav())
                 .width(NAV)
@@ -1699,6 +1702,16 @@ impl<'a> Page<'a> {
                 Some(extra) => self.extra_dialog(extra),
                 None => iced::widget::Space::new().into(),
             };
+        let card: Element<'a, Message> = match themed {
+            Some(ground) => container(card)
+                .style(move |_| container::Style {
+                    background: Some(ground),
+                    border: iced::Border::default().rounded(radius),
+                    ..Default::default()
+                })
+                .into(),
+            None => card.into(),
+        };
         let card: Element<'a, Message> = iced::widget::stack![card, extra].into();
         // An account's dialog, or the question before signing out.
         let over = if ACCOUNT_PAGES.contains(&section) {
