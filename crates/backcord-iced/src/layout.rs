@@ -1244,6 +1244,10 @@ pub struct Prefs {
     /// settings as written, by key.
     pub mp6_on: BTreeMap<String, bool>,
     pub mp6_text: BTreeMap<String, String>,
+    /// The system tools of `settings/pages/mq11_plugins.rs`: on, and their
+    /// settings as written, by key.
+    pub mq11_on: BTreeMap<String, bool>,
+    pub mq11_text: BTreeMap<String, String>,
 }
 
 /// When GIFs, animated emoji and stickers play, as Messages' choice.
@@ -1712,6 +1716,8 @@ impl Layout {
     /// version) loses only itself, not every other setting.
     pub fn read(root: &Path) -> Self {
         flush(root);
+        // Startup Integrity Check's copy, when the file is missing or broken.
+        backcord_core::mq11_integrity::restore_if_broken(root, LAYOUT);
         let Ok(bytes) = std::fs::read(root.join(LAYOUT)) else {
             return Self::default();
         };

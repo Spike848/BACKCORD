@@ -338,6 +338,7 @@ impl App {
             &self.layout.prefs,
         ));
         subscriptions.extend(crate::mp6::subscriptions(self));
+        subscriptions.extend(crate::mq11::subscriptions(self));
         if let Some(path) = control_file::path() {
             subscriptions.push(
                 Subscription::run_with(path, |path| control_file::commands(path.clone()))

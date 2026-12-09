@@ -199,6 +199,7 @@ impl App {
         }
         self.shell.tell = Some(tell);
         self.shell.pending_link = start.link;
+        let mq11_action = crate::mq11::take_start_action(self);
         self.shell.gpu_notice = start.gpu_failed;
         self.shell.crash_report = start.crash_report;
         self.shell.fixed_size = start.fixed_size;
@@ -229,9 +230,13 @@ impl App {
             tracing::info!("started in the tray");
             // Nobody is looking, which the core takes for granted otherwise.
             self.client.dispatch(Action::WindowFocused(false));
-            return Task::batch([heard, after(RELEASE_AFTER, Message::Shell(Event::Release))]);
+            return Task::batch([
+                heard,
+                mq11_action,
+                after(RELEASE_AFTER, Message::Shell(Event::Release)),
+            ]);
         }
-        Task::batch([heard, chat_window, self.open_window()])
+        Task::batch([heard, chat_window, mq11_action, self.open_window()])
     }
 
     pub fn shell_event(&mut self, event: Event) -> Task<Message> {
@@ -596,6 +601,12 @@ impl App {
                     Action::RemoveFriendRequest(user)
                 });
                 self.sync()
+            }
+            Heard::Launched {
+                link: Some(link), ..
+            } if crate::mq11::is_action(&link) => {
+                // Command-Line Actions: a command, not a window to show.
+                crate::mq11::update(self, crate::mq11::Event::Run(link))
             }
             Heard::Launched { token, link } => {
                 tracing::info!("BACKCORD started again; showing the window");

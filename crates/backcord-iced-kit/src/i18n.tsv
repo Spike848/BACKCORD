@@ -9053,3 +9053,56 @@ Save Cover	Salva copertina
 Pick Colour	Preleva colore
 {} copied	{} copiato
 Click a point of the picture to copy its colour	Clicca un punto dell'immagine per copiarne il colore
+Command-Line Actions	Azioni da riga di comando
+Authenticator	Autenticatore
+Memory Ceiling	Tetto di memoria
+Startup Integrity Check	Verifica integrità all'avvio
+VLESS Tunnel	Tunnel VLESS
+Lets other apps and scripts act on the running BACKCORD from the command line: backcord --toggle-mic, --toggle-deafen, --toggle-vad, --disconnect or --run-shortcut with any keybind's action.	Permette ad altre app e script di comandare il BACKCORD aperto dalla riga di comando: backcord --toggle-mic, --toggle-deafen, --toggle-vad, --disconnect o --run-shortcut con l'azione di qualsiasi scorciatoia.
+Keeps your two-factor (TOTP) keys and shows their 6-digit codes with the seconds left, each copied with a click, as an authenticator app does.	Conserva le tue chiavi a due fattori (TOTP) e ne mostra i codici a 6 cifre con i secondi rimasti, ognuno copiabile con un clic, come un'app di autenticazione.
+Watches BACKCORD's memory and its peak against a ceiling you set: over it, BACKCORD hands memory back to the system, and on Windows a hard ceiling can hold it there.	Controlla la memoria di BACKCORD e il suo picco rispetto a un tetto che scegli tu: oltre il tetto BACKCORD restituisce memoria al sistema, e su Windows un tetto rigido può tenerla lì.
+Keeps a SHA-256-checked copy of your settings file, and at start puts it back if the file is missing, empty or broken. backcord --repair puts it back on demand.	Tiene una copia del file delle impostazioni verificata con SHA-256 e all'avvio la rimette se il file manca, è vuoto o rovinato. backcord --repair la rimette quando vuoi.
+Reaches Discord through your own VLESS server where your provider blocks it: BACKCORD starts Xray-core with your vless:// link and goes through it, from the next start.	Raggiunge Discord attraverso il tuo server VLESS dove il provider lo blocca: BACKCORD avvia Xray-core con il tuo link vless:// e passa da lì, dal prossimo avvio.
+Mute or unmute the microphone	Silenzia o riattiva il microfono
+Deafen or undeafen	Disattiva o riattiva l'audio
+Switch between push to talk and voice activity	Passa tra push to talk e attività vocale
+Leave the call	Esci dalla chiamata
+Turn the camera on or off in a call	Accendi o spegni la videocamera in chiamata
+Bring the window to the front	Porta la finestra in primo piano
+Run any keybind's action	Esegui l'azione di qualsiasi scorciatoia
+--run-shortcut takes a keybind's action by name, such as toggle_mute, toggle_stream_proof, toggle_camera, save_clip or show_window. Without a BACKCORD running, the command starts one and acts once it's open. Off, a running BACKCORD ignores these commands. --minimized starts in the tray as --background does, and --demo opens the preview with sample data.	--run-shortcut prende l'azione di una scorciatoia per nome, come toggle_mute, toggle_stream_proof, toggle_camera, save_clip o show_window. Se BACKCORD non è aperto, il comando lo avvia e agisce appena è pronto. Da spento, il BACKCORD aperto ignora questi comandi. --minimized avvia nell'area di notifica come --background, e --demo apre l'anteprima con dati di esempio.
+CODES	CODICI
+No keys yet.	Ancora nessuna chiave.
+{} s	{} s
+ADD A KEY	AGGIUNGI UNA CHIAVE
+Name, such as GitHub	Nome, per esempio GitHub
+Secret key, or an otpauth:// link	Chiave segreta, o un link otpauth://
+The secret is the setup key a site shows beside its QR code. The keys are kept in BACKCORD's settings file on this PC, unencrypted, as a phone app keeps them: anyone with that file can make your codes.	La chiave segreta è la chiave di configurazione che un sito mostra accanto al codice QR. Le chiavi restano nel file delle impostazioni di BACKCORD su questo PC, non cifrate, come le tiene un'app sul telefono: chi ha quel file può generare i tuoi codici.
+That isn't a key: paste the setup key in letters A-Z and digits 2-7, or an otpauth://totp link.	Questa non è una chiave: incolla la chiave di configurazione (lettere A-Z e cifre 2-7) o un link otpauth://totp.
+CEILING	TETTO
+MB, such as 400	MB, per esempio 400
+Hard ceiling (Windows)	Tetto rigido (Windows)
+Now {} MB, peak {} MB	Ora {} MB, picco {} MB
+Checked every 5 seconds. Over the ceiling, BACKCORD hands back the memory it isn't using, and tells you once when its peak goes past it. The hard ceiling makes Windows page out whatever is over it, which can slow BACKCORD down. backcord --peak-mb N sets a ceiling for one run, and on closing ends with an error if the peak went past it.	Controllato ogni 5 secondi. Oltre il tetto BACKCORD restituisce la memoria che non usa e ti avvisa una volta quando il picco lo supera. Il tetto rigido fa spostare a Windows su disco ciò che lo supera, e può rallentare BACKCORD. backcord --peak-mb N imposta un tetto per un solo avvio e alla chiusura termina con un errore se il picco l'ha superato.
+The peak, {} MB, went past the ceiling of {} MB.	Il picco, {} MB, ha superato il tetto di {} MB.
+The peak, {} MB, is under the ceiling of {} MB.	Il picco, {} MB, è sotto il tetto di {} MB.
+BACKCORD's memory peaked at {} MB, over its ceiling of {} MB.	La memoria di BACKCORD ha raggiunto un picco di {} MB, oltre il tetto di {} MB.
+COPY	COPIA
+No copy yet.	Ancora nessuna copia.
+Copy Now	Copia ora
+Copy made at {}, SHA-256 {}…	Copia fatta alle {}, SHA-256 {}…
+A copy of layout.json, which holds your settings, is made at each start and with Copy Now, with its SHA-256 beside it. When BACKCORD starts and the file is missing, empty or not readable, the copy is put back if its SHA-256 still matches. Turning this off deletes the copy.	Una copia di layout.json, che contiene le tue impostazioni, viene fatta a ogni avvio e con Copia ora, con accanto il suo SHA-256. Se all'avvio il file manca, è vuoto o illeggibile, la copia viene rimessa se il suo SHA-256 corrisponde ancora. Spegnendo questa funzione la copia viene eliminata.
+layout.json isn't readable; the copy is left as it was	layout.json non è leggibile; la copia resta com'era
+SERVER	SERVER
+XRAY-CORE	XRAY-CORE
+Path to xray.exe (empty: xray on the PATH)	Percorso di xray.exe (vuoto: xray nel PATH)
+Local port (empty: 10808)	Porta locale (vuoto: 10808)
+Takes effect at the next start, in place of Security's proxy. Get Xray-core from its project's releases; BACKCORD writes its config to vless-tunnel.json in its data folder, starts it with a SOCKS5 door on this PC only, and stops it on closing. Messages, pictures and the gateway go through it; voice may not.	Vale dal prossimo avvio, al posto del proxy di Sicurezza. Scarica Xray-core dalle release del suo progetto; BACKCORD scrive la configurazione in vless-tunnel.json nella sua cartella dati, lo avvia con un ingresso SOCKS5 solo su questo PC e lo chiude all'uscita. Messaggi, immagini e gateway ci passano; la voce potrebbe no.
+Xray is running; Discord goes through it.	Xray è attivo; Discord passa da lì.
+Xray didn't start: {}	Xray non è partito: {}
+the link doesn't start with vless://	il link non inizia con vless://
+the link has no id@server	il link non ha id@server
+the link's server has no port	il server del link non ha la porta
+the link's port isn't a number	la porta del link non è un numero
+the link has no id, server or port	il link non ha id, server o porta
+the local port isn't a number from 1 to 65535	la porta locale non è un numero da 1 a 65535

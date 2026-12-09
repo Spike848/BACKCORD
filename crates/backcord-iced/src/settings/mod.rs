@@ -64,6 +64,7 @@ pub use pages::mp3_plugins;
 pub use pages::mp4_plugins;
 pub use pages::mp5_plugins;
 pub use pages::mp6_plugins;
+pub use pages::mq11_plugins;
 pub use pages::people_plus;
 pub use pages::presence_plugins;
 pub use pages::profile_plugins;
@@ -2006,4 +2007,11 @@ pub struct Build {
     pub summary: String,
     /// Its version, such as `0.4.1` or `0.5.0-nightly.20261107.12`.
     pub version: String,
+}
+
+impl Settings {
+    /// The plugin whose settings' dialog is open (`mq11.rs`'s clock).
+    pub fn mq11_extra(&self) -> Option<pages::Extra> {
+        self.extra
+    }
 }
