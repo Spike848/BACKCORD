@@ -395,3 +395,70 @@ fn reply_from_search_starts_the_reply_in_the_results_chat() {
         "replying to it"
     );
 }
+
+#[test]
+fn a_sticker_picked_waits_over_the_composer_until_sent() {
+    use backcord_core::chat::{Command, DiscordCommand, Event, Sticker, StickerCollection};
+    let (mut app, _folder) = in_general();
+    app.client
+        .apply(Event::StickerPacks(Ok(vec![StickerCollection {
+            id: "1".into(),
+            name: "Wumpus".into(),
+            stickers: vec![Sticker {
+                id: "7".into(),
+                name: "Party".into(),
+                format: 1,
+                picture: "https://cdn.discordapp.com/stickers/7.png?size=96".into(),
+                usable: true,
+            }],
+        }])));
+    let sticker_sent = |app: &App| {
+        app.client.sent.iter().any(|command| {
+            matches!(
+                command,
+                Command::Discord(DiscordCommand::SendSticker { id, .. }) if id == "7"
+            )
+        })
+    };
+    let pick = |app: &mut App| {
+        let _ = crate::picker::open_picker(
+            app,
+            crate::picker::Target::Composer,
+            crate::picker::Tab::Stickers,
+        );
+        let index = (0..16)
+            .find(|index| {
+                app.win
+                    .picker
+                    .get()
+                    .and_then(|picker| picker.sticker_at(*index))
+                    .is_some_and(|(id, ..)| id == "7")
+            })
+            .expect("the sticker's tile");
+        let _ = app.update(Message::Picker(crate::picker::Event::Pick(index)));
+    };
+    turn_on(&mut app, Switch::StickerPreview);
+    pick(&mut app);
+    assert!(!sticker_sent(&app), "it waits");
+    assert!(!app.win.picker.is_open());
+    assert_eq!(
+        app.composer
+            .mp1_sticker
+            .as_ref()
+            .map(|sticker| sticker.name.as_str()),
+        Some("Party")
+    );
+    assert!(shows(&app, "Party"), "over the composer");
+    // The X takes it away; picked again, Enter sends it.
+    let _ = app.update(Message::Mp1(crate::mp1::Event::DropSticker));
+    assert!(app.composer.mp1_sticker.is_none());
+    pick(&mut app);
+    enter_again(&mut app);
+    assert!(sticker_sent(&app));
+    assert!(app.composer.mp1_sticker.is_none());
+    // Off, a pick goes at once.
+    app.layout.prefs.mp1_on.clear();
+    app.client.sent.clear();
+    pick(&mut app);
+    assert!(sticker_sent(&app));
+}
