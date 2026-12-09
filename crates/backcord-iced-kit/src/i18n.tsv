@@ -8798,3 +8798,14 @@ You're now in HypeSquad Brilliance.	Ora sei in HypeSquad Brilliance.
 You're now in HypeSquad Balance.	Ora sei in HypeSquad Balance.
 You left HypeSquad.	Hai lasciato HypeSquad.
 Couldn't change your HypeSquad house: {}	Impossibile cambiare la tua casa HypeSquad: {}
+Fake Connections	Connessioni finte
+Adds connected accounts you make up (Steam, Spotify, GitHub and the rest) to your own profile. Only you see them, in BACKCORD on this computer.	Aggiunge al tuo profilo account collegati inventati (Steam, Spotify, GitHub e gli altri). Li vedi solo tu, in BACKCORD su questo computer.
+Local Fakes	Finti locali
+Shows the servers you choose as verified, and the number of friend requests you like on the Requests row. Only on your screen: nothing is sent to Discord.	Mostra come verificati i server che scegli, e il numero di richieste di amicizia che vuoi sulla riga Richieste. Solo sul tuo schermo: nulla viene inviato a Discord.
+ACCOUNTS	ACCOUNT
+Each as service:name, apart by commas. Services: steam, spotify, github, youtube, twitch, xbox, playstation, battlenet, reddit, twitter, tiktok, instagram, facebook, epicgames, riotgames, bluesky, roblox, paypal, ebay, crunchyroll, mastodon, domain.	Ognuno come servizio:nome, separati da virgole. Servizi: steam, spotify, github, youtube, twitch, xbox, playstation, battlenet, reddit, twitter, tiktok, instagram, facebook, epicgames, riotgames, bluesky, roblox, paypal, ebay, crunchyroll, mastodon, domain.
+They show under Connections on your own profile, after your real ones.	Compaiono sotto Connessioni nel tuo profilo, dopo quelle vere.
+VERIFIED SERVERS	SERVER VERIFICATI
+Server IDs, apart by commas: each shows the verified tick by its name over its channels. Copy ID is in a server's menu with Developer Mode on.	ID dei server, separati da virgole: ognuno mostra la spunta di verifica accanto al nome sopra i canali. Copia ID è nel menu del server con la Modalità sviluppatore attiva.
+FRIEND REQUESTS SHOWN	RICHIESTE DI AMICIZIA MOSTRATE
+The number on the Requests row of the DM list; empty, the real one. Fake Nitro months are Badge Spoofer's Nitro badges.	Il numero sulla riga Richieste della lista DM; vuoto, quello vero. I mesi di Nitro finti sono i badge Nitro di Badge Spoofer.

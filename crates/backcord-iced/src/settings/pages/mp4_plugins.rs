@@ -21,6 +21,8 @@ pub enum Mp4 {
     UnmirroredCamera,
     SortFriendsByDate,
     ChangeHypesquad,
+    FakeConnections,
+    LocalFakes,
 }
 
 /// Call Sleep Timer's minutes, as chosen; [SLEEP_DEFAULT] unless set.
@@ -34,13 +36,15 @@ pub const ALERT_LEVEL: &str = "muted_alert_level";
 pub const INPUT_MODE: &str = "input_mode:";
 
 impl Mp4 {
-    pub const ALL: [Mp4; 6] = [
+    pub const ALL: [Mp4; 8] = [
         Mp4::MutedMicAlert,
         Mp4::SleepTimer,
         Mp4::InputModePerChannel,
         Mp4::UnmirroredCamera,
         Mp4::SortFriendsByDate,
         Mp4::ChangeHypesquad,
+        Mp4::FakeConnections,
+        Mp4::LocalFakes,
     ];
 
     /// Its key in mp4_on.
@@ -52,6 +56,8 @@ impl Mp4 {
             Mp4::UnmirroredCamera => "unmirrored_camera",
             Mp4::SortFriendsByDate => "sort_friends_by_date",
             Mp4::ChangeHypesquad => "change_hypesquad",
+            Mp4::FakeConnections => "fake_connections",
+            Mp4::LocalFakes => "local_fakes",
         }
     }
 
@@ -63,6 +69,8 @@ impl Mp4 {
             Mp4::UnmirroredCamera => "Unmirrored Camera",
             Mp4::SortFriendsByDate => "Sort Friends by Date",
             Mp4::ChangeHypesquad => "Change HypeSquad",
+            Mp4::FakeConnections => "Fake Connections",
+            Mp4::LocalFakes => "Local Fakes",
         }
     }
 
@@ -83,6 +91,12 @@ impl Mp4 {
             Mp4::ChangeHypesquad => {
                 "Puts your account in the HypeSquad house you choose (Bravery, Brilliance or Balance), or takes it out of HypeSquad, from this card's settings. It's your real badge, which everyone sees."
             }
+            Mp4::FakeConnections => {
+                "Adds connected accounts you make up (Steam, Spotify, GitHub and the rest) to your own profile. Only you see them, in BACKCORD on this computer."
+            }
+            Mp4::LocalFakes => {
+                "Shows the servers you choose as verified, and the number of friend requests you like on the Requests row. Only on your screen: nothing is sent to Discord."
+            }
             Mp4::SortFriendsByDate => {
                 "Lists your friends by when you became friends rather than by name, with the date on each, and shows on friend requests when they were sent."
             }
@@ -94,7 +108,7 @@ impl Mp4 {
             Mp4::MutedMicAlert | Mp4::SleepTimer | Mp4::InputModePerChannel => PluginGroup::Voice,
             Mp4::UnmirroredCamera => PluginGroup::Streams,
             Mp4::SortFriendsByDate => PluginGroup::People,
-            Mp4::ChangeHypesquad => PluginGroup::Profile,
+            Mp4::ChangeHypesquad | Mp4::FakeConnections | Mp4::LocalFakes => PluginGroup::Profile,
         }
     }
 
@@ -165,6 +179,74 @@ pub fn friend_date(prefs: &Prefs, since: Option<u64>) -> String {
     }
 }
 
+/// Fake Connections' accounts as written: service:name, apart by commas.
+pub const FAKE_CONNECTIONS: &str = "fake_connections";
+/// Local Fakes: the ids of the servers shown verified, apart by commas, and
+/// the number of friend requests shown.
+pub const FAKE_VERIFIED: &str = "fake_verified_servers";
+pub const FAKE_REQUESTS: &str = "fake_request_count";
+
+/// The accounts Fake Connections adds to this account's own profile: each
+/// service:name written, a line or a comma apart.
+pub fn fake_connections(prefs: &Prefs) -> Vec<backcord_core::chat::ProfileConnection> {
+    if !is_on(prefs, Mp4::FakeConnections) {
+        return Vec::new();
+    }
+    text(prefs, FAKE_CONNECTIONS)
+        .split([',', '\n'])
+        .filter_map(|part| {
+            let (kind, name) = part.split_once(':')?;
+            let (kind, name) = (kind.trim().to_lowercase(), name.trim());
+            (!kind.is_empty() && !name.is_empty()).then(|| backcord_core::chat::ProfileConnection {
+                kind,
+                name: name.to_owned(),
+                verified: true,
+                url: None,
+                since: None,
+            })
+        })
+        .collect()
+}
+
+/// Local Fakes, as the lists read them: the servers shown verified, and
+/// the friend requests counted, while it's on.
+static VERIFIED: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
+static REQUESTS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
+
+/// Whether Local Fakes shows the server with this room-list id verified.
+pub fn fake_verified(server: &str) -> bool {
+    let verified = VERIFIED
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    !verified.is_empty()
+        && verified
+            .iter()
+            .any(|id| server == id || server.rsplit(':').next() == Some(id.as_str()))
+}
+
+/// The friend requests Local Fakes counts, if it says.
+pub fn fake_requests() -> Option<u64> {
+    u64::try_from(REQUESTS.load(std::sync::atomic::Ordering::Relaxed)).ok()
+}
+
+/// What Local Fakes is set to in prefs: its servers and its count.
+fn local_fakes(prefs: &Prefs) -> (Vec<String>, i64) {
+    if !is_on(prefs, Mp4::LocalFakes) {
+        return (Vec::new(), -1);
+    }
+    let servers = text(prefs, FAKE_VERIFIED)
+        .split([',', ' ', '\n'])
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let count = text(prefs, FAKE_REQUESTS)
+        .trim()
+        .parse::<u32>()
+        .map_or(-1, i64::from);
+    (servers, count)
+}
+
 /// What a dialog's button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
@@ -185,6 +267,11 @@ pub enum Setting {
 /// Hands the core what it decides, as prefs keeps them.
 pub fn apply(prefs: &Prefs) {
     backcord_core::picture::set_unmirrored(is_on(prefs, Mp4::UnmirroredCamera));
+    let (servers, count) = local_fakes(prefs);
+    *VERIFIED
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = servers;
+    REQUESTS.store(count, std::sync::atomic::Ordering::Relaxed);
 }
 
 pub fn set(setting: Setting, cx: &mut Cx<'_>) {
@@ -217,6 +304,8 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
         }
     }
     apply(&cx.layout.prefs);
+    // The lists show Local Fakes and Sort Friends by Date.
+    cx.request(crate::ctx::Request::Changed(crate::ctx::Pref::Lists));
     *cx.dirty = true;
 }
 
@@ -431,6 +520,54 @@ impl<'a> Page<'a> {
                     },
                 ));
             }
+            Mp4::FakeConnections => {
+                options.push(form::heading(theme, tr("ACCOUNTS")));
+                options.push(
+                    form::field(
+                        theme,
+                        FAKE_CONNECTIONS,
+                        "steam:Gabe, github:octocat, spotify:Me",
+                        text(prefs, FAKE_CONNECTIONS),
+                    )
+                    .on_input(move |typed| set_text(FAKE_CONNECTIONS, typed))
+                    .into(),
+                );
+                options.push(form::note(
+                    theme,
+                    tr("Each as service:name, apart by commas. Services: steam, spotify, github, youtube, twitch, xbox, playstation, battlenet, reddit, twitter, tiktok, instagram, facebook, epicgames, riotgames, bluesky, roblox, paypal, ebay, crunchyroll, mastodon, domain."),
+                ));
+                options.push(form::note(
+                    theme,
+                    tr("They show under Connections on your own profile, after your real ones."),
+                ));
+            }
+            Mp4::LocalFakes => {
+                options.push(form::heading(theme, tr("VERIFIED SERVERS")));
+                options.push(
+                    form::field(
+                        theme,
+                        FAKE_VERIFIED,
+                        "123456789012345678, 987654321098765432",
+                        text(prefs, FAKE_VERIFIED),
+                    )
+                    .on_input(move |typed| set_text(FAKE_VERIFIED, typed))
+                    .into(),
+                );
+                options.push(form::note(
+                    theme,
+                    tr("Server IDs, apart by commas: each shows the verified tick by its name over its channels. Copy ID is in a server's menu with Developer Mode on."),
+                ));
+                options.push(form::heading(theme, tr("FRIEND REQUESTS SHOWN")));
+                options.push(
+                    form::field(theme, FAKE_REQUESTS, "12", text(prefs, FAKE_REQUESTS))
+                        .on_input(move |typed| set_text(FAKE_REQUESTS, typed))
+                        .into(),
+                );
+                options.push(form::note(
+                    theme,
+                    tr("The number on the Requests row of the DM list; empty, the real one. Fake Nitro months are Badge Spoofer's Nitro badges."),
+                ));
+            }
             Mp4::SortFriendsByDate => {
                 options.push(form::heading(theme, tr("ORDER")));
                 let oldest = text(prefs, FRIENDS_ORDER) == "old";
@@ -496,6 +633,38 @@ mod tests {
         assert_eq!(keys.len(), Mp4::ALL.len(), "a key each");
         prefs.mp4_on.insert(Mp4::SleepTimer.key().into(), true);
         assert!(is_on(&prefs, Mp4::SleepTimer));
+    }
+
+    #[test]
+    fn fakes_are_read_only_while_their_plugin_is_on() {
+        let mut prefs = Prefs::default();
+        prefs.mp4_text.insert(
+            FAKE_CONNECTIONS.into(),
+            "Steam: Gabe, github:octocat,nothing, :x, spotify:".into(),
+        );
+        prefs.mp4_text.insert(FAKE_VERIFIED.into(), "10, 20".into());
+        prefs.mp4_text.insert(FAKE_REQUESTS.into(), " 7 ".into());
+        assert!(fake_connections(&prefs).is_empty(), "off unless on");
+        assert_eq!(local_fakes(&prefs), (Vec::new(), -1));
+        prefs.mp4_on.insert(Mp4::FakeConnections.key().into(), true);
+        prefs.mp4_on.insert(Mp4::LocalFakes.key().into(), true);
+        let made: Vec<(String, String)> = fake_connections(&prefs)
+            .into_iter()
+            .map(|connection| (connection.kind, connection.name))
+            .collect();
+        assert_eq!(
+            made,
+            [
+                ("steam".to_owned(), "Gabe".to_owned()),
+                ("github".to_owned(), "octocat".to_owned())
+            ]
+        );
+        assert_eq!(
+            local_fakes(&prefs),
+            (vec!["10".to_owned(), "20".to_owned()], 7)
+        );
+        prefs.mp4_text.insert(FAKE_REQUESTS.into(), "many".into());
+        assert_eq!(local_fakes(&prefs).1, -1, "not a number: the real count");
     }
 
     #[test]
