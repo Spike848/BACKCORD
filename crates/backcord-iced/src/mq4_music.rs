@@ -191,12 +191,13 @@ pub fn tidal_words(page: &[u8]) -> Option<String> {
 
 /// `words` as a query's value in an address.
 fn encoded(words: &str) -> String {
+    use std::fmt::Write as _;
     let mut out = String::with_capacity(words.len());
     for byte in words.bytes() {
         if byte.is_ascii_alphanumeric() || b"-._".contains(&byte) {
             out.push(char::from(byte));
         } else {
-            out.push_str(&format!("%{byte:02X}"));
+            write!(out, "%{byte:02X}").ok();
         }
     }
     out

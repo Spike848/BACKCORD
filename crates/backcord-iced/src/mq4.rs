@@ -204,7 +204,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             say(app, PREVIEW_LOADING, link.clone());
             Task::perform(crate::mq4_music::fetch(link.clone()), move |came| {
-                Message::Mq4(Event::PreviewCame(link.clone(), came))
+                Message::Mq4(Event::PreviewCame(link, came))
             })
         }
         Event::PreviewCame(link, came) => {
@@ -281,12 +281,13 @@ pub fn sync(app: &mut App) -> Task<Message> {
 
 /// `words` as a query's value in an address.
 fn encoded(words: &str) -> String {
+    use std::fmt::Write as _;
     let mut out = String::with_capacity(words.len());
     for byte in words.bytes() {
         if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
             out.push(char::from(byte));
         } else {
-            out.push_str(&format!("%{byte:02X}"));
+            write!(out, "%{byte:02X}").ok();
         }
     }
     out
@@ -500,8 +501,8 @@ async fn aurora_post(port: u16, body: String) -> Result<(), String> {
         stream.write_all(head.as_bytes()).await?;
         stream.write_all(body.as_bytes()).await?;
         // Its answer says nothing BACKCORD uses; read so the post isn't cut.
-        let mut answer = [0u8; 64];
-        let _ = stream.read(&mut answer).await;
+        let mut answer = Vec::new();
+        (&mut stream).take(4096).read_to_end(&mut answer).await.ok();
         std::io::Result::Ok(())
     };
     match tokio::time::timeout(Duration::from_secs(3), post).await {

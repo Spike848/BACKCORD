@@ -279,7 +279,7 @@ impl<'a> Page<'a> {
                 options.push(field(theme, prefs, AURORA_PORT, tr("Port (9088)")).into());
                 let said = text_of(prefs, mq4::AURORA_SAID);
                 if !said.is_empty() {
-                    options.push(small(t(said.to_owned())));
+                    options.push(small(t(said)));
                 }
                 options.push(form::note(
                     theme,

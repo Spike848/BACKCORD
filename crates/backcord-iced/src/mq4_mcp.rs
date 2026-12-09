@@ -57,7 +57,7 @@ impl Ask {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .take();
         if let Some(reply) = reply {
-            let _ = reply.send(answer);
+            reply.send(answer).ok();
         }
     }
 }
@@ -145,8 +145,8 @@ async fn respond(stream: &mut tokio::net::TcpStream, status: &str, body: &str) {
         "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
-    let _ = stream.write_all(answer.as_bytes()).await;
-    let _ = stream.shutdown().await;
+    stream.write_all(answer.as_bytes()).await.ok();
+    stream.shutdown().await.ok();
 }
 
 fn rpc_error(id: Value, code: i64, message: &str) -> Value {
