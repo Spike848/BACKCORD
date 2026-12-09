@@ -253,12 +253,29 @@ fn a_chat_window_shows_its_conversation_alone_and_keeps_its_own_place() {
         }),
     );
     crate::layout::flush(folder.path());
+    // What acts by itself among the newer plug-ins is on in the file too.
+    write_json(
+        &folder,
+        "layout.json",
+        &serde_json::json!({
+            "chatwin": true,
+            "auto_bump": true,
+            "keybinds": [],
+            "mp5_on": {"gift_redeem": true, "mention_shield": true},
+            "mp2_on": {"autosave_files": true, "greentext": true},
+        }),
+    );
     let before = std::fs::read(folder.path().join("layout.json")).expect("the layout");
     chatwin::set_child(Some(&room));
     let mut app = start(&folder, true);
     assert!(chatwin::is_child());
     assert!(!chatwin::on(&app.layout.prefs), "it opens no windows");
     assert_eq!(app.layout.prefs.auto_bump, Some(false), "nor bumps");
+    let prefs = &app.layout.prefs;
+    assert_ne!(prefs.mp5_on.get("gift_redeem"), Some(&true), "nor redeems");
+    assert_ne!(prefs.mp2_on.get("autosave_files"), Some(&true), "nor saves");
+    assert_eq!(prefs.mp5_on.get("mention_shield"), Some(&true), "what shows stays");
+    assert_eq!(prefs.mp2_on.get("greentext"), Some(&true));
     let _ = chatwin::start_child(&mut app);
     assert_eq!(app.shell.size, Some(Size::new(700.0, 500.0)));
     assert_eq!(app.shell.position, Some([30, 40]));

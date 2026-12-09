@@ -202,7 +202,9 @@ pub fn layout(mut layout: Layout) -> Layout {
 /// Collapsible UI's channel list and account card hidden), and nothing
 /// that acts by itself, which stays the main window's: keybinds, the
 /// automations, the presence and status plug-ins, the tools that listen,
-/// scheduled messages, Message Logger's log, the update check, sounds.
+/// scheduled messages, Message Logger's log, the update check, sounds,
+/// Gift Auto Redeem and Auto-Save Files (Discord Status and Voice State
+/// Export leave a chat window alone themselves, in `mp6.rs`).
 /// What changes how a message is written or sent stays as it is: Secret
 /// Guard, Undo Send and Confirm Mass Mentions among it.
 fn chat_layout(layout: &mut Layout) {
@@ -225,6 +227,13 @@ fn chat_layout(layout: &mut Layout) {
     prefs.scheduled_messages = Some(false);
     prefs.message_logger = Some(false);
     prefs.relationship_notifier = Some(false);
+    // A gift is redeemed once and a file saved once: by the main window.
+    prefs
+        .mp5_on
+        .remove(crate::settings::mp5_plugins::Mp5::GiftRedeem.key());
+    prefs
+        .mp2_on
+        .remove(crate::settings::mp2_plugins::Mp2::AutoSaveFiles.key());
     // Status Alerts and Keep Awake in Calls are the main window's too:
     // told once, asked of the desktop once.
     prefs.status_alerts = Some(false);

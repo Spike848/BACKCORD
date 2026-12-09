@@ -217,7 +217,7 @@ fn the_culprit_finder_asked_in_safe_mode_starts_at_the_next_start() {
 /// other families too, each with a key of its own for the culprit finder.
 #[test]
 fn safe_mode_turns_off_the_newer_plugins_too() {
-    const NEWER: [&str; 10] = [
+    const NEWER: [&str; 16] = [
         "Secret Guard",
         "Undo Send",
         "Confirm Mass Mentions",
@@ -228,6 +228,13 @@ fn safe_mode_turns_off_the_newer_plugins_too() {
         "Emoji Packs",
         "Twitch Emotes",
         "Pop Out Chat",
+        // One of each of the "mp" families.
+        "Animated Messages",
+        "Auto-Save Files",
+        "Confetti",
+        "Call Sleep Timer",
+        "Mass Mention Shield",
+        "Discord Status",
     ];
     let (mut app, _folder) = preview();
     for name in NEWER {
@@ -269,6 +276,16 @@ fn safe_mode_turns_off_the_newer_plugins_too() {
         Some(&true)
     );
     assert_eq!(crate::emojiplus::chosen(prefs), None);
+    for (family, key) in [
+        (&prefs.mp1_on, "animated_messages"),
+        (&prefs.mp2_on, "autosave_files"),
+        (&prefs.mp3_on, "confetti"),
+        (&prefs.mp4_on, "call_sleep_timer"),
+        (&prefs.mp5_on, "mention_shield"),
+        (&prefs.mp6_on, "discord_status"),
+    ] {
+        assert_ne!(family.get(key), Some(&true), "{key} is off");
+    }
 }
 
 /// Keep Awake in Calls is a card in Voice and calls, off as it starts;
