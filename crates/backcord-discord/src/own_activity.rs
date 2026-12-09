@@ -44,6 +44,20 @@ pub fn discord_pages() -> bool {
     DISCORD_PAGES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Stream Deck (Plugins) is on: the local RPC server also answers what
+/// Elgato's Discord plugin asks beyond mute and deafen (`rpc/mq4_deck.rs`).
+static STREAM_DECK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Turns Stream Deck's RPC commands on or off.
+pub fn stream_deck(on: bool) {
+    STREAM_DECK.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether Stream Deck's RPC commands are answered.
+pub fn stream_deck_on() -> bool {
+    STREAM_DECK.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Ignore Activities: the names kept off the profile, or with `only`, the
 /// only ones that show.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

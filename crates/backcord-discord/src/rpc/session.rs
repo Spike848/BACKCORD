@@ -11,8 +11,11 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 
 use super::{
     Assets, Incoming, KEPT_IMAGES, Shared, Transport, WAIT, asset_lookup, external_lookup,
-    normalize, snowflake, voice, web_address,
+    mq4_deck, normalize, snowflake, voice, web_address,
 };
+
+/// Stream Deck: how long the servers' soundboard sounds are waited for.
+const SOUNDS_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 use crate::service::{Live, RpcAsk, RpcVoice, Snapshot};
 
 /// What a client may ask.
@@ -47,6 +50,7 @@ impl From<anyhow::Error> for Refusal {
 
 const INVALID_COMMAND: u32 = 4002;
 const INVALID_EVENT: u32 = 4004;
+const INVALID_GUILD: u32 = 4003;
 const INVALID_CHANNEL: u32 = 4005;
 const INVALID_PERMISSIONS: u32 = 4006;
 const INVALID_CLIENTID: u32 = 4007;
@@ -242,6 +246,25 @@ impl Session {
                 .filter(|user| snowflake(user))
                 .map(|_| Value::Null)
                 .ok_or_else(|| Refusal::new(INVALID_USER, "Invalid user id")),
+            // Stream Deck: what Elgato's plugin asks besides.
+            (Access::App, "GET_GUILDS") if mq4_deck::on() => self
+                .may(&["rpc"])
+                .map(|()| mq4_deck::guilds(&self.context.snapshots.borrow())),
+            (Access::App, "GET_GUILD") if mq4_deck::on() => self.may(&["rpc"]).and_then(|()| {
+                args["guild_id"]
+                    .as_str()
+                    .and_then(|guild| mq4_deck::guild_of(&self.context.snapshots.borrow(), guild))
+                    .ok_or_else(|| Refusal::new(INVALID_GUILD, "Invalid guild id"))
+            }),
+            (Access::App, "GET_CHANNELS") if mq4_deck::on() => self.may(&["rpc"]).and_then(|()| {
+                args["guild_id"]
+                    .as_str()
+                    .and_then(|guild| mq4_deck::channels(&self.context.snapshots.borrow(), guild))
+                    .ok_or_else(|| Refusal::new(INVALID_GUILD, "Invalid guild id"))
+            }),
+            (Access::App, "SELECT_TEXT_CHANNEL") if mq4_deck::on() => self.select_text(args),
+            (Access::App, "GET_SOUNDBOARD_SOUNDS") if mq4_deck::on() => self.deck_sounds().await,
+            (Access::App, "PLAY_SOUNDBOARD_SOUND") if mq4_deck::on() => self.deck_play(args).await,
             _ => Err(Refusal::new(
                 INVALID_COMMAND,
                 format!("BACKCORD doesn't support {cmd}"),
@@ -602,6 +625,85 @@ impl Session {
                 "Request to select voice channel timed out",
             )),
         }
+    }
+
+    /// Stream Deck: opens a text channel or a DM in the window; with no
+    /// channel, nothing changes.
+    fn select_text(&self, args: &Value) -> Result<Value, Refusal> {
+        self.may(&["rpc"])?;
+        self.online()?;
+        let Some(channel) = args["channel_id"].as_str() else {
+            return Ok(Value::Null);
+        };
+        let snapshot = self.context.snapshots.borrow().clone();
+        let (link, channel) = mq4_deck::text_channel(&snapshot, channel)
+            .ok_or_else(|| Refusal::new(INVALID_CHANNEL, "Invalid channel id"))?;
+        self.context.bridge.ask(RpcAsk::OpenLink(link));
+        Ok(channel)
+    }
+
+    /// Stream Deck: Discord's own soundboard sounds and those of the
+    /// account's servers, which the gateway is asked for and given a
+    /// moment to answer.
+    async fn deck_sounds(&self) -> Result<Value, Refusal> {
+        self.may(&["rpc"])?;
+        self.online()?;
+        let guilds: Vec<String> = self
+            .context
+            .snapshots
+            .borrow()
+            .servers
+            .iter()
+            .filter(|server| !server.server.unavailable)
+            .map(|server| server.id.clone())
+            .collect();
+        let mut live = self.context.bridge.live();
+        let mut sounds: Vec<Value> =
+            tokio::time::timeout(WAIT, self.context.api.default_soundboard_sounds())
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_default()
+                .iter()
+                .map(mq4_deck::sound)
+                .collect();
+        let mut waiting = guilds.len();
+        if self.context.bridge.request_soundboard(guilds) {
+            let _ = tokio::time::timeout(SOUNDS_WAIT, async {
+                while waiting > 0 {
+                    match live.recv().await {
+                        Ok(Live::SoundboardSounds { sounds: listed, .. }) => {
+                            sounds.extend(listed.iter().map(mq4_deck::sound));
+                            waiting -= 1;
+                        }
+                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            })
+            .await;
+        }
+        Ok(Value::Array(sounds))
+    }
+
+    /// Stream Deck: plays a soundboard sound in the call this account is in.
+    async fn deck_play(&self, args: &Value) -> Result<Value, Refusal> {
+        self.may(&["rpc"])?;
+        self.online()?;
+        let sound =
+            mq4_deck::asked_sound(args).ok_or_else(|| Refusal::new(4000, "Invalid sound id"))?;
+        let channel = {
+            let snapshot = self.context.snapshots.borrow();
+            voice::own_channel(&snapshot).map(str::to_owned)
+        }
+        .ok_or_else(|| Refusal::new(INVALID_CHANNEL, "Not in a voice channel"))?;
+        tokio::time::timeout(
+            WAIT,
+            self.context.api.send_soundboard_sound(&channel, &sound),
+        )
+        .await
+        .context("Discord took too long")??;
+        Ok(Value::Null)
     }
 
     /// Mutes or deafens the call; BACKCORD's other voice settings stay its own.

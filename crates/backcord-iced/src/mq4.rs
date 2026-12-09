@@ -244,6 +244,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
 /// After each change: what they follow of the app's state.
 pub fn sync(app: &mut App) -> Task<Message> {
     backcord_core::backcord_discord::botlogin::list_dms(on(&app.layout.prefs, Mq4::DmById));
+    backcord_core::backcord_discord::own_activity::stream_deck(
+        on(&app.layout.prefs, Mq4::StreamDeck) && !crate::chatwin::is_child(),
+    );
     aurora_sync(app)
 }
 

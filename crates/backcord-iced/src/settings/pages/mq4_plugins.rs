@@ -27,15 +27,17 @@ pub enum Mq4 {
     DmById,
     Ocr,
     MusicPreview,
+    StreamDeck,
 }
 
 impl Mq4 {
-    pub const ALL: [Mq4; 5] = [
+    pub const ALL: [Mq4; 6] = [
         Mq4::AnimeSearch,
         Mq4::Aurora,
         Mq4::DmById,
         Mq4::Ocr,
         Mq4::MusicPreview,
+        Mq4::StreamDeck,
     ];
 
     /// Its key in `mq4_on`.
@@ -46,6 +48,7 @@ impl Mq4 {
             Mq4::DmById => "dm_by_id",
             Mq4::Ocr => "ocr",
             Mq4::MusicPreview => "music_preview",
+            Mq4::StreamDeck => "stream_deck",
         }
     }
 
@@ -56,6 +59,7 @@ impl Mq4 {
             Mq4::DmById => "DM by User ID",
             Mq4::Ocr => "Image Text (OCR)",
             Mq4::MusicPreview => "Music Previews",
+            Mq4::StreamDeck => "Stream Deck",
         }
     }
 
@@ -71,6 +75,9 @@ impl Mq4 {
             Mq4::Ocr => {
                 "Copy Text in Image, in a picture's menu, reads the text in it and copies it: read on this PC, by Windows' own reader or by Tesseract elsewhere."
             }
+            Mq4::StreamDeck => {
+                "Elgato's Discord plugin for Stream Deck already mutes and deafens through BACKCORD; this also answers its lists of servers and channels, opens a text channel, and lists and plays soundboard sounds."
+            }
             Mq4::MusicPreview => {
                 "Under a message with a Spotify, Apple Music, Deezer or Tidal link, Play Preview plays the song's 30-second preview here. Only the song's id goes to its service, with nothing of your account."
             }
@@ -85,6 +92,7 @@ impl Mq4 {
             Mq4::AnimeSearch | Mq4::Aurora => PluginGroup::Tools,
             Mq4::DmById => PluginGroup::People,
             Mq4::Ocr | Mq4::MusicPreview => PluginGroup::Media,
+            Mq4::StreamDeck => PluginGroup::Voice,
         }
     }
 
@@ -292,6 +300,12 @@ impl<'a> Page<'a> {
                 }
             }
             Mq4::MusicPreview => {}
+            Mq4::StreamDeck => {
+                options.push(form::note(
+                    theme,
+                    tr("Stream Deck talks to BACKCORD as it does to Discord, through the local RPC server, which Activity settings can turn off, and asks you to authorize it the first time. Its push to talk, devices and volumes aren't BACKCORD's to change from it: they show as voice activity on the default devices."),
+                ));
+            }
             Mq4::DmById => {
                 options.push(form::heading(theme, tr("USER ID")));
                 options.push(

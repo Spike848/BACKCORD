@@ -722,6 +722,13 @@ pub enum GameJoin {
     NotRunning,
 }
 
+/// The snapshot a READY gives, for tests outside this module.
+#[cfg(test)]
+pub(crate) fn snapshot_of_ready(ready: &Value) -> Snapshot {
+    let me = ready["user"]["id"].as_str().unwrap_or_default().to_owned();
+    tracker::Tracker::from_ready(me, ready, Default::default()).snapshot()
+}
+
 /// Between the local RPC server and the window: its asks, their answers,
 /// and the call's state.
 pub(crate) struct RpcBridge {
@@ -795,6 +802,12 @@ impl RpcBridge {
     /// Gateway events from now on.
     pub(crate) fn live(&self) -> broadcast::Receiver<Live> {
         self.live.subscribe()
+    }
+
+    /// Stream Deck: asks for these servers' soundboard sounds, which come
+    /// as [`Live::SoundboardSounds`]; false with no server or no session.
+    pub(crate) fn request_soundboard(&self, guilds: Vec<String>) -> bool {
+        !guilds.is_empty() && self.requests.send(Request::Soundboard { guilds }).is_ok()
     }
 
     /// The gateway session's id, which a Rich Presence invite names.

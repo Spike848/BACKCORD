@@ -1617,6 +1617,71 @@ async fn opens_links_and_authorizes_apps_over_websocket_rpc() {
     let authorized = receive(&mut app).await.unwrap();
     assert_eq!(authorized["nonce"], "9");
     assert_eq!(authorized["data"]["code"], "the-code");
+
+    // Stream Deck: its other commands are answered only with its switch on.
+    let ask = |cmd: &str, args: Value| json!({"cmd": cmd, "nonce": "d", "args": args});
+    let off = command(&mut app, ask("GET_GUILDS", json!({}))).await;
+    assert_eq!(off["data"]["code"], 4002, "{off}");
+    backcord_discord::own_activity::stream_deck(true);
+    let guilds = command(&mut app, ask("GET_GUILDS", json!({}))).await;
+    let guild = snapshot.servers[0].id.clone();
+    assert!(
+        guilds["data"]["guilds"]
+            .as_array()
+            .is_some_and(|guilds| guilds.iter().any(|listed| listed["id"] == guild.as_str())),
+        "{guilds}"
+    );
+    let channels = command(&mut app, ask("GET_CHANNELS", json!({"guild_id": guild}))).await;
+    let general = snapshot.servers[0]
+        .text_channels()
+        .next()
+        .unwrap()
+        .id
+        .clone();
+    assert!(
+        channels["data"]["channels"]
+            .as_array()
+            .is_some_and(|channels| channels
+                .iter()
+                .any(|listed| listed["id"] == general.as_str())),
+        "{channels}"
+    );
+    let opened = command(
+        &mut app,
+        ask("SELECT_TEXT_CHANNEL", json!({"channel_id": general})),
+    )
+    .await;
+    assert_eq!(opened["data"]["id"], general.as_str(), "{opened}");
+    let link = format!("https://discord.com/channels/{guild}/{general}");
+    live_where(&mut live, |event| match event {
+        Live::Rpc(RpcAsk::OpenLink(opened)) => (opened == link).then_some(()),
+        _ => None,
+    })
+    .await;
+    let settings = command(&mut app, ask("GET_VOICE_SETTINGS", json!({}))).await;
+    assert_eq!(
+        settings["data"]["mode"]["type"], "VOICE_ACTIVITY",
+        "{settings}"
+    );
+    assert_eq!(settings["data"]["mute"], true);
+    let sounds = command(&mut app, ask("GET_SOUNDBOARD_SOUNDS", json!({}))).await;
+    assert!(
+        sounds["data"]
+            .as_array()
+            .is_some_and(|sounds| !sounds.is_empty()),
+        "{sounds}"
+    );
+    // Out of a call, there's nowhere to play one.
+    let played = command(
+        &mut app,
+        ask(
+            "PLAY_SOUNDBOARD_SOUND",
+            json!({"sound_id": "1", "guild_id": "DEFAULT"}),
+        ),
+    )
+    .await;
+    assert_eq!(played["evt"], "ERROR", "{played}");
+    backcord_discord::own_activity::stream_deck(false);
 }
 
 /// Rich Presence invites both ways: Join on Bob's invite hands its join
