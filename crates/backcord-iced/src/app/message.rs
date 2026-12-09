@@ -91,6 +91,8 @@ pub enum Message {
     /// Secret Guard's and Confirm Mass Mentions' question, and Undo Send's
     /// bar (`sendguard.rs`).
     Sendguard(crate::sendguard::Event),
+    /// The small plug-ins of `mp1.rs`: their lines, bars and steps.
+    Mp1(crate::mp1::Event),
     /// The text formatting button and its panel.
     Format(crate::format::Event),
     /// The expression picker: opened for the composer, the edit or a

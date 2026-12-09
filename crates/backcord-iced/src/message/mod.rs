@@ -208,6 +208,10 @@ pub fn message_content<'a>(
             "Hidden by Content Warning. Click to show it.",
         );
     }
+    // Collapse Repeated Messages: one faded line until clicked.
+    if let Some(repeated) = crate::mp1::repeated_row(ctx, index, message, look) {
+        return repeated;
+    }
     let theme = ctx.look.theme;
     let compact = ctx.layout.prefs.compact;
     let header = message.reply.is_some() || message.used.is_some();
@@ -317,6 +321,10 @@ pub fn message_content<'a>(
         } else {
             body
         });
+    }
+    // Hide Embed Links: the line that shows the links taken out.
+    if !editing && let Some(links) = crate::mp1::hidden_links(ctx, message) {
+        content = content.push(links);
     }
     if message.flags & LOADING != 0 {
         content = content.push(thinking(ctx, message));

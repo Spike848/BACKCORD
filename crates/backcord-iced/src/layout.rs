@@ -954,6 +954,10 @@ pub struct Prefs {
     pub keep_picker_open: Option<bool>,
     pub favorite_emoji_first: Option<bool>,
     pub no_server_emoji: Option<bool>,
+    /// The small plug-ins of `settings/pages/mp1_settings.rs`: on, and
+    /// their settings as written, by key.
+    pub mp1_on: BTreeMap<String, bool>,
+    pub mp1_text: BTreeMap<String, String>,
     /// New User Indicator.
     pub new_user_indicator: Option<bool>,
     /// Mute All Servers.

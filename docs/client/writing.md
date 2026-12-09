@@ -478,6 +478,55 @@ before sending) and the limit is checked.
   Reacts, Sed Edit, Message Burst's edit, edits and Scheduled Messages
   aren't held.
 
+### More plug-ins
+
+Fourteen small plug-ins (`mp1.rs`, their switches and gears in
+`settings/pages/mp1_settings.rs`), each off until turned on in Plugins and
+kept in `layout.json` as `mp1_on` and `mp1_text`, by key.
+
+- **Double Send Guard** and **Wrong Channel Guard** ask over the window,
+  with Secret Guard's Edit and Send Anyway (`sendguard::What::Mp1`), after
+  its questions and before Undo Send holds: the first before the text last
+  sent in the same chat goes again within its time (30 seconds unless
+  written), the second before a message sent within its time (3 seconds)
+  of another chat opening, naming the chat. Enter over either isn't yes. A
+  message that goes ends the second's watch until the chat changes again.
+- **Auto-Spoiler Uploads** marks files as they're attached, in the
+  channel's composer or the thread's: pictures and videos, or every file;
+  everywhere, in servers only, or in age-restricted channels only. The
+  window watches the files of the next message grow as it takes in what
+  changed (`mp1::on_sync`); a mark taken off stays off.
+- **Sticker Preview**: a sticker picked for the composer waits in a bar
+  over it, with Send and an X, and goes on Enter before any text written.
+  It's let go of as another chat opens.
+- **User Embeds**: `/embed title | description | colour | link` in a
+  Discord chat sends the link of a web embed generator (its address is in
+  the gear) after the empty spoilers past which Discord's client shows no
+  text. Discord fetches the link; BACKCORD asks the generator nothing.
+- **Animated Messages**: `/typewriter text`, `/eyes [text]` and
+  `/animate one | two | three` send their first frame and then edit the
+  message a frame a step (`Action::EditBody`, which opens no edit field),
+  every second unless written, 30 frames at most, until the last frame,
+  another chat or three minutes.
+- **Collapse Repeated Messages** draws a message as one faded line when it
+  has only text, the same (but for case) as the message before it from the
+  same person within its time (120 seconds); a click shows it.
+- **Hide Embed Links** leaves out of a message's text each link written as
+  its own address that one of its embeds shows, with "Link hidden: click to
+  show" under it, which lists them. **Zalgo Filter** keeps at most two
+  combining marks (or the number written, 0 to 10) after each letter. Both
+  change the text as it's laid out (`mp1::lay`), never the message.
+- **Sticker Size** shows stickers in chat at 64, 96, 128 or 240 pixels
+  instead of Discord's 160.
+- **Hide Unusable Expressions** leaves the emoji and stickers this account
+  can't send out of the pickers, and **Hidden Emoji** those in its list
+  (emoji, their names, a server's emoji by name).
+- **Reply from Search** adds Reply beside Jump on a search result: the
+  result's chat opens on the message, and the reply starts once it's there.
+- **Save Tenor GIFs as GIFs**: Save on a GIF from Tenor asks where to put
+  its `.gif` (Tenor's `AAAAC` form of the same id) and downloads that from
+  Tenor, with no Discord token, instead of the video.
+
 ## Apps' forms and commands
 
 An app's form (`bot_modal.rs`) shows over

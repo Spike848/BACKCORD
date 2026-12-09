@@ -191,6 +191,8 @@ pub struct App {
     pub link_dialogs: crate::link_dialogs::LinkDialogs,
     /// Secret Guard's and Confirm Mass Mentions' question (`sendguard.rs`).
     pub sendguard: crate::sendguard::Sendguard,
+    /// What the small plug-ins of `mp1.rs` keep.
+    pub mp1: crate::mp1::Mp1,
     /// Whether Discord heard nobody is using BACKCORD.
     pub away: crate::away::Away,
     pub channel_screen: crate::slot::Slot<crate::channel_settings::Screen>,
@@ -366,6 +368,7 @@ impl App {
         crate::settings::timed_messages(&layout.prefs);
         crate::settings::apply_composing(&layout.prefs);
         crate::settings::apply_compose_plus(&layout.prefs);
+        crate::settings::mp1_settings::apply(&layout.prefs);
         crate::settings::apply_quick_tools(&layout.prefs);
         crate::settings::apply_profile_plugins(&layout.prefs);
         crate::settings::people_plus::apply(&layout.prefs);
@@ -516,6 +519,7 @@ impl App {
             server_dialogs: Default::default(),
             link_dialogs: Default::default(),
             sendguard: Default::default(),
+            mp1: Default::default(),
             away: Default::default(),
             channel_screen: Default::default(),
             status: Default::default(),
@@ -684,6 +688,7 @@ impl App {
             Message::Day => crate::timeline::clocks::day_turned(self),
             Message::Write(event) => crate::composer::update(self, event),
             Message::Sendguard(event) => crate::sendguard::update(self, event),
+            Message::Mp1(event) => crate::mp1::update(self, event),
             Message::Format(event) => crate::format::update(self, event),
             Message::OpenPicker(target, tab) => crate::picker::open_picker(self, target, tab),
             Message::Picker(event) => crate::picker::picker_event(self, event),

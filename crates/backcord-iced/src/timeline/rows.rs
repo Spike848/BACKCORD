@@ -248,6 +248,11 @@ pub fn body_of(
         }
         body
     };
+    // Zalgo Filter and Hide Embed Links, in Plugins.
+    let mut body = body;
+    if message.notice.is_none() {
+        crate::mp1::lay(&mut body, message);
+    }
     // An embed's Markdown shows its mentions as links and its custom emoji
     // (animated ones too) as pictures, as a message's body does.
     let laid = |markdown: &str, mentions: &[backcord_core::mention::Mentioned]| {

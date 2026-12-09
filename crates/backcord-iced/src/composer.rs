@@ -46,6 +46,8 @@ const HINT: f32 = 22.0;
 /// The composer, the edit in its row and the suggestions over them.
 #[derive(Default)]
 pub struct Composer {
+    /// Sticker Preview's sticker, waiting over the composer (`mp1.rs`).
+    pub mp1_sticker: Option<crate::mp1::Sticker>,
     /// The composer's text and history: the core's draft for the open room.
     pub draft: crate::field::Draft,
     /// The draft the core last had, to tell its own changes from ours.
@@ -1033,6 +1035,10 @@ pub(crate) fn send(app: &mut App) -> Task<Message> {
         return task;
     }
     let commanding = app.client.state().command_draft().is_some();
+    // Sticker Preview: the sticker waiting goes first.
+    if !commanding && let Some(sent) = crate::mp1::enter(app) {
+        return sent;
+    }
     if !commanding {
         let mut text = app.composer.draft.text();
         // Discord's dice roll goes as an ordinary message saying what
@@ -1045,6 +1051,10 @@ pub(crate) fn send(app: &mut App) -> Task<Message> {
         // Fun Commands: the text rewritten, or Chinese Whispers waited for.
         if discord && let Some(waits) = crate::fun::rewrite(app, &mut text) {
             return waits;
+        }
+        // User Embeds and Animated Messages: their commands rewritten.
+        if discord {
+            crate::mp1::rewrite(app, &mut text);
         }
         if discord && let Some((count, sides)) = backcord_core::dice::asked(&text) {
             text = dice_message(backcord_core::dice::roll(count, sides));
@@ -1127,6 +1137,10 @@ pub(crate) fn send_gated(
         } else {
             to_end = crate::timeline::scroll::go_to_end(app);
         }
+    }
+    // Double Send Guard and Wrong Channel Guard, in Plugins.
+    if !commanding && let Some(asks) = crate::mp1::gate(app, passed) {
+        return asks;
     }
     // Undo Send, in Plugins: the message waits under its bar.
     let held = if commanding {
@@ -1434,6 +1448,11 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             && let Some(held) = crate::sendguard::bar(ctx, room)
         {
             compose = compose.push(held);
+        }
+        if let Some(room) = ctx.state.selected.as_deref()
+            && let Some(sticker) = crate::mp1::sticker_bar(ctx, room)
+        {
+            compose = compose.push(sticker);
         }
         if let Some(preview) = preview_bar(ctx) {
             compose = compose.push(preview);

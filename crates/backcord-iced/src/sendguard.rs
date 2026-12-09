@@ -71,6 +71,8 @@ pub enum Target {
 pub struct Passed {
     pub secrets: bool,
     pub mentions: bool,
+    /// Double Send Guard's and Wrong Channel Guard's (`mp1.rs`).
+    pub mp1: bool,
 }
 
 /// What a question is about.
@@ -81,6 +83,12 @@ pub enum What {
         blocked: bool,
     },
     Mentions(MassMentions),
+    /// Double Send Guard's or Wrong Channel Guard's question (`mp1.rs`):
+    /// its title and what it says.
+    Mp1 {
+        title: String,
+        lines: Vec<String>,
+    },
 }
 
 pub struct Ask {
@@ -171,6 +179,16 @@ pub fn gate(app: &mut App, target: Target, passed: Passed) -> Option<Task<Messag
         what,
     });
     Some(operation::focus(NOBODY))
+}
+
+/// Shows a question another guard asks (`mp1.rs`), as [`gate`] shows its own.
+pub fn ask(app: &mut App, target: Target, passed: Passed, what: What) -> Task<Message> {
+    app.sendguard.ask = Some(Ask {
+        target,
+        passed,
+        what,
+    });
+    operation::focus(NOBODY)
 }
 
 /// Undo Send, on Enter in the channel's composer, or with `aside` the
@@ -287,6 +305,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 What::Secrets { blocked: true, .. } => return crate::composer::refocus(app),
                 What::Secrets { .. } => passed.secrets = true,
                 What::Mentions(_) => passed.mentions = true,
+                What::Mp1 { .. } => passed.mp1 = true,
             }
             match ask.target {
                 Target::Draft => crate::composer::send_gated(app, false, passed),
@@ -448,6 +467,7 @@ pub fn view<'a>(guard: &'a Sendguard, cx: Ctx<'a>) -> Option<Element<'a, Message
     let say = Message::Sendguard;
     let mut blocks = false;
     let (title, lines): (&str, Vec<String>) = match &ask.what {
+        What::Mp1 { title, lines } => (title.as_str(), lines.clone()),
         What::Secrets { found, blocked } => {
             blocks = *blocked;
             let title = match (blocked, ask.target) {

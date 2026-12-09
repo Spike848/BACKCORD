@@ -136,6 +136,16 @@ pub enum Face {
 }
 
 impl Face {
+    /// Whether Hide Unusable Expressions and Hidden Emoji, in Plugins,
+    /// leave it in the grid.
+    fn kept(&self, rules: &crate::mp1::PickerRules, usable: bool) -> bool {
+        (usable || !rules.hide_unusable)
+            && match self {
+                Self::Unicode(key) => rules.keeps_unicode(key),
+                Self::Custom(emoji) => rules.keeps_custom(&emoji.text, &emoji.id),
+            }
+    }
+
     /// Its key: the emoji, or a custom one's `name:id`.
     fn key(&self) -> String {
         match self {
@@ -315,7 +325,12 @@ impl Picker {
         // Unicode's emoji in the skin tone chosen, where they have tones.
         let skin = cx.layout.prefs.skin_tone;
         let tone = move |key: &'static str| names::toned(key, skin).unwrap_or(key);
-        let signature = lists.signature() ^ u64::from(skin).rotate_right(8);
+        let rules = crate::mp1::PickerRules::of(&cx.layout.prefs);
+        let signature = lists.signature() ^ u64::from(skin).rotate_right(8) ^ {
+            let mut hasher = std::hash::DefaultHasher::new();
+            rules.hash(&mut hasher);
+            hasher.finish().rotate_left(17) * u64::from(!rules.none())
+        };
         let picker = &mut *self;
         if picker.built == signature {
             return;
@@ -354,7 +369,10 @@ impl Picker {
         let mut top = 0.0;
         let mut section = |grid: &mut Grid<Item, Mark>,
                            heading: Option<(String, Mark)>,
-                           cells: Vec<(Face, bool)>| {
+                           mut cells: Vec<(Face, bool)>| {
+            if !rules.none() {
+                cells.retain(|(face, usable)| face.kept(&rules, *usable));
+            }
             if cells.is_empty() {
                 return;
             }

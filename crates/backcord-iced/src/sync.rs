@@ -319,6 +319,7 @@ impl App {
     }
 
     pub fn sync(&mut self) -> Task<Message> {
+        crate::mp1::on_sync(self);
         // Bot Accounts: which privileged intents the bot lacks, said once,
         // in the window's language.
         if let Some(notice) = backcord_core::botlogin::take_notice() {

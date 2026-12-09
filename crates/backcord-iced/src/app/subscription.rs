@@ -307,6 +307,7 @@ impl App {
         }
         subscriptions.extend(crate::voice_note::subscription(self));
         subscriptions.extend(crate::sendguard::subscription(self));
+        subscriptions.extend(crate::mp1::subscription(self));
         subscriptions.extend(crate::questify::subscription(self));
         subscriptions.push(crate::away::away_subscription(self));
         subscriptions.extend(crate::app_lock::subscription(self));

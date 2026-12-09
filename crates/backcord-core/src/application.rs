@@ -2395,6 +2395,12 @@ pub enum Action {
     },
     /// Mark the file at this index of the next message as a spoiler, or not.
     ToggleSpoiler(usize),
+    /// Animated Messages, in Plugins: a message of this account's says
+    /// `text` instead, as an edit that opens no field.
+    EditBody {
+        item: String,
+        text: String,
+    },
     /// Modify Attachment's Save, for the file at `index` of the next
     /// message (`aside`: the thread beside's): the name it goes under, its
     /// description (alt text) and whether it's a spoiler.
@@ -5059,6 +5065,7 @@ impl Application {
             Action::Sendguard(act) => self.sendguard_act(act),
             Action::Reply(item) => self.reply(item),
             Action::Edit(item) => self.begin_edit(item),
+            Action::EditBody { item, text } => self.edit_body(item, &text),
             Action::SetEditText(text) => self.set_edit_text(text),
             Action::ToggleEditFile(at) => self.toggle_edit_file(at),
             Action::AddEditFiles(paths) => self.add_edit_files(paths),

@@ -39,6 +39,7 @@ mod chatwin_page;
 mod compose_plus;
 mod composing;
 pub use compose_plus::apply as apply_compose_plus;
+pub mod mp1_settings;
 pub mod sendguard_settings;
 #[cfg(test)]
 pub use composing::Setting as ComposingSetting;
@@ -283,6 +284,8 @@ pub enum Pref {
     /// Secret Guard, Undo Send and Confirm Mass Mentions
     /// (`sendguard_settings.rs`).
     Sendguard(sendguard_settings::Setting),
+    /// The small plug-ins of `mp1_settings.rs`.
+    Mp1(mp1_settings::Setting),
     /// Quick Delete, Send Timestamps and Game Activity Toggle
     /// (`quick_tools.rs`).
     QuickTools(quick_tools::Setting),
@@ -1336,6 +1339,7 @@ impl Settings {
             Pref::Composing(setting) => composing::change(&mut self.composing, setting, cx),
             Pref::ComposePlus(setting) => compose_plus::change(setting, cx),
             Pref::Sendguard(setting) => sendguard_settings::change(setting, cx),
+            Pref::Mp1(setting) => mp1_settings::change(setting, cx),
             Pref::QuickTools(setting) => quick_tools::change(setting, cx),
             Pref::ChatWin(setting) => chatwin_page::change(setting, cx),
             Pref::ProfilePlugins(setting) => profile_plugins::change(setting, cx),
