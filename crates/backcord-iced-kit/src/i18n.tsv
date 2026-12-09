@@ -8809,3 +8809,7 @@ VERIFIED SERVERS	SERVER VERIFICATI
 Server IDs, apart by commas: each shows the verified tick by its name over its channels. Copy ID is in a server's menu with Developer Mode on.	ID dei server, separati da virgole: ognuno mostra la spunta di verifica accanto al nome sopra i canali. Copia ID è nel menu del server con la Modalità sviluppatore attiva.
 FRIEND REQUESTS SHOWN	RICHIESTE DI AMICIZIA MOSTRATE
 The number on the Requests row of the DM list; empty, the real one. Fake Nitro months are Badge Spoofer's Nitro badges.	Il numero sulla riga Richieste della lista DM; vuoto, quello vero. I mesi di Nitro finti sono i badge Nitro di Badge Spoofer.
+Forum New First	Forum: prima i nuovi
+In a forum, new posts and posts with replies you haven't read come before the rest, and a New only button over the posts shows just those.	In un forum, i post nuovi e quelli con risposte che non hai letto vengono prima degli altri, e un pulsante Solo nuovi sopra i post mostra solo quelli.
+New only	Solo nuovi
+No new posts or replies.	Nessun post nuovo e nessuna risposta nuova.

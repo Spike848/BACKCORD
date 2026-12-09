@@ -23,6 +23,7 @@ pub enum Mp4 {
     ChangeHypesquad,
     FakeConnections,
     LocalFakes,
+    ForumNewFirst,
 }
 
 /// Call Sleep Timer's minutes, as chosen; [SLEEP_DEFAULT] unless set.
@@ -36,7 +37,7 @@ pub const ALERT_LEVEL: &str = "muted_alert_level";
 pub const INPUT_MODE: &str = "input_mode:";
 
 impl Mp4 {
-    pub const ALL: [Mp4; 8] = [
+    pub const ALL: [Mp4; 9] = [
         Mp4::MutedMicAlert,
         Mp4::SleepTimer,
         Mp4::InputModePerChannel,
@@ -45,6 +46,7 @@ impl Mp4 {
         Mp4::ChangeHypesquad,
         Mp4::FakeConnections,
         Mp4::LocalFakes,
+        Mp4::ForumNewFirst,
     ];
 
     /// Its key in mp4_on.
@@ -58,6 +60,7 @@ impl Mp4 {
             Mp4::ChangeHypesquad => "change_hypesquad",
             Mp4::FakeConnections => "fake_connections",
             Mp4::LocalFakes => "local_fakes",
+            Mp4::ForumNewFirst => "forum_new_first",
         }
     }
 
@@ -71,6 +74,7 @@ impl Mp4 {
             Mp4::ChangeHypesquad => "Change HypeSquad",
             Mp4::FakeConnections => "Fake Connections",
             Mp4::LocalFakes => "Local Fakes",
+            Mp4::ForumNewFirst => "Forum New First",
         }
     }
 
@@ -97,6 +101,9 @@ impl Mp4 {
             Mp4::LocalFakes => {
                 "Shows the servers you choose as verified, and the number of friend requests you like on the Requests row. Only on your screen: nothing is sent to Discord."
             }
+            Mp4::ForumNewFirst => {
+                "In a forum, new posts and posts with replies you haven't read come before the rest, and a New only button over the posts shows just those."
+            }
             Mp4::SortFriendsByDate => {
                 "Lists your friends by when you became friends rather than by name, with the date on each, and shows on friend requests when they were sent."
             }
@@ -108,13 +115,14 @@ impl Mp4 {
             Mp4::MutedMicAlert | Mp4::SleepTimer | Mp4::InputModePerChannel => PluginGroup::Voice,
             Mp4::UnmirroredCamera => PluginGroup::Streams,
             Mp4::SortFriendsByDate => PluginGroup::People,
+            Mp4::ForumNewFirst => PluginGroup::Servers,
             Mp4::ChangeHypesquad | Mp4::FakeConnections | Mp4::LocalFakes => PluginGroup::Profile,
         }
     }
 
     /// Whether its card has a gear.
     fn has_settings(self) -> bool {
-        !matches!(self, Mp4::UnmirroredCamera)
+        !matches!(self, Mp4::UnmirroredCamera | Mp4::ForumNewFirst)
     }
 }
 
@@ -606,7 +614,7 @@ impl<'a> Page<'a> {
                     .view(self.cx.look),
                 );
             }
-            Mp4::UnmirroredCamera => {}
+            Mp4::UnmirroredCamera | Mp4::ForumNewFirst => {}
         }
         (tr(mp4.name()), tr(mp4.about()), options)
     }
