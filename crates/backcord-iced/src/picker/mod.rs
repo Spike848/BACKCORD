@@ -666,6 +666,12 @@ pub fn gifs_key(
 
 /// The picker's: its edge dragged widens it in the room it has.
 pub fn picker_event(app: &mut App, event: Event) -> Task<Message> {
+    // Sticker Preview, in Plugins: a sticker picked waits over the composer.
+    if let Event::Pick(index) = event
+        && let Some(staged) = crate::mp1::stage_sticker(app, index)
+    {
+        return staged;
+    }
     let room = picker_room(app);
     let mut cx = cx!(app);
     let Some(picker) = app.win.picker.get_mut() else {

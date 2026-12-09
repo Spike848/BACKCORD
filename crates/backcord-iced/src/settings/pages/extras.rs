@@ -62,6 +62,8 @@ pub enum Extra {
     SecretGuard,
     UndoSend,
     ConfirmMentions,
+    /// A small plug-in's settings (`mp1_settings.rs`).
+    Mp1(super::mp1_settings::Switch),
     /// Send Timestamps' key (`quick_tools.rs`).
     SendTimestamps,
     /// Pop Out Chat (`chatwin_page.rs`).
@@ -728,6 +730,7 @@ impl PluginGroup {
         use super::quick_tools::Setting as Quick;
         Some(match flip {
             Pref::UiTweak(tweak, _) => super::ui_tweaks::group(*tweak),
+            Pref::Mp1(setting) => super::mp1_settings::group(setting),
             Pref::QuickTools(Quick::GameActivityToggle(..)) => PluginGroup::Activity,
             Pref::Composing(..)
             | Pref::ComposePlus(..)
@@ -1341,6 +1344,13 @@ impl<'a> Page<'a> {
         )
         .chain(
             super::sendguard_settings::cards(prefs)
+                .into_iter()
+                .map(|(name, description, on, flip, settings)| {
+                    self.plugin(name, description, on, flip, settings)
+                }),
+        )
+        .chain(
+            super::mp1_settings::cards(prefs)
                 .into_iter()
                 .map(|(name, description, on, flip, settings)| {
                     self.plugin(name, description, on, flip, settings)
@@ -3524,6 +3534,7 @@ impl<'a> Page<'a> {
             Extra::SecretGuard | Extra::UndoSend | Extra::ConfirmMentions => {
                 super::sendguard_settings::dialog(self.cx, extra)
             }
+            Extra::Mp1(switch) => super::mp1_settings::dialog(self.cx, switch),
             Extra::TimedMessages => {
                 let chosen = timed_after(prefs);
                 let row = |from: usize| {

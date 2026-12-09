@@ -910,7 +910,13 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
             result.room.clone(),
             result.found.message.item.clone(),
         ));
-        entry = entry.push(crate::found::found_view(cx, &result.found, jump));
+        let reply = crate::mp1::search_reply(cx, &result.room, &result.found.message.item);
+        entry = entry.push(crate::found::found_reply_view(
+            cx,
+            &result.found,
+            jump,
+            reply,
+        ));
         list = list.push(entry);
     }
     if blocked + ignored > 0 {

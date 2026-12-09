@@ -83,15 +83,35 @@ impl Stickers {
 }
 
 impl Picker {
+    /// The usable sticker at `index` of the Stickers tab opened for the
+    /// composer: its id, name and picture (Sticker Preview, `mp1.rs`).
+    pub(crate) fn sticker_at(&self, index: usize) -> Option<(String, String, String)> {
+        if self.tab != super::Tab::Stickers || self.target != super::Target::Composer {
+            return None;
+        }
+        match self.sticker_item(index)? {
+            Item::Sticker {
+                id,
+                name,
+                picture,
+                usable: true,
+                ..
+            } => Some((id.clone(), name.clone(), picture.clone())),
+            _ => None,
+        }
+    }
+
     pub(super) fn build_stickers(&mut self, cx: &Cx<'_>) {
         let state = cx.state();
+        // Hide Unusable Expressions, in Plugins.
+        let hide = crate::mp1::PickerRules::of(&cx.layout.prefs).hide_unusable;
         let picker_state = &state.stickers;
         let nitro = cx.client.app.discord_nitro();
         let listed = picker_state.listed(nitro);
         let mut hasher = std::hash::DefaultHasher::new();
         picker_state.query.hash(&mut hasher);
         // Which stickers are usable: Nitro's, or Fake Nitro's.
-        (nitro, backcord_core::extras::fake_nitro().on).hash(&mut hasher);
+        (nitro, backcord_core::extras::fake_nitro().on, hide).hash(&mut hasher);
         for collection in &listed {
             (collection.id, collection.name, collection.stickers.len()).hash(&mut hasher);
         }
@@ -114,6 +134,14 @@ impl Picker {
         let mut headings = std::collections::HashMap::new();
         let mut top = 0.0;
         for collection in listed {
+            let shown: Vec<_> = collection
+                .stickers
+                .iter()
+                .filter(|(_, usable)| *usable || !hide)
+                .collect();
+            if shown.is_empty() {
+                continue;
+            }
             let start = top;
             let mark = if collection.id == "frequent" {
                 Mark::Clock
@@ -127,8 +155,7 @@ impl Picker {
                 {
                     Some(url) => Mark::Icon(url),
                     None => Mark::Sticker(
-                        collection
-                            .stickers
+                        shown
                             .first()
                             .map(|(sticker, _)| sticker.picture.clone())
                             .unwrap_or_default(),
@@ -141,7 +168,7 @@ impl Picker {
                 Item::Heading(collection.name.to_owned()),
             );
             top += HEADING;
-            for (index, (sticker, usable)) in collection.stickers.iter().enumerate() {
+            for (index, (sticker, usable)) in shown.iter().copied().enumerate() {
                 let (column, line) = (index % columns, index / columns);
                 grid.place(
                     Rectangle::new(
@@ -160,7 +187,7 @@ impl Picker {
                     },
                 );
             }
-            top += collection.stickers.len().div_ceil(columns) as f32 * (TILE + GAP) + GAP;
+            top += shown.len().div_ceil(columns) as f32 * (TILE + GAP) + GAP;
             grid.sections.push(kit::Section {
                 top: start,
                 end: top,

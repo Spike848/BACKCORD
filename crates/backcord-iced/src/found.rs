@@ -90,6 +90,17 @@ pub fn found_view<'a>(
     found_card(ctx, found, jump, None)
 }
 
+/// A search result's card, as [`found_view`]; with `reply`, Reply beside
+/// Jump as the pointer is over it (Reply from Search, in Plugins).
+pub fn found_reply_view<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    found: &'a Found,
+    jump: Message,
+    reply: Option<Message>,
+) -> Element<'a, Message> {
+    found_card_with(ctx, found, jump, None, reply)
+}
+
 /// A found message's card, as [`found_view`]; with `unpin`, the pins'
 /// X beside Jump as the pointer is over it, which sends it.
 pub fn found_card<'a>(
@@ -97,6 +108,16 @@ pub fn found_card<'a>(
     found: &'a Found,
     jump: Message,
     unpin: Option<Message>,
+) -> Element<'a, Message> {
+    found_card_with(ctx, found, jump, unpin, None)
+}
+
+fn found_card_with<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    found: &'a Found,
+    jump: Message,
+    unpin: Option<Message>,
+    reply: Option<Message>,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let message = &found.message;
@@ -206,6 +227,17 @@ pub fn found_card<'a>(
             ctx.look
                 .icon_button(Icon::X, backcord_iced_kit::i18n::tr("Unpin Message"), unpin)
                 .size(28.0, 16),
+        );
+    }
+    if let Some(reply) = reply {
+        buttons = buttons.push(
+            controls::action(
+                theme,
+                backcord_iced_kit::i18n::tr("Reply"),
+                Kind::Plain,
+                Some(reply),
+            )
+            .small(),
         );
     }
     buttons = buttons.push(

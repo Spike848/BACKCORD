@@ -326,9 +326,14 @@ pub fn save(item: String, index: usize, state: &AppState) -> Task<Message> {
     if state.preview {
         return Task::none();
     }
-    let name = state
+    let attachment = state
         .message(&item)
-        .and_then(|message| message.attachments.get(index))
+        .and_then(|message| message.attachments.get(index));
+    // Save Tenor GIFs as GIFs, in Plugins: the .gif rather than its video.
+    if let Some(gif) = attachment.and_then(crate::mp1::save_gif) {
+        return gif;
+    }
+    let name = attachment
         .map(|attachment| suggested_name(&attachment.name))
         .unwrap_or_else(|| "attachment".into());
     Task::perform(

@@ -16,7 +16,7 @@ use crate::{
     style::rounded,
 };
 
-use super::{FILE_CARD_WIDTH, FILE_ICON, PLAY_BADGE, STICKER, reveal_key};
+use super::{FILE_CARD_WIDTH, FILE_ICON, PLAY_BADGE, reveal_key};
 
 /// A message's files shown as cards in `placement`, with their places
 /// among its attachments.
@@ -481,7 +481,9 @@ pub(super) fn stickers<'a>(
             );
             continue;
         }
-        let size = Size::new(STICKER, STICKER);
+        // Sticker Size, in Plugins, or Discord's.
+        let side = crate::mp1::sticker_size(&ctx.layout.prefs);
+        let size = Size::new(side, side);
         let shown = match attachment.preview.as_ref() {
             Some(picture) => ctx.shot(Shot::new(Some(picture), size).fit(Fit::Contain).bare()),
             None => ctx.shot(Shot::new(None, size).radius(12.0)),

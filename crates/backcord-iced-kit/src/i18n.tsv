@@ -8750,3 +8750,60 @@ The chat windows open when you quit BACKCORD open again the next time it starts.
 New chat windows stay on top	Le nuove finestre di chat restano in primo piano
 A conversation's first window floats above other apps. The pin in a chat window's header changes it for that conversation, which remembers it.	La prima finestra di una conversazione resta sopra le altre app. La puntina nell'intestazione di una finestra di chat lo cambia per quella conversazione, che lo ricorda.
 Could not open the chat in a new window: {}	Impossibile aprire la chat in una nuova finestra: {}
+Collapse Repeated Messages	Comprimi messaggi ripetuti
+Folds a message into one faded line when the same person sends the same text again right after; a click shows it.	Ripiega in una riga sbiadita il messaggio che la stessa persona ha appena reinviato con lo stesso testo; un clic lo mostra.
+Hide Unusable Expressions	Nascondi emoji e sticker non usabili
+Leaves out of the emoji and sticker pickers the ones you can't send here, instead of showing them locked.	Toglie dai selettori di emoji e sticker quelli che qui non puoi inviare, invece di mostrarli bloccati.
+Save Tenor GIFs as GIFs	Salva GIF Tenor come GIF
+Save on a GIF from Tenor downloads the .gif file instead of the video Discord plays.	Salva su una GIF di Tenor scarica il file .gif invece del video che Discord riproduce.
+/embed title | description | colour | link sends a hidden link that Discord shows as an embed, made by a web generator, from a user account.	/embed titolo | descrizione | colore | link invia un link nascosto che Discord mostra come embed, creato da un generatore web, da un account utente.
+Animated Messages	Messaggi animati
+/typewriter text, /eyes and /animate one | two | three send a message and edit it step by step, as a small animation.	/typewriter testo, /eyes e /animate uno | due | tre inviano un messaggio e lo modificano passo dopo passo, come una piccola animazione.
+Hide Embed Links	Nascondi link degli embed
+Takes a link out of a message's text when its embed already shows under it, with a line that shows it again.	Toglie il link dal testo di un messaggio quando sotto c'è già il suo embed, con una riga per rivederlo.
+Sticker Preview	Anteprima sticker
+A sticker picked waits over the composer instead of going at once: Enter or Send sends it, the X takes it away.	Lo sticker scelto aspetta sopra la casella di scrittura invece di partire subito: Invio o Invia lo manda, la X lo toglie.
+Sticker Size	Dimensione sticker
+Shows the stickers in chat at the size you choose instead of Discord's.	Mostra gli sticker in chat alla grandezza che scegli invece di quella di Discord.
+Double Send Guard	Controllo doppio invio
+Asks before sending the same message twice in a row in the same chat.	Chiede prima di inviare lo stesso messaggio due volte di fila nella stessa chat.
+Wrong Channel Guard	Controllo canale sbagliato
+Asks before a message sent right after you changed chat, naming where it would go.	Chiede prima di inviare un messaggio subito dopo aver cambiato chat, dicendo dove andrebbe.
+Zalgo Filter	Filtro testo zalgo
+Tones down glitchy text with dozens of accents stacked on each letter, which spills over the other messages.	Attenua il testo "glitch" con decine di accenti sovrapposti a ogni lettera, che invade gli altri messaggi.
+Hidden Emoji	Emoji nascoste
+A list of emoji the picker never shows.	Una lista di emoji che il selettore non mostra mai.
+Reply from Search	Rispondi dai risultati di ricerca
+Adds Reply to each search result: it opens the message's chat with the reply ready.	Aggiunge Rispondi a ogni risultato di ricerca: apre la chat del messaggio con la risposta pronta.
+Auto-Spoiler Uploads	Spoiler automatico sugli upload
+Marks the pictures, videos or every file you attach as spoilers on their own: everywhere, on servers or in age-restricted channels.	Segna da solo come spoiler le immagini, i video o tutti i file che alleghi: ovunque, nei server o nei canali con limite d'età.
+Hide link	Nascondi link
+Link hidden: click to show	Link nascosto: clicca per mostrarlo
+Repeated:	Ripetuto:
+Remove sticker preview	Togli l'anteprima dello sticker
+Send it here?	Inviarlo qui?
+Send it again?	Inviarlo di nuovo?
+You've just sent this same message here.	Hai appena inviato qui questo stesso messaggio.
+You've just changed chat: this message would go to {}.	Hai appena cambiato chat: questo messaggio andrebbe in {}.
+A REPEAT WITHIN THIS MANY SECONDS	RIPETUTO ENTRO QUESTI SECONDI
+Only a message with the same text as the one right before it, from the same person and with no files, is folded.	Viene ripiegato solo un messaggio con lo stesso testo di quello subito prima, della stessa persona e senza file.
+EMBED GENERATOR	GENERATORE DI EMBED
+The address of a web page that answers with an embed for the title, description, color and url in its query. Discord reads it, not BACKCORD: only the link is sent, hidden behind spoiler marks. No footer, and a description of 350 characters at most.	L'indirizzo di una pagina web che risponde con un embed per title, description, color e url nella sua query. La legge Discord, non BACKCORD: viene inviato solo il link, nascosto dietro segni di spoiler. Niente footer, e una descrizione di 350 caratteri al massimo.
+MILLISECONDS BETWEEN STEPS	MILLISECONDI TRA I PASSI
+Each step is an edit of the message. An animation has 30 steps at most and stops when you leave its chat.	Ogni passo è una modifica del messaggio. Un'animazione ha al massimo 30 passi e si ferma quando lasci la sua chat.
+STICKERS IN CHAT	STICKER IN CHAT
+THE SAME MESSAGE WITHIN THIS MANY SECONDS	LO STESSO MESSAGGIO ENTRO QUESTI SECONDI
+SECONDS AFTER CHANGING CHAT	SECONDI DOPO IL CAMBIO DI CHAT
+A message sent sooner than this after another chat opened is asked about first.	Per un messaggio inviato prima di questo tempo dall'apertura di un'altra chat viene chiesta conferma.
+MOST ACCENTS KEPT ON ONE LETTER	ACCENTI AL MASSIMO SU UNA LETTERA
+From 0 to 10. The languages that need accents never stack more than two or three.	Da 0 a 10. Le lingue che usano gli accenti non ne sovrappongono mai più di due o tre.
+EMOJI TO HIDE	EMOJI DA NASCONDERE
+Emoji or their names, separated by spaces: a server's emoji by its name.	Emoji o i loro nomi, separati da spazi: l'emoji di un server con il suo nome.
+MARK AS SPOILERS	SEGNA COME SPOILER
+Videos	Video
+Every file	Tutti i file
+A file is marked as it's attached: its spoiler button in the composer takes the mark off again.	Un file viene segnato quando lo alleghi: il suo pulsante spoiler nella casella di scrittura toglie il segno.
+Tiny	Minuscolo
+Everywhere	Ovunque
+Age-restricted channels	Canali con limite d'età
+User Embeds	Embed da account utente

@@ -277,6 +277,49 @@ impl Application {
         })]
     }
 
+    /// Animated Messages, in Plugins: a message of this account's says
+    /// `text` in place of what it said, as an edit that opens no field and
+    /// holds no composer.
+    pub(super) fn edit_body(&mut self, item: String, text: &str) -> Vec<Effect> {
+        let (Some(room), Some(message)) = (
+            self.state.room_of(&item).cloned(),
+            self.state.message(&item),
+        ) else {
+            return vec![];
+        };
+        if !message.own
+            || !message.can_edit
+            || !self.state.can_write_in(&room)
+            || text.trim().is_empty()
+        {
+            return vec![];
+        }
+        let body = self.outgoing_body(&room, text);
+        if body.len() > chat::MAX_MESSAGE_BYTES {
+            return vec![];
+        }
+        if self.state.preview {
+            self.update_sample(&room, &item, |message| {
+                message.body.clone_from(&body);
+                message.formatted = has_markdown(&body);
+                message.edited = true;
+            });
+            return vec![];
+        }
+        #[cfg(feature = "discord")]
+        let body = match crate::security::Sealing::of(&room) {
+            Some(sealing) => sealing.seal(&body),
+            None => body,
+        };
+        vec![Effect::Backend(Command::Edit {
+            room,
+            item,
+            body,
+            removed: Vec::new(),
+            added: Vec::new(),
+        })]
+    }
+
     /// Add Attachments: files chosen while a Discord message of one's own is
     /// edited go with the edit, after the files it keeps, as many as a
     /// message carries and as large as the room takes; why any can't go
