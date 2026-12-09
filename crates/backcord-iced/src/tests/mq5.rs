@@ -290,3 +290,106 @@ fn image_compare_draws_each_picture_on_its_side() {
         "{green_all:?} is wider than {green:?}"
     );
 }
+
+/// The account's own Spotify activity: a song from 0 to 100 s.
+fn spotify(title: &str) -> backcord_core::chat::Activity {
+    backcord_core::chat::Activity {
+        kind: backcord_core::chat::ActivityKind::Listening,
+        name: "Spotify".into(),
+        details: Some(title.into()),
+        state: Some("An Artist".into()),
+        party: None,
+        party_id: None,
+        application_id: None,
+        start: Some(0),
+        end: Some(100_000),
+        large_image: None,
+        large_text: None,
+        small_image: None,
+        small_text: None,
+        url: None,
+        link: None,
+        emoji: None,
+        buttons: Box::new([]),
+        session_id: None,
+        joinable: false,
+    }
+}
+
+/// Spotify Lyrics Status follows the account's Spotify song: each line
+/// becomes the status once, at its time, and the status there was comes
+/// back when the song ends or the plug-in goes off.
+#[test]
+fn spotify_lyrics_status_follows_the_song_line_by_line() {
+    use backcord_core::chat::CustomStatus;
+    let (mut app, _folder) = preview();
+    let before = CustomStatus {
+        text: "mine".into(),
+        ..Default::default()
+    };
+    let mine = before.clone();
+    super::change(&mut app, |state| {
+        state.custom_status = Some(mine);
+        state.discord_activities = vec![spotify("A Song")].into();
+    });
+    let tick = |app: &mut App, at: u64| {
+        let _ = crate::mq5_lyrics::tick(app, at);
+    };
+    tick(&mut app, 1000);
+    assert_eq!(app.mq5.lyrics.song, None, "off");
+    set(&mut app, Setting::On(Mq5::LyricStatus, true));
+    tick(&mut app, 1000);
+    assert_eq!(app.mq5.lyrics.song.as_deref(), Some("A Song\nAn Artist"));
+    assert_eq!(app.mq5.lyrics.shown, None, "its words haven't come yet");
+    let lines = backcord_core::mq5_lyrics::parse("[00:02.00] one\n[00:05.00] two\n[00:08.00]");
+    let _ = app.update(Message::Mq5(Mq5Event::LyricsCame(
+        "Another\nSong".into(),
+        Ok(lines.clone()),
+    )));
+    assert!(app.mq5.lyrics.lines.is_none(), "another song's are dropped");
+    let _ = app.update(Message::Mq5(Mq5Event::LyricsCame(
+        "A Song\nAn Artist".into(),
+        Ok(lines),
+    )));
+    assert_eq!(
+        mq5_plugins::text_of(&app.layout.prefs, crate::mq5_lyrics::SAID),
+        "A Song — 3 lines"
+    );
+    tick(&mut app, 1000);
+    assert_eq!(app.mq5.lyrics.shown.as_deref(), Some("♪"));
+    assert_eq!(app.mq5.lyrics.before, Some(Some(before.clone())));
+    tick(&mut app, 2500);
+    assert_eq!(app.mq5.lyrics.shown.as_deref(), Some("♪ one"));
+    set(
+        &mut app,
+        Setting::Text(crate::mq5_lyrics::MARK, "🎵".into()),
+    );
+    tick(&mut app, 6000);
+    assert_eq!(app.mq5.lyrics.shown.as_deref(), Some("🎵 two"));
+    tick(&mut app, 9000);
+    assert_eq!(app.mq5.lyrics.shown.as_deref(), Some("🎵"));
+    // The song over, nothing is followed and the status is given back.
+    tick(&mut app, 100_000);
+    assert_eq!(app.mq5.lyrics.shown, None);
+    assert_eq!(app.mq5.lyrics.before, None);
+    // A song without timed words leaves the status alone.
+    tick(&mut app, 1000);
+    let _ = app.update(Message::Mq5(Mq5Event::LyricsCame(
+        "A Song\nAn Artist".into(),
+        Err("This song has no timed lyrics on lrclib.net.".into()),
+    )));
+    tick(&mut app, 3000);
+    assert_eq!(app.mq5.lyrics.shown, None);
+    assert!(app.mq5.lyrics.song.is_some(), "not asked for again");
+    // Turned off while a line shows, it stops at the next change.
+    let _ = app.update(Message::Mq5(Mq5Event::LyricsCame(
+        "A Song\nAn Artist".into(),
+        Ok(backcord_core::mq5_lyrics::parse("[00:01.00] la")),
+    )));
+    tick(&mut app, 3000);
+    assert_eq!(app.mq5.lyrics.shown.as_deref(), Some("🎵 la"));
+    set(&mut app, Setting::On(Mq5::LyricStatus, false));
+    crate::mq5::sync(&mut app);
+    assert_eq!(app.mq5.lyrics.shown, None);
+    assert_eq!(app.mq5.lyrics.song, None);
+}

@@ -26,14 +26,16 @@ pub enum Mq5 {
     ApiExplorer,
     BotStats,
     ImageCompare,
+    LyricStatus,
 }
 
 impl Mq5 {
-    pub const ALL: [Mq5; 4] = [
+    pub const ALL: [Mq5; 5] = [
         Mq5::RegexTester,
         Mq5::ApiExplorer,
         Mq5::BotStats,
         Mq5::ImageCompare,
+        Mq5::LyricStatus,
     ];
 
     /// Its key in mq5_on.
@@ -43,6 +45,7 @@ impl Mq5 {
             Mq5::ApiExplorer => "api_explorer",
             Mq5::BotStats => "bot_stats",
             Mq5::ImageCompare => "image_compare",
+            Mq5::LyricStatus => "lyric_status",
         }
     }
 
@@ -52,6 +55,7 @@ impl Mq5 {
             Mq5::ApiExplorer => "Bot API Explorer",
             Mq5::BotStats => "Bot Stats",
             Mq5::ImageCompare => "Image Compare",
+            Mq5::LyricStatus => "Spotify Lyrics Status",
         }
     }
 
@@ -70,6 +74,9 @@ impl Mq5 {
             Mq5::ImageCompare => {
                 "Compares two pictures of the chat, one over the other with a slider between them: Pick to Compare in the first one's menu, then Compare with Picked Picture in the second's."
             }
+            Mq5::LyricStatus => {
+                "While the Spotify linked to your Discord account plays a song, your custom status is the line being sung, changing with the song. The lyrics come from lrclib.net, asked by title and artist only; when the music stops your status goes back to what it was."
+            }
         }
     }
 
@@ -77,6 +84,7 @@ impl Mq5 {
         match self {
             Mq5::RegexTester | Mq5::ApiExplorer | Mq5::BotStats => PluginGroup::Tools,
             Mq5::ImageCompare => PluginGroup::Media,
+            Mq5::LyricStatus => PluginGroup::Activity,
         }
     }
 
@@ -281,6 +289,32 @@ impl<'a> Page<'a> {
                 options.push(form::note(
                     theme,
                     tr("Paths are under https://discord.com/api/v10. The token is sent to discord.com only, as Discord asks of bots, and is never written to disk."),
+                ));
+            }
+            Mq5::LyricStatus => {
+                options.push(form::heading(theme, tr("MARK BEFORE EACH LINE")));
+                options.push(
+                    form::field(
+                        theme,
+                        crate::mq5_lyrics::MARK,
+                        "♪",
+                        crate::mq5_lyrics::mark_written(prefs),
+                    )
+                    .on_input(|typed| {
+                        pref(Pref::Mq5(Setting::Text(crate::mq5_lyrics::MARK, typed)))
+                    })
+                    .into(),
+                );
+                options.push(form::heading(theme, tr("NOW")));
+                let said = text_of(prefs, crate::mq5_lyrics::SAID);
+                options.push(small(if said.is_empty() {
+                    tr("No Spotify song is playing.").to_owned()
+                } else {
+                    said.to_owned()
+                }));
+                options.push(form::note(
+                    theme,
+                    tr("It follows the Spotify linked in Connections while it shares what it plays, and needs a song with timed lyrics on lrclib.net. Each line sets your custom status, as often as the song sings one; the mark alone shows in a break."),
                 ));
             }
             Mq5::BotStats => {

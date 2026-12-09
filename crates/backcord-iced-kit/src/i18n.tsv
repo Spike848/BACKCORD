@@ -9101,3 +9101,12 @@ Pick to Compare	Scegli per il confronto
 {} picked: choose Compare with Picked Picture on another.	{} scelta: usa Confronta con l'immagine scelta su un'altra.
 Swap	Scambia
 The picture couldn't be read.	Impossibile leggere l'immagine.
+Spotify Lyrics Status	Stato con testi dei brani Spotify
+While the Spotify linked to your Discord account plays a song, your custom status is the line being sung, changing with the song. The lyrics come from lrclib.net, asked by title and artist only; when the music stops your status goes back to what it was.	Mentre lo Spotify collegato al tuo account Discord riproduce un brano, il tuo stato personalizzato è il verso cantato in quel momento e cambia con la canzone. I testi arrivano da lrclib.net, chiesti solo con titolo e artista; quando la musica si ferma lo stato torna com'era.
+MARK BEFORE EACH LINE	SEGNO PRIMA DI OGNI VERSO
+No Spotify song is playing.	Nessun brano Spotify in riproduzione.
+It follows the Spotify linked in Connections while it shares what it plays, and needs a song with timed lyrics on lrclib.net. Each line sets your custom status, as often as the song sings one; the mark alone shows in a break.	Segue lo Spotify collegato in Connessioni mentre condivide ciò che riproduce, e serve un brano con testo sincronizzato su lrclib.net. Ogni verso imposta il tuo stato personalizzato, con la frequenza con cui la canzone ne canta uno; nelle pause resta solo il segno.
+{} — looking for its lyrics...	{} — cerco il testo...
+{} — {} lines	{} — {} versi
+This song has no timed lyrics on lrclib.net.	Questo brano non ha un testo sincronizzato su lrclib.net.
+lrclib.net's answer couldn't be read.	Impossibile leggere la risposta di lrclib.net.

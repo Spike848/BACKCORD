@@ -30,6 +30,10 @@ pub enum Event {
     CompareSplit(u32),
     CompareSwap,
     CompareClose,
+    /// Spotify Lyrics Status: its clock, and a song's words (by the
+    /// song's key).
+    LyricsTick,
+    LyricsCame(String, Result<Vec<backcord_core::mq5_lyrics::Line>, String>),
 }
 
 /// What they keep while BACKCORD runs.
@@ -39,6 +43,8 @@ pub struct State {
     pub api_busy: bool,
     /// Image Compare's pictures and dialog.
     pub compare: crate::mq5_compare::Compare,
+    /// Spotify Lyrics Status: the song followed and its words.
+    pub lyrics: crate::mq5_lyrics::Lyrics,
 }
 
 pub fn on(prefs: &Prefs, plugin: Mq5) -> bool {
@@ -56,6 +62,7 @@ pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
                 .map(|_| Message::Mq5(Event::BotTick)),
         );
     }
+    subscriptions.extend(crate::mq5_lyrics::subscription(app));
     subscriptions
 }
 
@@ -70,6 +77,7 @@ fn dialog_open(app: &App, plugin: Mq5) -> bool {
 /// After each change: what they follow.
 pub fn sync(app: &mut App) {
     crate::mq5_regex::set_on(on(&app.layout.prefs, Mq5::RegexTester));
+    crate::mq5_lyrics::sync(app);
 }
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
@@ -111,6 +119,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::CompareClose => {
             crate::mq5_compare::close(app);
+            Task::none()
+        }
+        Event::LyricsTick => crate::mq5_lyrics::tick(app, backcord_core::clock::now_ms()),
+        Event::LyricsCame(key, came) => {
+            crate::mq5_lyrics::came(app, &key, came);
             Task::none()
         }
         Event::ApiCopy => iced::clipboard::write(

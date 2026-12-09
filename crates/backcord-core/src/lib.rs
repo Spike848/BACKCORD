@@ -193,6 +193,7 @@ pub mod volume;
 pub mod watch_alerts;
 pub mod web_video;
 pub mod zoom;
+pub mod mq5_lyrics;
 pub mod mq5_regex;
 
 /// Install the TLS provider before starting Matrix or calling services.
