@@ -165,3 +165,128 @@ fn bot_api_explorer_keeps_the_request_and_never_the_token() {
     ))));
     assert!(shows(&app, "Write the bot's token first."));
 }
+
+/// A picture of one colour.
+fn flat(width: u32, height: u32, colour: [u8; 4]) -> std::sync::Arc<backcord_core::chat::Picture> {
+    use backcord_core::chat::{Picture, Pixels};
+    let pixels = colour.repeat((width * height) as usize);
+    std::sync::Arc::new(Picture {
+        width,
+        height,
+        rgba: Pixels::new(width, height, pixels),
+        ..Default::default()
+    })
+}
+
+/// Image Compare's rows are in a picture's menu only while it's on; the
+/// first picture is picked, another opens the dialog, and closing keeps
+/// the first.
+#[test]
+fn image_compare_picks_two_pictures_from_their_menus() {
+    use crate::menus::MenuAct;
+    let (mut app, _folder) = preview();
+    super::a_picture_shown(&mut app);
+    let acts = |app: &App| {
+        let mut rows = Vec::new();
+        crate::mq5_compare::rows(app, &mut rows, "i0", 0, false);
+        rows.into_iter().map(|row| row.act).collect::<Vec<_>>()
+    };
+    assert!(acts(&app).is_empty(), "off");
+    set(&mut app, Setting::On(Mq5::ImageCompare, true));
+    assert_eq!(acts(&app), [MenuAct::Mq5ComparePick]);
+    let _ = crate::image_viewer::media_act(&mut app, MenuAct::Mq5ComparePick, "i0".into(), 0);
+    let first = app.mq5.compare.first.clone().expect("picked");
+    assert_eq!((first.name.as_str(), first.picture.width), ("a.png", 800));
+    assert_eq!(acts(&app), [MenuAct::Mq5ComparePick], "not with itself");
+    // Another picture is picked first: this one compares with it.
+    app.mq5.compare.first = Some(crate::mq5_compare::Shot {
+        item: "other".into(),
+        index: 0,
+        name: "b.png".into(),
+        picture: flat(8, 4, [0, 255, 0, 255]),
+    });
+    assert_eq!(
+        acts(&app),
+        [MenuAct::Mq5CompareWith, MenuAct::Mq5ComparePick]
+    );
+    let _ = crate::image_viewer::media_act(&mut app, MenuAct::Mq5CompareWith, "i0".into(), 0);
+    assert!(crate::mq5_compare::open(&app.mq5.compare));
+    assert!(shows(&app, "Image Compare"));
+    assert!(shows(&app, "b.png"));
+    interact(&mut app, |ui| {
+        ui.click("Swap").expect("the button");
+    });
+    assert_eq!(
+        app.mq5.compare.first.as_ref().map(|shot| shot.name.as_str()),
+        Some("a.png")
+    );
+    // A file that came for a picture no longer picked is dropped.
+    let _ = app.update(Message::Mq5(Mq5Event::CompareCame(
+        false,
+        "gone".into(),
+        0,
+        Ok(flat(2, 2, [9, 9, 9, 255])),
+    )));
+    assert_eq!(
+        app.mq5.compare.first.as_ref().map(|shot| shot.picture.width),
+        Some(800)
+    );
+    interact(&mut app, |ui| {
+        ui.click("Close").expect("the button");
+    });
+    assert!(!crate::mq5_compare::open(&app.mq5.compare));
+    assert!(app.mq5.compare.first.is_some(), "the first stays picked");
+}
+
+/// The dialog draws the first picture left of the slider and the second
+/// right of it, each cut at the split.
+#[test]
+fn image_compare_draws_each_picture_on_its_side() {
+    let (mut app, _folder) = preview();
+    let shot = |name: &str, colour| crate::mq5_compare::Shot {
+        item: name.into(),
+        index: 0,
+        name: name.into(),
+        picture: flat(200, 100, colour),
+    };
+    app.mq5.compare = crate::mq5_compare::Compare {
+        first: Some(shot("green", [0, 255, 0, 255])),
+        second: Some(shot("magenta", [255, 0, 255, 255])),
+        open: true,
+        split: 500,
+    };
+    // Where each colour is drawn, across: its first and last column.
+    let spans = |app: &App| {
+        let mut ui = iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            app.shell.frame,
+            app.view(),
+        );
+        let (wide, _, rgba) = super::drawn(&mut ui);
+        let mut spans = [None::<(u32, u32)>; 2];
+        for (at, pixel) in rgba.chunks_exact(4).enumerate() {
+            let which = match pixel {
+                [r, g, b, _] if *g > 200 && *r < 60 && *b < 60 => 0,
+                [r, g, b, _] if *g < 60 && *r > 200 && *b > 200 => 1,
+                _ => continue,
+            };
+            let x = at as u32 % wide;
+            let span = spans[which].get_or_insert((x, x));
+            *span = (span.0.min(x), span.1.max(x));
+        }
+        spans
+    };
+    let [green, magenta] = spans(&app);
+    let (green, magenta) = (green.expect("the first"), magenta.expect("the second"));
+    assert!(green.1 < magenta.0, "{green:?} left of {magenta:?}");
+    let _ = app.update(Message::Mq5(Mq5Event::CompareSplit(
+        crate::mq5_compare::WHOLE,
+    )));
+    let [green_all, magenta_none] = spans(&app);
+    assert!(magenta_none.is_none(), "the first covers it all");
+    let green_all = green_all.expect("the first");
+    assert!(
+        (green_all.1 - green_all.0) * 2 > (green.1 - green.0) * 3,
+        "{green_all:?} is wider than {green:?}"
+    );
+}

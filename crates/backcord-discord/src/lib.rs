@@ -72,6 +72,7 @@ pub mod people_plus;
 pub mod platforms;
 pub mod plugin_feed;
 pub mod mq5_bot_api;
+pub mod mq5_fetch;
 pub mod mq5_stats;
 pub mod plugin_fetch;
 pub mod presence_editor;

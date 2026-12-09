@@ -25,10 +25,16 @@ pub enum Mq5 {
     RegexTester,
     ApiExplorer,
     BotStats,
+    ImageCompare,
 }
 
 impl Mq5 {
-    pub const ALL: [Mq5; 3] = [Mq5::RegexTester, Mq5::ApiExplorer, Mq5::BotStats];
+    pub const ALL: [Mq5; 4] = [
+        Mq5::RegexTester,
+        Mq5::ApiExplorer,
+        Mq5::BotStats,
+        Mq5::ImageCompare,
+    ];
 
     /// Its key in mq5_on.
     pub fn key(self) -> &'static str {
@@ -36,6 +42,7 @@ impl Mq5 {
             Mq5::RegexTester => "regex_tester",
             Mq5::ApiExplorer => "api_explorer",
             Mq5::BotStats => "bot_stats",
+            Mq5::ImageCompare => "image_compare",
         }
     }
 
@@ -44,6 +51,7 @@ impl Mq5 {
             Mq5::RegexTester => "Regex Tester",
             Mq5::ApiExplorer => "Bot API Explorer",
             Mq5::BotStats => "Bot Stats",
+            Mq5::ImageCompare => "Image Compare",
         }
     }
 
@@ -59,18 +67,22 @@ impl Mq5 {
             Mq5::BotStats => {
                 "In this card's gear, a panel for the account BACKCORD runs as, made for bots: how long the gateway has been connected, its ping, the memory in use, the number of servers, and the gateway's messages as they come."
             }
+            Mq5::ImageCompare => {
+                "Compares two pictures of the chat, one over the other with a slider between them: Pick to Compare in the first one's menu, then Compare with Picked Picture in the second's."
+            }
         }
     }
 
     pub fn group(self) -> PluginGroup {
         match self {
             Mq5::RegexTester | Mq5::ApiExplorer | Mq5::BotStats => PluginGroup::Tools,
+            Mq5::ImageCompare => PluginGroup::Media,
         }
     }
 
     /// Whether its gear opens settings.
     fn has_settings(self) -> bool {
-        !matches!(self, Mq5::RegexTester)
+        !matches!(self, Mq5::RegexTester | Mq5::ImageCompare)
     }
 }
 
@@ -184,7 +196,7 @@ impl<'a> Page<'a> {
                 .into()
         };
         match plugin {
-            Mq5::RegexTester => {}
+            Mq5::RegexTester | Mq5::ImageCompare => {}
             Mq5::ApiExplorer => {
                 options.push(form::heading(theme, tr("BOT TOKEN")));
                 options.push(

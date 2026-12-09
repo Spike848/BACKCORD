@@ -68,6 +68,8 @@ pub enum Layer {
     TextTool,
     /// The "mp2" plug-ins' dialog: Edit Locally, or Confirm First's question.
     Mp2,
+    /// Image Compare's dialog (`mq5_compare.rs`).
+    Mq5Compare,
     /// Encrypted Messages' password for a chat.
     SecretChat,
     /// A search's Filters dialog.
@@ -127,7 +129,7 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 68] = [
+const LAYERS: [Layer; 69] = [
     Layer::TtsPanel,
     // Over Schedule Message and Forward To, which it may ask about.
     Layer::Sendguard,
@@ -157,6 +159,7 @@ const LAYERS: [Layer; 68] = [
     Layer::InvisibleChat,
     Layer::TextTool,
     Layer::Mp2,
+    Layer::Mq5Compare,
     Layer::SecretChat,
     Layer::SearchFilters,
     Layer::Badges,
@@ -293,6 +296,7 @@ impl Layer {
                 | Layer::InvisibleChat
                 | Layer::TextTool
                 | Layer::Mp2
+                | Layer::Mq5Compare
                 | Layer::SecretChat
                 | Layer::SearchFilters
                 | Layer::Badges
@@ -409,6 +413,7 @@ impl Layer {
                 | Layer::InvisibleChat
                 | Layer::TextTool
                 | Layer::Mp2
+                | Layer::Mq5Compare
                 | Layer::SecretChat
                 | Layer::LinkDialog
                 | Layer::SearchFilters
@@ -453,6 +458,7 @@ impl App {
             Layer::InvisibleChat => crate::look_more::dialog_open(&self.look.more),
             Layer::TextTool => self.text_tool.is_some(),
             Layer::Mp2 => crate::mp2_actions::open(&self.mp2),
+            Layer::Mq5Compare => crate::mq5_compare::open(&self.mq5.compare),
             Layer::SecretChat => self.secret_chat.is_some(),
             Layer::StatusEditor => state.status_editor.is_some(),
             Layer::AccountPopover => self.status.popover.is_some(),
@@ -828,6 +834,7 @@ impl App {
             }
             Layer::TextTool => crate::text_tools::update(self, crate::text_tools::Event::Close),
             Layer::Mp2 => crate::mp2_actions::update(self, crate::mp2_actions::Event::Close),
+            Layer::Mq5Compare => crate::mq5::update(self, crate::mq5::Event::CompareClose),
             Layer::InvisibleChat => crate::look_plugins::update(
                 self,
                 crate::look_plugins::Event::More(crate::look_more::Event::Close),

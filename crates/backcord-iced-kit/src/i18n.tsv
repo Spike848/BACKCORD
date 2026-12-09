@@ -9094,3 +9094,10 @@ not signed in to Discord	nessun accesso a Discord
 Gateway connected for	Gateway connesso da
 Ping	Ping
 Memory in use	Memoria in uso
+Image Compare	Confronto immagini
+Compares two pictures of the chat, one over the other with a slider between them: Pick to Compare in the first one's menu, then Compare with Picked Picture in the second's.	Confronta due immagini della chat, una sopra l'altra con un cursore in mezzo: Scegli per il confronto nel menu della prima, poi Confronta con l'immagine scelta in quello della seconda.
+Compare with Picked Picture	Confronta con l'immagine scelta
+Pick to Compare	Scegli per il confronto
+{} picked: choose Compare with Picked Picture on another.	{} scelta: usa Confronta con l'immagine scelta su un'altra.
+Swap	Scambia
+The picture couldn't be read.	Impossibile leggere l'immagine.

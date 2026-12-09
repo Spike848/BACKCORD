@@ -302,6 +302,9 @@ pub enum MenuAct {
     SearchImage(u8),
     /// Image Colour Picker: the viewer opens on the picture, picking.
     Mp6PickColour,
+    /// Image Compare: this picture is the first, or is compared with it.
+    Mq5ComparePick,
+    Mq5CompareWith,
     /// Save All Attachments: every file of the message, in a folder.
     SaveAllAttachments,
     /// Quote as Image: a picture of the message, staged to send.
@@ -1224,6 +1227,8 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
         | MenuAct::CopyMediaLink
         | MenuAct::OpenMediaLink
         | MenuAct::Mp6PickColour
+        | MenuAct::Mq5ComparePick
+        | MenuAct::Mq5CompareWith
         | MenuAct::SearchImage(_) => {
             let item = menu.item.clone().unwrap_or_default();
             let index = row.key.parse().unwrap_or_default();
@@ -1741,6 +1746,8 @@ pub fn act(
         | MenuAct::OpenMediaLink
         | MenuAct::SearchImage(_)
         | MenuAct::Mp6PickColour
+        | MenuAct::Mq5ComparePick
+        | MenuAct::Mq5CompareWith
         | MenuAct::CopyTextLink
         | MenuAct::OpenTextLink
         | MenuAct::DownloadVideo

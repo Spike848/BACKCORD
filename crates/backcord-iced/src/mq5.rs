@@ -19,6 +19,17 @@ pub enum Event {
     ApiSend,
     ApiCame(Result<backcord_core::backcord_discord::mq5_bot_api::Answer, String>),
     ApiCopy,
+    /// Image Compare: a picture's own file came (the second's or the
+    /// first's, of this message and place); the slider, Swap and Close.
+    CompareCame(
+        bool,
+        String,
+        usize,
+        Result<std::sync::Arc<backcord_core::chat::Picture>, String>,
+    ),
+    CompareSplit(u32),
+    CompareSwap,
+    CompareClose,
 }
 
 /// What they keep while BACKCORD runs.
@@ -26,6 +37,8 @@ pub enum Event {
 pub struct State {
     /// Bot API Explorer: a call is out.
     pub api_busy: bool,
+    /// Image Compare's pictures and dialog.
+    pub compare: crate::mq5_compare::Compare,
 }
 
 pub fn on(prefs: &Prefs, plugin: Mq5) -> bool {
@@ -84,6 +97,22 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             crate::mq5_bot::send(app)
         }
         Event::ApiCame(came) => crate::mq5_bot::came(app, came),
+        Event::CompareCame(second, item, index, came) => {
+            crate::mq5_compare::came(app, second, &item, index, came);
+            Task::none()
+        }
+        Event::CompareSplit(split) => {
+            crate::mq5_compare::split(app, split);
+            Task::none()
+        }
+        Event::CompareSwap => {
+            crate::mq5_compare::swap(app);
+            Task::none()
+        }
+        Event::CompareClose => {
+            crate::mq5_compare::close(app);
+            Task::none()
+        }
         Event::ApiCopy => iced::clipboard::write(
             plugins::text_of(&app.layout.prefs, crate::mq5_bot::API_ANSWER).to_owned(),
         ),
