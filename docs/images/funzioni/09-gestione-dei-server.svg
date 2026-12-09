@@ -36,12 +36,13 @@
   <style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.h{font-size:30px;font-weight:800;fill:#fff;letter-spacing:1px}.c{font-size:18px;font-weight:700;fill:#ffe3c8}.th{font-size:14px;font-weight:700;fill:#ff9a6a;letter-spacing:2px}.n{font-size:19px;font-weight:700;fill:#ff5a3c}.d{font-size:17px;fill:#ece4e1}</style>
 </defs>
 
-<rect width="1200" height="1588" fill="#090708"/>
+<g clip-path="url(#clip)">
 <g opacity=".65" filter="url(#glow)">
   <path d="M0 180 C35 130 12 95 58 45 C54 115 102 117 87 180 C127 130 116 84 158 20 C157 100 195 118 177 180Z" fill="url(#flame)"/>
   <path d="M1040 180 C1082 120 1050 86 1104 22 C1097 108 1150 119 1133 180 C1170 130 1168 82 1200 48 L1200 200Z" fill="url(#flame)"/>
   <path d="M0 1588 C35 1523 15 1483 65 1438 C57 1513 105 1525 88 1588Z" fill="url(#flame)"/>
   <path d="M1110 1588 C1148 1518 1120 1483 1175 1431 C1166 1513 1200 1527 1200 1588Z" fill="url(#flame)"/>
+</g>
 </g>
 
 <g clip-path="url(#clip)">

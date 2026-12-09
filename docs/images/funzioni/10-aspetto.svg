@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="2588" viewBox="0 0 1200 2588">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="3235" viewBox="0 0 1200 3235">
 <defs>
   <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
     <stop offset="0" stop-color="#8f0710"/>
@@ -32,25 +32,26 @@
     <circle cx="4" cy="8" r="1" fill="#ff6a24" opacity=".14"/>
     <circle cx="27" cy="29" r=".8" fill="#ffb34a" opacity=".12"/>
   </pattern>
-  <clipPath id="clip"><rect x="10" y="10" width="1180" height="2568" rx="20"/></clipPath>
+  <clipPath id="clip"><rect x="10" y="10" width="1180" height="3215" rx="20"/></clipPath>
   <style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.h{font-size:30px;font-weight:800;fill:#fff;letter-spacing:1px}.c{font-size:18px;font-weight:700;fill:#ffe3c8}.th{font-size:14px;font-weight:700;fill:#ff9a6a;letter-spacing:2px}.n{font-size:19px;font-weight:700;fill:#ff5a3c}.d{font-size:17px;fill:#ece4e1}</style>
 </defs>
 
-<rect width="1200" height="2588" fill="#090708"/>
+<g clip-path="url(#clip)">
 <g opacity=".65" filter="url(#glow)">
   <path d="M0 180 C35 130 12 95 58 45 C54 115 102 117 87 180 C127 130 116 84 158 20 C157 100 195 118 177 180Z" fill="url(#flame)"/>
   <path d="M1040 180 C1082 120 1050 86 1104 22 C1097 108 1150 119 1133 180 C1170 130 1168 82 1200 48 L1200 200Z" fill="url(#flame)"/>
-  <path d="M0 2588 C35 2523 15 2483 65 2438 C57 2513 105 2525 88 2588Z" fill="url(#flame)"/>
-  <path d="M1110 2588 C1148 2518 1120 2483 1175 2431 C1166 2513 1200 2527 1200 2588Z" fill="url(#flame)"/>
+  <path d="M0 3235 C35 3170 15 3130 65 3085 C57 3160 105 3172 88 3235Z" fill="url(#flame)"/>
+  <path d="M1110 3235 C1148 3165 1120 3130 1175 3078 C1166 3160 1200 3174 1200 3235Z" fill="url(#flame)"/>
+</g>
 </g>
 
 <g clip-path="url(#clip)">
-  <rect x="10" y="10" width="1180" height="2568" rx="20" fill="#0b090a"/>
+  <rect x="10" y="10" width="1180" height="3215" rx="20" fill="#0b090a"/>
   <rect x="10" y="10" width="1180" height="76" fill="url(#header)"/>
-  <rect x="10" y="10" width="1180" height="2568" fill="url(#grain)" opacity=".7"/>
+  <rect x="10" y="10" width="1180" height="3215" fill="url(#grain)" opacity=".7"/>
   <path d="M34 28 H1165" stroke="#ffb15c" stroke-opacity=".28" stroke-width="1"/>
   <path d="M34 68 H1165" stroke="#ffb15c" stroke-opacity=".25" stroke-width="1"/>
-  <text x="40" y="59" class="h" filter="url(#soft)">ASPETTO</text><text x="1160" y="57" class="c" text-anchor="end">31 funzioni</text>
+  <text x="40" y="59" class="h" filter="url(#soft)">ASPETTO</text><text x="1160" y="57" class="c" text-anchor="end">39 funzioni</text>
   <rect x="12" y="86" width="1176" height="46" fill="#19090b"/>
   <text x="52" y="115" class="th">FUNZIONE</text><text x="362" y="115" class="th">COSA FA</text>
   <rect x="12" y="132" width="1176" height="78" fill="#100d0e"/>
@@ -113,12 +114,28 @@
   <text x="52" y="2372" class="n">Cambio tema rapido</text><text x="362" y="2372" class="d">Ctrl+Alt+T passa al tema successivo, integrato o tuo; Ctrl+Alt+Maiusc+T a quello</text><text x="362" y="2395" class="d">precedente.</text>
   <rect x="12" y="2417" width="1176" height="78" fill="#171112"/>
   <text x="52" y="2450" class="n">Cambio tema automatico</text><text x="362" y="2450" class="d">Passa da un tema per il giorno a uno per la notte, scelti da te, agli orari che</text><text x="362" y="2473" class="d">scegli.</text>
-  <rect x="12" y="2495" width="1176" height="81" fill="#100d0e"/>
+  <rect x="12" y="2495" width="1176" height="78" fill="#100d0e"/>
   <text x="52" y="2528" class="n">Niente pubblicità Nitro</text><text x="362" y="2528" class="d">Nasconde le pubblicità di Nitro: i pulsanti Ottieni Nitro e Aggiorna, e l'invito alle</text><text x="362" y="2551" class="d">Super Reazioni nel selettore emoji.</text>
-  <path d="M340 86 V2578" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
+  <rect x="12" y="2573" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2617" class="n">Fumetti di chat</text><text x="362" y="2617" class="d">Disegna un fumetto arrotondato dietro ogni messaggio, i tuoi nel colore d'accento.</text>
+  <rect x="12" y="2651" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="2684" class="n">Focus ad alto contrasto</text><text x="362" y="2684" class="d">Contorna con una linea spessa e di un colore deciso ciò che ha il focus, un campo o un</text><text x="362" y="2707" class="d">pulsante scelto con Tab o le frecce, per orientarsi con la tastiera.</text>
+  <rect x="12" y="2729" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2762" class="n">Temi client Nitro</text><text x="362" y="2762" class="d">I temi client Nitro di Discord su tutta la finestra: Chroma Glow, Neon Nights, Sunset</text><text x="362" y="2785" class="d">e gli altri gradienti, o quello scelto dal tuo account.</text>
+  <rect x="12" y="2807" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="2840" class="n">Finestra senza</text><text x="52" y="2863" class="n">dimensione minima</text><text x="362" y="2840" class="d">La finestra si rimpicciolisce sotto la sua dimensione minima abituale di 1000 per 600,</text><text x="362" y="2863" class="d">fino a 320 per 240.</text>
+  <rect x="12" y="2885" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2918" class="n">Tema delle impostazioni</text><text x="362" y="2918" class="d">Mostra il gradiente del tuo tema client Nitro, o i colori del tema del tuo profilo,</text><text x="362" y="2941" class="d">dietro le Impostazioni e ogni loro pagina.</text>
+  <rect x="12" y="2963" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="2996" class="n">Colori dallo sfondo</text><text x="362" y="2996" class="d">Prende il colore principale della finestra e una tinta dei fondi dallo sfondo, come fa</text><text x="362" y="3019" class="d">Material You: quello del desktop, l'immagine di sfondo di BACKCORD o un file di colori</text><text x="362" y="3042" class="d">di Matugen.</text>
+  <rect x="12" y="3064" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="3097" class="n">Materiale della finestra</text><text x="362" y="3097" class="d">Lascia vedere attraverso i fondi della finestra il materiale Mica, Acrilico o Tabbed</text><text x="362" y="3120" class="d">di Windows 11, sfocato da ciò che c'è dietro.</text>
+  <rect x="12" y="3142" width="1176" height="81" fill="#100d0e"/>
+  <text x="52" y="3175" class="n">Zoom per account</text><text x="362" y="3175" class="d">Ogni account ha il suo zoom: cambiando account torna il livello che avevi impostato</text><text x="362" y="3198" class="d">l'ultima volta con quello.</text>
+  <path d="M340 86 V3225" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
   <path d="M12 132 H1188" stroke="#b52a1c" stroke-opacity=".45"/>
   <g stroke="#64201b" stroke-opacity=".35" stroke-width="1">
-    <path d="M12 210 H1188 M12 288 H1188 M12 366 H1188 M12 444 H1188 M12 522 H1188 M12 600 H1188 M12 678 H1188 M12 756 H1188 M12 834 H1188 M12 912 H1188 M12 990 H1188 M12 1068 H1188 M12 1146 H1188 M12 1224 H1188 M12 1302 H1188 M12 1380 H1188 M12 1458 H1188 M12 1536 H1188 M12 1614 H1188 M12 1692 H1188 M12 1770 H1188 M12 1871 H1188 M12 1949 H1188 M12 2027 H1188 M12 2105 H1188 M12 2183 H1188 M12 2261 H1188 M12 2339 H1188 M12 2417 H1188 M12 2495 H1188"/>
+    <path d="M12 210 H1188 M12 288 H1188 M12 366 H1188 M12 444 H1188 M12 522 H1188 M12 600 H1188 M12 678 H1188 M12 756 H1188 M12 834 H1188 M12 912 H1188 M12 990 H1188 M12 1068 H1188 M12 1146 H1188 M12 1224 H1188 M12 1302 H1188 M12 1380 H1188 M12 1458 H1188 M12 1536 H1188 M12 1614 H1188 M12 1692 H1188 M12 1770 H1188 M12 1871 H1188 M12 1949 H1188 M12 2027 H1188 M12 2105 H1188 M12 2183 H1188 M12 2261 H1188 M12 2339 H1188 M12 2417 H1188 M12 2495 H1188 M12 2573 H1188 M12 2651 H1188 M12 2729 H1188 M12 2807 H1188 M12 2885 H1188 M12 2963 H1188 M12 3064 H1188 M12 3142 H1188"/>
   </g>
   <g fill="url(#gold)" opacity=".85" filter="url(#glow)">
     <path d="M31 159 l5 -8 l5 8 l-5 8Z"/>
@@ -152,16 +169,24 @@
     <path d="M31 2366 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 2444 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 2522 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2611 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2678 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2756 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2834 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2912 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2990 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3091 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3169 l5 -8 l5 8 l-5 8Z"/>
   </g>
-  <path d="M0 2577 C160 2553 220 2593 365 2573 S620 2553 770 2576 S1030 2598 1200 2563" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
+  <path d="M0 3224 C160 3200 220 3240 365 3220 S620 3200 770 3223 S1030 3245 1200 3210" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
 </g>
 
-<rect x="10" y="10" width="1180" height="2568" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
-<rect x="10" y="10" width="1180" height="2568" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
-<rect x="17" y="17" width="1166" height="2554" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
+<rect x="10" y="10" width="1180" height="3215" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
+<rect x="10" y="10" width="1180" height="3215" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
+<rect x="17" y="17" width="1166" height="3201" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
 
 <g fill="#ffb33f" filter="url(#glow)">
   <circle cx="27" cy="27" r="2.5"/><circle cx="1173" cy="27" r="2.5"/>
-  <circle cx="27" cy="2561" r="2.5"/><circle cx="1173" cy="2561" r="2.5"/>
+  <circle cx="27" cy="3208" r="2.5"/><circle cx="1173" cy="3208" r="2.5"/>
 </g>
 </svg>
