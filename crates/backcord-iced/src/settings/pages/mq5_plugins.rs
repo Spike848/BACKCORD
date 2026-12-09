@@ -27,15 +27,17 @@ pub enum Mq5 {
     BotStats,
     ImageCompare,
     LyricStatus,
+    MediaControls,
 }
 
 impl Mq5 {
-    pub const ALL: [Mq5; 5] = [
+    pub const ALL: [Mq5; 6] = [
         Mq5::RegexTester,
         Mq5::ApiExplorer,
         Mq5::BotStats,
         Mq5::ImageCompare,
         Mq5::LyricStatus,
+        Mq5::MediaControls,
     ];
 
     /// Its key in mq5_on.
@@ -46,6 +48,7 @@ impl Mq5 {
             Mq5::BotStats => "bot_stats",
             Mq5::ImageCompare => "image_compare",
             Mq5::LyricStatus => "lyric_status",
+            Mq5::MediaControls => "media_controls",
         }
     }
 
@@ -56,6 +59,7 @@ impl Mq5 {
             Mq5::BotStats => "Bot Stats",
             Mq5::ImageCompare => "Image Compare",
             Mq5::LyricStatus => "Spotify Lyrics Status",
+            Mq5::MediaControls => "System Media Controls",
         }
     }
 
@@ -77,6 +81,9 @@ impl Mq5 {
             Mq5::LyricStatus => {
                 "While the Spotify linked to your Discord account plays a song, your custom status is the line being sung, changing with the song. The lyrics come from lrclib.net, asked by title and artist only; when the music stops your status goes back to what it was."
             }
+            Mq5::MediaControls => {
+                "Reads what the media player of this PC plays and controls it: on Linux any player that speaks MPRIS (Spotify, VLC, mpv, a browser), on Windows the Spotify app. The song with Previous, Play or Pause and Next is in this card's gear, and in the Dynamic Island's player when that's on."
+            }
         }
     }
 
@@ -84,7 +91,7 @@ impl Mq5 {
         match self {
             Mq5::RegexTester | Mq5::ApiExplorer | Mq5::BotStats => PluginGroup::Tools,
             Mq5::ImageCompare => PluginGroup::Media,
-            Mq5::LyricStatus => PluginGroup::Activity,
+            Mq5::LyricStatus | Mq5::MediaControls => PluginGroup::Activity,
         }
     }
 
@@ -289,6 +296,41 @@ impl<'a> Page<'a> {
                 options.push(form::note(
                     theme,
                     tr("Paths are under https://discord.com/api/v10. The token is sent to discord.com only, as Discord asks of bots, and is never written to disk."),
+                ));
+            }
+            Mq5::MediaControls => {
+                use backcord_core::local_media::Control;
+                options.push(form::heading(theme, tr("NOW PLAYING")));
+                let playing = on.then(backcord_core::local_media::now).flatten();
+                options.push(small(match &playing {
+                    Some(song) if song.artists.is_empty() => song.title.clone(),
+                    Some(song) => format!("{} — {}", song.artists, song.title),
+                    None => tr("No player is playing anything.").to_owned(),
+                }));
+                let button = |label: &'static str, control: Control| -> Element<'a, Message> {
+                    action(
+                        theme,
+                        tr(label),
+                        Kind::Plain,
+                        playing
+                            .is_some()
+                            .then_some(Message::Mq5(Event::Media(control))),
+                    )
+                    .into()
+                };
+                let paused = playing.as_ref().is_some_and(|song| !song.playing);
+                options.push(form::buttons([
+                    button("Previous", Control::Previous),
+                    if paused {
+                        button("Play", Control::Play)
+                    } else {
+                        button("Pause", Control::Pause)
+                    },
+                    button("Next", Control::Next),
+                ]));
+                options.push(form::note(
+                    theme,
+                    tr("On Linux the player followed is the first one playing, else the first paused with a song, among those on the session bus (MPRIS); nothing is sent anywhere. On Windows it's the Spotify app, through Windows' media controls."),
                 ));
             }
             Mq5::LyricStatus => {

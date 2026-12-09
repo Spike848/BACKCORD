@@ -393,3 +393,21 @@ fn spotify_lyrics_status_follows_the_song_line_by_line() {
     assert_eq!(app.mq5.lyrics.shown, None);
     assert_eq!(app.mq5.lyrics.song, None);
 }
+
+/// System Media Controls' dialog says nothing plays when no player does,
+/// with its buttons there; the players are followed only while it's on.
+#[test]
+fn system_media_controls_follow_the_player_only_while_on() {
+    let (mut app, _folder) = preview();
+    assert!(!crate::mq5::media(&app.layout.prefs));
+    set(&mut app, Setting::On(Mq5::MediaControls, true));
+    assert!(crate::mq5::media(&app.layout.prefs));
+    dialog(&mut app, Mq5::MediaControls);
+    assert!(shows(&app, "NOW PLAYING"));
+    assert!(shows(&app, "Previous"));
+    assert!(shows(&app, "Next"));
+    assert_eq!(
+        PluginGroup::of(&Pref::Mq5(Setting::On(Mq5::MediaControls, true))),
+        Some(PluginGroup::Activity)
+    );
+}

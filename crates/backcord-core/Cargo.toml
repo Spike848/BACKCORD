@@ -124,6 +124,9 @@ libc = "0.2"
 # server WebRTC already uses on Linux, without involving a call.
 libpulse-binding = { version = "2", default-features = false }
 libpulse-simple-binding = { version = "2", default-features = false }
+# System Media Controls reads and controls media players over MPRIS, on the
+# session bus the tray already uses.
+zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
 
 [target.'cfg(windows)'.dependencies]
 # BACKCORD's own sound goes through WASAPI. sysinfo already builds this

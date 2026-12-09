@@ -32,6 +32,9 @@ pub enum Event {
     CompareClose,
     /// Spotify Lyrics Status: its clock, and a song's words (by the
     /// song's key).
+    /// System Media Controls: its dialog's clock, and a button of it.
+    MediaTick,
+    Media(backcord_core::local_media::Control),
     LyricsTick,
     LyricsCame(String, Result<Vec<backcord_core::mq5_lyrics::Line>, String>),
 }
@@ -51,6 +54,12 @@ pub fn on(prefs: &Prefs, plugin: Mq5) -> bool {
     plugins::is_on(prefs, plugin)
 }
 
+/// Whether System Media Controls follows the players of this PC: on, in
+/// the main window.
+pub fn media(prefs: &Prefs) -> bool {
+    on(prefs, Mq5::MediaControls) && !crate::chatwin::is_child()
+}
+
 /// Their clocks, while on.
 pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
     let prefs = &app.layout.prefs;
@@ -63,6 +72,13 @@ pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
         );
     }
     subscriptions.extend(crate::mq5_lyrics::subscription(app));
+    // System Media Controls' dialog follows the player each second.
+    if on(prefs, Mq5::MediaControls) && dialog_open(app, Mq5::MediaControls) {
+        subscriptions.push(
+            iced::time::every(std::time::Duration::from_secs(1))
+                .map(|_| Message::Mq5(Event::MediaTick)),
+        );
+    }
     subscriptions
 }
 
@@ -78,6 +94,7 @@ fn dialog_open(app: &App, plugin: Mq5) -> bool {
 pub fn sync(app: &mut App) {
     crate::mq5_regex::set_on(on(&app.layout.prefs, Mq5::RegexTester));
     crate::mq5_lyrics::sync(app);
+    backcord_core::mq5_mpris::set_on(media(&app.layout.prefs));
 }
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
@@ -119,6 +136,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::CompareClose => {
             crate::mq5_compare::close(app);
+            Task::none()
+        }
+        Event::MediaTick => Task::none(),
+        Event::Media(control) => {
+            if media(&app.layout.prefs) {
+                backcord_core::local_media::control(control);
+            }
             Task::none()
         }
         Event::LyricsTick => crate::mq5_lyrics::tick(app, backcord_core::clock::now_ms()),

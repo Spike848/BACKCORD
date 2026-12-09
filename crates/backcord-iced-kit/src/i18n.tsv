@@ -9110,3 +9110,8 @@ It follows the Spotify linked in Connections while it shares what it plays, and 
 {} — {} lines	{} — {} versi
 This song has no timed lyrics on lrclib.net.	Questo brano non ha un testo sincronizzato su lrclib.net.
 lrclib.net's answer couldn't be read.	Impossibile leggere la risposta di lrclib.net.
+System Media Controls	Controllo dei media di sistema
+Reads what the media player of this PC plays and controls it: on Linux any player that speaks MPRIS (Spotify, VLC, mpv, a browser), on Windows the Spotify app. The song with Previous, Play or Pause and Next is in this card's gear, and in the Dynamic Island's player when that's on.	Legge cosa riproduce il lettore multimediale di questo PC e lo controlla: su Linux qualsiasi lettore che parla MPRIS (Spotify, VLC, mpv, un browser), su Windows l'app Spotify. Il brano con Precedente, Riproduci o Pausa e Successivo è nell'ingranaggio di questa scheda e, se attiva, nel lettore della Dynamic Island.
+NOW PLAYING	IN RIPRODUZIONE
+No player is playing anything.	Nessun lettore sta riproducendo qualcosa.
+On Linux the player followed is the first one playing, else the first paused with a song, among those on the session bus (MPRIS); nothing is sent anywhere. On Windows it's the Spotify app, through Windows' media controls.	Su Linux il lettore seguito è il primo in riproduzione, altrimenti il primo in pausa con un brano, tra quelli sul bus di sessione (MPRIS); niente viene inviato altrove. Su Windows è l'app Spotify, tramite i controlli multimediali di Windows.
