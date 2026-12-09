@@ -217,7 +217,7 @@ fn the_culprit_finder_asked_in_safe_mode_starts_at_the_next_start() {
 /// other families too, each with a key of its own for the culprit finder.
 #[test]
 fn safe_mode_turns_off_the_newer_plugins_too() {
-    const NEWER: [&str; 16] = [
+    const NEWER: [&str; 27] = [
         "Secret Guard",
         "Undo Send",
         "Confirm Mass Mentions",
@@ -235,6 +235,18 @@ fn safe_mode_turns_off_the_newer_plugins_too() {
         "Call Sleep Timer",
         "Mass Mention Shield",
         "Discord Status",
+        // And of the "mq" families.
+        "Upload Details",
+        "JSON Tree",
+        "Reply with Quote",
+        "DM by User ID",
+        "Regex Tester",
+        "Soundboard Log",
+        "Stream Crop",
+        "Channel Statistics",
+        "Soften Messages",
+        "High Contrast Focus",
+        "Startup Integrity Check",
     ];
     let (mut app, _folder) = preview();
     for name in NEWER {
@@ -283,7 +295,17 @@ fn safe_mode_turns_off_the_newer_plugins_too() {
         (&prefs.mp4_on, "call_sleep_timer"),
         (&prefs.mp5_on, "mention_shield"),
         (&prefs.mp6_on, "discord_status"),
+        (&prefs.mq1_on, "upload_details"),
+        (&prefs.mq2_on, "json_tree"),
+        (&prefs.mq3_on, "reply_quote"),
+        (&prefs.mq4_on, "dm_by_id"),
         (&prefs.mq5_on, "regex_tester"),
+        (&prefs.mq6_on, "soundboard_log"),
+        (&prefs.mq7_on, "stream_crop"),
+        (&prefs.mq8b_on, "channel_stats"),
+        (&prefs.mq9_on, "soften"),
+        (&prefs.mq10_on, "focus_ring"),
+        (&prefs.mq11_on, "startup_integrity"),
     ] {
         assert_ne!(family.get(key), Some(&true), "{key} is off");
     }

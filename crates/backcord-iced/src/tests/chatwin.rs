@@ -263,6 +263,8 @@ fn a_chat_window_shows_its_conversation_alone_and_keeps_its_own_place() {
             "keybinds": [],
             "mp5_on": {"gift_redeem": true, "mention_shield": true},
             "mp2_on": {"autosave_files": true, "greentext": true},
+            "mq9_on": {"channel_bridge": true, "giveaway_joiner": true, "soften": true},
+            "mq4_on": {"aurora": true, "dm_by_id": true},
         }),
     );
     let before = std::fs::read(folder.path().join("layout.json")).expect("the layout");
@@ -280,6 +282,19 @@ fn a_chat_window_shows_its_conversation_alone_and_keeps_its_own_place() {
         "what shows stays"
     );
     assert_eq!(prefs.mp2_on.get("greentext"), Some(&true));
+    assert_ne!(
+        prefs.mq9_on.get("channel_bridge"),
+        Some(&true),
+        "nor bridges"
+    );
+    assert_ne!(
+        prefs.mq9_on.get("giveaway_joiner"),
+        Some(&true),
+        "nor joins"
+    );
+    assert_ne!(prefs.mq4_on.get("aurora"), Some(&true), "nor lights");
+    assert_eq!(prefs.mq9_on.get("soften"), Some(&true));
+    assert_eq!(prefs.mq4_on.get("dm_by_id"), Some(&true));
     let _ = chatwin::start_child(&mut app);
     assert_eq!(app.shell.size, Some(Size::new(700.0, 500.0)));
     assert_eq!(app.shell.position, Some([30, 40]));

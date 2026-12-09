@@ -203,8 +203,10 @@ pub fn layout(mut layout: Layout) -> Layout {
 /// that acts by itself, which stays the main window's: keybinds, the
 /// automations, the presence and status plug-ins, the tools that listen,
 /// scheduled messages, Message Logger's log, the update check, sounds,
-/// Gift Auto Redeem and Auto-Save Files (Discord Status and Voice State
-/// Export leave a chat window alone themselves, in `mp6.rs`).
+/// Gift Auto Redeem and Auto-Save Files, Channel Bridge and Giveaway
+/// Joiner, and the "mq" plug-ins that drive the desktop or a device
+/// (Discord Status and Voice State Export leave a chat window alone
+/// themselves, in `mp6.rs`, and so do most "mq" ones in their modules).
 /// What changes how a message is written or sent stays as it is: Secret
 /// Guard, Undo Send and Confirm Mass Mentions among it.
 fn chat_layout(layout: &mut Layout) {
@@ -234,6 +236,27 @@ fn chat_layout(layout: &mut Layout) {
     prefs
         .mp2_on
         .remove(crate::settings::mp2_plugins::Mp2::AutoSaveFiles.key());
+    // A message is bridged once and a giveaway joined once, and the
+    // lights, the Stream Deck, the MCP server, the media keys, the lyrics
+    // in the status, the mixer, the controller and the memory ceiling
+    // answer to one window.
+    {
+        use crate::settings::{
+            mq4_plugins::Mq4, mq5_plugins::Mq5, mq6_plugins::Mq6, mq9_plugins::Mq9,
+            mq10_plugins::Mq10, mq11_plugins::Mq11,
+        };
+        prefs.mq9_on.remove(Mq9::ChannelBridge.key());
+        prefs.mq9_on.remove(Mq9::GiveawayJoiner.key());
+        for plugin in [Mq4::Aurora, Mq4::StreamDeck, Mq4::Mcp] {
+            prefs.mq4_on.remove(plugin.key());
+        }
+        for plugin in [Mq5::LyricStatus, Mq5::MediaControls] {
+            prefs.mq5_on.remove(plugin.key());
+        }
+        prefs.mq6_on.remove(Mq6::PriorityDucking.key());
+        prefs.mq10_on.remove(Mq10::Controller.key());
+        prefs.mq11_on.remove(Mq11::MemoryCeiling.key());
+    }
     // Status Alerts and Keep Awake in Calls are the main window's too:
     // told once, asked of the desktop once.
     prefs.status_alerts = Some(false);
