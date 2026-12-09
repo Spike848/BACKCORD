@@ -103,6 +103,8 @@ pub mod startup;
 pub mod voice_names;
 pub mod voice_regions;
 pub use spotify::{ListenAlong, NowPlaying, SpotifyControl};
+/// The account's Nitro client theme (`mq10_client_theme.rs`).
+pub mod mq10_client_theme;
 pub mod stickers;
 pub mod stream;
 pub mod stream_connection;
