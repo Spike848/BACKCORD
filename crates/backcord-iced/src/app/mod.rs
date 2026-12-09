@@ -176,6 +176,8 @@ pub struct App {
     pub mq1: crate::mq1::State,
     /// What the plug-ins of `mq2.rs` keep while BACKCORD runs.
     pub mq2: crate::mq2::State,
+    /// What the plug-ins of `mq3.rs` keep while BACKCORD runs.
+    pub mq3: crate::mq3::State,
     /// What the screens' updates asked of the root, and whether they
     /// changed what the window shows: `settle` takes them after each
     /// message.
@@ -526,6 +528,7 @@ impl App {
             mp6: Default::default(),
             mq1: Default::default(),
             mq2: Default::default(),
+            mq3: Default::default(),
             requests: Vec::new(),
             dirty: false,
             focus_asked: false,
@@ -827,6 +830,7 @@ impl App {
             Message::Mp6(event) => crate::mp6::update(self, event),
             Message::Mq1(event) => crate::mq1::update(self, event),
             Message::Mq2(event) => crate::mq2::update(self, event),
+            Message::Mq3(event) => crate::mq3::update(self, event),
             Message::StatusPlugins(event) => crate::status_plugins::update(self, event),
             Message::Mp4Voice(event) => crate::mp4_voice::update(self, event),
             Message::RiskyNotice(notice) => {

@@ -364,11 +364,14 @@ impl App {
         if self.account != account {
             self.account = account;
         }
+        crate::mq3_games::sync(self);
+        crate::mq3_groups::sync(self);
         let mut tasks = vec![
             crate::profile::profile_sync(self),
             self.status.sync(self.client.state()),
             crate::look_plugins::sync(self),
             crate::mp3::sync(self),
+            crate::mq3_mermaid::sync(self),
         ];
         if to_top {
             tasks.push(iced::widget::operation::snap_to(

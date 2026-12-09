@@ -4154,6 +4154,30 @@ pub struct SavedAccount {
     pub avatar: Option<String>,
 }
 
+/// Game Mentions, in Plugins: what's asked of Discord's games.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GameAsk {
+    /// The games whose names match what's typed.
+    Search(String),
+    /// The games with these ids.
+    Named(Vec<String>),
+}
+
+/// A game as Discord's catalogue has it: a search gives its id and name,
+/// its own object the rest.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GameInfo {
+    pub id: String,
+    pub name: String,
+    pub summary: String,
+    pub publishers: Vec<String>,
+    pub developers: Vec<String>,
+    /// When it first came out, as a date.
+    pub released: Option<String>,
+    /// Its pages on the web.
+    pub links: Vec<String>,
+}
+
 /// Commands only the linked Discord account carries out.
 #[derive(Clone)]
 pub enum DiscordCommand {
@@ -4909,6 +4933,9 @@ pub enum DiscordCommand {
     /// Balance), or leave HypeSquad for none; [`Event::HypesquadSet`]
     /// follows.
     Hypesquad(Option<u8>),
+    /// Game Mentions: search Discord's games, or fetch some by id;
+    /// [`Event::Games`] follows.
+    Games(GameAsk),
     /// List every sound the account may join calls with;
     /// [`Event::SoundCatalog`] follows.
     SoundCatalog,
@@ -7429,6 +7456,12 @@ pub enum Event {
     HypesquadSet {
         house: Option<u8>,
         error: Option<String>,
+    },
+    /// What Discord answered a [`DiscordCommand::Games`]: the games found
+    /// or named, without those it doesn't know, or why not.
+    Games {
+        ask: GameAsk,
+        games: Result<Vec<GameInfo>, String>,
     },
     /// The answer to [`DiscordCommand::ActivityPeople`].
     ActivityPeople {

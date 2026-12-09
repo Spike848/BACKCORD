@@ -370,6 +370,8 @@ pub enum MenuAct {
     Mp2,
     /// A row of the plug-ins of `mq2.rs`, by its `key` (`mq2::menu_act`).
     Mq2,
+    /// A row of the "mq3" plug-ins', by its `key` (`mq3::menu_act`).
+    Mq3,
     /// Colour Labels' row and its colours, by the row's `key`
     /// (`mp3_labels::chosen`).
     Mp3Label,
@@ -957,6 +959,7 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
         ));
     }
     rows.extend(crate::mp2_actions::message_rows(app, &message));
+    rows.extend(crate::mq3::message_rows(app, &message));
     if !state.preview {
         for (tool, label, icon) in crate::text_tools::rows(&message.body) {
             rows.push(row(
@@ -1244,6 +1247,7 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
         MenuAct::ServerPlugin => crate::server_plugins::menu_act(app, &row.key, menu.at, focus),
         MenuAct::Mp2 => crate::mp2_actions::menu_act(app, &row.key, menu.item.clone(), focus),
         MenuAct::Mq2 => crate::mq2::menu_act(app, &row.key, menu.item.clone(), focus),
+        MenuAct::Mq3 => crate::mq3::menu_act(app, &row.key, menu.item.clone(), focus),
         MenuAct::Mp3Label => {
             crate::mp3_labels::chosen(app, &row.key);
             focus
@@ -1753,6 +1757,7 @@ pub fn act(
         | MenuAct::ServerPlugin
         | MenuAct::Mp2
         | MenuAct::Mq2
+        | MenuAct::Mq3
         | MenuAct::Mp3Label
         | MenuAct::RemoveReactions
         | MenuAct::Remind

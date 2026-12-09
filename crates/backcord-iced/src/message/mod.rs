@@ -382,6 +382,12 @@ pub fn message_content<'a>(
     if !editing && let Some(translation) = crate::translate::under(ctx, &message.item) {
         content = content.push(translation);
     }
+    // Mermaid Diagrams, in Plugins: its code blocks drawn.
+    if !editing {
+        for diagram in crate::mq3_mermaid::under(ctx, message) {
+            content = content.push(diagram);
+        }
+    }
     // Tone Indicators, Rich Magnet Links, Song Link, Pin Icon, Word Count.
     if !editing {
         for line in tc::under(ctx, message) {

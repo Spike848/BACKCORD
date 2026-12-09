@@ -912,11 +912,14 @@ fn plus(app: &mut App) -> Task<Message> {
     let too_long = look.count.is_some_and(Count::over);
     let anonli = crate::anonli::ready(&app.layout.prefs);
     let file_hosts = app.layout.prefs.file_hosts.unwrap_or(false);
+    // Game Mentions, in Plugins: Mention a Game is in the menu.
+    let games = !crate::mq3_games::composer_rows(app).is_empty();
     if !look.plus
         && !too_long
         && !anonli
         && !file_hosts
         && !crate::mq2::has_rows(&app.layout.prefs, app.client.state())
+        && !games
     {
         return crate::uploads::attach(app);
     }
@@ -1007,6 +1010,7 @@ fn plus(app: &mut App) -> Task<Message> {
     }
     rows.extend(crate::mp2_actions::composer_rows(app));
     rows.extend(crate::mq2::composer_rows(app));
+    rows.extend(crate::mq3_games::composer_rows(app));
     let at = iced::Point::new(
         crate::conversation::chat_left(app) + GUTTER + 10.0,
         composer_top(app) - 8.0,
@@ -1063,6 +1067,10 @@ pub(crate) fn send(app: &mut App) -> Task<Message> {
             .state()
             .selected_room()
             .is_some_and(|room| room.network == Network::Discord);
+        // Text to Speech File: /wav's text becomes a .wav waiting to go.
+        if let Some(spoken) = crate::mq3::speech(app, &text) {
+            return spoken;
+        }
         // GIF Roulette: /gifroulette becomes one of the favourite GIFs;
         // with none to send yet, it stays written.
         if discord && crate::mp3::roulette(app, &mut text) {

@@ -9149,3 +9149,61 @@ BACKCORD couldn't read the file.	BACKCORD non è riuscito a leggere il file.
 The file is too large to convert to a GIF.	Il file è troppo grande per convertirlo in GIF.
 This file is neither a picture nor a video BACKCORD can read.	Questo file non è né un'immagine né un video che BACKCORD sa leggere.
 BACKCORD couldn't write the GIF.	BACKCORD non è riuscito a scrivere la GIF.
+Reply with Quote	Rispondi citando
+Select part of a message, then Reply with Quote in its menu: your reply starts with just that piece, quoted.	Seleziona parte di un messaggio, poi Rispondi citando nel suo menu: la risposta inizia con solo quel pezzo, citato.
+Text to Speech File	Testo in voce come file
+Write /wav and some text and press Enter: a voice of this PC says it into a .wav file, which waits in the composer to be sent.	Scrivi /wav e un testo e premi Invio: una voce di questo PC lo dice in un file .wav, che aspetta nel campo di scrittura di essere inviato.
+GIF Frame Viewer	Visualizzatore fotogrammi GIF
+View Frame by Frame in a GIF's menu: step through it one frame at a time and save any frame as a picture.	Vedi fotogramma per fotogramma nel menu di una GIF: la scorri un fotogramma alla volta e salvi un fotogramma come immagine.
+View Frame by Frame	Vedi fotogramma per fotogramma
+Write what to say after /wav.	Scrivi cosa dire dopo /wav.
+The voice stopped before it finished.	La voce si è fermata prima di finire.
+Could not make the voice's file.	Impossibile creare il file della voce.
+The voice made no sound.	La voce non ha prodotto alcun suono.
+Could not start Windows' speech.	Impossibile avviare la sintesi vocale di Windows.
+Windows' speech couldn't say it.	La sintesi vocale di Windows non è riuscita a dirlo.
+Windows' speech couldn't say it. Check the voice's name.	La sintesi vocale di Windows non è riuscita a dirlo. Controlla il nome della voce.
+espeak-ng couldn't say it.	espeak-ng non è riuscito a dirlo.
+espeak-ng couldn't say it. Check the voice's name.	espeak-ng non è riuscito a dirlo. Controlla il nome della voce.
+No voice here: install espeak-ng.	Nessuna voce qui: installa espeak-ng.
+This GIF couldn't be read.	Impossibile leggere questa GIF.
+Could not make the picture.	Impossibile creare l'immagine.
+Frame saved.	Fotogramma salvato.
+Frame by Frame	Fotogramma per fotogramma
+Loading the GIF...	Caricamento della GIF...
+Frame {} of {}	Fotogramma {} di {}
+Frame	Fotogramma
+Save This Frame	Salva questo fotogramma
+The voice's name (empty: this PC's usual one)	Il nome della voce (vuoto: quella predefinita di questo PC)
+On Windows, one of the voices Windows has installed, such as Microsoft Elsa Desktop or Roberto. Elsewhere, one of espeak-ng's, such as it or en-us; espeak-ng must be installed.	Su Windows, una delle voci installate in Windows, come Microsoft Elsa Desktop o Roberto. Altrove, una di espeak-ng, come it o en-us; espeak-ng deve essere installato.
+The file is larger than 25 MB.	Il file supera i 25 MB.
+Mermaid Diagrams	Diagrammi Mermaid
+Draws mermaid code blocks (flowcharts, sequences, charts) as diagrams under the message. The code goes to mermaid.ink, or the server you set, to be drawn, with nothing of your account.	Disegna i blocchi di codice mermaid (flowchart, sequenze, grafici) come diagrammi sotto il messaggio. Il codice va a mermaid.ink, o al server che imposti, per essere disegnato, senza nulla del tuo account.
+SERVER	SERVER
+Any https server that draws as mermaid.ink does, such as one of your own. Each diagram's code is part of the address asked for.	Qualsiasi server https che disegna come mermaid.ink, per esempio uno tuo. Il codice di ogni diagramma fa parte dell'indirizzo richiesto.
+Light diagrams	Diagrammi chiari
+Drawing the diagram...	Disegno del diagramma...
+Diagram not drawn: {}	Diagramma non disegnato: {}
+The server's answer isn't a picture.	La risposta del server non è un'immagine.
+The diagram couldn't be drawn.	Impossibile disegnare il diagramma.
+Game Mentions	Menzioni di giochi
+A game's mention shows as a chip with the game's name, and a click opens the game's profile: what it is, who made it, its pages. Mention a Game, in the composer's + menu, searches Discord's games and writes one.	La menzione di un gioco appare come chip con il nome del gioco, e un clic apre il profilo del gioco: cos'è, chi l'ha fatto, le sue pagine. Menziona un gioco, nel menu + del campo di scrittura, cerca tra i giochi di Discord e ne scrive uno.
+Mention a Game	Menziona un gioco
+A game's name	Il nome di un gioco
+Write two letters or more of the game's name.	Scrivi almeno due lettere del nome del gioco.
+No games found.	Nessun gioco trovato.
+Unknown Game	Gioco sconosciuto
+Game could not be found.	Impossibile trovare il gioco.
+Publisher	Editore
+Developer	Sviluppatore
+Released	Uscita
+Saved Groups	Gruppi salvati
+Keeps a read-only copy of a group DM you're removed from, or leave: its name and the messages BACKCORD had loaded of it, to read from this card's settings.	Tiene una copia in sola lettura di un gruppo DM da cui vieni tolto, o che lasci: il nome e i messaggi che BACKCORD ne aveva caricato, da leggere dalle impostazioni di questa scheda.
+SAVED GROUPS	GRUPPI SALVATI
+No group saved yet.	Nessun gruppo salvato per ora.
+Gone {} · {} people · {} messages	Uscito {} · {} persone · {} messaggi
+Forget	Dimentica
+A copy has the messages BACKCORD had loaded of the group since it started: open a group now and then to have them. Discord gives nothing more of a group once you're out of it.	Una copia contiene i messaggi che BACKCORD aveva caricato del gruppo dall'avvio: apri un gruppo ogni tanto per averli. Discord non dà più nulla di un gruppo una volta che ne sei fuori.
+A read-only copy: you're no longer in this group. Gone {}.	Copia in sola lettura: non sei più in questo gruppo. Uscito {}.
+BACKCORD had no messages of this group loaded.	BACKCORD non aveva messaggi caricati di questo gruppo.
+Copy All	Copia tutto

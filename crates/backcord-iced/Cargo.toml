@@ -72,7 +72,8 @@ xkeysym = "0.2.1"
 # Il logo di BACKCORD sul tasto home della barra dei server.
 # Quote as Image draws its text with the interface's font.
 ab_glyph = "0.2"
-image = { version = "0.25", default-features = false, features = ["png"] }
+# GIF Frame Viewer reads a GIF's frames with it.
+image = { version = "0.25", default-features = false, features = ["png", "gif"] }
 
 # What build.rs packs Twemoji's pictures into a font with.
 [build-dependencies]

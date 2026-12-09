@@ -251,6 +251,8 @@ pub enum Message {
     Mq1(crate::mq1::Event),
     /// What the plug-ins of `mq2.rs` ask and are told.
     Mq2(crate::mq2::Event),
+    /// What the plug-ins of `mq3.rs` ask and are answered.
+    Mq3(crate::mq3::Event),
     /// The status plug-ins' ticks and buttons (`status_plugins.rs`).
     StatusPlugins(crate::status_plugins::Event),
     /// The voice plug-ins' clock (`mp4_voice.rs`).
