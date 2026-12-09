@@ -1220,6 +1220,10 @@ pub struct Prefs {
     /// does unless turned off).
     pub sysplus_keep_awake: Option<bool>,
     pub sysplus_awake_display: Option<bool>,
+    /// The small tools of `settings/pages/mp6_plugins.rs`: on, and their
+    /// settings as written, by key.
+    pub mp6_on: BTreeMap<String, bool>,
+    pub mp6_text: BTreeMap<String, String>,
 }
 
 /// When GIFs, animated emoji and stickers play, as Messages' choice.

@@ -58,6 +58,7 @@ pub use pages::blocked_matching;
 pub use pages::localedit;
 pub use pages::look_plugins;
 pub use pages::message_size;
+pub use pages::mp6_plugins;
 pub use pages::people_plus;
 pub use pages::presence_plugins;
 pub use pages::profile_plugins;

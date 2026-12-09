@@ -90,6 +90,8 @@ pub enum Event {
     Wheel(f32, Vector),
     ZoomClick(Vector),
     Pan(Vector),
+    /// Image Colour Picker's eyedropper: picking, or no longer.
+    Mp6Pick,
 }
 
 /// What the window keeps of the viewer: the size it opened at, for its
@@ -99,6 +101,8 @@ pub struct Viewed {
     pub size: Option<(String, usize, Size)>,
     /// How far it's zoomed, which another picture starts again.
     zoom: Zoom,
+    /// Image Colour Picker: picking, and the colour picked (`mp6.rs`).
+    pub mp6_pick: crate::mp6::Pick,
 }
 
 /// How far past fitting the window the picture is zoomed (1 fits), and how
@@ -155,6 +159,7 @@ impl Viewed {
                 cx.dispatch(Action::CloseImage);
                 self.size = None;
                 self.zoom = Zoom::default();
+                self.mp6_pick = Default::default();
                 cx.request(Request::Focus(Focus::Default));
             }
             Event::Step(step) => {
@@ -172,6 +177,15 @@ impl Viewed {
             Event::Wheel(notches, at) => {
                 self.zoom_to(self.zoom.level * ZOOM_STEP.powf(notches), at, cx);
             }
+            Event::Mp6Pick => {
+                self.mp6_pick = crate::mp6::Pick {
+                    on: !self.mp6_pick.on,
+                    picked: None,
+                };
+                cx.touch();
+            }
+            // Picking, a click copies the colour under it.
+            Event::ZoomClick(at) if self.mp6_pick.on => return self.mp6_pick_at(at, cx),
             Event::ZoomClick(at) => {
                 let level = if self.zoom.level > 1.0 {
                     1.0
@@ -208,6 +222,36 @@ impl Viewed {
             Event::Save(..) | Event::Menu(..) => {}
         }
         Task::none()
+    }
+
+    /// Image Colour Picker: copies the code of the colour at the point
+    /// `at` from the middle of the picture's box, and keeps it to show.
+    fn mp6_pick_at(&mut self, at: Vector, cx: &mut Cx<'_>) -> Task<Message> {
+        let state = cx.state();
+        let picked = state.viewer.as_ref().and_then(|viewer| {
+            let attachment = state.message(&viewer.item)?.attachments.get(viewer.index)?;
+            let fitted = fitted(self.natural(viewer, attachment), cx.window);
+            let picture = match viewer.pictures.get(&viewer.index) {
+                Some(Some(Ok(picture))) => Some(picture),
+                _ => None,
+            }
+            .or(attachment.preview.as_ref())?;
+            // The picture is drawn the zoom's times its fitted size, its
+            // middle the pan from the box's.
+            let across = fitted.width * self.zoom.level;
+            let down = fitted.height * self.zoom.level;
+            crate::mp6::colour_at(
+                picture,
+                0.5 + (at.x - self.zoom.pan.x) / across,
+                0.5 + (at.y - self.zoom.pan.y) / down,
+            )
+        });
+        let Some(colour) = picked else {
+            return Task::none();
+        };
+        self.mp6_pick.picked = Some(colour);
+        cx.touch();
+        iced::clipboard::write(crate::mp6::hex(colour))
     }
 
     /// How far past fitting the window the picture is zoomed, and where
@@ -448,6 +492,7 @@ pub fn view<'a>(viewed: &'a Viewed, cx: Ctx<'a>) -> Option<Element<'a, Message>>
     View {
         s: &viewed.size,
         zoom: viewed.zoom,
+        pick: viewed.mp6_pick,
         cx,
     }
     .view()
@@ -458,6 +503,7 @@ pub fn view<'a>(viewed: &'a Viewed, cx: Ctx<'a>) -> Option<Element<'a, Message>>
 struct View<'a> {
     s: &'a Option<(String, usize, Size)>,
     zoom: Zoom,
+    pick: crate::mp6::Pick,
     cx: Ctx<'a>,
 }
 
@@ -552,6 +598,27 @@ impl<'a> View<'a> {
             zoom_button(Icon::ZoomOut, "Zoom Out", Event::ZoomOut),
             zoom_button(Icon::ZoomIn, "Zoom In", Event::ZoomIn),
         ];
+        // Image Colour Picker's eyedropper, lit while picking.
+        if crate::mp6::picker(&self.cx.layout.prefs) {
+            let ink = if self.pick.on {
+                self.cx.look.theme.link
+            } else {
+                Color::WHITE
+            };
+            buttons.insert(
+                0,
+                self.cx
+                    .look
+                    .face_button(
+                        self.cx.look.glyph(Icon::Eyedropper, 20, ink),
+                        32.0,
+                        backcord_iced_kit::i18n::tr("Pick Colour"),
+                        Message::Image(Event::Mp6Pick),
+                    )
+                    .below()
+                    .into(),
+            );
+        }
         if !state.preview {
             buttons.push(
                 self.cx
@@ -603,6 +670,41 @@ impl<'a> View<'a> {
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .padding(Padding::ZERO.bottom(20))
+                .align_x(Alignment::Center)
+                .align_y(Alignment::End),
+            );
+        }
+        // Picking: what a click does, then the colour it copied.
+        if self.pick.on {
+            let mut chip = row![].spacing(8).align_y(Alignment::Center);
+            let words = match self.pick.picked {
+                Some(colour) => {
+                    let ink = Color::from_rgb8(colour[0], colour[1], colour[2]);
+                    chip = chip.push(
+                        container(Space::new())
+                            .width(16)
+                            .height(16)
+                            .style(move |_| rounded(ink, 4)),
+                    );
+                    backcord_iced_kit::i18n::t(format!("{} copied", crate::mp6::hex(colour)))
+                }
+                None => {
+                    backcord_iced_kit::i18n::tr("Click a point of the picture to copy its colour")
+                        .to_owned()
+                }
+            };
+            chip = chip.push(text(words).size(14).color(NOTE_INK));
+            shown = shown.over(
+                container(
+                    container(chip)
+                        .padding([0, 12])
+                        .height(32)
+                        .align_y(Alignment::Center)
+                        .style(|_| rounded(crate::style::SMOKE, 6)),
+                )
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding(Padding::ZERO.bottom(60))
                 .align_x(Alignment::Center)
                 .align_y(Alignment::End),
             );
@@ -675,7 +777,8 @@ pub(crate) fn media_menu(app: &mut App, item: String, index: usize, video: bool)
         .and_then(|message| message.attachments.get(index))
         .and_then(|attachment| attachment.url.clone())
         .unwrap_or_default();
-    let rows = media_rows(index, video, preview, !link.is_empty());
+    let mut rows = media_rows(index, video, preview, !link.is_empty());
+    crate::mp6::pick_row(&app.layout.prefs, &mut rows, index, video);
     if app.client.state().viewer.is_some() || app.playback.clip_full {
         if rows.is_empty() {
             return Task::none();
@@ -763,6 +866,19 @@ pub fn media_act(app: &mut App, act: MenuAct, item: String, index: usize) -> Tas
                 crate::browser::open(&page);
             }
             focus
+        }
+        // Image Colour Picker: the viewer, opened if it isn't, picking.
+        MenuAct::Mp6PickColour => {
+            let open = if app.client.state().viewer.is_none() {
+                app.image_event(Event::Open(item, index))
+            } else {
+                Task::none()
+            };
+            app.viewer.mp6_pick = crate::mp6::Pick {
+                on: true,
+                picked: None,
+            };
+            Task::batch([focus, open])
         }
         _ => focus,
     }

@@ -8750,3 +8750,39 @@ The chat windows open when you quit BACKCORD open again the next time it starts.
 New chat windows stay on top	Le nuove finestre di chat restano in primo piano
 A conversation's first window floats above other apps. The pin in a chat window's header changes it for that conversation, which remembers it.	La prima finestra di una conversazione resta sopra le altre app. La puntina nell'intestazione di una finestra di chat lo cambia per quella conversazione, che lo ricorda.
 Could not open the chat in a new window: {}	Impossibile aprire la chat in una nuova finestra: {}
+Discord Status	Stato di Discord
+World Clock	Orologio mondiale
+Voice State Export	Esporta stato vocale
+Copy Spotify Song	Copia brano Spotify
+Image Colour Picker	Contagocce nelle immagini
+Tells you when Discord itself has an outage, and when it's over: discordstatus.com is asked every 5 minutes, with nothing of your account.	Ti avvisa quando Discord stesso ha un'interruzione, e quando finisce: discordstatus.com viene interrogato ogni 5 minuti, senza nulla del tuo account.
+A clock in the title bar with the time in the places you choose, each a name and its offset from UTC.	Un orologio nella barra del titolo con l'ora nei luoghi che scegli, ciascuno un nome e la sua differenza da UTC.
+Writes who's in your call and who's speaking to a JSON file on this PC as it changes, for overlays made by others, such as a browser source in OBS.	Scrive chi è nella tua chiamata e chi sta parlando in un file JSON su questo PC a ogni cambiamento, per overlay di terze parti, come una sorgente browser in OBS.
+On a Spotify song's card in a profile: Copy Song copies its artist and title, Copy Link its page, and Save Cover saves its cover at 640 px.	Nella scheda di un brano Spotify in un profilo: Copia brano copia artista e titolo, Copia link la sua pagina, e Salva copertina salva la copertina a 640 px.
+An eyedropper in the image viewer, and Pick Colour in a picture's menu: click a point of the picture to copy its colour's code, as #RRGGBB.	Un contagocce nel visualizzatore di immagini, e Preleva colore nel menu di un'immagine: clicca un punto dell'immagine per copiare il codice del suo colore, come #RRGGBB.
+NOW	ADESSO
+Not asked yet.	Non ancora chiesto.
+Ask Now	Chiedi ora
+Open discordstatus.com	Apri discordstatus.com
+Also tell when it's over	Avvisa anche quando finisce
+PLACES	LUOGHI
+A name and its hours from UTC, such as +1, -5 or +5:30, apart by commas; the first four show. The hours don't follow daylight saving time: change them when the clocks do. The clock is in the title bar BACKCORD draws.	Un nome e le sue ore da UTC, come +1, -5 o +5:30, separati da virgole; si vedono i primi quattro. Le ore non seguono l'ora legale: cambiale quando cambia l'ora. L'orologio sta nella barra del titolo disegnata da BACKCORD.
+Where to write it (empty: BACKCORD's data folder)	Dove scriverlo (vuoto: cartella dati di BACKCORD)
+Written to {}	Scritto in {}
+Copy Path	Copia percorso
+The file says whether you're in a call, its channel, your mute and deafen, and each person there: id, name, speaking, muted, deafened, streaming, camera and avatar. It's written again only when one of these changes.	Il file dice se sei in chiamata, il canale, il tuo microfono e audio, e ogni persona presente: id, nome, se parla, silenziata, senza audio, in streaming, videocamera e avatar. Viene riscritto solo quando una di queste cose cambia.
+discordstatus.com's answer couldn't be read.	Impossibile leggere la risposta di discordstatus.com.
+being looked into	in analisi
+cause found	causa individuata
+fixed, being watched	risolto, sotto osservazione
+over	finito
+open	aperto
+Discord is having problems: {}	Discord ha dei problemi: {}
+Discord's problems are over.	I problemi di Discord sono finiti.
+Discord reports no problems.	Discord non segnala problemi.
+Cover saved.	Copertina salvata.
+Copy Song	Copia brano
+Save Cover	Salva copertina
+Pick Colour	Preleva colore
+{} copied	{} copiato
+Click a point of the picture to copy its colour	Clicca un punto dell'immagine per copiarne il colore

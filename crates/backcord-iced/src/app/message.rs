@@ -239,6 +239,8 @@ pub enum Message {
     RiskyNotice(String),
     /// A tool's job (`settings/pages/tool_plugins.rs`).
     ToolJob(crate::settings::ToolJob),
+    /// The small tools' clocks, answers and buttons (`mp6.rs`).
+    Mp6(crate::mp6::Event),
     /// The status plug-ins' ticks and buttons (`status_plugins.rs`).
     StatusPlugins(crate::status_plugins::Event),
     /// The thread beside the channel, or the New Thread form (`thread.rs`).
