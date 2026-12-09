@@ -439,6 +439,7 @@ fn discord_friend_requests_are_sent_answered_and_cancelled() {
         avatar: format!("{id}.png"),
         incoming,
         spam: false,
+        since: None,
     };
     let mut app = Application::default();
     let effects = app.apply(discord_event(Snapshot {

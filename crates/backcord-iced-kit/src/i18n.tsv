@@ -8777,3 +8777,10 @@ Call Sleep Timer's time was up.	Il tempo del Timer di spegnimento chiamata è sc
 60 min	60 min
 90 min	90 min
 120 min	120 min
+Sort Friends by Date	Ordina amici per data
+Lists your friends by when you became friends rather than by name, with the date on each, and shows on friend requests when they were sent.	Elenca gli amici per data di amicizia invece che per nome, con la data su ognuno, e mostra sulle richieste di amicizia quando sono state inviate.
+ORDER	ORDINE
+Newest first	Prima i più recenti
+Oldest first	Prima i più vecchi
+Show the dates	Mostra le date
+Since when on each friend, and when it was sent on each friend request.	Da quando su ogni amico, e quando è stata inviata su ogni richiesta di amicizia.

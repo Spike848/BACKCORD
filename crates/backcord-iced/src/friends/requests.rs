@@ -34,6 +34,8 @@ pub(super) struct Request<'a> {
     pub(super) avatar: Option<&'a str>,
     /// A friend request: sent to this account (true) or by it.
     pub(super) friend: Option<bool>,
+    /// When the friend request was sent, in Unix milliseconds.
+    pub(super) since: Option<u64>,
     /// Their message request's room, its latest message and when it came.
     pub(super) room: Option<&'a str>,
     pub(super) message: Option<&'a str>,
@@ -88,6 +90,7 @@ pub(super) fn request_rows(
             username: request.username.as_deref(),
             avatar: request.avatar.as_deref(),
             friend: Some(request.incoming),
+            since: request.since,
             room: room.map(|room| room.id.as_str()),
             message: room
                 .and_then(|room| room.preview.as_ref().map(|preview| preview.text.as_str())),
@@ -124,6 +127,7 @@ pub(super) fn request_rows(
                 username: None,
                 avatar: room.avatar.as_deref(),
                 friend: None,
+                since: None,
                 room: Some(&room.id),
                 message: room.preview.as_ref().map(|preview| preview.text.as_str()),
                 time: String::new(),
@@ -136,11 +140,26 @@ pub(super) fn request_rows(
     rows
 }
 
+/// Sort Friends by Date: the rows by when their friend request was sent,
+/// the newest first or the oldest, those without a date after them.
+pub(super) fn by_date(rows: &mut RequestRows<'_>, newest: bool) {
+    for list in [&mut rows.incoming, &mut rows.sent, &mut rows.spam] {
+        list.sort_by_key(|row| match row.since {
+            Some(since) if newest => (0, u64::MAX - since),
+            Some(since) => (0, since),
+            None => (1, 0),
+        });
+    }
+}
+
 /// Friend requests and message requests, a person's together, then
 /// those this account sent, and spam folded away.
 pub fn requests_screen<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     let state = ctx.state;
-    let rows = request_rows(state, ctx.layout.prefs.twelve_hour_clock);
+    let mut rows = request_rows(state, ctx.layout.prefs.twelve_hour_clock);
+    if let Some(newest) = crate::settings::mp4_plugins::friends_by_date(&ctx.layout.prefs) {
+        by_date(&mut rows, newest);
+    }
     if rows.incoming.is_empty() && rows.sent.is_empty() && rows.spam.is_empty() {
         return ctx.look.empty_screen(
             Icon::Inbox,
@@ -248,6 +267,13 @@ pub(super) fn request_item<'a>(
     let under = match (spam, request.friend, request.username) {
         (false, Some(_), Some(username)) if !messaged => username,
         _ => about,
+    };
+    // Sort Friends by Date: when the request was sent, after it.
+    let sent = crate::settings::mp4_plugins::friend_date(&ctx.layout.prefs, request.since);
+    let under: std::borrow::Cow<'a, str> = if sent.is_empty() {
+        under.into()
+    } else {
+        format!("{under} · {sent}").into()
     };
     let mut words = column![
         crate::elide::elide(request.name)

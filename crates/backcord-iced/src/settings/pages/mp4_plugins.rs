@@ -19,6 +19,7 @@ pub enum Mp4 {
     SleepTimer,
     InputModePerChannel,
     UnmirroredCamera,
+    SortFriendsByDate,
 }
 
 /// Call Sleep Timer's minutes, as chosen; [SLEEP_DEFAULT] unless set.
@@ -32,11 +33,12 @@ pub const ALERT_LEVEL: &str = "muted_alert_level";
 pub const INPUT_MODE: &str = "input_mode:";
 
 impl Mp4 {
-    pub const ALL: [Mp4; 4] = [
+    pub const ALL: [Mp4; 5] = [
         Mp4::MutedMicAlert,
         Mp4::SleepTimer,
         Mp4::InputModePerChannel,
         Mp4::UnmirroredCamera,
+        Mp4::SortFriendsByDate,
     ];
 
     /// Its key in mp4_on.
@@ -46,6 +48,7 @@ impl Mp4 {
             Mp4::SleepTimer => "call_sleep_timer",
             Mp4::InputModePerChannel => "input_mode_per_channel",
             Mp4::UnmirroredCamera => "unmirrored_camera",
+            Mp4::SortFriendsByDate => "sort_friends_by_date",
         }
     }
 
@@ -55,6 +58,7 @@ impl Mp4 {
             Mp4::SleepTimer => "Call Sleep Timer",
             Mp4::InputModePerChannel => "Input Mode per Channel",
             Mp4::UnmirroredCamera => "Unmirrored Camera",
+            Mp4::SortFriendsByDate => "Sort Friends by Date",
         }
     }
 
@@ -72,6 +76,9 @@ impl Mp4 {
             Mp4::UnmirroredCamera => {
                 "Shows your own camera as others see it, rather than flipped as a mirror would."
             }
+            Mp4::SortFriendsByDate => {
+                "Lists your friends by when you became friends rather than by name, with the date on each, and shows on friend requests when they were sent."
+            }
         }
     }
 
@@ -79,6 +86,7 @@ impl Mp4 {
         match self {
             Mp4::MutedMicAlert | Mp4::SleepTimer | Mp4::InputModePerChannel => PluginGroup::Voice,
             Mp4::UnmirroredCamera => PluginGroup::Streams,
+            Mp4::SortFriendsByDate => PluginGroup::People,
         }
     }
 
@@ -121,6 +129,31 @@ pub fn input_rule(prefs: &Prefs, id: &str) -> Option<bool> {
         "ptt" => Some(true),
         "voice" => Some(false),
         _ => None,
+    }
+}
+
+/// Sort Friends by Date: "old" for the oldest first, and "1" while the
+/// dates are hidden.
+pub const FRIENDS_ORDER: &str = "friends_order";
+pub const FRIENDS_DATES_HIDDEN: &str = "friends_dates_hidden";
+
+/// Sort Friends by Date's order while it's on: the newest first (true) or
+/// the oldest.
+pub fn friends_by_date(prefs: &Prefs) -> Option<bool> {
+    is_on(prefs, Mp4::SortFriendsByDate).then(|| text(prefs, FRIENDS_ORDER) != "old")
+}
+
+/// The date Sort Friends by Date shows for since, in Unix milliseconds;
+/// empty while it's off, its dates are hidden or Discord gave none.
+pub fn friend_date(prefs: &Prefs, since: Option<u64>) -> String {
+    match since {
+        Some(since)
+            if is_on(prefs, Mp4::SortFriendsByDate)
+                && text(prefs, FRIENDS_DATES_HIDDEN).is_empty() =>
+        {
+            backcord_core::clock::profile_day(since / 1000)
+        }
+        _ => String::new(),
     }
 }
 
@@ -354,6 +387,44 @@ impl<'a> Page<'a> {
                     theme,
                     tr("A channel's rule comes before its server's. Where neither has one, Voice's Input Mode stands."),
                 ));
+            }
+            Mp4::SortFriendsByDate => {
+                options.push(form::heading(theme, tr("ORDER")));
+                let oldest = text(prefs, FRIENDS_ORDER) == "old";
+                options.push(choices(
+                    theme,
+                    &["Newest first", "Oldest first"].map(tr),
+                    usize::from(oldest),
+                    |index| {
+                        set_text(
+                            FRIENDS_ORDER,
+                            if index == 1 {
+                                "old".to_owned()
+                            } else {
+                                String::new()
+                            },
+                        )
+                    },
+                ));
+                let hidden = !text(prefs, FRIENDS_DATES_HIDDEN).is_empty();
+                options.push(
+                    crate::form::switch(
+                        tr("Show the dates"),
+                        !hidden,
+                        Some(set_text(
+                            FRIENDS_DATES_HIDDEN,
+                            if hidden {
+                                String::new()
+                            } else {
+                                "1".to_owned()
+                            },
+                        )),
+                    )
+                    .description(tr(
+                        "Since when on each friend, and when it was sent on each friend request.",
+                    ))
+                    .view(self.cx.look),
+                );
             }
             Mp4::UnmirroredCamera => {}
         }

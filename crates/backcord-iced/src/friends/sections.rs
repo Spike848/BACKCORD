@@ -125,6 +125,9 @@ pub struct Around<'a, 'b> {
     pub rest: &'a str,
     /// Something is searched for: groups with none of it hide.
     pub searching: bool,
+    /// Sort Friends by Date: friends in a section go by when they became
+    /// friends, the newest first (true) or the oldest; none for by name.
+    pub by_date: Option<bool>,
 }
 
 /// The game a friend is playing now, if any.
@@ -150,6 +153,14 @@ pub fn sections<'a>(
 ) -> Vec<Section<'a>> {
     let by_name = |friends: &mut Vec<&'a Friend>| {
         friends.sort_by_cached_key(|friend| (friend.name.to_lowercase(), friend.id.clone()));
+        if let Some(newest) = around.by_date {
+            // Those with no date last, by name as they are.
+            friends.sort_by_key(|friend| match friend.since {
+                Some(since) if newest => (0, u64::MAX - since),
+                Some(since) => (0, since),
+                None => (1, 0),
+            });
+        }
     };
     let mut sections = Vec::new();
     let mut placed: BTreeSet<&str> = BTreeSet::new();
@@ -398,6 +409,45 @@ mod tests {
     }
 
     #[test]
+    fn sort_friends_by_date_orders_each_section_by_when_they_became_friends() {
+        let since = |id: &str, name: &str, since| Friend {
+            since,
+            ..friend(id, name)
+        };
+        let friends = [
+            since("1", "zed", Some(300)),
+            since("2", "Bea", None),
+            since("3", "amy", Some(100)),
+            since("4", "Carl", Some(200)),
+            since("5", "abe", None),
+        ];
+        let shown_friends: Vec<&Friend> = friends.iter().collect();
+        let (spots, people) = (HashMap::new(), HashMap::new());
+        let around = |by_date| Around {
+            spots: &spots,
+            people: &people,
+            rest: "Online",
+            searching: false,
+            by_date,
+        };
+        let list = FriendsList::default();
+        let listed = |by_date| {
+            shown(&sections(&shown_friends, &list, &around(by_date)))[0]
+                .1
+                .clone()
+        };
+        assert_eq!(
+            listed(Some(true)),
+            names(&["zed", "Carl", "amy", "abe", "Bea"])
+        );
+        assert_eq!(
+            listed(Some(false)),
+            names(&["amy", "Carl", "zed", "abe", "Bea"])
+        );
+        assert_eq!(listed(None), names(&["abe", "amy", "Bea", "Carl", "zed"]));
+    }
+
+    #[test]
     fn friends_sort_by_name_activity_or_game() {
         let friends = [
             friend("1", "zed"),
@@ -413,6 +463,7 @@ mod tests {
             people: &people,
             rest: "Online",
             searching: false,
+            by_date: None,
         };
         let mut list = FriendsList::default();
         assert_eq!(
@@ -464,6 +515,7 @@ mod tests {
             people: &people,
             rest: "All Friends",
             searching: false,
+            by_date: None,
         };
         let list = FriendsList {
             group_voice: true,
@@ -501,6 +553,7 @@ mod tests {
         // A search hides a group with none of it.
         let searching = Around {
             searching: true,
+            by_date: None,
             ..around
         };
         let made = sections(&shown_friends[..2], &list, &searching);
@@ -523,6 +576,7 @@ mod tests {
             people: &people,
             rest: "Online",
             searching: false,
+            by_date: None,
         };
         let list = FriendsList {
             groups: vec![FriendGroup {

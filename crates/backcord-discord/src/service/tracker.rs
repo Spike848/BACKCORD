@@ -2201,13 +2201,14 @@ impl Tracker {
         requests.sort_by(|(_, a), (_, b)| b.0.cmp(&a.0).then_with(|| b.2.cmp(&a.2)));
         requests
             .into_iter()
-            .map(|(user, (incoming, spam, _))| FriendRequest {
+            .map(|(user, (incoming, spam, since))| FriendRequest {
                 user_id: user.clone(),
                 name: names.user_name(user).unwrap_or("Discord user").to_owned(),
                 username: names.username(user).map(str::to_owned),
                 avatar: names.avatar(None, user),
                 incoming: *incoming,
                 spam: *spam,
+                since: crate::message::iso_ms(since),
             })
             .collect()
     }

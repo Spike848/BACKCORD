@@ -245,9 +245,13 @@ pub fn synced(app: &App) {
 /// something to end.
 pub fn subscription(app: &App) -> Option<Subscription<Message>> {
     let prefs = &app.layout.prefs;
-    let on = Mp4::ALL
-        .into_iter()
-        .any(|mp4| mp4 != Mp4::UnmirroredCamera && page::is_on(prefs, mp4));
+    let on = [
+        Mp4::MutedMicAlert,
+        Mp4::SleepTimer,
+        Mp4::InputModePerChannel,
+    ]
+    .into_iter()
+    .any(|mp4| page::is_on(prefs, mp4));
     let needed = (on && app.client.state().voice.active()) || BUSY.load(Ordering::Relaxed);
     needed.then(|| iced::time::every(EVERY).map(|_| Message::Mp4Voice(Event::Tick)))
 }
