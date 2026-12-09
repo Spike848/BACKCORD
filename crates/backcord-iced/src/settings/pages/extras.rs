@@ -64,6 +64,8 @@ pub enum Extra {
     ConfirmMentions,
     /// Send Timestamps' key (`quick_tools.rs`).
     SendTimestamps,
+    /// Pop Out Chat (`chatwin_page.rs`).
+    ChatWin,
     /// Custom plug-ins' console.
     PluginConsole,
     Questify,
@@ -877,6 +879,7 @@ impl PluginGroup {
                 PluginGroup::Profile
             }
             Pref::AccountWindows(..)
+            | Pref::ChatWin(..)
             | Pref::LinkCheck(..)
             | Pref::Snowfall(..)
             | Pref::CursorBuddy(..) => PluginGroup::Tools,
@@ -1345,6 +1348,12 @@ impl<'a> Page<'a> {
         )
         .chain(
             super::quick_tools::cards(prefs)
+                .map(|(name, description, on, flip, settings)| {
+                    self.plugin(name, description, on, flip, settings)
+                }),
+        )
+        .chain(
+            super::chatwin_page::cards(prefs)
                 .map(|(name, description, on, flip, settings)| {
                     self.plugin(name, description, on, flip, settings)
                 }),
@@ -3508,6 +3517,7 @@ impl<'a> Page<'a> {
                 super::composing::dialog(self.cx, &self.s.composing, extra)
             }
             Extra::SendTimestamps => super::quick_tools::dialog(self.cx),
+            Extra::ChatWin => super::chatwin_page::dialog(self.cx),
             Extra::CustomCommands | Extra::Signature | Extra::WordGuard | Extra::MessageBurst => {
                 super::compose_plus::dialog(self.cx, extra)
             }

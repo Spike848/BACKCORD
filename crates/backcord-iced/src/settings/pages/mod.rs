@@ -35,6 +35,7 @@ pub use extras::{
     auto_delete, auto_voice_status, custom_activity, emulate_platform, fake_nitro,
     relationship_notifier, timed_messages,
 };
+mod chatwin_page;
 mod compose_plus;
 mod composing;
 pub use compose_plus::apply as apply_compose_plus;
@@ -385,6 +386,8 @@ pub enum Pref {
     UrlPatterns(String),
     EmojiWhitelist(String),
     FloatingNotes(bool),
+    /// Pop Out Chat (`chatwin_page.rs`).
+    ChatWin(chatwin_page::Setting),
     FunCommands(bool),
     SentFromMyUname(bool),
     KeyboardSounds(bool),
@@ -1334,6 +1337,7 @@ impl Settings {
             Pref::ComposePlus(setting) => compose_plus::change(setting, cx),
             Pref::Sendguard(setting) => sendguard_settings::change(setting, cx),
             Pref::QuickTools(setting) => quick_tools::change(setting, cx),
+            Pref::ChatWin(setting) => chatwin_page::change(setting, cx),
             Pref::ProfilePlugins(setting) => profile_plugins::change(setting, cx),
             Pref::PeoplePlus(setting) => people_plus::change(setting, cx),
             Pref::LocalEdit(setting) => localedit::set(setting, cx),

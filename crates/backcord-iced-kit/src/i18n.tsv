@@ -8742,3 +8742,11 @@ Match upper and lower case exactly	Rispetta maiuscole e minuscole
 No emotes loaded yet.	Nessuna emote caricata per ora.
 A message that names an emote shows its picture; type :name to find one, or pick it under Twitch in the emoji picker, which writes its name. The lists and pictures come from the three services, without your Discord account; the lists are kept for a day.	Un messaggio che nomina un'emote ne mostra l'immagine; scrivi :nome per trovarne una, o sceglila sotto Twitch nel selettore emoji, che ne scrive il nome. Elenchi e immagini arrivano dai tre servizi, senza il tuo account Discord; gli elenchi valgono un giorno.
 {} emotes loaded: 7TV {}, BetterTTV {}, FrankerFaceZ {}.	{} emote caricate: 7TV {}, BetterTTV {}, FrankerFaceZ {}.
+Open in New Window	Apri in una nuova finestra
+Pop Out Chat	Chat in finestra separata
+Adds Open in New Window to the menu of a channel, DM, group or thread, and a button to the chat's header: the conversation opens in a window of its own, which remembers its size and place. Ctrl+Shift+click in the sidebar, or Shift+middle click, opens one too.	Aggiunge Apri in una nuova finestra al menu di un canale, DM, gruppo o thread, e un pulsante nell'intestazione della chat: la conversazione si apre in una finestra tutta sua, che ricorda dimensione e posizione. Anche Ctrl+Maiusc+clic nella barra laterale, o Maiusc+clic centrale, ne apre una.
+Open chat windows again at startup	Riapri le finestre di chat all'avvio
+The chat windows open when you quit BACKCORD open again the next time it starts.	Le finestre di chat aperte quando esci da BACKCORD si riaprono al prossimo avvio.
+New chat windows stay on top	Le nuove finestre di chat restano in primo piano
+A conversation's first window floats above other apps. The pin in a chat window's header changes it for that conversation, which remembers it.	La prima finestra di una conversazione resta sopra le altre app. La puntina nell'intestazione di una finestra di chat lo cambia per quella conversazione, che lo ricorda.
+Could not open the chat in a new window: {}	Impossibile aprire la chat in una nuova finestra: {}

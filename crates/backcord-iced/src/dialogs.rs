@@ -64,6 +64,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::batch([app.sync(), crate::composer::refocus(app)])
         }
         Event::Reminder(event) => crate::reminders::update(app, event),
+        // A chat window leaves reminders to the main window.
+        Event::RemindersDue if crate::chatwin::is_child() => Task::none(),
         Event::RemindersDue => {
             app.client.dispatch(Action::Reminder(
                 backcord_core::application::ReminderAction::Due,

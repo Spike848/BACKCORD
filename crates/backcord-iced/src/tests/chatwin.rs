@@ -1,0 +1,316 @@
+//! Pop Out Chat: Open in New Window in the menus, the keys with a click,
+//! the windows opened again at the start, and what a chat window shows,
+//! keeps and leaves alone.
+
+use iced::{Point, Size, keyboard::Modifiers};
+
+use super::{preview, shows, start};
+use crate::{
+    app::{App, Message},
+    chatwin::{self, Event, Kept, Place, SPAWNED},
+};
+
+const LABEL: &str = "Open in New Window";
+
+/// Turns the plug-in on as its card in Plugins does.
+fn turn_on(app: &mut App) {
+    let _ = app.update(Message::Settings(crate::settings::Event::Open(
+        crate::settings::Section::Extras,
+    )));
+    let card = crate::settings::plugin_switches(app.ctx())
+        .into_iter()
+        .find(|switch| switch.name == "Pop Out Chat")
+        .expect("its card");
+    assert!(!card.on, "off until turned on");
+    assert!(crate::settings::PluginGroup::of(&card.flip).is_some());
+    let _ = app.update(Message::Settings(crate::settings::Event::Pref(card.flip)));
+    let _ = app.update(Message::Key(
+        iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+        Modifiers::empty(),
+    ));
+    assert!(!app.win.settings.is_open(), "Settings closed");
+}
+
+fn stored(folder: &tempfile::TempDir) -> serde_json::Value {
+    crate::layout::flush(folder.path());
+    serde_json::from_slice(&std::fs::read(folder.path().join("layout.json")).expect("the layout"))
+        .expect("JSON")
+}
+
+/// A server's text channel in the preview, and another: their ids and names.
+fn channels(app: &App) -> [(String, String); 2] {
+    let mut texts = app
+        .client
+        .state()
+        .rooms
+        .iter()
+        .filter(|room| room.has_text() && !room.direct)
+        .map(|room| (room.id.clone(), room.name.clone()));
+    [
+        texts.next().expect("a channel"),
+        texts.next().expect("another"),
+    ]
+}
+
+fn menu_labels(app: &mut App, room: &str) -> Vec<String> {
+    let _ = crate::place_menus::open_place_menu(app, room, Point::new(100.0, 100.0), false);
+    crate::menu_folds::unfold_all(app);
+    app.win
+        .menu
+        .as_ref()
+        .expect("a menu")
+        .rows
+        .iter()
+        .map(|row| row.label.to_string())
+        .collect()
+}
+
+fn asked() -> Vec<String> {
+    SPAWNED.with_borrow(|spawned| spawned.iter().map(|(_, room, _)| room.clone()).collect())
+}
+
+fn alert(room: &str, call: bool) -> backcord_core::chat::Alert {
+    backcord_core::chat::Alert {
+        room: room.into(),
+        title: "Riley".into(),
+        body: "Are you coming tonight?".into(),
+        picture: None,
+        call,
+        mention: false,
+        relationship: false,
+        friend: None,
+        event: false,
+        notice: None,
+        english_body: false,
+    }
+}
+
+#[test]
+fn open_in_new_window_is_in_a_conversations_menu_with_the_plugin_on() {
+    let (mut app, folder) = preview();
+    let [(room, _), _] = channels(&app);
+    assert!(!menu_labels(&mut app, &room).iter().any(|row| row == LABEL));
+    turn_on(&mut app);
+    assert_eq!(stored(&folder)["chatwin"], serde_json::json!(true));
+    let labels = menu_labels(&mut app, &room);
+    let at = labels.iter().position(|row| row == LABEL).expect("its row");
+    assert_eq!(at, 0, "first, where the preview has no tabs");
+    let front = app.client.state().selected.clone();
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(at)));
+    assert_eq!(asked(), std::slice::from_ref(&room));
+    SPAWNED.with_borrow(|spawned| {
+        assert_eq!(spawned[0].0, folder.path(), "on this folder");
+        assert!(spawned[0].2, "the preview's opens the preview");
+    });
+    assert_eq!(app.client.state().selected, front, "the main window stays");
+    assert_eq!(
+        chatwin::read_kept(folder.path()).open,
+        std::slice::from_ref(&room)
+    );
+    // Asked for again, the one open comes forward: no second window.
+    let _ = app.update(Message::ChatWin(Event::Open(room.clone())));
+    assert_eq!(asked().len(), 1);
+    // What's read in it in front neither sounds nor notifies here; a call
+    // still rings.
+    assert!(!chatwin::hushes(&alert(&room, false)));
+    chatwin::set_focused(&room, true);
+    assert!(chatwin::hushes(&alert(&room, false)));
+    assert!(!chatwin::hushes(&alert(&room, true)));
+    assert!(!chatwin::hushes(&alert("riley", false)));
+    // The header's button opens the conversation on screen.
+    assert!(
+        chatwin::header_button(&app.layout.prefs, Some("riley"))
+            .is_some_and(|(_, label, ..)| label == LABEL)
+    );
+    // What isn't a conversation has none.
+    let _ = app.update(Message::ChatWin(Event::Open("nowhere".into())));
+    assert_eq!(asked().len(), 1);
+}
+
+#[test]
+fn ctrl_shift_click_and_shift_middle_click_open_a_chat_window() {
+    let (mut app, _folder) = preview();
+    let [(first, _), (second, _)] = channels(&app);
+    let front = app.client.state().selected.clone();
+    let click = |app: &mut App, room: &str| {
+        let _ = app.update(Message::Side(crate::sidebar::Event::Select(
+            room.to_owned(),
+        )));
+    };
+    let middle = |app: &mut App, room: &str| {
+        let _ = app.update(Message::Bar(crate::window_bar::Event::Tabs(
+            crate::tabs::Event::OpenNew(room.to_owned()),
+        )));
+    };
+    // Off, the keys change nothing.
+    app.modifiers = Modifiers::SHIFT;
+    middle(&mut app, &second);
+    assert!(asked().is_empty());
+    app.layout.channel_tabs = Default::default();
+    app.layout.prefs.chatwin = Some(true);
+    let other = if front.as_deref() == Some(first.as_str()) {
+        &second
+    } else {
+        &first
+    };
+    app.client
+        .dispatch(backcord_core::application::Action::OpenChat(other.clone()));
+    let _ = app.sync();
+    let front = app.client.state().selected.clone();
+    let target = if front.as_deref() == Some(first.as_str()) {
+        second.clone()
+    } else {
+        first.clone()
+    };
+    app.modifiers = Modifiers::CTRL | Modifiers::SHIFT;
+    click(&mut app, &target);
+    assert_eq!(asked(), std::slice::from_ref(&target));
+    assert_eq!(app.client.state().selected, front, "not opened here");
+    app.modifiers = Modifiers::SHIFT;
+    middle(&mut app, "riley");
+    assert_eq!(asked(), [target.clone(), "riley".to_owned()]);
+    assert!(app.layout.channel_tabs.open.is_empty(), "no tab");
+    // Without them a click opens it here, as ever.
+    app.modifiers = Modifiers::empty();
+    click(&mut app, &target);
+    assert_eq!(
+        app.client.state().selected.as_deref(),
+        Some(target.as_str())
+    );
+    assert_eq!(asked().len(), 2);
+}
+
+fn write_json(folder: &tempfile::TempDir, name: &str, value: &serde_json::Value) {
+    std::fs::write(
+        folder.path().join(name),
+        serde_json::to_vec(value).expect("JSON"),
+    )
+    .expect("written");
+}
+
+#[test]
+fn the_chat_windows_open_at_the_end_open_again_at_the_start_when_asked() {
+    let folder = tempfile::tempdir_in(super::local()).expect("test folder");
+    write_json(
+        &folder,
+        "layout.json",
+        &serde_json::json!({"chatwin": true, "chatwin_restore": true}),
+    );
+    write_json(
+        &folder,
+        "chatwin.json",
+        &serde_json::json!({"open": ["riley", "games"]}),
+    );
+    let mut app = start(&folder, true);
+    let _ = app.sync();
+    assert_eq!(asked(), ["riley", "games"]);
+    let _ = app.sync();
+    assert_eq!(asked().len(), 2, "once");
+
+    // Not asked, those kept are forgotten.
+    SPAWNED.with_borrow_mut(Vec::clear);
+    let folder = tempfile::tempdir_in(super::local()).expect("test folder");
+    write_json(
+        &folder,
+        "layout.json",
+        &serde_json::json!({"chatwin": true}),
+    );
+    write_json(
+        &folder,
+        "chatwin.json",
+        &serde_json::json!({"open": ["riley"], "places": {"riley": {"width": 640, "height": 480}}}),
+    );
+    // The first start's thread has opened its windows: as a new start.
+    chatwin::forget_start();
+    let mut app = start(&folder, true);
+    let _ = app.sync();
+    assert!(asked().is_empty());
+    let kept = chatwin::read_kept(folder.path());
+    assert!(kept.open.is_empty());
+    assert!(kept.places.contains_key("riley"), "its place stays");
+}
+
+#[test]
+fn a_chat_window_shows_its_conversation_alone_and_keeps_its_own_place() {
+    let folder = tempfile::tempdir_in(super::local()).expect("test folder");
+    write_json(
+        &folder,
+        "layout.json",
+        &serde_json::json!({"chatwin": true, "auto_bump": true, "keybinds": []}),
+    );
+    // The preview's channels, from a main window's start.
+    let (room, name, other_name) = {
+        let app = start(&folder, true);
+        let [(room, name), (_, other_name)] = channels(&app);
+        (room, name, other_name)
+    };
+    write_json(
+        &folder,
+        "chatwin.json",
+        &serde_json::json!({
+            "open": [room, "riley"],
+            "places": {room.clone(): {"width": 700, "height": 500, "position": [30, 40], "on_top": true}},
+        }),
+    );
+    crate::layout::flush(folder.path());
+    let before = std::fs::read(folder.path().join("layout.json")).expect("the layout");
+    chatwin::set_child(Some(&room));
+    let mut app = start(&folder, true);
+    assert!(chatwin::is_child());
+    assert!(!chatwin::on(&app.layout.prefs), "it opens no windows");
+    assert_eq!(app.layout.prefs.auto_bump, Some(false), "nor bumps");
+    let _ = chatwin::start_child(&mut app);
+    assert_eq!(app.shell.size, Some(Size::new(700.0, 500.0)));
+    assert_eq!(app.shell.position, Some([30, 40]));
+    assert!(!app.shell.own_title_bar);
+    let mut settings = iced::window::Settings::default();
+    chatwin::window_settings(&mut settings);
+    assert_eq!(settings.level, iced::window::Level::AlwaysOnTop);
+    assert!(settings.min_size.is_some_and(|least| least.width < 600.0));
+    // Its conversation opens, alone: no sidebar beside it.
+    let _ = app.update(Message::ChatWin(Event::Show));
+    assert_eq!(app.client.state().selected.as_deref(), Some(room.as_str()));
+    assert_eq!(crate::conversation::navigation(&app.layout), 0.0);
+    assert!(!shows(&app, &other_name), "no channel list");
+    let title = app.title(app.shell.window.expect("its window"));
+    assert!(
+        title.contains(&name) && title.ends_with(" - BACKCORD"),
+        "{title}"
+    );
+    // Its pin is Remove From Top while it stays on top.
+    assert!(
+        chatwin::header_button(&app.layout.prefs, Some(&room))
+            .is_some_and(|(_, label, ..)| label == "Remove From Top")
+    );
+    // It tells of nothing itself.
+    assert!(chatwin::hushes(&alert("riley", false)));
+    assert!(chatwin::hushes(&alert("riley", true)));
+    // Moved and resized, its place is kept for its conversation, and Stay
+    // on Top with it; layout.json is left as the main window wrote it.
+    app.shell.frame = Size::new(820.0, 640.0);
+    app.shell.position = Some([-5, 12]);
+    app.keep_placement();
+    let _ = app.update(Message::ChatWin(Event::OnTop(false)));
+    let factor = app.window_factor();
+    assert_eq!(
+        chatwin::read_kept(folder.path()).places.get(&room),
+        Some(&Place {
+            width: (820.0 * factor).round() as u32,
+            height: (640.0 * factor).round() as u32,
+            position: Some([-5, 12]),
+            on_top: false,
+        })
+    );
+    assert_eq!(app.layout.placement, None);
+    crate::layout::store(folder.path(), "focus_view", true);
+    crate::layout::flush(folder.path());
+    assert_eq!(
+        std::fs::read(folder.path().join("layout.json")).expect("the layout"),
+        before
+    );
+    // Closed by its own button, it's no longer one of the windows open.
+    chatwin::closing(&app);
+    let kept: Kept = chatwin::read_kept(folder.path());
+    assert_eq!(kept.open, ["riley"]);
+    chatwin::set_child(None);
+}

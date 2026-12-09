@@ -491,6 +491,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return app.ask();
         }
         Event::Select(id) => {
+            // Pop Out Chat: Ctrl+Shift opens it in a window of its own.
+            if crate::chatwin::click_opens(app) {
+                return crate::chatwin::open(app, &id);
+            }
             // With Ctrl, a DM is picked rather than opened.
             if folders::click(app, &id) {
                 return Task::none();

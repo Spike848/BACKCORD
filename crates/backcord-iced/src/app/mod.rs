@@ -304,7 +304,10 @@ impl App {
         #[cfg(test)]
         backcord_core::silence_audio();
         let (width, height) = (size.0 as f32, size.1 as f32);
-        let layout = crate::layout::Layout::open(client.root(), &crate::build().version);
+        let layout = crate::chatwin::layout(crate::layout::Layout::open(
+            client.root(),
+            &crate::build().version,
+        ));
         // Every label after this reads in the language Language chose.
         backcord_iced_kit::i18n::set_language(crate::settings::language(&layout.prefs));
         let themes = Themes::read(&layout);
@@ -669,6 +672,7 @@ impl App {
             Message::DevTools(event) => crate::devtools::update(self, event),
             Message::TtsPanel(event) => crate::tts_panel::update(self, event),
             Message::SysplusSafe(event) => crate::sysplus_safe::update(self, event),
+            Message::ChatWin(event) => crate::chatwin::update(self, event),
             Message::Link(link, at) => crate::links::follow_link(self, &link, at),
             Message::Members(event) => crate::members::update(self, event),
             Message::Rail(event) => crate::rail::update(self, event),

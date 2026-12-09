@@ -1,0 +1,96 @@
+# Chat windows (Pop Out Chat)
+
+Plugins → Pop Out Chat, off unless turned on, opens a conversation in a
+window of its own: a server's channel, a DM, a group, a thread, a forum post.
+The code is `crates/backcord-iced/src/chatwin.rs`; its card and settings are
+`settings/pages/chatwin_page.rs`.
+
+## Opening one
+
+With the plug-in on, the main window offers:
+
+- **Open in New Window** in the menu of a channel, DM, group or thread
+  (`MenuChoice::OpenInNewWindow`, after Open in New Tab);
+- a button in the conversation's header, for the one on screen;
+- Ctrl+Shift and a click on a conversation in the sidebar;
+- Shift and a middle click there, which without Shift opens a tab.
+
+Asked for a conversation that already has a window, the main window tells
+that window to come to the front instead of opening a second. Several
+conversations each have their own.
+
+## What a chat window is
+
+A chat window is another BACKCORD process, as an account's window is: the
+main window starts its own program again on the same data folder, with the
+conversation's id in `BACKCORD_CHAT_WINDOW` and the renderer it draws with.
+It is the whole client, so the timeline, the composer, replies, reactions,
+files, typing and read state all work as in the main window, and Discord
+keeps the two in step as it does two devices of one account: each is a
+session of its own on the gateway. It costs what a second BACKCORD costs in
+memory.
+
+It differs from the main window in what `chatwin.rs` changes at its start:
+
+- It shows the conversation alone: no server list, channel list or account
+  card (Focus View with Collapsible UI's channels and card hidden, set in
+  the layout it reads, `chatwin::layout`). The header's member list button
+  works as ever.
+- Its frame is the desktop's, titled with the conversation's name.
+- It takes the size, place and Stay on Top kept for its conversation in
+  `chatwin.json` in the data folder (`places`, by conversation id), and
+  keeps them there as it's moved; its least size is smaller than the main
+  window's. The pin in its header is Stay on Top or Remove From Top.
+- It never writes `layout.json` (`layout::store` and `forget` do nothing
+  in it): what's changed in its Settings lasts until it closes.
+- It has no tray icon, notifications, sounds, taskbar badge, keybinds or
+  update check, and doesn't claim the folder or take links handed to
+  BACKCORD (`src/main.rs`). The risky plug-ins, the tools, the presence
+  plug-ins, the status cycler, Auto Bump, Fake Typing, Questify, scheduled
+  messages, reminders, Message Logger's log and Relationship Notifier are
+  off in it: they stay the main window's, so nothing runs twice. What
+  changes how a message is written or sent (Silent Typing, signatures,
+  text replacement and the like) stays as set.
+
+## The two processes
+
+The main window keeps a pipe to each chat window's standard input and reads
+its standard output:
+
+- `front` on the input brings the window forward;
+- the input closing means the BACKCORD that opened it ended, by any path, and
+  the chat window ends too;
+- the window writes `focus 1` or `focus 0` as it comes to the front or
+  leaves it. While a conversation's chat window is in front, its messages
+  neither sound nor notify in the main window (`chatwin::hushes`); calls
+  still ring.
+
+`chatwin.json` also lists the windows open (`open`). A window closed by its
+own close button leaves the list; one that ends with BACKCORD stays in it.
+With the gear's **Open chat windows again at startup** on, the main window
+opens those listed once the account is online; with it off, the list is
+emptied then. **New chat windows stay on top** is Stay on Top for a
+conversation that has no place kept yet.
+
+Closing the main window does what it always did: to the tray, the chat
+windows stay; quitting ends them.
+
+## Limits
+
+- Each chat window is a gateway session and a client's worth of memory.
+- A call answered or started in a chat window lives in that process and ends
+  with the window. An incoming call shows in the main window and in each
+  chat window.
+- Where the desktop doesn't let a program raise its own window (Wayland
+  without an activation token, Windows' focus rules), asking again for an
+  open chat window may only mark it as wanting attention.
+- Tabs can't be dragged out into a window.
+- Against the test server (`scripts/ui-session start --discord`) the login
+  is kept in memory, so a chat window starts at sign-in; the preview's opens
+  the preview.
+
+## Tests
+
+`tests/chatwin.rs` goes through the menu, the keys, the windows opened again
+at the start, and a chat window's layout, title, place and what it leaves
+alone, with nothing started (`chatwin::SPAWNED` keeps what was asked for).

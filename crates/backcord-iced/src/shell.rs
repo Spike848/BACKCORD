@@ -192,14 +192,18 @@ impl App {
         });
         let desktop = desktop::desktop();
         desktop.start(tell.clone());
-        self.shell.tray = desktop.tray(tell.clone());
-        self.shell.notifier = desktop.notifier(self.client.root(), tell.clone());
+        // A chat window has neither: they're the main window's.
+        if !crate::chatwin::is_child() {
+            self.shell.tray = desktop.tray(tell.clone());
+            self.shell.notifier = desktop.notifier(self.client.root(), tell.clone());
+        }
         self.shell.tell = Some(tell);
         self.shell.pending_link = start.link;
         self.shell.gpu_notice = start.gpu_failed;
         self.shell.crash_report = start.crash_report;
         self.shell.fixed_size = start.fixed_size;
         self.place_as_kept();
+        let chat_window = crate::chatwin::start_child(self);
         self.show_tray();
         // Once at start with the check on.
         if self.layout.prefs.checks_updates() {
@@ -227,7 +231,7 @@ impl App {
             self.client.dispatch(Action::WindowFocused(false));
             return Task::batch([heard, after(RELEASE_AFTER, Message::Shell(Event::Release))]);
         }
-        Task::batch([heard, self.open_window()])
+        Task::batch([heard, chat_window, self.open_window()])
     }
 
     pub fn shell_event(&mut self, event: Event) -> Task<Message> {
@@ -385,6 +389,7 @@ impl App {
     fn focus_changed(&mut self, focused: bool) {
         if std::mem::replace(&mut self.shell.focused, focused) != focused {
             self.client.dispatch(Action::WindowFocused(focused));
+            crate::chatwin::focused(focused);
             if !focused {
                 crate::questify::window_left(self);
             }
@@ -425,6 +430,10 @@ impl App {
     /// next start. Maximized, it keeps the size and place it goes back to;
     /// full screen or minimized, what it had.
     pub fn keep_placement(&mut self) {
+        // A chat window keeps its own, for its conversation.
+        if crate::chatwin::keeps_placement(self) {
+            return;
+        }
         let frame = self.shell.frame;
         if self.shell.window.is_none()
             || self.shell.full_screen
@@ -655,7 +664,7 @@ impl App {
                 .app_id()
                 .clone_into(&mut settings.platform_specific.application_id);
         }
-        let _ = &mut settings;
+        crate::chatwin::window_settings(&mut settings);
         settings
     }
 
@@ -738,6 +747,7 @@ impl App {
     /// The window's close button: BACKCORD goes on in the tray, or without a
     /// tray to show it, or with the setting off, quits.
     pub fn close_requested(&mut self) -> Task<Message> {
+        crate::chatwin::closing(self);
         let to_tray = self.layout.prefs.close_to_tray.unwrap_or(true)
             && self
                 .shell
@@ -911,6 +921,10 @@ impl App {
 
     /// Tells the desktop the taskbar's number when it changes.
     fn show_badge(&mut self) {
+        // The taskbar's number is the main window's.
+        if crate::chatwin::is_child() {
+            return;
+        }
         let count = self.badge_count();
         if self.shell.badge.replace(count) != Some(count) {
             desktop::desktop().taskbar_badge(count);
@@ -924,7 +938,7 @@ impl App {
         self.show_badge();
         crate::sysplus_awake::sync(self);
         backcord_iced_kit::widgets::set_game_mode(crate::pictures::game_mode(self));
-        let mut tasks = vec![self.follow_alone()];
+        let mut tasks = vec![self.follow_alone(), crate::chatwin::sync(self)];
         for alert in self.client.take_alerts() {
             // App Lock: while shut, only that something came.
             let alert = if self.lock.locked {
@@ -992,6 +1006,11 @@ impl App {
     /// front, the taskbar flashes and a notification shows, as the settings
     /// allow.
     pub(crate) fn alert(&mut self, alert: Alert) -> Task<Message> {
+        // Pop Out Chat: a chat window tells nothing itself, and what's read
+        // in one in front isn't told here.
+        if crate::chatwin::hushes(&alert) {
+            return Task::none();
+        }
         // Relationship Notifier's come in English, and tell of what shows
         // nowhere else but the inbox, so they notify in front too.
         // So does a friend request's.
@@ -1252,6 +1271,9 @@ impl App {
         }
         if crate::pip::is_pip(self, id) {
             return crate::pip::title();
+        }
+        if let Some(title) = crate::chatwin::title(self) {
+            return title;
         }
         let waiting: u64 = self
             .client

@@ -9,6 +9,9 @@ pub enum MenuChoice {
     /// Open in New Tab: a channel or DM in a channel tab of its own. The
     /// window adds it, as its tabs are the window's.
     OpenInNewTab,
+    /// Open in New Window: a conversation in a window of its own (Pop Out
+    /// Chat). The window adds it, as the windows are its own.
+    OpenInNewWindow,
     MarkRead,
     JoinVoice,
     /// Join Without Entrance Sound: a Discord server's voice channel, when

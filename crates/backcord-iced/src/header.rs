@@ -441,6 +441,13 @@ fn header_buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
     let mut push = |icon, label, message: Message, lit| {
         buttons.push(header_icon_button(ctx, icon, label, message, lit));
     };
+    // Pop Out Chat: this conversation in a window of its own; in one, Stay
+    // on Top.
+    if let Some((icon, label, message, lit)) =
+        crate::chatwin::header_button(&ctx.layout.prefs, ctx.state.selected.as_deref())
+    {
+        push(icon, label, message, lit);
+    }
     // Floating Notes' pencil: the notepad of this conversation.
     if crate::floating_notes::on(&ctx.layout.prefs) && ctx.state.selected.is_some() {
         push(

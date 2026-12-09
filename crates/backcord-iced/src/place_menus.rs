@@ -418,6 +418,17 @@ fn place_menu(
     {
         choices.insert(0, MenuChoice::OpenInNewTab);
     }
+    // Pop Out Chat: in a window of its own, after the tab.
+    if !header
+        && crate::chatwin::offers(app)
+        && state
+            .rooms
+            .iter()
+            .any(|room| room.id == id && room.has_text())
+    {
+        let at = usize::from(choices.first() == Some(&MenuChoice::OpenInNewTab));
+        choices.insert(at, MenuChoice::OpenInNewWindow);
+    }
     let developer = app.layout.developer_mode;
     let twelve = app.layout.prefs.twelve_hour_clock;
     let server_notifications = if server {
@@ -618,6 +629,7 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
         MenuChoice::OpenInNewTab => {
             return crate::tabs::update(app, crate::tabs::Event::OpenNew(place));
         }
+        MenuChoice::OpenInNewWindow => return crate::chatwin::open(app, &place),
         MenuChoice::MarkRead => Action::MarkRead(place),
         MenuChoice::JoinVoice => Action::RequestJoinVoice(place),
         MenuChoice::JoinQuietly => Action::JoinVoiceQuietly(place),
@@ -1369,6 +1381,7 @@ pub fn icon(choice: MenuChoice) -> Icon {
     use MenuChoice as C;
     match choice {
         C::OpenInNewTab => Icon::Link,
+        C::OpenInNewWindow => Icon::Maximize,
         C::MarkRead => Icon::Check,
         C::DeleteAll | C::StopDeleteAll => Icon::Trash,
         C::ExportChat => Icon::Download,
@@ -1475,6 +1488,7 @@ pub fn icon(choice: MenuChoice) -> Icon {
 pub fn label(choice: MenuChoice) -> &'static str {
     match choice {
         MenuChoice::OpenInNewTab => backcord_iced_kit::i18n::tr("Open in New Tab"),
+        MenuChoice::OpenInNewWindow => backcord_iced_kit::i18n::tr("Open in New Window"),
         MenuChoice::MarkRead => backcord_iced_kit::i18n::tr("Mark as read"),
         MenuChoice::JoinVoice => backcord_iced_kit::i18n::tr("Join voice"),
         MenuChoice::JoinQuietly => backcord_iced_kit::i18n::tr("Join Without Entrance Sound"),

@@ -1214,6 +1214,7 @@ pub(crate) fn submenu(
 pub(crate) fn discord_rank(choice: MenuChoice) -> u8 {
     match choice {
         MenuChoice::OpenInNewTab
+        | MenuChoice::OpenInNewWindow
         | MenuChoice::MarkRead
         | MenuChoice::JoinVoice
         | MenuChoice::JoinQuietly

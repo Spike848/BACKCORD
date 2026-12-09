@@ -586,6 +586,7 @@ mod calls;
 mod cards;
 mod channel_settings;
 mod chat_export;
+mod chatwin;
 mod composing;
 mod devtools;
 mod dialogs;
