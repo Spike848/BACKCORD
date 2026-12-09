@@ -85,6 +85,7 @@ mod mq5_lyrics;
 mod mq5_regex;
 mod mq6;
 mod mq7;
+mod mq8b;
 mod slot;
 mod sysplus_awake;
 mod sysplus_safe;

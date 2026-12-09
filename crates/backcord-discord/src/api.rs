@@ -1119,6 +1119,12 @@ impl Api {
         }
     }
 
+    /// A read for the "mq8b" plug-ins (Summaries, Server Hub): `path`'s
+    /// JSON, as asked with GET. `Discord::mq8b_read` checks the path.
+    pub(crate) async fn mq8b_read(&self, path: &str) -> Result<Value> {
+        self.json(self.request(Method::GET, path)).await
+    }
+
     /// Changes this account's voice state on a stage of `guild`: whether
     /// it's in the audience, and when it asked to speak.
     pub async fn modify_own_voice_state(&self, guild: &str, body: &Value) -> Result<()> {

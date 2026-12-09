@@ -710,6 +710,9 @@ pub struct AppState {
     /// Keyword Notify's messages, the newest first, as the inbox's Keywords
     /// lists them; the newest [`KEYWORD_HITS`] since BACKCORD started.
     pub keyword_hits: Vec<chat::KeywordHit>,
+    /// The "mq8b" plug-ins' reads, by key: `None` while asked, then
+    /// Discord's JSON or what went wrong.
+    pub mq8b_reads: std::collections::BTreeMap<String, Option<Result<serde_json::Value, String>>>,
     /// Bots' controls and forms used, waiting for Discord's word.
     pub interactions: Interactions,
     /// The open room's apps' commands, once the person typed `/`.
@@ -3341,6 +3344,13 @@ pub enum Action {
     /// Game Mentions: ask Discord's games, with the Discord account; the
     /// window takes the answer ([`chat::Event::Games`]) as it comes.
     Games(chat::GameAsk),
+    /// A read for the "mq8b" plug-ins (Summaries, Server Hub): `path`'s
+    /// JSON, kept in [`AppState::mq8b_reads`] under `key`. A key asked
+    /// already is asked again.
+    Mq8bRead {
+        key: String,
+        path: String,
+    },
     /// List the sounds the Discord account may join calls with.
     LoadSoundCatalog,
     /// Set the Discord account's join sound for `server`, or for every
@@ -6038,6 +6048,18 @@ impl Application {
                     ask,
                 )))]
             }
+            Action::Mq8bRead { key, path } => {
+                if self.state.preview || self.state.discord_user.is_none() {
+                    self.state
+                        .mq8b_reads
+                        .insert(key, Some(Err("Discord isn't linked".to_owned())));
+                    return vec![];
+                }
+                self.state.mq8b_reads.insert(key.clone(), None);
+                vec![Effect::Backend(Command::Discord(
+                    DiscordCommand::Mq8bRead { key, path },
+                ))]
+            }
             Action::SetHypesquad(house) => {
                 if self.state.preview
                     || self.state.discord_user.is_none()
@@ -6853,6 +6875,9 @@ impl Application {
             }
             // Game Mentions: the window keeps the games it asked for.
             Event::Games { .. } => {}
+            Event::Mq8bRead { key, body } => {
+                self.state.mq8b_reads.insert(key, Some(body));
+            }
             Event::HypesquadSet { house, error } => {
                 self.state.notice = Some(match (error, house) {
                     (Some(error), _) => format!("Couldn't change your HypeSquad house: {error}"),

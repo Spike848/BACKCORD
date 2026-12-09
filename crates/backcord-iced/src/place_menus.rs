@@ -580,6 +580,10 @@ fn place_menu(
         rows.extend(crate::mp3_labels::rows(&app.layout.prefs, id));
         rows.extend(crate::mq7::sound_rows(&app.layout.prefs, id));
     }
+    // Channel Statistics, Conversation Summaries and Server Hub.
+    if !header {
+        rows.extend(crate::mq8b::place_rows(app, id, server));
+    }
     if rows.is_empty() {
         return Task::none();
     }

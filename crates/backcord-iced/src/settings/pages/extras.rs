@@ -147,6 +147,8 @@ pub enum Extra {
     Mq6(super::mq6_plugins::Mq6),
     /// One of `mq7_plugins.rs`'s.
     Mq7(super::mq7_plugins::Mq7),
+    /// One of the "mq8b" plug-ins' settings (`mq8b_plugins.rs`).
+    Mq8b(super::mq8b_plugins::Mq8b),
     /// A status or rich presence plug-in (`presence_plugins.rs`).
     Presence(super::presence_plugins::Plugin),
 }
@@ -931,6 +933,7 @@ impl PluginGroup {
             Pref::Mq5(super::mq5_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Mq6(super::mq6_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Mq7(super::mq7_plugins::Setting::On(plugin, _)) => plugin.group(),
+            Pref::Mq8b(super::mq8b_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Presence(super::presence_plugins::Setting::On(plugin, _)) => plugin.group(),
             _ => return None,
         })
@@ -2390,6 +2393,7 @@ impl<'a> Page<'a> {
         .chain(self.mq5_cards())
         .chain(self.mq6_cards())
         .chain(self.mq7_cards())
+        .chain(self.mq8b_cards())
         .chain(self.presence_cards())
         .flatten()
         .collect();
@@ -2859,6 +2863,7 @@ impl<'a> Page<'a> {
             Extra::Mq5(plugin) => self.mq5_extra(plugin),
             Extra::Mq6(plugin) => self.mq6_extra(plugin),
             Extra::Mq7(plugin) => self.mq7_extra(plugin),
+            Extra::Mq8b(plugin) => self.mq8b_extra(plugin),
             Extra::Presence(plugin) => self.presence_extra(plugin),
             Extra::EmulatePlatforms => {
                 let chosen = prefs.emulated_platform.unwrap_or(0);

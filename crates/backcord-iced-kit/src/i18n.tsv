@@ -9433,3 +9433,55 @@ Longest run of days in a row	Serie più lunga di giorni di fila
 Servers joined at once	Server in cui sei contemporaneamente
 Friends at once	Amici contemporaneamente
 No trophy yet	Ancora nessun trofeo
+Channel Statistics	Statistiche del canale
+Channel Preview	Anteprima dei canali
+Conversation Summaries	Riassunti delle conversazioni
+Server Hub	Hub del server
+Local Roles	Ruoli locali
+Profile Music	Musica del profilo
+Channel Statistics in a channel's menu: who writes most and at what hours, from the messages already loaded.	Statistiche del canale nel menu di un canale: chi scrive di più e a che ore, dai messaggi già caricati.
+Pointing at a text channel shows its last messages beside it, from those already loaded, without opening it.	Puntando un canale di testo se ne vedono accanto gli ultimi messaggi, tra quelli già caricati, senza aprirlo.
+Conversation Summaries in a channel's menu: the summaries Discord made of the channel's conversations, where the server has them.	Riassunti delle conversazioni nel menu di un canale: i riassunti che Discord ha fatto delle conversazioni del canale, dove il server li ha.
+Server Hub in a server's menu: its description, members online, and its hub's leaderboard and popular games, where it has one.	Hub del server nel menu di un server: la sua descrizione, i membri online, e la classifica e i giochi popolari del suo hub, se ne ha uno.
+Roles only you see, by server, with a name, a colour, a second colour for a gradient and an icon: on your profile and on your name in that server.	Ruoli che vedi solo tu, per server, con un nome, un colore, un secondo colore per la sfumatura e un'icona: sul tuo profilo e sul tuo nome in quel server.
+A song of yours, a file or an address, plays while your own profile is open, with its volume, start, loop and fade.	Una tua canzone, un file o un indirizzo, suona mentre il tuo profilo è aperto, con volume, inizio, ripetizione e dissolvenza.
+MESSAGES SHOWN	MESSAGGI MOSTRATI
+From 1 to 15. The messages are those BACKCORD keeps of channels opened before: a channel never opened shows nothing.	Da 1 a 15. I messaggi sono quelli che BACKCORD conserva dei canali aperti prima: un canale mai aperto non mostra nulla.
+ROLES IN THIS SERVER	RUOLI IN QUESTO SERVER
+Shown: {}	Mostrati: {}
+Open a channel of a server to give yourself roles there.	Apri un canale di un server per darti dei ruoli lì.
+Roles apart by commas, the highest first: a name, its colour as #RRGGBB, a second colour for a gradient, and an emoji as its icon. The highest with a colour colours your name in your messages there. Only this PC shows them; Discord's roles and permissions don't change.	Ruoli separati da virgole, il più alto per primo: un nome, il suo colore come #RRGGBB, un secondo colore per la sfumatura e un'emoji come icona. Il più alto con un colore colora il tuo nome nei tuoi messaggi lì. Li mostra solo questo PC; i ruoli e i permessi di Discord non cambiano.
+SONG	CANZONE
+An MP3 or Ogg file on this PC, or its https:// address	Un file MP3 o Ogg su questo PC, o il suo indirizzo https://
+START AT (SECONDS)	INIZIA DA (SECONDI)
+FADE (SECONDS)	DISSOLVENZA (SECONDI)
+Loop	Ripeti
+Volume from 0 to 100. It plays on this PC only, while your own profile shows, and stops with a fade as it closes. A song from an address is downloaded once each time BACKCORD starts, without your account, up to 20 MB; the first 10 minutes play.	Volume da 0 a 100. Suona solo su questo PC, mentre il tuo profilo è aperto, e si ferma sfumando quando si chiude. Una canzone da un indirizzo si scarica una volta per ogni avvio di BACKCORD, senza il tuo account, fino a 20 MB; suonano i primi 10 minuti.
+Statistics of #{}	Statistiche di #{}
+Summaries of #{}	Riassunti di #{}
+No messages of this channel are loaded yet: open it first.	Nessun messaggio di questo canale è ancora caricato: aprilo prima.
+{} messages loaded	{} messaggi caricati
+From {} to {}	Dal {} al {}
+{} files · {} characters a message on average	{} file · {} caratteri per messaggio in media
+MOST ACTIVE	PIÙ ATTIVI
+{} messages · {}%	{} messaggi · {}%
+BY HOUR	PER ORA
+Busiest: {}:00 to {}:00, {} messages	Ora più attiva: dalle {}:00 alle {}:00, {} messaggi
+Discord didn't answer: {}	Discord non ha risposto: {}
+This channel has no summaries, or this server doesn't have them.	Questo canale non ha riassunti, o questo server non li ha.
+Discord has no summaries of this channel now.	Discord ora non ha riassunti di questo canale.
+Conversation	Conversazione
+{} online · {} members	{} online · {} membri
+A game	Un gioco
+This server has no Server Hub.	Questo server non ha un Hub del server.
+GAMES	GIOCHI
+The hub shows nothing yet.	L'hub non mostra ancora nulla.
+Nobody played this week.	Nessuno ha giocato questa settimana.
+{}h {}m played	{}h {}m di gioco
+No games yet.	Ancora nessun gioco.
+{} members play it	{} membri ci giocano
+This part shows only in Discord's app.	Questa parte si vede solo nell'app di Discord.
+Profile Music couldn't play: {}	Musica del profilo non è riuscita a suonare: {}
+[{} files]	[{} file]
+No messages kept of this channel yet.	Nessun messaggio conservato di questo canale per ora.
+Discord isn't linked	Discord non è collegato

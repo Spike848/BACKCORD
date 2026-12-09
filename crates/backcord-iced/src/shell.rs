@@ -949,6 +949,7 @@ impl App {
             self.follow_alone(),
             crate::chatwin::sync(self),
             crate::mq4::sync(self),
+            crate::mq8b::sync(self),
         ];
         for alert in self.client.take_alerts() {
             // App Lock: while shut, only that something came.

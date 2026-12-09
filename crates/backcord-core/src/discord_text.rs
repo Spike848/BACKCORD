@@ -61,6 +61,7 @@ mod logger;
 mod membership;
 mod mp4;
 mod mq3_games;
+mod mq8b;
 mod open_channel;
 mod overwrites;
 mod own_profile;

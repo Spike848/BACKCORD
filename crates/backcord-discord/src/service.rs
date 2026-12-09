@@ -7240,6 +7240,18 @@ impl Discord {
         self.api.set_hypesquad(house).await
     }
 
+    /// The "mq8b" plug-ins' reads: a channel's conversation summaries,
+    /// a server's profile, its Server Hub and its widgets' data, and games'
+    /// names. Any other path is refused, so the window can't ask Discord
+    /// for anything else this way.
+    pub async fn mq8b_read(&self, path: &str) -> Result<Value> {
+        anyhow::ensure!(
+            crate::mq8b_paths::allowed(path),
+            "not a path these plug-ins read"
+        );
+        self.api.mq8b_read(path).await
+    }
+
     /// Sets which reactions to this account's messages notify it, for every
     /// client of the account: `settings::REACTIONS_ALL`, `REACTIONS_ONLY_DMS`
     /// or `REACTIONS_NEVER`. The settings come back in

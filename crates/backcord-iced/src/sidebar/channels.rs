@@ -1173,6 +1173,16 @@ impl<'a> super::View<'a> {
             .snap_within_viewport(true)
             .into();
         }
+        // Channel Preview: a text channel's last kept messages beside it.
+        if pointed
+            && !room.voice
+            && let Some(card) = crate::mq8b::preview_card(self.cx, &room.id)
+        {
+            return iced::widget::tooltip(row, card, iced::widget::tooltip::Position::Right)
+                .gap(VOICE_CARD_GAP)
+                .snap_within_viewport(true)
+                .into();
+        }
         row
     }
 

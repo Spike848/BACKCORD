@@ -309,7 +309,8 @@ pub(super) fn profile_body<'a>(
         );
     }
     let managing = role_place(ctx, shown);
-    if !profile.roles.is_empty() || managing.is_some() {
+    let local_roles = !crate::mq8b::profile_roles(ctx, look.own).is_empty();
+    if !profile.roles.is_empty() || managing.is_some() || local_roles {
         let mut roles = column![].spacing(6);
         if mode.full() {
             roles = roles.push(title(backcord_iced_kit::i18n::tr("Roles"), inks.ink));
@@ -1803,6 +1804,10 @@ fn role_chips<'a>(
     let clickable = ctx.layout.prefs.clickable_roles.unwrap_or(true);
     // Better Role Dot: a click on a coloured dot copies its colour.
     let copies_colour = plugin_on(ctx, Plugin::BetterRoleDot);
+    // Local Roles: the account's own, before Discord's.
+    for chip in crate::mq8b::role_chips(ctx, shown.look.own, ink) {
+        chips = chips.push(chip);
+    }
     for role in profile.roles.iter().take(shown_roles) {
         let dot = role.color.map_or(faint, hex);
         let dot_face = container(Space::new())
