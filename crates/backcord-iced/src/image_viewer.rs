@@ -559,7 +559,28 @@ impl<'a> View<'a> {
                 pictures.fitter.borrow_mut().drew(picture, false, &still);
                 pictures.players.keep(picture);
                 let room = backcord_iced_kit::viewer::room(self.cx.look.window);
-                (self.zoomed(Some(still), fitted, room), room)
+                // Image Lens: its lens over the picture, with Alt held.
+                let lens = crate::mq1::lens(&self.cx.layout.prefs).filter(|_| !self.pick.on);
+                let zoomed = self.zoomed(Some(still.clone()), fitted, room);
+                let picture = match lens {
+                    Some((zoom, size)) => stack![
+                        zoomed,
+                        crate::mq1_lens::Lens::new(
+                            still,
+                            Size::new(
+                                fitted.width * self.zoom.level,
+                                fitted.height * self.zoom.level
+                            ),
+                            self.zoom.pan,
+                            room,
+                            zoom,
+                            size,
+                        )
+                    ]
+                    .into(),
+                    None => zoomed,
+                };
+                (picture, room)
             }
             None => {
                 let shot = self.cx.shot(Shot {
@@ -567,10 +588,33 @@ impl<'a> View<'a> {
                     ground: false,
                     ..Shot::new(shown, fitted)
                 });
-                let picture = if shown.is_some() {
-                    stack![shot, self.zoomed(None, fitted, fitted)].into()
-                } else {
-                    shot
+                let picture = match shown {
+                    Some(picture) => {
+                        let mut layers = stack![shot, self.zoomed(None, fitted, fitted)];
+                        // Image Lens: its lens over the picture, with Alt held.
+                        if let Some((zoom, size)) = crate::mq1::lens(&self.cx.layout.prefs)
+                            && !self.pick.on
+                            && picture.width > 0
+                            && picture.height > 0
+                        {
+                            let handle = self
+                                .cx
+                                .pictures
+                                .previews
+                                .borrow_mut()
+                                .get(picture, crate::pictures::shared);
+                            layers = layers.push(crate::mq1_lens::Lens::new(
+                                handle,
+                                fitted,
+                                Vector::ZERO,
+                                fitted,
+                                zoom,
+                                size,
+                            ));
+                        }
+                        layers.into()
+                    }
+                    None => shot,
                 };
                 (picture, fitted)
             }

@@ -60,6 +60,26 @@ pub(super) fn command(
     match command {
         DiscordCommand::GifCategories => {
             tokio::spawn(async move {
+                // GIF Provider, in Plugins: Tenor's or Giphy's categories.
+                if let Some((provider, key)) = crate::mq1::gif_provider() {
+                    let home = crate::mq1::gif_ask(provider, &key, crate::mq1::GifAsk::Categories)
+                        .await
+                        .map(|answer| {
+                            let home = crate::mq1::gif_categories(provider, &answer);
+                            let categories = home
+                                .categories
+                                .into_iter()
+                                .map(|category| GifCategory {
+                                    name: category.name,
+                                    src: category.src,
+                                })
+                                .collect();
+                            (categories, home.preview.map(gif))
+                        })
+                        .map_err(|error| format!("Couldn't load GIFs: {error}"));
+                    let _ = events.send(Event::GifCategories(home));
+                    return;
+                }
                 // The home Discord last answered shows at once, and one answered
                 // within a day is shown without asking again: its terms are
                 // trending ones, which move daily.
@@ -125,9 +145,22 @@ pub(super) fn command(
         }
         DiscordCommand::Gifs(query) => {
             tokio::spawn(async move {
-                let found = match &query {
-                    Some(query) => discord.gifs_search(query).await,
-                    None => discord.gifs_trending_gifs().await,
+                // GIF Provider, in Plugins: Tenor or Giphy asked instead.
+                let found = match crate::mq1::gif_provider() {
+                    Some((provider, key)) => {
+                        let ask = match &query {
+                            Some(query) => crate::mq1::GifAsk::Search(query),
+                            None => crate::mq1::GifAsk::Trending,
+                        };
+                        crate::mq1::gif_ask(provider, &key, ask)
+                            .await
+                            .map(|answer| crate::mq1::gif_list(provider, &answer))
+                    }
+                    None => match &query {
+                        Some(query) => discord.gifs_search(query).await,
+                        None => discord.gifs_trending_gifs().await,
+                    }
+                    .map_err(|error| error.to_string()),
                 };
                 let result = found
                     .map(|gifs| gifs.into_iter().map(gif).collect())
@@ -137,6 +170,15 @@ pub(super) fn command(
         }
         DiscordCommand::GifSuggestions(query) => {
             tokio::spawn(async move {
+                // GIF Provider, in Plugins: the provider's own suggestions.
+                if let Some((provider, key)) = crate::mq1::gif_provider() {
+                    let ask = crate::mq1::GifAsk::Suggest(&query);
+                    if let Ok(answer) = crate::mq1::gif_ask(provider, &key, ask).await {
+                        let terms = crate::mq1::gif_suggestions(provider, &answer);
+                        let _ = events.send(Event::GifSuggestions { query, terms });
+                    }
+                    return;
+                }
                 // As Discord's client asks: five, which show under the results.
                 match discord.gifs_suggest(&query, 5).await {
                     Ok(terms) => {
@@ -148,6 +190,10 @@ pub(super) fn command(
         }
         DiscordCommand::GifPicked { id, query } => {
             tokio::spawn(async move {
+                // Another provider's GIF isn't one Discord knows by its id.
+                if crate::mq1::gif_provider().is_some() {
+                    return;
+                }
                 if let Err(error) = discord.gif_select(&id, &query).await {
                     tracing::debug!(%error, "could not report the GIF picked");
                 }

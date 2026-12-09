@@ -939,6 +939,7 @@ impl App {
         self.show_badge();
         crate::sysplus_awake::sync(self);
         crate::mp6::voice_sync(self);
+        crate::mq1::uploads_sync(self);
         backcord_iced_kit::widgets::set_game_mode(crate::pictures::game_mode(self));
         let mut tasks = vec![self.follow_alone(), crate::chatwin::sync(self)];
         for alert in self.client.take_alerts() {
@@ -1289,12 +1290,14 @@ impl App {
             .text_if_on()
             .map(|title| title.trim().to_owned());
         let name = name.as_deref().unwrap_or("BACKCORD");
-        match waiting {
+        let title = match waiting {
             0 if name == "BACKCORD" => backcord_iced_kit::i18n::tr("BACKCORD").to_owned(),
             0 => name.to_owned(),
             1..=99 => format!("({waiting}) {name}"),
             _ => format!("(99+) {name}"),
-        }
+        };
+        // Upload Details: the share sent of the files going leads it.
+        crate::mq1::titled(self, title)
     }
 
     /// The zoom, which iced multiplies the window's own scale by, and the

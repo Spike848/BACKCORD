@@ -1,0 +1,310 @@
+//! Seven plug-ins other clients have, in Plugins (`mq1.rs` does their
+//! work): Upload Details, Image Lens, Fake Messages, More Image Formats,
+//! GIF Provider, Image Commands and Image Markup. Each is off unless
+//! turned on. Their switches and settings are kept in `layout.json` as
+//! `mq1_on` and `mq1_text`, by key.
+
+use backcord_iced_kit::i18n::{t, tr};
+use iced::{Element, widget::text};
+
+use super::extras::{Card, Extra, PluginGroup};
+use super::{Pref, pref};
+use crate::controls::{Kind, action};
+use crate::settings::Page;
+use crate::{app::Message, ctx::Cx, form, layout::Prefs};
+
+/// One of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mq1 {
+    UploadDetails,
+    ImageLens,
+    FakeMessages,
+    OddImages,
+    GifProvider,
+    ImageCommands,
+    ImageMarkup,
+}
+
+impl Mq1 {
+    pub const ALL: [Mq1; 7] = [
+        Mq1::UploadDetails,
+        Mq1::ImageLens,
+        Mq1::FakeMessages,
+        Mq1::OddImages,
+        Mq1::GifProvider,
+        Mq1::ImageCommands,
+        Mq1::ImageMarkup,
+    ];
+
+    /// Its key in `mq1_on`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Mq1::UploadDetails => "upload_details",
+            Mq1::ImageLens => "image_lens",
+            Mq1::FakeMessages => "fake_messages",
+            Mq1::OddImages => "odd_images",
+            Mq1::GifProvider => "gif_provider",
+            Mq1::ImageCommands => "image_commands",
+            Mq1::ImageMarkup => "image_markup",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Mq1::UploadDetails => "Upload Details",
+            Mq1::ImageLens => "Image Lens",
+            Mq1::FakeMessages => "Fake Messages",
+            Mq1::OddImages => "More Image Formats",
+            Mq1::GifProvider => "GIF Provider",
+            Mq1::ImageCommands => "Image Commands",
+            Mq1::ImageMarkup => "Image Markup",
+        }
+    }
+
+    /// What it does.
+    pub fn about(self) -> &'static str {
+        match self {
+            Mq1::UploadDetails => {
+                "While a message's files go, the line under it also says how fast and how long is left, and the window's title shows the share sent, which the taskbar shows too."
+            }
+            Mq1::ImageLens => {
+                "In the image viewer, hold Alt over the picture for a lens that enlarges what's under the pointer; the wheel changes how much while it's held."
+            }
+            Mq1::FakeMessages => {
+                "Messages, reactions, Discord's own lines and name tags that show only on your screen, written with /fake, /fakesystem, /fakereact and /faketag; /fakeclear takes them away. Nothing is sent."
+            }
+            Mq1::OddImages => {
+                "An SVG, BMP, ICO or TIFF attachment's card gets Expand, which draws the picture in chat instead of leaving it a file to save."
+            }
+            Mq1::GifProvider => {
+                "The GIF picker searches Tenor or Giphy, with your own API key, instead of Discord's provider; a button by its search field changes provider."
+            }
+            Mq1::ImageCommands => {
+                "/img in the composer: a reaction GIF (/img hug), a meme from a template or a picture you reply to, or an overlay on an avatar. The picture goes as a link."
+            }
+            Mq1::ImageMarkup => {
+                "A picture waiting to be sent gets Crop and Draw in its Modify Attachment, the pencil on its tile: crop it, cover parts with a mosaic, and draw frames and arrows before it goes."
+            }
+        }
+    }
+
+    pub fn group(self) -> PluginGroup {
+        match self {
+            Mq1::UploadDetails | Mq1::ImageCommands | Mq1::ImageMarkup => PluginGroup::Writing,
+            Mq1::FakeMessages => PluginGroup::Reading,
+            Mq1::ImageLens | Mq1::OddImages | Mq1::GifProvider => PluginGroup::Media,
+        }
+    }
+
+    /// Whether its gear opens settings.
+    fn has_settings(self) -> bool {
+        !matches!(self, Mq1::UploadDetails | Mq1::OddImages | Mq1::ImageMarkup)
+    }
+}
+
+/// Whether a plug-in is on.
+pub fn is_on(prefs: &Prefs, plugin: Mq1) -> bool {
+    prefs.mq1_on.get(plugin.key()).copied().unwrap_or(false)
+}
+
+/// A setting as written.
+pub fn text_of<'p>(prefs: &'p Prefs, key: &str) -> &'p str {
+    prefs.mq1_text.get(key).map_or("", String::as_str)
+}
+
+/// Image Lens's enlargement and size; GIF Provider's provider ("tenor",
+/// "giphy", or empty for Discord's) and the keys.
+pub const LENS_ZOOM: &str = "lens_zoom";
+pub const LENS_SIZE: &str = "lens_size";
+pub const GIF_FROM: &str = "gif_from";
+pub const TENOR_KEY: &str = "tenor_key";
+pub const GIPHY_KEY: &str = "giphy_key";
+
+/// A setting changed.
+#[derive(Clone, Debug)]
+pub enum Setting {
+    On(Mq1, bool),
+    Text(&'static str, String),
+}
+
+pub fn set(setting: Setting, cx: &mut Cx<'_>) {
+    let prefs = &mut cx.layout.prefs;
+    match setting {
+        Setting::On(plugin, on) => {
+            prefs.mq1_on.insert(plugin.key().to_owned(), on);
+            cx.keep("mq1_on", &cx.layout.prefs.mq1_on);
+        }
+        Setting::Text(key, written) => {
+            prefs.mq1_text.insert(key.to_owned(), written);
+            cx.keep("mq1_text", &cx.layout.prefs.mq1_text);
+        }
+    }
+    crate::mq1::apply(&cx.layout.prefs);
+}
+
+/// A field of a dialog: its key in `mq1_text`, what it shows empty.
+fn field<'a>(
+    theme: &crate::theme::Theme,
+    prefs: &'a Prefs,
+    key: &'static str,
+    example: &'a str,
+) -> iced::widget::TextInput<'a, Message> {
+    form::field(theme, key, example, text_of(prefs, key))
+        .on_input(move |typed| pref(Pref::Mq1(Setting::Text(key, typed))))
+}
+
+impl<'a> Page<'a> {
+    /// Their cards.
+    pub(super) fn mq1_cards(self) -> Vec<Option<Card<'a>>> {
+        let prefs = &self.cx.layout.prefs;
+        Mq1::ALL
+            .iter()
+            .map(|plugin| {
+                let on = is_on(prefs, *plugin);
+                self.plugin(
+                    tr(plugin.name()),
+                    tr(plugin.about()),
+                    on,
+                    Pref::Mq1(Setting::On(*plugin, !on)),
+                    plugin.has_settings().then_some(Extra::Mq1(*plugin)),
+                )
+            })
+            .collect()
+    }
+
+    /// One's settings, as its dialog shows them.
+    pub(super) fn mq1_extra(
+        self,
+        plugin: Mq1,
+    ) -> (&'static str, &'static str, Vec<Element<'a, Message>>) {
+        let theme = self.cx.look.theme;
+        let prefs = &self.cx.layout.prefs;
+        let on = is_on(prefs, plugin);
+        let small = |words: String| -> Element<'a, Message> {
+            text(words).size(13).color(theme.secondary).into()
+        };
+        let mut options: Vec<Element<'a, Message>> = Vec::new();
+        if !on {
+            options.push(form::note(theme, tr("Turn it on to use this.")));
+        }
+        match plugin {
+            Mq1::ImageLens => {
+                options.push(form::heading(theme, tr("ENLARGEMENT")));
+                options.push(field(theme, prefs, LENS_ZOOM, "3").into());
+                options.push(form::note(
+                    theme,
+                    tr("How many times larger the lens shows the picture, from 1.5 to 10."),
+                ));
+                options.push(form::heading(theme, tr("LENS SIZE")));
+                options.push(field(theme, prefs, LENS_SIZE, "220").into());
+                options.push(form::note(
+                    theme,
+                    tr("How many pixels across the lens is, from 80 to 600."),
+                ));
+            }
+            Mq1::FakeMessages => {
+                options.push(form::heading(theme, tr("COMMANDS")));
+                for line in [
+                    "/fake TEXT: a message from whoever you're replying to, or from you.",
+                    "/fakesystem TEXT: one of Discord's own lines, as \"NAME TEXT\".",
+                    "/fakereact EMOJI NUMBER: a reaction on the message you're replying to, or the last one.",
+                    "/faketag TEXT: a tag by the name of whoever you're replying to; with no text, their own again.",
+                    "/fakeclear: every fake goes.",
+                ] {
+                    options.push(small(tr(line).to_owned()));
+                }
+                let count = backcord_core::mq1::fake_count();
+                options.push(form::note(
+                    theme,
+                    t(format!(
+                        "{count} fakes now. They're kept until BACKCORD closes and are never sent."
+                    )),
+                ));
+            }
+            Mq1::GifProvider => {
+                options.push(form::heading(theme, tr("PROVIDER")));
+                let chosen = text_of(prefs, GIF_FROM);
+                let choice = |label: &'static str, value: &'static str| -> Element<'a, Message> {
+                    action(
+                        theme,
+                        tr(label),
+                        if chosen == value {
+                            Kind::Primary
+                        } else {
+                            Kind::Plain
+                        },
+                        Some(pref(Pref::Mq1(Setting::Text(GIF_FROM, value.to_owned())))),
+                    )
+                    .into()
+                };
+                options.push(form::buttons([
+                    choice("Discord's", ""),
+                    choice("Tenor", "tenor"),
+                    choice("Giphy", "giphy"),
+                ]));
+                options.push(form::heading(theme, tr("TENOR API KEY")));
+                options.push(
+                    field(
+                        theme,
+                        prefs,
+                        TENOR_KEY,
+                        tr("Your key from Google Cloud's Tenor API"),
+                    )
+                    .secure(true)
+                    .into(),
+                );
+                options.push(form::heading(theme, tr("GIPHY API KEY")));
+                options.push(
+                    field(
+                        theme,
+                        prefs,
+                        GIPHY_KEY,
+                        tr("Your key from developers.giphy.com"),
+                    )
+                    .secure(true)
+                    .into(),
+                );
+                options.push(form::note(
+                    theme,
+                    tr("Each provider is asked with your key and what you search, and nothing of your Discord account. Without a key for the provider chosen, Discord's is asked."),
+                ));
+            }
+            Mq1::ImageCommands => {
+                options.push(form::heading(theme, tr("COMMANDS")));
+                for line in [
+                    "/img hug (or pat, kiss, cuddle, poke, slap, wave, highfive, cry, dance, laugh, smile, blush, wink, facepalm, thumbsup) and what to say: a reaction GIF from nekos.best, put in the composer to send.",
+                    "/img meme TEMPLATE | TOP | BOTTOM: a meme from memegen.link's templates, such as drake, doge, fry or buzz.",
+                    "/img caption TOP | BOTTOM, replying to a picture: that picture with the words on it.",
+                    "/img overlay KIND: the avatar of whoever you're replying to, or yours, under gay, glass, wasted, passed, jail, comrade or triggered, from some-random-api.com.",
+                ] {
+                    options.push(small(tr(line).to_owned()));
+                }
+                options.push(form::note(
+                    theme,
+                    tr("Only what the command says goes to those sites, never your account; the picture is a link in your message, which Discord shows."),
+                ));
+            }
+            Mq1::UploadDetails | Mq1::OddImages | Mq1::ImageMarkup => {}
+        }
+        (tr(plugin.name()), tr(plugin.about()), options)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_one_starts_off_with_a_key_of_its_own() {
+        let mut prefs = Prefs::default();
+        let mut keys: Vec<&str> = Mq1::ALL.iter().map(|plugin| plugin.key()).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), Mq1::ALL.len());
+        for plugin in Mq1::ALL {
+            assert!(!is_on(&prefs, plugin), "{plugin:?} starts off");
+            prefs.mq1_on.insert(plugin.key().to_owned(), true);
+            assert!(is_on(&prefs, plugin));
+        }
+    }
+}

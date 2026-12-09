@@ -1898,6 +1898,36 @@ impl OpenChannel {
             })
         });
         let (discord, done) = (discord.clone(), done.clone());
+        // More Image Formats: an SVG, BMP, ICO or TIFF, drawn as one page.
+        if let Some((url, most, _, name)) = found
+            .clone()
+            .filter(|(_, _, _, name)| crate::mq1::is_odd_image(name))
+        {
+            self.tasks.spawn(async move {
+                let pages =
+                    match discord
+                        .download_now(&url, usize::try_from(most).unwrap_or(usize::MAX))
+                        .await
+                    {
+                        Ok(bytes) => tokio::task::spawn_blocking(move || {
+                            crate::mq1::odd_image(&name, &bytes)
+                        })
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(|picture| (vec![Arc::new(picture)], 1))
+                        .ok_or("BACKCORD can't draw this picture. Save it to open it elsewhere."),
+                        Err(_) => Err("BACKCORD couldn't load this file's preview."),
+                    };
+                let _ = done.send(Done::FilePages {
+                    room,
+                    item,
+                    index,
+                    pages,
+                });
+            });
+            return;
+        }
         let pdf = self
             .attachment(&item, index)
             .is_some_and(|attachment| crate::chat::is_pdf_file(&attachment.name));

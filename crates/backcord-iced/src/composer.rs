@@ -1058,6 +1058,10 @@ pub(crate) fn send(app: &mut App) -> Task<Message> {
         if discord && let Some(waits) = crate::fun::rewrite(app, &mut text) {
             return waits;
         }
+        // Fake Messages' commands, done here, and Image Commands'.
+        if discord && let Some(done) = crate::mq1::enter(app, &mut text) {
+            return done;
+        }
         // User Embeds and Animated Messages: their commands rewritten.
         if discord {
             crate::mp1::rewrite(app, &mut text);

@@ -447,7 +447,9 @@ impl App {
             Layer::FolderColour => self.folder_colour.is_some(),
             Layer::MessageLog => self.message_log.is_some(),
             Layer::Combos => self.combos,
-            Layer::ModifyAttachment => self.modify_attachment.is_some(),
+            Layer::ModifyAttachment => {
+                self.modify_attachment.is_some() || self.mq1.markup.is_some()
+            }
             Layer::LinkCheck => self.link_check.is_some(),
             Layer::MetadataScan => self.look.scan.is_some(),
             Layer::InvisibleChat => crate::look_more::dialog_open(&self.look.more),
@@ -818,6 +820,10 @@ impl App {
             Layer::IconViewer => {
                 self.icon = None;
                 Task::none()
+            }
+            // Image Markup's dialog is Modify Attachment's next step.
+            Layer::ModifyAttachment if self.mq1.markup.is_some() => {
+                crate::mq1_markup::update(self, crate::mq1_markup::Event::Close)
             }
             Layer::ModifyAttachment => {
                 crate::modify_attachment::update(self, crate::modify_attachment::Event::Close)
