@@ -83,6 +83,7 @@ mod mq5_bot;
 mod mq5_compare;
 mod mq5_lyrics;
 mod mq5_regex;
+mod mq6;
 mod slot;
 mod sysplus_awake;
 mod sysplus_safe;

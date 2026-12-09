@@ -142,6 +142,9 @@ pub enum Extra {
     Mq4(super::mq4_plugins::Mq4),
     /// One of the mq5 plug-ins' settings (`mq5_plugins.rs`).
     Mq5(super::mq5_plugins::Mq5),
+    /// Soundboard Log's, Voice Priority Ducking's or Network Diagnostic's
+    /// settings (`mq6_plugins.rs`).
+    Mq6(super::mq6_plugins::Mq6),
     /// A status or rich presence plug-in (`presence_plugins.rs`).
     Presence(super::presence_plugins::Plugin),
 }
@@ -924,6 +927,7 @@ impl PluginGroup {
             Pref::Mq3(super::mq3_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Mq4(super::mq4_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Mq5(super::mq5_plugins::Setting::On(plugin, _)) => plugin.group(),
+            Pref::Mq6(super::mq6_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Presence(super::presence_plugins::Setting::On(plugin, _)) => plugin.group(),
             _ => return None,
         })
@@ -2381,6 +2385,7 @@ impl<'a> Page<'a> {
         .chain(self.mq3_cards())
         .chain(self.mq4_cards())
         .chain(self.mq5_cards())
+        .chain(self.mq6_cards())
         .chain(self.presence_cards())
         .flatten()
         .collect();
@@ -2848,6 +2853,7 @@ impl<'a> Page<'a> {
             Extra::Mq3(plugin) => self.mq3_extra(plugin),
             Extra::Mq4(plugin) => self.mq4_extra(plugin),
             Extra::Mq5(plugin) => self.mq5_extra(plugin),
+            Extra::Mq6(plugin) => self.mq6_extra(plugin),
             Extra::Presence(plugin) => self.presence_extra(plugin),
             Extra::EmulatePlatforms => {
                 let chosen = prefs.emulated_platform.unwrap_or(0);

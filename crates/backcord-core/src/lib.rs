@@ -134,6 +134,8 @@ pub mod mq4_preview;
 pub mod mq5_lyrics;
 pub mod mq5_mpris;
 pub mod mq5_regex;
+pub mod mq6_duck;
+pub mod mq6_nat;
 pub mod narrator;
 pub mod people_plus;
 pub mod perf;
