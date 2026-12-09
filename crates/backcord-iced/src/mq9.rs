@@ -141,8 +141,12 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Tick => {
             let seen = mq9_auto::take_seen();
             if seen.is_empty() || !on(&app.layout.prefs, Mq9::GiveawayJoiner) {
-                // The rewrite's count shows in its dialog.
-                return app.sync();
+                // The rewrite's count shows in its dialog as it goes.
+                return if mq9_auto::rewrite_progress().running {
+                    app.sync()
+                } else {
+                    Task::none()
+                };
             }
             let lines: Vec<String> = seen
                 .iter()

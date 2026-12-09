@@ -794,3 +794,51 @@ Messages' Animate has a fourth choice, "Only the message under the pointer"
 (`mp5_animate.rs`); Keybinds offers Show BACKCORD and Switch to Next and
 Previous Account (`mp5_keys.rs`); Rotator Suite also turns avatars, from
 picture files.
+
+### The "mq9" plugins
+
+`pages/mq9_plugins.rs` holds six cards, each off unless turned on, kept in
+`layout.json` as `mq9_on` and `mq9_text` by key (the model's key,
+`llm_api_key`, is named as a secret, so Settings Backup leaves it out). The
+window's part is `mq9.rs`; Discord's is `service/mq9_auto.rs`, which the
+session hands each MESSAGE_CREATE and which does what it decides at once,
+in order.
+
+- **Custom Menu** (Writing and sending): up to six rows of a message's menu,
+  each a name and what it does: `send:`, `reply:`, `write:` (into the
+  message box, the default), `copy:` or `open:` a web address, with
+  `{content}`, `{author}`, `{author_id}`, `{message_id}`, `{channel_id}`,
+  `{server_id}` and `{link}` put in (made fit for an address with `open:`).
+  `send:` and `reply:` keep what the message box held.
+- **Share Setup** (Tools): Attach My Setup Here writes the settings as
+  Settings Backup does, without any key naming a webhook or text holding a
+  webhook's address, and, unless asked, without the picture and sound
+  files, to `mq9-share/backcord-setup.json` in the data folder, and stages
+  it in the open conversation. Import Shared Setup, on a message with a
+  `.json` file, downloads it (up to 2 MiB, with no account) and opens
+  Advanced with what it changes, for Apply or Cancel.
+- **Channel Bridge** (Servers and lists): up to four bridges, each source
+  channel ids and a Discord webhook. Each message of a source is posted to
+  the webhook with its author's name (Discord refuses "discord" in it) and
+  avatar, its text and its files' links, and its rich embeds; mentions ping
+  nobody, and the webhook's own posts aren't copied again.
+- **Giveaway Joiner** (Servers and lists): a bot's message that says
+  "giveaway" and not "ended", in the servers chosen (none: all), is told in
+  the notice over the conversation and, unless Only tell me is on, entered:
+  the button with 🎉 or Enter, Join or giveaway on it (or the only one) is
+  pressed as a component interaction, or else a 🎉 is added. Each message
+  once.
+- **Import from Other Mods** (Tools): looks in `%APPDATA%` (`~/.config`
+  elsewhere) for Vencord, Equicord, Vesktop, Equibop and Legcord's
+  `settings/settings.json` and BetterDiscord's `data/*/plugins.json`, or
+  reads a file chosen. Turn These On turns on the cards whose names are
+  the plugins' on there (as written or translated); nothing is turned off.
+  Import Themes takes each `themes/*.css` (and QuickCSS) setting at least
+  two of Discord's colour variables (`--background-primary`,
+  `--text-normal`, `--brand-experiment`...) as a theme of BACKCORD's.
+- **Soften Messages** (Writing and sending): Soften My Messages Here
+  rewrites this account's messages among the channel's latest (100 unless
+  set, at most 1000), and Soften This Message one, with Text Replace's
+  rules and, with an address set, an OpenAI-compatible chat completions
+  model (HTTPS, or this computer), with its own key; each one changed is
+  edited. Stop stops it after the message it's on.
