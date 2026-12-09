@@ -103,8 +103,9 @@ impl App {
         // The custom background under everything, its first layer even
         // without one so the window's own keep their state; the grounds
         // over it are see-through for it.
-        let backdrop =
-            crate::backdrop::view(self).unwrap_or_else(|| iced::widget::Space::new().into());
+        let backdrop = crate::backdrop::view(self)
+            .or_else(|| crate::mq10::backdrop(self))
+            .unwrap_or_else(|| iced::widget::Space::new().into());
         // Snowfall and Cursor Buddy over the window, taking no clicks.
         let under = stack![backdrop, base]
             .extend(crate::fun::overlays(self))
@@ -565,6 +566,13 @@ impl App {
                 text_color: self.theme.text,
             };
         }
+        // Window Material's backdrop shows where nothing is drawn.
+        if crate::mq10::clear_window(self) {
+            return iced::theme::Style {
+                background_color: iced::Color::TRANSPARENT,
+                text_color: self.theme.text,
+            };
+        }
         iced::theme::Style {
             background_color: self.theme_solid.chat,
             text_color: self.theme.text,
@@ -598,10 +606,12 @@ impl App {
     /// Shows the window in `theme` without keeping it, as the theme
     /// editor shows what's edited.
     pub fn show_theme(&mut self, theme: Theme) {
+        let theme = crate::mq10::restyle(self, theme);
         backcord_iced_kit::style::set_shade(theme.dim);
         self.theme_solid = theme.clone();
         self.theme_over = crate::backdrop::menus(self, theme.clone());
         let theme = crate::backdrop::see_through(self, theme);
+        let theme = crate::mq10::see_through(self, theme);
         if theme == self.theme {
             return;
         }

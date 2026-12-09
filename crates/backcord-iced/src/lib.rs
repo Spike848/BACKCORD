@@ -62,6 +62,8 @@ mod devtools;
 mod mp2_actions;
 mod mp2_text;
 mod mp6;
+mod mq10;
+mod mq10_pad;
 mod slot;
 mod sysplus_awake;
 mod sysplus_safe;

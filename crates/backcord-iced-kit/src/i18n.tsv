@@ -9053,3 +9053,48 @@ Save Cover	Salva copertina
 Pick Colour	Preleva colore
 {} copied	{} copiato
 Click a point of the picture to copy its colour	Clicca un punto dell'immagine per copiarne il colore
+A colour as #RRGGBB; empty is a bright yellow, which reads on dark and light themes alike.	Un colore come #RRGGBB; vuoto è un giallo acceso, che si legge sia sui temi scuri sia su quelli chiari.
+THICKNESS	SPESSORE
+DIM	OSCURAMENTO
+With Nitro Client Themes on, its gradient; else your profile's theme colours, once your profile has been opened; else the accent.	Con Temi client Nitro attivo, il suo gradiente; altrimenti i colori del tema del tuo profilo, dopo che il profilo è stato aperto; altrimenti il colore principale.
+THEME	TEMA
+none	nessuno
+SOURCE	ORIGINE
+A picture, or Matugen's colors.json (empty: automatic)	Un'immagine, o il colors.json di Matugen (vuoto: automatico)
+Left empty, BACKCORD's own background picture if Appearance has one, else your desktop's wallpaper. The colours are read again every few minutes, so a new wallpaper is followed.	Se vuoto, l'immagine di sfondo di BACKCORD se Aspetto ne ha una, altrimenti lo sfondo del desktop. I colori vengono riletti ogni pochi minuti, così un nuovo sfondo viene seguito.
+MATERIAL	MATERIALE
+GROUNDS	FONDI
+Windows 11 only. The window is made see-through as BACKCORD starts, so turning it on or off or changing the material takes a restart; how solid the grounds are follows at once.	Solo Windows 11. La finestra diventa trasparente all'avvio di BACKCORD, quindi per attivarlo, disattivarlo o cambiare materiale serve un riavvio; l'opacità dei fondi cambia subito.
+Any XInput controller on Windows (Xbox and most others, Steam Input too); on Linux the first joystick device. Only while BACKCORD's window is in front.	Qualsiasi controller XInput su Windows (Xbox e quasi tutti gli altri, anche con Steam Input); su Linux il primo dispositivo joystick. Solo mentre la finestra di BACKCORD è in primo piano.
+Your account's theme: {}	Tema del tuo account: {}
+Found: #{}	Trovato: #{}
+High Contrast Focus	Focus ad alto contrasto
+Settings Theme	Tema delle impostazioni
+Nitro Client Themes	Temi client Nitro
+Wallpaper Colours	Colori dallo sfondo
+Window Material	Materiale della finestra
+Controller Navigation	Navigazione con controller
+Rings whatever has the keys, a field or a button picked with Tab or the arrows, in a thick line of a strong colour, for finding your place by keyboard.	Contorna con una linea spessa e di un colore deciso ciò che ha il focus, un campo o un pulsante scelto con Tab o le frecce, per orientarsi con la tastiera.
+Shows your Nitro client theme's gradient, or your profile's theme colours, behind Settings and every page in it.	Mostra il gradiente del tuo tema client Nitro, o i colori del tema del tuo profilo, dietro le Impostazioni e ogni loro pagina.
+Discord's Nitro client themes on the whole window: Chroma Glow, Neon Nights, Sunset and the other gradients, or the one your account has chosen.	I temi client Nitro di Discord su tutta la finestra: Chroma Glow, Neon Nights, Sunset e gli altri gradienti, o quello scelto dal tuo account.
+Takes the window's accent and a tint of its grounds from your wallpaper, as Material You does: your desktop's, BACKCORD's own background picture, or a Matugen colours file.	Prende il colore principale della finestra e una tinta dei fondi dallo sfondo, come fa Material You: quello del desktop, l'immagine di sfondo di BACKCORD o un file di colori di Matugen.
+Lets Windows 11's Mica, Acrylic or Tabbed material show through the window's grounds, blurred from what's behind it.	Lascia vedere attraverso i fondi della finestra il materiale Mica, Acrilico o Tabbed di Windows 11, sfocato da ciò che c'è dietro.
+Moves through channels, servers and unread channels with a game controller's D-pad and bumpers, and mutes, deafens and leaves a call with its buttons.	Sposta tra canali, server e canali non letti con la croce direzionale e i dorsali di un controller, e con i suoi tasti silenzia, disattiva l'audio ed esce da una chiamata.
+Your Account's	Quello del tuo account
+A quarter	Un quarto
+Half	Metà
+Three quarters	Tre quarti
+Mica	Mica
+Acrylic	Acrilico
+Tabbed	Tabbed
+Clearest	Il più trasparente
+Balanced	Bilanciato
+Nearly solid	Quasi pieno
+D-pad up and down: the channel above or below	Croce su e giù: il canale sopra o sotto
+D-pad left and right: the last or next unread channel	Croce sinistra e destra: il canale non letto precedente o successivo
+LB and RB: the server above or below	LB e RB: il server sopra o sotto
+A: the oldest unread message	A: il primo messaggio non letto
+B: close what's open, else mark the channel read	B: chiude ciò che è aperto, altrimenti segna il canale come letto
+X: mute; Y: deafen	X: silenzia; Y: disattiva l'audio
+View (Back): leave the call	Visualizza (Back): esce dalla chiamata
+Menu (Start): the inbox	Menu (Start): la posta in arrivo

@@ -665,6 +665,8 @@ impl App {
                 .app_id()
                 .clone_into(&mut settings.platform_specific.application_id);
         }
+        // Window Material's backdrop shows through a see-through window.
+        settings.transparent = crate::mq10::transparent(&self.layout.prefs);
         crate::chatwin::window_settings(&mut settings);
         settings
     }
@@ -697,6 +699,7 @@ impl App {
                 Task::none()
             },
             window::scale_factor(id).map(move |scale| Message::Shell(Event::Scaled(id, scale))),
+            crate::mq10::material_task(self),
             Self::read_monitor_scale(id),
         ];
         let maximize = self.shell.maximized.then(|| window::maximize(id, true));
@@ -940,7 +943,11 @@ impl App {
         crate::sysplus_awake::sync(self);
         crate::mp6::voice_sync(self);
         backcord_iced_kit::widgets::set_game_mode(crate::pictures::game_mode(self));
-        let mut tasks = vec![self.follow_alone(), crate::chatwin::sync(self)];
+        let mut tasks = vec![
+            self.follow_alone(),
+            crate::chatwin::sync(self),
+            crate::mq10::sync(self),
+        ];
         for alert in self.client.take_alerts() {
             // App Lock: while shut, only that something came.
             let alert = if self.lock.locked {
