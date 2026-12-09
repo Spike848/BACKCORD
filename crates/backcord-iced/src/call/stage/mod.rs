@@ -404,7 +404,13 @@ pub fn frame<'a>(
         let mut video = Video::new(&app.video, key, Color::BLACK)
             .scale(app.device_scale())
             .upscale(app.call.upscaled.contains(key))
-            .ringed(ringed);
+            .ringed(ringed)
+            // Stream Crop: a watched stream cut to the shape chosen.
+            .crop(crate::mq7::crop(
+                &app.layout.prefs,
+                key.starts_with("stream:"),
+                camera && key != crate::call::camera_preview::KEY,
+            ));
         // A camera's first picture fades in over its placeholder.
         if camera {
             video = video.fade_from(app.theme.raised);

@@ -210,6 +210,8 @@ pub fn open_person_menu(
     ));
     // Save User GIFs and Reaction Tracker.
     rows.extend(crate::server_plugins::person_rows(app, user));
+    // Place Sounds: their own notification sound.
+    rows.extend(crate::mq7::sound_rows(&app.layout.prefs, user));
     if rows.is_empty() {
         return Task::none();
     }

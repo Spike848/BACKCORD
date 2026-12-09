@@ -62,6 +62,7 @@ mod devtools;
 mod mp2_actions;
 mod mp2_text;
 mod mp6;
+mod mq7;
 mod slot;
 mod sysplus_awake;
 mod sysplus_safe;
@@ -235,8 +236,8 @@ pub use chatwin::ROOM as CHAT_WINDOW;
 pub use custom_icon::{Icon as CustomIcon, custom_icon};
 pub use desktop::{
     ActivityPage, ActivityReply, Desktop, Drag, Heard, Notifier, Offered, PasteReader, PointerAt,
-    Tell, Toggled, Tray, TrayChoice, TrayShown, TrayStatus, UpdateChoices, UpdateStatus, Updates,
-    UpdatesShown, WebPage, WebPlace,
+    Tell, Thumbar, ThumbarButton, Toggled, Tray, TrayChoice, TrayShown, TrayStatus, UpdateChoices,
+    UpdateStatus, Updates, UpdatesShown, WebPage, WebPlace,
 };
 pub use iced::window::Window;
 pub use settings::Build;

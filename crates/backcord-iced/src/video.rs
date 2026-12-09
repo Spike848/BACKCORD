@@ -811,6 +811,10 @@ pub struct Video {
     /// drawing nothing past them, not by painting what's behind over them,
     /// which would cover the glow.
     ringed: bool,
+    /// Stream Crop: the shape cut from the picture's middle, as width over
+    /// height, which fills what a picture of that shape would; 0 for the
+    /// tile's own shape.
+    crop: Option<f32>,
 }
 
 impl Video {
@@ -825,7 +829,14 @@ impl Video {
             fade: None,
             upscale: false,
             ringed: false,
+            crop: None,
         }
+    }
+
+    /// Cut to another shape; see the field.
+    pub fn crop(mut self, crop: Option<f32>) -> Self {
+        self.crop = crop.filter(|shape| shape.is_finite() && *shape >= 0.0);
+        self
     }
 
     /// The tile glows with its speaking ring; see [`Self::corners`].
@@ -916,6 +927,25 @@ struct Zoom {
 }
 
 const MOST_ZOOM: f32 = 8.0;
+
+/// The part of a frame `size` that Stream Crop shows in a tile `tile`:
+/// its middle at the shape `crop` (width over height; 0 for the tile's),
+/// as wide or as high as the frame. All of it with no crop.
+fn cropped(size: (f32, f32), tile: (f32, f32), crop: Option<f32>) -> (f32, f32) {
+    let Some(shape) = crop else {
+        return size;
+    };
+    let shape = if shape > 0.0 {
+        shape
+    } else {
+        tile.0 / tile.1.max(1.0)
+    };
+    if shape < size.0 / size.1 {
+        ((size.1 * shape).max(1.0), size.1)
+    } else {
+        (size.0, (size.0 / shape).max(1.0))
+    }
+}
 
 /// `tile` with its corners cut round at `radius`, as rectangles: a row a
 /// unit high at each corner, narrower by where the arc crosses its middle,
@@ -1071,7 +1101,7 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         let tile = layout.bounds();
         // A stream's worker makes its frames at the tile's size, as Discord
         // draws them; zoomed in, as they come, so the wheel shows detail.
-        let shown = (level <= 1.0).then(|| {
+        let shown = (level <= 1.0 && self.crop.is_none()).then(|| {
             (
                 (tile.width * self.scale).round() as u32,
                 (tile.height * self.scale).round() as u32,
@@ -1122,11 +1152,19 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         let pixels = self.scale;
         let (tile_width, tile_height) = (tile.width * pixels, tile.height * pixels);
         let (width, height) = (size.0.max(1) as f32, size.1.max(1) as f32);
-        let mut scale = (tile_width / width).min(tile_height / height);
+        // Stream Crop: the part of the frame that shows, of the shape asked.
+        let (crop_width, crop_height) =
+            cropped((width, height), (tile_width, tile_height), self.crop);
+        let cropped = self.crop.is_some();
+        let mut scale = (tile_width / crop_width).min(tile_height / crop_height);
         // The core makes a camera's frame at the tile's size, rounded down
         // to even sides: up to two pixels short, it's drawn one to one, in
         // the middle, not stretched by a fraction.
-        if scale > 1.0 && (tile_width - width).abs() <= 2.0 && (tile_height - height).abs() <= 2.0 {
+        if !cropped
+            && scale > 1.0
+            && (tile_width - width).abs() <= 2.0
+            && (tile_height - height).abs() <= 2.0
+        {
             scale = 1.0;
         }
         // Whole pixels: the frame was made at a whole size, so one to one
@@ -1141,9 +1179,32 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         // Zoomed by the wheel: the picture grows round the tile's middle,
         // shifted by the drag, and never leaves the tile bare inside it.
         let cut = level > 1.0;
-        let mut clip = picture.intersection(&shown).unwrap_or_default();
+        // Cropped, what shows of it: its part's place in the tile's middle,
+        // which the picture reaches past and is cut at.
+        let window = if cropped {
+            let (width, height) = (
+                (crop_width * scale).round() / pixels,
+                (crop_height * scale).round() / pixels,
+            );
+            Rectangle::new(
+                iced::Point::new(
+                    tile.x + (tile.width - width) / 2.0,
+                    tile.y + (tile.height - height) / 2.0,
+                ),
+                Size::new(width, height),
+            )
+        } else {
+            picture
+        };
+        let mut clip = window.intersection(&shown).unwrap_or_default();
         let picture = if cut {
-            clip = shown;
+            // Uncropped, it moves within its tile; cropped, within its part.
+            let tile = if cropped {
+                window
+            } else {
+                clip = shown;
+                tile
+            };
             let (width, height) = (picture.width * level, picture.height * level);
             let reach = |size: f32, tile: f32| ((size - tile).max(0.0)) / 2.0;
             let (reach_x, reach_y) = (reach(width, tile.width), reach(height, tile.height));
@@ -1162,6 +1223,8 @@ impl<M> Widget<M, Theme, Renderer> for Video {
             picture
         };
         // The bars only, so the frame's pixels are written once.
+        let whole = picture;
+        let picture = if cropped { window } else { picture };
         let bars = [
             Rectangle::new(tile.position(), Size::new(tile.width, picture.y - tile.y)),
             Rectangle::new(
@@ -1192,7 +1255,7 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         // Glowing, the radius the corners are cut at, nothing drawn past it.
         let round = self
             .corners
-            .filter(|_| self.ringed && !cut)
+            .filter(|_| self.ringed && !cut && !cropped)
             .map(|(radius, _)| radius.min((tile.width.min(tile.height) / 2.0) as u32) as f32)
             .filter(|&radius| radius > 0.0);
         for bar in bars {
@@ -1231,6 +1294,11 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         }
         // Upscaled, a frame drawn larger than it came is drawn one to one,
         // made at its drawn size and sharpened.
+        let picture = whole;
+        let cut = cut || cropped;
+        if cropped && (clip.width < 0.5 || clip.height < 0.5) {
+            return;
+        }
         let handle = if self.upscale && scale > 1.0 && !cut {
             upscaled(
                 &self.key,
@@ -1244,7 +1312,7 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         };
         // Zoomed, the picture is cut at its tile.
         if cut {
-            renderer.start_layer(shown);
+            renderer.start_layer(if cropped { clip } else { shown });
         }
         let image = raster::Image {
             handle,
@@ -1323,6 +1391,22 @@ mod frame_tests {
 
     /// A glowing tile's picture is cut round at its corners: nothing past
     /// the arcs, all of the tile inside them, no row twice.
+    #[test]
+    fn a_crop_takes_the_frames_middle_at_the_shape_asked() {
+        let frame = (1920.0, 1080.0);
+        assert_eq!(cropped(frame, (800.0, 600.0), None), frame);
+        // Narrower than the frame: its full height. Wider: its full width.
+        assert_eq!(
+            cropped(frame, (800.0, 600.0), Some(4.0 / 3.0)),
+            (1440.0, 1080.0)
+        );
+        let wide = cropped(frame, (800.0, 600.0), Some(21.0 / 9.0));
+        assert_eq!(wide.0, 1920.0);
+        assert!((wide.1 - 822.857).abs() < 0.01);
+        // The tile's own shape: nothing bare beside it.
+        assert_eq!(cropped(frame, (500.0, 500.0), Some(0.0)), (1080.0, 1080.0));
+    }
+
     #[test]
     fn a_glowing_tiles_picture_stops_at_its_round_corners() {
         let tile = Rectangle::new(iced::Point::new(10.0, 20.0), Size::new(200.0, 100.0));

@@ -247,6 +247,8 @@ pub enum Message {
     ToolJob(crate::settings::ToolJob),
     /// The small tools' clocks, answers and buttons (`mp6.rs`).
     Mp6(crate::mp6::Event),
+    /// Place Sounds' files and packs, and the like (`mq7.rs`).
+    Mq7(crate::mq7::Event),
     /// The status plug-ins' ticks and buttons (`status_plugins.rs`).
     StatusPlugins(crate::status_plugins::Event),
     /// The voice plug-ins' clock (`mp4_voice.rs`).

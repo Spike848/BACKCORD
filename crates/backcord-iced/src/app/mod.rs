@@ -172,6 +172,8 @@ pub struct App {
     pub sysplus: crate::sysplus_safe::State,
     /// What the small tools keep while BACKCORD runs (`mp6.rs`).
     pub mp6: crate::mp6::State,
+    /// What the plug-ins of `mq7.rs` keep while BACKCORD runs.
+    pub mq7: crate::mq7::State,
     /// What the screens' updates asked of the root, and whether they
     /// changed what the window shows: `settle` takes them after each
     /// message.
@@ -381,6 +383,7 @@ impl App {
         crate::settings::localedit::apply(&layout.prefs);
         crate::settings::apply_server_plugins(&layout.prefs);
         crate::settings::mp4_plugins::apply(&layout.prefs);
+        crate::settings::mq7_plugins::apply(&layout.prefs);
         backcord_core::extras::set_account_windows(layout.prefs.account_windows.unwrap_or(false));
         backcord_core::extras::set_reveal_links(layout.prefs.reveal_links.unwrap_or(false));
         crate::highlight::set_on(layout.prefs.code_colours.unwrap_or(true));
@@ -519,6 +522,7 @@ impl App {
             sysplus: Default::default(),
             mp2: Default::default(),
             mp6: Default::default(),
+            mq7: Default::default(),
             requests: Vec::new(),
             dirty: false,
             focus_asked: false,
@@ -818,6 +822,7 @@ impl App {
             Message::RiskyJob(job) => crate::settings::run_risky_job(self, job),
             Message::ToolJob(job) => crate::settings::run_tool_job(self, job),
             Message::Mp6(event) => crate::mp6::update(self, event),
+            Message::Mq7(event) => crate::mq7::update(self, event),
             Message::StatusPlugins(event) => crate::status_plugins::update(self, event),
             Message::Mp4Voice(event) => crate::mp4_voice::update(self, event),
             Message::RiskyNotice(notice) => {
