@@ -2,7 +2,12 @@
 //! them: each at a size and colour drawn once and kept until the window
 //! goes or the theme changes.
 
-use std::{cell::RefCell, collections::HashMap, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    sync::{Arc, LazyLock, Mutex, PoisonError, RwLock},
+    time::{Duration, Instant},
+};
 
 use iced::advanced::image::Handle;
 
@@ -61,6 +66,22 @@ impl Icons {
     }
 
     fn get(&self, drawn: Drawn) -> Handle {
+        // A picture of one's own in place of the icon, as Themes' Icons
+        // chose: its own colours at every size; no halo round it.
+        match drawn {
+            Drawn::Coloured(icon, size, _)
+            | Drawn::Frame(icon, size, _, _)
+            | Drawn::Own(icon, size) => {
+                if let Some(custom) = custom(icon) {
+                    return custom.handle(size);
+                }
+            }
+            Drawn::Halo(icon, ..) => {
+                if custom(icon).is_some() {
+                    return Handle::from_rgba(1, 1, vec![0; 4]);
+                }
+            }
+        }
         if let Some(handle) = self.drawn.borrow().get(&drawn) {
             return handle.clone();
         }
@@ -865,6 +886,398 @@ fn blur(values: &mut [f32], side: usize, radius: usize) {
                 values[at(i)] = value;
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Custom icons
+
+impl Icon {
+    /// Every icon but the linked services' logos, as Themes' Icons lists
+    /// them to put a picture of one's own in place of.
+    pub const ALL: [Self; 189] = [
+        Self::Heart,
+        Self::HeartFilled,
+        Self::SkipBack,
+        Self::SkipForward,
+        Self::Rewind,
+        Self::SkipAhead,
+        Self::SmilePlus,
+        Self::Smile,
+        Self::Pencil,
+        Self::Reply,
+        Self::Copy,
+        Self::TextSelect,
+        Self::Trash,
+        Self::Thread,
+        Self::Bell,
+        Self::Pin,
+        Self::Bookmark,
+        Self::BookmarkFilled,
+        Self::Flag,
+        Self::Filter,
+        Self::Camera,
+        Self::Quests,
+        Self::Orbs,
+        Self::Users,
+        Self::X,
+        Self::Scissors,
+        Self::Paste,
+        Self::Plus,
+        Self::Crown,
+        Self::Gamepad,
+        Self::GamepadOff,
+        Self::Timestamp,
+        Self::Monitor,
+        Self::Smartphone,
+        Self::Globe,
+        Self::VrHeadset,
+        Self::Music,
+        Self::Tv,
+        Self::Video,
+        Self::Trophy,
+        Self::Logo,
+        Self::TriangleAlert,
+        Self::Check,
+        Self::Tick,
+        Self::Lock,
+        Self::Folder,
+        Self::Speaker,
+        Self::ChevronDown,
+        Self::ChevronUp,
+        Self::ChevronRight,
+        Self::UserPlus,
+        Self::Calendar,
+        Self::CalendarFilled,
+        Self::MarkRead,
+        Self::NoticeNotch,
+        Self::SquarePen,
+        Self::Inbox,
+        Self::Hash,
+        Self::HashLock,
+        Self::HashWarning,
+        Self::Voice,
+        Self::VoiceLock,
+        Self::VoiceWarning,
+        Self::Forum,
+        Self::ForumLock,
+        Self::ForumWarning,
+        Self::Announcement,
+        Self::AnnouncementLock,
+        Self::AnnouncementWarning,
+        Self::Media,
+        Self::MediaLock,
+        Self::MediaWarning,
+        Self::Stage,
+        Self::StageLock,
+        Self::Rules,
+        Self::Dm,
+        Self::Phone,
+        Self::Mic,
+        Self::MicOff,
+        Self::Keyboard,
+        Self::Headphones,
+        Self::HeadphoneOff,
+        Self::Settings,
+        Self::Community,
+        Self::Verified,
+        Self::Scallop,
+        Self::CircleInfoFilled,
+        Self::EllipsisVertical,
+        Self::MessageCirclePlus,
+        Self::UserCheck,
+        Self::CaptionMin,
+        Self::CaptionMax,
+        Self::CaptionRestore,
+        Self::CaptionClose,
+        Self::Id,
+        Self::History,
+        Self::Forward,
+        Self::BellOff,
+        Self::User,
+        Self::Ellipsis,
+        Self::ChartBar,
+        Self::Search,
+        Self::ArrowsUpDown,
+        Self::ForumPost,
+        Self::ReplySpine,
+        Self::File,
+        Self::Download,
+        Self::PlayMark,
+        Self::Play,
+        Self::Pause,
+        Self::Volume,
+        Self::VolumeLow,
+        Self::VolumeOff,
+        Self::Link,
+        Self::Chain,
+        Self::Eye,
+        Self::EyeOff,
+        Self::Gif,
+        Self::Sticker,
+        Self::Star,
+        Self::StarFilled,
+        Self::Clock,
+        Self::MessageCircle,
+        Self::Chat,
+        Self::PinOff,
+        Self::CircleStop,
+        Self::CirclePlus,
+        Self::TrendingUp,
+        Self::Add,
+        Self::ChevronLeft,
+        Self::Square,
+        Self::Gem,
+        Self::Hand,
+        Self::Discord,
+        Self::PhoneOff,
+        Self::ScreenShare,
+        Self::ScreenShareOff,
+        Self::Soundboard,
+        Self::VideoOff,
+        Self::Maximize,
+        Self::Minimize,
+        Self::SignalHigh,
+        Self::SignalMedium,
+        Self::SignalLow,
+        Self::NoiseBars,
+        Self::NoiseBarsOff,
+        Self::Palette,
+        Self::Meditate,
+        Self::Help,
+        Self::Explore,
+        Self::ArrowLeft,
+        Self::ArrowRight,
+        Self::Minus,
+        Self::ZoomIn,
+        Self::ZoomOut,
+        Self::Restore,
+        Self::Refresh,
+        Self::LogOut,
+        Self::UserPen,
+        Self::Ban,
+        Self::GitHub,
+        Self::Image,
+        Self::Shop,
+        Self::Brush,
+        Self::Pen,
+        Self::ChevronsRight,
+        Self::Shield,
+        Self::Gavel,
+        Self::StickyNote,
+        Self::Slash,
+        Self::Send,
+        Self::Eyedropper,
+        Self::Moon,
+        Self::Sun,
+        Self::AtSign,
+        Self::UserMinus,
+        Self::UserX,
+        Self::FolderPlus,
+        Self::CopyPlus,
+        Self::Clips,
+        Self::FileArchive,
+        Self::FileAudio,
+        Self::FileCode,
+        Self::FileDocument,
+        Self::FileImage,
+        Self::FilePdf,
+        Self::FileSpreadsheet,
+        Self::FileUnknown,
+        Self::FileVideo,
+    ];
+}
+
+/// The side a custom icon's frames are kept at, before they're drawn at
+/// each size an icon shows at.
+pub const CUSTOM_SIDE: u32 = 128;
+
+/// A picture of one's own in place of an icon (Themes → Icons): its
+/// frames, each straight RGBA [`CUSTOM_SIDE`] square, and how long each
+/// shows; one for a still picture. Drawn at each size once per frame.
+pub struct Custom {
+    frames: Vec<(Vec<u8>, Duration)>,
+    total: Duration,
+    drawn: Mutex<HashMap<(u32, usize), Handle>>,
+}
+
+impl Custom {
+    /// From frames [`CUSTOM_SIDE`] square; none without one of that size.
+    pub fn new(frames: Vec<(Vec<u8>, Duration)>) -> Option<Self> {
+        let length = (CUSTOM_SIDE * CUSTOM_SIDE * 4) as usize;
+        if frames.is_empty() || frames.iter().any(|(pixels, _)| pixels.len() != length) {
+            return None;
+        }
+        // Browsers show a GIF's frames at least 20 ms each.
+        let frames: Vec<_> = frames
+            .into_iter()
+            .map(|(pixels, delay)| (pixels, delay.max(Duration::from_millis(20))))
+            .collect();
+        let total = frames.iter().map(|(_, delay)| *delay).sum();
+        Some(Self {
+            frames,
+            total,
+            drawn: Mutex::default(),
+        })
+    }
+
+    /// Whether it moves: more than one frame.
+    pub fn animated(&self) -> bool {
+        self.frames.len() > 1
+    }
+
+    /// The frame showing now, all custom icons in step.
+    fn frame_now(&self) -> usize {
+        if !self.animated() {
+            return 0;
+        }
+        static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+        let total = self.total.as_millis().max(1);
+        let mut at = START.elapsed().as_millis() % total;
+        for (index, (_, delay)) in self.frames.iter().enumerate() {
+            if at < delay.as_millis() {
+                return index;
+            }
+            at -= delay.as_millis();
+        }
+        0
+    }
+
+    /// The frame showing now, `size` square.
+    pub fn handle(&self, size: u32) -> Handle {
+        let frame = self.frame_now();
+        let mut drawn = self.drawn.lock().unwrap_or_else(PoisonError::into_inner);
+        drawn
+            .entry((size, frame))
+            .or_insert_with(|| {
+                let mut pixels = fit(&self.frames[frame].0, CUSTOM_SIDE, size.max(1));
+                canvas::to_native(&mut pixels);
+                Handle::from_rgba(size.max(1), size.max(1), pixels)
+            })
+            .clone()
+    }
+}
+
+/// Straight RGBA `from` square to `to` square: each pixel the average of
+/// those it covers, weighted by their alpha so edges don't darken.
+pub fn fit(pixels: &[u8], from: u32, to: u32) -> Vec<u8> {
+    let mut out = vec![0u8; (to * to * 4) as usize];
+    let scale = from as f32 / to as f32;
+    for y in 0..to {
+        let (top, bottom) = span(y, scale, from);
+        for x in 0..to {
+            let (left, right) = span(x, scale, from);
+            let mut sum = [0f32; 4];
+            let mut count = 0f32;
+            for sy in top..bottom {
+                for sx in left..right {
+                    let at = ((sy * from + sx) * 4) as usize;
+                    let alpha = f32::from(pixels[at + 3]);
+                    for channel in 0..3 {
+                        sum[channel] += f32::from(pixels[at + channel]) * alpha;
+                    }
+                    sum[3] += alpha;
+                    count += 1.0;
+                }
+            }
+            let at = ((y * to + x) * 4) as usize;
+            if sum[3] > 0.0 {
+                for channel in 0..3 {
+                    out[at + channel] = (sum[channel] / sum[3]).round().clamp(0.0, 255.0) as u8;
+                }
+                out[at + 3] = (sum[3] / count).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    out
+}
+
+/// The source pixels a destination pixel covers, at least one.
+fn span(at: u32, scale: f32, from: u32) -> (u32, u32) {
+    let start = ((at as f32 * scale) as u32).min(from - 1);
+    let end = (((at + 1) as f32 * scale).ceil() as u32).clamp(start + 1, from);
+    (start, end)
+}
+
+static CUSTOMS: LazyLock<RwLock<HashMap<Icon, Arc<Custom>>>> = LazyLock::new(Default::default);
+
+/// Puts `custom` in place of `icon`, or with none, its own drawing back.
+pub fn set_custom(icon: Icon, custom: Option<Custom>) {
+    let mut customs = CUSTOMS.write().unwrap_or_else(PoisonError::into_inner);
+    match custom {
+        Some(custom) => customs.insert(icon, Arc::new(custom)),
+        None => customs.remove(&icon),
+    };
+}
+
+/// The picture in place of `icon`, if one is.
+pub fn custom(icon: Icon) -> Option<Arc<Custom>> {
+    CUSTOMS
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&icon)
+        .cloned()
+}
+
+/// Whether some icon's picture moves, which the window redraws for.
+pub fn customs_move() -> bool {
+    CUSTOMS
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .values()
+        .any(|custom| custom.animated())
+}
+
+#[cfg(test)]
+mod custom_tests {
+    use super::*;
+
+    #[test]
+    fn a_custom_picture_fits_each_size_keeping_its_colour() {
+        let side = CUSTOM_SIDE;
+        let red: Vec<u8> = (0..side * side).flat_map(|_| [200, 10, 10, 255]).collect();
+        let small = fit(&red, side, 16);
+        assert_eq!(small.len(), 16 * 16 * 4);
+        assert!(
+            small
+                .chunks_exact(4)
+                .all(|pixel| pixel == [200, 10, 10, 255])
+        );
+        // Half see-through, half white: white, half as opaque, no dark edge.
+        let half: Vec<u8> = (0..side * side)
+            .flat_map(|at| {
+                if at % 2 == 0 {
+                    [255, 255, 255, 255]
+                } else {
+                    [0, 0, 0, 0]
+                }
+            })
+            .collect();
+        let fitted = fit(&half, side, 8);
+        assert!(
+            fitted
+                .chunks_exact(4)
+                .all(|pixel| pixel[0] == 255 && (120..=135).contains(&pixel[3]))
+        );
+        assert!(Custom::new(vec![]).is_none());
+        assert!(Custom::new(vec![(vec![0; 4], Duration::ZERO)]).is_none());
+        let still = Custom::new(vec![(red.clone(), Duration::ZERO)]).unwrap();
+        assert!(!still.animated());
+        let moving =
+            Custom::new(vec![(red.clone(), Duration::ZERO), (half, Duration::ZERO)]).unwrap();
+        assert!(moving.animated());
+        set_custom(Icon::Gem, Some(moving));
+        assert!(customs_move());
+        assert!(custom(Icon::Gem).is_some());
+        set_custom(Icon::Gem, None);
+        assert!(custom(Icon::Gem).is_none());
+        assert_eq!(
+            Icon::ALL.len(),
+            Icon::ALL
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+        );
     }
 }
 

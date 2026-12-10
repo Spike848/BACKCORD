@@ -490,6 +490,8 @@ impl App {
         );
         // The platform Emulate Platforms says, before Discord connects.
         crate::settings::emulate_platform(&layout.prefs);
+        // Custom Icons' pictures, before anything is drawn.
+        crate::icon_skins::apply(client.root(), &layout.prefs.custom_icons);
         // The window opens at its size in the desktop's pixels whatever the
         // zoom, and its layout gets fewer.
         let zoom = backcord_core::zoom::saved(layout.zoom);
@@ -865,6 +867,7 @@ impl App {
             Message::Notes(event) => self.notes_event(event),
             Message::Fun(event) => crate::fun::update(self, event),
             Message::FreeLayout(event) => crate::free_layout::update(self, event),
+            Message::IconSkins(event) => crate::icon_skins::update(self, event),
             Message::Gallery(event) => self.gallery_event(event),
             Message::RiskyJob(job) => crate::settings::run_risky_job(self, job),
             Message::ToolJob(job) => crate::settings::run_tool_job(self, job),

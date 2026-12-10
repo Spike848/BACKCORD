@@ -3316,3 +3316,69 @@ fn settings_sections_fold_kept_and_open_in_a_search() {
     assert!(app.layout.prefs.folded_settings.is_empty());
     assert!(shows(&app, "Gift Inventory") && shows(&app, "Show seconds"));
 }
+
+/// Themes' Icons: a picture chosen for an icon is kept, listed first with
+/// its Reset, drawn in the icon's place, and Reset puts the icon back.
+#[test]
+fn themes_icons_take_a_picture_of_ones_own() {
+    use backcord_iced_kit::icons::Icon;
+    let (mut app, folder) = preview();
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(64, 32, image::Rgba([230, 40, 40, 255]))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let icons = folder.path().join(crate::icon_skins::FOLDER);
+    std::fs::create_dir_all(&icons).unwrap();
+    std::fs::write(icons.join("Settings.png"), &png).unwrap();
+    let _ = app.update(Message::IconSkins(crate::icon_skins::Event::Chosen(
+        "Settings".into(),
+        Some(Ok("Settings.png".into())),
+    )));
+    assert!(backcord_iced_kit::icons::custom(Icon::Settings).is_some());
+    assert_eq!(
+        stored(&folder)["custom_icons"]["Settings"],
+        "Settings.png",
+        "kept"
+    );
+    if let Ok(snaps) = std::env::var("BACKCORD_FREE_LAYOUT_SNAPS") {
+        let save = |app: &App, name: &str| {
+            let mut ui = iced_test::Simulator::with_size(
+                iced::Settings::default(),
+                app.shell.frame,
+                app.view(),
+            );
+            let (width, height, rgba) = super::drawn(&mut ui);
+            image::RgbaImage::from_raw(width, height, rgba)
+                .unwrap()
+                .save(format!("{snaps}/{name}.png"))
+                .unwrap();
+        };
+        save(&app, "icons-window");
+    }
+    open(&mut app, Section::Appearance);
+    assert!(shows(&app, "Themes"), "the page draws with its Icons");
+    let _ = app.update(Message::IconSkins(crate::icon_skins::Event::Search(
+        "sett".into(),
+    )));
+    {
+        let mut ui = iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            iced::Size::new(800.0, 1200.0),
+            iced::widget::column(crate::icon_skins::settings(app.ctx())),
+        );
+        assert!(
+            ui.find("Settings").is_ok(),
+            "the search finds it, Reset beside it"
+        );
+        assert!(ui.find("Reset").is_ok());
+    }
+    let _ = app.update(Message::IconSkins(crate::icon_skins::Event::Reset(
+        "Settings".into(),
+    )));
+    assert!(backcord_iced_kit::icons::custom(Icon::Settings).is_none());
+    assert!(stored(&folder)["custom_icons"].get("Settings").is_none());
+    assert!(!icons.join("Settings.png").exists());
+    let _ = app.update(Message::IconSkins(crate::icon_skins::Event::Search(
+        String::new(),
+    )));
+}

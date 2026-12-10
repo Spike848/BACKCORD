@@ -762,6 +762,9 @@ pub struct Prefs {
     pub ui_sidebar_right: Option<bool>,
     pub ui_card_top: Option<bool>,
     pub ui_voice_apart: Option<bool>,
+    /// Custom Icons (`icon_skins.rs`): each icon's picture, by the icon's
+    /// name, as its file's name in `custom-icons/`.
+    pub custom_icons: std::collections::BTreeMap<String, String>,
     pub keyboard_switch: Option<usize>,
     pub keyboard_volume: Option<u8>,
     /// Moyai.

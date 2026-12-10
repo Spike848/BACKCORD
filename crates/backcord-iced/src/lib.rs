@@ -173,6 +173,7 @@ mod floating_notes;
 mod free_layout;
 mod fun;
 mod gallery;
+mod icon_skins;
 mod looks;
 mod markdown;
 mod media;

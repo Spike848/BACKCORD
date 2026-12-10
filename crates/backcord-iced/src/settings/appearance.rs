@@ -1075,6 +1075,16 @@ impl<'a> Page<'a> {
                 self.glow_section(),
                 self.window_section(),
                 self.layout_section(),
+                self.section(
+                    tr("Icons"),
+                    tr("A picture of your own in place of any icon, one by one."),
+                    Some((
+                        Message::IconSkins(crate::icon_skins::Event::ResetAll),
+                        !prefs.custom_icons.is_empty(),
+                    )),
+                    crate::icon_skins::settings(self.cx),
+                    None,
+                ),
             ]);
             return form::page(parts);
         }

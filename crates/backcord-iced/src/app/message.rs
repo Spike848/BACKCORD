@@ -238,6 +238,8 @@ pub enum Message {
     Fun(crate::fun::Event),
     /// Free Layout (`free_layout.rs`).
     FreeLayout(crate::free_layout::Event),
+    /// Custom Icons (`icon_skins.rs`).
+    IconSkins(crate::icon_skins::Event),
     Gallery(crate::gallery::Event),
     /// A risky plug-in's job, and what it says when it ends
     /// (`settings/pages/risky_plugins.rs`).
