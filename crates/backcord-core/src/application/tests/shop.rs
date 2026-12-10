@@ -448,9 +448,6 @@ fn an_owned_item_is_put_on_from_the_shop() {
     assert_eq!(app.state.shop.using, None);
 }
 
-/// Every product's picture stays while the Shop shows, past the trim of
-/// pictures off screen and a profile frame's layer with it, so its cards
-/// don't blink, let go of and asked for again; they go as it closes.
 /// What a catalog read ahead asks the disk cache for.
 fn prefetched(effects: &[Effect]) -> Option<&[String]> {
     effects.iter().find_map(|effect| match effect {
@@ -591,6 +588,9 @@ fn a_product_plays_the_moving_version_of_its_preview() {
     assert_eq!(bundle.moving_picture(), None);
 }
 
+/// Every product's picture stays while the Shop shows, past the trim of
+/// pictures off screen and a profile frame's layer with it, so its cards
+/// don't blink, let go of and asked for again; they go as it closes.
 #[test]
 fn the_shops_pictures_stay_while_it_shows_and_go_as_it_closes() {
     let frame = "https://cdn.discordapp.com/media/v1/collectibles-shop/31/a/static";
