@@ -114,6 +114,12 @@ pub fn open(_owner: &dyn backcord_iced::Window, page: ActivityPage) -> bool {
     let built = WebViewBuilder::new_with_web_context(&mut context)
         .with_url(&page.url)
         .with_initialization_script(page.script)
+        // YouTube Ad Block, for Watch Together's player: in YouTube's
+        // frames alone, while it's on (`backcord_core::mr2_youtube`).
+        .with_initialization_script_for_main_only(
+            backcord_core::mr2_youtube::frame_script().unwrap_or_default(),
+            false,
+        )
         .with_ipc_handler(move |request| heard(request.body().as_str(), reply.clone()))
         .with_autoplay(true)
         // As Discord's own Chromium runs Activities: drawn on the GPU, and

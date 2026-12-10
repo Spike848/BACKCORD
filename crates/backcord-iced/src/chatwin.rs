@@ -256,6 +256,10 @@ fn chat_layout(layout: &mut Layout) {
         prefs.mq6_on.remove(Mq6::PriorityDucking.key());
         prefs.mq10_on.remove(Mq10::Controller.key());
         prefs.mq11_on.remove(Mq11::MemoryCeiling.key());
+        // Share to a Browser's server goes with the main window's shares.
+        prefs
+            .mr2_on
+            .remove(crate::settings::mr2_plugins::Mr2::BrowserShare.key());
     }
     // Status Alerts and Keep Awake in Calls are the main window's too:
     // told once, asked of the desktop once.

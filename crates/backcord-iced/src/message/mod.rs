@@ -397,6 +397,10 @@ pub fn message_content<'a>(
         for line in crate::mq2::under(ctx, message) {
             content = content.push(line);
         }
+        // Page Preview: a button under each link, or its page's card.
+        for line in crate::mr2::under(ctx, message) {
+            content = content.push(line);
+        }
     }
     // Hide Media: the message's media folded away, a line in their place.
     let media_hidden = ctx.layout.prefs.hide_media.unwrap_or(false)
