@@ -340,6 +340,9 @@ fn keep_awake_in_calls_starts_off_and_keeps_its_settings() {
         crate::settings::PluginGroup::of(&Pref::SysplusKeepAwake(true)),
         Some(crate::settings::PluginGroup::Voice)
     );
+    // On until turned off: wanted in a call.
+    assert!(crate::sysplus_awake::wanted(&app.layout.prefs, true).is_some());
+    set(&mut app, Pref::SysplusKeepAwake(false));
     assert_eq!(crate::sysplus_awake::wanted(&app.layout.prefs, true), None);
 
     set(&mut app, Pref::SysplusKeepAwake(true));

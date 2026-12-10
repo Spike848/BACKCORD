@@ -522,6 +522,8 @@ fn the_account_cards_mic_and_headphones_wait_while_a_call_joins() {
     use crate::account::Event;
     use backcord_core::voice::Phase;
     let (mut app, _folder) = preview();
+    // The account row as it is without Mic Test Button, on until turned off.
+    app.layout.prefs.mic_test_button = Some(false);
     let mute = |messages: &[Message]| {
         messages
             .iter()
@@ -919,7 +921,9 @@ fn the_account_cards_nameplate_fills_the_card_to_its_round_corners() {
 #[test]
 fn the_account_cards_carets_sit_at_the_middle_of_their_toggles() {
     use crate::call::{Event, Popup};
-    let (app, _folder) = preview();
+    let (mut app, _folder) = preview();
+    // The account row as it is without Mic Test Button, on until turned off.
+    app.layout.prefs.mic_test_button = Some(false);
     // The microphone's caret is the 16 px after its 32 px toggle, and a
     // press 8 px above or below the row's middle is on it.
     for off in [-8.0, 8.0] {

@@ -39,7 +39,11 @@ fn each_has_a_card_off_at_first_whose_switch_is_kept() {
             .iter()
             .find(|switch| switch.name == plugin.name())
             .unwrap_or_else(|| panic!("{plugin:?} has a card"));
-        assert!(!card.on, "{plugin:?} starts off");
+        assert_eq!(
+            card.on,
+            plugin == Mp5::MentionShield,
+            "{plugin:?} starts off"
+        );
         assert!(crate::settings::PluginGroup::of(&card.flip).is_some());
     }
     // Those that change nothing outside this window, which the tests

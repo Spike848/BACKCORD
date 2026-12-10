@@ -16,7 +16,12 @@ use crate::{
 
 /// Whether `tweak` is on in `prefs`.
 pub fn on(prefs: &Prefs, tweak: Tweak) -> bool {
-    prefs.tweaks.get(tweak.key()).copied().unwrap_or(false)
+    // No Nitro Upsell is on until turned off.
+    prefs
+        .tweaks
+        .get(tweak.key())
+        .copied()
+        .unwrap_or(tweak == Tweak::NoNitroUpsell)
 }
 
 /// `tweak`'s text in `prefs`.

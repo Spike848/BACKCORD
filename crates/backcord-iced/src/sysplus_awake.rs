@@ -9,7 +9,7 @@ use crate::app::App;
 /// What to ask of the desktop: nothing while the plugin is off or no call
 /// is on, else whether the display stays on too.
 pub fn wanted(prefs: &crate::layout::Prefs, in_call: bool) -> Option<bool> {
-    (prefs.sysplus_keep_awake.unwrap_or(false) && in_call)
+    (prefs.sysplus_keep_awake.unwrap_or(true) && in_call)
         .then(|| prefs.sysplus_awake_display.unwrap_or(true))
 }
 

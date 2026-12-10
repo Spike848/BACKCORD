@@ -392,10 +392,10 @@ impl App {
         backcord_core::extras::set_message_logger(layout.prefs.message_logger.unwrap_or(true));
         backcord_core::extras::set_split_long(layout.prefs.split_long_messages.unwrap_or(true));
         backcord_core::security::set_strip_invisible(layout.prefs.invisible_chars.unwrap_or(false));
-        backcord_core::security::set_file_warnings(layout.prefs.suspicious_files.unwrap_or(false));
+        backcord_core::security::set_file_warnings(layout.prefs.suspicious_files.unwrap_or(true));
         backcord_core::security::set_strip_metadata(layout.prefs.strip_metadata.unwrap_or(false));
         backcord_core::security::set_anonymous_names(layout.prefs.anonymous_names.unwrap_or(false));
-        backcord_core::security::set_scam_links(layout.prefs.scam_links.unwrap_or(false));
+        backcord_core::security::set_scam_links(layout.prefs.scam_links.unwrap_or(true));
         backcord_core::security::set_opsec(layout.prefs.opsec.unwrap_or(false));
         backcord_core::security::set_clean_delete(layout.prefs.clean_delete.unwrap_or(true));
         crate::settings::apply_av(&layout.prefs);
@@ -415,7 +415,7 @@ impl App {
         backcord_core::extras::set_account_windows(layout.prefs.account_windows.unwrap_or(false));
         backcord_core::extras::set_reveal_links(layout.prefs.reveal_links.unwrap_or(false));
         crate::highlight::set_on(layout.prefs.code_colours.unwrap_or(true));
-        crate::markdown::set_tables(layout.prefs.markdown_tables.unwrap_or(false));
+        crate::markdown::set_tables(layout.prefs.markdown_tables.unwrap_or(true));
         backcord_core::extras::set_long_as_file(layout.prefs.long_as_file.unwrap_or(false));
         backcord_core::extras::set_stream_peek(layout.prefs.stream_peek.unwrap_or(false));
         backcord_core::extras::set_quote_image(layout.prefs.quote_image.unwrap_or(false));
@@ -432,17 +432,17 @@ impl App {
             layout.prefs.encrypted_messages.unwrap_or(false),
         );
         backcord_core::extras::set_send_queue(layout.prefs.send_queue.unwrap_or(false));
-        backcord_core::extras::set_original_images(layout.prefs.original_images.unwrap_or(false));
+        backcord_core::extras::set_original_images(layout.prefs.original_images.unwrap_or(true));
         backcord_core::extras::set_reverse_image_search(
             layout.prefs.reverse_image_search.unwrap_or(false),
         );
         backcord_core::extras::set_save_all_attachments(
-            layout.prefs.save_all_attachments.unwrap_or(false),
+            layout.prefs.save_all_attachments.unwrap_or(true),
         );
-        backcord_core::extras::set_zip_preview(layout.prefs.zip_preview.unwrap_or(false));
-        backcord_core::extras::set_pdf_preview(layout.prefs.pdf_preview.unwrap_or(false));
+        backcord_core::extras::set_zip_preview(layout.prefs.zip_preview.unwrap_or(true));
+        backcord_core::extras::set_pdf_preview(layout.prefs.pdf_preview.unwrap_or(true));
         crate::mq1::apply(&layout.prefs);
-        backcord_core::extras::set_link_check(layout.prefs.link_check.unwrap_or(false));
+        backcord_core::extras::set_link_check(layout.prefs.link_check.unwrap_or(true));
         backcord_core::extras::set_picture_in_picture(
             layout.prefs.picture_in_picture.unwrap_or(false),
         );

@@ -111,7 +111,12 @@ impl Mp5 {
 
 /// Whether `plugin` is on.
 pub fn is_on(prefs: &Prefs, plugin: Mp5) -> bool {
-    prefs.mp5_on.get(plugin.key()).copied().unwrap_or(false)
+    prefs
+        .mp5_on
+        .get(plugin.key())
+        .copied()
+        // On until turned off.
+        .unwrap_or(plugin == Mp5::MentionShield)
 }
 
 /// A setting as written.
@@ -315,14 +320,19 @@ mod tests {
     fn every_one_starts_off_with_its_own_key() {
         let prefs = Prefs::default();
         for plugin in Mp5::ALL {
-            assert!(!is_on(&prefs, plugin), "{plugin:?}");
+            assert_eq!(
+                is_on(&prefs, plugin),
+                plugin == Mp5::MentionShield,
+                "{plugin:?}"
+            );
         }
         let mut keys: Vec<&str> = Mp5::ALL.iter().map(|plugin| plugin.key()).collect();
         keys.sort_unstable();
         keys.dedup();
         assert_eq!(keys.len(), Mp5::ALL.len());
         assert_eq!(backread_count(&prefs), 50, "as Discord's client");
-        assert_eq!(mention_shield(&prefs), None);
+        // On until turned off, at its own counts.
+        assert!(mention_shield(&prefs).is_some());
     }
 
     #[test]

@@ -38,7 +38,10 @@ fn the_system_tools_start_off_and_keep_their_switches() {
     for plugin in Mq11::ALL {
         let _ = app.update(Message::Settings(Event::PluginSearch(plugin.name().into())));
         assert!(shows(&app, plugin.name()), "{plugin:?}");
-        assert!(!mq11_plugins::is_on(&app.layout.prefs, plugin));
+        assert_eq!(
+            mq11_plugins::is_on(&app.layout.prefs, plugin),
+            plugin == Mq11::Integrity
+        );
         assert_eq!(
             PluginGroup::of(&Pref::Mq11(Setting::On(plugin, true))),
             Some(PluginGroup::Tools)

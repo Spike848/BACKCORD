@@ -110,7 +110,10 @@ fn the_mq2_plugins_start_off_and_keep_their_switches() {
     for plugin in Mq2::ALL {
         let _ = app.update(Message::Settings(Event::PluginSearch(plugin.name().into())));
         assert!(shows(&app, plugin.name()), "{plugin:?}");
-        assert!(!mq2_plugins::is_on(&app.layout.prefs, plugin));
+        assert_eq!(
+            mq2_plugins::is_on(&app.layout.prefs, plugin),
+            plugin == Mq2::ReadingPlace
+        );
         assert_eq!(
             PluginGroup::of(&Pref::Mq2(Setting::On(plugin, true))),
             Some(plugin.group())

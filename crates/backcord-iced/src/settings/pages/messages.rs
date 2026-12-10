@@ -174,7 +174,7 @@ impl<'a> Page<'a> {
             self.flip(
                 backcord_iced_kit::i18n::tr("Markdown tables"),
                 backcord_iced_kit::i18n::tr("A table written as on GitHub, its cells between | and a row of dashes under the first, shows as a table, its columns aligned as the dashes say (:-: centred, --: right). One that isn't well made shows as typed."),
-                prefs.markdown_tables.unwrap_or(false),
+                prefs.markdown_tables.unwrap_or(true),
                 Pref::MarkdownTables,
             ),
             self.flip(

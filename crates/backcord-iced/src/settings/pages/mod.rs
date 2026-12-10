@@ -2750,7 +2750,8 @@ impl TcSwitch {
             TcSwitch::ImageLink => prefs.image_link,
             TcSwitch::WhitelistedEmojis => prefs.emoji_whitelist_on,
         }
-        .unwrap_or(false)
+        // Find Reply is on until turned off, as a plain menu row.
+        .unwrap_or(self == TcSwitch::FindReply)
     }
 
     /// The name its preference is kept under.

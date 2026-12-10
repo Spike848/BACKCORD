@@ -91,7 +91,12 @@ impl Mq11 {
 
 /// Whether `plugin` is on.
 pub fn is_on(prefs: &Prefs, plugin: Mq11) -> bool {
-    prefs.mq11_on.get(plugin.key()).copied().unwrap_or(false)
+    prefs
+        .mq11_on
+        .get(plugin.key())
+        .copied()
+        // On until turned off.
+        .unwrap_or(plugin == Mq11::Integrity)
 }
 
 /// A setting as written.
@@ -383,7 +388,11 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), Mq11::ALL.len());
         for plugin in Mq11::ALL {
-            assert!(!is_on(&prefs, plugin), "{plugin:?} starts off");
+            assert_eq!(
+                is_on(&prefs, plugin),
+                plugin == Mq11::Integrity,
+                "{plugin:?} starts off, but Startup Integrity Check"
+            );
             prefs.mq11_on.insert(plugin.key().to_owned(), true);
             assert!(is_on(&prefs, plugin));
         }

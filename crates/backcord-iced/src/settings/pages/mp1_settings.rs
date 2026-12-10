@@ -106,7 +106,12 @@ impl Switch {
 
     /// Whether it's on.
     pub fn on(self, prefs: &Prefs) -> bool {
-        prefs.mp1_on.get(self.key()).copied().unwrap_or(false)
+        // Reply from Search is on until turned off.
+        prefs
+            .mp1_on
+            .get(self.key())
+            .copied()
+            .unwrap_or(self == Switch::SearchReply)
     }
 
     /// Its card: name, what it does, and whether a gear opens settings.
@@ -490,7 +495,11 @@ mod tests {
         let mut prefs = Prefs::default();
         let mut keys = std::collections::HashSet::new();
         for switch in Switch::ALL {
-            assert!(!switch.on(&prefs), "{switch:?} starts off");
+            assert_eq!(
+                switch.on(&prefs),
+                switch == Switch::SearchReply,
+                "{switch:?} starts off, but Reply from Search"
+            );
             assert!(keys.insert(switch.key()), "{switch:?} has its own key");
             prefs.mp1_on.insert(switch.key().to_owned(), true);
             assert!(switch.on(&prefs), "{switch:?} reads its own key");

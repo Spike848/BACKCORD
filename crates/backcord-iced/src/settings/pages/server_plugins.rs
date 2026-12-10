@@ -87,7 +87,8 @@ impl Plugin {
             Self::ContextMenuSelectFix => prefs.context_menu_select_fix,
             Self::WhoReacted => prefs.who_reacted,
         };
-        kept.unwrap_or(false)
+        // A fix, on until turned off.
+        kept.unwrap_or(self == Self::ContextMenuSelectFix)
     }
 
     /// Its card's name and what it does, in English for the window to
@@ -204,7 +205,11 @@ mod tests {
     fn every_switch_starts_off_and_keeps_its_own_field() {
         let mut prefs = Prefs::default();
         for plugin in ALL {
-            assert!(!plugin.on(&prefs), "{plugin:?} starts off");
+            assert_eq!(
+                plugin.on(&prefs),
+                plugin == Plugin::ContextMenuSelectFix,
+                "{plugin:?} starts off, but the menu fix"
+            );
             *plugin.kept(&mut prefs).0 = Some(true);
             assert!(plugin.on(&prefs));
         }

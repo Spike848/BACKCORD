@@ -72,7 +72,7 @@ impl Shown {
                 staff && prefs.staff_moderator.unwrap_or(true),
             ],
             new_users: prefs.new_user_indicator.unwrap_or(false),
-            relations: prefs.relationship_indicators.unwrap_or(false),
+            relations: prefs.relationship_indicators.unwrap_or(true),
             flags: prefs.user_flags.unwrap_or(false),
             pronouns: crate::settings::people_plus::Switch::Pronouns.on(prefs),
             covers: crate::settings::people_plus::Switch::ListeningCover.on(prefs),
@@ -474,7 +474,10 @@ mod tests {
     #[test]
     fn what_shows_follows_the_settings() {
         let mut prefs = crate::layout::Prefs::default();
-        assert!(!Shown::of(&prefs).any(), "all off at first");
+        // Relationship Indicators alone is on until turned off.
+        assert!(Shown::of(&prefs).relations);
+        prefs.relationship_indicators = Some(false);
+        assert!(!Shown::of(&prefs).any(), "the rest off at first");
         prefs.staff_tags = Some(true);
         prefs.staff_moderator = Some(false);
         let shown = Shown::of(&prefs);

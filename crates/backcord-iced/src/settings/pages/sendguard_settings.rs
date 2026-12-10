@@ -71,7 +71,8 @@ impl Switch {
             Switch::UndoSend => prefs.undo_send,
             Switch::ConfirmMentions => prefs.confirm_mentions,
         }
-        .unwrap_or(false)
+        // Secret Guard watches from the start; the others wait to be asked.
+        .unwrap_or(self == Switch::SecretGuard)
     }
 
     /// Its card: name, what it does, and the settings its gear opens.
@@ -420,11 +421,16 @@ mod tests {
     #[test]
     fn every_switch_starts_off_and_reads_back_what_it_sets() {
         let mut prefs = Prefs::default();
-        assert!(secret_guard(&prefs).is_none());
+        // Secret Guard watches from the start; the others wait.
+        assert!(secret_guard(&prefs).is_some());
         assert!(undo_send(&prefs).is_none());
         assert!(confirm_mentions(&prefs).is_none());
         for switch in Switch::ALL {
-            assert!(!switch.on(&prefs), "{switch:?} starts off");
+            assert_eq!(
+                switch.on(&prefs),
+                switch == Switch::SecretGuard,
+                "{switch:?}"
+            );
             *switch.slot(&mut prefs).0 = Some(true);
             assert!(switch.on(&prefs), "{switch:?} reads its own slot");
         }

@@ -3155,26 +3155,26 @@ fn status_cycler_keeps_the_statuses_added() {
     );
 }
 
-/// Messages' Code block colours (on) and Markdown tables (off) as they
+/// Messages' Code block colours and Markdown tables (both on) as they
 /// start, each switched and kept.
 #[test]
 fn code_colours_and_markdown_tables_switch_from_messages() {
     let (mut app, folder) = preview();
     open(&mut app, Section::Messages);
     assert!(shows(&app, "Code block colours") && shows(&app, "Markdown tables"));
-    assert!(crate::highlight::on() && !crate::markdown::tables());
+    assert!(crate::highlight::on() && crate::markdown::tables());
     interact(&mut app, |ui| {
         ui.click("Markdown tables").expect("the switch");
     });
     interact(&mut app, |ui| {
         ui.click("Code block colours").expect("the switch");
     });
-    assert_eq!(app.layout.prefs.markdown_tables, Some(true));
+    assert_eq!(app.layout.prefs.markdown_tables, Some(false));
     assert_eq!(app.layout.prefs.code_colours, Some(false));
-    assert!(crate::markdown::tables() && !crate::highlight::on());
-    assert_eq!(stored(&folder)["markdown_tables"], true);
+    assert!(!crate::markdown::tables() && !crate::highlight::on());
+    assert_eq!(stored(&folder)["markdown_tables"], false);
     assert_eq!(stored(&folder)["code_colours"], false);
-    crate::markdown::set_tables(false);
+    crate::markdown::set_tables(true);
     crate::highlight::set_on(true);
 }
 
@@ -3442,4 +3442,63 @@ fn themes_icons_take_a_picture_of_ones_own() {
     let _ = app.update(Message::IconSkins(crate::icon_skins::Event::Search(
         String::new(),
     )));
+}
+
+#[test]
+fn the_everyday_plugins_start_on_and_the_others_off() {
+    let (app, _folder) = preview();
+    let switches = crate::settings::plugin_switches(app.ctx());
+    let on = |name: &str| {
+        switches
+            .iter()
+            .find(|switch| switch.name == name)
+            .unwrap_or_else(|| panic!("{name} is listed"))
+            .on
+    };
+    for name in [
+        "Platform Indicators",
+        "Rejoin Voice",
+        "Clickable Roles",
+        "Permissions Viewer",
+        "View Icons",
+        "Message Link Previews",
+        "Play videos in messages",
+        "Original Images",
+        "Save All Attachments",
+        "ZIP Preview",
+        "Link Check",
+        "PDF Preview",
+        "Office Preview",
+        "Copy File Contents",
+        "Fix File Extensions",
+        "Copy Anything",
+        "Find Reply",
+        "Reply from Search",
+        "Remember Reading Position",
+        "ANSI Colours",
+        "Mass Mention Shield",
+        "Secret Guard",
+        "Startup Integrity Check",
+        "Better Joined Date",
+        "Relationship Indicators",
+        "Show Connections",
+        "Context Menu Select Fix",
+        "Keep Awake in Calls",
+        "Mic Test Button",
+        "Muted Mic Alert",
+        "No Nitro Upsell",
+    ] {
+        assert!(on(name), "{name} starts on");
+    }
+    for name in [
+        "Fake Nitro",
+        "Emulate Platforms",
+        "Giveaway Joiner",
+        "Undo Send",
+    ] {
+        assert!(!on(name), "{name} starts off");
+    }
+    let prefs = &app.layout.prefs;
+    assert!(prefs.suspicious_files.unwrap_or(true) && prefs.scam_links.unwrap_or(true));
+    assert!(prefs.markdown_tables.unwrap_or(true));
 }

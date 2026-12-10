@@ -942,7 +942,11 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
         ));
     }
     let prefs = &app.layout.prefs;
-    if prefs.find_reply.unwrap_or(false) && index < crate::timeline::ASIDE {
+    // Only for a message some loaded one answers, so the row always finds.
+    if prefs.find_reply.unwrap_or(true)
+        && index < crate::timeline::ASIDE
+        && crate::message_tools::first_reply(&app.timeline.messages, &message.item).is_some()
+    {
         rows.push(row(
             MenuAct::FindReply,
             backcord_iced_kit::i18n::tr("Find Reply"),

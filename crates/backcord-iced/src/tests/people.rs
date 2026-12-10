@@ -2054,6 +2054,9 @@ fn a_discord_users_menu_copies_their_profile_avatar_and_banner_links() {
                 MenuChoice::CopyBannerLink,
                 "https://cdn.discordapp.com/banners/50/a_def.gif?size=4096".to_owned()
             ),
+            // Copy Anything's, on until turned off.
+            (MenuChoice::CopyName, "Eve".to_owned()),
+            (MenuChoice::CopyMention, "<@50>".to_owned()),
         ]
     );
     let _ = person_menu::open_person_menu(

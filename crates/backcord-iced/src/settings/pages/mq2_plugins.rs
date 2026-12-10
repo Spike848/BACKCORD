@@ -108,7 +108,12 @@ impl Mq2 {
 
 /// Whether `plugin` is on.
 pub fn is_on(prefs: &Prefs, plugin: Mq2) -> bool {
-    prefs.mq2_on.get(plugin.key()).copied().unwrap_or(false)
+    prefs
+        .mq2_on
+        .get(plugin.key())
+        .copied()
+        // On until turned off.
+        .unwrap_or(plugin == Mq2::ReadingPlace)
 }
 
 /// A setting as written.
@@ -283,7 +288,11 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), Mq2::ALL.len());
         for plugin in Mq2::ALL {
-            assert!(!is_on(&prefs, plugin), "{plugin:?} starts off");
+            assert_eq!(
+                is_on(&prefs, plugin),
+                plugin == Mq2::ReadingPlace,
+                "{plugin:?} starts off, but Remember Reading Position"
+            );
             prefs.mq2_on.insert(plugin.key().to_owned(), true);
             assert!(is_on(&prefs, plugin));
         }

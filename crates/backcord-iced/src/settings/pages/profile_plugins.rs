@@ -89,7 +89,12 @@ impl Plugin {
             Self::LastOnline => prefs.last_online,
             Self::ShowConnections => prefs.show_connections,
         };
-        kept.unwrap_or(false)
+        // Those that only show more of what Discord says are on until
+        // turned off.
+        kept.unwrap_or(matches!(
+            self,
+            Self::BetterJoinedDate | Self::RelationshipIndicators | Self::ShowConnections
+        ))
     }
 
     /// Its card's name and what it does, in English for the window to
@@ -218,7 +223,11 @@ mod tests {
     fn every_switch_starts_off_and_keeps_its_own_field() {
         let mut prefs = Prefs::default();
         for plugin in ALL {
-            assert!(!plugin.on(&prefs), "{plugin:?} starts off");
+            let everyday = matches!(
+                plugin,
+                Plugin::BetterJoinedDate | Plugin::RelationshipIndicators | Plugin::ShowConnections
+            );
+            assert_eq!(plugin.on(&prefs), everyday, "{plugin:?}");
             *plugin.kept(&mut prefs).0 = Some(true);
             assert!(plugin.on(&prefs));
         }

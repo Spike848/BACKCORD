@@ -52,9 +52,21 @@ fn the_mp2_plugins_have_cards_off_until_turned_on_and_their_settings_are_kept() 
             .iter()
             .find(|switch| switch.name == plugin.name())
             .unwrap_or_else(|| panic!("{}'s card", plugin.name()));
-        assert!(!card.on, "{} starts off", plugin.name());
+        assert_eq!(
+            card.on,
+            plugin == Mp2::AnsiColours,
+            "{} starts off",
+            plugin.name()
+        );
     }
-    assert_eq!(*mp2_text::config(), mp2_text::Config::default());
+    // ANSI Colours alone is on until turned off.
+    assert_eq!(
+        *mp2_text::config(),
+        mp2_text::Config {
+            ansi: true,
+            ..mp2_text::Config::default()
+        }
+    );
 
     let _ = app.update(Message::Settings(Event::Extra(Some(Extra::Mp2(
         Mp2::HighlightWords,
@@ -88,7 +100,7 @@ fn the_mp2_plugins_have_cards_off_until_turned_on_and_their_settings_are_kept() 
         config.read,
         [mp2_text::Script::Latin, mp2_text::Script::Cyrillic]
     );
-    assert!(config.scripts && !config.ansi && !config.skip_delete);
+    assert!(config.scripts && config.ansi && !config.skip_delete);
 
     crate::layout::flush(folder.path());
     let stored: serde_json::Value = serde_json::from_slice(

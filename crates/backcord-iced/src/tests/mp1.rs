@@ -380,6 +380,9 @@ fn reply_from_search_starts_the_reply_in_the_results_chat() {
         .expect("the message")
         .item
         .clone();
+    // On until turned off.
+    assert!(crate::mp1::search_reply(app.ctx(), &room, &item).is_some());
+    app.layout.prefs.mp1_on.insert("search_reply".into(), false);
     assert!(
         crate::mp1::search_reply(app.ctx(), &room, &item).is_none(),
         "off: no Reply on a result"

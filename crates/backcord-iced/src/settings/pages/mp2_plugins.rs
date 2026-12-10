@@ -167,7 +167,12 @@ impl Mp2 {
 
 /// Whether `plugin` is on.
 pub fn is_on(prefs: &Prefs, plugin: Mp2) -> bool {
-    prefs.mp2_on.get(plugin.key()).copied().unwrap_or(false)
+    prefs
+        .mp2_on
+        .get(plugin.key())
+        .copied()
+        // On until turned off.
+        .unwrap_or(plugin == Mp2::AnsiColours)
 }
 
 /// A setting as written.

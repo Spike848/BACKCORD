@@ -231,7 +231,7 @@ pub fn apply_av(prefs: &crate::layout::Prefs) {
     backcord_core::backcord_discord::message::set_unlock_embeds(
         prefs.unlock_embeds.unwrap_or(false),
     );
-    backcord_core::extras::set_copy_anything(prefs.copy_anything.unwrap_or(false));
+    backcord_core::extras::set_copy_anything(prefs.copy_anything.unwrap_or(true));
     backcord_core::extras::set_hidden_people(
         prefs.client_block.unwrap_or(false),
         prefs.client_blocked.as_deref().unwrap_or_default(),
@@ -260,8 +260,8 @@ pub fn apply_av(prefs: &crate::layout::Prefs) {
     super::mp2_plugins::apply(prefs);
     crate::mp2_actions::watch();
     backcord_core::extras::set_favorite_media(prefs.favorite_media.unwrap_or(false));
-    backcord_core::extras::set_office_preview(prefs.office_preview.unwrap_or(false));
-    backcord_core::extras::set_fix_file_extensions(prefs.fix_file_extensions.unwrap_or(false));
+    backcord_core::extras::set_office_preview(prefs.office_preview.unwrap_or(true));
+    backcord_core::extras::set_fix_file_extensions(prefs.fix_file_extensions.unwrap_or(true));
     crate::media::set_no_mosaic(prefs.no_mosaic.unwrap_or(false));
     backcord_core::extras::set_embedded_urls(prefs.embedded_urls.unwrap_or(false));
     backcord_core::extras::set_block_keywords(
@@ -1028,10 +1028,10 @@ impl<'a> Page<'a> {
         let logger = prefs.message_logger.unwrap_or(true);
         let split_long = prefs.split_long_messages.unwrap_or(true);
         let send_queue = prefs.send_queue.unwrap_or(false);
-        let original_images = prefs.original_images.unwrap_or(false);
+        let original_images = prefs.original_images.unwrap_or(true);
         let reverse_image_search = prefs.reverse_image_search.unwrap_or(false);
-        let save_all_attachments = prefs.save_all_attachments.unwrap_or(false);
-        let zip_preview = prefs.zip_preview.unwrap_or(false);
+        let save_all_attachments = prefs.save_all_attachments.unwrap_or(true);
+        let zip_preview = prefs.zip_preview.unwrap_or(true);
         let split_files = prefs.split_files.unwrap_or(false);
         let account_windows = prefs.account_windows.unwrap_or(false);
         let reveal_links = prefs.reveal_links.unwrap_or(false);
@@ -1052,8 +1052,8 @@ impl<'a> Page<'a> {
         let vc_panel = prefs.vc_panel_settings.unwrap_or(false);
         let auto_zip = prefs.auto_zip.unwrap_or(false);
         let file_hosts = prefs.file_hosts.unwrap_or(false);
-        let pdf_preview = prefs.pdf_preview.unwrap_or(false);
-        let link_check = prefs.link_check.unwrap_or(false);
+        let pdf_preview = prefs.pdf_preview.unwrap_or(true);
+        let link_check = prefs.link_check.unwrap_or(true);
         let picture_in_picture = prefs.picture_in_picture.unwrap_or(false);
         let silent = !prefs.share_typing.unwrap_or(false);
         let no_ptt = prefs.no_push_to_talk.unwrap_or(true);
@@ -1081,7 +1081,7 @@ impl<'a> Page<'a> {
         let silent_calls = prefs.silent_calls.unwrap_or(false);
         let virtual_camera = prefs.virtual_camera.unwrap_or(false);
         let unlock_embeds = prefs.unlock_embeds.unwrap_or(false);
-        let copy_anything = prefs.copy_anything.unwrap_or(false);
+        let copy_anything = prefs.copy_anything.unwrap_or(true);
         let voice_watch = prefs.voice_watch.unwrap_or(false);
         let video_download = prefs.video_download.unwrap_or(false);
         let new_channel_alerts = prefs.new_channel_alerts.unwrap_or(false);
@@ -1126,9 +1126,9 @@ impl<'a> Page<'a> {
         let open_in_app = prefs.open_in_app.unwrap_or(false);
         let gif_collections_on = prefs.gif_collections_on.unwrap_or(false);
         let favorite_media = prefs.favorite_media.unwrap_or(false);
-        let office_preview = prefs.office_preview.unwrap_or(false);
-        let fix_file_extensions = prefs.fix_file_extensions.unwrap_or(false);
-        let copy_file_contents = prefs.copy_file_contents.unwrap_or(false);
+        let office_preview = prefs.office_preview.unwrap_or(true);
+        let fix_file_extensions = prefs.fix_file_extensions.unwrap_or(true);
+        let copy_file_contents = prefs.copy_file_contents.unwrap_or(true);
         let voice_download = prefs.voice_download.unwrap_or(false);
         let image_filename = prefs.image_filename.unwrap_or(false);
         let no_mosaic = prefs.no_mosaic.unwrap_or(false);
@@ -1159,7 +1159,7 @@ impl<'a> Page<'a> {
         let full_avatar_tiles = prefs.full_avatar_tiles.unwrap_or(false);
         let click_to_unmute = prefs.click_to_unmute.unwrap_or(false);
         let random_voice = prefs.random_voice.unwrap_or(false);
-        let mic_test_button = prefs.mic_test_button.unwrap_or(false);
+        let mic_test_button = prefs.mic_test_button.unwrap_or(true);
         let record_mic = prefs.record_mic.unwrap_or(false);
         let bigger_stream_preview = prefs.bigger_stream_preview.unwrap_or(false);
         let voice_buttons = prefs.voice_buttons.unwrap_or(false);
@@ -2223,8 +2223,8 @@ impl<'a> Page<'a> {
             self.plugin(
                 tr("Keep Awake in Calls"),
                 tr(super::sysplus_system::KEEP_AWAKE_ABOUT),
-                prefs.sysplus_keep_awake.unwrap_or(false),
-                Pref::SysplusKeepAwake(!prefs.sysplus_keep_awake.unwrap_or(false)),
+                prefs.sysplus_keep_awake.unwrap_or(true),
+                Pref::SysplusKeepAwake(!prefs.sysplus_keep_awake.unwrap_or(true)),
                 Some(Extra::SysplusKeepAwake),
             ),
             self.plugin(

@@ -531,7 +531,7 @@ fn account_row<'a>(ctx: crate::ctx::Ctx<'a>, docked: bool) -> Element<'a, Messag
         controls
     };
     // Mic Test Button: the mic test, a click away.
-    let controls = if ctx.layout.prefs.mic_test_button.unwrap_or(false) {
+    let controls = if ctx.layout.prefs.mic_test_button.unwrap_or(true) {
         controls.push(tinted_button(
             ctx,
             Icon::NoiseBars,

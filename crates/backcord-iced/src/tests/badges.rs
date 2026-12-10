@@ -117,7 +117,7 @@ fn a_clicked_badge_shows_discords_card_with_its_tiers_and_your_own() {
     for words in [
         "NITRO STARTER",
         "Subscribe to Nitro to unlock this badge.",
-        "Get Nitro",
+        // No Nitro Upsell, on until turned off, leaves out Get Nitro.
         "Saky's Progress",
         "Starter",
         "Bronze",

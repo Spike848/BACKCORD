@@ -733,7 +733,7 @@ fn file_preview<'a>(
         );
     }
     // Copy File Contents: what the preview holds, to the clipboard.
-    if ctx.layout.prefs.copy_file_contents.unwrap_or(false) {
+    if ctx.layout.prefs.copy_file_contents.unwrap_or(true) {
         body = body.push(
             container(
                 ctx.look

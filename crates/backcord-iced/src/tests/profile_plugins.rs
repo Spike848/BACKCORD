@@ -25,7 +25,11 @@ fn they_start_off_and_their_switches_keep_them() {
         crate::settings::Section::Extras,
     )));
     for plugin in ALL {
-        assert!(!plugin.on(&app.layout.prefs), "{plugin:?} starts off");
+        let everyday = matches!(
+            plugin,
+            Plugin::BetterJoinedDate | Plugin::RelationshipIndicators | Plugin::ShowConnections
+        );
+        assert_eq!(plugin.on(&app.layout.prefs), everyday, "{plugin:?}");
     }
     // Those that only change how a profile is drawn.
     for plugin in [

@@ -2185,11 +2185,12 @@ fn a_markdown_table_shows_its_cells_once_tables_are_on() {
         messages.push(Arc::new(message));
         state.messages = Arc::new(messages);
     });
+    crate::markdown::set_tables(false);
+    app.measure(&Default::default(), true);
     assert!(!shows(&app, "Pear"), "off, the table is one text");
     crate::markdown::set_tables(true);
     app.measure(&Default::default(), true);
     for cell in ["Fruit", "Count", "Pear", "12"] {
         assert!(shows(&app, cell), "{cell:?} in a cell of its own");
     }
-    crate::markdown::set_tables(false);
 }

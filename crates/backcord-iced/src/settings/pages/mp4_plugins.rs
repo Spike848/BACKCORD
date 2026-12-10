@@ -138,7 +138,12 @@ impl Mp4 {
 
 /// Whether mp4 is on.
 pub fn is_on(prefs: &Prefs, mp4: Mp4) -> bool {
-    prefs.mp4_on.get(mp4.key()).copied().unwrap_or(false)
+    prefs
+        .mp4_on
+        .get(mp4.key())
+        .copied()
+        // On until turned off.
+        .unwrap_or(mp4 == Mp4::MutedMicAlert)
 }
 
 /// A setting as written.
@@ -646,7 +651,11 @@ mod tests {
         let mut prefs = Prefs::default();
         let mut keys = Vec::new();
         for mp4 in Mp4::ALL {
-            assert!(!is_on(&prefs, mp4), "{mp4:?} starts off");
+            assert_eq!(
+                is_on(&prefs, mp4),
+                mp4 == Mp4::MutedMicAlert,
+                "{mp4:?} starts off, but Muted Mic Alert"
+            );
             assert!(!mp4.name().is_empty() && mp4.about().ends_with('.'));
             keys.push(mp4.key());
         }

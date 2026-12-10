@@ -148,13 +148,13 @@ impl<'a> Page<'a> {
         parts.push(self.flip(
             tr("Suspicious Files"),
             tr("Marks in red the attachments that are programs, are named to look like another file, or hide characters in their name. Only names are checked, never what's inside."),
-            prefs.suspicious_files.unwrap_or(false),
+            prefs.suspicious_files.unwrap_or(true),
             Pref::SuspiciousFiles,
         ));
         parts.push(self.flip(
             tr("Scam Links"),
             tr("Warns under a message when its links go to a site the Discord AntiScam list names as a scam. The list is downloaded from GitHub and read again twice a day."),
-            prefs.scam_links.unwrap_or(false),
+            prefs.scam_links.unwrap_or(true),
             Pref::ScamLinks,
         ));
         parts.push(self.flip(

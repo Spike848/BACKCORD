@@ -1906,6 +1906,8 @@ fn a_stages_audience_searches_counts_hands_and_welcomes() {
 fn the_call_and_the_account_share_one_card_whose_buttons_still_work() {
     use crate::app::Message;
     let (mut app, _folder, _) = in_call();
+    // The account row as it is without Mic Test Button, on until turned off.
+    app.layout.prefs.mic_test_button = Some(false);
     const WIDTH: f32 = 300.0;
     const ROOM: f32 = 320.0;
     fn card(app: &App) -> iced_test::Simulator<'_, Message> {
@@ -1990,6 +1992,8 @@ fn flaming_buttons_burn_hold_still_and_keep_their_states() {
     const WIDTH: f32 = 300.0;
     const ROOM: f32 = 320.0;
     let (mut app, _folder, _) = in_call();
+    // The account row as it is without Mic Test Button, on until turned off.
+    app.layout.prefs.mic_test_button = Some(false);
     // Call Timer's clock ticks in the dock, still or not: off here.
     app.layout.prefs.call_timer = Some(false);
     app.layout.prefs.flaming_buttons = Some(true);
@@ -3761,6 +3765,8 @@ fn neon_icons_glow_round_the_cards_icons_and_leave_its_layout_be() {
     const WIDTH: f32 = 300.0;
     const ROOM: f32 = 320.0;
     let (mut app, _folder, _) = in_call();
+    // The account row as it is without Mic Test Button, on until turned off.
+    app.layout.prefs.mic_test_button = Some(false);
     app.layout.prefs.neon_icons = Some(true);
     assert_eq!(
         crate::pictures::neon(&app.layout.prefs),
