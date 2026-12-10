@@ -218,6 +218,9 @@ pub fn command(
     let Some(command) = super::mq8b::command(command, discord, events) else {
         return;
     };
+    let Some(command) = super::mr5::command(command, discord, events) else {
+        return;
+    };
     let Some(command) = super::events::command(command, discord, events) else {
         return;
     };

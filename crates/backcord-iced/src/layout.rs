@@ -1302,6 +1302,10 @@ pub struct Prefs {
     /// and their settings as written, by key.
     pub mr3_on: BTreeMap<String, bool>,
     pub mr3_text: BTreeMap<String, String>,
+    /// The developer tools of `settings/pages/mr5_plugins.rs`: on, and
+    /// their settings as written, by key.
+    pub mr5_on: BTreeMap<String, bool>,
+    pub mr5_text: BTreeMap<String, String>,
 }
 
 /// When GIFs, animated emoji and stickers play, as Messages' choice.

@@ -7281,6 +7281,19 @@ impl Discord {
         self.api.set_hypesquad(house).await
     }
 
+    /// Developer Portal's requests (`mr5`): the account's applications,
+    /// their bots and its teams, on the developer portal's own routes
+    /// (`mr5_paths`); any other is refused. When Discord holds one back for
+    /// two-factor authentication, it asks as Discord's client does.
+    pub async fn mr5_dev(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
+        anyhow::ensure!(
+            crate::mr5_paths::allowed(method, path),
+            "not a request Developer Portal makes"
+        );
+        self.stepping_up(|| self.api.mr5_dev(method, path, body))
+            .await
+    }
+
     /// The "mq8b" plug-ins' reads: a channel's conversation summaries,
     /// a server's profile, its Server Hub and its widgets' data, and games'
     /// names. Any other path is refused, so the window can't ask Discord

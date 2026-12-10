@@ -476,6 +476,8 @@ impl App {
         let (proxy, dns) = crate::settings::network(&layout.prefs);
         // VLESS Tunnel's Xray, in place of the proxy (`mq11.rs`).
         let proxy = crate::mq11::start(client.root(), &mut layout.prefs).or(proxy);
+        // Bot Manager's bots that start with BACKCORD (`mr5.rs`).
+        crate::mr5::start(client.root(), &layout.prefs, client.state().preview);
         backcord_core::discord::set_network(proxy, dns);
         // Voice Relay and Microphone VST Plugins (`mr1.rs`).
         crate::mr1::start(client.root(), &layout.prefs);
@@ -876,6 +878,7 @@ impl App {
             Message::Mr2(event) => crate::mr2::update(self, event),
             Message::Mr1(event) => crate::mr1::update(self, event),
             Message::Mr3(event) => crate::mr3::update(self, event),
+            Message::Mr5(event) => crate::mr5::update(self, event),
             Message::StatusPlugins(event) => crate::status_plugins::update(self, event),
             Message::Mp4Voice(event) => crate::mp4_voice::update(self, event),
             Message::RiskyNotice(notice) => {

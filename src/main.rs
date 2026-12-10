@@ -247,6 +247,8 @@ fn main() -> Result<()> {
     };
     // VLESS Tunnel's Xray stops with BACKCORD; --peak-mb is checked.
     backcord_core::mq11_vless::stop();
+    // Bot Manager's bots stop with BACKCORD.
+    backcord_core::mr5_bots::stop_all();
     outcome?;
     backcord_core::mq11_memory::verify_cli_peak().map_err(anyhow::Error::msg)
 }
@@ -402,6 +404,8 @@ fn relaunch_program(
     gpu_failure: Option<&str>,
     link: Option<&str>,
 ) -> Result<()> {
+    // Bot Manager's bots stop here; the new BACKCORD starts its own.
+    backcord_core::mr5_bots::stop_all();
     let mut command = std::process::Command::new(program);
     command.args(arguments);
     command.env(instance::RESTARTED, "1");

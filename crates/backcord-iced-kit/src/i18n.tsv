@@ -9822,3 +9822,98 @@ Little games that play themselves: a garden that grows while you're away, relaxe
 An editor to write and try a Luau plug-in against a fake BACKCORD, with made-up messages, commands and timers, before installing it. Nothing it does leaves the playground.	Un editor per scrivere e provare un plugin Luau su un BACKCORD finto, con messaggi, comandi e timer inventati, prima di installarlo. Niente di quello che fa esce dal laboratorio.
 Local Decoration: only visible to you, Discord isn't told.	Decorazione locale: la vedi solo tu, Discord non ne sa nulla.
 Badge Spoofer's badges: only visible to you, Discord isn't told.	Badge di Badge spoofer: li vedi solo tu, Discord non ne sa nulla.
+Bot Manager	Gestione bot
+Developer Portal	Portale sviluppatori
+Runs your own bots on this PC from BACKCORD: each with its command, working folder and environment, started by hand or with BACKCORD, started again when it crashes, with its output kept in a log.	Esegue i tuoi bot su questo PC da BACKCORD: ognuno con il suo comando, la cartella di lavoro e l'ambiente, avviato a mano o con BACKCORD, riavviato quando va in crash, con l'output salvato in un registro.
+Manages your applications, their bots and your teams as Discord's developer portal does: create, rename, move and delete applications, rename a bot or reset its token, and create teams and invite members.	Gestisce le tue applicazioni, i loro bot e i tuoi team come il portale sviluppatori di Discord: crea, rinomina, sposta ed elimina applicazioni, rinomina un bot o reimpostane il token, crea team e invita membri.
+{} min	{} min
+{} h {} min	{} h {} min
+Stopped	Fermo
+Running for {} (process {})	In esecuzione da {} (processo {})
+Running (process {})	In esecuzione (processo {})
+Ended by itself	Terminato da solo
+Crashed with code {}	Andato in crash con codice {}
+Crashed	Andato in crash
+Crashed too often; not started again	Troppi crash: non viene più riavviato
+Couldn't start: {}	Avvio non riuscito: {}
+starts again in {}	riparte tra {}
+started again {} times	riavviato {} volte
+Read-only	Sola lettura
+BOTS	BOT
+No bots yet.	Ancora nessun bot.
+Restart	Riavvia
+with BACKCORD	con BACKCORD
+restarts on crashes	riparte dopo un crash
+ADD A BOT	AGGIUNGI UN BOT
+EDIT THE BOT	MODIFICA IL BOT
+Name, such as Music Bot	Nome, per esempio Bot Musica
+Command, such as node index.js or python bot.py	Comando, per esempio node index.js o python bot.py
+Working folder (empty: BACKCORD's)	Cartella di lavoro (vuota: quella di BACKCORD)
+Environment: KEY=VALUE; KEY2=VALUE2	Ambiente: CHIAVE=VALORE; CHIAVE2=VALORE2
+Start with BACKCORD	Avvia con BACKCORD
+Start again when it crashes	Riavvia quando va in crash
+OUTPUT OF {}	OUTPUT DI {}
+Nothing printed yet.	Ancora nessun output.
+Every line is also kept in {}	Ogni riga è salvata anche in {}
+Each bot runs through the system's shell (cmd on Windows, sh elsewhere), so a command can be anything you'd type in a terminal. Stop ends the bot and what it started; every bot stops when BACKCORD closes or this is turned off. A bot that crashes 6 times in 2 minutes isn't started again. The environment is handed only to the bot's own program, but it's kept in BACKCORD's settings file on this PC, unencrypted: a token in it is as safe as that file.	Ogni bot gira tramite la shell del sistema (cmd su Windows, sh altrove), quindi un comando può essere qualsiasi cosa scriveresti in un terminale. Ferma chiude il bot e ciò che ha avviato; tutti i bot si fermano quando BACKCORD si chiude o questo viene disattivato. Un bot che va in crash 6 volte in 2 minuti non viene più riavviato. L'ambiente è passato solo al programma del bot, ma è salvato nel file delle impostazioni di BACKCORD su questo PC, non cifrato: un token lì dentro è al sicuro quanto quel file.
+Link a Discord account to manage its applications and teams.	Collega un account Discord per gestirne le applicazioni e i team.
+Waiting for Discord…	In attesa di Discord…
+APPLICATIONS	APPLICAZIONI
+Press Refresh to load them.	Premi Aggiorna per caricarle.
+You have no applications yet.	Non hai ancora applicazioni.
+Team {}	Team {}
+APPLICATION {}	APPLICAZIONE {}
+Application ID {}	ID applicazione {}
+BOT	BOT
+Bot {}	Bot {}
+Bot's username	Nome utente del bot
+Rename the Bot	Rinomina il bot
+Click again to reset	Clicca di nuovo per reimpostare
+Reset Token	Reimposta token
+It has no bot.	Non ha un bot.
+Add a Bot	Aggiungi un bot
+New token: {}… It's shown only now and isn't kept; the old one no longer works.	Nuovo token: {}… È mostrato solo ora e non viene salvato; quello vecchio non funziona più.
+Use in Bot Manager	Usa in Gestione bot
+MOVE TO A TEAM	SPOSTA IN UN TEAM
+Click again to move to {}	Clicca di nuovo per spostare in {}
+Click again to delete it for good	Clicca di nuovo per eliminarla per sempre
+Delete the Application	Elimina l'applicazione
+NEW APPLICATION	NUOVA APPLICAZIONE
+Name of the new application	Nome della nuova applicazione
+Create in {}	Crea in {}
+TEAMS	TEAM
+You're in no team.	Non fai parte di nessun team.
+TEAM {}	TEAM {}
+Team ID {}	ID team {}
+invited	invitato
+Make {}	Rendi {}
+INVITE	INVITA
+Username of a friend, such as wumpus	Nome utente di un amico, per esempio wumpus
+Delete the Team	Elimina il team
+NEW TEAM	NUOVO TEAM
+Name of the new team	Nome del nuovo team
+Everything here goes to Discord only, through the developer portal's own requests, with your account. Discord may ask for two-factor authentication first, as the portal does. A bot's new token is shown once and kept only in memory: copy it, or hand it to a bot of Bot Manager as DISCORD_TOKEN. Inviting someone to a team needs them to be your friend.	Tutto qui va solo a Discord, con le stesse richieste del portale sviluppatori e con il tuo account. Discord può chiedere prima l'autenticazione a due fattori, come fa il portale. Il nuovo token di un bot è mostrato una volta e tenuto solo in memoria: copialo o passalo a un bot di Gestione bot come DISCORD_TOKEN. Per invitare qualcuno in un team deve essere tuo amico.
+a signal	un segnale
+Bot {} crashed ({}); it starts again in {} s.	Il bot {} è andato in crash ({}); riparte tra {} s.
+Bot {} crashed ({}).	Il bot {} è andato in crash ({}).
+Bot {} crashed too often and isn't started again.	Il bot {} è andato in crash troppe volte e non viene più riavviato.
+Bot {} couldn't start again: {}	Il bot {} non è riuscito a ripartire: {}
+An application needs a name.	Un'applicazione ha bisogno di un nome.
+A bot's username has 2 to 32 characters.	Il nome utente di un bot ha da 2 a 32 caratteri.
+The token is in Bot Manager's form as DISCORD_TOKEN: open Bot Manager to pick or add the bot and save it.	Il token è nel modulo di Gestione bot come DISCORD_TOKEN: apri Gestione bot per scegliere o aggiungere il bot e salvarlo.
+Discord refused it: {}	Discord ha rifiutato: {}
+Here is the bot's new token.	Ecco il nuovo token del bot.
+Done.	Fatto.
+Application created.	Applicazione creata.
+Application deleted.	Applicazione eliminata.
+Team created.	Team creato.
+Team deleted.	Team eliminato.
+Invited: they join once they accept from their email.	Invito inviato: entrerà quando accetterà dalla sua email.
+Saved.	Salvato.
+a bot needs a name	un bot ha bisogno di un nome
+another bot has that name	un altro bot ha già quel nome
+a bot needs a command	un bot ha bisogno di un comando
+environment entry {} isn't KEY=VALUE	la voce {} dell'ambiente non è CHIAVE=VALORE
+its working folder doesn't exist	la sua cartella di lavoro non esiste
+couldn't start it: {}	impossibile avviarlo: {}
+it's running already	è già in esecuzione

@@ -4936,6 +4936,15 @@ pub enum DiscordCommand {
     /// Game Mentions: search Discord's games, or fetch some by id;
     /// [`Event::Games`] follows.
     Games(GameAsk),
+    /// A request of Developer Portal (`mr5`): `method` on `path`, which
+    /// `backcord_discord::mr5_paths` allows, with `body` for a POST or
+    /// PATCH; [`Event::Mr5Dev`] brings the answer back under `key`.
+    Mr5Dev {
+        key: String,
+        method: String,
+        path: String,
+        body: Option<serde_json::Value>,
+    },
     /// A read for the "mq8b" plug-ins (Summaries, Server Hub): `path`'s
     /// JSON, which [`Event::Mq8bRead`] brings back under `key`.
     Mq8bRead {
@@ -7457,6 +7466,11 @@ pub enum Event {
     },
     /// Inviting to listen along didn't go.
     ListenInviteFailed(String),
+    /// What Discord answered [`DiscordCommand::Mr5Dev`], under its key.
+    Mr5Dev {
+        key: String,
+        body: Result<serde_json::Value, String>,
+    },
     /// What [`DiscordCommand::Mq8bRead`] read, under its key.
     Mq8bRead {
         key: String,

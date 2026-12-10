@@ -1119,6 +1119,26 @@ impl Api {
         }
     }
 
+    /// A request of Developer Portal (`mr5`): `method` on `path`, with
+    /// `body` for a POST or PATCH; its JSON, or `null` for none.
+    /// `Discord::mr5_dev` checks the method and path.
+    pub(crate) async fn mr5_dev(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Value> {
+        let method = Method::from_bytes(method.as_bytes()).context("not a method")?;
+        let wants_body = method == Method::POST || method == Method::PATCH;
+        let request = self.request(method, path);
+        let request = match body {
+            Some(body) => with_json(request, body),
+            None if wants_body => with_json(request, &json!({})),
+            None => request,
+        };
+        self.json_or_null(request).await
+    }
+
     /// A read for the "mq8b" plug-ins (Summaries, Server Hub): `path`'s
     /// JSON, as asked with GET. `Discord::mq8b_read` checks the path.
     pub(crate) async fn mq8b_read(&self, path: &str) -> Result<Value> {

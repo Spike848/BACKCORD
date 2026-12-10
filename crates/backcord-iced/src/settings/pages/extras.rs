@@ -161,6 +161,8 @@ pub enum Extra {
     Mr1(super::mr1_plugins::Mr1),
     /// One of the "mr3" plug-ins' settings (`mr3_plugins.rs`).
     Mr3(super::mr3_plugins::Mr3),
+    /// One of the developer tools' settings (`mr5_plugins.rs`).
+    Mr5(super::mr5_plugins::Mr5),
     /// A status or rich presence plug-in (`presence_plugins.rs`).
     Presence(super::presence_plugins::Plugin),
 }
@@ -953,6 +955,7 @@ impl PluginGroup {
             Pref::Mr2(super::mr2_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Mr1(super::mr1_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Mr3(super::mr3_plugins::Setting::On(plugin, _)) => plugin.group(),
+            Pref::Mr5(super::mr5_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Presence(super::presence_plugins::Setting::On(plugin, _)) => plugin.group(),
             _ => return None,
         })
@@ -2419,6 +2422,7 @@ impl<'a> Page<'a> {
         .chain(self.mr2_cards())
         .chain(self.mr1_cards())
         .chain(self.mr3_cards())
+        .chain(self.mr5_cards())
         .chain(self.presence_cards())
         .flatten()
         .collect();
@@ -2895,6 +2899,7 @@ impl<'a> Page<'a> {
             Extra::Mr2(plugin) => self.mr2_extra(plugin),
             Extra::Mr1(plugin) => self.mr1_extra(plugin),
             Extra::Mr3(plugin) => self.mr3_extra(plugin),
+            Extra::Mr5(plugin) => self.mr5_extra(plugin),
             Extra::Presence(plugin) => self.presence_extra(plugin),
             Extra::EmulatePlatforms => {
                 let chosen = prefs.emulated_platform.unwrap_or(0);

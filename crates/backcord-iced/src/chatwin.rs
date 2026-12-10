@@ -268,6 +268,10 @@ fn chat_layout(layout: &mut Layout) {
         prefs
             .mr3_on
             .remove(crate::settings::mr3_plugins::Mr3::Background.key());
+        // Bot Manager's bots run in the main window's BACKCORD only.
+        prefs
+            .mr5_on
+            .remove(crate::settings::mr5_plugins::Mr5::BotManager.key());
     }
     // Status Alerts and Keep Awake in Calls are the main window's too:
     // told once, asked of the desktop once.
