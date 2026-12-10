@@ -270,6 +270,8 @@ pub enum Message {
     Mq10(crate::mq10::Event),
     /// The system tools' clocks, buttons and commands (`mq11.rs`).
     Mq11(crate::mq11::Event),
+    /// The "mr3" plug-ins' panels, buddies, nudges and theme (`mr3.rs`).
+    Mr3(crate::mr3::Event),
     /// The status plug-ins' ticks and buttons (`status_plugins.rs`).
     StatusPlugins(crate::status_plugins::Event),
     /// The voice plug-ins' clock (`mp4_voice.rs`).

@@ -79,6 +79,7 @@ pub mod mp3_plugins;
 pub mod mp6_plugins;
 pub mod mq10_plugins;
 pub mod mq11_plugins;
+pub mod mr3_plugins;
 pub mod mq1_plugins;
 pub mod mq2_plugins;
 pub mod mq3_plugins;
@@ -196,6 +197,8 @@ pub enum Pref {
     Mq10(mq10_plugins::Setting),
     /// One of the system tools' switch or setting (`mq11_plugins.rs`).
     Mq11(mq11_plugins::Setting),
+    /// One of the "mr3" plug-ins' switch or setting (`mr3_plugins.rs`).
+    Mr3(mr3_plugins::Setting),
     /// A status or rich presence plug-in's switch or setting
     /// (`presence_plugins.rs`).
     Presence(presence_plugins::Setting),
@@ -808,6 +811,7 @@ impl Settings {
             Pref::Mq9(setting) => mq9_plugins::set(setting, cx),
             Pref::Mq10(setting) => mq10_plugins::set(setting, cx),
             Pref::Mq11(setting) => mq11_plugins::set(setting, cx),
+            Pref::Mr3(setting) => mr3_plugins::set(setting, cx),
             Pref::Presence(setting) => presence_plugins::set(setting, cx),
             Pref::GameMode(on) => {
                 prefs.game_mode = Some(on);

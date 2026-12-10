@@ -874,3 +874,53 @@ in order.
   rules and, with an address set, an OpenAI-compatible chat completions
   model (HTTPS, or this computer), with its own key; each one changed is
   edited. Stop stops it after the message it's on.
+
+### The "mr3" plugins
+
+`pages/mr3_plugins.rs` holds five cards, each off unless turned on, kept in
+`layout.json` as `mr3_on` and `mr3_text` by key. The window's part is
+`mr3.rs` and its `mr3_*.rs`; Idle Games and Plugin Playground open in
+the `Mr3` layer, over Settings.
+
+- **Animated Background** (Profile and look, `mr3_fx.rs`): a WGSL shader
+  under the whole window, through iced's shader widget: Silk Waves, Aurora,
+  Bokeh, Plasma or Starfield, tinted by the theme's accent over its chat
+  ground. The grounds become see-through by Show Through (40% unless set),
+  and a custom background picture wins over it. Each frame asks for the
+  next at the frames a second set (30); a frame later than the time limit
+  (8 ms) counts, and twelve in a row step the pack down: less detail, then
+  half the frames, then still until the next start (600 frames in time
+  step it back up, but not from still). It's frame pacing measured on the
+  CPU, not the GPU's own timer. With software rendering the shader widget
+  draws nothing, so a gradient with a handful of round spots is drawn
+  instead, still or moving once a second. Not in Pop Out Chat windows.
+- **Messenger Skin** (People, `mr3_msn.rs`): in Direct Messages the
+  sidebar is a buddy list: friend groups (Friends' Create Friend Group),
+  then Online, Away, Busy, Offline, then group chats. A click opens the DM
+  in Pop Out Chat when that plugin is on (else in the window), or starts a
+  DM with a friend who has none. The 📳 button sends `📳 **Nudge!** sent you
+  a nudge.` in that DM; such a message from someone else in the
+  conversation shown, or in a notification, shakes the window (Wayland
+  can't move windows) and plays a short buzz, once per conversation in 5
+  seconds, and only for a minute after it was sent. A conversation read in
+  its own chat window shakes that window, not the main one. Classic List
+  brings the DMs back.
+- **Retro Discord** (Profile and look, `mr3_retro.rs`): adds the custom
+  theme "Discord 2017 (Retro)" (2017's greys and blurple #7289da) once, and
+  chooses it with corners at 50% and round avatars and icons; while it's
+  shown the face is Figtree. Turned off, the theme and shapes from before
+  come back; the theme stays in Themes.
+- **Idle Games** (Activity, `mr3_idle.rs`): a garden of six plots whose
+  plants grow by the clock and sell for coins, fishing whose bite comes 4 to
+  30 seconds after the cast and waits to be reeled in (twelve fish, by
+  rarity, in a collection), an aquarium where the fish caught swim, and a
+  fireplace that burns 20 minutes a log (3 hours at most). Kept in
+  `mr3-idle.json` in the data folder.
+- **Plugin Playground** (Tools, `mr3_play.rs`, sandbox in
+  `backcord_core::mr3_playground`): an editor for a Luau plug-in, its name
+  and permissions, run against a fake server, channel and friend with the
+  plug-ins' own API, time and memory limits. Fake messages, edits,
+  deletions, reactions, typing, voice, commands and timers can be sent;
+  what it sends, reacts, notifies, stores, reads, runs or fetches is only
+  written in the console. Install writes `plugin.toml` and `main.lua` and
+  installs it as Plugins' Install does, off.

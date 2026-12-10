@@ -77,6 +77,9 @@ pub enum Layer {
     /// The "mq8b" plug-ins' dialog: Channel Statistics, Conversation
     /// Summaries or Server Hub.
     Mq8b,
+    /// The "mr3" plug-ins' panels: Idle Games or Plugin Playground
+    /// (`mr3.rs`), over Settings they open from.
+    Mr3,
     /// Encrypted Messages' password for a chat.
     SecretChat,
     /// A search's Filters dialog.
@@ -136,7 +139,7 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 72] = [
+const LAYERS: [Layer; 73] = [
     Layer::TtsPanel,
     // Over Schedule Message and Forward To, which it may ask about.
     Layer::Sendguard,
@@ -170,6 +173,7 @@ const LAYERS: [Layer; 72] = [
     Layer::Mq3,
     Layer::Mq5Compare,
     Layer::Mq8b,
+    Layer::Mr3,
     Layer::SecretChat,
     Layer::SearchFilters,
     Layer::Badges,
@@ -310,6 +314,7 @@ impl Layer {
                 | Layer::Mq3
                 | Layer::Mq5Compare
                 | Layer::Mq8b
+                | Layer::Mr3
                 | Layer::SecretChat
                 | Layer::SearchFilters
                 | Layer::Badges
@@ -430,6 +435,7 @@ impl Layer {
                 | Layer::Mq3
                 | Layer::Mq5Compare
                 | Layer::Mq8b
+                | Layer::Mr3
                 | Layer::SecretChat
                 | Layer::LinkDialog
                 | Layer::SearchFilters
@@ -480,6 +486,7 @@ impl App {
             Layer::Mq3 => crate::mq3::open(&self.mq3),
             Layer::Mq5Compare => crate::mq5_compare::open(&self.mq5.compare),
             Layer::Mq8b => crate::mq8b::open(&self.mq8b),
+            Layer::Mr3 => crate::mr3::open(&self.mr3),
             Layer::SecretChat => self.secret_chat.is_some(),
             Layer::StatusEditor => state.status_editor.is_some(),
             Layer::AccountPopover => self.status.popover.is_some(),
@@ -866,6 +873,7 @@ impl App {
             Layer::Mq3 => crate::mq3::update(self, crate::mq3::Event::Close),
             Layer::Mq5Compare => crate::mq5::update(self, crate::mq5::Event::CompareClose),
             Layer::Mq8b => crate::mq8b::update(self, crate::mq8b::Event::Close),
+            Layer::Mr3 => crate::mr3::update(self, crate::mr3::Event::Close),
             Layer::InvisibleChat => crate::look_plugins::update(
                 self,
                 crate::look_plugins::Event::More(crate::look_more::Event::Close),

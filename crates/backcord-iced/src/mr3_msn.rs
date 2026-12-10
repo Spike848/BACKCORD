@@ -1,0 +1,453 @@
+//! Messenger Skin (`settings/pages/mr3_plugins.rs`): in Direct Messages
+//! the sidebar shows a buddy list, as the old messengers did: the friend
+//! groups made in Friends first, then everyone else by status, then the
+//! group chats. A click opens the conversation in a window of its own
+//! (Pop Out Chat, when it's on) and the buzzer sends a nudge, a message
+//! [`NUDGE`] which shakes the window and buzzes for anyone with this skin
+//! who sees it come.
+
+use std::collections::{HashMap, HashSet};
+
+use backcord_core::{
+    application::{AppState, Navigation},
+    chat::Presence,
+};
+use backcord_iced_kit::i18n::{t, tr};
+use iced::{
+    Alignment, Color, Element, Length,
+    widget::{button, column, container, row, scrollable, text},
+};
+
+use crate::{
+    app::{App, Message},
+    controls::{Kind, action},
+    ctx::Ctx,
+    fonts::{BOLD, SEMIBOLD},
+    friends::sections::FriendGroup,
+    layout::Prefs,
+    mr3::{Event, NUDGE},
+    settings::mr3_plugins::{self as plugins, Mr3},
+};
+
+/// Someone on the list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Buddy {
+    /// Their user id; empty for a group chat.
+    pub user: String,
+    pub name: String,
+    pub presence: Option<Presence>,
+    /// What they're doing, or their custom status.
+    pub line: Option<String>,
+    /// Their DM, when there is one.
+    pub room: Option<String>,
+    pub unread: bool,
+}
+
+/// A part of the list: its title (a friend group's name, or English for
+/// the window to translate) and who's in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Section {
+    pub title: String,
+    /// A friend group's, whose name isn't translated.
+    pub group: bool,
+    pub buddies: Vec<Buddy>,
+}
+
+/// Whether the skin shows: on, in Direct Messages, in the main window,
+/// unless the classic list was asked for.
+pub fn shows(prefs: &Prefs, state: &AppState) -> bool {
+    plugins::is_on(prefs, Mr3::Messenger)
+        && plugins::text_of(prefs, plugins::MSN_CLASSIC) != "on"
+        && matches!(state.navigation, Navigation::DirectMessages)
+        && !crate::chatwin::is_child()
+}
+
+/// Whether a message's words are a nudge.
+pub fn is_nudge(body: &str) -> bool {
+    body.contains('📳') && body.contains("Nudge!")
+}
+
+/// The list: friend groups, then Online, Away, Busy and Offline, then the
+/// group chats; each by name. Someone in a group isn't listed again by
+/// status.
+pub fn sections(state: &AppState, groups: &[FriendGroup]) -> Vec<Section> {
+    let mut rooms: HashMap<&str, &backcord_core::chat::ChatRoom> = HashMap::new();
+    let mut group_chats = Vec::new();
+    for room in state.rooms.iter().filter(|room| room.direct) {
+        match room.person.as_deref() {
+            Some(person) => {
+                rooms.insert(person, room);
+            }
+            None => group_chats.push(Buddy {
+                user: String::new(),
+                name: room.name.clone(),
+                presence: None,
+                line: None,
+                room: Some(room.id.clone()),
+                unread: room.unread > 0 || room.mentions > 0,
+            }),
+        }
+    }
+    let mut buddies: Vec<Buddy> = Vec::new();
+    let mut listed = HashSet::new();
+    for friend in &state.friends {
+        listed.insert(friend.id.as_str());
+        let room = rooms.get(friend.id.as_str());
+        buddies.push(Buddy {
+            user: friend.id.clone(),
+            name: friend.name.clone(),
+            presence: friend.presence.or_else(|| room.and_then(|room| room.presence)),
+            line: friend.activity.clone(),
+            room: room.map(|room| room.id.clone()),
+            unread: room.is_some_and(|room| room.unread > 0 || room.mentions > 0),
+        });
+    }
+    for (person, room) in &rooms {
+        if listed.contains(person) {
+            continue;
+        }
+        buddies.push(Buddy {
+            user: (*person).to_owned(),
+            name: room.name.clone(),
+            presence: room.presence,
+            line: room.activity.clone(),
+            room: Some(room.id.clone()),
+            unread: room.unread > 0 || room.mentions > 0,
+        });
+    }
+    let by_name = |a: &Buddy, b: &Buddy| a.name.to_lowercase().cmp(&b.name.to_lowercase());
+    let mut sections = Vec::new();
+    let mut grouped = HashSet::new();
+    for group in groups {
+        let mut inside: Vec<Buddy> = buddies
+            .iter()
+            .filter(|buddy| group.users.contains(&buddy.user))
+            .cloned()
+            .collect();
+        if inside.is_empty() {
+            continue;
+        }
+        inside.sort_by(by_name);
+        grouped.extend(inside.iter().map(|buddy| buddy.user.clone()));
+        sections.push(Section {
+            title: group.name.clone(),
+            group: true,
+            buddies: inside,
+        });
+    }
+    for (title, fits) in [
+        ("Online", &(|p: Option<Presence>| matches!(p, Some(Presence::Online | Presence::Mobile))) as &dyn Fn(Option<Presence>) -> bool),
+        ("Away", &|p| matches!(p, Some(Presence::Idle))),
+        ("Busy", &|p| matches!(p, Some(Presence::DoNotDisturb))),
+        ("Offline", &|p| matches!(p, None | Some(Presence::Offline))),
+    ] {
+        let mut inside: Vec<Buddy> = buddies
+            .iter()
+            .filter(|buddy| !grouped.contains(&buddy.user) && fits(buddy.presence))
+            .cloned()
+            .collect();
+        if inside.is_empty() {
+            continue;
+        }
+        inside.sort_by(by_name);
+        sections.push(Section {
+            title: title.to_owned(),
+            group: false,
+            buddies: inside,
+        });
+    }
+    if !group_chats.is_empty() {
+        group_chats.sort_by(by_name);
+        sections.push(Section {
+            title: "Group Chats".to_owned(),
+            group: false,
+            buddies: group_chats,
+        });
+    }
+    sections
+}
+
+fn dot(presence: Option<Presence>, theme: &crate::theme::Theme) -> Color {
+    match presence {
+        Some(Presence::Online | Presence::Mobile) => theme.live,
+        Some(Presence::Idle) => theme.idle,
+        Some(Presence::DoNotDisturb) => theme.dnd,
+        _ => theme.faint,
+    }
+}
+
+/// The buddy list, in place of the sidebar's DMs while the skin shows.
+pub fn buddy_list(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
+    if !shows(&cx.layout.prefs, cx.state) {
+        return None;
+    }
+    let theme = cx.look.theme;
+    let sections = sections(cx.state, &cx.layout.friends_list.groups);
+    let mut list = column![].spacing(2).padding([8, 8]);
+    if sections.is_empty() {
+        list = list.push(
+            text(tr("No buddies yet: friends and DMs show here."))
+                .size(13)
+                .color(theme.muted),
+        );
+    }
+    let (hover, ground, ink, faint) = (theme.row_hover, theme.sidebar, theme.text, theme.muted);
+    for section in sections {
+        let title = if section.group {
+            section.title.clone()
+        } else {
+            t(&section.title)
+        };
+        list = list.push(
+            container(
+                text(t(format!("{} ({})", title.to_uppercase(), section.buddies.len())))
+                    .size(12)
+                    .font(BOLD)
+                    .color(theme.secondary),
+            )
+            .padding([8, 4]),
+        );
+        for buddy in section.buddies {
+            let colour = dot(buddy.presence, theme);
+            let mut words = column![
+                text(buddy.name.clone())
+                    .size(14)
+                    .font(if buddy.unread { BOLD } else { SEMIBOLD })
+                    .color(ink)
+            ];
+            if let Some(line) = buddy.line.clone().filter(|line| !line.is_empty()) {
+                words = words.push(text(line).size(12).color(faint));
+            }
+            let face = row![
+                container(text(""))
+                    .width(10)
+                    .height(10)
+                    .style(move |_| container::Style {
+                        background: Some(colour.into()),
+                        border: iced::Border::default().rounded(5.0),
+                        ..Default::default()
+                    }),
+                words.width(Length::Fill),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center);
+            let open = button(face)
+                .width(Length::Fill)
+                .padding([4, 6])
+                .on_press(Message::Mr3(Event::Buddy {
+                    user: buddy.user.clone(),
+                    room: buddy.room.clone(),
+                }))
+                .style(move |_, status| button::Style {
+                    background: Some(
+                        if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                            hover
+                        } else {
+                            ground
+                        }
+                        .into(),
+                    ),
+                    border: iced::Border::default().rounded(4.0),
+                    ..Default::default()
+                });
+            let mut line = row![open].spacing(4).align_y(Alignment::Center);
+            if let Some(room) = buddy.room.clone().filter(|_| !buddy.user.is_empty()) {
+                line = line.push(
+                    action(
+                        theme,
+                        "📳",
+                        Kind::Plain,
+                        Some(Message::Mr3(Event::Nudge(room))),
+                    ),
+                );
+            }
+            list = list.push(line);
+        }
+    }
+    let header = row![
+        text(tr("Messenger"))
+            .size(16)
+            .font(BOLD)
+            .color(theme.text)
+            .width(Length::Fill),
+        action(
+            theme,
+            tr("Classic List"),
+            Kind::Plain,
+            Some(Message::Mr3(Event::Classic(true))),
+        ),
+    ]
+    .padding([10, 12])
+    .align_y(Alignment::Center);
+    Some(
+        container(column![header, scrollable(list).height(Length::Fill)])
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(ground.into()),
+                ..Default::default()
+            })
+            .into(),
+    )
+}
+
+/// What the nudges seen so far keep: the messages taken for one, and when
+/// each conversation last shook the window.
+#[derive(Default)]
+pub struct Seen {
+    ids: HashSet<String>,
+    shook: HashMap<String, u64>,
+}
+
+/// How long a nudge counts as new, and the least time between two shakes
+/// for one conversation, in seconds.
+const FRESH: u64 = 60;
+const APART: u64 = 5;
+
+impl Seen {
+    /// Whether `room` may shake now, `now` in Unix seconds; it's taken
+    /// as shaken if so.
+    pub fn may_shake(&mut self, room: &str, now: u64) -> bool {
+        if self
+            .shook
+            .get(room)
+            .is_some_and(|at| now.saturating_sub(*at) < APART)
+        {
+            return false;
+        }
+        self.shook.insert(room.to_owned(), now);
+        true
+    }
+
+    /// Whether the message `id`, sent at `sent`, is a nudge not seen yet.
+    pub fn fresh(&mut self, id: &str, sent: u64, now: u64) -> bool {
+        if now.saturating_sub(sent) > FRESH {
+            return false;
+        }
+        if self.ids.len() > 500 {
+            self.ids.clear();
+        }
+        self.ids.insert(id.to_owned())
+    }
+}
+
+/// A nudge in the conversation shown, from someone else, not seen yet.
+pub fn heard(app: &mut App) -> bool {
+    let prefs = &app.layout.prefs;
+    if !plugins::is_on(prefs, Mr3::Messenger) {
+        return false;
+    }
+    let state = app.client.state();
+    let Some(room) = state.selected.clone() else {
+        return false;
+    };
+    // In the main window, a conversation read in its own window is that
+    // window's to shake.
+    if !crate::chatwin::is_child() && crate::chatwin::reading(&room) {
+        return false;
+    }
+    let now = backcord_core::clock::now_ms() / 1000;
+    let new: Vec<(String, u64)> = state
+        .messages
+        .iter()
+        .rev()
+        .take(5)
+        .filter(|message| !message.own && is_nudge(&message.body))
+        .map(|message| (message.id.clone(), message.timestamp))
+        .collect();
+    let seen = &mut app.mr3.nudges;
+    let mut any = false;
+    for (id, sent) in new {
+        any |= seen.fresh(&id, sent, now);
+    }
+    any && seen.may_shake(&room, now)
+}
+
+/// A notification of a nudge, in the main window.
+pub fn alerted(app: &mut App, room: &str, body: &str) -> bool {
+    if !plugins::is_on(&app.layout.prefs, Mr3::Messenger)
+        || crate::chatwin::is_child()
+        || !is_nudge(body)
+    {
+        return false;
+    }
+    let now = backcord_core::clock::now_ms() / 1000;
+    app.mr3.nudges.may_shake(room, now)
+}
+
+/// Where the window is put at each step of a shake, from where it was.
+pub fn shake_offset(step: u8) -> (f32, f32) {
+    const STEPS: [(f32, f32); 12] = [
+        (-10.0, 0.0),
+        (10.0, -4.0),
+        (-8.0, 4.0),
+        (8.0, 0.0),
+        (-6.0, -3.0),
+        (6.0, 3.0),
+        (-4.0, 0.0),
+        (4.0, -2.0),
+        (-2.0, 2.0),
+        (2.0, 0.0),
+        (-1.0, 0.0),
+        (0.0, 0.0),
+    ];
+    STEPS.get(usize::from(step)).copied().unwrap_or((0.0, 0.0))
+}
+
+/// The shake's steps.
+pub const SHAKE_STEPS: u8 = 12;
+
+/// The nudge's buzz: two short low buzzes, 48 kHz stereo.
+pub fn buzz() -> Vec<i16> {
+    const RATE: f32 = 48_000.0;
+    let mut samples = Vec::new();
+    for burst in 0..2 {
+        let length = (RATE * 0.16) as usize;
+        for n in 0..length {
+            let time = n as f32 / RATE;
+            let fade = (1.0 - n as f32 / length as f32).min(n as f32 / 400.0).min(1.0);
+            let tone = if (time * 150.0).fract() < 0.5 { 1.0 } else { -1.0 };
+            let wobble = 0.6 + 0.4 * (time * 2.0 * std::f32::consts::PI * 30.0).sin();
+            let value = (tone * wobble * fade * 0.35 * f32::from(i16::MAX)) as i16;
+            samples.push(value);
+            samples.push(value);
+        }
+        if burst == 0 {
+            samples.extend(std::iter::repeat_n(0, (RATE * 0.08) as usize * 2));
+        }
+    }
+    samples
+}
+
+/// The nudge's message: what's sent.
+pub fn nudge_words() -> String {
+    format!("{NUDGE} {}", tr("sent you a nudge."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nudges_are_told_once_and_only_while_new() {
+        let mut seen = Seen::default();
+        assert!(is_nudge(&nudge_words()));
+        assert!(!is_nudge("Nudge! without the buzzer"));
+        assert!(seen.fresh("1", 1000, 1010));
+        assert!(!seen.fresh("1", 1000, 1011), "seen once");
+        assert!(!seen.fresh("2", 1000, 1000 + FRESH + 1), "too old");
+        assert!(seen.may_shake("room", 2000));
+        assert!(!seen.may_shake("room", 2002), "not twice at once");
+        assert!(seen.may_shake("other", 2002));
+        assert!(seen.may_shake("room", 2000 + APART));
+    }
+
+    #[test]
+    fn the_shake_ends_where_it_began_and_the_buzz_is_short() {
+        assert_eq!(shake_offset(SHAKE_STEPS - 1), (0.0, 0.0));
+        assert_eq!(shake_offset(SHAKE_STEPS + 5), (0.0, 0.0));
+        let buzz = buzz();
+        assert!(!buzz.is_empty() && buzz.len() < 48_000 * 2);
+        assert_eq!(buzz.len() % 2, 0, "stereo");
+    }
+}

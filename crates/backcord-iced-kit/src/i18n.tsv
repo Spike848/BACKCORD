@@ -9633,3 +9633,111 @@ the link's server has no port	il server del link non ha la porta
 the link's port isn't a number	la porta del link non è un numero
 the link has no id, server or port	il link non ha id, server o porta
 the local port isn't a number from 1 to 65535	la porta locale non è un numero da 1 a 65535
+Not enough coins for that seed.	Non hai abbastanza monete per quel seme.
+Sold for {} coins.	Venduto per {} monete.
+Nothing is ready yet.	Non è ancora pronto niente.
+You caught a {}!	Hai pescato: {}!
+Nothing has bitten yet: the line stays in.	Non ha ancora abboccato niente: la lenza resta in acqua.
+Idle Games	Giochi rilassanti
+Plugin Playground	Laboratorio plugin
+{} coins, {} plants growing ({} ready), {} of {} fish caught	{} monete, {} piante che crescono ({} pronte), {} pesci su {} pescati
+{} h {} min	{} h {} min
+{} min	{} min
+Coins: {}   Harvested: {}	Monete: {}   Raccolti: {}
+Harvest All	Raccogli tutto
+The line is out of the water.	La lenza è fuori dall'acqua.
+Cast	Lancia
+A fish is biting!	Un pesce ha abboccato!
+Reel In	Tira su
+Waiting for a bite…	In attesa che abbocchi…
+COLLECTION: {} OF {}	COLLEZIONE: {} SU {}
+The aquarium is empty: the fish you catch swim here.	L'acquario è vuoto: qui nuotano i pesci che peschi.
+It burns for {} more.	Brucia ancora per {}.
+Only embers are left.	Restano solo le braci.
+Add a Log	Aggiungi un ceppo
+Harvest	Raccogli
+Empty plot	Aiuola vuota
+{} (free)	{} (gratis)
+{} ({} coins)	{} ({} monete)
+No buddies yet: friends and DMs show here.	Ancora nessun contatto: qui compaiono amici e messaggi diretti.
+Messenger	Messenger
+Classic List	Lista classica
+sent you a nudge.	ti ha mandato un trillo.
+Loaded.	Caricato.
+Run the plug-in first.	Prima esegui il plugin.
+Installed as {}: turn it on in Plugins, under the custom plug-ins.	Installato come {}: attivalo in Plugin, tra i plugin personalizzati.
+Permissions:	Permessi:
+Plug-in name	Nome del plugin
+Message words, or /command args	Testo del messaggio, o /comando argomenti
+Reaction	Reazione
+Typing	Sta scrivendo
+Run as Command	Esegui come comando
+Fire Timers	Fai scattare i timer
+Sent by me rather than by Ann	Mandato da me invece che da Ann
+Listening: {}   Commands: {}   Timers: {}	In ascolto: {}   Comandi: {}   Timer: {}
+Run	Esegui
+Example	Esempio
+Clear Console	Svuota console
+MOTION	MOVIMENTO
+Speed in percent (empty: 100)	Velocità in percentuale (vuoto: 100)
+How much shows through the window, in percent (empty: 40)	Quanto si vede attraverso la finestra, in percentuale (vuoto: 40)
+Frames a second (empty: 30)	Fotogrammi al secondo (vuoto: 30)
+TIME LIMIT	LIMITE DI TEMPO
+Milliseconds a frame may take (empty: 8)	Millisecondi concessi a un fotogramma (vuoto: 8)
+Software rendering: move slowly instead of standing still	Rendering software: muoviti lentamente invece di restare fermo
+The GPU draws the pack each frame under the window, whose grounds let it through. When frames come later than the time limit allows, the pack drops its detail, then its frame rate, and at the end stands still until BACKCORD starts again. With software rendering (Settings → Advanced), a still picture of the pack is drawn instead, or one that moves once a second. It stands still while moving pictures are paused, and isn't drawn in Pop Out Chat windows.	La GPU disegna il pacchetto a ogni fotogramma sotto la finestra, i cui sfondi lo lasciano vedere. Quando i fotogrammi arrivano più tardi di quanto consente il limite di tempo, il pacchetto riduce i dettagli, poi i fotogrammi, e alla fine resta fermo fino al prossimo avvio di BACKCORD. Con il rendering software (Impostazioni → Avanzate) viene disegnata un'immagine ferma del pacchetto, o una che si muove una volta al secondo. Resta fermo mentre le immagini animate sono in pausa e non viene disegnato nelle finestre di Pop Out Chat.
+NUDGE	TRILLO
+CONVERSATIONS	CONVERSAZIONI
+In Direct Messages the list shows your friends and DMs as buddies: first your friend groups (made in Friends), then Online, Away, Busy and Offline. A click opens the conversation in a small window of its own (Pop Out Chat), and the buzzer sends a nudge: the message {} which shakes the window of anyone with this skin, and plays a sound. Others see it as a normal message.	Nei messaggi diretti la lista mostra amici e messaggi diretti come contatti: prima i tuoi gruppi di amici (creati in Amici), poi Online, Assente, Occupato e Offline. Un clic apre la conversazione in una piccola finestra a sé (Pop Out Chat), e il pulsante del trillo manda un trillo: il messaggio {} che fa tremare la finestra di chi usa questa skin e suona. Gli altri lo vedono come un messaggio normale.
+LOOK	ASPETTO
+Colours: Discord's 2017 greys (#202225, #2f3136, #36393f) and blurple #7289da; round server icons and avatars; smaller corners; Figtree, the nearest BACKCORD has to the Whitney Discord used then.	Colori: i grigi di Discord del 2017 (#202225, #2f3136, #36393f) e il blurple #7289da; icone dei server e avatar rotondi; angoli più piccoli; Figtree, il carattere di BACKCORD più vicino al Whitney che Discord usava allora.
+Choose the Retro Theme Again	Scegli di nuovo il tema retrò
+Turning it on adds the theme "Discord 2017 (Retro)" to Themes and chooses it, remembering the theme and corners you had; turning it off puts them back. The theme stays in Themes to pick again.	Attivandolo aggiunge il tema "Discord 2017 (Retro)" ai Temi e lo sceglie, ricordando il tema e gli angoli che avevi; disattivandolo li rimette. Il tema resta nei Temi per sceglierlo di nuovo.
+PLAY	GIOCA
+Open Idle Games	Apri i giochi rilassanti
+The garden grows by the clock, so it grows while BACKCORD is closed too. Fish bite after a while and wait for you to reel them in. Progress is kept in mr3-idle.json in BACKCORD's data folder.	Il giardino cresce con l'orologio, quindi cresce anche mentre BACKCORD è chiuso. I pesci abboccano dopo un po' e aspettano che tu li tiri su. I progressi sono salvati in mr3-idle.json nella cartella dei dati di BACKCORD.
+Open Plugin Playground	Apri il laboratorio plugin
+The playground runs your plug-in as BACKCORD's plug-ins run, with the same backcord API, permissions, time limit and memory limit, against a fake server, channel and friend. What it sends, reacts, notifies, reads or fetches is only written in its console. Install puts it in Plugins, off until you turn it on. See docs/PLUGINS.md for the API.	Il laboratorio esegue il tuo plugin come girano i plugin di BACKCORD, con la stessa API backcord, gli stessi permessi, limite di tempo e limite di memoria, su un server, un canale e un amico finti. Quello che invia, le reazioni, le notifiche, le letture e le richieste vengono solo scritti nella sua console. Installa lo mette in Plugin, spento finché non lo attivi. Vedi docs/PLUGINS.md per l'API.
+Animated Background	Sfondo animato
+Messenger Skin	Skin Messenger
+Retro Discord	Discord retrò
+Silk Waves	Onde di seta
+Aurora	Aurora
+Bokeh	Bokeh
+Plasma	Plasma
+Starfield	Campo stellare
+Garden	Giardino
+Fishing	Pesca
+Aquarium	Acquario
+Fireplace	Camino
+Sunflower	Girasole
+Tulip	Tulipano
+Cactus	Cactus
+Pumpkin	Zucca
+Bonsai	Bonsai
+Minnow	Vairone
+Goldfish	Pesce rosso
+Perch	Persico
+Carp	Carpa
+Rainbow Trout	Trota iridea
+Pike	Luccio
+Catfish	Pesce gatto
+Koi	Koi
+Pufferfish	Pesce palla
+Swordfish	Pesce spada
+Golden Koi	Koi dorata
+Away	Assente
+Busy	Occupato
+Group Chats	Chat di gruppo
+Drawn by the GPU, in full.	Disegnato dalla GPU, completo.
+Drawn by the GPU, with less detail to keep to the time limit.	Disegnato dalla GPU, con meno dettagli per stare nel limite di tempo.
+Drawn by the GPU, with half the frames to keep to the time limit.	Disegnato dalla GPU, con metà dei fotogrammi per stare nel limite di tempo.
+Standing still: its frames kept going past the time limit.	Fermo: i suoi fotogrammi superavano di continuo il limite di tempo.
+Software rendering: drawn with plain shapes.	Rendering software: disegnato con forme semplici.
+Not drawn now.	Non disegnato ora.
+Open conversations in windows of their own	Apri le conversazioni in finestre a sé
+Moving GPU shader packs under the whole window: silk waves, aurora, bokeh, plasma or a starfield, with a time limit per frame. With software rendering, a still or slow picture instead.	Pacchetti di shader GPU animati sotto tutta la finestra: onde di seta, aurora, bokeh, plasma o un campo stellare, con un limite di tempo per fotogramma. Con il rendering software, un'immagine ferma o lenta.
+A messenger-style skin: the DM list becomes a buddy list grouped by your friend groups and by status, conversations open in small windows of their own, and Nudge shakes your friend's window with a sound.	Una skin in stile messenger: la lista dei messaggi diretti diventa una lista di contatti raggruppati per gruppi di amici e per stato, le conversazioni si aprono in piccole finestre a sé e il trillo fa tremare la finestra del tuo amico con un suono.
+Discord as it looked in 2015-2018: its old greys and blurple, round icons, smaller corners and the nearest font BACKCORD has, as a theme you can pick in Themes.	Discord com'era tra il 2015 e il 2018: i vecchi grigi e il blurple, icone rotonde, angoli più piccoli e il carattere più simile che BACKCORD ha, come tema da scegliere nei Temi.
+Little games that play themselves: a garden that grows while you're away, relaxed fishing with a fish collection, an aquarium and a fireplace to watch. Progress is kept on this PC.	Piccoli giochi che vanno da soli: un giardino che cresce mentre sei via, una pesca rilassante con una collezione di pesci, un acquario e un camino da guardare. I progressi restano su questo PC.
+An editor to write and try a Luau plug-in against a fake BACKCORD, with made-up messages, commands and timers, before installing it. Nothing it does leaves the playground.	Un editor per scrivere e provare un plugin Luau su un BACKCORD finto, con messaggi, comandi e timer inventati, prima di installarlo. Niente di quello che fa esce dal laboratorio.

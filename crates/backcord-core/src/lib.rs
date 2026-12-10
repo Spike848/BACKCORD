@@ -152,6 +152,8 @@ pub mod playback;
 #[cfg(feature = "discord")]
 pub mod plugin_url;
 #[cfg(feature = "discord")]
+pub mod mr3_playground;
+#[cfg(feature = "discord")]
 pub mod plugins;
 pub mod push_to_talk;
 pub mod quests;

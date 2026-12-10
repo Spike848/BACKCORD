@@ -256,6 +256,10 @@ fn chat_layout(layout: &mut Layout) {
         prefs.mq6_on.remove(Mq6::PriorityDucking.key());
         prefs.mq10_on.remove(Mq10::Controller.key());
         prefs.mq11_on.remove(Mq11::MemoryCeiling.key());
+        // Animated Background's GPU work is the main window's alone.
+        prefs
+            .mr3_on
+            .remove(crate::settings::mr3_plugins::Mr3::Background.key());
     }
     // Status Alerts and Keep Awake in Calls are the main window's too:
     // told once, asked of the desktop once.

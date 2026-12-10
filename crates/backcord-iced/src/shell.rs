@@ -965,6 +965,7 @@ impl App {
             crate::mq4::sync(self),
             crate::mq8b::sync(self),
             crate::mq10::sync(self),
+            crate::mr3::sync(self),
         ];
         for alert in self.client.take_alerts() {
             // App Lock: while shut, only that something came.
@@ -984,6 +985,8 @@ impl App {
             }
             // BUZZ!: a buzz shakes the window.
             tasks.push(crate::mq2::buzz_alert(self, &alert));
+            // Messenger Skin: a nudge shakes the window (`mr3.rs`).
+            tasks.push(crate::mr3::alerted(self, &alert.room, &alert.body));
             tasks.push(self.alert(alert));
         }
         self.clear_read_notifications();
