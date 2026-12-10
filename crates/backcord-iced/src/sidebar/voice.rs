@@ -183,6 +183,10 @@ impl<'a> super::View<'a> {
                 opacity,
             ));
         }
+        // Platform Indicators: where they're online.
+        if let Some(platforms) = self.cx.platforms(&person.id, 14, opacity) {
+            name = name.push(platforms);
+        }
         // Staff Tags' mark, asked only while it marks someone.
         // Staff Scanner marks every kind of staff, Staff Tags or not.
         let tags = crate::name_tags::Shown::of(&self.cx.layout.prefs);

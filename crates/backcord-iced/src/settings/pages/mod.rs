@@ -393,6 +393,9 @@ pub enum Pref {
     /// One of Message Logger's log's settings.
     MessageLog(crate::message_log::Setting),
     PlatformIndicators(bool),
+    /// Emulate Platforms' switch: on says this computer's own system until
+    /// another platform is chosen, off says none.
+    EmulatePlatforms(bool),
     EmulatedPlatform(usize),
     AntiDisconnect(bool),
     RejoinVoice(bool),
@@ -1492,8 +1495,18 @@ impl Settings {
             }
             Pref::MessageLog(setting) => crate::message_log::set(setting, cx),
             Pref::PlatformIndicators(on) => {
-                prefs.platform_indicators = Some(on);
-                cx.keep("platform_indicators", on);
+                prefs.show_platforms = Some(on);
+                cx.keep("show_platforms", on);
+            }
+            Pref::EmulatePlatforms(on) => {
+                let index = match (on, prefs.emulated_platform.unwrap_or(0)) {
+                    (false, _) => 0,
+                    (true, 0) => extras::own_platform(),
+                    (true, chosen) => chosen,
+                };
+                prefs.emulated_platform = Some(index);
+                crate::settings::emulate_platform(prefs);
+                cx.keep("emulated_platform", index);
             }
             Pref::EmulatedPlatform(index) => {
                 prefs.emulated_platform = Some(index);

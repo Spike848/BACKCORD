@@ -602,6 +602,18 @@ pub fn auto_bump(prefs: &crate::layout::Prefs) {
 /// Fake Nitro's emoji sizes, as `backcord_core::fake_nitro::SIZES` has them.
 const FAKE_NITRO_SIZES: [&str; 6] = ["32", "48", "64", "96", "128", "160"];
 
+/// The index of this computer's own system among Emulate Platforms'
+/// platforms, which its switch says until another is chosen.
+pub fn own_platform() -> usize {
+    if cfg!(target_os = "windows") {
+        1
+    } else if cfg!(target_os = "macos") {
+        3
+    } else {
+        2
+    }
+}
+
 /// Hands Discord's side the platform Emulate Platforms says this account
 /// is on, which its next identify sends.
 pub fn emulate_platform(prefs: &crate::layout::Prefs) {
@@ -922,6 +934,7 @@ impl PluginGroup {
             | Pref::PictureInPicture(..) => PluginGroup::Media,
             Pref::Questify(..)
             | Pref::PlatformIndicators(..)
+            | Pref::EmulatePlatforms(..)
             | Pref::CustomActivity(..)
             | Pref::MusicPresence(..)
             | Pref::StatusCycler(..) => PluginGroup::Activity,
@@ -1041,7 +1054,8 @@ impl<'a> Page<'a> {
         let picture_in_picture = prefs.picture_in_picture.unwrap_or(false);
         let silent = !prefs.share_typing.unwrap_or(false);
         let no_ptt = prefs.no_push_to_talk.unwrap_or(true);
-        let platforms = prefs.platform_indicators.unwrap_or(true);
+        let platforms = prefs.show_platforms.unwrap_or(true);
+        let emulating = prefs.emulated_platform.unwrap_or(0) != 0;
         let anti_disconnect = prefs.anti_disconnect.unwrap_or(false);
         let rejoin_voice = prefs.rejoin_voice.unwrap_or(true);
         let follow = prefs.follow_voice.unwrap_or(true);
@@ -1158,10 +1172,17 @@ impl<'a> Page<'a> {
                 Some(Extra::Questify),
             ),
             self.plugin(
-                tr("Emulate Platforms"),
-                tr("Shows the platforms people are online on beside their names, coloured by their status, and chooses the platform Discord sees you on."),
+                tr("Platform Indicators"),
+                tr("Shows the platforms people are online on (desktop, phone, web, console, VR) beside their names in the member list, DMs, friends, messages, profiles and voice channels, coloured by their status."),
                 platforms,
                 Pref::PlatformIndicators(!platforms),
+                None,
+            ),
+            self.plugin(
+                tr("Emulate Platforms"),
+                tr("Chooses the platform Discord sees you on."),
+                emulating,
+                Pref::EmulatePlatforms(!emulating),
                 Some(Extra::EmulatePlatforms),
             ),
             self.plugin(
@@ -2930,7 +2951,7 @@ impl<'a> Page<'a> {
                 (
                     tr("Emulate Platforms"),
                     tr(
-                        "Shows the platforms people are online on beside their names, coloured by their status, and chooses the platform Discord sees you on: only the system and client names your connection sends change, as Testcord's do.",
+                        "Chooses the platform Discord sees you on: only the system and client names your connection sends change, as Testcord's do. Where people are online shows with Platform Indicators.",
                     ),
                     options,
                 )

@@ -1088,11 +1088,17 @@ pub struct Prefs {
     pub message_log_channels: Option<String>,
     pub message_log_servers: Option<String>,
     pub ghost_ping_alert: Option<bool>,
-    /// Emulate Platforms: where people are online shows beside their names
-    /// (on unless turned off), and the platform this account says it is,
-    /// one past its index in `Emulated::ALL` (none unless chosen). The
-    /// `emulation_depth` an older BACKCORD kept is ignored.
+    /// What an older BACKCORD kept for where people are online, when one
+    /// switch did that and Emulate Platforms: turning Emulate Platforms off
+    /// turned the marks off with it, so it's ignored and
+    /// `show_platforms` says now.
     pub platform_indicators: Option<bool>,
+    /// Platform Indicators: where people are online shows beside their
+    /// names (on unless turned off).
+    pub show_platforms: Option<bool>,
+    /// Emulate Platforms: the platform this account says it is, one past
+    /// its index in `Emulated::ALL` (none unless chosen). The
+    /// `emulation_depth` an older BACKCORD kept is ignored.
     pub emulated_platform: Option<usize>,
     /// Anti-Disconnect (off unless turned on), and Follow in people's menus
     /// (on unless turned off).

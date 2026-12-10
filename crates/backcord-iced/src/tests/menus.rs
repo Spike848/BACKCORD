@@ -1259,8 +1259,46 @@ fn emulate_platforms_marks_where_someone_is_online_while_on() {
     );
     assert!(app.ctx().platforms(user, 14, 1.0).is_some());
     assert!(app.ctx().platforms("nobody-online", 14, 1.0).is_none());
-    app.layout.prefs.platform_indicators = Some(false);
+    app.layout.prefs.show_platforms = Some(false);
     assert!(app.ctx().platforms(user, 14, 1.0).is_none());
+}
+
+/// Platform Indicators are on by default, an older BACKCORD's switch that
+/// Emulate Platforms shared doesn't hide them, and someone on the desktop
+/// app and a phone shows both, in the member list's, a message's and a DM's
+/// ids alike.
+#[test]
+fn platform_indicators_show_desktop_and_mobile_by_default() {
+    use backcord_core::platforms::{Clients, Platform, Status};
+    let (mut app, _folder) = super::preview();
+    // As an older BACKCORD may have saved it, with Emulate Platforms off.
+    app.layout.prefs.platform_indicators = Some(false);
+    let user = "4242424242";
+    backcord_core::platforms::set(
+        user,
+        Clients::default()
+            .with(Platform::Desktop, Status::Online)
+            .with(Platform::Mobile, Status::Idle),
+    );
+    for id in [user, "discord:4242424242", "discord:10:4242424242"] {
+        let marks: Vec<_> = crate::looks::platform_marks(&app.layout.prefs, id)
+            .iter()
+            .collect();
+        assert_eq!(
+            marks,
+            [
+                (Platform::Desktop, Status::Online),
+                (Platform::Mobile, Status::Idle)
+            ],
+            "{id}"
+        );
+        assert!(app.ctx().platforms(id, 14, 1.0).is_some(), "{id}");
+    }
+    // Emulate Platforms' switch no longer turns them off.
+    let _ = app.settings_apply(crate::settings::Event::Pref(
+        crate::settings::Pref::EmulatePlatforms(false),
+    ));
+    assert!(app.ctx().platforms(user, 14, 1.0).is_some());
 }
 
 #[test]

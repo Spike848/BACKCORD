@@ -71,6 +71,14 @@ impl<'a> super::View<'a> {
         if room.official {
             name = name.push(self.official_tag());
         }
+        // Platform Indicators: where the person of a DM is online.
+        if let Some(platforms) = room
+                .person
+                .as_deref()
+            .and_then(|user| self.cx.platforms(user, 14, opacity))
+        {
+            name = name.push(platforms);
+        }
         let mut person = Person::new(face, name);
         // Their voice channel in full when nothing else is said, else a
         // speaker before what is, as the friends list has it.

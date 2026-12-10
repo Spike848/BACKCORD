@@ -166,6 +166,10 @@ fn rank(status: Status) -> u8 {
     }
 }
 
+/// The most people whose platforms are kept; past it newcomers wait for
+/// someone to go offline.
+const MOST: usize = 100_000;
+
 static KNOWN: LazyLock<RwLock<HashMap<Box<str>, Clients>>> = LazyLock::new(RwLock::default);
 
 /// Learns where `user` is from a presence; returns what it says.
@@ -183,7 +187,7 @@ pub fn set(user: &str, clients: Clients) {
     let mut known = KNOWN.write().unwrap_or_else(PoisonError::into_inner);
     if clients.is_empty() {
         known.remove(user);
-    } else {
+    } else if known.len() < MOST || known.contains_key(user) {
         known.insert(user.into(), clients);
     }
 }

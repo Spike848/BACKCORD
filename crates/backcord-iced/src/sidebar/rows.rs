@@ -47,6 +47,8 @@ pub struct Room {
     pub tag: Option<(Arc<str>, Option<Arc<str>>)>,
     pub official: bool,
     pub wave: Option<String>,
+    /// A one-to-one DM's person, whose platforms Platform Indicators show.
+    pub person: Option<String>,
     /// The server voice channel a one-to-one DM's person is in: its room
     /// id, its name and its server's.
     pub voice_spot: Option<(String, String, String)>,
@@ -894,6 +896,7 @@ pub(super) fn room_row(state: &AppState, room: &ChatRoom, made: &Made<'_>) -> Ro
         wave: (room.direct && room.empty && !room.request)
             .then(|| room.person.clone())
             .flatten(),
+        person: room.person.clone().filter(|_| room.direct),
         voice_spot: room
             .person
             .as_deref()

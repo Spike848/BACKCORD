@@ -601,6 +601,18 @@ fn palette(style: &NameStyle, name: &str, ground: u32) -> NameLook {
 // ---------------------------------------------------------------------------
 // The chips beside a name
 
+/// Platform Indicators: the platforms `user` (a plain or BACKCORD id) is
+/// online on, as Discord's presences say, while it's on; none while it's off.
+pub fn platform_marks(
+    prefs: &crate::layout::Prefs,
+    user: &str,
+) -> backcord_core::platforms::Clients {
+    if !prefs.show_platforms.unwrap_or(true) {
+        return backcord_core::platforms::Clients::default();
+    }
+    backcord_core::platforms::of(backcord_core::application::network_id(user))
+}
+
 /// How a server tag's chip is drawn where it shows: the letters' size and
 /// font, the chip's height, side padding and corners, its ground and ink.
 pub struct Chip {
@@ -652,11 +664,7 @@ impl<'a> crate::ctx::Ctx<'a> {
     /// it's off, or where Discord says they're on none.
     pub fn platforms(self, user: &str, size: u32, opacity: f32) -> Option<Element<'a, Message>> {
         use backcord_core::platforms::{Platform, Status};
-        if !self.layout.prefs.platform_indicators.unwrap_or(true) {
-            return None;
-        }
-        let user = backcord_core::application::network_id(user);
-        let clients = backcord_core::platforms::of(user);
+        let clients = platform_marks(&self.layout.prefs, user);
         if clients.is_empty() {
             return None;
         }

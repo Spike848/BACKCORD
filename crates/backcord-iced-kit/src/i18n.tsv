@@ -9944,3 +9944,7 @@ Listening on 127.0.0.1:{} ({} connected)	In ascolto su 127.0.0.1:{} ({} collegat
 Listing servers and channels into {}…	Elenco di server e canali in {}…
 Could not make the folders: {}	Impossibile creare le cartelle: {}
 Mirroring {} channels in {}; {} files sent.	{} canali rispecchiati in {}; {} file inviati.
+Platform Indicators	Indicatori piattaforma
+Shows the platforms people are online on (desktop, phone, web, console, VR) beside their names in the member list, DMs, friends, messages, profiles and voice channels, coloured by their status.	Mostra da dove sono connesse le persone (desktop, telefono, web, console, VR) accanto ai nomi nella lista membri, nei messaggi diretti, negli amici, nei messaggi, nei profili e nei canali vocali, colorato secondo il loro stato.
+Chooses the platform Discord sees you on.	Sceglie la piattaforma su cui Discord ti vede.
+Chooses the platform Discord sees you on: only the system and client names your connection sends change, as Testcord's do. Where people are online shows with Platform Indicators.	Sceglie la piattaforma su cui Discord ti vede: cambiano solo i nomi di sistema e client che la connessione invia, come in Testcord. Da dove sono connesse le persone lo mostra Indicatori piattaforma.

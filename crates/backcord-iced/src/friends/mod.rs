@@ -1233,10 +1233,18 @@ fn friend_row<'a>(
             pointed,
         )
         .dot(Some((presence, rgb(surface), Point::new(20.0, 20.0))));
-    let name = crate::elide::elide(friend.name.as_str())
-        .size(16)
-        .font(BOLD)
-        .color(theme.text);
+    let mut name = row![
+        crate::elide::elide(friend.name.as_str())
+            .size(16)
+            .font(BOLD)
+            .color(theme.text)
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center);
+    // Platform Indicators: where they're online.
+    if let Some(platforms) = ctx.platforms(&friend.id, 14, 1.0) {
+        name = name.push(platforms);
+    }
     let status = Status::of(friend.activity.as_deref());
     // Typing Friends: one typing in your DM says so in place of the status.
     let typing = backcord_core::extras::typing_friends()

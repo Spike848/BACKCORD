@@ -597,6 +597,9 @@ impl Tracker {
                     crate::sightings::saw(user, presence);
                     if user.is_some_and(|user| self.in_private(user)) {
                         self.presence(user, presence);
+                    } else if let Some(user) = user {
+                        // Platform Indicators show them wherever they're drawn.
+                        crate::platforms::learn(user, presence);
                     }
                 }
                 for guild in data["guilds"].as_array().into_iter().flatten() {
@@ -981,6 +984,11 @@ impl Tracker {
                 let user = data["user"]["id"].as_str();
                 crate::sightings::saw(user, data);
                 if !data["guild_id"].is_null() && !user.is_some_and(|user| self.in_private(user)) {
+                    // Where they're online still shows beside their
+                    // messages, profile and voice channel row.
+                    if let Some(user) = user {
+                        crate::platforms::learn(user, data);
+                    }
                     return false;
                 }
                 self.presence(user, data) && self.shows_presence(user)
@@ -3525,6 +3533,32 @@ mod tests {
             &Event::PresenceUpdate,
             &json!({"user": {"id": "3"}, "status": "online"})
         ));
+    }
+
+    #[test]
+    fn every_presence_says_where_its_person_is_online() {
+        let ready = json!({"user": {"id": "1", "username": "me"}, "users": [], "private_channels": []});
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        tracker.apply(
+            &Event::ReadySupplemental,
+            &json!({"merged_presences": {"friends": [], "guilds": [[
+                {"user_id": "platforms-guild-a", "status": "online",
+                 "client_status": {"desktop": "online", "mobile": "online"}},
+            ]]}}),
+        );
+        let a = crate::platforms::of("platforms-guild-a");
+        assert!(a.status(crate::platforms::Platform::Desktop).is_some());
+        assert!(a.status(crate::platforms::Platform::Mobile).is_some());
+        // A server's presence for someone with no DM nor list on screen.
+        tracker.apply(
+            &Event::PresenceUpdate,
+            &json!({"guild_id": "10", "user": {"id": "platforms-guild-b"}, "status": "idle",
+                    "client_status": {"web": "idle"}}),
+        );
+        assert_eq!(
+            crate::platforms::of("platforms-guild-b").status(crate::platforms::Platform::Web),
+            Some(crate::platforms::Status::Idle)
+        );
     }
 
     #[test]
