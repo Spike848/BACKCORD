@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="3199" viewBox="0 0 1200 3199">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="3906" viewBox="0 0 1200 3906">
 <defs>
   <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
     <stop offset="0" stop-color="#8f0710"/>
@@ -32,7 +32,7 @@
     <circle cx="4" cy="8" r="1" fill="#ff6a24" opacity=".14"/>
     <circle cx="27" cy="29" r=".8" fill="#ffb34a" opacity=".12"/>
   </pattern>
-  <clipPath id="clip"><rect x="10" y="10" width="1180" height="3179" rx="20"/></clipPath>
+  <clipPath id="clip"><rect x="10" y="10" width="1180" height="3886" rx="20"/></clipPath>
   <style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.h{font-size:30px;font-weight:800;fill:#fff;letter-spacing:1px}.c{font-size:18px;font-weight:700;fill:#ffe3c8}.th{font-size:14px;font-weight:700;fill:#ff9a6a;letter-spacing:2px}.n{font-size:19px;font-weight:700;fill:#ff5a3c}.d{font-size:17px;fill:#ece4e1}</style>
 </defs>
 
@@ -40,18 +40,18 @@
 <g opacity=".65" filter="url(#glow)">
   <path d="M0 180 C35 130 12 95 58 45 C54 115 102 117 87 180 C127 130 116 84 158 20 C157 100 195 118 177 180Z" fill="url(#flame)"/>
   <path d="M1040 180 C1082 120 1050 86 1104 22 C1097 108 1150 119 1133 180 C1170 130 1168 82 1200 48 L1200 200Z" fill="url(#flame)"/>
-  <path d="M0 3199 C35 3134 15 3094 65 3049 C57 3124 105 3136 88 3199Z" fill="url(#flame)"/>
-  <path d="M1110 3199 C1148 3129 1120 3094 1175 3042 C1166 3124 1200 3138 1200 3199Z" fill="url(#flame)"/>
+  <path d="M0 3906 C35 3841 15 3801 65 3756 C57 3831 105 3843 88 3906Z" fill="url(#flame)"/>
+  <path d="M1110 3906 C1148 3836 1120 3801 1175 3749 C1166 3831 1200 3845 1200 3906Z" fill="url(#flame)"/>
 </g>
 </g>
 
 <g clip-path="url(#clip)">
-  <rect x="10" y="10" width="1180" height="3179" rx="20" fill="#0b090a"/>
+  <rect x="10" y="10" width="1180" height="3886" rx="20" fill="#0b090a"/>
   <rect x="10" y="10" width="1180" height="76" fill="url(#header)"/>
-  <rect x="10" y="10" width="1180" height="3179" fill="url(#grain)" opacity=".7"/>
+  <rect x="10" y="10" width="1180" height="3886" fill="url(#grain)" opacity=".7"/>
   <path d="M34 28 H1165" stroke="#ffb15c" stroke-opacity=".28" stroke-width="1"/>
   <path d="M34 68 H1165" stroke="#ffb15c" stroke-opacity=".25" stroke-width="1"/>
-  <text x="40" y="59" class="h" filter="url(#soft)">STRUMENTI E INTEGRAZIONI</text><text x="1160" y="57" class="c" text-anchor="end">35 funzioni</text>
+  <text x="40" y="59" class="h" filter="url(#soft)">STRUMENTI E INTEGRAZIONI</text><text x="1160" y="57" class="c" text-anchor="end">42 funzioni</text>
   <rect x="12" y="86" width="1176" height="46" fill="#19090b"/>
   <text x="52" y="115" class="th">FUNZIONE</text><text x="362" y="115" class="th">COSA FA</text>
   <rect x="12" y="132" width="1176" height="78" fill="#100d0e"/>
@@ -122,12 +122,26 @@
   <text x="52" y="2960" class="n">Condividi configurazione</text><text x="362" y="2960" class="d">Allega le tue impostazioni di BACKCORD alla conversazione aperta per un amico, senza</text><text x="362" y="2983" class="d">accessi né webhook; Importa configurazione condivisa su quel file mostra cosa cambia</text><text x="362" y="3006" class="d">prima di Applica.</text>
   <rect x="12" y="3028" width="1176" height="78" fill="#171112"/>
   <text x="52" y="3061" class="n">Salta le conferme</text><text x="362" y="3061" class="d">Eliminare un messaggio e bloccare qualcuno avvengono subito, senza la domanda di</text><text x="362" y="3084" class="d">conferma.</text>
-  <rect x="12" y="3106" width="1176" height="81" fill="#100d0e"/>
+  <rect x="12" y="3106" width="1176" height="78" fill="#100d0e"/>
   <text x="52" y="3139" class="n">Orologio mondiale</text><text x="362" y="3139" class="d">Un orologio nella barra del titolo con l'ora nei luoghi che scegli, ciascuno un nome e</text><text x="362" y="3162" class="d">la sua differenza da UTC.</text>
-  <path d="M340 86 V3189" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
+  <rect x="12" y="3184" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="3217" class="n">Laboratorio plugin</text><text x="362" y="3217" class="d">Un editor per scrivere e provare un plugin Luau su un BACKCORD finto, con messaggi,</text><text x="362" y="3240" class="d">comandi e timer inventati, prima di installarlo. Niente di quello che fa esce dal</text><text x="362" y="3263" class="d">laboratorio.</text>
+  <rect x="12" y="3285" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="3318" class="n">Modalità script</text><text x="362" y="3318" class="d">Permette a script e attività pianificate di usare la sessione salvata dalla riga di</text><text x="362" y="3341" class="d">comando: backcord cli guilds, dms, read, send e watch stampano JSON e finiscono con un</text><text x="362" y="3364" class="d">codice d'uscita.</text>
+  <rect x="12" y="3386" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="3419" class="n">Modalità senza finestra</text><text x="362" y="3419" class="d">Fa girare BACKCORD senza finestra, su un server sempre acceso: backcord --headless</text><text x="362" y="3442" class="d">tiene attivi la sessione, i plug-in personalizzati, il Ponte IRC e lo Specchio in</text><text x="362" y="3465" class="d">cartella, con un pannello web facoltativo.</text>
+  <rect x="12" y="3487" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="3520" class="n">Ponte IRC</text><text x="362" y="3520" class="d">Un piccolo server IRC su questo PC: qualsiasi client IRC vede i canali dei tuoi</text><text x="362" y="3543" class="d">server, i thread e i messaggi diretti, ci scrive e ne riceve la cronologia con /topic,</text><text x="362" y="3566" class="d">con regole che scartano o riscrivono i messaggi.</text>
+  <rect x="12" y="3588" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="3621" class="n">Specchio in cartella</text><text x="362" y="3621" class="d">I tuoi server e canali come cartelle: un file di testo messo nella cartella di un</text><text x="362" y="3644" class="d">canale viene inviato lì, ogni altro file come allegato, e i nuovi messaggi si</text><text x="362" y="3667" class="d">aggiungono al messages.log della cartella.</text>
+  <rect x="12" y="3689" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="3722" class="n">Gestione bot</text><text x="362" y="3722" class="d">Esegue i tuoi bot su questo PC da BACKCORD: ognuno con il suo comando, la cartella di</text><text x="362" y="3745" class="d">lavoro e l'ambiente, avviato a mano o con BACKCORD, riavviato quando va in crash, con</text><text x="362" y="3768" class="d">l'output salvato in un registro.</text>
+  <rect x="12" y="3790" width="1176" height="104" fill="#171112"/>
+  <text x="52" y="3823" class="n">Portale sviluppatori</text><text x="362" y="3823" class="d">Gestisce le tue applicazioni, i loro bot e i tuoi team come il portale sviluppatori di</text><text x="362" y="3846" class="d">Discord: crea, rinomina, sposta ed elimina applicazioni, rinomina un bot o reimpostane</text><text x="362" y="3869" class="d">il token, crea team e invita membri.</text>
+  <path d="M340 86 V3896" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
   <path d="M12 132 H1188" stroke="#b52a1c" stroke-opacity=".45"/>
   <g stroke="#64201b" stroke-opacity=".35" stroke-width="1">
-    <path d="M12 210 H1188 M12 288 H1188 M12 389 H1188 M12 490 H1188 M12 568 H1188 M12 669 H1188 M12 747 H1188 M12 848 H1188 M12 926 H1188 M12 1027 H1188 M12 1128 H1188 M12 1206 H1188 M12 1284 H1188 M12 1362 H1188 M12 1440 H1188 M12 1518 H1188 M12 1596 H1188 M12 1674 H1188 M12 1752 H1188 M12 1830 H1188 M12 1931 H1188 M12 2032 H1188 M12 2110 H1188 M12 2211 H1188 M12 2312 H1188 M12 2390 H1188 M12 2468 H1188 M12 2546 H1188 M12 2647 H1188 M12 2748 H1188 M12 2826 H1188 M12 2927 H1188 M12 3028 H1188 M12 3106 H1188"/>
+    <path d="M12 210 H1188 M12 288 H1188 M12 389 H1188 M12 490 H1188 M12 568 H1188 M12 669 H1188 M12 747 H1188 M12 848 H1188 M12 926 H1188 M12 1027 H1188 M12 1128 H1188 M12 1206 H1188 M12 1284 H1188 M12 1362 H1188 M12 1440 H1188 M12 1518 H1188 M12 1596 H1188 M12 1674 H1188 M12 1752 H1188 M12 1830 H1188 M12 1931 H1188 M12 2032 H1188 M12 2110 H1188 M12 2211 H1188 M12 2312 H1188 M12 2390 H1188 M12 2468 H1188 M12 2546 H1188 M12 2647 H1188 M12 2748 H1188 M12 2826 H1188 M12 2927 H1188 M12 3028 H1188 M12 3106 H1188 M12 3184 H1188 M12 3285 H1188 M12 3386 H1188 M12 3487 H1188 M12 3588 H1188 M12 3689 H1188 M12 3790 H1188"/>
   </g>
   <g fill="url(#gold)" opacity=".85" filter="url(#glow)">
     <path d="M31 159 l5 -8 l5 8 l-5 8Z"/>
@@ -165,16 +179,23 @@
     <path d="M31 2954 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 3055 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 3133 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3211 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3312 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3413 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3514 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3615 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3716 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3817 l5 -8 l5 8 l-5 8Z"/>
   </g>
-  <path d="M0 3188 C160 3164 220 3204 365 3184 S620 3164 770 3187 S1030 3209 1200 3174" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
+  <path d="M0 3895 C160 3871 220 3911 365 3891 S620 3871 770 3894 S1030 3916 1200 3881" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
 </g>
 
-<rect x="10" y="10" width="1180" height="3179" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
-<rect x="10" y="10" width="1180" height="3179" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
-<rect x="17" y="17" width="1166" height="3165" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
+<rect x="10" y="10" width="1180" height="3886" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
+<rect x="10" y="10" width="1180" height="3886" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
+<rect x="17" y="17" width="1166" height="3872" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
 
 <g fill="#ffb33f" filter="url(#glow)">
   <circle cx="27" cy="27" r="2.5"/><circle cx="1173" cy="27" r="2.5"/>
-  <circle cx="27" cy="3172" r="2.5"/><circle cx="1173" cy="3172" r="2.5"/>
+  <circle cx="27" cy="3879" r="2.5"/><circle cx="1173" cy="3879" r="2.5"/>
 </g>
 </svg>

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="4506" viewBox="0 0 1200 4506">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="4607" viewBox="0 0 1200 4607">
 <defs>
   <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
     <stop offset="0" stop-color="#8f0710"/>
@@ -32,7 +32,7 @@
     <circle cx="4" cy="8" r="1" fill="#ff6a24" opacity=".14"/>
     <circle cx="27" cy="29" r=".8" fill="#ffb34a" opacity=".12"/>
   </pattern>
-  <clipPath id="clip"><rect x="10" y="10" width="1180" height="4486" rx="20"/></clipPath>
+  <clipPath id="clip"><rect x="10" y="10" width="1180" height="4587" rx="20"/></clipPath>
   <style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.h{font-size:30px;font-weight:800;fill:#fff;letter-spacing:1px}.c{font-size:18px;font-weight:700;fill:#ffe3c8}.th{font-size:14px;font-weight:700;fill:#ff9a6a;letter-spacing:2px}.n{font-size:19px;font-weight:700;fill:#ff5a3c}.d{font-size:17px;fill:#ece4e1}</style>
 </defs>
 
@@ -40,18 +40,18 @@
 <g opacity=".65" filter="url(#glow)">
   <path d="M0 180 C35 130 12 95 58 45 C54 115 102 117 87 180 C127 130 116 84 158 20 C157 100 195 118 177 180Z" fill="url(#flame)"/>
   <path d="M1040 180 C1082 120 1050 86 1104 22 C1097 108 1150 119 1133 180 C1170 130 1168 82 1200 48 L1200 200Z" fill="url(#flame)"/>
-  <path d="M0 4506 C35 4441 15 4401 65 4356 C57 4431 105 4443 88 4506Z" fill="url(#flame)"/>
-  <path d="M1110 4506 C1148 4436 1120 4401 1175 4349 C1166 4431 1200 4445 1200 4506Z" fill="url(#flame)"/>
+  <path d="M0 4607 C35 4542 15 4502 65 4457 C57 4532 105 4544 88 4607Z" fill="url(#flame)"/>
+  <path d="M1110 4607 C1148 4537 1120 4502 1175 4450 C1166 4532 1200 4546 1200 4607Z" fill="url(#flame)"/>
 </g>
 </g>
 
 <g clip-path="url(#clip)">
-  <rect x="10" y="10" width="1180" height="4486" rx="20" fill="#0b090a"/>
+  <rect x="10" y="10" width="1180" height="4587" rx="20" fill="#0b090a"/>
   <rect x="10" y="10" width="1180" height="76" fill="url(#header)"/>
-  <rect x="10" y="10" width="1180" height="4486" fill="url(#grain)" opacity=".7"/>
+  <rect x="10" y="10" width="1180" height="4587" fill="url(#grain)" opacity=".7"/>
   <path d="M34 28 H1165" stroke="#ffb15c" stroke-opacity=".28" stroke-width="1"/>
   <path d="M34 68 H1165" stroke="#ffb15c" stroke-opacity=".25" stroke-width="1"/>
-  <text x="40" y="59" class="h" filter="url(#soft)">LETTURA DEI MESSAGGI</text><text x="1160" y="57" class="c" text-anchor="end">55 funzioni</text>
+  <text x="40" y="59" class="h" filter="url(#soft)">LETTURA DEI MESSAGGI</text><text x="1160" y="57" class="c" text-anchor="end">56 funzioni</text>
   <rect x="12" y="86" width="1176" height="46" fill="#19090b"/>
   <text x="52" y="115" class="th">FUNZIONE</text><text x="362" y="115" class="th">COSA FA</text>
   <rect x="12" y="132" width="1176" height="101" fill="#100d0e"/>
@@ -162,12 +162,14 @@
   <text x="52" y="4301" class="n">Dimensione sticker</text><text x="362" y="4301" class="d">Mostra gli sticker in chat alla grandezza che scegli invece di quella di Discord.</text>
   <rect x="12" y="4335" width="1176" height="78" fill="#171112"/>
   <text x="52" y="4368" class="n">Emote di Twitch</text><text x="362" y="4368" class="d">Mostra le emote di 7TV, BetterTTV e FrankerFaceZ come immagini dove un messaggio ne</text><text x="362" y="4391" class="d">nomina una, per esempio KEKW, e le propone quando scrivi :nome e nel selettore emoji.</text>
-  <rect x="12" y="4413" width="1176" height="81" fill="#100d0e"/>
+  <rect x="12" y="4413" width="1176" height="78" fill="#100d0e"/>
   <text x="52" y="4446" class="n">Filtro testo zalgo</text><text x="362" y="4446" class="d">Attenua il testo &quot;glitch&quot; con decine di accenti sovrapposti a ogni lettera, che invade</text><text x="362" y="4469" class="d">gli altri messaggi.</text>
-  <path d="M340 86 V4496" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
+  <rect x="12" y="4491" width="1176" height="104" fill="#171112"/>
+  <text x="52" y="4524" class="n">Anteprima pagina</text><text x="362" y="4524" class="d">Aggiunge Anteprima pagina sotto i link e i file HTML di un messaggio: titolo,</text><text x="362" y="4547" class="d">immagine, descrizione e primi paragrafi della pagina in una scheda, letti senza cookie</text><text x="362" y="4570" class="d">e senza mai eseguirne gli script.</text>
+  <path d="M340 86 V4597" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
   <path d="M12 132 H1188" stroke="#b52a1c" stroke-opacity=".45"/>
   <g stroke="#64201b" stroke-opacity=".35" stroke-width="1">
-    <path d="M12 233 H1188 M12 311 H1188 M12 389 H1188 M12 467 H1188 M12 545 H1188 M12 623 H1188 M12 701 H1188 M12 779 H1188 M12 857 H1188 M12 935 H1188 M12 1013 H1188 M12 1091 H1188 M12 1169 H1188 M12 1247 H1188 M12 1325 H1188 M12 1403 H1188 M12 1481 H1188 M12 1559 H1188 M12 1637 H1188 M12 1715 H1188 M12 1793 H1188 M12 1871 H1188 M12 1949 H1188 M12 2027 H1188 M12 2105 H1188 M12 2183 H1188 M12 2284 H1188 M12 2362 H1188 M12 2440 H1188 M12 2518 H1188 M12 2596 H1188 M12 2674 H1188 M12 2752 H1188 M12 2830 H1188 M12 2908 H1188 M12 2986 H1188 M12 3064 H1188 M12 3142 H1188 M12 3220 H1188 M12 3321 H1188 M12 3399 H1188 M12 3477 H1188 M12 3555 H1188 M12 3633 H1188 M12 3711 H1188 M12 3789 H1188 M12 3867 H1188 M12 3945 H1188 M12 4023 H1188 M12 4101 H1188 M12 4179 H1188 M12 4257 H1188 M12 4335 H1188 M12 4413 H1188"/>
+    <path d="M12 233 H1188 M12 311 H1188 M12 389 H1188 M12 467 H1188 M12 545 H1188 M12 623 H1188 M12 701 H1188 M12 779 H1188 M12 857 H1188 M12 935 H1188 M12 1013 H1188 M12 1091 H1188 M12 1169 H1188 M12 1247 H1188 M12 1325 H1188 M12 1403 H1188 M12 1481 H1188 M12 1559 H1188 M12 1637 H1188 M12 1715 H1188 M12 1793 H1188 M12 1871 H1188 M12 1949 H1188 M12 2027 H1188 M12 2105 H1188 M12 2183 H1188 M12 2284 H1188 M12 2362 H1188 M12 2440 H1188 M12 2518 H1188 M12 2596 H1188 M12 2674 H1188 M12 2752 H1188 M12 2830 H1188 M12 2908 H1188 M12 2986 H1188 M12 3064 H1188 M12 3142 H1188 M12 3220 H1188 M12 3321 H1188 M12 3399 H1188 M12 3477 H1188 M12 3555 H1188 M12 3633 H1188 M12 3711 H1188 M12 3789 H1188 M12 3867 H1188 M12 3945 H1188 M12 4023 H1188 M12 4101 H1188 M12 4179 H1188 M12 4257 H1188 M12 4335 H1188 M12 4413 H1188 M12 4491 H1188"/>
   </g>
   <g fill="url(#gold)" opacity=".85" filter="url(#glow)">
     <path d="M31 159 l5 -8 l5 8 l-5 8Z"/>
@@ -225,16 +227,17 @@
     <path d="M31 4295 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 4362 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 4440 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 4518 l5 -8 l5 8 l-5 8Z"/>
   </g>
-  <path d="M0 4495 C160 4471 220 4511 365 4491 S620 4471 770 4494 S1030 4516 1200 4481" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
+  <path d="M0 4596 C160 4572 220 4612 365 4592 S620 4572 770 4595 S1030 4617 1200 4582" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
 </g>
 
-<rect x="10" y="10" width="1180" height="4486" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
-<rect x="10" y="10" width="1180" height="4486" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
-<rect x="17" y="17" width="1166" height="4472" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
+<rect x="10" y="10" width="1180" height="4587" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
+<rect x="10" y="10" width="1180" height="4587" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
+<rect x="17" y="17" width="1166" height="4573" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
 
 <g fill="#ffb33f" filter="url(#glow)">
   <circle cx="27" cy="27" r="2.5"/><circle cx="1173" cy="27" r="2.5"/>
-  <circle cx="27" cy="4479" r="2.5"/><circle cx="1173" cy="4479" r="2.5"/>
+  <circle cx="27" cy="4580" r="2.5"/><circle cx="1173" cy="4580" r="2.5"/>
 </g>
 </svg>

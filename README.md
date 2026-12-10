@@ -68,7 +68,7 @@ Discord non vuole che tu faccia, e si accendono con un clic da **Impostazioni �
   camera virtuale, bitrate a piacere, scrittura finta e invisibile, azioni di massa…
 - **Plug-in tuoi**: carica plug-in in Luau scritti da te o da altri.
 
-## 🧰 Tutte le funzioni (561)
+## 🧰 Tutte le funzioni (580)
 
 Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 
@@ -457,6 +457,9 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Zoom per account** | Ogni account ha il suo zoom: cambiando account torna il livello che avevi impostato l'ultima volta con quello. |
 | **Disposizione libera** | Disponi la finestra (Impostazioni, Aspetto): lista server e lista canali a sinistra o a destra, insieme o separate, il pannello account in basso o in alto e il pannello vocale attaccato o staccato dalla parte opposta. Si vede subito, resta salvata e Ripristina torna alla disposizione di sempre. |
 | **Icone personalizzate** | Ogni icona di BACKCORD si può sostituire con un'immagine tua, PNG, JPG, WebP o GIF e PNG animati: ridimensionata e centrata da sola, animata se lo è l'immagine. Ripristina una icona o tutte. |
+| **Sfondo animato** | Pacchetti di shader GPU animati sotto tutta la finestra: onde di seta, aurora, bokeh, plasma o un campo stellare, con un limite di tempo per fotogramma. Con il rendering software, un'immagine ferma o lenta. |
+| **Skin Messenger** | Una skin in stile messenger: la lista dei messaggi diretti diventa una lista di contatti raggruppati per gruppi di amici e per stato, le conversazioni si aprono in piccole finestre a sé e il trillo fa tremare la finestra del tuo amico con un suono. |
+| **Discord retrò** | Discord com'era tra il 2015 e il 2018: i vecchi grigi e il blurple, icone rotonde, angoli più piccoli e il carattere più simile che BACKCORD ha, come tema da scegliere nei Temi. |
 
 </details>
 
@@ -579,6 +582,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Dimensione sticker** | Mostra gli sticker in chat alla grandezza che scegli invece di quella di Discord. |
 | **Emote di Twitch** | Mostra le emote di 7TV, BetterTTV e FrankerFaceZ come immagini dove un messaggio ne nomina una, per esempio KEKW, e le propone quando scrivi :nome e nel selettore emoji. |
 | **Filtro testo zalgo** | Attenua il testo "glitch" con decine di accenti sovrapposti a ogni lettera, che invade gli altri messaggi. |
+| **Anteprima pagina** | Aggiunge Anteprima pagina sotto i link e i file HTML di un messaggio: titolo, immagine, descrizione e primi paragrafi della pagina in una scheda, letti senza cookie e senza mai eseguirne gli script. |
 
 </details>
 
@@ -678,6 +682,12 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Diagnostica di rete** | Controlla se questa rete permette connessioni dirette, come serve a una diretta tra due persone: il tipo di NAT, se l'UDP è bloccato e il signaling, con un rapporto da copiare in una segnalazione. |
 | **Ritaglio stream** | Ritaglia uno stream che guardi su un'altra forma, come 4:3 o 21:9, o fino a riempire il riquadro, al posto delle bande ai lati. |
 | **Camera non specchiata** | Mostra la tua camera come la vedono gli altri, invece che ribaltata come in uno specchio. |
+| **Doppia chiamata** | Stai in due canali vocali insieme: il menu di un canale vocale offre Entra con il secondo account, che apre il tuo secondo account salvato in una finestra sua e lo fa entrare lì, silenziato se vuoi, mentre questo account resta nella sua chiamata. |
+| **Plugin VST sul microfono** | Applica plugin di effetti VST 2 (.dll) al tuo microfono nelle chiamate, nell'ordine che scegli: ognuno si può saltare, spostare e aprire nel suo editor, e conserva le sue impostazioni. |
+| **Chiamata silenziosa** | Mentre sei in chiamata con BACKCORD ridotto a icona o nell'area di notifica, il lavoro della sua finestra gira alla velocità di risparmio energetico di Windows e la memoria inutilizzata torna al sistema; la chiamata resta a piena velocità. Mostra quanto fa risparmiare. |
+| **Relay vocale** | Fa passare voce e video delle chiamate per il relay UDP di un proxy SOCKS5 dove la tua rete blocca i server vocali di Discord, come lo Xray di Tunnel VLESS, e va diretta se il relay non funziona. |
+| **Nascondi gli occhi** | Trova il tuo volto in ogni immagine della videocamera, su questo PC, e ti copre gli occhi con del rumore prima che qualcuno li veda; senza un volto in vista, mostra al suo posto un simbolo o un'immagine a tua scelta. |
+| **Condividi nel browser** | Mentre condividi lo schermo con Vai in diretta, fino a tre persone possono guardarlo anche in Chrome, Edge o Firefox da un link, senza account: sulla tua rete, o da fuori con una porta inoltrata. |
 
 </details>
 
@@ -720,6 +730,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Altri formati immagine** | La scheda di un allegato SVG, BMP, ICO o TIFF ha Espandi, che disegna l'immagine in chat invece di lasciarla come file da salvare. |
 | **Anteprime musicali** | Sotto un messaggio con un link Spotify, Apple Music, Deezer o Tidal, Riproduci anteprima fa sentire qui i 30 secondi di anteprima del brano. |
 | **Salva GIF Tenor come GIF** | gif invece del video che Discord riproduce. |
+| **Blocco pubblicità YouTube** | Toglie la pubblicità dal player di YouTube nei messaggi e in Watch Together, e riproduce su Invidious, oppure nel browser, un video che YouTube non lascia riprodurre su altri siti. |
 
 </details>
 
@@ -839,6 +850,13 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Condividi configurazione** | Allega le tue impostazioni di BACKCORD alla conversazione aperta per un amico, senza accessi né webhook; Importa configurazione condivisa su quel file mostra cosa cambia prima di Applica. |
 | **Salta le conferme** | Eliminare un messaggio e bloccare qualcuno avvengono subito, senza la domanda di conferma. |
 | **Orologio mondiale** | Un orologio nella barra del titolo con l'ora nei luoghi che scegli, ciascuno un nome e la sua differenza da UTC. |
+| **Laboratorio plugin** | Un editor per scrivere e provare un plugin Luau su un BACKCORD finto, con messaggi, comandi e timer inventati, prima di installarlo. Niente di quello che fa esce dal laboratorio. |
+| **Modalità script** | Permette a script e attività pianificate di usare la sessione salvata dalla riga di comando: backcord cli guilds, dms, read, send e watch stampano JSON e finiscono con un codice d'uscita. |
+| **Modalità senza finestra** | Fa girare BACKCORD senza finestra, su un server sempre acceso: backcord --headless tiene attivi la sessione, i plug-in personalizzati, il Ponte IRC e lo Specchio in cartella, con un pannello web facoltativo. |
+| **Ponte IRC** | Un piccolo server IRC su questo PC: qualsiasi client IRC vede i canali dei tuoi server, i thread e i messaggi diretti, ci scrive e ne riceve la cronologia con /topic, con regole che scartano o riscrivono i messaggi. |
+| **Specchio in cartella** | I tuoi server e canali come cartelle: un file di testo messo nella cartella di un canale viene inviato lì, ogni altro file come allegato, e i nuovi messaggi si aggiungono al messages.log della cartella. |
+| **Gestione bot** | Esegue i tuoi bot su questo PC da BACKCORD: ognuno con il suo comando, la cartella di lavoro e l'ambiente, avviato a mano o con BACKCORD, riavviato quando va in crash, con l'output salvato in un registro. |
+| **Portale sviluppatori** | Gestisce le tue applicazioni, i loro bot e i tuoi team come il portale sviluppatori di Discord: crea, rinomina, sposta ed elimina applicazioni, rinomina un bot o reimpostane il token, crea team e invita membri. |
 
 </details>
 
@@ -868,6 +886,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Trofei** | Trofei da Bronzo a Platino per quello che fai in BACKCORD: messaggi, tempo in chiamata, giorni di fila. |
 | **Messaggi animati** | /typewriter testo, /eyes e /animate uno \| due \| tre inviano un messaggio e lo modificano passo dopo passo, come una piccola animazione. |
 | **Roulette delle GIF** | Scrivi /gifroulette (o /roulette) da solo e premi Invio: al suo posto viene inviata una delle tue GIF preferite, scelta a caso. |
+| **Giochi rilassanti** | Piccoli giochi che vanno da soli: un giardino che cresce mentre sei via, una pesca rilassante con una collezione di pesci, un acquario e un camino da guardare. I progressi restano su questo PC. |
 
 </details>
 
