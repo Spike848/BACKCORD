@@ -1044,6 +1044,52 @@ badges, which the profile's `Look` (`crates/backcord-iced/src/profile/look.rs`)
 takes for the card, the full profile, the account's own card and the
 profile editor's preview, made again when the settings change.
 
+## LarpCord
+
+LarpCord, after Illegalcord's plugin, edits how this computer shows the
+account's own profile, for each Discord account signed in or kept, in one
+panel opened by the pencil on the title bar, by the Inbox. Nothing of it
+reaches Discord: it's kept in `layout.json` (`larpcord_profiles`, by user
+id, and `larpcord_saved`) and makes no request of its own.
+
+The panel, top to bottom: the account, the saved profiles (newest first,
+one chosen loads into the form, Delete forgets it), a preview card (banner,
+avatar with its decoration, the name with a Client-side pill and an
+Imported one, the username and the bio), then the username, display name,
+avatar (an `https://` link or a picture file, kept as `file://` and its
+path), Simulate Nitro with the banner and two profile colours (the second
+makes a gradient), bio, pronouns, creation date (`YYYY-MM-DD`), the email
+and phone My Account shows, the badges by public flag, the evolving Nitro
+badge (1 to 72 months, Bronze to Opal; one chosen turns Nitro on), the
+special badges (Quest, Orbs, the old username, gifting level and the
+gifting tiers), the boost badge, the decoration and effect (from those the
+Shop showed) and the connections (Website, X, GitHub, YouTube, Twitch,
+Spotify, TikTok, Reddit, Steam, Bluesky, PayPal, with an optional
+`https://` link). Save keeps it and turns it on for that account, Reset
+forgets it and turns it off.
+
+The name, username, avatar and decoration go through `Names`
+(`backcord_discord::larp`), so the messages, the member list, calls and the
+account's snapshot show them; the account panel, Switch Accounts and My
+Account's username, email and phone take them in the window; the profile's
+`Look` dresses one's own profile (`larpcord::dressed`) and shows the
+badges chosen, with Badge Spoofer's pictures, and words for those it has
+none of (Orbs, the old username, the gifting badges). The pictures chosen
+are the only outside addresses BACKCORD downloads for it, and a
+`file://` one only while LarpCord shows it.
+
+A person's menu (not one's own) offers Import Profile into LarpCord, which
+makes their profile as BACKCORD knows it (their name, username, avatar,
+and once their profile came its bio, pronouns, banner, colours, badges,
+effect and connections) this account's, keeping its email and phone; Save
+Profile, which keeps it among the saved profiles; and, while this account's
+profile is theirs, Remove LarpCord Import. A profile not yet fetched is
+opened as a click on them would, and the rest follows as it comes.
+
+While Stream Proof is on, everything shows as it really is except the
+email and phone, whose stand-ins stay so the real ones never show on
+stream.
+
 ## Profile effects
 
 A profile names the effect its person equips, `profile_effect: {id,

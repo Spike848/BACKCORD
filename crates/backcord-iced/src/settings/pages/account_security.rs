@@ -332,7 +332,16 @@ impl<'a> Page<'a> {
             )
             .into()
         };
-        let username = self.cx.app.own_username();
+        let me = self.cx.state.discord_user.as_deref().unwrap_or_default();
+        // LarpCord: the username, email and phone this computer shows; the
+        // email and phone stay while Stream Proof is on, so the real ones
+        // never show on stream.
+        let larp = crate::larpcord::shown_in(&self.cx.layout.prefs, me);
+        let (fake_email, fake_phone) = crate::larpcord::contact(me);
+        let username = larp
+            .map(|larp| larp.username.trim().to_owned())
+            .filter(|username| !username.is_empty())
+            .unwrap_or_else(|| self.cx.app.own_username());
         let username = if username.is_empty() {
             self.cx.account.name.clone()
         } else {
@@ -348,6 +357,7 @@ impl<'a> Page<'a> {
         let email_row = {
             let mut ends: Vec<Element<'a, Message>> = vec![];
             let value = match info.map(|info| info.email.as_deref()) {
+                _ if fake_email.is_some() => fake_email.unwrap_or_default(),
                 None => loading(),
                 Some(None) => tr("You haven't added an email yet.").to_owned(),
                 Some(Some(email)) => {
@@ -372,6 +382,10 @@ impl<'a> Page<'a> {
         let phone_row = {
             let mut ends: Vec<Element<'a, Message>> = vec![];
             let value = match info.map(|info| info.phone.as_deref()) {
+                _ if fake_phone.is_some() => {
+                    ends.push(button("Edit", Kind::Plain, AccountDialog::Phone));
+                    fake_phone.unwrap_or_default()
+                }
                 None => loading(),
                 Some(None) => {
                     ends.push(button("Add", Kind::Plain, AccountDialog::Phone));

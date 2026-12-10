@@ -118,6 +118,8 @@ pub enum Event {
     Help,
     /// Focus Mode's button, by the Inbox: the server rail hidden or back.
     Focus,
+    /// LarpCord's pencil, by the Inbox: its panel opens or closes.
+    LarpCord,
     /// Stream Proof's button, by the Inbox.
     StreamProof,
     /// The channel tabs across the middle (`tabs.rs`).
@@ -457,6 +459,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::none()
         }
         Event::StreamProof => app.stream_proof_event(crate::stream_proof::Event::Toggle),
+        Event::LarpCord => crate::larpcord::update(app, crate::larpcord::Event::Open),
         Event::Tabs(_) if !crate::signin::workspace(app) || app.win.settings.is_open() => {
             Task::none()
         }
@@ -882,42 +885,20 @@ pub fn window_bar(app: &App) -> Option<Element<'_, Message>> {
                 BarSize::Tool,
             ));
         }
-        let focus = app.layout.focus_view;
-        right = right.push(
-            tools
-                .push(bar_button(
-                    app,
-                    Icon::Meditate,
-                    if focus {
-                        backcord_iced_kit::i18n::tr("Leave Focus View")
-                    } else {
-                        backcord_iced_kit::i18n::tr("Focus View")
-                    },
-                    Some(Event::Focus),
-                    focus,
-                    BarSize::Tool,
-                ))
-                .push(bar_button(
-                    app,
-                    Icon::Inbox,
-                    backcord_iced_kit::i18n::tr("Inbox"),
-                    Some(Event::Inbox),
-                    app.inbox.is_some(),
-                    BarSize::Tool,
-                ))
-                .push(bar_button(
-                    app,
-                    Icon::Help,
-                    backcord_iced_kit::i18n::tr("Help"),
-                    Some(Event::Help),
-                    false,
-                    BarSize::Tool,
-                ))
-                .padding(iced::Padding {
-                    right: 11.5,
-                    ..iced::Padding::ZERO
-                }),
-        );
+        for (icon, label, event, lit) in bar_tools(app) {
+            tools = tools.push(bar_button(
+                app,
+                icon,
+                label,
+                Some(event),
+                lit,
+                BarSize::Tool,
+            ));
+        }
+        right = right.push(tools.padding(iced::Padding {
+            right: 11.5,
+            ..iced::Padding::ZERO
+        }));
     }
     let maximized = app.shell.maximized;
     right = right
@@ -999,6 +980,36 @@ impl BarSize {
 
 /// A button in the bar's own row: a glyph on a 4 px rounded ground, its
 /// label in a tip below.
+/// The title bar's tools at its right, after the readouts and Stream
+/// Proof's: Focus View, LarpCord's pencil while it's shown, the Inbox and
+/// Help, each with its icon, its tip, what a click does and whether it's
+/// lit.
+pub(crate) fn bar_tools(app: &App) -> Vec<(Icon, &'static str, Event, bool)> {
+    let tr = backcord_iced_kit::i18n::tr;
+    let focus = app.layout.focus_view;
+    let mut tools = vec![(
+        Icon::Meditate,
+        if focus {
+            tr("Leave Focus View")
+        } else {
+            tr("Focus View")
+        },
+        Event::Focus,
+        focus,
+    )];
+    if crate::larpcord::button_shown(&app.layout.prefs) {
+        tools.push((
+            Icon::Pencil,
+            tr("LarpCord"),
+            Event::LarpCord,
+            app.larpcord.open,
+        ));
+    }
+    tools.push((Icon::Inbox, tr("Inbox"), Event::Inbox, app.inbox.is_some()));
+    tools.push((Icon::Help, tr("Help"), Event::Help, false));
+    tools
+}
+
 fn bar_button<'a>(
     app: &'a App,
     icon: Icon,

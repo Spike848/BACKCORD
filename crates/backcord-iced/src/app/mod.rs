@@ -169,6 +169,8 @@ pub struct App {
     pub devtools: crate::devtools::DevTools,
     /// Parla con Loquendo's panel, Ctrl+Shift+L's (`tts_panel.rs`).
     pub tts_panel: crate::tts_panel::Panel,
+    /// LarpCord's panel, the title bar's pencil's (`larpcord.rs`).
+    pub larpcord: crate::larpcord::Panel,
     /// Safe Mode, the culprit finder's search and whether Keep Awake in
     /// Calls holds the system awake (`sysplus_safe.rs`).
     pub sysplus: crate::sysplus_safe::State,
@@ -400,6 +402,7 @@ impl App {
         backcord_core::security::set_clean_delete(layout.prefs.clean_delete.unwrap_or(true));
         crate::settings::apply_av(&layout.prefs);
         crate::settings::apply_local_decoration(&layout.prefs);
+        crate::larpcord::apply(&layout.prefs, false);
         crate::settings::timed_messages(&layout.prefs);
         crate::settings::apply_composing(&layout.prefs);
         crate::settings::apply_compose_plus(&layout.prefs);
@@ -557,6 +560,7 @@ impl App {
             overlay: Default::default(),
             devtools: Default::default(),
             tts_panel: Default::default(),
+            larpcord: Default::default(),
             sysplus: Default::default(),
             mp2: Default::default(),
             mp6: Default::default(),
@@ -739,6 +743,7 @@ impl App {
             }
             Message::DevTools(event) => crate::devtools::update(self, event),
             Message::TtsPanel(event) => crate::tts_panel::update(self, event),
+            Message::LarpCord(event) => crate::larpcord::update(self, event),
             Message::SysplusSafe(event) => crate::sysplus_safe::update(self, event),
             Message::ChatWin(event) => crate::chatwin::update(self, event),
             Message::Link(link, at) => crate::links::follow_link(self, &link, at),

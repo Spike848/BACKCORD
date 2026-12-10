@@ -93,6 +93,9 @@ impl App {
             return self.set_stream_proof(false);
         }
         let hidden = self.stream_proof.active && prefs.stream_proof_blackout.unwrap_or(false);
+        // LarpCord shows the real profiles while it's on, but for the
+        // email and phone.
+        let larpcord = crate::larpcord::refresh(self);
         self.measure(&crate::app::Messages::default(), true);
         self.dirty = true;
         let capture = match self.shell.window {
@@ -102,7 +105,7 @@ impl App {
             .discard(),
             None => Task::none(),
         };
-        Task::batch([capture, self.ask()])
+        Task::batch([capture, larpcord, self.ask()])
     }
 
     /// Auto Stream Proof: on as this account goes live, off as it stops.

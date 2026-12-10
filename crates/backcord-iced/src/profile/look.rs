@@ -128,6 +128,11 @@ pub struct Look {
     /// look is made for when they change.
     pub badges: Vec<chat::ProfileBadge>,
     pub spoofer: backcord_core::badge_spoofer::BadgeSpoofer,
+    /// The view the core shared, which `view` shows as LarpCord dresses
+    /// it on one's own, and LarpCord's count of changes it was made with:
+    /// a new look is made when either changes.
+    pub source: Arc<ProfileView>,
+    pub larp: u64,
 }
 
 /// One of someone's activities, written out for its card.
@@ -172,6 +177,10 @@ impl Look {
         choices: &[MenuChoice],
         link: u32,
     ) -> Self {
+        // LarpCord: one's own profile as this computer shows it.
+        let source = view.clone();
+        let larp = crate::larpcord::generation();
+        let view = &crate::larpcord::dressed(view).unwrap_or_else(|| view.clone());
         let profile = &view.profile;
         // Matrix IDs start with `@`; Discord user ids are numbers.
         let discord = !profile.id.is_empty() && !profile.id.starts_with('@');
@@ -283,18 +292,29 @@ impl Look {
                         .unwrap_or(Presence::Offline)
                 })
                 .collect(),
-            badges: match state.shown_badges(profile) {
-                std::borrow::Cow::Borrowed(badges) => badges.to_vec(),
-                // Badge Spoofer's are worded in English: the client's own.
-                std::borrow::Cow::Owned(badges) => badges
+            badges: match crate::larpcord::badges(&profile.id) {
+                Some(badges) => badges
                     .into_iter()
                     .map(|mut badge| {
                         badge.description = backcord_iced_kit::i18n::t(&badge.description);
                         badge
                     })
                     .collect(),
+                None => match state.shown_badges(profile) {
+                    std::borrow::Cow::Borrowed(badges) => badges.to_vec(),
+                    // Badge Spoofer's are worded in English: the client's own.
+                    std::borrow::Cow::Owned(badges) => badges
+                        .into_iter()
+                        .map(|mut badge| {
+                            badge.description = backcord_iced_kit::i18n::t(&badge.description);
+                            badge
+                        })
+                        .collect(),
+                },
             },
             spoofer: state.badge_spoofer,
+            source,
+            larp,
             view: view.clone(),
             relation,
             live,

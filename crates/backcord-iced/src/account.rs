@@ -159,7 +159,7 @@ pub fn account(state: &AppState) -> Account {
             _ => Presence::Online,
         })
     };
-    Account {
+    let mut account = Account {
         name: name.to_owned(),
         username: state.account_username.clone().unwrap_or_default(),
         avatar: state.account_avatar.clone(),
@@ -198,7 +198,10 @@ pub fn account(state: &AppState) -> Account {
         } else {
             Dot::Offline
         },
-    }
+    };
+    // LarpCord: the profile this computer shows the account with.
+    crate::larpcord::dress_account(&mut account, state.discord_user.as_deref());
+    account
 }
 
 /// What's done on the card.

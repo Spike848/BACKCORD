@@ -245,7 +245,7 @@ fn shrunk(path: &std::path::Path, limit: u64, folder: &std::path::Path) -> Optio
     };
     let made = made
         .inspect_err(|error| {
-            tracing::warn!(error = format!("{error:#}"), "could not compress a file")
+            tracing::warn!(error = format!("{error:#}"), "could not compress a file");
         })
         .ok()?;
     let stamp = std::time::SystemTime::now()

@@ -622,6 +622,7 @@ fn account_card_sync(app: &mut App, link: u32) -> bool {
     if let Some((kept, shown)) = &app.profiles.account
         && Arc::ptr_eq(kept, profile)
         && shown.look.spoofer == state.badge_spoofer
+        && shown.look.larp == crate::larpcord::generation()
     {
         return false;
     }
@@ -706,7 +707,8 @@ fn make_shown(
     let view = view?;
     // The core shares a view while it stays the same.
     let same = |shown: &Shown| {
-        Arc::ptr_eq(&shown.look.view, view)
+        Arc::ptr_eq(&shown.look.source, view)
+            && shown.look.larp == crate::larpcord::generation()
             && shown.look.relation == app.state.relation(&view.profile.id)
             && shown.look.live == live
             && shown.look.spoofer == app.state.badge_spoofer

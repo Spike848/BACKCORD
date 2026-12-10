@@ -1340,11 +1340,26 @@ pub(crate) fn badge_rows<'a>(ctx: crate::ctx::Ctx<'a>, shown: &'a Shown) -> Elem
     for (row_at, chunk) in shown.look.badges.chunks(per_row).enumerate() {
         let mut pill = row![].spacing(2);
         for (column_at, badge) in chunk.iter().enumerate() {
-            let picture: Element<'a, Message> =
-                match crate::profile::profile_picture(ctx, shown, &badge.icon, 20, 20, false) {
-                    Some(picture) => Pic::square(picture, 20.0).into(),
-                    None => Space::new().width(20).height(20).into(),
-                };
+            let picture: Element<'a, Message> = match crate::larpcord::text_badge(badge) {
+                // LarpCord's badges BACKCORD has no picture of: their words.
+                Some(words) => container(
+                    text(words)
+                        .size(11)
+                        .font(crate::fonts::BOLD)
+                        .color(ctx.look.theme.text)
+                        .wrapping(iced::widget::text::Wrapping::None),
+                )
+                .padding([0, 3])
+                .height(20)
+                .align_y(Alignment::Center)
+                .into(),
+                None => {
+                    match crate::profile::profile_picture(ctx, shown, &badge.icon, 20, 20, false) {
+                        Some(picture) => Pic::square(picture, 20.0).into(),
+                        None => Space::new().width(20).height(20).into(),
+                    }
+                }
+            };
             let face = crate::badge_directory::opens(picture, user, row_at * per_row + column_at);
             // A badge that levels up has Discord's card for a tooltip,
             // after the pointer rests on it, as Discord's waits.

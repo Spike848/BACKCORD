@@ -338,7 +338,7 @@ impl App {
 
     /// A preference others show changed: the root does its part, then each
     /// screen open hears of it.
-    fn changed(&mut self, pref: Pref) -> Task<Message> {
+    pub(crate) fn changed(&mut self, pref: Pref) -> Task<Message> {
         let mut task = Task::none();
         match pref {
             Pref::Clock | Pref::Rows => {

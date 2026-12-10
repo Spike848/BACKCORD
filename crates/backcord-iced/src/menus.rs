@@ -391,6 +391,9 @@ pub enum MenuAct {
     Mq7Sound,
     /// A row of the "mq8b" plug-ins', by its `key` (`mq8b::menu_act`).
     Mq8b,
+    /// LarpCord's rows in a person's menu, by the row's `key`
+    /// (`larpcord::menu_act`).
+    LarpCord,
 }
 
 #[derive(Clone)]
@@ -1280,6 +1283,7 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
         }
         MenuAct::Mq7Sound => crate::mq7::menu_act(app, &row.key, focus),
         MenuAct::Mq8b => crate::mq8b::menu_act(app, &row.key, focus),
+        MenuAct::LarpCord => crate::larpcord::menu_act(app, &row.key, focus),
         MenuAct::TogglePinTab | MenuAct::CloseTab => {
             let index = row.key.parse().unwrap_or(usize::MAX);
             let event = if row.act == MenuAct::CloseTab {
@@ -1795,6 +1799,7 @@ pub fn act(
         | MenuAct::Mp3Label
         | MenuAct::Mq7Sound
         | MenuAct::Mq8b
+        | MenuAct::LarpCord
         | MenuAct::RemoveReactions
         | MenuAct::Remind
         // A section's header, which `choose` unfolds.

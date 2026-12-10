@@ -461,6 +461,9 @@ impl App {
         if let Some(dialog) = crate::mq5_compare::view(&self.mq5.compare, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::Mq5Compare), dialog));
         }
+        if let Some(dialog) = crate::larpcord::view(&self.larpcord, self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::LarpCord), dialog));
+        }
         if let Some(dialog) = crate::mq8b::view(&self.mq8b, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::Mq8b), dialog));
         }

@@ -1006,15 +1006,21 @@ impl<'a> View<'a> {
                 iced::widget::tooltip::Position::Top,
             )
         });
+        // LarpCord: the name and avatar this computer shows it with.
+        let larp = crate::larpcord::shown_in(&self.cx.layout.prefs, &saved.id);
+        let name = larp
+            .map(|larp| larp.display_name.trim())
+            .filter(|name| !name.is_empty())
+            .unwrap_or(saved.name.as_str());
+        let avatar = larp
+            .map(|larp| larp.avatar.trim())
+            .filter(|avatar| !avatar.is_empty())
+            .or(saved.avatar.as_deref());
         let line = row![
-            self.cx.face(crate::pictures::Face::new(
-                saved.avatar.as_deref(),
-                &saved.name,
-                24.0
-            )),
+            self.cx.face(crate::pictures::Face::new(avatar, name, 24.0)),
             // A long name is cut at the buttons, not drawn over them.
             container(
-                text(saved.name.as_str())
+                text(name)
                     .size(16)
                     .color(theme.secondary)
                     .wrapping(text::Wrapping::None),

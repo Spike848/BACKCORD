@@ -595,6 +595,7 @@ mod editor;
 mod emojiplus;
 mod favorites;
 mod header;
+mod larpcord;
 mod link_dialogs;
 mod localedit;
 mod media;

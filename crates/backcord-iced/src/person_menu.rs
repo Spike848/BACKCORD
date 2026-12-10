@@ -212,6 +212,8 @@ pub fn open_person_menu(
     rows.extend(crate::server_plugins::person_rows(app, user));
     // Place Sounds: their own notification sound.
     rows.extend(crate::mq7::sound_rows(&app.layout.prefs, user));
+    // LarpCord: their profile, imported or saved.
+    rows.extend(crate::larpcord::person_rows(app, user));
     if rows.is_empty() {
         return Task::none();
     }

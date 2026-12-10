@@ -6749,9 +6749,12 @@ impl Discord {
     }
 
     async fn fetch(&self, url: &str, limit: usize, queued: bool) -> Result<Vec<u8>> {
-        // Local Edits: a server's icon or banner chosen from this PC.
+        // Local Edits: a server's icon or banner chosen from this PC;
+        // LarpCord: a picture chosen from it for one's own profile.
         if url.starts_with(crate::localedit::FILE) {
-            let path = crate::localedit::local_file(url).context("not a local picture")?;
+            let path = crate::localedit::local_file(url)
+                .or_else(|| crate::larp::local_file(url))
+                .context("not a local picture")?;
             let bytes = tokio::fs::read(path).await?;
             anyhow::ensure!(bytes.len() <= limit, "the picture is too large");
             return Ok(bytes);

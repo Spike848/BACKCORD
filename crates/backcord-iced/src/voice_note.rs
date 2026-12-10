@@ -142,7 +142,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                         .and_then(|made| made);
                     made.transpose()
                 },
-                move |made| message(Event::FromFileDone(room.clone(), made)),
+                move |made| message(Event::FromFileDone(room, made)),
             )
         }
         Event::FromFileDone(room, made) => {

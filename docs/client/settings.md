@@ -712,6 +712,11 @@ Local Blur and Auto Stream Proof on:
   and boost level in rows of choices, and scrolls in a short window. They
   reach the core as `Action::SpoofBadges` (`Prefs::badge_spoofer`), at
   start too; see [Badge Spoofer](../discord/people.md#badge-spoofer).
+- LarpCord (`larpcord`, on by default, and `larpcord_button`, on, for
+  its dialog's Show the pencil button): the pencil on the title bar, by
+  the Inbox, opens its panel; each account's profile is kept in
+  `larpcord_profiles` and the saved ones in `larpcord_saved`; see
+  [LarpCord](../discord/people.md#larpcord).
 - Screen Share Alert (`screen_share_alert`): a notification when someone
   in this account's call starts sharing their screen (`call_sounds`).
   Silent Calls (`silent_calls`): starting a DM or group call rings no one.

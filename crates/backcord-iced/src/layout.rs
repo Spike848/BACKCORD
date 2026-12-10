@@ -1066,6 +1066,14 @@ pub struct Prefs {
     pub local_decoration_on: Option<bool>,
     /// Local Decoration's SKU.
     pub local_decoration: Option<String>,
+    /// LarpCord (on unless turned off) and its pencil on the title bar, by
+    /// the Inbox (shown unless turned off); each account's local profile,
+    /// by its user id; and the profiles saved, newest first
+    /// (`larpcord.rs`).
+    pub larpcord: Option<bool>,
+    pub larpcord_button: Option<bool>,
+    pub larpcord_profiles: std::collections::BTreeMap<String, crate::larpcord::Larp>,
+    pub larpcord_saved: Vec<crate::larpcord::Saved>,
     pub role_colors_everywhere: Option<bool>,
     /// Messages' Code block colours (on unless turned off) and Markdown
     /// Tables (off unless turned on).

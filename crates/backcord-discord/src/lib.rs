@@ -43,6 +43,7 @@ pub mod inbound;
 pub mod interactions;
 pub mod inventory;
 pub mod invite;
+pub mod larp;
 pub mod level;
 pub mod limits;
 pub mod link;

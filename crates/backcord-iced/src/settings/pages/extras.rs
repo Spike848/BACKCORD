@@ -32,6 +32,7 @@ pub enum Extra {
     RelationshipNotifier,
     FakeNitro,
     BadgeSpoofer,
+    LarpCord,
     AutoDelete,
     AutoBump,
     AutoVoiceStatus,
@@ -942,9 +943,10 @@ impl PluginGroup {
             | Pref::CustomActivity(..)
             | Pref::MusicPresence(..)
             | Pref::StatusCycler(..) => PluginGroup::Activity,
-            Pref::FakeNitro(..) | Pref::BadgeSpoofer(..) | Pref::LocalDecoration(..) => {
-                PluginGroup::Profile
-            }
+            Pref::FakeNitro(..)
+            | Pref::BadgeSpoofer(..)
+            | Pref::LocalDecoration(..)
+            | Pref::LarpCord(..) => PluginGroup::Profile,
             Pref::AccountWindows(..)
             | Pref::ChatWin(..)
             | Pref::LinkCheck(..)
@@ -1099,6 +1101,7 @@ impl<'a> Page<'a> {
         let quote_image = prefs.quote_image.unwrap_or(false);
         let timed = prefs.timed_messages.unwrap_or(false);
         let local_decoration = prefs.local_decoration_on.unwrap_or(false);
+        let larpcord = crate::larpcord::on(prefs);
         let role_colors = prefs.role_colors_everywhere.unwrap_or(false);
         let voice_narrator = prefs.voice_narrator.unwrap_or(false);
         let voice_stats = prefs.voice_stats.unwrap_or(false);
@@ -1691,6 +1694,13 @@ impl<'a> Page<'a> {
                 fake_nitro,
                 Pref::FakeNitro(!fake_nitro),
                 Some(Extra::FakeNitro),
+            ),
+            self.plugin(
+                tr("LarpCord"),
+                tr("One panel, from the pencil by the Inbox, for how your own account shows on this computer: name, avatar, banner, bio, colours, badges, connections, email and phone, for each account. A person's menu imports their profile. Nothing is sent to Discord; Stream Proof shows the real profile but for the email and phone."),
+                larpcord,
+                Pref::LarpCord(!larpcord),
+                Some(Extra::LarpCord),
             ),
             self.plugin(
                 tr("Badge Spoofer"),
@@ -3235,6 +3245,35 @@ impl<'a> Page<'a> {
                     ),
                 ],
             ),
+            Extra::LarpCord => {
+                let button = prefs.larpcord_button.unwrap_or(true);
+                (
+                    tr("LarpCord"),
+                    tr(
+                        "How your own account shows on this computer, edited in one panel. Nothing is sent to Discord.",
+                    ),
+                    vec![
+                        switch(
+                            tr("Show the pencil button"),
+                            button,
+                            Some(pref(Pref::LarpCordButton(!button))),
+                        )
+                        .description(tr(
+                            "A pencil on the title bar, by the Inbox, opens the LarpCord panel.",
+                        ))
+                        .view(look),
+                        form::buttons(vec![
+                            action(
+                                theme,
+                                tr("Open LarpCord"),
+                                Kind::Primary,
+                                Some(Message::LarpCord(crate::larpcord::Event::Open)),
+                            )
+                            .into(),
+                        ]),
+                    ],
+                )
+            }
             Extra::StreamProof => {
                 let blackout = prefs.stream_proof_blackout.unwrap_or(false);
                 let blur = prefs.stream_proof_blur.unwrap_or(true);

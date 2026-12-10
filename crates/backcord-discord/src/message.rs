@@ -2247,7 +2247,9 @@ impl Names {
     /// [`Names::roles`] or [`Names::render`] give may have.
     pub fn version(&self) -> u64 {
         // What the people plug-ins show changes it too.
-        self.version.wrapping_add(crate::people_plus::generation())
+        self.version
+            .wrapping_add(crate::people_plus::generation())
+            .wrapping_add(crate::larp::generation())
     }
 
     pub fn learn_user(&mut self, user: &Value) {
@@ -2602,12 +2604,16 @@ impl Names {
     fn user_name_of(&self, user: &str) -> Option<&str> {
         let user = id(user)?;
         self.touch(user);
-        crate::local_names::get(user).or_else(|| self.users.get(&user).map(String::as_str))
+        // LarpCord: the name this computer shows one of its accounts with.
+        crate::larp::name(user)
+            .or_else(|| crate::local_names::get(user))
+            .or_else(|| self.users.get(&user).map(String::as_str))
     }
 
     /// A user's username, such as `ann`.
     pub fn username(&self, user: &str) -> Option<&str> {
-        self.usernames.get(&id(user)?).map(String::as_str)
+        let user = id(user)?;
+        crate::larp::username(user).or_else(|| self.usernames.get(&user).map(String::as_str))
     }
 
     /// A member's nickname in a server, when they set one.
@@ -2620,7 +2626,9 @@ impl Names {
 
     fn nickname_of(&self, guild: &str, user: &str) -> Option<&str> {
         let key = member_key(guild, user)?;
-        crate::local_names::get(key.1).or_else(|| self.nicknames.get(&key).map(String::as_str))
+        crate::larp::name(key.1)
+            .or_else(|| crate::local_names::get(key.1))
+            .or_else(|| self.nicknames.get(&key).map(String::as_str))
     }
 
     pub fn name(&self, guild: &str, user: &str) -> Option<&str> {
@@ -2633,7 +2641,8 @@ impl Names {
     fn name_of(&self, guild: &str, user: &str) -> Option<&str> {
         let user_id = id(user)?;
         self.touch(user_id);
-        if let Some(local) = crate::local_names::get(user_id) {
+        if let Some(local) = crate::larp::name(user_id).or_else(|| crate::local_names::get(user_id))
+        {
             return Some(local);
         }
         id(guild)
@@ -2645,6 +2654,10 @@ impl Names {
     /// The address of the avatar Discord shows for a user: their server
     /// avatar in `guild`, else their own, else a default one.
     pub fn avatar(&self, guild: Option<&str>, user: &str) -> String {
+        // LarpCord: the avatar this computer shows one of its accounts with.
+        if let Some(larp) = crate::larp::avatar(user) {
+            return larp;
+        }
         // Disguise: the avatar of the person they show as; User PFP and
         // Edit Users: the one chosen here for them.
         let disguised = crate::people_plus::disguise(user);
@@ -2689,8 +2702,11 @@ impl Names {
     pub fn decoration_sku(&self, guild: Option<&str>, user: &str) -> Option<Id> {
         let user_id = id(user)?;
         self.touch(user_id);
-        // Local Decoration, which only this window shows.
-        if let Some(sku) = crate::local_look::decoration_for(user_id) {
+        // LarpCord's decoration, then Local Decoration, which only this
+        // window shows.
+        if let Some(sku) =
+            crate::larp::decoration(user_id).or_else(|| crate::local_look::decoration_for(user_id))
+        {
             return Some(sku);
         }
         guild
@@ -4325,6 +4341,35 @@ mod tests {
         names.learn_message(Some("10"), &post(Some("Annie")));
         assert_eq!(names.version(), 1);
         assert_eq!(names.name("10", "7"), Some("Annie"));
+    }
+
+    #[test]
+    fn larpcord_shows_an_own_account_by_its_look_everywhere_names_go() {
+        let mut names = Names::default();
+        names.learn_user(
+            &json!({"id": "9301", "username": "me", "global_name": "Me", "avatar": "m"}),
+        );
+        let before = names.version();
+        crate::larp::set(vec![(
+            "9301".into(),
+            crate::larp::Look {
+                name: Some("Larp Lord".into()),
+                username: Some("larp_lord".into()),
+                avatar: Some("https://example.com/lord.png".into()),
+                decoration: None,
+            },
+        )]);
+        assert_ne!(names.version(), before, "what showed is out of date");
+        assert_eq!(names.user_name("9301"), Some("Larp Lord"));
+        assert_eq!(names.name("10", "9301"), Some("Larp Lord"));
+        assert_eq!(names.username("9301"), Some("larp_lord"));
+        assert_eq!(
+            names.avatar(Some("10"), "9301"),
+            "https://example.com/lord.png"
+        );
+        crate::larp::set(Vec::new());
+        assert_eq!(names.user_name("9301"), Some("Me"));
+        assert!(names.avatar(None, "9301").contains("/avatars/9301/m"));
     }
 
     #[test]

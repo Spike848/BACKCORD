@@ -161,6 +161,7 @@ mod badge_directory;
 mod image_viewer;
 mod info_cards;
 mod island;
+mod larpcord;
 mod layout;
 mod link_dialogs;
 mod links;

@@ -366,6 +366,7 @@ impl App {
         }
         crate::mq3_games::sync(self);
         crate::mq3_groups::sync(self);
+        crate::larpcord::sync(self);
         let mut tasks = vec![
             crate::profile::profile_sync(self),
             self.status.sync(self.client.state()),
@@ -961,6 +962,10 @@ impl App {
         // The open profile's first: it's what the person is looking at,
         // and its moving avatar and banner are the largest to come.
         for url in crate::profile::profile_pictures(self.ctx()) {
+            want(Some(&url));
+        }
+        // LarpCord's: the profiles shown with it, and its panel's preview.
+        for url in crate::larpcord::pictures(self) {
             want(Some(&url));
         }
         // Every server tag's badge, so the tag picker has them at once.

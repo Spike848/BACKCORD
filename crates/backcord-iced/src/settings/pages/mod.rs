@@ -370,6 +370,9 @@ pub enum Pref {
     /// Portable mode: the data folder beside the program, from the next start.
     MakePortable,
     LocalDecoration(bool),
+    /// LarpCord, and its pencil on the title bar (`larpcord.rs`).
+    LarpCord(bool),
+    LarpCordButton(bool),
     RoleColorsEverywhere(bool),
     /// Messages' Code block colours and Markdown Tables.
     CodeColours(bool),
@@ -1366,6 +1369,16 @@ impl Settings {
                 prefs.local_decoration_on = Some(on);
                 apply_local_decoration(prefs);
                 cx.keep("local_decoration_on", on);
+            }
+            Pref::LarpCord(on) => {
+                prefs.larpcord = Some(on);
+                cx.keep("larpcord", on);
+                // Shown or not as Stream Proof says now.
+                cx.request(Request::StreamProof);
+            }
+            Pref::LarpCordButton(on) => {
+                prefs.larpcord_button = Some(on);
+                cx.keep("larpcord_button", on);
             }
             Pref::RoleColorsEverywhere(on) => {
                 prefs.role_colors_everywhere = Some(on);
