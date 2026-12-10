@@ -249,6 +249,15 @@ pub fn history_keys() -> iced::Subscription<Message> {
 /// anywhere in the window: a quick drag leaves the bar's few pixels at
 /// once, and heard only over the bar, the window didn't move, and the
 /// press stayed armed for a move with the button up.
+/// The performance readout's words for a reading.
+fn perf_words(usage: backcord_core::perf::Usage) -> String {
+    let ram = usage.memory / (1024 * 1024);
+    match usage.gpu {
+        Some(gpu) => format!("CPU {:.0}%  ·  RAM {ram} MB  ·  GPU {gpu:.0}%", usage.cpu),
+        None => format!("CPU {:.0}%  ·  RAM {ram} MB", usage.cpu),
+    }
+}
+
 pub fn drag_subscription() -> iced::Subscription<Message> {
     iced::event::listen_with(|event, _, _| match event {
         iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
@@ -825,21 +834,19 @@ pub fn window_bar(app: &App) -> Option<Element<'_, Message>> {
     if workspace {
         let mut tools = row![].spacing(4).align_y(Alignment::Center);
         // Appearance's performance readout: BACKCORD's own CPU, memory and GPU.
-        if app.layout.prefs.perf_bar != Some(false)
-            && let Some(usage) = backcord_core::perf::now()
-        {
+        // It reads each second as it redraws, with no message, so the
+        // window isn't built again for it.
+        if app.layout.prefs.perf_bar != Some(false) && backcord_core::perf::now().is_some() {
             let theme = &app.theme;
-            let ram = usage.memory / (1024 * 1024);
-            let words = match usage.gpu {
-                Some(gpu) => format!("CPU {:.0}%  ·  RAM {ram} MB  ·  GPU {gpu:.0}%", usage.cpu),
-                None => format!("CPU {:.0}%  ·  RAM {ram} MB", usage.cpu),
-            };
             tools = tools.push(
                 container(
-                    text(words)
-                        .size(12)
-                        .color(theme.muted)
-                        .wrapping(iced::widget::text::Wrapping::None),
+                    crate::widgets::live_text(std::time::Duration::from_secs(1), || {
+                        backcord_core::perf::now()
+                            .map(perf_words)
+                            .unwrap_or_default()
+                    })
+                    .size(12)
+                    .color(theme.muted),
                 )
                 .padding(iced::Padding::ZERO.right(8)),
             );
@@ -1994,5 +2001,24 @@ fn inbox_span(
         piece.color(ink).background(sunken)
     } else {
         piece
+    }
+}
+
+#[cfg(test)]
+mod perf_tests {
+    use backcord_core::perf::Usage;
+
+    use super::perf_words;
+
+    #[test]
+    fn the_performance_readout_reads_cpu_memory_and_gpu_when_told() {
+        let usage = Usage {
+            cpu: 3.4,
+            memory: 300 * 1024 * 1024,
+            gpu: Some(12.6),
+        };
+        assert_eq!(perf_words(usage), "CPU 3%  ·  RAM 300 MB  ·  GPU 13%");
+        let usage = Usage { gpu: None, ..usage };
+        assert_eq!(perf_words(usage), "CPU 3%  ·  RAM 300 MB");
     }
 }

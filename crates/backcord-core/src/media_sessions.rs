@@ -8,15 +8,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use backcord_discord::media_presence::set_local;
 
-static WANTED: AtomicBool = AtomicBool::new(false);
+/// Whether it's watched: the reading thread sleeps while it isn't.
+static WANTED: crate::wanted::Wanted = crate::wanted::Wanted::new();
 static BROWSERS: AtomicBool = AtomicBool::new(false);
 static STARTED: AtomicBool = AtomicBool::new(false);
 
 /// Watches SoundCloud while `on`, counting browsers' players as `browsers`
 /// says; off, what played is forgotten.
 pub fn watch(on: bool, browsers: bool) {
-    WANTED.store(on, Ordering::Relaxed);
     BROWSERS.store(browsers, Ordering::Relaxed);
+    WANTED.set(on);
     if !on {
         set_local(None);
         return;
@@ -110,14 +111,14 @@ mod imp {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let mut kept: Option<Manager> = None;
         loop {
-            if WANTED.load(Ordering::Relaxed) {
-                if kept.is_none() {
-                    kept = Manager::RequestAsync()
-                        .ok()
-                        .and_then(|asked| asked.join().ok());
-                }
-                set_local(kept.as_ref().and_then(now));
+            // Unwatched, it sleeps until watched again.
+            WANTED.wait();
+            if kept.is_none() {
+                kept = Manager::RequestAsync()
+                    .ok()
+                    .and_then(|asked| asked.join().ok());
             }
+            set_local(kept.as_ref().and_then(now));
             std::thread::sleep(std::time::Duration::from_secs(2));
         }
     }

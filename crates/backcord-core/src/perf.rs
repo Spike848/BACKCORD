@@ -20,6 +20,10 @@ pub struct Usage {
     pub gpu: Option<f32>,
 }
 
+/// Whether this system gives readings: Windows only; elsewhere nothing
+/// reads, so nothing is started for it.
+pub const SUPPORTED: bool = cfg!(windows);
+
 static NOW: Mutex<Option<Usage>> = Mutex::new(None);
 static WANTED: AtomicBool = AtomicBool::new(false);
 static STARTED: AtomicBool = AtomicBool::new(false);

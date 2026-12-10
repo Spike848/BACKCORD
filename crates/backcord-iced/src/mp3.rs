@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use iced::{Element, Length, Size, Subscription, Task, widget::container, widget::text};
+use iced::{Element, Length, Size, Task, widget::container, widget::text};
 
 use crate::{
     app::{App, Message},
@@ -22,12 +22,6 @@ const DATE_HEIGHT: f32 = 52.0;
 /// the account's id.
 pub const ZOOM: &str = "zoom:";
 
-#[derive(Clone, Debug)]
-pub enum Event {
-    /// Date Viewer's clock moved on: the window draws again.
-    Tick,
-}
-
 /// What these plug-ins keep while BACKCORD runs.
 #[derive(Default)]
 pub struct State {
@@ -40,12 +34,6 @@ pub struct State {
     gifs_asked: bool,
     /// Confetti's (`mp3_confetti.rs`).
     pub confetti: crate::mp3_confetti::State,
-}
-
-pub fn update(_app: &mut App, event: Event) -> Task<Message> {
-    match event {
-        Event::Tick => Task::none(),
-    }
 }
 
 /// The main window's least size: the usual one, or [`SMALL`] with No
@@ -131,20 +119,6 @@ pub fn zoomed(app: &mut App, level: f32) {
     crate::layout::store(app.client.root(), "mp3_text", &app.layout.prefs.mp3_text);
 }
 
-/// Date Viewer's clock, while its line may show.
-pub fn subscription(app: &App) -> Option<Subscription<Message>> {
-    let prefs = &app.layout.prefs;
-    if !is_on(prefs, Mp3::DateViewer) || app.roster.hidden {
-        return None;
-    }
-    let every = if flag(prefs, mp3_plugins::DATE_SECONDS) {
-        Duration::from_secs(1)
-    } else {
-        Duration::from_secs(15)
-    };
-    Some(iced::time::every(every).map(|_| Message::Mp3(Event::Tick)))
-}
-
 /// Date Viewer's words at `now`: the time, then the weekday and the date.
 pub fn date_words(
     now: chrono::DateTime<chrono::Local>,
@@ -179,17 +153,27 @@ pub fn date_line<'a>(cx: Ctx<'a>) -> Option<Element<'a, Message>> {
         return None;
     }
     let theme = cx.look.theme;
-    let (time, date) = date_words(
-        chrono::Local::now(),
-        flag(prefs, mp3_plugins::DATE_SECONDS),
-        prefs.twelve_hour_clock,
-    );
+    let seconds = flag(prefs, mp3_plugins::DATE_SECONDS);
+    let twelve = prefs.twelve_hour_clock;
+    // Read again as they redraw, each second with seconds shown, else each
+    // quarter minute, with no message: the window isn't built again for
+    // the clock.
+    let every = if seconds {
+        Duration::from_secs(1)
+    } else {
+        Duration::from_secs(15)
+    };
+    let words = move || date_words(chrono::Local::now(), seconds, twelve);
     let line = theme.outline_chat;
     Some(
         container(
             iced::widget::column![
-                text(time).size(14).color(theme.text),
-                text(date).size(12).color(theme.muted),
+                crate::widgets::live_text(every, move || words().0)
+                    .size(14)
+                    .color(theme.text),
+                crate::widgets::live_text(every, move || words().1)
+                    .size(12)
+                    .color(theme.muted),
             ]
             .spacing(2)
             .align_x(iced::Alignment::Center),

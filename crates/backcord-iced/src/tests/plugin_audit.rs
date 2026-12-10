@@ -1,0 +1,396 @@
+//! Every plugin card switched on and off again, as its switch does, and
+//! what the window wakes for at rest with every one off and every one on:
+//! the ticks of its timers (subscriptions) and the redraws its widgets ask
+//! for.
+
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
+
+use iced::{
+    advanced::subscription::into_recipes,
+    futures::{StreamExt, stream},
+    window::RedrawRequest,
+};
+use iced_runtime::user_interface::{self, UserInterface};
+
+use super::{preview, start};
+use crate::{
+    app::{App, Message},
+    settings::{Event, Pref},
+    sysplus_safe,
+};
+
+/// A plugin card's switch: its name, whether it's on, and what flips it.
+struct Switch {
+    name: String,
+    on: bool,
+    flip: Pref,
+}
+
+/// The plugin cards' switches, by the key Safe Mode knows them by.
+fn switches(app: &App) -> BTreeMap<String, Switch> {
+    crate::settings::plugin_switches(app.ctx())
+        .into_iter()
+        .map(|switch| {
+            (
+                sysplus_safe::key(&switch.flip),
+                Switch {
+                    name: switch.name,
+                    on: switch.on,
+                    flip: switch.flip,
+                },
+            )
+        })
+        .collect()
+}
+
+/// Flips every card that isn't as `on` wants, as its switch does; a
+/// second pass for a switch another one's change turned back.
+fn set_all(app: &mut App, on: bool) {
+    for _ in 0..3 {
+        let flips: Vec<_> = switches(app)
+            .into_values()
+            .filter(|switch| switch.on != on)
+            .map(|switch| switch.flip)
+            .collect();
+        if flips.is_empty() {
+            return;
+        }
+        for flip in flips {
+            let _ = app.settings_apply(Event::Pref(flip));
+        }
+    }
+}
+
+/// What the window wakes for, at rest.
+#[derive(Debug, Default)]
+struct Wakes {
+    /// The subscriptions it holds, timers and listeners.
+    subscriptions: usize,
+    /// The ticks they gave in the window of time measured, by subscription.
+    ticks: Vec<usize>,
+    /// How long that was.
+    window: Duration,
+    /// The redraws the view asks for in a second with nothing happening.
+    redraws: usize,
+    /// The CPU time the whole process used meanwhile.
+    cpu: Duration,
+}
+
+impl Wakes {
+    fn ticks_per_second(&self) -> f64 {
+        self.ticks.iter().sum::<usize>() as f64 / self.window.as_secs_f64()
+    }
+}
+
+/// The window's subscriptions run for `window` of real time with no events,
+/// each one's ticks counted, and what they give handed to the window as
+/// iced would, so each plugin's tick runs too.
+fn ticks(app: &mut App, window: Duration) -> (Vec<usize>, Duration) {
+    let recipes = into_recipes(app.subscription());
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let (counts, cpu) = runtime.block_on(async {
+        let streams = recipes.into_iter().enumerate().map(|(index, recipe)| {
+            recipe
+                .stream(stream::pending().boxed())
+                .map(move |message| (index, message))
+        });
+        let mut all = stream::select_all(streams);
+        let mut counts = BTreeMap::<usize, usize>::new();
+        let end = tokio::time::Instant::now() + window;
+        let before = cpu_time();
+        while let Ok(Some((index, message))) = tokio::time::timeout_at(end, all.next()).await {
+            *counts.entry(index).or_default() += 1;
+            // As iced does: the message taken in, the view built again.
+            let _ = app.update(message);
+            let _ = app.view();
+        }
+        (counts, cpu_time().saturating_sub(before))
+    });
+    runtime.shutdown_background();
+    (counts.into_values().collect(), cpu)
+}
+
+/// The CPU time this process has used, user and system (Linux).
+fn cpu_time() -> Duration {
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+    // After the command's name, in brackets: user time is the 12th field
+    // and system time the 13th, in clock ticks of 1/100 s.
+    let fields: Vec<u64> = stat
+        .rsplit_once(')')
+        .map(|(_, rest)| {
+            rest.split_whitespace()
+                .filter_map(|field| field.parse().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    let ticks = fields.get(11).copied().unwrap_or(0) + fields.get(12).copied().unwrap_or(0);
+    Duration::from_millis(ticks * 10)
+}
+
+/// The redraws the view asks for in the second after it's drawn, with
+/// nothing happening: each frame drawn when it asks for it.
+fn redraws(app: &App) -> usize {
+    let mut renderer = iced::futures::executor::block_on(
+        <iced::Renderer as iced::advanced::renderer::Headless>::new(
+            iced::Font::with_name("Fira Sans"),
+            iced::Pixels(16.0),
+            None,
+        ),
+    )
+    .expect("a renderer");
+    let mut ui = UserInterface::build(
+        app.view(),
+        app.shell.frame,
+        user_interface::Cache::default(),
+        &mut renderer,
+    );
+    let start = Instant::now();
+    let mut now = start;
+    let mut count: usize = 0;
+    let mut messages: Vec<Message> = Vec::new();
+    // The first frame starts what moves; the second's is the first counted.
+    while now < start + Duration::from_secs(1) {
+        let (state, _) = ui.update(
+            &[iced::Event::Window(iced::window::Event::RedrawRequested(
+                now,
+            ))],
+            iced::mouse::Cursor::Unavailable,
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        let next = match state {
+            user_interface::State::Updated { redraw_request, .. } => redraw_request,
+            user_interface::State::Outdated => RedrawRequest::NextFrame,
+        };
+        now = match next {
+            RedrawRequest::Wait => break,
+            RedrawRequest::NextFrame => now + Duration::from_millis(16),
+            RedrawRequest::At(at) => at.max(now + Duration::from_millis(1)),
+        };
+        count += 1;
+    }
+    count.saturating_sub(1)
+}
+
+fn wakes(app: &mut App, window: Duration) -> Wakes {
+    let subscriptions = into_recipes(app.subscription()).len();
+    let redraws = redraws(app);
+    let (ticks, cpu) = ticks(app, window);
+    Wakes {
+        subscriptions,
+        ticks,
+        window,
+        redraws,
+        cpu,
+    }
+}
+
+/// The measurement's window: `BACKCORD_WAKES_SECONDS`, else a few seconds.
+fn window() -> Duration {
+    let seconds = std::env::var("BACKCORD_WAKES_SECONDS")
+        .ok()
+        .and_then(|seconds| seconds.parse().ok())
+        .unwrap_or(3);
+    Duration::from_secs(seconds)
+}
+
+/// Every card switches on, reads on, is kept in layout.json across a
+/// restart, draws and ticks with all the others on without a panic, and
+/// switches off again, kept off; with all of them off again the window
+/// holds what it held before any was on.
+#[test]
+fn every_plugin_switches_on_and_off_and_is_kept() {
+    let (mut app, folder) = preview();
+    // Each card on its own: on, then off again.
+    let mut wrong = Vec::new();
+    for (key, switch) in switches(&app) {
+        let was = switch.on;
+        let _ = app.settings_apply(Event::Pref(switch.flip.clone()));
+        let now = switches(&app).get(&key).map(|switch| switch.on);
+        if now != Some(!was) {
+            wrong.push(format!(
+                "{} didn't switch {}",
+                switch.name,
+                if was { "off" } else { "on" }
+            ));
+        }
+        let _ = app.view();
+        let _ = app.subscription();
+        let back = switches(&app).get(&key).map(|switch| switch.flip.clone());
+        if let Some(back) = back {
+            let _ = app.settings_apply(Event::Pref(back));
+        }
+        if switches(&app).get(&key).map(|switch| switch.on) != Some(was) {
+            wrong.push(format!("{} didn't switch back", switch.name));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+
+    // All of them on, kept across a restart.
+    set_all(&mut app, true);
+    let on = switches(&app);
+    let stuck: Vec<_> = on
+        .values()
+        .filter(|switch| !switch.on)
+        .map(|switch| &switch.name)
+        .collect();
+    assert!(stuck.is_empty(), "these stay off: {stuck:?}");
+    super::redraw(&app);
+    let _ = ticks(&mut app, Duration::from_millis(1500));
+    drop(app);
+    crate::layout::flush(folder.path());
+    let mut app = start(&folder, true);
+    let lost: Vec<_> = switches(&app)
+        .values()
+        .filter(|switch| !switch.on)
+        .map(|switch| switch.name.clone())
+        .collect();
+    assert!(lost.is_empty(), "not kept on: {lost:?}");
+    super::redraw(&app);
+
+    // All of them off, kept across a restart.
+    set_all(&mut app, false);
+    drop(app);
+    crate::layout::flush(folder.path());
+    let app = start(&folder, true);
+    let lost: Vec<_> = switches(&app)
+        .values()
+        .filter(|switch| switch.on)
+        .map(|switch| switch.name.clone())
+        .collect();
+    assert!(lost.is_empty(), "not kept off: {lost:?}");
+}
+
+/// What the window wakes for at rest, with every plugin off and with every
+/// one on; `cargo test -- --ignored --nocapture wakes_at_rest` prints it,
+/// `BACKCORD_WAKES_SECONDS` long.
+#[test]
+#[ignore = "a measurement: real time, printed"]
+fn wakes_at_rest() {
+    let (mut app, _folder) = preview();
+    let window = window();
+    let default = wakes(&mut app, window);
+    set_all(&mut app, false);
+    app.layout.prefs.perf_bar = Some(false);
+    app.layout.prefs.island = Some(false);
+    let off = wakes(&mut app, window);
+    set_all(&mut app, true);
+    app.layout.prefs.perf_bar = Some(true);
+    app.layout.prefs.island = Some(true);
+    let on = wakes(&mut app, window);
+    // The window closed to the tray: nothing shows.
+    app.shell.window = None;
+    let hidden = wakes(&mut app, window);
+    for (name, wakes) in [
+        ("as installed", &default),
+        ("all off", &off),
+        ("all on", &on),
+        ("all on, in the tray", &hidden),
+    ] {
+        println!(
+            "{name}: {} subscriptions, {:.2} ticks/s over {:?} {:?}, {} redraws/s, CPU {:.2}% of a core",
+            wakes.subscriptions,
+            wakes.ticks_per_second(),
+            wakes.window,
+            wakes.ticks,
+            wakes.redraws,
+            100.0 * wakes.cpu.as_secs_f64() / wakes.window.as_secs_f64()
+        );
+    }
+}
+
+/// The ticks `subscription` gives in `window` of real time, with no events.
+fn ticks_of(subscription: iced::Subscription<Message>, window: Duration) -> usize {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let count = runtime.block_on(async {
+        let streams = into_recipes(subscription)
+            .into_iter()
+            .map(|recipe| recipe.stream(stream::pending().boxed()));
+        let mut all = stream::select_all(streams);
+        let mut count = 0;
+        let end = tokio::time::Instant::now() + window;
+        while let Ok(Some(_)) = tokio::time::timeout_at(end, all.next()).await {
+            count += 1;
+        }
+        count
+    });
+    runtime.shutdown_background();
+    count
+}
+
+/// Turns on the card named `name`, as its switch does.
+fn turn_on(app: &mut App, name: &str) {
+    let flip = switches(app)
+        .into_values()
+        .find(|switch| switch.name == name && !switch.on)
+        .unwrap_or_else(|| panic!("{name}'s card, off"))
+        .flip;
+    let _ = app.settings_apply(Event::Pref(flip));
+}
+
+/// Hop On and Giveaway Joiner wait for what they act on rather than
+/// looking twice a second and each second.
+#[test]
+fn hop_on_and_giveaway_joiner_wake_only_for_what_comes() {
+    use crate::settings::{mq9_plugins::Mq9, mq9_plugins::Setting as Mq9Setting};
+    let (mut app, _folder) = preview();
+    turn_on(&mut app, "Hop On");
+    let hop = crate::risky_tick::subscription(&app).expect("Hop On listens");
+    assert_eq!(
+        ticks_of(hop, Duration::from_millis(1200)),
+        0,
+        "no page, no tick"
+    );
+    let _ = app.settings_apply(Event::Pref(Pref::Mq9(Mq9Setting::On(
+        Mq9::GiveawayJoiner,
+        true,
+    ))));
+    let giveaways = crate::mq9::subscriptions(&app);
+    assert_eq!(giveaways.len(), 1, "Giveaway Joiner listens");
+    let giveaways = iced::Subscription::batch(giveaways);
+    assert_eq!(
+        ticks_of(giveaways, Duration::from_millis(1200)),
+        0,
+        "none seen, no tick"
+    );
+}
+
+/// The window's second tick runs for the Dynamic Island while the window
+/// shows, and not in the tray; Date Viewer's clock and the performance
+/// readout redraw themselves with no tick.
+#[test]
+fn the_second_tick_stops_in_the_tray_and_clocks_redraw_themselves() {
+    use crate::settings::mp3_plugins::{Mp3, Setting as Mp3Setting};
+    let (mut app, _folder) = preview();
+    let before = into_recipes(app.subscription()).len();
+    let _ = app.settings_apply(Event::Pref(Pref::Mp3(Mp3Setting::On(
+        Mp3::DateViewer,
+        true,
+    ))));
+    assert_eq!(
+        into_recipes(app.subscription()).len(),
+        before,
+        "Date Viewer adds no timer"
+    );
+    app.layout.prefs.island = Some(true);
+    assert!(
+        ticks_of(app.subscription(), Duration::from_millis(1300)) >= 1,
+        "the island's"
+    );
+    app.shell.window = None;
+    assert_eq!(
+        ticks_of(app.subscription(), Duration::from_millis(1300)),
+        0,
+        "nothing ticks in the tray"
+    );
+}

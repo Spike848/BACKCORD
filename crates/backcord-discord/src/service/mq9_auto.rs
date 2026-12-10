@@ -104,6 +104,8 @@ const SEEN_KEPT: usize = 2000;
 static QUEUE: Mutex<VecDeque<Act>> = Mutex::new(VecDeque::new());
 static WAKE: Notify = Notify::const_new();
 static SEEN: Mutex<Vec<Seen>> = Mutex::new(Vec::new());
+/// Wakes the window when giveaways join [`SEEN`].
+static WAKE_SEEN: Notify = Notify::const_new();
 static ENTERED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -115,6 +117,23 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// The giveaways seen since last asked, oldest first.
 pub fn take_seen() -> Vec<Seen> {
     std::mem::take(&mut *lock(&SEEN))
+}
+
+/// Returns once giveaways seen may be waiting ([`take_seen`]): the window
+/// waits on it rather than looking each second.
+pub async fn seen_waiting() {
+    WAKE_SEEN.notified().await;
+}
+
+/// Keeps giveaways seen for the window, and wakes it.
+fn keep_seen(seen: Vec<Seen>) {
+    let mut kept = lock(&SEEN);
+    kept.extend(seen);
+    // One away keeps only the last few.
+    let extra = kept.len().saturating_sub(20);
+    kept.drain(..extra);
+    drop(kept);
+    WAKE_SEEN.notify_one();
 }
 
 /// Every text of a message's components, at any depth: labels, and the
@@ -419,11 +438,7 @@ pub(super) fn note(me: &str, session: Option<&str>, event: &Event, data: &Value)
     };
     drop(config);
     if !seen.is_empty() {
-        let mut kept = lock(&SEEN);
-        kept.extend(seen);
-        // The window takes them each second; one away keeps a few.
-        let extra = kept.len().saturating_sub(20);
-        kept.drain(..extra);
+        keep_seen(seen);
     }
     if acts.is_empty() {
         return;
@@ -732,6 +747,30 @@ async fn ask_llm(llm: &Llm, text: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_giveaway_seen_wakes_the_window_waiting_for_it() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .expect("runtime");
+        let seen = Seen {
+            guild: None,
+            channel: "20".into(),
+            message: "wakes".into(),
+            prize: "Nitro".into(),
+            joining: false,
+        };
+        runtime.block_on(async {
+            let waiting = tokio::spawn(seen_waiting());
+            keep_seen(vec![seen.clone()]);
+            tokio::time::timeout(std::time::Duration::from_secs(5), waiting)
+                .await
+                .expect("woken")
+                .expect("waited");
+        });
+        assert!(take_seen().iter().any(|kept| kept.message == "wakes"));
+    }
 
     fn bot_message(content: &str, components: Value) -> Value {
         json!({
