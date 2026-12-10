@@ -121,7 +121,10 @@ fn attribute(tag: &str, name: &str) -> Option<String> {
         let rest = rest.trim_start();
         let value = match rest.chars().next() {
             Some(quote @ ('"' | '\'')) => rest[1..].split(quote).next().unwrap_or(""),
-            _ => rest.split(|c: char| c.is_whitespace() || c == '>').next().unwrap_or(""),
+            _ => rest
+                .split(|c: char| c.is_whitespace() || c == '>')
+                .next()
+                .unwrap_or(""),
         };
         return Some(value.to_owned());
     }
@@ -135,7 +138,17 @@ fn paragraphs(html: &str, lower: &str) -> Vec<String> {
     const SKIPPED: [&str; 8] = [
         "script", "style", "noscript", "template", "svg", "head", "nav", "footer",
     ];
-    const BLOCKS: [&str; 9] = ["p", "h1", "h2", "h3", "li", "blockquote", "pre", "td", "article"];
+    const BLOCKS: [&str; 9] = [
+        "p",
+        "h1",
+        "h2",
+        "h3",
+        "li",
+        "blockquote",
+        "pre",
+        "td",
+        "article",
+    ];
     let mut found: Vec<String> = Vec::new();
     let mut words = String::new();
     let mut skipping: Option<&str> = None;
@@ -159,7 +172,9 @@ fn paragraphs(html: &str, lower: &str) -> Vec<String> {
         }
         // A comment, to its end.
         if lower[open..].starts_with("<!--") {
-            at = lower[open..].find("-->").map_or(html.len(), |end| open + end + 3);
+            at = lower[open..]
+                .find("-->")
+                .map_or(html.len(), |end| open + end + 3);
             continue;
         }
         let Some(close) = lower[open..].find('>').map(|found| open + found) else {
@@ -308,9 +323,15 @@ pub fn previewable(link: &str) -> bool {
     ];
     (lower.starts_with("https://") || lower.starts_with("http://"))
         && !host.is_empty()
-        && !["discord.com", "discord.gg", "discordapp.com", "cdn.discordapp.com", "media.discordapp.net"]
-            .iter()
-            .any(|discord| host == *discord || host.ends_with(&format!(".{discord}")))
+        && ![
+            "discord.com",
+            "discord.gg",
+            "discordapp.com",
+            "cdn.discordapp.com",
+            "media.discordapp.net",
+        ]
+        .iter()
+        .any(|discord| host == *discord || host.ends_with(&format!(".{discord}")))
         && !media.iter().any(|ending| path.ends_with(ending))
 }
 
@@ -369,7 +390,10 @@ mod tests {
                 "Second paragraph: with bold words, \u{201c}quotes\u{201d} and \u{2014} dashes, long enough.",
             ]
         );
-        assert!(!format!("{preview:?}").contains("never shown"), "no script's text");
+        assert!(
+            !format!("{preview:?}").contains("never shown"),
+            "no script's text"
+        );
         assert!(!format!("{preview:?}").contains("comment"));
     }
 
@@ -389,9 +413,18 @@ mod tests {
     #[test]
     fn links_resolve_against_the_page_and_keep_to_https() {
         let base = "https://a.io/x/y.html?q=1";
-        assert_eq!(resolve(base, "z.png").as_deref(), Some("https://a.io/x/z.png"));
-        assert_eq!(resolve(base, "/z.png").as_deref(), Some("https://a.io/z.png"));
-        assert_eq!(resolve(base, "//cdn.io/z.png").as_deref(), Some("https://cdn.io/z.png"));
+        assert_eq!(
+            resolve(base, "z.png").as_deref(),
+            Some("https://a.io/x/z.png")
+        );
+        assert_eq!(
+            resolve(base, "/z.png").as_deref(),
+            Some("https://a.io/z.png")
+        );
+        assert_eq!(
+            resolve(base, "//cdn.io/z.png").as_deref(),
+            Some("https://cdn.io/z.png")
+        );
         assert_eq!(resolve(base, "http://b.io/z.png"), None);
         assert_eq!(resolve("http://a.io/", "z.png"), None);
     }
@@ -401,7 +434,9 @@ mod tests {
         assert!(previewable("https://example.com/article"));
         assert!(previewable("http://example.com/"));
         assert!(!previewable("https://discord.com/channels/1/2"));
-        assert!(!previewable("https://cdn.discordapp.com/attachments/1/2/a.png"));
+        assert!(!previewable(
+            "https://cdn.discordapp.com/attachments/1/2/a.png"
+        ));
         assert!(!previewable("https://example.com/cat.PNG?size=2"));
         assert!(!previewable("ftp://example.com/"));
         assert!(!previewable("example.com"));
@@ -409,12 +444,21 @@ mod tests {
 
     #[test]
     fn text_is_cleaned_and_cut() {
-        assert_eq!(clean("  a&amp;b &lt;c&gt;  &#65;&#x42; &bogus; & d "), "a&b <c> AB &bogus; & d");
+        assert_eq!(
+            clean("  a&amp;b &lt;c&gt;  &#65;&#x42; &bogus; & d "),
+            "a&b <c> AB &bogus; & d"
+        );
         assert_eq!(clean("x<b>y</b>z"), "x y z");
         assert_eq!(cut("abcdef", 3), "abc…");
         assert_eq!(cut("abc", 3), "abc");
-        assert_eq!(attribute(r#" name="a" content = 'b c' "#, "content").as_deref(), Some("b c"));
-        assert_eq!(attribute(" data-content=x content=y", "content").as_deref(), Some("y"));
+        assert_eq!(
+            attribute(r#" name="a" content = 'b c' "#, "content").as_deref(),
+            Some("b c")
+        );
+        assert_eq!(
+            attribute(" data-content=x content=y", "content").as_deref(),
+            Some("y")
+        );
     }
 
     #[test]

@@ -78,7 +78,9 @@ pub fn set_picture(path: Option<&std::path::Path>) -> Result<(), String> {
         }
         None => None,
     };
-    *PICTURE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = picture;
+    *PICTURE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = picture;
     PICTURE_TURN.fetch_add(1, Ordering::Relaxed);
     Ok(())
 }
@@ -104,7 +106,9 @@ impl Cascade {
         let int = |at: usize| -> Option<i32> {
             Some(i32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
         };
-        let depth = u32::try_from(int(8)?).ok().filter(|depth| (1..=12).contains(depth))?;
+        let depth = u32::try_from(int(8)?)
+            .ok()
+            .filter(|depth| (1..=12).contains(depth))?;
         let trees = usize::try_from(int(12)?).ok().filter(|trees| *trees > 0)?;
         let nodes = (4usize << depth) - 4;
         let leaves = 1usize << depth;
@@ -118,7 +122,9 @@ impl Cascade {
             leaves: Vec::with_capacity(trees * leaves),
             thresholds: Vec::with_capacity(trees),
         };
-        let float = |at: usize| f32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+        let float = |at: usize| {
+            f32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+        };
         let mut at = 16;
         for _ in 0..trees {
             cascade.codes.extend([0; 4]);
@@ -470,7 +476,8 @@ impl Hider {
         for row in 0..grey_height {
             let line = row * every * stride;
             self.grey.extend(
-                (0..grey_width).map(|column| picture.y.get(line + column * every).copied().unwrap_or(0)),
+                (0..grey_width)
+                    .map(|column| picture.y.get(line + column * every).copied().unwrap_or(0)),
             );
         }
         let grey = Grey {
@@ -578,25 +585,15 @@ pub fn hiding(mut sink: Sink) -> Sink {
             hider = None;
             return sink(picture);
         }
-        hider.get_or_insert_with(Hider::new).hide(picture, &mut sink);
+        hider
+            .get_or_insert_with(Hider::new)
+            .hide(picture, &mut sink);
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn tmp_faces_in_a_file() {
-        let Some(path) = std::env::var_os("MR2_FACE_IMAGE") else { return };
-        let picture = image::open(path).unwrap().to_luma8();
-        let every = (picture.width() as usize).div_ceil(SEARCH_WIDTH).max(1);
-        let small = image::imageops::resize(&picture, picture.width() / every as u32, picture.height() / every as u32, image::imageops::FilterType::Nearest);
-        let grey = Grey { pixels: small.as_raw(), width: small.width() as usize, height: small.height() as usize };
-        let started = std::time::Instant::now();
-        let faces = candidates(faces_cascade().unwrap(), &grey);
-        eprintln!("MR2 {}x{} took {:?}: {:?}", grey.width, grey.height, started.elapsed(), faces);
-    }
 
     #[test]
     fn the_built_in_cascade_reads() {
@@ -684,7 +681,11 @@ mod tests {
                 picture.u.to_vec(),
             ));
         });
-        let (y, u, v) = (vec![100u8; 64 * 48], vec![128u8; 32 * 24], vec![128u8; 32 * 24]);
+        let (y, u, v) = (
+            vec![100u8; 64 * 48],
+            vec![128u8; 32 * 24],
+            vec![128u8; 32 * 24],
+        );
         let picture = I420 {
             width: 64,
             height: 48,
@@ -713,7 +714,10 @@ mod tests {
         let (mark_y, mark_u) = picture_of(&made);
         assert_eq!(seen[1].1, mark_y, "no face: the mark");
         assert_eq!(seen[1].2, mark_u);
-        assert!(mark_y.iter().any(|luma| *luma > 200), "the mark has its ink");
+        assert!(
+            mark_y.iter().any(|luma| *luma > 200),
+            "the mark has its ink"
+        );
     }
 
     #[test]

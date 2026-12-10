@@ -154,9 +154,10 @@ async fn read(link: String) -> Result<Page, String> {
 /// words, and its HTML files.
 pub fn links(message: &ChatMessage) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
-    let words = message.body.split_whitespace().map(|word| {
-        word.trim_matches(['<', '>', '(', ')', '[', ']', '"', '\'', ','])
-    });
+    let words = message
+        .body
+        .split_whitespace()
+        .map(|word| word.trim_matches(['<', '>', '(', ')', '[', ']', '"', '\'', ',']));
     for word in words {
         if mr2_page::previewable(word) && !found.iter().any(|link| link == word) {
             found.push(word.to_owned());
@@ -209,9 +210,12 @@ pub fn under<'a>(ctx: Ctx<'a>, message: &'a ChatMessage) -> Vec<Element<'a, Mess
                     .color(theme.muted)
                     .into(),
                 Some(Shown::Failed(error)) => row![
-                    text(t(format!("The page couldn't be read: {}", t(error.clone()))))
-                        .size(13)
-                        .color(theme.muted),
+                    text(t(format!(
+                        "The page couldn't be read: {}",
+                        t(error.clone())
+                    )))
+                    .size(13)
+                    .color(theme.muted),
                     close(ctx, link),
                 ]
                 .spacing(8)
@@ -272,9 +276,11 @@ fn card<'a>(ctx: Ctx<'a>, link: String, page: &Page) -> Element<'a, Message> {
     }
     if preview.description.is_empty() && preview.paragraphs.is_empty() {
         lines = lines.push(
-            text(tr("The page has no words to show: it may be made by its scripts."))
-                .size(13)
-                .color(theme.muted),
+            text(tr(
+                "The page has no words to show: it may be made by its scripts.",
+            ))
+            .size(13)
+            .color(theme.muted),
         );
     }
     container(lines)

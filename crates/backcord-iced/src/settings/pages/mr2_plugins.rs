@@ -144,7 +144,10 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
 pub fn apply(prefs: &mut Prefs) {
     let eyes = is_on(prefs, Mr2::HideEyes);
     mr2_eyes::set(eyes);
-    let picture = text_of(prefs, EYES_PICTURE).trim().trim_matches('"').to_owned();
+    let picture = text_of(prefs, EYES_PICTURE)
+        .trim()
+        .trim_matches('"')
+        .to_owned();
     let said = if eyes && !picture.is_empty() {
         match mr2_eyes::set_picture(Some(std::path::Path::new(&picture))) {
             Ok(()) => String::new(),
@@ -187,7 +190,8 @@ pub fn share_config(prefs: &Prefs) -> Option<mr2_webshare::Config> {
 /// The link to give, on this PC's network address.
 pub fn share_link(prefs: &Prefs) -> Option<String> {
     let config = share_config(prefs)?;
-    let host = mr2_webshare::lan_address().map_or_else(|| "localhost".to_owned(), |ip| ip.to_string());
+    let host =
+        mr2_webshare::lan_address().map_or_else(|| "localhost".to_owned(), |ip| ip.to_string());
     Some(config.link(&host))
 }
 
@@ -292,7 +296,9 @@ impl<'a> Page<'a> {
                         );
                     }
                     None if on => {
-                        options.push(small(tr("The port isn't a number from 1 to 65535.").to_owned()));
+                        options.push(small(
+                            tr("The port isn't a number from 1 to 65535.").to_owned(),
+                        ));
                     }
                     None => {}
                 }
@@ -310,7 +316,13 @@ impl<'a> Page<'a> {
                 options.push(form::heading(theme, tr("SERVER")));
                 options.push(field(theme, prefs, SHARE_PORT, tr("Port (empty: 8787)")).into());
                 options.push(
-                    field(theme, prefs, SHARE_FPS, tr("Pictures each second (empty: 10)")).into(),
+                    field(
+                        theme,
+                        prefs,
+                        SHARE_FPS,
+                        tr("Pictures each second (empty: 10)"),
+                    )
+                    .into(),
                 );
                 options.push(form::note(
                     theme,

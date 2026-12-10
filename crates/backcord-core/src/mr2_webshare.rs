@@ -75,7 +75,9 @@ impl Config {
 static CONFIG: Mutex<Option<Config>> = Mutex::new(None);
 
 fn config() -> std::sync::MutexGuard<'static, Option<Config>> {
-    CONFIG.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    CONFIG
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Sets what a share from now on serves on; none turns it off.
@@ -137,7 +139,9 @@ struct Shared {
 
 impl Shared {
     fn latest(&self) -> std::sync::MutexGuard<'_, Latest> {
-        self.latest.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.latest
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -206,7 +210,10 @@ impl Server {
         if self.watching() == 0 || width == 0 || height == 0 {
             return None;
         }
-        let mut last = self.last.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut last = self
+            .last
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let every = Duration::from_secs(1) / self.shared.config.fps.clamp(1, 30);
         if last.is_some_and(|at| at.elapsed() < every) {
             return None;
@@ -235,7 +242,10 @@ pub fn fit(width: u32, height: u32) -> (u32, u32) {
         .min(f64::from(HEIGHT) / f64::from(height))
         .min(1.0);
     let even = |size: f64| ((size as u32).max(2)) & !1;
-    (even(f64::from(width) * scale), even(f64::from(height) * scale))
+    (
+        even(f64::from(width) * scale),
+        even(f64::from(height) * scale),
+    )
 }
 
 /// RGBA pixels as a JPEG.
@@ -334,7 +344,9 @@ pub fn basic_password(value: &str) -> Option<String> {
         .or_else(|| value.strip_prefix("basic "))?;
     let decoded = base64_decode(encoded.trim())?;
     let decoded = String::from_utf8(decoded).ok()?;
-    decoded.split_once(':').map(|(_, password)| password.to_owned())
+    decoded
+        .split_once(':')
+        .map(|(_, password)| password.to_owned())
 }
 
 /// Standard base64, padding optional.
@@ -398,9 +410,8 @@ fn answer(stream: TcpStream, shared: &Shared) {
     }
     let config = &shared.config;
     let _ = match asked(&head, config) {
-        Asked::Nothing => writer.write_all(
-            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        ),
+        Asked::Nothing => writer
+            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
         Asked::Password => writer.write_all(
             b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"BACKCORD\"\r\n\
               Content-Length: 0\r\nConnection: close\r\n\r\n",
@@ -511,7 +522,9 @@ fn stream_to(writer: &mut TcpStream, shared: &Shared) {
 static SERVING: Mutex<Option<Server>> = Mutex::new(None);
 
 fn serving() -> std::sync::MutexGuard<'static, Option<Server>> {
-    SERVING.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    SERVING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Holds the share's server; dropped with the share, it stops it.
@@ -574,23 +587,41 @@ mod tests {
     #[test]
     fn requests_need_the_key_and_the_password() {
         let open = config("");
-        assert_eq!(asked("GET /s/abc123 HTTP/1.1\r\nHost: x\r\n", &open), Asked::Page);
+        assert_eq!(
+            asked("GET /s/abc123 HTTP/1.1\r\nHost: x\r\n", &open),
+            Asked::Page
+        );
         assert_eq!(asked("GET /s/abc123/ HTTP/1.1\r\n", &open), Asked::Page);
-        assert_eq!(asked("GET /s/abc123/stream HTTP/1.1\r\n", &open), Asked::Stream);
-        assert_eq!(asked("GET /s/abc123/still.jpg?x=1 HTTP/1.1\r\n", &open), Asked::Still);
+        assert_eq!(
+            asked("GET /s/abc123/stream HTTP/1.1\r\n", &open),
+            Asked::Stream
+        );
+        assert_eq!(
+            asked("GET /s/abc123/still.jpg?x=1 HTTP/1.1\r\n", &open),
+            Asked::Still
+        );
         assert_eq!(asked("GET /s/abc124 HTTP/1.1\r\n", &open), Asked::Nothing);
         assert_eq!(asked("GET /s/abc12 HTTP/1.1\r\n", &open), Asked::Nothing);
         assert_eq!(asked("POST /s/abc123 HTTP/1.1\r\n", &open), Asked::Nothing);
         assert_eq!(asked("GET / HTTP/1.1\r\n", &open), Asked::Nothing);
         let locked = config("pw");
-        assert_eq!(asked("GET /s/abc123 HTTP/1.1\r\n", &locked), Asked::Password);
+        assert_eq!(
+            asked("GET /s/abc123 HTTP/1.1\r\n", &locked),
+            Asked::Password
+        );
         // "anyone:pw" and "x:nope".
         assert_eq!(
-            asked("GET /s/abc123 HTTP/1.1\r\nAuthorization: Basic YW55b25lOnB3\r\n", &locked),
+            asked(
+                "GET /s/abc123 HTTP/1.1\r\nAuthorization: Basic YW55b25lOnB3\r\n",
+                &locked
+            ),
             Asked::Page
         );
         assert_eq!(
-            asked("GET /s/abc123 HTTP/1.1\r\nauthorization: Basic eDpub3Bl\r\n", &locked),
+            asked(
+                "GET /s/abc123 HTTP/1.1\r\nauthorization: Basic eDpub3Bl\r\n",
+                &locked
+            ),
             Asked::Password
         );
         // A wrong key isn't told apart from nothing, password or not.
@@ -611,7 +642,10 @@ mod tests {
             port: 8787,
             ..config("")
         };
-        assert_eq!(config.link("192.168.1.5"), "http://192.168.1.5:8787/s/abc123");
+        assert_eq!(
+            config.link("192.168.1.5"),
+            "http://192.168.1.5:8787/s/abc123"
+        );
         assert_eq!(config.link("fe80::1"), "http://[fe80::1]:8787/s/abc123");
         assert_eq!(fit(1920, 1080), (1280, 720));
         assert_eq!(fit(640, 480), (640, 480));
@@ -636,11 +670,15 @@ mod tests {
         let server = Server::start(config("")).unwrap();
         let port = server.port();
         let mut page = String::new();
-        get_from(port, "/s/abc123").read_to_string(&mut page).unwrap();
+        get_from(port, "/s/abc123")
+            .read_to_string(&mut page)
+            .unwrap();
         assert!(page.starts_with("HTTP/1.1 200"), "{page}");
         assert!(page.contains("/s/abc123/stream"));
         let mut missing = String::new();
-        get_from(port, "/s/wrong").read_to_string(&mut missing).unwrap();
+        get_from(port, "/s/wrong")
+            .read_to_string(&mut missing)
+            .unwrap();
         assert!(missing.starts_with("HTTP/1.1 404"));
         assert_eq!(server.wanted(1920, 1080), None, "nobody watches yet");
         let mut watchers: Vec<TcpStream> = (0..VIEWERS)
@@ -652,7 +690,9 @@ mod tests {
         }
         assert_eq!(server.watching(), VIEWERS);
         let mut turned = String::new();
-        get_from(port, "/s/abc123/stream").read_to_string(&mut turned).unwrap();
+        get_from(port, "/s/abc123/stream")
+            .read_to_string(&mut turned)
+            .unwrap();
         assert!(turned.starts_with("HTTP/1.1 503"), "{turned}");
         let (width, height) = server.wanted(64, 32).expect("someone watches");
         assert_eq!((width, height), (64, 32));
@@ -667,7 +707,10 @@ mod tests {
         }
         let got = String::from_utf8_lossy(&got[..read]);
         assert!(got.contains("multipart/x-mixed-replace"), "{got}");
-        assert!(got.contains("--backcordframe\r\nContent-Type: image/jpeg"), "{got}");
+        assert!(
+            got.contains("--backcordframe\r\nContent-Type: image/jpeg"),
+            "{got}"
+        );
         watchers.clear();
         drop(server);
     }

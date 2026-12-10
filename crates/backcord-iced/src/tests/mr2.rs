@@ -56,7 +56,10 @@ fn the_mr2_plugins_start_off_and_keep_their_switches() {
         let _ = app.update(Message::Settings(Event::Extra(None)));
     }
     let kept = crate::layout::Layout::read(folder.path());
-    assert!(mr2_plugins::is_on(&kept.prefs, Mr2::PagePreview), "after a restart");
+    assert!(
+        mr2_plugins::is_on(&kept.prefs, Mr2::PagePreview),
+        "after a restart"
+    );
     set(&mut app, Setting::On(Mr2::PagePreview, false));
 
     // Share to a Browser, in the same test as it sets the process's
@@ -68,7 +71,9 @@ fn the_mr2_plugins_start_off_and_keep_their_switches() {
         stored(&folder)["mr2_text"][mr2_plugins::SHARE_KEY],
         config.key.as_str()
     );
-    let _ = app.update(Message::Settings(Event::Extra(Some(Extra::Mr2(Mr2::BrowserShare)))));
+    let _ = app.update(Message::Settings(Event::Extra(Some(Extra::Mr2(
+        Mr2::BrowserShare,
+    )))));
     let key = mr2_plugins::text_of(&app.layout.prefs, mr2_plugins::SHARE_KEY).to_owned();
     let link = mr2_plugins::share_link(&app.layout.prefs).expect("a link");
     assert!(link.ends_with(&format!(":8787/s/{key}")), "{link}");
@@ -77,15 +82,27 @@ fn the_mr2_plugins_start_off_and_keep_their_switches() {
     let _ = app.update(Message::Mr2(Mr2Event::NewKey));
     let new = mr2_plugins::text_of(&app.layout.prefs, mr2_plugins::SHARE_KEY).to_owned();
     assert_ne!(new, key);
-    assert_eq!(stored(&folder)["mr2_text"][mr2_plugins::SHARE_KEY], new.as_str());
-    set(&mut app, Setting::Text(mr2_plugins::SHARE_PORT, "9100".into()));
-    set(&mut app, Setting::Text(mr2_plugins::SHARE_PASSWORD, "pw".into()));
+    assert_eq!(
+        stored(&folder)["mr2_text"][mr2_plugins::SHARE_KEY],
+        new.as_str()
+    );
+    set(
+        &mut app,
+        Setting::Text(mr2_plugins::SHARE_PORT, "9100".into()),
+    );
+    set(
+        &mut app,
+        Setting::Text(mr2_plugins::SHARE_PASSWORD, "pw".into()),
+    );
     let config = backcord_core::mr2_webshare::get().unwrap();
     assert_eq!((config.port, config.password.as_str()), (9100, "pw"));
     let link = mr2_plugins::share_link(&app.layout.prefs).expect("a link");
     assert!(link.ends_with(&format!(":9100/s/{new}")), "{link}");
     assert!(shows(&app, &link));
-    set(&mut app, Setting::Text(mr2_plugins::SHARE_PORT, "nope".into()));
+    set(
+        &mut app,
+        Setting::Text(mr2_plugins::SHARE_PORT, "nope".into()),
+    );
     assert_eq!(backcord_core::mr2_webshare::get(), None);
     assert!(shows(&app, "The port isn't a number from 1 to 65535."));
     set(&mut app, Setting::On(Mr2::BrowserShare, false));
@@ -102,7 +119,10 @@ fn page_preview_offers_links_and_shows_their_card() {
         body: body.into(),
         ..Default::default()
     };
-    assert_eq!(crate::mr2::links(&message), ["https://blog.example.com/post"]);
+    assert_eq!(
+        crate::mr2::links(&message),
+        ["https://blog.example.com/post"]
+    );
     assert_eq!(
         crate::mr2::address("http://a.example/x"),
         "https://a.example/x"
@@ -121,11 +141,17 @@ fn page_preview_offers_links_and_shows_their_card() {
     let _ = app.update(Message::Mr2(Mr2Event::Preview(
         "https://blog.example.com/post".into(),
     )));
-    assert!(!crate::mr2::reading("https://blog.example.com/post"), "closed");
+    assert!(
+        !crate::mr2::reading("https://blog.example.com/post"),
+        "closed"
+    );
     let _ = app.update(Message::Mr2(Mr2Event::Preview(
         "https://blog.example.com/post".into(),
     )));
-    assert!(crate::mr2::reading("https://blog.example.com/post"), "asked again");
+    assert!(
+        crate::mr2::reading("https://blog.example.com/post"),
+        "asked again"
+    );
     set(&mut app, Setting::On(Mr2::PagePreview, false));
 }
 
@@ -138,7 +164,10 @@ fn a_chat_window_leaves_the_browser_share_off() {
         .prefs
         .mr2_on
         .insert(Mr2::BrowserShare.key().into(), true);
-    layout.prefs.mr2_on.insert(Mr2::PagePreview.key().into(), true);
+    layout
+        .prefs
+        .mr2_on
+        .insert(Mr2::PagePreview.key().into(), true);
     crate::chatwin::set_child(Some("room"));
     let layout = crate::chatwin::layout(layout);
     crate::chatwin::set_child(None);

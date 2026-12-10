@@ -152,7 +152,10 @@ mod tests {
             "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
         );
         assert!(script.starts_with("<script>") && script.ends_with("</script>"));
-        assert!(script.contains("const elsewhere=[\"https://inv.example/embed/dQw4w9WgXcQ?autoplay=1\"]"));
+        assert!(
+            script
+                .contains("const elsewhere=[\"https://inv.example/embed/dQw4w9WgXcQ?autoplay=1\"]")
+        );
         assert!(script.contains("location.href=\"https://www.youtube.com/watch?v=dQw4w9WgXcQ\""));
         let hostile = script_for(&["</script><b>".into()], "x");
         assert!(!hostile.contains("</script><b>"));
