@@ -274,6 +274,8 @@ pub enum Message {
     Mr2(crate::mr2::Event),
     /// The call tools' checks and buttons (`mr1.rs`).
     Mr1(crate::mr1::Event),
+    /// The "mr3" plug-ins' panels, buddies, nudges and theme (`mr3.rs`).
+    Mr3(crate::mr3::Event),
     /// The status plug-ins' ticks and buttons (`status_plugins.rs`).
     StatusPlugins(crate::status_plugins::Event),
     /// The voice plug-ins' clock (`mp4_voice.rs`).

@@ -264,6 +264,10 @@ fn chat_layout(layout: &mut Layout) {
         for plugin in [Mr1::MicVst, Mr1::QuietCall, Mr1::VoiceRelay] {
             prefs.mr1_on.remove(plugin.key());
         }
+        // Animated Background's GPU work is the main window's alone.
+        prefs
+            .mr3_on
+            .remove(crate::settings::mr3_plugins::Mr3::Background.key());
     }
     // Status Alerts and Keep Awake in Calls are the main window's too:
     // told once, asked of the desktop once.

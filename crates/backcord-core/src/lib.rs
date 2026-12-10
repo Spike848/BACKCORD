@@ -150,6 +150,8 @@ pub mod mr2_youtube;
 pub mod mr1_quiet;
 #[cfg(feature = "discord")]
 pub mod mr1_vst;
+#[cfg(feature = "discord")]
+pub mod mr3_playground;
 pub mod narrator;
 pub mod people_plus;
 pub mod perf;

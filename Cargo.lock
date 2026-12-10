@@ -676,6 +676,7 @@ dependencies = [
  "iced_tiny_skia",
  "iced_wgpu",
  "image",
+ "naga",
  "png",
  "pulldown-cmark",
  "qrcode",

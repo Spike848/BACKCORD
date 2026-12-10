@@ -620,6 +620,7 @@ mod mq8b;
 mod mq9;
 mod mr2;
 mod mr1;
+mod mr3;
 mod navigation;
 mod notify_plugins;
 mod people;

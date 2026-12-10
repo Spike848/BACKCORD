@@ -104,6 +104,7 @@ impl App {
         // without one so the window's own keep their state; the grounds
         // over it are see-through for it.
         let backdrop = crate::backdrop::view(self)
+            .or_else(|| crate::mr3_fx::backdrop(self))
             .or_else(|| crate::mq10::backdrop(self))
             .unwrap_or_else(|| iced::widget::Space::new().into());
         // Snowfall and Cursor Buddy over the window, taking no clicks.
@@ -412,6 +413,9 @@ impl App {
         if let Some(dialog) = crate::mq8b::view(&self.mq8b, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::Mq8b), dialog));
         }
+        if let Some(dialog) = crate::mr3::view(self) {
+            layers = layers.push(self.popup(L(Layer::Mr3), dialog));
+        }
         if let Some(dialog) = crate::secret_chat::view(self.secret_chat.as_ref(), self.ctx()) {
             layers = layers.push(self.popup(L(Layer::SecretChat), dialog));
         }
@@ -615,7 +619,11 @@ impl App {
     /// The face of the text the theme shown takes: Discord Phoenix's own,
     /// or BACKCORD's. Every theme draws the same icons.
     pub fn take_look(&self) {
-        choose_face(fonts::UiFace::of_theme(&self.theme.id));
+        // Retro Discord's face, while its theme is shown (`mr3_retro.rs`).
+        choose_face(
+            crate::mr3_retro::face(&self.layout.prefs, &self.theme.id)
+                .unwrap_or_else(|| fonts::UiFace::of_theme(&self.theme.id)),
+        );
     }
 
     /// Shows the window in `theme` without keeping it, as the theme
@@ -627,6 +635,7 @@ impl App {
         self.theme_over = crate::backdrop::menus(self, theme.clone());
         let theme = crate::backdrop::see_through(self, theme);
         let theme = crate::mq10::see_through(self, theme);
+        let theme = crate::mr3_fx::see_through(self, theme);
         if theme == self.theme {
             return;
         }

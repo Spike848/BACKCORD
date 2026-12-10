@@ -250,6 +250,8 @@ fn safe_mode_turns_off_the_newer_plugins_too() {
         // And of the "mr" families.
         "Page Preview",
         "Voice Relay",
+        // And of the "mr3" family.
+        "Idle Games",
     ];
     let (mut app, _folder) = preview();
     for name in NEWER {
@@ -311,6 +313,7 @@ fn safe_mode_turns_off_the_newer_plugins_too() {
         (&prefs.mq11_on, "startup_integrity"),
         (&prefs.mr2_on, "page_preview"),
         (&prefs.mr1_on, "voice_relay"),
+        (&prefs.mr3_on, "idle_games"),
     ] {
         assert_ne!(family.get(key), Some(&true), "{key} is off");
     }
