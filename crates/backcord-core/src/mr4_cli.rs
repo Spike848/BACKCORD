@@ -77,6 +77,13 @@ pub struct Asked {
 }
 
 /// Reads the words after `cli`.
+/// The commands it knows; any other word is refused before the session is
+/// read.
+const COMMANDS: [&str; 13] = [
+    "help", "--help", "-h", "enable", "disable", "status", "whoami", "guilds", "dms", "channels",
+    "read", "send", "watch",
+];
+
 pub fn parse(arguments: &[String]) -> Result<Asked, String> {
     let mut asked = Asked::default();
     let mut words = arguments.iter();
@@ -128,6 +135,9 @@ pub fn parse(arguments: &[String]) -> Result<Asked, String> {
     }
     if asked.command == "tail" {
         asked.command = "watch".into();
+    }
+    if !COMMANDS.contains(&asked.command.as_str()) {
+        return Err(format!("unknown command {}", asked.command));
     }
     Ok(asked)
 }
@@ -525,6 +535,7 @@ mod tests {
         assert!(parse(&words("read 1 --limit many")).is_err());
         assert!(parse(&words("read 1 --nope")).is_err());
         assert!(parse(&words("read 1 --limit")).is_err());
+        assert!(parse(&words("bogus 1")).is_err(), "unknown commands");
     }
 
     fn kept(printer: Printer) -> (String, String) {

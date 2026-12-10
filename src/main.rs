@@ -138,8 +138,16 @@ fn main() -> Result<()> {
         }
         _ => logging::init(),
     }
+    // Scriptable Mode's standard output is its JSON alone (`mr4`).
     #[cfg(not(all(windows, feature = "desktop")))]
-    logging::init();
+    if arguments
+        .first()
+        .is_some_and(|argument| argument == MR4_CLI)
+    {
+        logging::init_to_stderr();
+    } else {
+        logging::init();
+    }
     // Next, so a panic from here on says what and where, in the log and,
     // when it ends BACKCORD, in a report in the data folder.
     #[cfg(feature = "desktop")]
