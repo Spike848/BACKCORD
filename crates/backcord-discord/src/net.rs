@@ -71,8 +71,14 @@ pub fn valid_proxy(address: &str) -> bool {
     })
 }
 
-/// `builder` with the proxy and the encrypted DNS, as set.
+/// `builder` with the proxy and the encrypted DNS, as set, and with
+/// Hardening's request firewall (`firewall.rs`) first while it or the
+/// request log is on. Only then: any proxy added turns off reqwest's use
+/// of the system's, which BACKCORD otherwise keeps.
 pub(crate) fn configure(mut builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    if crate::firewall::hooked() {
+        builder = builder.proxy(crate::firewall::proxy());
+    }
     if let Some(address) = proxy() {
         match reqwest::Proxy::all(address.trim()) {
             Ok(proxy) => builder = builder.proxy(proxy),

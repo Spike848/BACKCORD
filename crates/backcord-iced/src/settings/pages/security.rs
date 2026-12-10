@@ -61,8 +61,21 @@ impl<'a> Page<'a> {
         let tr = backcord_iced_kit::i18n::tr;
         let proxy_on = prefs.proxy_on.unwrap_or(false);
         let proxy = prefs.proxy.as_deref().unwrap_or_default();
+        let ink = crate::theme::rgb(theme.text);
         let mut parts = vec![
             form::title(theme, tr("Security")),
+            form::beside(
+                text(tr("Hardening: suspicious attachments, embeds, a request firewall and log, the camera and microphone, and links."))
+                    .size(14)
+                    .color(theme.text),
+                action(
+                    theme,
+                    tr("Hardening"),
+                    Kind::Plain,
+                    Some(Message::Settings(Event::Open(crate::settings::Section::Hardening))),
+                )
+                .icon(self.cx.look.icon(Icon::Shield, 18, ink)),
+            ),
             self.flip(
                 tr("Use a proxy"),
                 tr("Messages, pictures and the connection to Discord go through it. A call's sound and video go straight to Discord's voice servers: proxies don't carry them."),
@@ -299,7 +312,6 @@ impl<'a> Page<'a> {
             parts.push(form::group(group));
         }
         if network(prefs) != backcord_core::discord::network() {
-            let ink = crate::theme::rgb(theme.text);
             let restart = action(
                 theme,
                 tr("Restart BACKCORD"),

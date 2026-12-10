@@ -494,6 +494,26 @@ pub fn message_content<'a>(
         // Hide Media's line stands for the embeds too.
     } else if ctx.layout.prefs.link_previews.unwrap_or(true) {
         for (place, embed) in message.embeds.iter().enumerate() {
+            // Hardening's Block embeds from unknown sites: a line that
+            // shows it this once when clicked.
+            if let Some(host) = crate::hardening::hidden_embed(message, place, embed) {
+                content = content.push(
+                    iced::widget::button(
+                        text(backcord_iced_kit::i18n::t(format!(
+                            "Embed from {host} hidden"
+                        )))
+                        .size(text_size(ctx))
+                        .color(ctx.look.theme.muted),
+                    )
+                    .padding(0)
+                    .on_press(Message::Hardening(crate::hardening::Global::ShowEmbed(
+                        message.id.clone(),
+                        place,
+                    )))
+                    .style(|_, _| iced::widget::button::Style::default()),
+                );
+                continue;
+            }
             if let Some(laid) = look.body.embeds.get(place) {
                 content = content.push(crate::message::embed::embed(
                     ctx, index, message, place, embed, laid,

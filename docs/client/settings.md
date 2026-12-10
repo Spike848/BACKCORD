@@ -337,9 +337,11 @@ recording. Each change is kept at once in
     zero-width joiners inside an emoji sequence, which would split it.
   - Suspicious Files (`suspicious_files`): an attachment's card says, in
     red with a red edge, when its name is a program's (`.exe`, `.scr`,
-    `.bat`, `.js`, `.lnk`, `.apk`...), a program's behind a harmless
-    extension (`photo.jpg.exe`), or hides invisible or direction
-    characters, and shows the name without them. Names alone are checked.
+    `.bat`, `.js`, `.lnk`, `.apk`, `.desktop`...), a program's behind a
+    harmless extension (`photo.jpg.exe`), an Office document with macros
+    (`.docm`, `.xlsm`, `.pptm`, `.xlam`, `.dotm`), or has control or
+    format characters (Unicode's Cc and Cf), slashes, or dots and spaces at
+    its end; hidden characters show as `[U+XXXX]`. Names alone are checked.
   - Scam Links (`scam_links`): the Discord AntiScam project's list of scam
     domains (`backcord-discord/src/scam_links.rs`), read from GitHub, kept
     in `scam-links.txt` and read again after 12 hours, held as one block of
@@ -395,6 +397,47 @@ recording. Each change is kept at once in
     with the account's API key (`ak_...`), kept 1, 3, 7 or 30 days; the
     link, with the key after its `#`, goes into the draft
     (`backcord-discord/src/anonli.rs`). Settings Backup leaves the key out.
+
+- Hardening (`hardening.rs`), under Security in the list and reached from
+  its page: Illegalcord's DiscordHardened where a native client has
+  something to protect; the browser-identity spoofs, Electron's and the
+  CSP have nothing to act on here and are left out, and its proxy is
+  Security's. In groups:
+  - ATTACHMENTS AND EMBEDS: Warn about suspicious attachments is
+    Suspicious Files; Block embeds from unknown sites (`block_embeds`,
+    `embed_domains`) hides an embed unless every address it names
+    (`Embed::sources`, as the site gave them, and its icons) is https,
+    without credentials or port, on the allowlist or under it
+    (`backcord_core::hardening`); a line "Embed from <host> hidden" shows
+    it once when clicked. Don't autoplay GIFs is Messages' `animate`
+    (Pointed, or Focused); videos never autoplay.
+  - NETWORK PROTECTION: the request firewall (`firewall` and its lists,
+    `backcord-discord/src/firewall.rs`). `net::configure` gives clients a
+    `reqwest::Proxy::custom` while it or the request log is on, which
+    reqwest asks for each new connection with only `https://host/`; a
+    blocked one goes to `http://127.0.0.1:9` and fails at once. The
+    Discord API's `send_checked` and `send_file` ask again per request,
+    with the whole address and method. Exact allowed, exact blocked,
+    wildcards, then blocked patterns unless an allowed one matches. Record
+    blocked events keeps 100 in memory, grouped by rule within 10 s.
+    Don't send typing status is Silent Typing.
+  - REQUEST LOG (`request_log`, `request_log_retention`,
+    `request_log_limit`): addresses without query, method, state, source
+    and time, in memory, searched, filtered, a page at a time, ruled into
+    the exact lists, and exported as JSON.
+  - MICROPHONE AND MEDIA: Allow camera, microphone and screen sharing
+    (`allow_*`), each refused in the core (`Camera::open_at`, the call's
+    microphone, `GateMeter`, `Recording`, `voice_command`) with a
+    notice, and allowed for 1, 5 or 15 minutes; when that ends, the camera,
+    stream, call microphone, voice message and mic test stop. Block the
+    microphone outside calls; release push-to-talk on losing focus (off:
+    BACKCORD's is global); push-to-talk's time limit (`ptt_limit`, 60 s,
+    `push_to_talk::held`). Muted, the microphone is already closed, and
+    it closes on leaving a call.
+  - LINKS: Block unsafe links (`hardening::link_refusal`, in
+    `browser::open`, which every link goes through) and Open links in, a
+    browser found on this computer (`links_browser`,
+    `links_browser_path`); one gone keeps links closed, with a notice.
 
 A setting that came with an update has a NEW tag after its name, and its
 page's row in the list one too, until Settings leaves that page; what was

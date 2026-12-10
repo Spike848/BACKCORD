@@ -42,6 +42,7 @@ mod bot_select;
 mod browse_channels;
 mod browser;
 mod call;
+mod hardening;
 mod quote;
 use backcord_iced_kit::canvas;
 mod channel_settings;

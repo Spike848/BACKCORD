@@ -595,6 +595,7 @@ mod dm_folders;
 mod editor;
 mod emojiplus;
 mod favorites;
+mod hardening;
 mod header;
 mod larpcord;
 mod link_dialogs;

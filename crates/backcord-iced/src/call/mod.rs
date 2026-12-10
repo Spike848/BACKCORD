@@ -624,6 +624,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::MicTest => {
             if app.call.mic_test.is_some() {
                 crate::call::popups::stop_mic_test(app);
+            } else if let Some(why) = crate::hardening::mic_refused(app) {
+                app.client.app.state.notice = Some(why);
             } else {
                 // As Voice's test: a call going on is deafened while it
                 // plays, so its sound doesn't mix in.

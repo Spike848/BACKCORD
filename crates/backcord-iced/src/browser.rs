@@ -1,17 +1,101 @@
-//! Opens web pages in the browser people chose (so far only Discord's
-//! captcha while linking), and BACKCORD's folders in the file manager. On the private test display, and in tests, no
-//! page opens: the host's browser would show it.
+//! Opens web pages in the browser people chose (Hardening's Open links
+//! in, or the system's), and BACKCORD's folders in the file manager. On the
+//! private test display, and in tests, no page opens: the host's browser
+//! would show it. Every link BACKCORD opens comes here, so Hardening's
+//! Block unsafe links refuses here, with a notice the window shows.
 
-/// Opens `page` in the default browser, and logs why if it couldn't.
+use std::{path::PathBuf, sync::Mutex};
+
+/// Hardening's Open links in: the browser's name and program; none for
+/// the system's.
+static CHOSEN: Mutex<Option<(String, PathBuf)>> = Mutex::new(None);
+/// Why the last link wasn't opened, until the window shows it.
+static REFUSED: Mutex<Option<String>> = Mutex::new(None);
+
+/// Opens links in this browser from now on; none for the system's.
+pub fn choose(browser: Option<(String, PathBuf)>) {
+    *CHOSEN
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = browser;
+}
+
+fn refuse(why: String) {
+    tracing::warn!(why, "refused to open a link");
+    *REFUSED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(why);
+}
+
+/// Whether a refused link's notice waits to be shown.
+pub fn refusal_waiting() -> bool {
+    REFUSED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .is_some()
+}
+
+/// Why the last link wasn't opened, once.
+pub fn take_refusal() -> Option<String> {
+    REFUSED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take()
+}
+
+/// Opens `page` in the browser chosen, and logs why if it couldn't. A link
+/// Block unsafe links keeps out, or one for a browser no longer installed,
+/// isn't opened, and says why.
 pub fn open(page: &str) {
-    // Only web pages: anything else (a file, a program, another scheme)
-    // Windows would hand to whatever opens it.
-    if !backcord_core::links::openable(page) {
-        tracing::warn!("refused to open something that isn't a web page");
-        return;
+    if let Some(why) =
+        backcord_core::hardening::link_refusal(page, backcord_core::hardening::block_unsafe_links())
+    {
+        return refuse(backcord_iced_kit::i18n::tr(why).to_owned());
+    }
+    let chosen = CHOSEN
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    // A browser chosen that's gone: the link stays closed rather than going
+    // to another.
+    if let Some((name, path)) = &chosen
+        && !path.is_file()
+    {
+        return refuse(backcord_iced_kit::i18n::t(format!(
+            "{name} isn't installed any more, so the link wasn't opened. Choose another browser in Security › Hardening."
+        )));
     }
     if cfg!(test) || std::env::var("BACKCORD_FRAMEWORK_ISOLATED_DISPLAY").as_deref() == Ok("1") {
         tracing::info!(page, "not opening a page from the test display");
+        return;
+    }
+    let web = page
+        .get(..7)
+        .is_some_and(|start| start.eq_ignore_ascii_case("http://"))
+        || page
+            .get(..8)
+            .is_some_and(|start| start.eq_ignore_ascii_case("https://"));
+    if let Some((name, path)) = chosen.filter(|_| web) {
+        let mut command = std::process::Command::new(&path);
+        command
+            .arg(page)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        #[cfg(all(unix, not(target_os = "macos")))]
+        command.env_remove("LD_LIBRARY_PATH");
+        if let Err(error) = command.spawn() {
+            refuse(backcord_iced_kit::i18n::t(format!(
+                "{name} couldn't open the link: {error}"
+            )));
+        }
+        return;
+    }
+    // Mail and other apps' links go to what the system opens them with.
+    #[cfg(windows)]
+    if !web {
+        if let Err(error) = std::process::Command::new("explorer.exe").arg(page).spawn() {
+            tracing::warn!(%error, "could not open a link");
+        }
         return;
     }
     // Open in App: Spotify's and Steam's pages in their apps, on Windows.

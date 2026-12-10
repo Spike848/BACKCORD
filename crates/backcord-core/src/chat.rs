@@ -2879,6 +2879,9 @@ pub struct Embed {
     pub footer_icon: Option<String>,
     /// Its large picture is a video's poster, which opens `url`.
     pub video: bool,
+    /// Every address it names, as the site gave them: Block embeds from
+    /// unknown sites reads them (`hardening::hidden_embed`).
+    pub sources: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

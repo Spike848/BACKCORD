@@ -114,9 +114,9 @@ pub fn follow_link(app: &mut App, link: &str, at: iced::Point) -> Task<Message> 
         app.trust_leaving = false;
         return operation::focus(crate::app::NOBODY);
     }
-    if backcord_core::links::openable(link) {
-        crate::browser::open(link);
-    }
+    // Anything else goes to the browser, which refuses, with a notice,
+    // what Hardening's Block unsafe links keeps out.
+    crate::browser::open(link);
     Task::none()
 }
 

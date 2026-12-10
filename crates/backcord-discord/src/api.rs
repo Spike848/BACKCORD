@@ -4878,8 +4878,18 @@ impl Api {
     /// limits and resumed downloads count on, and pictures and videos are
     /// compressed already.
     async fn send_file(&self, request: RequestBuilder) -> Result<Response> {
-        let request = request.header(header::ACCEPT_ENCODING, "identity");
-        let response = tokio::time::timeout(self.stall, request.send())
+        let (client, request) = request
+            .header(header::ACCEPT_ENCODING, "identity")
+            .build_split();
+        let request = request.context("could not build the request")?;
+        if !crate::firewall::check(
+            Some(request.method().as_str()),
+            request.url(),
+            "Discord files",
+        ) {
+            bail!(crate::firewall::BLOCKED);
+        }
+        let response = tokio::time::timeout(self.stall, client.execute(request))
             .await
             .map_err(|_| Stalled)?
             .context("could not reach Discord")?;
@@ -4997,6 +5007,10 @@ impl Api {
         let path = request.url().path().to_owned();
         let method = request.method().clone();
         let host = request.url().host_str().unwrap_or_default().to_owned();
+        // Hardening's request firewall, with the whole address and method.
+        if !crate::firewall::check(Some(method.as_str()), request.url(), "Discord API") {
+            bail!(crate::firewall::BLOCKED);
+        }
         // Bot Accounts: what only a person's account may ask never leaves.
         let bot = sent_with.as_deref().is_some_and(crate::botlogin::is_bot);
         if bot {

@@ -1113,6 +1113,7 @@ pub(super) fn chat_embed(
         footer: text(&embed.footer),
         footer_icon: embed.footer_icon.clone(),
         video: embed.video,
+        sources: embed.sources.clone(),
     }
 }
 

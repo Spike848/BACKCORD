@@ -31,6 +31,7 @@ pub mod event;
 pub mod explore;
 pub mod favorites;
 pub mod file_hosts;
+pub mod firewall;
 pub mod forum;
 pub mod frecency;
 pub mod game_detection;

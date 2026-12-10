@@ -360,6 +360,11 @@ impl Settings {
     /// Starts the mic test, as Discord's does: a call going on is
     /// deafened (and so muted) while it runs, unless it already is.
     fn start_mic_test(&mut self, cx: &mut Cx<'_>) {
+        // Hardening: a microphone turned off, or outside a call, says why.
+        if let Some(why) = backcord_core::hardening::mic_refusal(cx.state().voice.active()) {
+            cx.client.app.state.notice = Some(backcord_iced_kit::i18n::tr(why).to_owned());
+            return;
+        }
         let voice = &cx.state().voice;
         self.voice.test_saw = (voice.active(), voice.deafened);
         if voice.active() && !voice.deafened {

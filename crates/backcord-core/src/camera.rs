@@ -321,6 +321,10 @@ impl Camera {
     /// As [`Self::open`], with pictures at most `size`: a camera filming
     /// larger is scaled down to fit. The test pattern keeps its own size.
     pub fn open_at(id: Option<&str>, size: Size, sink: Sink) -> Result<Self> {
+        // Hardening's Allow camera: refused, it isn't opened at all.
+        if let Some(why) = crate::hardening::refusal(crate::hardening::Device::Camera) {
+            bail!(why);
+        }
         // Camera Image: its exposure and saturation, on every picture.
         let sink = crate::mq7_camera::adjusting(sink);
         // Hide My Eyes: the eyes covered, before the exposure is changed.

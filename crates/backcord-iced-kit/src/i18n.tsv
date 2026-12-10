@@ -10130,3 +10130,113 @@ Send Trail purge	Eliminazione di Send Trail
 {} of {}	{} di {}
 Backy activity	Attività di Backy
 No tools are running.	Nessuno strumento è in esecuzione.
+Export filtered logs	Esporta i log filtrati
+A permission for a while ended: what it opened was stopped.	Un permesso temporaneo è scaduto: ciò che aveva aperto è stato fermato.
+Hardening	Protezione avanzata
+Protections from Illegalcord's DiscordHardened that apply to BACKCORD. BACKCORD has no browser inside, so the browser fingerprint protections aren't needed, and Security's Use a proxy is its proxy.	Le protezioni di DiscordHardened di Illegalcord che valgono per BACKCORD. BACKCORD non contiene un browser, quindi le protezioni contro l'impronta del browser non servono, e il suo proxy è Usa un proxy di Sicurezza.
+ATTACHMENTS AND EMBEDS	ALLEGATI E EMBED
+Warn about suspicious attachments	Avvisa degli allegati sospetti
+Security's Suspicious Files: a warning on attachments whose names are programs, hide one behind a document's name, carry macros, or hide characters, slashes or trailing dots. Only names are checked, never what's inside.	File sospetti di Sicurezza: un avviso sugli allegati il cui nome è un programma, lo nasconde dietro il nome di un documento, contiene macro, o nasconde caratteri, barre o punti finali. Si controllano solo i nomi, mai il contenuto.
+Block embeds from unknown sites	Blocca gli embed da siti sconosciuti
+A link preview or bot card shows only when every address in it is https, without a name, password or port, on a site allowed below (or under it). A hidden one says so and shows when clicked.	Un'anteprima di link o la scheda di un bot si vede solo se ogni suo indirizzo è https, senza nome, password o porta, su un sito consentito qui sotto (o un suo sottodominio). Uno nascosto lo dice e si mostra con un clic.
+One site a line, such as youtube.com; its subdomains are allowed too. No wildcards.	Un sito per riga, come youtube.com; sono consentiti anche i suoi sottodomini. Niente caratteri jolly.
+Don't autoplay GIFs	Non riprodurre le GIF automaticamente
+Messages' GIF playing: GIFs, animated emoji and stickers play only under the pointer. Off, they play while BACKCORD has the focus.	La riproduzione delle GIF di Messaggi: GIF, emoji animate e sticker si muovono solo sotto il puntatore. Disattivato, si muovono mentre BACKCORD è in primo piano.
+Don't autoplay videos: BACKCORD never plays a video by itself. Each waits for a click; live streams are watched only when asked.	Non riprodurre i video automaticamente: BACKCORD non avvia mai un video da solo. Ognuno aspetta un clic; le dirette si guardano solo se richiesto.
+NETWORK PROTECTION	PROTEZIONE DI RETE
+Request firewall	Firewall delle richieste
+Blocks BACKCORD's own requests to the addresses below: Discord's telemetry, error reports and trackers unless changed. Discord's API is checked request by request; other sites by their address as each connection opens.	Blocca le richieste di BACKCORD verso gli indirizzi qui sotto: la telemetria di Discord, le segnalazioni di errori e i tracker, se non modificati. L'API di Discord è controllata richiesta per richiesta; gli altri siti per indirizzo all'apertura di ogni connessione.
+Exact addresses, one a line, their query ignored: allowed ones go even when a rule below blocks them. Up to 200 lines.	Indirizzi esatti, uno per riga, ignorando la query: quelli consentiti passano anche se una regola qui sotto li blocca. Fino a 200 righe.
+* stands for anything. Discord's list of detectable games is left out: BACKCORD's game detection reads it.	* sta per qualsiasi cosa. L'elenco dei giochi rilevabili di Discord è escluso: il rilevamento dei giochi di BACKCORD lo legge.
+Regular expressions, any case. An address that matches a blocked pattern goes only if it matches an allowed one too.	Espressioni regolari, senza distinzione tra maiuscole e minuscole. Un indirizzo che corrisponde a un pattern bloccato passa solo se corrisponde anche a uno consentito.
+Connections to sites other than Discord's API take this up when BACKCORD restarts.	Le connessioni a siti diversi dall'API di Discord lo applicano al riavvio di BACKCORD.
+Record blocked events	Registra gli eventi bloccati
+Keeps the last 100 blocks in memory, those of the same rule within 10 seconds counted together, for the security log below.	Tiene in memoria gli ultimi 100 blocchi, contando insieme quelli della stessa regola entro 10 secondi, per il registro di sicurezza qui sotto.
+Security log	Registro di sicurezza
+Nothing blocked yet.	Ancora nulla di bloccato.
+Blocked URL	URL bloccato
+Wildcard blocklist	Blocklist con caratteri jolly
+Blocked pattern	Pattern bloccato
+Don't send typing status	Non inviare lo stato di scrittura
+Silent Typing: Discord isn't told when you're typing.	Scrittura silenziosa: Discord non viene informato quando stai scrivendo.
+REQUEST LOG	REGISTRO DELLE RICHIESTE
+Record network requests	Registra le richieste di rete
+Keeps in memory the address (without its query), method, state, source and time of BACKCORD's own requests the firewall sees. Never what they carry, their headers or your login.	Tiene in memoria indirizzo (senza query), metodo, stato, origine e ora delle richieste di BACKCORD che il firewall vede. Mai il loro contenuto, le intestazioni o il tuo accesso.
+KEEP REQUESTS FOR	CONSERVA LE RICHIESTE PER
+KEEP AT MOST	CONSERVANE AL MASSIMO
+From 100 to 10000 requests.	Da 100 a 10000 richieste.
+Search by address	Cerca per indirizzo
+No requests recorded yet.	Ancora nessuna richiesta registrata.
+No recorded requests match.	Nessuna richiesta registrata corrisponde.
+Allowed	Consentito
+Reset rule	Reimposta la regola
+Block request	Blocca la richiesta
+Allow request	Consenti la richiesta
+Clear logs	Cancella i log
+MICROPHONE AND MEDIA	MICROFONO E MEDIA
+Lock the microphone while muted: BACKCORD already does. Muted, the microphone is closed and nothing is sent; Muted Mic Alert listens apart from the call and sends nothing.	Blocca il microfono quando sei muto: BACKCORD lo fa già. Da muto il microfono è chiuso e non si invia nulla; Avviso microfono muto ascolta separatamente dalla chiamata e non invia nulla.
+Block the microphone outside calls	Blocca il microfono fuori dalle chiamate
+Voice messages, the mic test and dictation don't open the microphone unless you're in a call.	Messaggi vocali, test del microfono e dettatura non aprono il microfono se non sei in una chiamata.
+Release the microphone on disconnect: BACKCORD always closes the microphone as it leaves a call.	Rilascia il microfono alla disconnessione: BACKCORD chiude sempre il microfono quando lascia una chiamata.
+Release push-to-talk when BACKCORD loses focus	Rilascia il push to talk quando BACKCORD perde il focus
+BACKCORD's push-to-talk works in any window, so this is off unless you want it: on, switching to another window lets go of the key.	Il push to talk di BACKCORD funziona in qualsiasi finestra, quindi è disattivato salvo tua scelta: attivo, passare a un'altra finestra rilascia il tasto.
+PUSH-TO-TALK TIME LIMIT	LIMITE DI TEMPO DEL PUSH TO TALK
+Seconds. Held longer, push-to-talk stops sending until you let go and press it again.	Secondi. Tenuto più a lungo, il push to talk smette di trasmettere finché non lo rilasci e lo premi di nuovo.
+From 5 to 600 seconds.	Da 5 a 600 secondi.
+Allow for	Consenti per
+Block unsafe links	Blocca i link non sicuri
+Only web, mail and Discord links open, and none with a name or password in them; others are refused with a notice. Off, other apps' links open too. Links to files and scripts never do.	Si aprono solo link web, email e Discord, e nessuno con nome o password; gli altri sono rifiutati con un avviso. Disattivato, si aprono anche i link di altre app. I link a file e script mai.
+OPEN LINKS IN	APRI I LINK IN
+System default opens links as your computer does.	Predefinito di sistema apre i link come fa il tuo computer.
+Refresh installed browsers	Aggiorna i browser installati
+Saved to {}.	Salvato in {}.
+Couldn't save the logs: {}	Impossibile salvare i log: {}
+Not a site's name, so ignored: {}	Non è il nome di un sito, quindi ignorato: {}
+Invalid, so ignored: {}	Non valido, quindi ignorato: {}
+Allowed for {} more.	Consentito per altri {}.
+{} isn't installed any more: links stay blocked until you choose another browser.	{} non è più installato: i link restano bloccati finché non scegli un altro browser.
+{} isn't installed any more, so the link wasn't opened. Choose another browser in Security › Hardening.	{} non è più installato, quindi il link non è stato aperto. Scegli un altro browser in Sicurezza › Protezione avanzata.
+{} couldn't open the link: {}	{} non è riuscito ad aprire il link: {}
+Embed from {} hidden	Embed da {} nascosto
+Hardening: suspicious attachments, embeds, a request firewall and log, the camera and microphone, and links.	Protezione avanzata: allegati sospetti, embed, firewall e registro delle richieste, fotocamera e microfono, e link.
+5 min	5 min
+1 h	1 h
+6 h	6 h
+24 h	24 h
+Until cleared	Finché non cancellati
+Blocked URLs	URL bloccati
+Blocked patterns	Pattern bloccati
+ALLOWED EMBED DOMAINS	DOMINI EMBED CONSENTITI
+BLOCKED URLS	URL BLOCCATI
+ALLOWED URLS	URL CONSENTITI
+WILDCARD BLOCKLIST	BLOCKLIST CON CARATTERI JOLLY
+BLOCKED PATTERNS	PATTERN BLOCCATI
+ALLOWED PATTERNS	PATTERN CONSENTITI
+Allow camera	Consenti la fotocamera
+Allow microphone	Consenti il microfono
+Allow screen sharing	Consenti la condivisione schermo
+Off, BACKCORD doesn't open the camera: not in calls, nor for its preview.	Disattivato, BACKCORD non apre la fotocamera: né nelle chiamate, né per l'anteprima.
+Off, BACKCORD doesn't open the microphone: calls are joined without it, and voice messages, the mic test and dictation say why they can't start.	Disattivato, BACKCORD non apre il microfono: alle chiamate si partecipa senza, e messaggi vocali, test del microfono e dettatura dicono perché non possono partire.
+Off, Go Live doesn't start.	Disattivato, Vai in diretta non parte.
+Discord API	API di Discord
+Discord files	File di Discord
+Allowed embed domains	Domini embed consentiti
+Request log	Registro delle richieste
+Push-to-talk time limit	Limite di tempo del push to talk
+Open links in	Apri i link in
+The camera is turned off in Security › Hardening.	La fotocamera è disattivata in Sicurezza › Protezione avanzata.
+The microphone is turned off in Security › Hardening.	Il microfono è disattivato in Sicurezza › Protezione avanzata.
+Screen sharing is turned off in Security › Hardening.	La condivisione schermo è disattivata in Sicurezza › Protezione avanzata.
+The microphone is blocked outside calls in Security › Hardening.	Il microfono è bloccato fuori dalle chiamate in Sicurezza › Protezione avanzata.
+The link hides characters, so BACKCORD didn't open it.	Il link nasconde dei caratteri, quindi BACKCORD non lo ha aperto.
+BACKCORD only opens web, mail and Discord links.	BACKCORD apre solo link web, email e Discord.
+BACKCORD doesn't open links to files or scripts.	BACKCORD non apre link a file o script.
+BACKCORD only opens web, mail and Discord links while Block unsafe links is on.	BACKCORD apre solo link web, email e Discord mentre Blocca i link non sicuri è attivo.
+The link has a name or password in it, so BACKCORD didn't open it.	Il link contiene un nome o una password, quindi BACKCORD non lo ha aperto.
+BACKCORD's request firewall blocked this request.	Il firewall delle richieste di BACKCORD ha bloccato questa richiesta.
+Past {} KiB the list is ignored.	Oltre {} KiB l'elenco è ignorato.
+Past {} lines the list is ignored.	Oltre {} righe l'elenco è ignorato.
+Line {} isn't an http, https, ws or wss address without ? # or *: it's ignored.	La riga {} non è un indirizzo http, https, ws o wss senza ? # o *: è ignorata.
+Its name has slashes, which could put it in another folder.	Il suo nome contiene barre, che potrebbero metterlo in un'altra cartella.
+A document that can run macros.	Un documento che può eseguire macro.
+Its name ends in dots or spaces, which hide its real type.	Il suo nome finisce con punti o spazi, che ne nascondono il vero tipo.

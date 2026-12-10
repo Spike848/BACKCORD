@@ -326,11 +326,19 @@ pub enum FileWarning {
     /// Hidden or direction characters in its name, which can show
     /// `invoice` + U+202E + `fdp.exe` as `invoiceexe.pdf`.
     HiddenCharacters,
+    /// A slash or backslash in its name, which could save it into another
+    /// folder than the one picked.
+    PathSeparators,
+    /// An Office document that can carry macros.
+    Macros,
+    /// Dots or spaces at the end of its name, which Windows drops, so the
+    /// extension shown isn't the one the file opens as.
+    TrailingDots,
 }
 
 /// Extensions of files that run, or install or open what runs, when
 /// opened on Windows, macOS, Linux or Android.
-const RUNS: [&str; 52] = [
+const RUNS: [&str; 50] = [
     "exe",
     "scr",
     "bat",
@@ -366,14 +374,12 @@ const RUNS: [&str; 52] = [
     "run",
     "bin",
     "appimage",
+    "desktop",
     "iso",
     "img",
     "vhd",
     "vhdx",
     "xll",
-    "docm",
-    "xlsm",
-    "pptm",
     "chm",
     "inf",
     "gadget",
@@ -385,6 +391,10 @@ const RUNS: [&str; 52] = [
     "command",
 ];
 
+/// Extensions of Office documents that can carry macros, which run when
+/// the document is opened and its macros allowed.
+const MACROS: [&str; 5] = ["docm", "xlsm", "pptm", "xlam", "dotm"];
+
 /// Extensions a disguised program hides behind: documents, pictures,
 /// sounds, videos and archives.
 const HARMLESS: [&str; 28] = [
@@ -394,21 +404,80 @@ const HARMLESS: [&str; 28] = [
 ];
 
 /// What Suspicious Files says of an attachment named `name`, if anything.
+/// In order: hidden characters, path separators, a program (disguised or
+/// not), a document with macros, then dots or spaces at its end.
 pub fn file_warning(name: &str) -> Option<FileWarning> {
-    if name.chars().any(invisible) {
+    if name.chars().any(hidden_in_name) {
         return Some(FileWarning::HiddenCharacters);
     }
-    let lower = name.trim_end_matches([' ', '.']).to_lowercase();
+    if name.contains(['/', '\\']) {
+        return Some(FileWarning::PathSeparators);
+    }
+    let trimmed = name.trim_end_matches([' ', '.']);
+    let trailing = trimmed.len() != name.len() && !trimmed.is_empty();
+    let lower = trimmed.to_lowercase();
     let mut parts = lower.rsplit('.');
     let last = parts.next()?;
-    if !lower.contains('.') || !RUNS.contains(&last) {
-        return None;
+    if lower.contains('.') && RUNS.contains(&last) {
+        let before = parts.next().filter(|_| lower.matches('.').count() >= 2);
+        return Some(match before {
+            Some(before) if HARMLESS.contains(&before.trim()) => FileWarning::Disguised,
+            _ => FileWarning::Runs,
+        });
     }
-    let before = parts.next().filter(|_| lower.matches('.').count() >= 2);
-    Some(match before {
-        Some(before) if HARMLESS.contains(&before.trim()) => FileWarning::Disguised,
-        _ => FileWarning::Runs,
-    })
+    if lower.contains('.') && MACROS.contains(&last) {
+        return Some(FileWarning::Macros);
+    }
+    trailing.then_some(FileWarning::TrailingDots)
+}
+
+/// Whether `character` hides in a file's name: a control character
+/// (Unicode's Cc) or a format one (Cf), such as zero-width spaces and the
+/// marks and overrides of writing direction.
+pub fn hidden_in_name(character: char) -> bool {
+    character.is_control()
+        || matches!(
+            character,
+            '\u{00AD}'
+                | '\u{0600}'..='\u{0605}'
+                | '\u{061C}'
+                | '\u{06DD}'
+                | '\u{070F}'
+                | '\u{0890}'..='\u{0891}'
+                | '\u{08E2}'
+                | '\u{180E}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{206F}'
+                | '\u{FEFF}'
+                | '\u{FFF9}'..='\u{FFFB}'
+                | '\u{110BD}'
+                | '\u{110CD}'
+                | '\u{13430}'..='\u{1343F}'
+                | '\u{1BCA0}'..='\u{1BCA3}'
+                | '\u{1D173}'..='\u{1D17A}'
+                | '\u{E0001}'
+                | '\u{E0020}'..='\u{E007F}'
+        )
+}
+
+/// A file's name as Suspicious Files shows it: each hidden character
+/// written out as `[U+XXXX]`, so nothing in it turns it around.
+pub fn shown_name(name: &str) -> Cow<'_, str> {
+    use std::fmt::Write as _;
+    if !name.chars().any(hidden_in_name) {
+        return Cow::Borrowed(name);
+    }
+    let mut shown = String::with_capacity(name.len() + 16);
+    for character in name.chars() {
+        if hidden_in_name(character) {
+            let _ = write!(shown, "[U+{:04X}]", u32::from(character));
+        } else {
+            shown.push(character);
+        }
+    }
+    Cow::Owned(shown)
 }
 
 pub fn set_strip_invisible(on: bool) {
@@ -921,6 +990,29 @@ mod tests {
             Some(FileWarning::Disguised)
         );
         assert_eq!(file_warning("setup.exe. "), Some(FileWarning::Runs));
+        assert_eq!(file_warning("notes.txt. "), Some(FileWarning::TrailingDots));
+        assert_eq!(file_warning("Budget.XLSM"), Some(FileWarning::Macros));
+        assert_eq!(file_warning("template.dotm"), Some(FileWarning::Macros));
+        assert_eq!(file_warning("run.desktop"), Some(FileWarning::Runs));
+        assert_eq!(file_warning("song.mp3.vbs"), Some(FileWarning::Disguised));
+        assert_eq!(
+            file_warning("../evil.txt"),
+            Some(FileWarning::PathSeparators)
+        );
+        assert_eq!(file_warning("a\\b.png"), Some(FileWarning::PathSeparators));
+        assert_eq!(
+            file_warning("bell\u{7}.png"),
+            Some(FileWarning::HiddenCharacters)
+        );
+        assert_eq!(
+            file_warning("tag\u{E0041}.png"),
+            Some(FileWarning::HiddenCharacters)
+        );
+        assert_eq!(
+            shown_name("invoice\u{202E}fdp.exe"),
+            "invoice[U+202E]fdp.exe"
+        );
+        assert_eq!(shown_name("plain.png"), "plain.png");
         assert_eq!(
             file_warning("invoice\u{202E}fdp.exe"),
             Some(FileWarning::HiddenCharacters)

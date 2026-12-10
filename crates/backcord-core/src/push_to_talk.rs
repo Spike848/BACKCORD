@@ -32,8 +32,18 @@ static HELD: AtomicBool = AtomicBool::new(false);
 static HELD_PRIORITY: AtomicBool = AtomicBool::new(false);
 static MUTING: AtomicBool = AtomicBool::new(false);
 static DELAY: AtomicU32 = AtomicU32::new(DEFAULT_RELEASE_DELAY);
-/// When the key last came up, in milliseconds since [`START`].
+/// When the key last came up, and last went down, in milliseconds since
+/// [`START`].
 static RELEASED: AtomicU64 = AtomicU64::new(0);
+static PRESSED: AtomicU64 = AtomicU64::new(0);
+/// Hardening's push-to-talk time limit, in seconds: held longer, the key
+/// sends no more until it comes up and goes down again.
+static LIMIT: AtomicU32 = AtomicU32::new(DEFAULT_LIMIT);
+/// The time limit unless changed, and the shortest and longest offered,
+/// in seconds.
+pub const DEFAULT_LIMIT: u32 = 60;
+pub const FEWEST_LIMIT: u32 = 5;
+pub const MOST_LIMIT: u32 = 600;
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 /// Ticks whenever the mode or the key changes, for a call that waits on it.
 static CHANGES: LazyLock<watch::Sender<()>> = LazyLock::new(|| watch::channel(()).0);
@@ -113,21 +123,50 @@ pub fn hold_voice_priority(held: bool) {
 }
 
 /// One push-to-talk key, of either kind, went down or came up; the release
-/// delay starts as the last comes up.
+/// delay starts as the last comes up, the time limit as the first goes down.
 fn hold_key(key: &AtomicBool, held: bool) {
-    let before = self::held();
+    let before = down();
     if key.swap(held, Ordering::Relaxed) == held {
         return;
     }
-    if before && !self::held() {
-        RELEASED.store(START.elapsed().as_millis() as u64, Ordering::Relaxed);
+    let now = START.elapsed().as_millis() as u64;
+    if before && !down() {
+        RELEASED.store(now, Ordering::Relaxed);
+    }
+    if !before && down() {
+        PRESSED.store(now, Ordering::Relaxed);
     }
     CHANGES.send_replace(());
 }
 
+/// Sets the push-to-talk time limit, in seconds, from [`FEWEST_LIMIT`] to
+/// [`MOST_LIMIT`].
+pub fn set_limit(seconds: u32) {
+    LIMIT.store(seconds.clamp(FEWEST_LIMIT, MOST_LIMIT), Ordering::Relaxed);
+    CHANGES.send_replace(());
+}
+
+fn limit() -> Duration {
+    Duration::from_secs(LIMIT.load(Ordering::Relaxed).into())
+}
+
 /// Whether a push-to-talk key, of either kind, is down now.
-pub fn held() -> bool {
+fn down() -> bool {
     HELD.load(Ordering::Relaxed) || HELD_PRIORITY.load(Ordering::Relaxed)
+}
+
+/// Whether a key held `for` this long still talks, within `limit`.
+fn within_limit(held_for: Duration, limit: Duration) -> bool {
+    held_for < limit
+}
+
+/// Whether a push-to-talk key, of either kind, is down now and talks: held
+/// past the time limit, it doesn't until it comes up and goes down again.
+pub fn held() -> bool {
+    down() && {
+        let pressed = Duration::from_millis(PRESSED.load(Ordering::Relaxed));
+        within_limit(START.elapsed().saturating_sub(pressed), limit())
+    }
 }
 
 /// A push-to-mute key went down or came up. While one is held the microphone
@@ -176,9 +215,13 @@ pub fn changes() -> watch::Receiver<()> {
 /// Waits until [`sending`] may have changed: the mode or the key changed, or
 /// the release delay ran out.
 pub async fn changed(changes: &mut watch::Receiver<()>) {
-    let left = if on() && !held() {
+    let left = if on() && !down() {
         let released = Duration::from_millis(RELEASED.load(Ordering::Relaxed));
         release_delay().checked_sub(START.elapsed().saturating_sub(released))
+    } else if on() && held() {
+        // The time limit runs out while the key is down.
+        let pressed = Duration::from_millis(PRESSED.load(Ordering::Relaxed));
+        limit().checked_sub(START.elapsed().saturating_sub(pressed))
     } else {
         None
     };
@@ -235,6 +278,26 @@ mod tests {
 
     #[test]
     #[cfg(feature = "discord")]
+    fn holding_past_the_time_limit_stops_talking() {
+        let limit = Duration::from_secs(DEFAULT_LIMIT.into());
+        assert!(within_limit(Duration::ZERO, limit));
+        assert!(within_limit(limit - Duration::from_millis(1), limit));
+        assert!(!within_limit(limit, limit));
+        assert!(!within_limit(Duration::from_secs(600), limit));
+    }
+
+    #[test]
+    fn the_time_limit_stays_within_its_bounds() {
+        let _keys = KEYS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        set_limit(1);
+        assert_eq!(limit(), Duration::from_secs(FEWEST_LIMIT.into()));
+        set_limit(100_000);
+        assert_eq!(limit(), Duration::from_secs(MOST_LIMIT.into()));
+        set_limit(DEFAULT_LIMIT);
+        assert_eq!(limit(), Duration::from_secs(60));
+    }
+
+    #[test]
     fn the_key_sends_while_held_and_for_the_delay_after() {
         let mut talk = Talk::default();
         assert!(!talk.block(false, 200), "nothing before the key");

@@ -353,6 +353,10 @@ impl Application {
         if !self.state.can_join_voice(&id) {
             return vec![];
         }
+        // Hardening's Allow microphone: the call is joined without it.
+        if let Some(why) = crate::hardening::refusal(crate::hardening::Device::Microphone) {
+            self.state.notice = Some(why.to_owned());
+        }
         if self.state.voice.active() && self.state.voice.room.as_ref() == Some(&id) {
             return vec![];
         }
@@ -801,6 +805,11 @@ impl Application {
 
     /// A call command, with the sound of muting or deafening in a call.
     pub(super) fn voice_command(&mut self, command: voice::Command) -> Vec<Effect> {
+        // Hardening: a device turned off isn't opened, and the notice says why.
+        if let Some(why) = refused_device(&command, &self.state.voice) {
+            self.state.notice = Some(why.to_owned());
+            return vec![];
+        }
         let connected = self.state.voice.phase == Phase::Connected;
         let sound = match &command {
             _ if !connected => None,
@@ -938,5 +947,18 @@ impl Application {
             participant.muted = self.state.voice.muted;
         }
         call_sounds(&before, &self.state.voice)
+    }
+}
+
+/// Why Security's Hardening keeps `command` from opening a device, if it
+/// does: the camera going on, Go Live, or unmuting while the microphone is
+/// turned off.
+fn refused_device(command: &voice::Command, voice: &voice::State) -> Option<&'static str> {
+    use crate::hardening::{Device, refusal};
+    match command {
+        voice::Command::Video(true) => refusal(Device::Camera),
+        voice::Command::GoLive(..) | voice::Command::SwitchLive => refusal(Device::Screen),
+        voice::Command::Mute(false) if voice.muted => refusal(Device::Microphone),
+        _ => None,
     }
 }

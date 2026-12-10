@@ -168,6 +168,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let Some(room) = voice_room(app.client.state()).map(str::to_owned) else {
                 return Task::none();
             };
+            if let Some(why) = crate::hardening::mic_refused(app) {
+                app.client.app.state.notice = Some(why);
+                return Task::none();
+            }
             let microphone = app.client.state().voice.microphone.clone();
             app.composer.voice = Some(VoiceNote::Recording {
                 room,

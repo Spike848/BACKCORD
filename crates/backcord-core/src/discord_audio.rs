@@ -791,6 +791,11 @@ impl GateMeter {
         if cfg!(feature = "test-fixtures") {
             return Self { shared };
         }
+        // Hardening's Allow microphone: refused, no device is opened.
+        if crate::hardening::refusal(crate::hardening::Device::Microphone).is_some() {
+            shared.failed.store(true, Ordering::Relaxed);
+            return Self { shared };
+        }
         let microphone = microphone.map(str::to_owned);
         // Keep capture independent of the speakers and bound preview latency.
         let playback = listen.then(|| {

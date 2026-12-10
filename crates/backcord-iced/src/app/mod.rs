@@ -397,6 +397,9 @@ impl App {
         backcord_core::extras::set_split_long(layout.prefs.split_long_messages.unwrap_or(true));
         backcord_core::security::set_strip_invisible(layout.prefs.invisible_chars.unwrap_or(false));
         backcord_core::security::set_file_warnings(layout.prefs.suspicious_files.unwrap_or(true));
+        // Before any client is built: the request firewall hooks them as
+        // they are.
+        crate::hardening::apply(&layout.prefs);
         backcord_core::security::set_strip_metadata(layout.prefs.strip_metadata.unwrap_or(false));
         backcord_core::security::set_anonymous_names(layout.prefs.anonymous_names.unwrap_or(false));
         backcord_core::security::set_scam_links(layout.prefs.scam_links.unwrap_or(true));
@@ -749,6 +752,7 @@ impl App {
             Message::TtsPanel(event) => crate::tts_panel::update(self, event),
             Message::LarpCord(event) => crate::larpcord::update(self, event),
             Message::Backy(event) => crate::backy::popout(self, event),
+            Message::Hardening(event) => crate::hardening::global(self, event),
             Message::SysplusSafe(event) => crate::sysplus_safe::update(self, event),
             Message::ChatWin(event) => crate::chatwin::update(self, event),
             Message::Link(link, at) => crate::links::follow_link(self, &link, at),

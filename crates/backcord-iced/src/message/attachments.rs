@@ -525,7 +525,7 @@ pub fn file_card<'a>(
         .then(|| backcord_core::security::file_warning(&attachment.name))
         .flatten();
     let name: Element<'a, Message> = match warning {
-        Some(_) => text(backcord_core::security::without_invisible(&attachment.name).into_owned())
+        Some(_) => text(backcord_core::security::shown_name(&attachment.name).into_owned())
             .font(MEDIUM)
             .color(theme.danger)
             .wrapping(text::Wrapping::None)
@@ -543,6 +543,13 @@ pub fn file_card<'a>(
             FileWarning::Runs => "A program: it runs when opened.",
             FileWarning::Disguised => "A program named to look like another file.",
             FileWarning::HiddenCharacters => "Its name hides characters that change how it reads.",
+            FileWarning::PathSeparators => {
+                "Its name has slashes, which could put it in another folder."
+            }
+            FileWarning::Macros => "A document that can run macros.",
+            FileWarning::TrailingDots => {
+                "Its name ends in dots or spaces, which hide its real type."
+            }
         };
         words = words.push(
             text(backcord_iced_kit::i18n::tr(why))

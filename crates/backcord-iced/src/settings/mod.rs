@@ -197,6 +197,9 @@ pub enum Section {
     Discord,
     Advanced,
     Security,
+    /// Hardening, under Security: Illegalcord's DiscordHardened as it
+    /// applies here (`hardening.rs`).
+    Hardening,
     /// Themes: the themes, colours, corners, background and menus.
     Appearance,
     /// What costs drawing: the title bar and profiles' extras.
@@ -252,6 +255,7 @@ impl Section {
             Section::Discord => "blocked",
             Section::Advanced => "advanced",
             Section::Security => "security",
+            Section::Hardening => "hardening",
             Section::Appearance => "themes",
             Section::Performance => "performance",
             Section::Games => "games",
@@ -284,6 +288,7 @@ impl Section {
             Section::Discord => backcord_iced_kit::i18n::tr("Blocked accounts"),
             Section::Advanced => backcord_iced_kit::i18n::tr("Advanced"),
             Section::Security => backcord_iced_kit::i18n::tr("Security"),
+            Section::Hardening => backcord_iced_kit::i18n::tr("Hardening"),
             Section::Appearance => backcord_iced_kit::i18n::tr("Themes"),
             Section::Performance => backcord_iced_kit::i18n::tr("Performance"),
             Section::Games => backcord_iced_kit::i18n::tr("Game Activity"),
@@ -315,6 +320,7 @@ impl Section {
             Section::Discord => Icon::Ban,
             Section::Advanced => Icon::Settings,
             Section::Security => Icon::Lock,
+            Section::Hardening => Icon::Shield,
             Section::Appearance => Icon::Palette,
             Section::Performance => Icon::Settings,
             Section::Games => Icon::Play,
@@ -363,6 +369,23 @@ impl Section {
             Section::Overlay => &["Enable Overlay", "Overlay"],
             Section::ServerBoost => &["Transfer Boost", "Active Boosts"],
             Section::GiftInventory => &["Redeem Codes", "Gifts I Purchased"],
+            Section::Security => &["Hardening"],
+            Section::Hardening => &[
+                "Warn about suspicious attachments",
+                "Block embeds from unknown sites",
+                "Allowed embed domains",
+                "Don't autoplay GIFs",
+                "Request firewall",
+                "Security log",
+                "Record network requests",
+                "Request log",
+                "Allow camera",
+                "Allow microphone",
+                "Allow screen sharing",
+                "Push-to-talk time limit",
+                "Block unsafe links",
+                "Open links in",
+            ],
             Section::BackyScanner => &[
                 "Send Trail",
                 "Record what I send",
@@ -438,6 +461,7 @@ const GROUPS: [(&str, &[Section]); 6] = [
             Section::Language,
             Section::Advanced,
             Section::Security,
+            Section::Hardening,
             Section::About,
         ],
     ),
@@ -559,6 +583,8 @@ pub struct Settings {
     pub redeem_invalid: bool,
     /// Backy Scanner's history: its search, filters, page and picks.
     pub backy: crate::backy::Scanner,
+    /// Hardening's page while it shows.
+    pub hardening: crate::hardening::Page,
 }
 
 /// Starting at sign-in, where the build and the desktop can: none where
@@ -734,6 +760,8 @@ pub enum Event {
     CopyGiftLink(String),
     /// Something done on Backy Scanner's page.
     Backy(crate::backy::Event),
+    /// Something done on Hardening's page.
+    Hardening(crate::hardening::Event),
 }
 
 impl Settings {
@@ -919,6 +947,9 @@ impl Settings {
         if section == Section::BackyScanner {
             self.backy.read();
         }
+        if section == Section::Hardening {
+            self.hardening.open(&cx.layout.prefs);
+        }
         if ACCOUNT_PAGES.contains(&section) {
             self.account_folded = false;
         }
@@ -1070,6 +1101,9 @@ impl Settings {
             }
             Event::BoostSearch(query) => self.boost_search = query,
             Event::Backy(event) => return crate::backy::update(&mut self.backy, event, cx),
+            Event::Hardening(event) => {
+                return crate::hardening::update(&mut self.hardening, event, cx);
+            }
             Event::PluginSearch(query) => self.plugin_search = query,
             Event::PickPlugin => {
                 return Task::perform(
@@ -1679,6 +1713,7 @@ impl<'a> Page<'a> {
             Section::Extras => self.extras_page(),
             Section::Tools => self.tools_page(),
             Section::BackyScanner => self.backy_page(),
+            Section::Hardening => self.hardening_page(),
             Section::Connections => self.connections_page(),
             Section::AuthorizedApps => self.authorized_apps_page(),
             Section::ServerBoost => self.server_boost_page(),

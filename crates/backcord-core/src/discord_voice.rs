@@ -1725,6 +1725,10 @@ fn open_discord_microphone(
     track: &backcord_discord::voice::Track,
     thread: &discord_audio::MicrophoneThread,
 ) -> Result<Capture> {
+    // Hardening's Allow microphone: refused, the call goes on without it.
+    if let Some(why) = crate::hardening::refusal(crate::hardening::Device::Microphone) {
+        anyhow::bail!(why);
+    }
     let open = |id: Option<&str>| {
         discord_audio::capture(
             thread,

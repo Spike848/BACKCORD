@@ -71,6 +71,8 @@ impl App {
         subscriptions.extend(crate::message_log::subscription(self));
         // Backy Scanner's history, read again as it changes while it shows.
         subscriptions.extend(crate::backy::subscription(self));
+        // Hardening's log, its permissions' countdowns and refused links.
+        subscriptions.extend(crate::hardening::subscription(self));
         // A server held on the rail follows the pointer anywhere.
         if self.rail.drag.is_some() {
             subscriptions.push(crate::rail::drag_subscription());

@@ -1362,6 +1362,42 @@ pub struct Prefs {
     /// written, by key; the command line and headless mode read them too.
     pub mr4_on: BTreeMap<String, bool>,
     pub mr4_text: BTreeMap<String, String>,
+    /// Security's Hardening (`hardening.rs`). Block embeds from unknown
+    /// sites (off unless set) and its allowlist, one site a line
+    /// (`hardening::EMBED_DOMAINS` unless written).
+    pub block_embeds: Option<bool>,
+    pub embed_domains: Option<String>,
+    /// The request firewall (off unless set), its exact lists (empty unless
+    /// written), its wildcard blocklist and patterns (Illegalcord's unless
+    /// written), and Record blocked events (on unless set).
+    pub firewall: Option<bool>,
+    pub firewall_blocked_urls: Option<String>,
+    pub firewall_allowed_urls: Option<String>,
+    pub firewall_wildcards: Option<String>,
+    pub firewall_blocked_patterns: Option<String>,
+    pub firewall_allowed_patterns: Option<String>,
+    pub firewall_log_blocks: Option<bool>,
+    /// Record network requests (off unless set), how long they're kept (by
+    /// its place in `hardening::RETENTIONS`, 15 minutes unless chosen) and
+    /// how many (2000 unless set).
+    pub request_log: Option<bool>,
+    pub request_log_retention: Option<usize>,
+    pub request_log_limit: Option<usize>,
+    /// Allow camera, microphone and screen sharing (each on unless set),
+    /// Block the microphone outside calls (off unless set).
+    pub allow_camera: Option<bool>,
+    pub allow_microphone: Option<bool>,
+    pub allow_screen: Option<bool>,
+    pub block_mic_outside_calls: Option<bool>,
+    /// Release push-to-talk when BACKCORD loses focus (off unless set), and
+    /// its time limit in seconds (60 unless set).
+    pub ptt_release_on_blur: Option<bool>,
+    pub ptt_limit: Option<u32>,
+    /// Block unsafe links (on unless set), and the browser links open in,
+    /// by its name and program; the system's unless chosen.
+    pub block_unsafe_links: Option<bool>,
+    pub links_browser: Option<String>,
+    pub links_browser_path: Option<String>,
 }
 
 /// When GIFs, animated emoji and stickers play, as Messages' choice.

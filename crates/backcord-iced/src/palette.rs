@@ -576,6 +576,9 @@ fn act(app: &mut App, chosen: Act) -> Task<Message> {
         Act::RecordMic => {
             let notice = match app.mic_recording.take() {
                 Some(recording) => save_mic_recording(recording),
+                None if crate::hardening::mic_refused(app).is_some() => {
+                    crate::hardening::mic_refused(app).unwrap_or_default()
+                }
                 None => {
                     let microphone = app.client.state().voice.microphone.clone();
                     app.mic_recording = Some(backcord_core::recorder::Recording::start(

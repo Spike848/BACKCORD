@@ -73,6 +73,14 @@ impl Recording {
     /// what `keep` says.
     pub fn start(microphone: Option<&str>, keep: Keep) -> Self {
         let shared = Arc::new(Shared::default());
+        // Hardening's Allow microphone: refused, nothing records.
+        if crate::hardening::refusal(crate::hardening::Device::Microphone).is_some() {
+            shared.failed.store(true, Ordering::Relaxed);
+            return Self {
+                shared,
+                thread: None,
+            };
+        }
         let microphone = microphone.map(str::to_owned);
         let worker = shared.clone();
         let thread = std::thread::Builder::new()

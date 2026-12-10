@@ -67,6 +67,9 @@ pub enum Message {
     LarpCord(crate::larpcord::Event),
     /// Backy activity's popout (`backy.rs`).
     Backy(crate::backy::Popout),
+    /// Hardening outside its page (`hardening.rs`): a permission's
+    /// countdown, a refused link's notice, a hidden embed shown.
+    Hardening(crate::hardening::Global),
     /// Safe Mode's and the culprit finder's buttons (`sysplus_safe.rs`).
     SysplusSafe(crate::sysplus_safe::Event),
     /// A link in the timeline's text, and where the pointer is.

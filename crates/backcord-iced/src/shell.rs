@@ -255,6 +255,9 @@ impl App {
             Event::CloseRequested(_) => Task::none(),
             Event::Focused(id, focused) if self.shell.window == Some(id) => {
                 self.focus_changed(focused);
+                if !focused {
+                    crate::hardening::window_unfocused(&self.layout.prefs);
+                }
                 // A call full screen stays over the taskbar only while
                 // it's in front, so another app can come over it.
                 let level = if self.call.screen.is_some_and(|(made, _)| made == id) {

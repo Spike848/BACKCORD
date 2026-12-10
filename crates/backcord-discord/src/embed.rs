@@ -37,6 +37,12 @@ pub struct Embed {
     /// A video's: its large picture is the video's poster, which opens the
     /// video at `url` rather than in the image viewer.
     pub video: bool,
+    /// Every address the embed names, as the site gave them rather than
+    /// through Discord's media proxy: its page, provider, author, icons,
+    /// image, thumbnail and video. Block embeds from unknown sites reads
+    /// them (`backcord_core::hardening`).
+    #[serde(default)]
+    pub sources: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -61,6 +67,28 @@ fn text(value: &Value) -> Option<String> {
 fn icon(part: &Value) -> Option<String> {
     text(&part["name"]).or_else(|| text(&part["text"]))?;
     text(&part["proxy_icon_url"])
+}
+
+/// The addresses `embed` names, each once, as [`Embed::sources`] keeps them.
+fn sources(embed: &Value) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for address in [
+        &embed["url"],
+        &embed["provider"]["url"],
+        &embed["author"]["url"],
+        &embed["author"]["icon_url"],
+        &embed["footer"]["icon_url"],
+        &embed["image"]["url"],
+        &embed["thumbnail"]["url"],
+        &embed["video"]["url"],
+    ] {
+        if let Some(address) = text(address)
+            && !found.contains(&address)
+        {
+            found.push(address);
+        }
+    }
+    found
 }
 
 /// The most an embed's picture shows at; Discord keeps these smaller than an
@@ -393,6 +421,7 @@ pub fn parse(embeds: &Value) -> Parsed {
             },
             footer_icon: icon(&embed["footer"]),
             video,
+            sources: sources(embed),
         });
     }
     parsed
