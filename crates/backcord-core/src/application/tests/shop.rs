@@ -43,6 +43,7 @@ fn product(sku: &str, kind: ShopKind, name: &str, euros: u64, orbs: Option<u64>)
             .into_iter()
             .collect(),
         picture: None,
+        animated: None,
         standard: ShopTier {
             money: Some(ShopPrice {
                 amount: euros,
@@ -445,6 +446,146 @@ fn an_owned_item_is_put_on_from_the_shop() {
     });
     assert!(app.state.shop.used);
     assert_eq!(app.state.shop.using, None);
+}
+
+/// What a catalog read ahead asks the disk cache for.
+fn prefetched(effects: &[Effect]) -> Option<&[String]> {
+    effects.iter().find_map(|effect| match effect {
+        Effect::Backend(Command::Discord(DiscordCommand::PrefetchPictures(urls))) => {
+            Some(urls.as_slice())
+        }
+        _ => None,
+    })
+}
+
+/// The catalog without what the account owns, its Orbs or how it pays, as
+/// the backend reads it ahead, with a picture for each product.
+fn kept_catalog(products: usize) -> ShopCatalog {
+    let mut found = catalog();
+    found.owned.clear();
+    found.orbs = None;
+    found.sources.clear();
+    found.categories[1].products.extend(
+        (0..products)
+            .map(|index| product(&format!("9{index}"), ShopKind::Decoration, "More", 99, None)),
+    );
+    for product in found
+        .categories
+        .iter_mut()
+        .flat_map(|category| &mut category.products)
+    {
+        if let Some(item) = product.items.first_mut() {
+            item.picture = Some(format!("{}.png", product.sku));
+        }
+    }
+    found
+}
+
+#[test]
+fn the_catalog_read_ahead_shows_at_once_and_warms_the_first_pictures() {
+    let mut app = connected();
+    app.state.shop.precached = false;
+    assert_eq!(asked(&app.precache_shop()), Some(&ShopAsk::Precache));
+    assert_eq!(asked(&app.precache_shop()), None, "once a session");
+    // It comes while the Shop is closed: the first screens' pictures go to
+    // the disk cache, in Discord's order, and none into memory.
+    let effects = app.apply(Event::Shop(ShopAnswer::Kept(kept_catalog(60))));
+    let urls = prefetched(&effects).expect("pictures fetched ahead");
+    assert_eq!(urls.len(), crate::application::shop::PRECACHED_PICTURES);
+    assert_eq!(&urls[..3], ["11.png", "12.png", "22.png"]);
+    assert!(!app.state.pictures.contains_key("11.png"));
+    assert!(!app.picture_requested("11.png"));
+    // The Shop opens on it at once, and reads what the account owns.
+    let effects = app.dispatch(Action::OpenDmScreen(DmScreen::Shop));
+    assert_eq!(asked(&effects), Some(&ShopAsk::Load), "the account's own");
+    assert!(
+        !app.state.shop.sections(false).is_empty(),
+        "shown meanwhile"
+    );
+    // What it read replaces it; a later one read ahead doesn't.
+    app.apply(Event::Shop(ShopAnswer::Loaded(Ok(catalog()))));
+    let effects = app.apply(Event::Shop(ShopAnswer::Kept(kept_catalog(1))));
+    assert_eq!(prefetched(&effects), None);
+    let shown = app.state.shop.catalog.value.as_ref().unwrap();
+    assert_eq!(shown.orbs, Some(1000), "the Shop's own read stays");
+    assert!(shown.product("90").is_none());
+    // Opened again while fresh, it asks nothing.
+    app.dispatch(Action::OpenDmScreen(DmScreen::Friends));
+    let effects = app.dispatch(Action::OpenDmScreen(DmScreen::Shop));
+    assert_eq!(asked(&effects), None);
+}
+
+#[test]
+fn nothing_is_read_ahead_once_the_shop_has_its_catalog_nor_in_the_preview() {
+    let mut app = shop();
+    app.state.shop.precached = false;
+    assert_eq!(asked(&app.precache_shop()), None);
+    let mut app = connected();
+    app.state.shop.precached = false;
+    app.state.preview = true;
+    assert_eq!(asked(&app.precache_shop()), None);
+}
+
+#[test]
+fn a_product_plays_the_moving_version_of_its_preview() {
+    let cdn = "https://cdn.discordapp.com/media/v1/collectibles-shop";
+    let with_item = |kind: ShopKind, item: CollectibleKind, picture: &str| {
+        let mut found = product("1", kind, "Thing", 99, None);
+        found.items = vec![Collectible {
+            kind: item,
+            sku: "1".into(),
+            product: "1".into(),
+            name: "Thing".into(),
+            picture: Some(picture.into()),
+            frame: Vec::new(),
+        }];
+        found
+    };
+    let decoration = with_item(
+        ShopKind::Decoration,
+        CollectibleKind::Decoration,
+        &format!("{cdn}/1/static"),
+    );
+    assert_eq!(
+        decoration.moving_picture(),
+        Some(format!("{cdn}/1/animated"))
+    );
+    let preset = with_item(
+        ShopKind::Decoration,
+        CollectibleKind::Decoration,
+        "https://cdn.discordapp.com/avatar-decoration-presets/a_1.png?size=256&passthrough=false",
+    );
+    assert_eq!(
+        preset.moving_picture().as_deref(),
+        Some(
+            "https://cdn.discordapp.com/avatar-decoration-presets/a_1.png?size=256&passthrough=true"
+        )
+    );
+    let effect = with_item(
+        ShopKind::Effect,
+        CollectibleKind::Effect,
+        "https://x/thumb.png",
+    );
+    assert_eq!(
+        effect.moving_picture().as_deref(),
+        Some("https://x/thumb.png"),
+        "an effect's thumbnail is an APNG"
+    );
+    let frame = with_item(
+        ShopKind::Frame,
+        CollectibleKind::Frame,
+        &format!("{cdn}/1/9/static"),
+    );
+    assert_eq!(frame.moving_picture(), None, "a frame's layers are stills");
+    let mut bundle = product("2", ShopKind::Bundle, "Pack", 99, None);
+    bundle.picture = Some("https://x/b.png".into());
+    bundle.animated = Some("https://x/b-moving.png".into());
+    assert_eq!(
+        bundle.moving_picture().as_deref(),
+        Some("https://x/b-moving.png")
+    );
+    bundle.animated = None;
+    assert_eq!(bundle.moving_picture(), None);
 }
 
 /// Every product's picture stays while the Shop shows, past the trim of

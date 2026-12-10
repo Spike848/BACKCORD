@@ -22,11 +22,17 @@ pub(super) fn command(
     let discord = match discord {
         Ok(discord) => discord.clone(),
         Err(why) => {
-            let _ = events.send(Event::Shop(failed(ask, why.to_owned())));
+            if let Some(answer) = failed(ask, why.to_owned()) {
+                let _ = events.send(Event::Shop(answer));
+            }
             return None;
         }
     };
     let events = events.clone();
+    if ask == ShopAsk::Precache {
+        tokio::spawn(async move { precache(&discord, &events).await });
+        return None;
+    }
     tokio::spawn(async move {
         let answer = run(ask, &discord, &events).await;
         let _ = events.send(Event::Shop(answer));
@@ -34,9 +40,56 @@ pub(super) fn command(
     None
 }
 
-fn failed(ask: ShopAsk, why: String) -> ShopAnswer {
-    match ask {
+/// How long after the start the catalog is read ahead: after what the
+/// start itself asks Discord for, so it takes nothing from it.
+const PRECACHE_AFTER: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Reads the Shop's catalog ahead, in the background: what's kept on disk
+/// at once, then Discord's unless that's recent, each as
+/// [`ShopAnswer::Kept`]. Nothing of the account's (what it owns, its Orbs,
+/// how it pays) is asked: that's read as the Shop opens.
+async fn precache(discord: &Discord, events: &UnboundedSender<Event>) {
+    tokio::time::sleep(PRECACHE_AFTER).await;
+    let kept = discord.kept_shop_catalog().await;
+    let fresh = kept.as_ref().is_some_and(|(_, fresh)| *fresh);
+    let send = |categories: Vec<shop::Category>| {
+        let found = shop::Shop {
+            categories,
+            ..shop::Shop::default()
+        };
+        let _ = events.send(Event::Shop(ShopAnswer::Kept(catalog(found))));
+    };
+    if let Some((categories, _)) = kept {
+        tracing::debug!(
+            categories = categories.len(),
+            "the Shop's catalog kept on disk"
+        );
+        send(categories);
+    }
+    if fresh {
+        return;
+    }
+    match discord.shop_catalog().await {
+        Ok(categories) => {
+            tracing::debug!(
+                categories = categories.len(),
+                "read the Shop's catalog ahead"
+            );
+            send(categories);
+        }
+        Err(error) => {
+            tracing::debug!(
+                error = format!("{error:#}"),
+                "could not read the Shop's catalog ahead"
+            );
+        }
+    }
+}
+
+fn failed(ask: ShopAsk, why: String) -> Option<ShopAnswer> {
+    Some(match ask {
         ShopAsk::Load => ShopAnswer::Loaded(Err(why)),
+        ShopAsk::Precache => return None,
         ShopAsk::Preview {
             load_id, source, ..
         } => ShopAnswer::Previewed {
@@ -57,7 +110,7 @@ fn failed(ask: ShopAsk, why: String) -> ShopAnswer {
             checkout_id,
             outcome: ShopOutcome::Refused(why),
         },
-    }
+    })
 }
 
 async fn run(ask: ShopAsk, discord: &Discord, events: &UnboundedSender<Event>) -> ShopAnswer {
@@ -70,6 +123,8 @@ async fn run(ask: ShopAsk, discord: &Discord, events: &UnboundedSender<Event>) -
             tracing::warn!(error = format!("{error:#}"), "could not open the shop");
             format!("Couldn't load the Shop: {error}")
         })),
+        // Carried out by [`precache`], which answers as it goes.
+        ShopAsk::Precache => ShopAnswer::Kept(ShopCatalog::default()),
         ShopAsk::Preview {
             sku,
             source,
@@ -201,6 +256,7 @@ fn product(product: shop::Product) -> ShopProduct {
             .map(super::own_profile::collectible)
             .collect(),
         picture: product.picture,
+        animated: product.animated,
         standard: tier(product.standard),
         nitro: product.nitro.map(tier),
         nitro_only: product.nitro_only,

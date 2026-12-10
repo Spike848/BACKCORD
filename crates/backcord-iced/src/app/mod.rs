@@ -49,6 +49,8 @@ pub struct Pointed {
     pub voice: Option<String>,
     /// A video cell, by `{item}/{index}`.
     pub clip: Option<String>,
+    /// A product's card in the Shop, by SKU, which plays its preview.
+    pub shop: Option<String>,
 }
 
 /// Nothing has this id: focusing it takes the keys from every field, as a
@@ -951,6 +953,10 @@ impl App {
             Message::ReportDialog(event) => {
                 let mut cx = crate::ctx::cx!(self);
                 crate::report::update(event, &mut cx)
+            }
+            Message::Shop(crate::shop::Event::Point(sku, entered)) => {
+                point(&mut self.pointed.shop, sku, entered);
+                self.ask()
             }
             Message::Shop(event) => {
                 let mut cx = crate::ctx::cx!(self);

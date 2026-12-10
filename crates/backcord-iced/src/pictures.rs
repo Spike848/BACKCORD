@@ -274,6 +274,37 @@ pub struct Player {
     /// It loops whatever count of plays the picture names: a profile's
     /// effect and decoration, which Discord's client loops.
     forever: bool,
+    /// The least time between the frames it shows ([`Self::thrifty`]):
+    /// frames due sooner are skipped, the pace kept. Zero shows each.
+    gap: Duration,
+    /// Its frames kept as they're drawn, to play again without decoding.
+    reel: Reel,
+}
+
+/// A whole pass of a moving picture's frames as drawn, each with its delay
+/// in milliseconds: played again, and again, without decoding or fitting
+/// a frame.
+pub type ReelFrames = Arc<[(Handle, u32)]>;
+
+/// What a player keeps of its frames.
+enum Reel {
+    /// Nothing: each pass decodes them again.
+    Off,
+    /// The first pass's, as they come, and their bytes.
+    Recording(Vec<(Handle, u32)>, usize),
+    /// A whole pass, which it plays from.
+    Done(ReelFrames),
+}
+
+/// The most bytes of frames one player keeps as its reel; a picture with
+/// more decodes each pass, as before.
+pub const REEL_BYTES: usize = 6 * 1024 * 1024;
+
+/// What one frame's step of a player gave.
+enum Step {
+    Frame(Handle, u32),
+    NotReady,
+    Finished,
 }
 
 /// Pictures of at least this many pixels play from a thread of their own.
@@ -294,6 +325,8 @@ enum Frames {
     },
     /// Frames as drawn; `None` ends a pass through them.
     Ahead(std::sync::mpsc::Receiver<Option<Vec<u8>>>),
+    /// None: it plays from its reel.
+    Reeled,
 }
 
 /// What asking for the next frame gave.
@@ -372,7 +405,156 @@ impl Player {
             played: 0,
             spent: false,
             forever: false,
+            gap: Duration::ZERO,
+            reel: Reel::Off,
         })
+    }
+
+    /// Playing `picture` from a reel of its frames already drawn at `to`:
+    /// nothing is decoded.
+    pub fn reeled(picture: &Arc<Picture>, to: (u32, u32), reel: ReelFrames) -> Option<Self> {
+        picture.animation.as_ref()?;
+        (!reel.is_empty()).then(|| Self {
+            picture: picture.clone(),
+            frames: Frames::Reeled,
+            size: to,
+            index: 0,
+            due: Instant::now(),
+            played: 0,
+            spent: false,
+            forever: false,
+            gap: Duration::ZERO,
+            reel: Reel::Done(reel),
+        })
+    }
+
+    /// Shows a frame at most every `gap`, skipping those due sooner so it
+    /// keeps its pace, and keeps its first pass's frames, when they come
+    /// to at most [`REEL_BYTES`], to play every later pass from without
+    /// decoding: for the Shop, whose previews loop.
+    pub fn thrifty(mut self, gap: Duration) -> Self {
+        self.gap = gap;
+        if matches!(self.reel, Reel::Off) && self.index == 0 {
+            self.reel = Reel::Recording(Vec::new(), 0);
+        }
+        self
+    }
+
+    /// Its whole pass of frames, once it has played one through.
+    pub fn reel(&self) -> Option<ReelFrames> {
+        match &self.reel {
+            Reel::Done(reel) => Some(reel.clone()),
+            _ => None,
+        }
+    }
+
+    /// A pass ended: whether it plays another, counting it.
+    fn again(&mut self) -> bool {
+        self.played += 1;
+        let plays = self
+            .picture
+            .animation
+            .as_ref()
+            .map_or(1, |animation| animation.plays);
+        self.forever || plays == 0 || self.played < plays
+    }
+
+    /// The next frame, from the reel or decoded, with its delay.
+    fn step(&mut self) -> Step {
+        if let Reel::Done(reel) = &self.reel {
+            let reel = reel.clone();
+            if self.index >= reel.len() {
+                if !self.again() {
+                    return Step::Finished;
+                }
+                self.index = 0;
+            }
+            let (frame, delay) = reel[self.index].clone();
+            self.index += 1;
+            return Step::Frame(frame, delay);
+        }
+        let mut pull = self.pull();
+        if matches!(pull, Pull::Ended) {
+            // A pass whose every frame was kept is the reel from now on:
+            // the decoder goes, its thread with it.
+            if let Reel::Recording(frames, _) = &mut self.reel {
+                if !frames.is_empty() && frames.len() == self.index {
+                    self.reel = Reel::Done(Arc::from(std::mem::take(frames)));
+                    self.frames = Frames::Reeled;
+                    self.index = usize::MAX;
+                    return self.step();
+                }
+                self.reel = Reel::Off;
+            }
+            if !self.again() {
+                return Step::Finished;
+            }
+            if let Frames::Here { frames, .. } = &mut self.frames {
+                *frames = self.picture.frames();
+            }
+            self.index = 0;
+            pull = self.pull();
+        }
+        let rgba = match pull {
+            Pull::Frame(rgba) => rgba,
+            Pull::NotReady => return Step::NotReady,
+            Pull::Ended | Pull::Broken => {
+                self.spent = true;
+                return Step::Finished;
+            }
+        };
+        let delay = self
+            .picture
+            .animation
+            .as_ref()
+            .and_then(|animation| animation.delays.get(self.index).copied())
+            .unwrap_or(100)
+            .max(20);
+        self.index += 1;
+        let bytes = rgba.len();
+        let frame = Handle::from_rgba(self.size.0, self.size.1, rgba);
+        if let Reel::Recording(frames, kept) = &mut self.reel {
+            *kept += bytes;
+            if *kept > REEL_BYTES {
+                self.reel = Reel::Off;
+            } else {
+                frames.push((frame.clone(), delay));
+            }
+        }
+        Step::Frame(frame, delay)
+    }
+
+    /// The frame to show, if one is due by `now`: with a gap, the last of
+    /// those due within it, so it shows no more often and keeps its pace.
+    pub fn next_frame(&mut self, now: Instant) -> Option<Handle> {
+        let due = self.due()?;
+        if now < due {
+            return None;
+        }
+        let mut shown = None;
+        let mut waited = 0u64;
+        let gap = self.gap.as_millis() as u64;
+        loop {
+            match self.step() {
+                Step::Frame(frame, delay) => {
+                    shown = Some(frame);
+                    waited += u64::from(delay);
+                    if waited >= gap {
+                        break;
+                    }
+                }
+                Step::NotReady if shown.is_none() => {
+                    crate::perf::NOT_READY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    self.due = now + NOT_READY;
+                    return None;
+                }
+                Step::NotReady | Step::Finished => break,
+            }
+        }
+        let shown = shown?;
+        // From when it was due, so the pace holds; from now after a stall.
+        self.due = (due + Duration::from_millis(waited)).max(now);
+        Some(shown)
     }
 
     /// Loops whatever count of plays the picture names.
@@ -390,8 +572,14 @@ impl Player {
     }
 
     /// The size its frames come at.
+    #[cfg(test)]
     pub fn size(&self) -> (u32, u32) {
         self.size
+    }
+
+    /// The picture it plays.
+    pub fn picture(&self) -> &Arc<Picture> {
+        &self.picture
     }
 
     fn pull(&mut self) -> Pull {
@@ -411,10 +599,12 @@ impl Player {
                 Err(std::sync::mpsc::TryRecvError::Empty) => Pull::NotReady,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => Pull::Broken,
             },
+            Frames::Reeled => Pull::Broken,
         }
     }
 
     /// The next frame, as drawn, if it's due by `now`.
+    #[cfg(test)]
     pub fn next(&mut self, now: Instant) -> Option<Vec<u8>> {
         let due = self.due()?;
         if now < due {
@@ -1244,6 +1434,93 @@ mod tests {
     use std::{sync::Arc, time::Instant};
 
     use super::Player;
+
+    /// hello.gif decoded small enough to play here, not on a thread of its
+    /// own, each frame due `delay` ms after the last, looping for ever.
+    fn small_gif(delay: u32) -> Arc<backcord_core::chat::Picture> {
+        let gif = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testing/fixtures/gifs/hello.gif"
+        );
+        let mut picture = backcord_core::chat::decode_picture_at(std::path::Path::new(gif), 60, 45)
+            .expect("decoded");
+        let animation = picture.animation.as_mut().expect("it moves");
+        animation.delays.iter_mut().for_each(|due| *due = delay);
+        animation.plays = 0;
+        Arc::new(picture)
+    }
+
+    /// The Shop's previews play thriftily: a frame at most every gap, at
+    /// the picture's own pace all the same, and from the second pass on
+    /// from the frames the first kept, the same frames, none decoded again.
+    #[test]
+    fn a_thrifty_player_skips_frames_due_within_its_gap_and_replays_its_reel() {
+        let picture = small_gif(20);
+        let frames = picture.animation.as_ref().unwrap().delays.len();
+        assert!(frames > 1);
+        let size = (picture.width, picture.height);
+        let second = std::time::Duration::from_secs(1);
+        // How many frames show in a second of the picture's time.
+        let shown = |mut player: Player| {
+            let start = player.due().unwrap();
+            let mut count = 0;
+            while let Some(due) = player.due().filter(|due| *due < start + second) {
+                count += usize::from(player.next_frame(due).is_some());
+            }
+            (count, player)
+        };
+        let (every, _) = shown(Player::drawn(&picture, size, false).unwrap());
+        assert_eq!(every, 50, "a frame each 20 ms");
+        let thrifty = Player::drawn(&picture, size, false)
+            .unwrap()
+            .thrifty(std::time::Duration::from_millis(33));
+        let (fewer, mut player) = shown(thrifty);
+        assert_eq!(fewer, 25, "every other one: at most 30 a second");
+        for _ in 0..frames {
+            if player.reel().is_some() {
+                break;
+            }
+            player.next_frame(player.due().unwrap());
+        }
+        let reel = player.reel().expect("its first pass kept");
+        assert_eq!(reel.len(), frames, "every frame, those skipped too");
+        assert_eq!(
+            reel.iter().map(|(_, delay)| delay).sum::<u32>(),
+            20 * frames as u32
+        );
+        // Played from its reel: the frames shown are the reel's own.
+        let mut replay = Player::reeled(&picture, size, reel.clone()).unwrap();
+        let first = replay.next_frame(replay.due().unwrap()).unwrap();
+        assert_eq!(first.id(), reel[0].0.id());
+        let mut ids = Vec::new();
+        for _ in 0..frames {
+            ids.push(replay.next_frame(replay.due().unwrap()).unwrap().id());
+        }
+        assert_eq!(ids.last(), Some(&reel[0].0.id()), "round again");
+    }
+
+    /// A picture whose frames come to more than [`super::REEL_BYTES`] keeps
+    /// none: it decodes each pass, as before.
+    #[test]
+    fn a_large_reel_is_not_kept() {
+        let picture = small_gif(20);
+        let frames = picture.animation.as_ref().unwrap().delays.len();
+        // Drawn this large, the pass is over the budget.
+        let side = ((super::REEL_BYTES / frames / 4) as f64).sqrt() as u32 + 8;
+        let mut player = Player::drawn(&picture, (side, side), false)
+            .unwrap()
+            .thrifty(std::time::Duration::ZERO);
+        let started = Instant::now();
+        let mut shown = 0;
+        while shown <= frames {
+            let due = player.due().unwrap();
+            if player.next_frame(due).is_some() {
+                shown += 1;
+            }
+            assert!(started.elapsed() < std::time::Duration::from_secs(20));
+        }
+        assert!(player.reel().is_none());
+    }
 
     #[test]
     fn a_large_moving_picture_plays_from_its_thread_at_the_size_drawn() {

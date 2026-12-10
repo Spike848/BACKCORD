@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use super::Collectible;
+use super::{Collectible, CollectibleKind};
 
 /// The currency Discord prices Orbs in.
 pub const ORBS: &str = "discord_orb";
@@ -65,6 +65,8 @@ pub struct ShopProduct {
     pub items: Vec<Collectible>,
     /// A bundle's own picture.
     pub picture: Option<String>,
+    /// That picture's moving version, which Discord's Shop plays.
+    pub animated: Option<String>,
     pub standard: ShopTier,
     pub nitro: Option<ShopTier>,
     /// Only Nitro members may buy it.
@@ -90,6 +92,43 @@ impl ShopProduct {
             .and_then(|item| item.picture.as_deref())
             .or(self.picture.as_deref())
     }
+
+    /// The moving version of [`Self::preview_picture`], which plays while
+    /// its card is pointed at and in its details, as in Discord's Shop: a
+    /// decoration's or nameplate's `/animated` for its `/static` (or a
+    /// decoration preset's `passthrough=true`), a profile effect's
+    /// thumbnail itself, an APNG, and a bundle's own moving picture. None
+    /// for a frame, whose layers are stills.
+    pub fn moving_picture(&self) -> Option<String> {
+        let still = self.preview_picture()?;
+        let Some(item) = self
+            .items
+            .first()
+            .filter(|item| item.picture.as_deref() == Some(still))
+        else {
+            return self.animated.clone();
+        };
+        match item.kind {
+            CollectibleKind::Decoration | CollectibleKind::Nameplate => moving_collectible(still),
+            CollectibleKind::Effect => Some(still.to_owned()),
+            CollectibleKind::Frame => None,
+        }
+    }
+}
+
+/// The moving version of a decoration's or nameplate's still: Discord's
+/// media path serves `/collectibles-shop/{sku}/animated` beside
+/// `/static`, and a decoration preset flattened by `passthrough=false`
+/// moves with `passthrough=true`.
+pub fn moving_collectible(still: &str) -> Option<String> {
+    if still.contains("/collectibles-shop/") {
+        return still
+            .strip_suffix("/static")
+            .map(|base| format!("{base}/animated"));
+    }
+    still
+        .contains("passthrough=false")
+        .then(|| still.replace("passthrough=false", "passthrough=true"))
 }
 
 /// A category of the shop, with the products it sells.
@@ -194,6 +233,11 @@ pub enum ShopOutcome {
 pub enum ShopAsk {
     /// The catalog, what's owned, the Orbs and the payment methods.
     Load,
+    /// The catalog alone, read ahead in the background a little after the
+    /// start: as kept on disk, then from Discord unless what's kept is
+    /// recent. Each comes as [`ShopAnswer::Kept`]; nothing comes when
+    /// neither can be had.
+    Precache,
     /// What buying `sku` through `source` would charge, as the checkout
     /// `load_id`.
     Preview {
@@ -227,6 +271,9 @@ pub struct ShopPurchase {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShopAnswer {
     Loaded(Result<ShopCatalog, String>),
+    /// The catalog read ahead ([`ShopAsk::Precache`]): its categories,
+    /// without what's owned, the Orbs or the payment methods.
+    Kept(ShopCatalog),
     Previewed {
         load_id: String,
         source: String,

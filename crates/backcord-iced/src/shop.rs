@@ -47,6 +47,9 @@ const LARGE_AVATAR: f32 = 120.0;
 const THUMB_AVATAR: f32 = 52.0;
 /// Where a gift's link goes.
 const GIFT_LINK: &str = "https://discord.gift/";
+/// The least time between the frames of the Shop's moving previews: at
+/// most 30 a second, each at its own pace ([`crate::animated::Players::thrifty`]).
+pub const FRAME_GAP: std::time::Duration = std::time::Duration::from_millis(33);
 
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -55,6 +58,9 @@ pub enum Event {
     Copy(String),
     /// Local Decoration: wear this decoration's SKU here alone, or none.
     WearLocally(Option<String>),
+    /// The pointer came onto a product's card, by SKU, or left it: its
+    /// preview plays while it's there.
+    Point(String, bool),
 }
 
 fn input(input: ShopInput) -> Message {
@@ -68,6 +74,8 @@ pub fn update(event: Event, cx: &mut Cx<'_>) -> Task<Message> {
             Task::none()
         }
         Event::Copy(text) => iced::clipboard::write(text),
+        // The window keeps what's pointed at (`app/mod.rs`).
+        Event::Point(..) => Task::none(),
         Event::WearLocally(sku) => {
             let prefs = &mut cx.layout.prefs;
             prefs.local_decoration.clone_from(&sku);
@@ -243,6 +251,17 @@ pub fn pictures(ctx: Ctx<'_>) -> Vec<String> {
         .and_then(|sku| catalog.product(sku));
     if let Some((_, product)) = open {
         urls.extend(product.preview_picture().map(str::to_owned));
+        urls.extend(product.moving_picture());
+    }
+    // The card pointed at plays its preview's moving version, asked for
+    // only then: a catalog's would be hundreds of large pictures.
+    if let Some((_, product)) = ctx
+        .pointed
+        .shop
+        .as_deref()
+        .and_then(|sku| catalog.product(sku))
+    {
+        urls.extend(product.moving_picture());
     }
     for section in shop.sections(nitro(ctx)) {
         urls.extend(
@@ -342,8 +361,16 @@ fn keep_stills(ctx: Ctx<'_>, catalog: &ShopCatalog) {
 
 /// A product shown on this account: a decoration round its avatar, a
 /// nameplate behind its name, anything else its picture; until that comes,
-/// the Shop's glyph, in the same room.
-fn preview<'a>(ctx: Ctx<'a>, product: &'a ShopProduct, slot: Slot) -> Element<'a, Message> {
+/// the Shop's glyph, in the same room. With `play`, its moving version
+/// plays over its still, as Discord's Shop plays a card pointed at and the
+/// open details, while pictures play at all (`pictures::plays`: not with
+/// the window in the background or minimized) and once it has come.
+fn preview<'a>(
+    ctx: Ctx<'a>,
+    product: &'a ShopProduct,
+    slot: Slot,
+    play: bool,
+) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let state = ctx.state;
     let name = state.account_name.as_deref().unwrap_or_default();
@@ -353,6 +380,7 @@ fn preview<'a>(ctx: Ctx<'a>, product: &'a ShopProduct, slot: Slot) -> Element<'a
         (ShopKind::Decoration, Some(decoration)) => ctx.face(Face {
             decoration: Some(decoration),
             round: true,
+            play,
             ..Face::new(avatar, name, slot.avatar())
         }),
         (ShopKind::Nameplate, Some(plate)) => {
@@ -370,14 +398,25 @@ fn preview<'a>(ctx: Ctx<'a>, product: &'a ShopProduct, slot: Slot) -> Element<'a
             .padding([0, 8])
             .height(height)
             .align_y(Alignment::Center);
-            let strip = crate::members::plate_picture(ctx, plate, height, 8.0, 0.6, false);
+            let strip = crate::members::plate_picture(ctx, plate, height, 8.0, 0.6, play);
             container(PlateRow::new(face, strip, None, theme.raised, 0.0, 1.0).account())
                 .width(slot.plate())
                 .clip(true)
                 .into()
         }
         (_, Some(url)) => match still(ctx, url, slot) {
-            Some((handle, size)) => Pic::new(handle, size).into(),
+            Some((handle, size)) => {
+                let moving = play
+                    .then(|| product.moving_picture())
+                    .flatten()
+                    .and_then(|moving| {
+                        ctx.moving(&moving, size, iced::Rectangle::with_size(size), false)
+                    });
+                match moving {
+                    Some(moving) => moving.forever().still(Some(handle)).into(),
+                    None => Pic::new(handle, size).into(),
+                }
+            }
             None => ctx
                 .look
                 .glyph(
@@ -513,6 +552,9 @@ fn catalog_view<'a>(ctx: Ctx<'a>, catalog: &'a ShopCatalog) -> Element<'a, Messa
     let theme = ctx.look.theme;
     let shop = &ctx.state.shop;
     keep_stills(ctx, catalog);
+    // The cards' previews play thriftily, and their frames stay to play
+    // again while the Shop shows.
+    let _thrifty = ctx.pictures.players.thrifty(FRAME_GAP);
     let (ink, hint, selection) = (theme.text, theme.muted, theme.selection);
     let field = iced::widget::text_input(tr("Search the Shop"), &shop.search)
         .size(16)
@@ -612,8 +654,9 @@ fn card<'a>(
     if product.standard.orbs.is_some() && product.standard.money.is_none() {
         tags = tags.push(tag(ctx, tr("Orbs Exclusive")));
     }
+    let pointed = ctx.pointed.shop.as_deref() == Some(product.sku.as_str());
     let face = column![
-        container(preview(ctx, product, Slot::Card))
+        container(preview(ctx, product, Slot::Card, pointed))
             .width(Length::Fill)
             .height(PREVIEW)
             .center(Length::Fill)
@@ -635,7 +678,7 @@ fn card<'a>(
     .spacing(4)
     .padding(8);
     let (ground, hover) = (theme.raised, theme.hover);
-    button(face)
+    let card = button(face)
         .width(CARD)
         .padding(0)
         .on_press(input(ShopInput::Details(Some(product.sku.clone()))))
@@ -651,7 +694,10 @@ fn card<'a>(
                 ..Default::default()
             };
             style
-        })
+        });
+    iced::widget::mouse_area(card)
+        .on_enter(Message::Shop(Event::Point(product.sku.clone(), true)))
+        .on_exit(Message::Shop(Event::Point(product.sku.clone(), false)))
         .into()
 }
 
@@ -675,6 +721,7 @@ pub(crate) fn dialog_width(most: f32, window: f32) -> f32 {
 pub fn view(ctx: Ctx<'_>) -> Option<Element<'_, Message>> {
     let shop = &ctx.state.shop;
     let catalog = shop.catalog.value.as_ref()?;
+    let _thrifty = ctx.pictures.players.thrifty(FRAME_GAP);
     if let Some(checkout) = &shop.checkout {
         let (_, product) = catalog.product(&checkout.sku)?;
         let width = dialog_width(CHECKOUT, ctx.look.window.width);
@@ -732,7 +779,7 @@ fn details_view<'a>(
             .width(Length::Fill),
             close_button(ctx, Some(input(ShopInput::Details(None)))),
         ],
-        container(preview(ctx, product, Slot::Details))
+        container(preview(ctx, product, Slot::Details, true))
             .width(Length::Fill)
             .height(240)
             .center(Length::Fill)
@@ -903,7 +950,7 @@ fn checkout_view<'a>(
         ]
         .spacing(8),
         row![
-            preview(ctx, product, Slot::Checkout),
+            preview(ctx, product, Slot::Checkout, true),
             column![
                 text(product.name.clone())
                     .size(16)

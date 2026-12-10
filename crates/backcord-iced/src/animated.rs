@@ -3,7 +3,7 @@
 //! that has fallen due, decoded by its [`Player`].
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     sync::Arc,
     time::{Duration, Instant},
@@ -19,9 +19,14 @@ use iced::{
 };
 
 use crate::{
-    pictures::Player,
+    pictures::{Player, ReelFrames},
     widgets::{Renderer, draw_picture},
 };
+
+/// The most bytes of reels [`Players`] keeps of moving pictures no longer
+/// shown, to play again without decoding when they show again: a pointer
+/// going back over a Shop's card.
+pub const REELS_BYTES: usize = 16 * 1024 * 1024;
 
 /// A moving picture on screen: its decoder, made on the first redraw that
 /// finds it in view, and the frame showing.
@@ -40,12 +45,91 @@ pub type PlayKey = (usize, u32, u32);
 pub struct Players {
     playing: RefCell<HashMap<PlayKey, Playing>>,
     shown: RefCell<HashSet<PlayKey>>,
+    /// While set, the moving pictures made play thriftily
+    /// ([`Player::thrifty`]) with this gap between frames.
+    thrift: Cell<Option<Duration>>,
+    /// A view asked for thrift: the reels stay through it.
+    thrift_asked: Cell<bool>,
+    /// Reels of thrifty players no longer shown, the oldest first, with
+    /// their pictures, which they hold so no other takes their address.
+    reels: RefCell<Reels>,
+}
+
+/// Whole passes of moving pictures' frames ([`ReelFrames`]) kept after
+/// their players went, by picture and size, at most [`REELS_BYTES`].
+#[derive(Default)]
+struct Reels {
+    kept: Vec<(PlayKey, Arc<CorePicture>, ReelFrames)>,
+    bytes: usize,
+}
+
+impl Reels {
+    fn size(reel: &ReelFrames) -> usize {
+        reel.iter()
+            .map(|(frame, _)| match frame {
+                Handle::Rgba { pixels, .. } => pixels.len(),
+                _ => 0,
+            })
+            .sum()
+    }
+
+    fn keep(&mut self, key: PlayKey, picture: Arc<CorePicture>, reel: ReelFrames) {
+        self.kept.retain(|(kept, _, _)| *kept != key);
+        self.kept.push((key, picture, reel));
+        self.bytes = self.kept.iter().map(|(_, _, reel)| Self::size(reel)).sum();
+        while self.bytes > REELS_BYTES && !self.kept.is_empty() {
+            let (_, _, reel) = self.kept.remove(0);
+            self.bytes -= Self::size(&reel);
+        }
+    }
+
+    /// The reel of `picture` at `key`'s size, taken out to play.
+    fn take(&mut self, key: PlayKey, picture: &Arc<CorePicture>) -> Option<ReelFrames> {
+        let at = self
+            .kept
+            .iter()
+            .position(|(kept, held, _)| *kept == key && Arc::ptr_eq(held, picture))?;
+        let (_, _, reel) = self.kept.remove(at);
+        self.bytes -= Self::size(&reel);
+        Some(reel)
+    }
+
+    fn clear(&mut self) {
+        self.kept.clear();
+        self.bytes = 0;
+    }
+}
+
+/// Moving pictures made while it lives play thriftily ([`Players::thrifty`]).
+pub struct Thrifty<'a> {
+    players: &'a Players,
+    was: Option<Duration>,
+}
+
+impl Drop for Thrifty<'_> {
+    fn drop(&mut self) {
+        self.players.thrift.set(self.was);
+    }
 }
 
 impl Players {
     /// A view begins: what it shows is noted afresh.
     pub fn begin(&self) {
         self.shown.borrow_mut().clear();
+        self.thrift_asked.set(false);
+    }
+
+    /// Until the guard drops, the moving pictures made show a frame at most
+    /// every `gap` and replay their frames rather than decode them again
+    /// ([`Player::thrifty`]); and the reels of those no longer shown stay,
+    /// up to [`REELS_BYTES`], through each view that asks for thrift, to
+    /// play at once when they show again. A view that doesn't lets them go.
+    pub fn thrifty(&self, gap: Duration) -> Thrifty<'_> {
+        self.thrift_asked.set(true);
+        Thrifty {
+            players: self,
+            was: self.thrift.replace(Some(gap)),
+        }
     }
 
     /// `picture` playing in the view being built, drawn at `at` within a
@@ -58,7 +142,10 @@ impl Players {
         at: Rectangle,
         cover: bool,
     ) -> Animated<'_> {
-        let animated = Animated::new(picture.clone(), size, at, cover, &self.playing);
+        let mut animated = Animated::new(picture.clone(), size, at, cover, &self.playing);
+        if let Some(gap) = self.thrift.get() {
+            animated.thrift = Some((gap, &self.reels));
+        }
         self.shown.borrow_mut().insert(animated.key());
         animated
     }
@@ -83,13 +170,25 @@ impl Players {
         let shown = self.shown.borrow();
         let mut playing = self.playing.borrow_mut();
         let mut left = Vec::new();
+        let mut reels = self.reels.borrow_mut();
+        let thrift = self.thrift_asked.get();
         playing.retain(|key, entry| {
             let keep = shown.contains(key);
             if !keep && let Some(frame) = entry.frame.take() {
                 left.push((key.0, frame));
             }
+            if !keep
+                && thrift
+                && let Some(player) = &entry.player
+                && let Some(reel) = player.reel()
+            {
+                reels.keep(*key, player.picture().clone(), reel);
+            }
             keep
         });
+        if !thrift {
+            reels.clear();
+        }
         // The picture is the one that went: its player held it until now,
         // so no other picture can have its address.
         for (picture, frame) in left {
@@ -106,6 +205,13 @@ impl Players {
     pub fn clear(&self) {
         self.playing.borrow_mut().clear();
         self.shown.borrow_mut().clear();
+        self.reels.borrow_mut().clear();
+    }
+
+    /// The bytes of reels kept for pictures no longer shown.
+    #[cfg(test)]
+    pub fn reels_bytes(&self) -> usize {
+        self.reels.borrow().bytes
     }
 
     #[cfg(test)]
@@ -136,6 +242,8 @@ pub struct Animated<'a> {
     /// It loops whatever count of plays the picture names.
     forever: bool,
     playing: &'a RefCell<HashMap<PlayKey, Playing>>,
+    /// It plays thriftily, with this gap, its reel kept in these.
+    thrift: Option<(Duration, &'a RefCell<Reels>)>,
 }
 
 impl<'a> Animated<'a> {
@@ -156,6 +264,7 @@ impl<'a> Animated<'a> {
             still: None,
             forever: false,
             playing,
+            thrift: None,
         }
     }
 
@@ -271,11 +380,18 @@ impl Animated<'_> {
             .get(&key)
             .is_some_and(|entry| entry.player.is_some());
         if !made {
-            let player = Player::drawn(
-                &self.picture,
-                (self.at.width as u32, self.at.height as u32),
-                self.cover,
-            )?;
+            let to = (self.at.width as u32, self.at.height as u32);
+            let player = match self.thrift {
+                Some((gap, reels)) => {
+                    let reel = reels.borrow_mut().take(key, &self.picture);
+                    match reel {
+                        Some(reel) => Player::reeled(&self.picture, to, reel),
+                        None => Player::drawn(&self.picture, to, self.cover),
+                    }?
+                    .thrifty(gap)
+                }
+                None => Player::drawn(&self.picture, to, self.cover)?,
+            };
             let player = if self.forever {
                 player.forever()
             } else {
@@ -293,12 +409,11 @@ impl Animated<'_> {
         let player = entry.player.as_mut()?;
         if let Some(due) = player.due()
             && due <= now + Duration::from_millis(4)
-            && let Some(rgba) = player.next(due.max(now))
+            && let Some(frame) = player.next_frame(due.max(now))
         {
             // In the renderer's order and fitted to the size drawn already,
             // so it's copied in one to one.
-            let (width, height) = player.size();
-            entry.frame = Some(Handle::from_rgba(width, height, rgba));
+            entry.frame = Some(frame);
         }
         player.due()
     }
@@ -327,6 +442,145 @@ impl<'a, M: 'a> From<Animated<'a>> for Element<'a, M> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The process's CPU time so far, in milliseconds, every thread's.
+    fn cpu_ms() -> u64 {
+        let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+        let fields: Vec<&str> = stat
+            .rsplit_once(')')
+            .map(|(_, rest)| rest.split_whitespace().collect())
+            .unwrap_or_default();
+        // utime and stime, the 14th and 15th fields, in clock ticks of 10 ms.
+        let ticks = |at: usize| fields.get(at).and_then(|tick| tick.parse::<u64>().ok());
+        (ticks(11).unwrap_or(0) + ticks(12).unwrap_or(0)) * 10
+    }
+
+    /// Measures a pointed card's preview and the open details' playing as
+    /// the window plays them, for `seconds`: redraws a second (frames due
+    /// together cost one) and the CPU taken, decoding threads and all.
+    /// `cargo test -p backcord-iced --lib measure_shop_previews -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measurement, which takes 20 seconds"]
+    fn measure_shop_previews() {
+        let gif = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testing/fixtures/gifs/hello.gif"
+        );
+        let mut picture =
+            backcord_core::chat::decode_picture_at(std::path::Path::new(gif), 256, 256)
+                .expect("decoded");
+        // A decoration's APNG, at 50 frames a second, as many are.
+        let animation = picture.animation.as_mut().unwrap();
+        animation.delays.iter_mut().for_each(|delay| *delay = 20);
+        animation.plays = 0;
+        let picture = Arc::new(picture);
+        let viewport = Rectangle::new(Point::ORIGIN, Size::new(1000.0, 1000.0));
+        let seconds = 10;
+        let run = |thrifty: bool| {
+            let players = Players::default();
+            // A card's decoration (86 px) and the details' (144 px).
+            let sizes = [86.0, 144.0];
+            players.begin();
+            let shown: Vec<Animated<'_>> = {
+                let _thrift = thrifty.then(|| players.thrifty(Duration::from_millis(33)));
+                sizes
+                    .iter()
+                    .map(|side| {
+                        let size = Size::new(*side, *side);
+                        players
+                            .animated(&picture, size, Rectangle::with_size(size), false)
+                            .forever()
+                    })
+                    .collect()
+            };
+            players.end();
+            let cpu = cpu_ms();
+            let start = Instant::now();
+            let mut redraws = 0u32;
+            while start.elapsed() < Duration::from_secs(seconds) {
+                let now = Instant::now();
+                redraws += 1;
+                let next = shown
+                    .iter()
+                    .filter_map(|animated| animated.step(Point::ORIGIN, &viewport, now))
+                    .min()
+                    .unwrap_or(now + Duration::from_millis(100));
+                std::thread::sleep(next.saturating_duration_since(Instant::now()));
+            }
+            (
+                f64::from(redraws) / seconds as f64,
+                (cpu_ms() - cpu) as f64 / seconds as f64 / 10.0,
+            )
+        };
+        let (before_redraws, before_cpu) = run(false);
+        let (after_redraws, after_cpu) = run(true);
+        println!(
+            "shop previews: before {before_redraws:.1} redraws/s, {before_cpu:.2}% of a core; \
+             after {after_redraws:.1} redraws/s, {after_cpu:.2}% of a core"
+        );
+        assert!(after_redraws <= 31.0);
+    }
+
+    /// In the Shop (a view that asks for thrift), a card's preview that
+    /// stops showing as the pointer leaves keeps its reel, and plays from
+    /// it when pointed at again, nothing decoded; a view without the Shop
+    /// lets the reels go.
+    #[test]
+    fn a_thrifty_pictures_reel_outlives_its_player_while_the_shop_shows() {
+        let gif = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testing/fixtures/gifs/hello.gif"
+        );
+        let picture = Arc::new(
+            backcord_core::chat::decode_picture_at(std::path::Path::new(gif), 60, 45)
+                .expect("decoded"),
+        );
+        let players = Players::default();
+        let viewport = Rectangle::new(Point::ORIGIN, Size::new(1000.0, 1000.0));
+        let size = Size::new(picture.width as f32, picture.height as f32);
+        let gap = Duration::from_millis(33);
+        let shown_frame = |key: &PlayKey| {
+            players
+                .playing
+                .borrow()
+                .get(key)
+                .and_then(|entry| entry.frame.as_ref().map(Handle::id))
+        };
+        // Pointed at: it plays a whole pass.
+        players.begin();
+        let first = {
+            let _thrifty = players.thrifty(gap);
+            players.animated(&picture, size, Rectangle::with_size(size), false)
+        };
+        players.end();
+        let mut now = Instant::now();
+        let frames = picture.animation.as_ref().unwrap().delays.len();
+        for _ in 0..frames * 2 {
+            now = first.step(Point::ORIGIN, &viewport, now).unwrap_or(now);
+        }
+        // The pointer leaves: the Shop still shows, its reel stays.
+        players.begin();
+        drop(players.thrifty(gap));
+        players.end();
+        assert!(players.is_empty(), "its player went");
+        assert!(players.reels_bytes() > 0, "its reel stayed");
+        // Pointed at again: its first frame is the reel's.
+        let first_kept = players.reels.borrow().kept[0].2[0].0.id();
+        players.begin();
+        let again = {
+            let _thrifty = players.thrifty(gap);
+            players.animated(&picture, size, Rectangle::with_size(size), false)
+        };
+        players.end();
+        let _ = again.step(Point::ORIGIN, &viewport, Instant::now());
+        assert_eq!(shown_frame(&again.key()), Some(first_kept));
+        assert_eq!(players.reels_bytes(), 0, "taken to play");
+        // The Shop closes: whatever reels were kept go.
+        players.begin();
+        players.end();
+        assert!(players.is_empty());
+        assert_eq!(players.reels_bytes(), 0);
+    }
 
     /// Zoomed or resized, a moving picture drawn at a new size has a new
     /// player, whose first frame a large picture's thread makes: until it

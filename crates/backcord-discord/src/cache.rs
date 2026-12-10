@@ -1000,6 +1000,73 @@ fn write_effects(file: &Path, effects: &[(String, crate::profile_effect::Kept)])
     }
 }
 
+fn shop_catalog_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-shop-catalog.json"))
+}
+
+/// How long the Shop's catalog, as Discord last answered it, is used
+/// without asking again in the background: Discord changes it when it
+/// sells something new, at most a few times a day.
+pub const SHOP_CATALOG_FRESH: u64 = 6 * 60 * 60 * 1000;
+/// How old a kept catalog may be and still show while the Shop asks for
+/// the latest; an older one is deleted rather than shown.
+pub const SHOP_CATALOG_EXPIRES: u64 = 7 * 24 * 60 * 60 * 1000;
+
+/// The Shop's catalog as Discord last answered it
+/// (`GET /collectibles-categories/v2`), kept as it came, and when.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptShopCatalog {
+    /// When it came, in Unix milliseconds.
+    pub fetched: u64,
+    pub answer: Vec<u8>,
+}
+
+impl KeptShopCatalog {
+    /// Whether it's recent enough not to ask Discord again in the
+    /// background.
+    pub fn fresh(&self) -> bool {
+        now().saturating_sub(self.fetched) < SHOP_CATALOG_FRESH
+    }
+}
+
+/// The Shop's catalog kept, unless it has expired. It reads the disk, so
+/// the async side calls it off its threads.
+pub fn shop_catalog() -> Option<KeptShopCatalog> {
+    read_shop_catalog(&shop_catalog_file()?, now())
+}
+
+/// [`shop_catalog`] from `file` at `now`, which a test can give it. The
+/// file's own time says when it came; one past [`SHOP_CATALOG_EXPIRES`] is
+/// deleted.
+fn read_shop_catalog(file: &Path, now: u64) -> Option<KeptShopCatalog> {
+    let fetched = std::fs::metadata(file)
+        .ok()?
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_millis() as u64;
+    if now.saturating_sub(fetched) >= SHOP_CATALOG_EXPIRES {
+        let _ = std::fs::remove_file(file);
+        return None;
+    }
+    Some(KeptShopCatalog {
+        fetched,
+        answer: std::fs::read(file).ok()?,
+    })
+}
+
+/// Keeps the Shop's catalog as Discord just answered it, for the next
+/// start's Shop to show at once.
+pub fn keep_shop_catalog(answer: &[u8]) {
+    let Some(file) = shop_catalog_file() else {
+        return;
+    };
+    if let Err(error) = write_bytes(&file, answer) {
+        tracing::warn!(%error, "could not keep the Shop's catalog");
+    }
+}
+
 /// This moment, in Unix milliseconds, for a list just fetched.
 pub fn now_millis() -> u64 {
     now()
@@ -2392,5 +2459,33 @@ mod tests {
             "one from over a day ago is stale"
         );
         std::fs::remove_file(&file).ok();
+    }
+
+    #[test]
+    fn keeps_the_shops_catalog_until_it_expires() {
+        let file = std::env::temp_dir().join(format!(
+            "backcord-discord-shop-catalog-{}.json",
+            std::process::id()
+        ));
+        let answer = br#"{"categories": []}"#;
+        write_bytes(&file, answer).unwrap();
+        let kept = read_shop_catalog(&file, now()).expect("the catalog reads back");
+        assert_eq!(kept.answer, answer);
+        assert!(kept.fresh(), "a catalog from a moment ago is fresh");
+        let stale = KeptShopCatalog {
+            fetched: kept.fetched.saturating_sub(SHOP_CATALOG_FRESH + 1),
+            ..kept.clone()
+        };
+        assert!(!stale.fresh(), "one from hours ago is asked for again");
+        assert!(
+            read_shop_catalog(&file, kept.fetched + SHOP_CATALOG_EXPIRES - 1).is_some(),
+            "still shown a little under a week on"
+        );
+        assert_eq!(
+            read_shop_catalog(&file, kept.fetched + SHOP_CATALOG_EXPIRES),
+            None,
+            "a week on it has expired"
+        );
+        assert!(!file.exists(), "and is deleted");
     }
 }
