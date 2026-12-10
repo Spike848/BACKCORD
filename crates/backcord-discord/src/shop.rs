@@ -132,6 +132,10 @@ pub struct Product {
     pub items: Vec<crate::wardrobe::Item>,
     /// A bundle's own picture, from its preview assets.
     pub picture: Option<String>,
+    /// Its moving version (`fg_animated`, else `bg_animated`), which
+    /// Discord's Shop plays; none for a video, which BACKCORD doesn't decode
+    /// as a picture.
+    pub animated: Option<String>,
     /// Its prices without Nitro (Discord's premium tier 0) and with it.
     pub standard: Tier,
     pub nitro: Option<Tier>,
@@ -224,6 +228,11 @@ fn product(product: &Value, now_ms: u64) -> Option<Product> {
         picture: text(&preview["fg_static"])
             .or_else(|| text(&preview["bg_static"]))
             .map(str::to_owned),
+        animated: [&preview["fg_animated"], &preview["bg_animated"]]
+            .into_iter()
+            .filter_map(text)
+            .find(|url| !is_video(url))
+            .map(str::to_owned),
         standard: Tier::parse(&prices["0"]),
         nitro,
         nitro_only: product["premium_type"]
@@ -231,6 +240,18 @@ fn product(product: &Value, now_ms: u64) -> Option<Product> {
             .is_some_and(|tier| tier > 0),
         ends,
     })
+}
+
+/// Whether an address is a video's, by its extension.
+fn is_video(url: &str) -> bool {
+    let path = url
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(url)
+        .to_ascii_lowercase();
+    [".webm", ".mp4", ".mov"]
+        .iter()
+        .any(|extension| path.ends_with(extension))
 }
 
 fn ends(value: &Value) -> Option<u64> {
@@ -488,7 +509,9 @@ mod tests {
                     "2": tier(json!([{"amount": 399, "currency": "eur", "exponent": 2}])),
                  }},
                 {"sku_id": "11", "type": 1000, "name": "Bundle",
-                 "preview_assets": {"fg_static": "https://cdn.discordapp.com/b.png"},
+                 "preview_assets": {"fg_static": "https://cdn.discordapp.com/b.png",
+                                    "fg_animated": "https://cdn.discordapp.com/b.webm",
+                                    "bg_animated": "https://cdn.discordapp.com/b-moving.png"},
                  "bundled_products": [{"sku_id": "12", "type": 2,
                     "items": [{"type": 2, "sku_id": "12", "asset": "nameplates/x/"}]}],
                  "premium_type": 2,
@@ -524,6 +547,12 @@ mod tests {
             bundle.picture.as_deref(),
             Some("https://cdn.discordapp.com/b.png")
         );
+        assert_eq!(
+            bundle.animated.as_deref(),
+            Some("https://cdn.discordapp.com/b-moving.png"),
+            "its moving picture, not a video"
+        );
+        assert_eq!(ghost.animated, None);
         assert_eq!(bundle.items.len(), 1, "a bundle previews what it gives");
         assert_eq!(
             bundle.standard.money_for(Some("77")).unwrap().currency,

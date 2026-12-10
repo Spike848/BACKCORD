@@ -996,6 +996,9 @@ impl Application {
         // The sticker picker's default packs, their pictures fetched ahead,
         // so it opens at once.
         effects.extend(self.load_sticker_packs());
+        // The Shop's catalog and its first pictures, read ahead in the
+        // background, so the Shop opens at once.
+        effects.extend(self.precache_shop());
         // The profile frames and effects, kept and the shop's, so each card
         // wears its own at once.
         effects.extend(self.remember_account());

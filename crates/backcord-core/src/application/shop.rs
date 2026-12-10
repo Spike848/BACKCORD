@@ -21,6 +21,10 @@ const PREVIEW: &str = "The preview can't change a Discord account.";
 pub const BILLING_PAGE: &str = "https://discord.com/settings/billing";
 /// How long a catalog read when the Shop opened stays fresh.
 const FRESH_MS: u64 = 5 * 60_000;
+/// How many of the catalog's pictures, in Discord's order (the first
+/// screen's first), are fetched to the disk cache ahead of the Shop's
+/// opening: about two screens of cards.
+pub const PRECACHED_PICTURES: usize = 48;
 
 /// Which products the Shop shows, as its filters choose.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -166,6 +170,9 @@ pub struct Shop {
     pub using: Option<CollectibleKind>,
     pub use_error: Option<String>,
     pub used: bool,
+    /// The catalog was asked to be read ahead this session
+    /// ([`ShopAsk::Precache`]).
+    pub precached: bool,
 }
 
 /// A run of products the Shop shows under a heading: a category's, or with
@@ -601,6 +608,45 @@ impl Application {
         }
     }
 
+    /// Reads the Shop's catalog ahead, once a session, a little after
+    /// Discord connects (the backend waits), so the Shop opens at once:
+    /// not in the preview, nor once the Shop has read it itself.
+    pub(super) fn precache_shop(&mut self) -> Vec<Effect> {
+        let shop = &mut self.state.shop;
+        if self.state.preview
+            || shop.precached
+            || shop.catalog.value.is_some()
+            || shop.catalog.loading
+        {
+            return vec![];
+        }
+        shop.precached = true;
+        ask(ShopAsk::Precache)
+    }
+
+    /// The catalog read ahead came: it shows until the Shop's own read
+    /// does, and replaces none that came from that. While the Shop isn't
+    /// shown, the first of its pictures are fetched to the disk cache, not
+    /// into memory, so its first screen shows at once when it opens.
+    fn shop_kept(&mut self, catalog: ShopCatalog) -> Vec<Effect> {
+        let shop = &mut self.state.shop;
+        if catalog.categories.is_empty() || shop.loaded_at != 0 {
+            return vec![];
+        }
+        let urls: Vec<String> = catalog
+            .pictures()
+            .take(PRECACHED_PICTURES)
+            .map(str::to_owned)
+            .collect();
+        shop.catalog.value = Some(catalog);
+        if self.state.shop_shown() || urls.is_empty() {
+            return vec![];
+        }
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::PrefetchPictures(urls),
+        ))]
+    }
+
     /// A collectible put on from the Shop went on, or didn't.
     pub(super) fn shop_worn(&mut self, kind: CollectibleKind, result: &Result<(), String>) {
         let shop = &mut self.state.shop;
@@ -614,6 +660,7 @@ impl Application {
 
     pub(super) fn shop_answered(&mut self, answer: ShopAnswer) -> Vec<Effect> {
         match answer {
+            ShopAnswer::Kept(catalog) => self.shop_kept(catalog),
             ShopAnswer::Loaded(result) => {
                 let ok = result.is_ok();
                 let shop = &mut self.state.shop;
@@ -728,6 +775,7 @@ fn preview_catalog() -> ShopCatalog {
                     .into_iter()
                     .collect(),
                 picture: None,
+                animated: None,
                 standard: tier,
                 nitro: None,
                 nitro_only: false,

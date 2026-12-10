@@ -11,9 +11,21 @@ does: a **Shop** row under Friends and Requests at the top of the DM list.
 | The core's commands and answers | `crates/backcord-core/src/chat/shop.rs` (`ShopAsk`, `ShopAnswer`), `discord_text/shop.rs` |
 | The Shop's state | `crates/backcord-core/src/application/shop.rs` (`AppState::shop`, `ShopInput`) |
 | The screen, details and checkout | `crates/backcord-iced/src/shop.rs` |
-| Tests | `backcord-discord/tests/fake_server/account.rs` (`buys_from_the_shop_once_at_the_price_it_showed`), `application/tests/shop.rs` (its pictures kept while it shows), `backcord-iced/src/tests/shop.rs` (a card's picture made once and kept through filters; the checkout's words inside it in a narrow window, in English and Italian); the fake Discord's `--- Shop ---` section in `testing/fake_discord.ts` |
+| Tests | `backcord-discord/tests/fake_server/account.rs` (`buys_from_the_shop_once_at_the_price_it_showed`), `application/tests/shop.rs` (its pictures kept while it shows; the catalog read ahead; the moving versions), `backcord-discord/src/cache.rs` (the kept catalog's expiry), `backcord-iced/src/pictures.rs` and `animated.rs` (thrifty players and their reels), `backcord-iced/src/tests/shop.rs` (a card's picture made once and kept through filters; the checkout's words inside it in a narrow window, in English and Italian); the fake Discord's `--- Shop ---` section in `testing/fake_discord.ts` |
 
 ## What it reads
+
+Ahead of the Shop, once a session, 20 seconds after Discord connects (not
+in the preview, nor once the Shop has read it itself): the catalog alone
+(`ShopAsk::Precache`), from the disk at once
+(`discord-shop-catalog.json`, the answer as it came, used for a week at
+most and deleted after), then from Discord unless what's kept is under six
+hours old, each kept for the next start. It shows until the Shop's own read
+comes (`ShopAnswer::Kept`), so the Shop opens on its cards at once, and
+while the Shop isn't shown the first 48 of its pictures, in Discord's order
+(its first screens), go to the disk cache through the background prefetch,
+behind every picture shown, not into memory. What this account owns, its
+Orbs and its payment methods are never read ahead.
 
 As the Shop opens (again only after five minutes, or with its Refresh):
 
@@ -64,8 +76,28 @@ picture's copy, made off the view, is kept for every product while the
 Shop shows, those a filter or a search hides too (`keep_stills`). Each
 preview has a fixed room on its card, in the details and in the checkout,
 the picture's shape kept in it; until the picture comes the Shop's glyph
-shows in the same room, so nothing round it moves. Previews are stills:
-decorations and nameplates don't play in the Shop.
+shows in the same room, so nothing round it moves.
+
+### Moving previews
+
+As in Discord's Shop, a card's preview plays while the pointer is on it,
+and the open details' and checkout's play: a decoration's
+`/collectibles-shop/{sku}/animated` round the avatar (and the account's
+own moving avatar), a nameplate's behind the name, a profile effect's
+thumbnail (an APNG), a bundle's `fg_animated` (else `bg_animated`; a
+video is left out) where its own picture shows
+(`ShopProduct::moving_picture`). Frames are stills. Only those moving
+pictures are asked for, as they play: a catalog's would be hundreds of
+large pictures. They play only while pictures play at all
+(`pictures::plays`: not while the window is in the background or
+minimized, per Appearance's animation setting), only in view, and each
+asks for a redraw only when its next frame is due, none once nothing
+plays. The Shop's play thriftily (`Players::thrifty`): at most 30 frames
+a second, frames due sooner skipped so each keeps its own pace, and a
+pass's frames, under 6 MB, kept as drawn to play every later pass from,
+nothing decoded or fitted again; a card's frames stay, up to 16 MB in
+all, while the Shop shows, so pointing at it again plays at once, and go
+as it closes.
 
 ### Narrow windows
 
@@ -160,7 +192,9 @@ previews at `/_control/shop-previews`.
 - Nitro-only items for an account without Nitro are shown but can't be
   bought here.
 - The variants of a variants group past the first, and the Shop's
-  marketing banners and animations.
+  marketing banners (`hero_banner_asset`, `wide_banner_asset`).
+- A profile effect's full layers over a profile in the details: the
+  details play its thumbnail.
 - Verifying the purchase token by email, which Discord's message
   explains.
 - Checked against the fake Discord only; real Discord's purchase answers

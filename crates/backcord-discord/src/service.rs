@@ -4992,10 +4992,7 @@ impl Discord {
             self.api.orbs_balance(),
             self.api.payment_sources(),
         );
-        let catalog: Value =
-            serde_json::from_slice(&catalog?).context("could not understand Discord's answer")?;
-        let categories = crate::shop::catalog(&catalog, now_ms());
-        drop(catalog);
+        let categories = Self::keep_shop_catalog(&catalog?).await?;
         let warn = |what: &str, error: &anyhow::Error| {
             tracing::warn!(error = format!("{error:#}"), "could not fetch {what}");
         };
@@ -5014,6 +5011,40 @@ impl Discord {
                 .map(|answer| crate::shop::payment_sources(&answer))
                 .unwrap_or_default(),
         })
+    }
+
+    /// The categories in the Shop's catalog Discord answered with, kept on
+    /// disk for the next start when it sells anything.
+    async fn keep_shop_catalog(answer: &[u8]) -> Result<Vec<crate::shop::Category>> {
+        let catalog: Value =
+            serde_json::from_slice(answer).context("could not understand Discord's answer")?;
+        let categories = crate::shop::catalog(&catalog, now_ms());
+        drop(catalog);
+        if !categories.is_empty() {
+            let kept = answer.to_vec();
+            let _ = tokio::task::spawn_blocking(move || cache::keep_shop_catalog(&kept)).await;
+        }
+        Ok(categories)
+    }
+
+    /// The Shop's catalog alone, without what this account owns or how it
+    /// pays: what's read ahead in the background, so the Shop opens at
+    /// once. Kept on disk for the next start.
+    pub async fn shop_catalog(&self) -> Result<Vec<crate::shop::Category>> {
+        let answer = self.api.shop_catalog().await?;
+        Self::keep_shop_catalog(&answer).await
+    }
+
+    /// The Shop's catalog as it was kept on disk, unless it has expired,
+    /// and whether it's recent enough not to ask Discord again.
+    pub async fn kept_shop_catalog(&self) -> Option<(Vec<crate::shop::Category>, bool)> {
+        let kept = tokio::task::spawn_blocking(cache::shop_catalog)
+            .await
+            .ok()
+            .flatten()?;
+        let answer: Value = serde_json::from_slice(&kept.answer).ok()?;
+        let categories = crate::shop::catalog(&answer, now_ms());
+        (!categories.is_empty()).then(|| (categories, kept.fresh()))
     }
 
     /// What buying `sku` through `source` would charge, taxes and all.
