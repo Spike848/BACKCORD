@@ -3502,3 +3502,37 @@ fn the_everyday_plugins_start_on_and_the_others_off() {
     assert!(prefs.suspicious_files.unwrap_or(true) && prefs.scam_links.unwrap_or(true));
     assert!(prefs.markdown_tables.unwrap_or(true));
 }
+
+#[test]
+fn plugins_about_a_page_show_on_it_and_plugins_search_still_finds_them() {
+    let (mut app, _folder) = preview();
+    let scratch = crate::settings::Settings::default();
+    for (section, card) in [
+        (Section::Appearance, "Window Material"),
+        (Section::Voice, "Force Mono"),
+        (Section::Notifications, "Quiet Hours"),
+        (Section::Security, "Secret Guard"),
+        (Section::Tools, "World Clock"),
+    ] {
+        {
+            let mut ui = iced_test::Simulator::with_size(
+                iced::Settings::default(),
+                iced::Size::new(900.0, 20000.0),
+                iced::widget::column(crate::settings::homed_plugins(&scratch, app.ctx(), section)),
+            );
+            assert!(ui.find(card).is_ok(), "{card} on its page");
+        }
+        // The page draws with them.
+        open(&mut app, section);
+        open(&mut app, Section::Extras);
+        assert!(!shows(&app, card), "{card} not among Plugins' sections");
+        let _ = app.update(Message::Settings(Event::PluginSearch(card.into())));
+        assert!(shows(&app, card), "{card} found by Plugins' search");
+        let _ = app.update(Message::Settings(Event::PluginSearch(String::new())));
+    }
+    // The rest stay in Plugins.
+    assert_eq!(
+        crate::settings::plugin_homes::home(&crate::settings::Pref::FakeNitro(true)),
+        None
+    );
+}

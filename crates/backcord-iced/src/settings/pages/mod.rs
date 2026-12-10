@@ -15,6 +15,7 @@ use crate::{
 
 mod about;
 mod account;
+pub mod plugin_homes;
 pub(super) use account::BLOCKED_STEP;
 pub mod account_security;
 pub use account_security::SecurityEvent;

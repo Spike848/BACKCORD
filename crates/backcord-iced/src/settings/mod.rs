@@ -80,6 +80,7 @@ pub use pages::mr3_plugins;
 pub use pages::mr4_plugins;
 pub use pages::mr5_plugins;
 pub use pages::people_plus;
+pub use pages::plugin_homes;
 pub use pages::presence_plugins;
 pub use pages::profile_plugins;
 pub use pages::risky_plugins::{
@@ -214,6 +215,8 @@ pub enum Section {
     Language,
     About,
     Extras,
+    /// Tools: the plugins that are tools of their own (`plugin_homes.rs`).
+    Tools,
     /// The accounts on other services linked to the Discord account.
     Connections,
     /// The applications the Discord account authorized.
@@ -257,6 +260,7 @@ impl Section {
             Section::Language => "language",
             Section::About => "updates",
             Section::Extras => "plugins",
+            Section::Tools => "tools",
             Section::Connections => "connections",
             Section::AuthorizedApps => "authorized-apps",
             Section::ServerBoost => "server-boost",
@@ -287,6 +291,7 @@ impl Section {
             Section::Language => backcord_iced_kit::i18n::tr("Language"),
             Section::About => backcord_iced_kit::i18n::tr("Updates"),
             Section::Extras => backcord_iced_kit::i18n::tr("Plugins"),
+            Section::Tools => backcord_iced_kit::i18n::tr("Tools"),
             Section::Connections => backcord_iced_kit::i18n::tr("Connections"),
             Section::AuthorizedApps => backcord_iced_kit::i18n::tr("Authorized Apps"),
             Section::ServerBoost => backcord_iced_kit::i18n::tr("Server Boost"),
@@ -316,6 +321,7 @@ impl Section {
             Section::Language => Icon::Globe,
             Section::About => Icon::Refresh,
             Section::Extras => Icon::CirclePlus,
+            Section::Tools => Icon::Gavel,
             Section::Connections => Icon::Globe,
             Section::AuthorizedApps => Icon::Verified,
             Section::ServerBoost => Icon::Gem,
@@ -424,7 +430,7 @@ const GROUPS: [(&str, &[Section]); 6] = [
             Section::About,
         ],
     ),
-    ("PLUGINS", &[Section::Extras]),
+    ("PLUGINS", &[Section::Extras, Section::Tools]),
     (LINKED, &LINKED_PAGES),
 ];
 
@@ -1585,6 +1591,16 @@ pub fn pages() -> impl Iterator<Item = (Section, &'static str, Icon)> {
 
 /// Plugins' switches, as the command palette lists them. Plugins is laid
 /// out with a search that finds none, so no card is drawn for it.
+/// The plugin cards at home on `section`, as its page shows them.
+#[cfg(test)]
+pub fn homed_plugins<'a>(
+    settings: &'a Settings,
+    cx: Ctx<'a>,
+    section: Section,
+) -> Vec<Element<'a, Message>> {
+    Page { s: settings, cx }.homed_plugins(section)
+}
+
 pub fn plugin_switches(cx: Ctx<'_>) -> Vec<pages::PluginSwitch> {
     let scratch = Settings {
         plugin_search: "\0".to_owned(),
@@ -1639,6 +1655,7 @@ impl<'a> Page<'a> {
             Section::Language => self.language_page(),
             Section::About => self.about_page(),
             Section::Extras => self.extras_page(),
+            Section::Tools => self.tools_page(),
             Section::Connections => self.connections_page(),
             Section::AuthorizedApps => self.authorized_apps_page(),
             Section::ServerBoost => self.server_boost_page(),
@@ -1705,11 +1722,13 @@ impl<'a> Page<'a> {
         // Always a stack, with nothing over the card when no dialog is open:
         // a card that became a stack's would lose its widgets' state, so the
         // page would jump back to its top when a dialog opens or closes.
-        let extra: Element<'a, Message> =
-            match settings.extra.filter(|_| section == Section::Extras) {
-                Some(extra) => self.extra_dialog(extra),
-                None => iced::widget::Space::new().into(),
-            };
+        let extra: Element<'a, Message> = match settings
+            .extra
+            .filter(|_| section == Section::Extras || pages::plugin_homes::PAGES.contains(&section))
+        {
+            Some(extra) => self.extra_dialog(extra),
+            None => iced::widget::Space::new().into(),
+        };
         let card: Element<'a, Message> = match themed {
             Some(ground) => container(card)
                 .style(move |_| container::Style {

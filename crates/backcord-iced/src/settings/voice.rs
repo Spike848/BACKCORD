@@ -1070,6 +1070,7 @@ impl<'a> Page<'a> {
             parts.push(form::rule(theme));
             parts.push(self.entrance_sounds());
         }
+        parts.extend(self.homed_plugins(crate::settings::Section::Voice));
         form::page(parts)
     }
 

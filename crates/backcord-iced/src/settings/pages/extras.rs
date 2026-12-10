@@ -985,6 +985,8 @@ impl PluginGroup {
 /// laid out, unless the search leaves it out.
 pub(super) struct Card<'a> {
     group: PluginGroup,
+    /// The page it shows on besides Plugins' search (`plugin_homes.rs`).
+    home: Option<crate::settings::Section>,
     on: bool,
     /// Plugin Stars: shown first, under Starred.
     starred: bool,
@@ -1007,6 +1009,59 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+thread_local! {
+    /// Laying out a page's own plugin cards, which Plugins' search doesn't
+    /// narrow.
+    static HOMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+impl<'a> Page<'a> {
+    /// Tools: the plugins that are tools of their own.
+    pub(in crate::settings) fn tools_page(self) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let mut parts = vec![form::note(
+            theme,
+            backcord_iced_kit::i18n::tr(
+                "Tools that work beside your chats: each starts off until you turn it on, and its gear opens its settings.",
+            ),
+        )];
+        parts.extend(self.homed_plugins(crate::settings::Section::Tools));
+        form::page(parts)
+    }
+
+    /// The plugin cards at home on `section` (`plugin_homes.rs`), two to a
+    /// row under a Plugins heading; none for a page without any.
+    pub(in crate::settings) fn homed_plugins(
+        self,
+        section: crate::settings::Section,
+    ) -> Vec<Element<'a, Message>> {
+        let theme = self.cx.look.theme;
+        HOMED.set(true);
+        let cards: Vec<Element<'a, Message>> = self
+            .plugin_cards()
+            .into_iter()
+            .filter(|card| card.home == Some(section))
+            .filter_map(|card| card.element)
+            .collect();
+        HOMED.set(false);
+        if cards.is_empty() {
+            return Vec::new();
+        }
+        let mut grid = column![].spacing(12);
+        let mut cards = cards.into_iter();
+        while let Some(first) = cards.next() {
+            let second = cards
+                .next()
+                .unwrap_or_else(|| Space::new().width(Length::Fill).into());
+            grid = grid.push(row![first, second].spacing(12));
+        }
+        vec![
+            form::title(theme, backcord_iced_kit::i18n::tr("Plugins")),
+            grid.into(),
+        ]
+    }
+}
+
 /// The switches of the plugin cards `lay_out` lays out, in their order.
 /// Plugins is the one list of them, so a card added there is in the
 /// command palette too.
@@ -1017,8 +1072,7 @@ pub fn list_plugins(lay_out: impl FnOnce()) -> Vec<PluginSwitch> {
 }
 
 impl<'a> Page<'a> {
-    pub(in crate::settings) fn extras_page(self) -> Element<'a, Message> {
-        let theme = self.cx.look.theme;
+    pub(super) fn plugin_cards(self) -> Vec<Card<'a>> {
         let prefs = &self.cx.layout.prefs;
         let tr = backcord_iced_kit::i18n::tr;
         let roles = prefs.clickable_roles.unwrap_or(true);
@@ -2454,6 +2508,15 @@ impl<'a> Page<'a> {
         .chain(self.presence_cards())
         .flatten()
         .collect();
+        cards
+    }
+
+    pub(in crate::settings) fn extras_page(self) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let prefs = &self.cx.layout.prefs;
+        let tr = backcord_iced_kit::i18n::tr;
+        let cards = self.plugin_cards();
+        let searching = !self.s.plugin_search.trim().is_empty();
         let search = form::field(
             theme,
             PLUGIN_SEARCH,
@@ -2468,6 +2531,11 @@ impl<'a> Page<'a> {
             PluginGroup::ALL.iter().map(|_| Vec::new()).collect();
         let mut starred: Vec<Element<'a, Message>> = Vec::new();
         for card in cards {
+            // A card at home on another page shows there, unless starred
+            // or searched for.
+            if card.home.is_some() && !card.starred && !searching {
+                continue;
+            }
             if let Some(element) = card.element {
                 none_found = false;
                 if card.starred {
@@ -2565,6 +2633,12 @@ impl<'a> Page<'a> {
             .align_y(Alignment::Center)
             .into(),
             search.into(),
+            form::note(
+                theme,
+                tr(
+                    "The plugins for themes, calls, notifications and security are on those pages, and the tools on Tools; the search here finds them all.",
+                ),
+            ),
             grid.into(),
         ];
         // Safe Mode and the culprit finder, above the cards.
@@ -2758,6 +2832,7 @@ impl<'a> Page<'a> {
         settings: Option<Extra>,
     ) -> Option<Card<'a>> {
         let group = PluginGroup::of(&flip).unwrap_or(PluginGroup::Tools);
+        let home = super::plugin_homes::home(&flip);
         LISTED.with_borrow_mut(|listed| {
             if let Some(listed) = listed {
                 listed.push(PluginSwitch {
@@ -2767,9 +2842,10 @@ impl<'a> Page<'a> {
                 });
             }
         });
-        if !plugin_found(&self.s.plugin_search, name, description) {
+        if !HOMED.get() && !plugin_found(&self.s.plugin_search, name, description) {
             // Still counted in Plugins' title.
             return Some(Card {
+                home,
                 group,
                 on,
                 starred: false,
@@ -2838,6 +2914,7 @@ impl<'a> Page<'a> {
             );
         }
         Some(Card {
+            home,
             group,
             on,
             starred: star == Some(true),

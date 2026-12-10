@@ -274,8 +274,11 @@ fn their_settings_open_from_the_gear_and_are_kept() {
     crate::window_bar::fit_window(&mut app);
     let _ = app.update(Message::Settings(Settings::Open(Section::Extras)));
     for card in ["Secret Guard", "Undo Send", "Confirm Mass Mentions"] {
+        // Secret Guard's card is at home on Security: Plugins' search finds it.
+        let _ = app.update(Message::Settings(Settings::PluginSearch(card.into())));
         assert!(shows(&app, card), "{card}'s card");
     }
+    let _ = app.update(Message::Settings(Settings::PluginSearch(String::new())));
     let set = |app: &mut App, setting| {
         let _ = app.update(Message::Settings(Settings::Pref(Pref::Sendguard(setting))));
     };

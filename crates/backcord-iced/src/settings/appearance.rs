@@ -1086,6 +1086,7 @@ impl<'a> Page<'a> {
                     None,
                 ),
             ]);
+            parts.extend(self.homed_plugins(crate::settings::Section::Appearance));
             return form::page(parts);
         }
         form::page([

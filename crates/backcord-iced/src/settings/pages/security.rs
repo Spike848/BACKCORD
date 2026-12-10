@@ -314,6 +314,7 @@ impl<'a> Page<'a> {
                 restart,
             ));
         }
+        parts.extend(self.homed_plugins(crate::settings::Section::Security));
         form::page(parts)
     }
 }
