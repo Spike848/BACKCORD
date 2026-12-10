@@ -153,6 +153,10 @@ pub enum ShareEvent {
     /// "Notify my friends in the server", ticked or not.
     Notify,
     Go,
+    /// Devices' "A video file": the system's dialog for one.
+    File,
+    /// The video file chosen, to share; nothing when cancelled.
+    FileChosen(Option<std::path::PathBuf>),
 }
 
 /// Lists what can be shared beside the window, as listing starts a
@@ -314,6 +318,37 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
                 }
             }
         }
+        ShareEvent::File => {
+            return Task::perform(
+                async {
+                    rfd::AsyncFileDialog::new()
+                        .set_title(tr("Share a video file"))
+                        .add_filter(
+                            tr("Video"),
+                            &[
+                                "mp4", "mkv", "webm", "mov", "avi", "m4v", "wmv", "flv", "gif",
+                            ],
+                        )
+                        .pick_file()
+                        .await
+                        .map(|file| file.path().to_owned())
+                },
+                |chosen| share_message(ShareEvent::FileChosen(chosen)),
+            );
+        }
+        ShareEvent::FileChosen(Some(path)) => {
+            if let Some(share) = &mut app.call.share {
+                // Listed with the devices, and picked.
+                let name = path
+                    .file_name()
+                    .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+                share.cameras.push(name);
+                share.sources.push(Source::File(path));
+                share.pick = share.sources.len() - 1;
+                share.tab = ShareTab::Devices;
+            }
+        }
+        ShareEvent::FileChosen(None) => {}
         ShareEvent::Pick(pick) => {
             if let Some(share) = &mut app.call.share {
                 share.pick = pick;
@@ -516,6 +551,18 @@ pub(super) fn share_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &'a Share) -> Elem
             source_card(ctx, title, None, Icon::Video, card, chosen, pick)
         };
         cards.push(shown);
+    }
+    // A video file to share, with its sound alone.
+    if share.tab == ShareTab::Devices {
+        cards.push(source_card(
+            ctx,
+            tr("A video file…"),
+            None,
+            Icon::File,
+            card,
+            false,
+            share_message(ShareEvent::File),
+        ));
     }
     let mut grid = column![].spacing(12);
     if cards.is_empty() {

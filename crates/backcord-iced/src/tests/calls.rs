@@ -4304,3 +4304,29 @@ fn a_shared_screens_sound_can_come_from_one_app_alone_and_is_kept() {
     let _ = app.update(Message::Call(Event::StreamApp(None)));
     assert_eq!(backcord_core::volume::stream_app(), None);
 }
+
+/// Devices' "A video file…": the file chosen is listed with the devices,
+/// picked, and is what Go Live shares.
+#[test]
+fn a_video_file_chosen_is_listed_and_picked_to_share() {
+    use crate::call::ShareEvent;
+    let (mut app, _folder, _) = in_call();
+    let _ = crate::call::update(&mut app, Event::Open(Popup::Share));
+    let count = app.call.share_listing.expect("listing");
+    let _ = crate::call::update(&mut app, listed(count));
+    let _ = crate::call::update(
+        &mut app,
+        Event::Share(ShareEvent::Tab(
+            crate::call::popups::share::ShareTab::Devices,
+        )),
+    );
+    assert!(shows(&app, "A video file…"));
+    let path = std::path::PathBuf::from("/videos/trailer.mp4");
+    let _ = crate::call::update(
+        &mut app,
+        Event::Share(ShareEvent::FileChosen(Some(path.clone()))),
+    );
+    let share = app.call.share.as_ref().expect("the menu");
+    assert_eq!(share.sources[share.pick], Source::File(path));
+    assert!(shows(&app, "trailer.mp4"));
+}

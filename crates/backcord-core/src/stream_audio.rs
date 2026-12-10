@@ -72,6 +72,14 @@ pub fn playing_apps() -> Vec<String> {
         .collect()
 }
 
+/// The stream's sound is BACKCORD's own media alone, as a video file shared
+/// is: no other application is heard. Set in the worker sharing it.
+static MEDIA_ONLY: AtomicBool = AtomicBool::new(false);
+
+pub fn set_media_only(on: bool) {
+    MEDIA_ONLY.store(on, Ordering::Relaxed);
+}
+
 /// One application's sound, waiting to be mixed.
 #[derive(Default)]
 struct Input {
@@ -183,7 +191,12 @@ impl Capture {
         // BACKCORD's own windows can't be shared there; elsewhere every
         // application is.
         let media = media.filter(|_| window.is_none() || !cfg!(windows));
-        let capture = match listen(inputs.clone(), stop.clone(), window) {
+        let others = if MEDIA_ONLY.load(Ordering::Relaxed) {
+            Err(anyhow::anyhow!("a video file is shared: its sound alone"))
+        } else {
+            listen(inputs.clone(), stop.clone(), window)
+        };
+        let capture = match others {
             Ok(capture) => Some(capture),
             // BACKCORD's media still plays in the stream.
             Err(error) if media.is_some() => {

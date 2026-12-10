@@ -198,6 +198,9 @@ pub enum Source {
     Camera(String),
     /// Moving colour bars, for testing without a screen to capture.
     TestPattern,
+    /// A video file, played over and over at its own pace, with its sound
+    /// alone as the stream's.
+    File(PathBuf),
 }
 
 /// Whether the system's dialog, the screen sharing portal, picks the screen or
@@ -1654,7 +1657,24 @@ struct Capture {
     capturer: Option<livekit::webrtc::desktop_capturer::DesktopCapturer>,
     /// A camera's, which sends its frames from its own thread.
     _camera: Option<crate::camera::Camera>,
+    /// A video file's, which plays on its own thread.
+    _file: Option<FilePlayer>,
     captured: Arc<Mutex<Captured>>,
+}
+
+/// A video file shared: its thread, stopped and joined when dropped.
+struct FilePlayer {
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for FilePlayer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
 }
 
 impl Capture {
@@ -1673,6 +1693,9 @@ impl Capture {
             .cursor;
         if let Source::Camera(id) = &source {
             return Self::camera(id, sink, max_width, max_height);
+        }
+        if let Source::File(path) = &source {
+            return Self::file(path, sink, max_width, max_height);
         }
         use livekit::webrtc::desktop_capturer::{
             CaptureError, DesktopCaptureSourceType, DesktopCapturer, DesktopCapturerOptions,
@@ -1735,6 +1758,7 @@ impl Capture {
         Ok(Self {
             capturer: Some(capturer),
             _camera: None,
+            _file: None,
             captured,
         })
     }
@@ -1788,6 +1812,120 @@ impl Capture {
         Ok(Self {
             capturer: None,
             _camera: Some(camera),
+            _file: None,
+            captured,
+        })
+    }
+
+    /// Plays a video file into the stream: each picture when its time
+    /// comes, fitted, and its sound into the stream's own media, which is
+    /// all the stream hears; from the start again at its end.
+    fn file(
+        path: &std::path::Path,
+        sink: &Arc<Mutex<Sink>>,
+        max_width: u32,
+        max_height: u32,
+    ) -> Result<Self> {
+        let data =
+            std::fs::read(path).with_context(|| format!("could not read {}", path.display()))?;
+        let (width, height) = {
+            let probe = crate::video::Video::try_open(std::io::Cursor::new(data.as_slice()), false)
+                .map_err(|why| anyhow::anyhow!("not a video BACKCORD can play ({why:?})"))?;
+            let (width, height) = fit(probe.width, probe.height, max_width, max_height);
+            (width & !1, height & !1)
+        };
+        anyhow::ensure!(width > 0 && height > 0, "the video has no picture");
+        stream_audio::set_media_only(true);
+        let media = sink
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .media
+            .clone();
+        let captured = Arc::new(Mutex::new(Captured::default()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (into, seen, stopping) = (sink.clone(), captured.clone(), stop.clone());
+        let thread = std::thread::Builder::new()
+            .name("backcord-stream-file".into())
+            .spawn(move || {
+                let mut rgba = vec![0u8; width as usize * height as usize * 4];
+                let mut picture = I420Buffer::new(width, height);
+                while !stopping.load(Ordering::Relaxed) {
+                    let Ok(mut video) =
+                        crate::video::Video::try_open(std::io::Cursor::new(data.as_slice()), true)
+                    else {
+                        seen.lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .failed = Some("the video stopped playing".into());
+                        return;
+                    };
+                    let mut resampler = video.sound.map(|(rate, channels)| {
+                        crate::video_player::Resampler::new(rate, channels)
+                    });
+                    let started = Instant::now();
+                    let mut played_any = false;
+                    while !stopping.load(Ordering::Relaxed) {
+                        match video.decode() {
+                            Ok(crate::video::Next::Picture(time)) => {
+                                if let Some(wait) = time
+                                    .map(|ms| started + Duration::from_millis(ms))
+                                    .and_then(|due| due.checked_duration_since(Instant::now()))
+                                {
+                                    std::thread::sleep(wait);
+                                }
+                                if video.picture(&mut rgba, width, height).is_err() {
+                                    continue;
+                                }
+                                let (y_stride, u_stride, v_stride) = picture.strides();
+                                let (y, u, v) = picture.data_mut();
+                                yuv_helper::abgr_to_i420(
+                                    &rgba,
+                                    width * 4,
+                                    y,
+                                    y_stride,
+                                    u,
+                                    u_stride,
+                                    v,
+                                    v_stride,
+                                    width as i32,
+                                    height as i32,
+                                );
+                                let taken = into
+                                    .lock()
+                                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                    .frame(&mut picture, Instant::now());
+                                let mut seen =
+                                    seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                                match taken {
+                                    Ok(()) => seen.size = Some((width, height)),
+                                    Err(error) => seen.failed = Some(format!("{error:#}")),
+                                }
+                                played_any = true;
+                            }
+                            Ok(crate::video::Next::Sound(_)) => {
+                                if let (Some(resampler), Some(media)) = (resampler.as_mut(), &media)
+                                {
+                                    let heard = video.sound();
+                                    resampler.follow(heard.rate, heard.channels);
+                                    let samples = resampler.run(heard.samples);
+                                    media.push(stream_media::Lane::Video, samples.into_iter());
+                                }
+                            }
+                            Ok(crate::video::Next::End) | Err(_) => break,
+                        }
+                    }
+                    if !played_any {
+                        return;
+                    }
+                }
+            })
+            .context("could not start playing the video")?;
+        Ok(Self {
+            capturer: None,
+            _camera: None,
+            _file: Some(FilePlayer {
+                stop,
+                thread: Some(thread),
+            }),
             captured,
         })
     }
@@ -2651,6 +2789,13 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success());
+    }
+
+    #[test]
+    fn a_video_file_goes_to_the_worker_by_its_path() {
+        let source = Source::File(PathBuf::from("/videos/trailer.mp4"));
+        let line = serde_json::to_string(&source).unwrap();
+        assert_eq!(serde_json::from_str::<Source>(&line).unwrap(), source);
     }
 
     #[test]
