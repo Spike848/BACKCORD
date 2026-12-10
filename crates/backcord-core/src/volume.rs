@@ -499,6 +499,32 @@ pub fn share_stream_sound() -> bool {
     STREAM_SOUND.load(Ordering::Relaxed)
 }
 
+/// The one application a shared screen's sound comes from, by program name;
+/// every application's when `None`. A shared window's is its own all the same.
+static STREAM_APP: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// Counts the choices of [`STREAM_APP`], so a stream going on hears anew.
+static STREAM_APP_TURN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Shares only `app`'s sound with a shared screen, or every application's;
+/// a stream going on changes at its next frame.
+pub fn set_stream_app(app: Option<String>) {
+    *STREAM_APP
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = app;
+    STREAM_APP_TURN.fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn stream_app() -> Option<String> {
+    STREAM_APP
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+pub fn stream_app_turn() -> u32 {
+    STREAM_APP_TURN.load(Ordering::Relaxed)
+}
+
 /// Places the microphone in Discord calls between the listeners' ears,
 /// from -1 (the left alone) to 1 (the right); 0, the middle, unless set.
 pub fn set_microphone_pan(pan: f32) {

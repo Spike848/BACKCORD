@@ -798,7 +798,7 @@ pub fn system_mute(id: Option<&str>) -> Option<super::SystemMute> {
 }
 
 #[cfg(feature = "discord")]
-pub use others::others;
+pub use others::{others, playing_apps};
 
 /// Other applications' sound, through process loopback, from Windows 10's
 /// 2004 update on: one stream of everything the system plays but BACKCORD's own
@@ -853,6 +853,23 @@ mod others {
     use super::*;
     use crate::audio_io::{Hear, Heard, RATE};
 
+    /// The programs playing sound now, by name, BACKCORD's own left out,
+    /// each once, in order.
+    pub fn playing_apps() -> Vec<String> {
+        com();
+        let processes = processes();
+        let own = backcord_process();
+        let mut apps: Vec<String> = playing()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|&(process, _)| !ancestry(&processes, process).any(|up| up == own))
+            .filter_map(|(process, _)| processes.get(&process).map(|(_, name)| name.clone()))
+            .collect();
+        apps.sort_by_key(|name| name.to_lowercase());
+        apps.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        apps
+    }
+
     /// What a packet of other applications' sound holds at most.
     const LISTENING: Duration = Duration::from_millis(100);
     /// How often the capture thread looks for `stop` while nothing plays.
@@ -877,6 +894,26 @@ mod others {
             tracing::debug!(?window, process, "hearing the shared window's application");
             return capture(0, process, true, heard, stop)
                 .context("Windows won't share other applications' sound");
+        }
+        // The one application chosen, with the processes it started.
+        if let Some(app) = crate::volume::stream_app() {
+            let processes = processes();
+            let named = |process: &u32| {
+                processes
+                    .get(process)
+                    .is_some_and(|(_, name)| name.eq_ignore_ascii_case(&app))
+            };
+            let Some(process) = processes
+                .iter()
+                .filter(|(process, (parent, _))| named(process) && !named(parent))
+                .map(|(&process, _)| process)
+                .min()
+            else {
+                anyhow::bail!("{app} isn't running");
+            };
+            tracing::debug!(app, process, "hearing the chosen application");
+            return capture(0, process, true, heard, stop)
+                .context("Windows won't share the application's sound");
         }
         let own = backcord_process();
         let (opened, opening) = mpsc::channel();

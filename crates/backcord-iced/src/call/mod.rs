@@ -116,6 +116,9 @@ pub struct Glides {
 #[derive(Default)]
 pub struct Call {
     pub focus: Option<Focus>,
+    /// The applications listed to share a screen's sound from, while the
+    /// list is open in the live menu.
+    pub stream_apps: Option<Vec<String>>,
     /// The cameras and streams upscaled from their menus, by their video's
     /// key (a participant's id, or `stream:` and the streamer's), for this
     /// run only.
@@ -352,6 +355,11 @@ pub enum Event {
     MicBits(u32, bool),
     /// Streams share the computer's sound, or the picture alone.
     StreamSound(bool),
+    /// The list of applications to share a screen's sound from, opened or
+    /// closed.
+    StreamApps,
+    /// The application a shared screen's sound comes from, or every one.
+    StreamApp(Option<String>),
     /// The microphone menu's pitch, and whether it's let go of.
     MicPitch(u32, bool),
     /// The microphone menu's sample rate, and whether it's let go of.
@@ -647,6 +655,28 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.layout.voice.stream_without_sound = !on;
             backcord_core::volume::set_share_stream_sound(on);
             crate::layout::store(app.client.root(), "stream_without_sound", !on);
+            return Task::none();
+        }
+        Event::StreamApps => {
+            app.call.stream_apps = match app.call.stream_apps.take() {
+                Some(_) => None,
+                None => {
+                    let mut apps = backcord_core::stream_audio::playing_apps();
+                    if let Some(chosen) = &app.layout.voice.stream_app
+                        && !apps.iter().any(|name| name.eq_ignore_ascii_case(chosen))
+                    {
+                        apps.insert(0, chosen.clone());
+                    }
+                    Some(apps)
+                }
+            };
+            return Task::none();
+        }
+        Event::StreamApp(choice) => {
+            backcord_core::volume::set_stream_app(choice.clone());
+            crate::layout::store(app.client.root(), "stream_app", &choice);
+            app.layout.voice.stream_app = choice;
+            app.call.stream_apps = None;
             return Task::none();
         }
         Event::MicRate(value, done) => {

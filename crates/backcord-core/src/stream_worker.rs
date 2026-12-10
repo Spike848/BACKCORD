@@ -730,6 +730,8 @@ struct Video {
     encoder: Encoder,
     /// Other applications' sound, while sharing a screen.
     _sound: Option<stream_audio::Capture>,
+    /// The choice of application it hears (`volume::stream_app_turn`).
+    sound_turn: u32,
     /// When the stream last reported how it goes out, and the bytes it had
     /// sent then.
     measured: (Instant, u64),
@@ -843,6 +845,7 @@ impl Sink {
                 sender,
                 encoder,
                 _sound: sound,
+                sound_turn: crate::volume::stream_app_turn(),
                 measured: (Instant::now(), 0),
             });
         }
@@ -850,7 +853,11 @@ impl Sink {
         // that couldn't start isn't tried again every frame.
         if let Some(video) = self.video.as_mut() {
             let wanted = self.sound && crate::volume::share_stream_sound();
-            if wanted != video._sound.is_some() {
+            // Another application chosen: heard anew.
+            let turn = crate::volume::stream_app_turn();
+            let rechosen = wanted && turn != video.sound_turn;
+            video.sound_turn = turn;
+            if wanted != video._sound.is_some() || rechosen {
                 video._sound = None;
                 if wanted {
                     video._sound = stream_audio::Capture::start(

@@ -875,6 +875,41 @@ pub(super) fn live_menu<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         Check::Box(sound),
         Some(Message::Call(Event::StreamSound(!sound))),
     ));
+    // Whose sound: every application's, or one alone.
+    if sound {
+        let chosen = ctx.layout.voice.stream_app.as_deref();
+        rows = rows.push(crate::call::popups::popup_row(
+            ctx,
+            tr("Sound from"),
+            Some(chosen.unwrap_or(tr("Every app")).into()),
+            None,
+            Check::Submenu,
+            Some(Message::Call(Event::StreamApps)),
+        ));
+        if let Some(apps) = &ctx.call.stream_apps {
+            for app in std::iter::once(None).chain(apps.iter().map(|name| Some(name.as_str()))) {
+                rows = rows.push(crate::call::popups::popup_row(
+                    ctx,
+                    app.unwrap_or(tr("Every app")),
+                    None,
+                    None,
+                    if app == chosen {
+                        Check::Current
+                    } else {
+                        Check::None
+                    },
+                    Some(Message::Call(Event::StreamApp(app.map(str::to_owned)))),
+                ));
+            }
+            if apps.is_empty() {
+                rows = rows.push(
+                    text(tr("No other app is playing sound right now."))
+                        .size(13)
+                        .color(theme.muted),
+                );
+            }
+        }
+    }
     rows = rows.push(crate::call::popups::popup_row(
         ctx,
         tr("Higher quality"),

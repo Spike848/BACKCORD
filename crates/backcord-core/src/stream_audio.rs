@@ -56,6 +56,22 @@ fn is_discord_client(name: &str) -> bool {
     .any(|client| name.contains(client))
 }
 
+/// Whether a stream's sound leaves out an application: a Discord client, or
+/// any but the one chosen ([`crate::volume::stream_app`]).
+fn skip(name: &str) -> bool {
+    is_discord_client(name)
+        || crate::volume::stream_app().is_some_and(|app| !name.eq_ignore_ascii_case(&app))
+}
+
+/// The applications playing sound now that a stream could share alone,
+/// Discord clients left out.
+pub fn playing_apps() -> Vec<String> {
+    crate::audio_io::playing_apps()
+        .into_iter()
+        .filter(|name| !is_discord_client(name))
+        .collect()
+}
+
 /// One application's sound, waiting to be mixed.
 #[derive(Default)]
 struct Input {
@@ -109,7 +125,7 @@ fn mix(
 /// shared `window`'s, when one is.
 fn listen(inputs: Inputs, stop: Arc<AtomicBool>, window: Option<u64>) -> Result<JoinHandle<()>> {
     crate::audio_io::others(
-        is_discord_client,
+        skip,
         window,
         move |heard| {
             let mut inputs = inputs
@@ -373,6 +389,15 @@ fn play(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_application_chosen_leaves_out_the_others() {
+        crate::volume::set_stream_app(Some("Spotify".into()));
+        assert!(!skip("spotify"));
+        assert!(skip("chrome") && skip("Discord"));
+        crate::volume::set_stream_app(None);
+        assert!(!skip("chrome") && skip("Discord"));
+    }
 
     #[test]
     fn mixes_applications_once_each_has_enough() {

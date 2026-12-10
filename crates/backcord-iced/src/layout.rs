@@ -1451,6 +1451,10 @@ pub struct Voice {
     pub microphone_bits: Option<u8>,
     /// Streams go out without the computer's sound; with it unless set.
     pub stream_without_sound: bool,
+    /// The one application a shared screen's sound comes from, by program
+    /// name; every application's unless set.
+    #[serde(default)]
+    pub stream_app: Option<String>,
     /// The microphone's pitch in Discord calls, in semitones; as it is
     /// unless set.
     pub microphone_pitch: Option<i8>,
@@ -1640,6 +1644,7 @@ impl Voice {
         );
         backcord_core::volume::set_microphone_wide(self.microphone_wide());
         backcord_core::volume::set_share_stream_sound(!self.stream_without_sound);
+        backcord_core::volume::set_stream_app(self.stream_app.clone());
         backcord_core::volume::set_microphone_pitch(f32::from(self.microphone_pitch.unwrap_or(0)));
         backcord_core::volume::set_microphone_width(
             f32::from(

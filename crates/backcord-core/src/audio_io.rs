@@ -653,6 +653,19 @@ pub fn others(
 #[cfg(feature = "discord")]
 type Hear = Box<dyn FnMut(Heard<'_>) + Send>;
 
+/// The programs playing sound now, by name, BACKCORD's own left out; none
+/// where the system doesn't say (Linux lists them as a stream starts).
+#[cfg(feature = "discord")]
+pub fn playing_apps() -> Vec<String> {
+    if !devices() {
+        return Vec::new();
+    }
+    #[cfg(target_os = "windows")]
+    return platform::playing_apps();
+    #[cfg(not(target_os = "windows"))]
+    Vec::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

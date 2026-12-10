@@ -4278,3 +4278,29 @@ fn vc_panel_settings_puts_the_volumes_and_devices_in_the_dock() {
     });
     assert_eq!(app.call.popup, Some(Popup::Input), "the microphone's menu");
 }
+
+#[test]
+fn a_shared_screens_sound_can_come_from_one_app_alone_and_is_kept() {
+    use crate::app::Message;
+    let (mut app, folder) = preview();
+    // The list opens, with the chosen app even while it plays nothing.
+    let _ = app.update(Message::Call(Event::StreamApp(Some("Spotify".into()))));
+    assert_eq!(app.layout.voice.stream_app.as_deref(), Some("Spotify"));
+    assert_eq!(
+        backcord_core::volume::stream_app().as_deref(),
+        Some("Spotify")
+    );
+    let _ = app.update(Message::Call(Event::StreamApps));
+    assert_eq!(
+        app.call.stream_apps.as_deref(),
+        Some(&["Spotify".to_owned()][..])
+    );
+    let _ = app.update(Message::Call(Event::StreamApps));
+    assert!(app.call.stream_apps.is_none());
+    crate::layout::flush(folder.path());
+    let saved = crate::layout::Layout::read(folder.path());
+    assert_eq!(saved.voice.stream_app.as_deref(), Some("Spotify"));
+    // Every app again.
+    let _ = app.update(Message::Call(Event::StreamApp(None)));
+    assert_eq!(backcord_core::volume::stream_app(), None);
+}
