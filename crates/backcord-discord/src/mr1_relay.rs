@@ -72,14 +72,15 @@ fn note(what: String) {
     *LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(what);
 }
 
-/// The mode and the SOCKS5 server calls go through, if they go through one.
-fn wanted() -> Option<(Mode, String)> {
+/// The mode and the SOCKS5 server calls go through, if they go through one;
+/// an error when "relay only" has no server to go through.
+fn wanted() -> Result<Option<(Mode, String)>> {
     let (mode, server) = SETTING
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
     if mode == Mode::Off {
-        return None;
+        return Ok(None);
     }
     let server = server.or_else(|| {
         crate::net::proxy().filter(|proxy| {
@@ -88,10 +89,16 @@ fn wanted() -> Option<(Mode, String)> {
         })
     });
     match server {
-        Some(server) => Some((mode, server)),
+        Some(server) => Ok(Some((mode, server))),
+        None if mode == Mode::Only => {
+            note(
+                "Voice Relay has no SOCKS5 server and relays only: the call didn't connect.".into(),
+            );
+            bail!("Voice Relay: no SOCKS5 server to relay through")
+        }
         None => {
             note("Voice Relay has no SOCKS5 server: the call went straight.".into());
-            None
+            Ok(None)
         }
     }
 }
@@ -146,7 +153,7 @@ pub(crate) async fn connect(
     port: u16,
     ssrc: u32,
 ) -> Result<(UdpSocket, Option<Relay>, (IpAddr, u16))> {
-    connect_with(wanted(), ip, port, ssrc).await
+    connect_with(wanted()?, ip, port, ssrc).await
 }
 
 /// [`connect`] with the relay given.
@@ -373,6 +380,19 @@ fn passing(error: &io::Error) -> bool {
 mod tests {
     use super::*;
     use tokio::net::TcpListener;
+
+    #[test]
+    fn relay_only_without_a_server_refuses_the_call() {
+        if crate::net::proxy().is_some() {
+            return;
+        }
+        set(Mode::Only, Some("  ".into()));
+        assert!(wanted().is_err());
+        set(Mode::Fallback, None);
+        assert!(wanted().unwrap().is_none());
+        set(Mode::Off, None);
+        assert!(wanted().unwrap().is_none());
+    }
 
     #[test]
     fn reads_socks5_servers() {
