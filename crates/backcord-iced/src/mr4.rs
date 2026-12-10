@@ -121,7 +121,7 @@ pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
     subscriptions
 }
 
-pub fn update(app: &mut App, event: Event) -> Task<Message> {
+pub fn update(app: &App, event: Event) -> Task<Message> {
     match event {
         Event::Tick => Task::none(),
         Event::OpenMirror => {
