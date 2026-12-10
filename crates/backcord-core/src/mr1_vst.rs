@@ -866,8 +866,8 @@ mod tests {
         if opcode == EFF_GET_EFFECT_NAME {
             // SAFETY: the host gives room for a name.
             unsafe {
-                std::ptr::copy_nonoverlapping(c"Halver".as_ptr().cast::<u8>(), ptr.cast::<u8>(), 7)
-            };
+                std::ptr::copy_nonoverlapping(c"Halver".as_ptr().cast::<u8>(), ptr.cast::<u8>(), 7);
+            }
         }
         0
     }
