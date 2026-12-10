@@ -217,7 +217,7 @@ fn the_culprit_finder_asked_in_safe_mode_starts_at_the_next_start() {
 /// other families too, each with a key of its own for the culprit finder.
 #[test]
 fn safe_mode_turns_off_the_newer_plugins_too() {
-    const NEWER: [&str; 27] = [
+    const NEWER: [&str; 28] = [
         "Secret Guard",
         "Undo Send",
         "Confirm Mass Mentions",
@@ -247,6 +247,7 @@ fn safe_mode_turns_off_the_newer_plugins_too() {
         "Soften Messages",
         "High Contrast Focus",
         "Startup Integrity Check",
+        "Voice Relay",
     ];
     let (mut app, _folder) = preview();
     for name in NEWER {
@@ -306,6 +307,7 @@ fn safe_mode_turns_off_the_newer_plugins_too() {
         (&prefs.mq9_on, "soften"),
         (&prefs.mq10_on, "focus_ring"),
         (&prefs.mq11_on, "startup_integrity"),
+        (&prefs.mr1_on, "voice_relay"),
     ] {
         assert_ne!(family.get(key), Some(&true), "{key} is off");
     }

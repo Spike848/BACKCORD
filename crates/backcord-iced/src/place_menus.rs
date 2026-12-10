@@ -429,6 +429,14 @@ fn place_menu(
         let at = usize::from(choices.first() == Some(&MenuChoice::OpenInNewTab));
         choices.insert(at, MenuChoice::OpenInNewWindow);
     }
+    // Double Call: after joining, the second account's join.
+    if !header && voice && crate::mr1::offers_double(app) {
+        let at = choices
+            .iter()
+            .rposition(|choice| matches!(choice, MenuChoice::JoinVoice | MenuChoice::JoinQuietly))
+            .map_or(choices.len(), |at| at + 1);
+        choices.insert(at, MenuChoice::JoinWithSecondAccount);
+    }
     let developer = app.layout.developer_mode;
     let twelve = app.layout.prefs.twelve_hour_clock;
     let server_notifications = if server {
@@ -642,6 +650,7 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
         MenuChoice::MarkRead => Action::MarkRead(place),
         MenuChoice::JoinVoice => Action::RequestJoinVoice(place),
         MenuChoice::JoinQuietly => Action::JoinVoiceQuietly(place),
+        MenuChoice::JoinWithSecondAccount => return crate::mr1::double_join(app, place),
         MenuChoice::NotifyWhenFree | MenuChoice::JoinWhenFree => {
             Action::WaitForSpot(Some(backcord_core::application::SpotWait {
                 room: place,
@@ -1405,7 +1414,7 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::AutoTranslateOn | C::AutoTranslateOff => Icon::Globe,
         C::Gallery => Icon::Image,
         C::CopyEmojiList => Icon::SmilePlus,
-        C::JoinVoice | C::Call | C::JoinWhenFree => Icon::Phone,
+        C::JoinVoice | C::Call | C::JoinWhenFree | C::JoinWithSecondAccount => Icon::Phone,
         C::NotifyWhenFree => Icon::Bell,
         C::StopWaitingForSpot => Icon::X,
         C::JoinQuietly => Icon::VolumeOff,
@@ -1501,6 +1510,9 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::MarkRead => backcord_iced_kit::i18n::tr("Mark as read"),
         MenuChoice::JoinVoice => backcord_iced_kit::i18n::tr("Join voice"),
         MenuChoice::JoinQuietly => backcord_iced_kit::i18n::tr("Join Without Entrance Sound"),
+        MenuChoice::JoinWithSecondAccount => {
+            backcord_iced_kit::i18n::tr("Join with Second Account")
+        }
         MenuChoice::NotifyWhenFree => backcord_iced_kit::i18n::tr("Notify me when a spot frees up"),
         MenuChoice::JoinWhenFree => backcord_iced_kit::i18n::tr("Join as soon as there is room"),
         MenuChoice::StopWaitingForSpot => backcord_iced_kit::i18n::tr("Stop waiting for a spot"),

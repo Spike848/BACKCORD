@@ -1104,6 +1104,8 @@ struct Processing {
     /// works on stereo, so each block goes through it doubled.
     pitch: crate::pitch::Shifter,
     doubled: Vec<i16>,
+    /// Microphone VST Plugins' chain, as this microphone runs it.
+    vst: crate::mr1_vst::Chain,
 }
 
 impl Processing {
@@ -1130,6 +1132,7 @@ impl Processing {
             sent_by: [0; PAIR],
             pitch: crate::pitch::Shifter::default(),
             doubled: vec![0; BLOCK * 2],
+            vst: crate::mr1_vst::Chain::default(),
         }
     }
 
@@ -1251,6 +1254,11 @@ impl Processing {
                     *sample = pair[0];
                 }
             }
+        }
+        // Then Microphone VST Plugins' effects (`mr1_vst.rs`), so the gate
+        // and the volume hear the voice as they leave it.
+        for block in blocks.iter_mut() {
+            self.vst.process(block);
         }
         for (samples, block) in self.samples.iter_mut().zip(blocks.iter()) {
             for (value, sample) in samples.iter_mut().zip(block) {

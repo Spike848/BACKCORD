@@ -193,6 +193,8 @@ pub struct App {
     pub mq10: crate::mq10::State,
     /// What the system tools keep while BACKCORD runs (`mq11.rs`).
     pub mq11: crate::mq11::State,
+    /// What the call tools keep while BACKCORD runs (`mr1.rs`).
+    pub mr1: crate::mr1::State,
     /// What the screens' updates asked of the root, and whether they
     /// changed what the window shows: `settle` takes them after each
     /// message.
@@ -472,6 +474,8 @@ impl App {
         // VLESS Tunnel's Xray, in place of the proxy (`mq11.rs`).
         let proxy = crate::mq11::start(client.root(), &mut layout.prefs).or(proxy);
         backcord_core::discord::set_network(proxy, dns);
+        // Voice Relay and Microphone VST Plugins (`mr1.rs`).
+        crate::mr1::start(client.root(), &layout.prefs);
         backcord_core::push_to_talk::set_ignore_required(
             layout.prefs.no_push_to_talk.unwrap_or(true),
         );
@@ -554,6 +558,7 @@ impl App {
             mq8b: Default::default(),
             mq10: Default::default(),
             mq11: Default::default(),
+            mr1: Default::default(),
             requests: Vec::new(),
             dirty: false,
             focus_asked: false,
@@ -864,6 +869,7 @@ impl App {
             Message::Mq9(event) => crate::mq9::update(self, event),
             Message::Mq10(event) => crate::mq10::update(self, event),
             Message::Mq11(event) => crate::mq11::update(self, event),
+            Message::Mr1(event) => crate::mr1::update(self, event),
             Message::StatusPlugins(event) => crate::status_plugins::update(self, event),
             Message::Mp4Voice(event) => crate::mp4_voice::update(self, event),
             Message::RiskyNotice(notice) => {

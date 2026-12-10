@@ -9633,3 +9633,56 @@ the link's server has no port	il server del link non ha la porta
 the link's port isn't a number	la porta del link non è un numero
 the link has no id, server or port	il link non ha id, server o porta
 the local port isn't a number from 1 to 65535	la porta locale non è un numero da 1 a 65535
+SECOND ACCOUNT	SECONDO ACCOUNT
+No other saved account: add one with Switch Accounts, under your name.	Nessun altro account salvato: aggiungine uno con Cambia account, sotto il tuo nome.
+Chosen	Scelto
+Join muted, to listen	Entra silenziato, per ascoltare
+Discord keeps one voice connection per account: joining a second channel with the same account moves the call there, on every client. So the second channel is joined by your second account, in its own window and its own data folder, as Account Windows opens it, and you hear both calls at once. The second account must be in that server; a window already open for it joins there.	Discord tiene una sola connessione vocale per account: entrare in un secondo canale con lo stesso account sposta lì la chiamata, su ogni client. Così nel secondo canale entra il tuo secondo account, nella sua finestra e nella sua cartella dati, come la apre Account in più finestre, e senti entrambe le chiamate insieme. Il secondo account deve essere in quel server; se la sua finestra è già aperta, entra da lì.
+No plugins yet.	Ancora nessun plugin.
+Loads when turned on	Si carica quando lo accendi
+Turn Off	Spegni
+Turn On	Accendi
+Unskip	Non saltare
+Skip	Salta
+Editor	Editor
+ADD A PLUGIN	AGGIUNGI UN PLUGIN
+Path to the plugin's .dll	Percorso del file .dll del plugin
+Browse…	Sfoglia…
+VST 2.4 effects only, 64-bit, as most free effects still come (VST3 and CLAP aren't hosted). They run on your voice after noise suppression, echo cancellation and pitch, and before the voice gate, at 48 kHz in mono: the voice goes to each input and the first output goes on. A plugin runs inside BACKCORD, so a faulty one can close it; Safe Mode starts with them all off. Each one's settings are saved when its editor closes and when it's unloaded.	Solo effetti VST 2.4 a 64 bit, come arriva ancora la maggior parte degli effetti gratuiti (VST3 e CLAP non sono supportati). Lavorano sulla tua voce dopo la soppressione del rumore, la cancellazione dell'eco e il tono, e prima del gate vocale, a 48 kHz in mono: la voce va a ogni ingresso e prosegue la prima uscita. Un plugin gira dentro BACKCORD, quindi uno difettoso può chiuderlo; la Modalità provvisoria parte con tutti spenti. Le impostazioni di ciascuno vengono salvate quando si chiude il suo editor e quando viene scaricato.
+MEASURED	MISURATO
+Quiet now.	Ora in modalità silenziosa.
+Not quiet now: it goes quiet in a call with the window minimized or in the tray.	Ora non silenziosa: lo diventa in chiamata con la finestra ridotta a icona o nell'area di notifica.
+BACKCORD's CPU time, all of it, measured every few seconds during calls. Power saving changes the window's thread only, on Windows 10 and 11; elsewhere only the memory is given back. The call runs in BACKCORD's own process, not a helper of its own: its voice shares the account's connection and keys with it.	Il tempo di CPU di tutto BACKCORD, misurato ogni pochi secondi durante le chiamate. Il risparmio energetico cambia solo il thread della finestra, su Windows 10 e 11; altrove viene solo restituita la memoria. La chiamata gira nel processo di BACKCORD, non in un processo di supporto separato: la sua voce condivide con esso la connessione e le chiavi dell'account.
+MODE	MODALITÀ
+Relay only: no call when the relay fails	Solo relay: niente chiamata se il relay non funziona
+SOCKS5 SERVER	SERVER SOCKS5
+host:port, or socks5://name:password@host:port (empty: Security's proxy)	host:porta, o socks5://nome:password@host:porta (vuoto: il proxy di Sicurezza)
+Takes effect from the next call. The relay is a SOCKS5 server that relays UDP (UDP ASSOCIATE), such as Xray's, which VLESS Tunnel starts, Shadowsocks clients or Dante; an HTTP proxy can't carry voice. Without a server here, Security's proxy is used when it's a SOCKS5 one. Without a relay that answers, the call goes straight to Discord, unless Relay only is on.	Vale dalla prossima chiamata. Il relay è un server SOCKS5 che inoltra UDP (UDP ASSOCIATE), come quello di Xray, che avvia Tunnel VLESS, i client Shadowsocks o Dante; un proxy HTTP non può portare la voce. Senza un server qui, si usa il proxy di Sicurezza se è SOCKS5. Se il relay non risponde, la chiamata va diretta a Discord, a meno che Solo relay sia attivo.
+{}, skipped	{}, saltato
+Not loaded: {}	Non caricato: {}
+Quiet: {} of a core over {} min, {} times	Silenziosa: {} di un core in {} min, {} volte
+In a call with the window shown: {} of a core over {} min	In chiamata con la finestra visibile: {} di un core in {} min
+Choose a VST plugin	Scegli un plugin VST
+Double Call: this account can't join that voice channel.	Doppia chiamata: questo account non può entrare in quel canale vocale.
+The plugin's editor didn't open: {}	L'editor del plugin non si è aperto: {}
+{} joins in its own window…	{} entra nella sua finestra…
+Couldn't open {}'s window: {}	Impossibile aprire la finestra di {}: {}
+Join with Second Account	Entra con il secondo account
+Double Call	Doppia chiamata
+Microphone VST Plugins	Plugin VST sul microfono
+Quiet Call	Chiamata silenziosa
+Voice Relay	Relay vocale
+Be in two voice channels at once: a voice channel's menu offers Join with Second Account, which opens your second saved account in a window of its own and joins the channel there, muted if you like, while this account stays in its call.	Stai in due canali vocali insieme: il menu di un canale vocale offre Entra con il secondo account, che apre il tuo secondo account salvato in una finestra sua e lo fa entrare lì, silenziato se vuoi, mentre questo account resta nella sua chiamata.
+Runs VST 2 effect plugins (.dll) on your microphone in calls, in the order you set: each can be skipped, moved, and opened in its own editor, and keeps its settings.	Applica plugin di effetti VST 2 (.dll) al tuo microfono nelle chiamate, nell'ordine che scegli: ognuno si può saltare, spostare e aprire nel suo editor, e conserva le sue impostazioni.
+While you're in a call with BACKCORD minimized or in the tray, its window's work runs at Windows' power-saving speed and unused memory goes back to the system; the call itself keeps full speed. Shows how much it saves.	Mentre sei in chiamata con BACKCORD ridotto a icona o nell'area di notifica, il lavoro della sua finestra gira alla velocità di risparmio energetico di Windows e la memoria inutilizzata torna al sistema; la chiamata resta a piena velocità. Mostra quanto fa risparmiare.
+Sends calls' voice and video through a SOCKS5 proxy's UDP relay where your network blocks Discord's voice servers, such as the VLESS Tunnel's Xray, and goes straight if the relay fails.	Fa passare voce e video delle chiamate per il relay UDP di un proxy SOCKS5 dove la tua rete blocca i server vocali di Discord, come lo Xray di Tunnel VLESS, e va diretta se il relay non funziona.
+Voice Relay has no SOCKS5 server: the call went straight.	Relay vocale non ha un server SOCKS5: la chiamata è andata diretta.
+The last call went through the relay at {}.	L'ultima chiamata è passata per il relay in {}.
+The relay failed and the call didn't connect: {}	Il relay non ha funzionato e la chiamata non si è collegata: {}
+The relay didn't answer in time and the call didn't connect.	Il relay non ha risposto in tempo e la chiamata non si è collegata.
+The relay failed ({}); the last call went straight.	Il relay non ha funzionato ({}); l'ultima chiamata è andata diretta.
+The relay didn't answer in time; the last call went straight.	Il relay non ha risposto in tempo; l'ultima chiamata è andata diretta.
+The SOCKS5 server ended the relay during the call.	Il server SOCKS5 ha chiuso il relay durante la chiamata.
+only a SOCKS5 server relays UDP	solo un server SOCKS5 inoltra UDP
+the address has no host	l'indirizzo non ha un host
+not an address: {}	non è un indirizzo: {}

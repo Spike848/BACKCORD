@@ -3,8 +3,8 @@
 //! and looking names up over encrypted DNS (DNS over HTTPS) instead of the
 //! system's. HTTPS requests take both through reqwest; the WebSockets (the
 //! gateway, voice's signalling) open their connection here. A call's sound
-//! and video go over UDP, which proxies don't carry, straight to Discord's
-//! voice servers. Set once as BACKCORD starts: a change takes effect on the
+//! and video go over UDP straight to Discord's voice servers, or through a
+//! SOCKS5 server's UDP relay with Voice Relay (`mr1_relay.rs`). Set once as BACKCORD starts: a change takes effect on the
 //! next start.
 
 use std::{
@@ -42,7 +42,7 @@ pub fn set(proxy: Option<String>, doh: Option<String>) {
     *DOH.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = doh;
 }
 
-fn proxy() -> Option<String> {
+pub(crate) fn proxy() -> Option<String> {
     PROXY
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -111,7 +111,7 @@ pub(crate) async fn tcp(host: &str, port: u16) -> io::Result<TcpStream> {
 }
 
 /// Connects to the first of `host`'s addresses that answers.
-async fn connect_any(host: &str, port: u16) -> io::Result<TcpStream> {
+pub(crate) async fn connect_any(host: &str, port: u16) -> io::Result<TcpStream> {
     let mut last = io::Error::new(io::ErrorKind::NotFound, format!("no address for {host}"));
     for ip in resolve(host).await? {
         match TcpStream::connect(SocketAddr::new(ip, port)).await {
@@ -244,28 +244,7 @@ async fn socks5(
             format!("SOCKS5 proxy: {what}"),
         )
     };
-    match user {
-        Some(_) => stream.write_all(&[5, 2, 0, 2]).await?,
-        None => stream.write_all(&[5, 1, 0]).await?,
-    }
-    let mut chosen = [0u8; 2];
-    stream.read_exact(&mut chosen).await?;
-    match (chosen[1], user) {
-        (0, _) => {}
-        (2, Some((name, password))) => {
-            let mut hello = vec![1, name.len().min(255) as u8];
-            hello.extend(name.as_bytes().iter().take(255));
-            hello.push(password.len().min(255) as u8);
-            hello.extend(password.as_bytes().iter().take(255));
-            stream.write_all(&hello).await?;
-            let mut answer = [0u8; 2];
-            stream.read_exact(&mut answer).await?;
-            if answer[1] != 0 {
-                return Err(refused("wrong name or password"));
-            }
-        }
-        _ => return Err(refused("no way to sign in it accepts")),
-    }
+    socks5_sign_in(stream, user).await?;
     let mut ask = vec![5, 1, 0];
     match host.trim_matches(['[', ']']).parse::<IpAddr>() {
         Ok(IpAddr::V4(ip)) => {
@@ -304,6 +283,43 @@ async fn socks5(
     };
     let mut bound = vec![0u8; rest + 2];
     stream.read_exact(&mut bound).await?;
+    Ok(())
+}
+
+/// Greets a SOCKS5 proxy on `stream` and signs in, with a name and
+/// password if given; what to ask of it comes next.
+pub(crate) async fn socks5_sign_in(
+    stream: &mut TcpStream,
+    user: Option<&(String, String)>,
+) -> io::Result<()> {
+    let refused = |what: &str| {
+        io::Error::new(
+            io::ErrorKind::ConnectionRefused,
+            format!("SOCKS5 proxy: {what}"),
+        )
+    };
+    match user {
+        Some(_) => stream.write_all(&[5, 2, 0, 2]).await?,
+        None => stream.write_all(&[5, 1, 0]).await?,
+    }
+    let mut chosen = [0u8; 2];
+    stream.read_exact(&mut chosen).await?;
+    match (chosen[1], user) {
+        (0, _) => {}
+        (2, Some((name, password))) => {
+            let mut hello = vec![1, name.len().min(255) as u8];
+            hello.extend(name.as_bytes().iter().take(255));
+            hello.push(password.len().min(255) as u8);
+            hello.extend(password.as_bytes().iter().take(255));
+            stream.write_all(&hello).await?;
+            let mut answer = [0u8; 2];
+            stream.read_exact(&mut answer).await?;
+            if answer[1] != 0 {
+                return Err(refused("wrong name or password"));
+            }
+        }
+        _ => return Err(refused("no way to sign in it accepts")),
+    }
     Ok(())
 }
 
@@ -346,7 +362,7 @@ async fn http_connect(
 }
 
 /// `%XX` in a proxy's name or password, as its address writes it.
-fn percent_decode(part: &str) -> String {
+pub(crate) fn percent_decode(part: &str) -> String {
     let bytes = part.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;

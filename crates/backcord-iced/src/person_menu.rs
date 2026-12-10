@@ -1220,6 +1220,7 @@ pub(crate) fn discord_rank(choice: MenuChoice) -> u8 {
         | MenuChoice::MarkRead
         | MenuChoice::JoinVoice
         | MenuChoice::JoinQuietly
+        | MenuChoice::JoinWithSecondAccount
         | MenuChoice::OpenChat => 0,
         MenuChoice::Profile => 1,
         MenuChoice::Mention => 2,
