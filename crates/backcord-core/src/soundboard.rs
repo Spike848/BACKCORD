@@ -281,13 +281,14 @@ impl Soundboard {
     }
 
     /// Plays the sound `id` into the call through the microphone, as
-    /// SoundPad does, and here at `here` of its volume.
+    /// SoundPad does, and with `here` here too, at half its volume.
     pub(crate) fn play_through_mic(
         &self,
         discord: &Discord,
         hearing: &Arc<Hearing>,
         id: &str,
         volume: f32,
+        here: bool,
     ) {
         let (discord, hearing, files, id) = (
             discord.clone(),
@@ -308,7 +309,9 @@ impl Soundboard {
                 };
                 let samples = tokio::task::spawn_blocking(move || decode(&data)).await??;
                 backcord_discord::soundpad::play(&samples, volume);
-                hearing.play(samples, volume * 0.5);
+                if here {
+                    hearing.play(samples, volume * 0.5);
+                }
                 anyhow::Ok(())
             };
             if let Err(error) = played.await {

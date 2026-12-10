@@ -205,6 +205,9 @@ enum SoundEvent {
     Top(Result<Vec<String>>),
     /// Discord didn't play a sound for the others.
     Refused(String),
+    /// Discord refused to play a sound with Soundboard Everywhere on: it
+    /// goes through the microphone instead, already heard here.
+    ThroughMic(backcord_discord::soundboard::Sound),
     /// Where a server's sounds come from, as its preview said.
     Origin(String, crate::voice::Origin),
 }
@@ -556,6 +559,9 @@ pub(crate) async fn call(
     // How the shared screen last said it goes out, and when.
     let sending: Arc<std::sync::Mutex<Option<(std::time::Instant, StreamStats)>>> = Arc::default();
     let mut soundboard = Soundboard::start(discord, guild);
+    // Discord refused a sound in this call: with Soundboard Everywhere on,
+    // the rest go through the microphone at once.
+    let mut refused_natively = false;
     let (sound_events, mut sounds) = mpsc::unbounded_channel();
     {
         let (discord, events) = (discord.clone(), sound_events.clone());
@@ -1006,12 +1012,13 @@ pub(crate) async fn call(
                             let server_muted = state.participants.iter().any(|person| person.local && person.server_muted);
                             let found = soundboard.find(&discord_states.borrow(), &me, guild, &channel, &id);
                             let through_mic = found.as_ref().is_some_and(|sound| {
-                                crate::soundboard::Soundboard::through_mic(&discord_states.borrow(), &me, guild, &channel, sound)
+                                (refused_natively && crate::extras::soundboard_everywhere())
+                                    || crate::soundboard::Soundboard::through_mic(&discord_states.borrow(), &me, guild, &channel, sound)
                             });
                             if let Some(sound) = found.as_ref().filter(|_| through_mic && !server_muted) {
                                 // Discord wouldn't play it: it goes as if spoken.
                                 let gain = crate::soundboard::gain(&discord_states.borrow());
-                                soundboard.play_through_mic(discord, &hearing, &sound.id, sound.volume * gain);
+                                soundboard.play_through_mic(discord, &hearing, &sound.id, sound.volume * gain, true);
                                 soundboard.counted(&sound.id, crate::clock::now_ms());
                                 continue;
                             }
@@ -1030,7 +1037,13 @@ pub(crate) async fn call(
                                 tokio::spawn(async move {
                                     if let Err(error) = discord.send_sound(&channel, &sound).await {
                                         tracing::warn!(error = format!("{error:#}"), "Discord didn't play a soundboard sound");
-                                        let _ = events.send(SoundEvent::Refused(format!("Discord didn't play {}: {error}", sound.name)));
+                                        // Soundboard Everywhere: what Discord
+                                        // won't play goes through the mic.
+                                        let _ = events.send(if crate::extras::soundboard_everywhere() {
+                                            SoundEvent::ThroughMic(sound)
+                                        } else {
+                                            SoundEvent::Refused(format!("Discord didn't play {}: {error}", sound.name))
+                                        });
                                         return;
                                     }
                                     if let Err(error) = discord.count_sound_play(&sound.id).await {
@@ -1308,6 +1321,14 @@ pub(crate) async fn call(
                         SoundEvent::Refused(error) => {
                             state.error = Some(error);
                             snapshots.send_replace(state.clone());
+                        }
+                        SoundEvent::ThroughMic(sound) => {
+                            refused_natively = true;
+                            let server_muted = state.participants.iter().any(|person| person.local && person.server_muted);
+                            if !server_muted {
+                                let gain = crate::soundboard::gain(&discord_states.borrow());
+                                soundboard.play_through_mic(discord, &hearing, &sound.id, sound.volume * gain, false);
+                            }
                         }
                     }
                 }
