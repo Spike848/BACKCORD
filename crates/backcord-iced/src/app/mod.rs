@@ -879,6 +879,7 @@ impl App {
             Message::Mr1(event) => crate::mr1::update(self, event),
             Message::Mr3(event) => crate::mr3::update(self, event),
             Message::Mr5(event) => crate::mr5::update(self, event),
+            Message::Mr4(event) => crate::mr4::update(self, event),
             Message::StatusPlugins(event) => crate::status_plugins::update(self, event),
             Message::Mp4Voice(event) => crate::mp4_voice::update(self, event),
             Message::RiskyNotice(notice) => {

@@ -278,6 +278,8 @@ pub enum Message {
     Mr3(crate::mr3::Event),
     /// The developer tools' watch and buttons (`mr5.rs`).
     Mr5(crate::mr5::Event),
+    /// IRC Bridge's and Folder Mirror's clock and buttons (`mr4.rs`).
+    Mr4(crate::mr4::Event),
     /// The status plug-ins' ticks and buttons (`status_plugins.rs`).
     StatusPlugins(crate::status_plugins::Event),
     /// The voice plug-ins' clock (`mp4_voice.rs`).

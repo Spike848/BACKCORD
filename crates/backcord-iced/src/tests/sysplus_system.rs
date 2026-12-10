@@ -217,7 +217,7 @@ fn the_culprit_finder_asked_in_safe_mode_starts_at_the_next_start() {
 /// other families too, each with a key of its own for the culprit finder.
 #[test]
 fn safe_mode_turns_off_the_newer_plugins_too() {
-    const NEWER: [&str; 32] = [
+    const NEWER: [&str; 33] = [
         "Secret Guard",
         "Undo Send",
         "Confirm Mass Mentions",
@@ -253,6 +253,7 @@ fn safe_mode_turns_off_the_newer_plugins_too() {
         "Idle Games",
         "Bot Manager",
         "Developer Portal",
+        "IRC Bridge",
     ];
     let (mut app, _folder) = preview();
     for name in NEWER {
@@ -317,6 +318,7 @@ fn safe_mode_turns_off_the_newer_plugins_too() {
         (&prefs.mr3_on, "idle_games"),
         (&prefs.mr5_on, "bot_manager"),
         (&prefs.mr5_on, "dev_portal"),
+        (&prefs.mr4_on, "irc_bridge"),
     ] {
         assert_ne!(family.get(key), Some(&true), "{key} is off");
     }

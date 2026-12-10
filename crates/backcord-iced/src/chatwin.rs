@@ -243,7 +243,7 @@ fn chat_layout(layout: &mut Layout) {
     {
         use crate::settings::{
             mq4_plugins::Mq4, mq5_plugins::Mq5, mq6_plugins::Mq6, mq9_plugins::Mq9,
-            mq10_plugins::Mq10, mq11_plugins::Mq11, mr1_plugins::Mr1,
+            mq10_plugins::Mq10, mq11_plugins::Mq11, mr1_plugins::Mr1, mr4_plugins::Mr4,
         };
         prefs.mq9_on.remove(Mq9::ChannelBridge.key());
         prefs.mq9_on.remove(Mq9::GiveawayJoiner.key());
@@ -272,6 +272,11 @@ fn chat_layout(layout: &mut Layout) {
         prefs
             .mr5_on
             .remove(crate::settings::mr5_plugins::Mr5::BotManager.key());
+        // IRC Bridge listens and Folder Mirror sends once: from the main
+        // window.
+        for plugin in [Mr4::IrcBridge, Mr4::FolderMirror] {
+            prefs.mr4_on.remove(plugin.key());
+        }
     }
     // Status Alerts and Keep Awake in Calls are the main window's too:
     // told once, asked of the desktop once.

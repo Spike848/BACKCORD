@@ -622,6 +622,7 @@ mod mr2;
 mod mr1;
 mod mr3;
 mod mr5;
+mod mr4;
 mod navigation;
 mod notify_plugins;
 mod people;

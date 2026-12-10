@@ -99,6 +99,7 @@ mod mr3_msn;
 mod mr3_play;
 mod mr3_retro;
 mod mr5;
+mod mr4;
 mod slot;
 mod sysplus_awake;
 mod sysplus_safe;

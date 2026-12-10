@@ -163,6 +163,8 @@ pub enum Extra {
     Mr3(super::mr3_plugins::Mr3),
     /// One of the developer tools' settings (`mr5_plugins.rs`).
     Mr5(super::mr5_plugins::Mr5),
+    /// One of the ways to run BACKCORD beside its window (`mr4_plugins.rs`).
+    Mr4(super::mr4_plugins::Mr4),
     /// A status or rich presence plug-in (`presence_plugins.rs`).
     Presence(super::presence_plugins::Plugin),
 }
@@ -956,6 +958,7 @@ impl PluginGroup {
             Pref::Mr1(super::mr1_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Mr3(super::mr3_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Mr5(super::mr5_plugins::Setting::On(plugin, _)) => plugin.group(),
+            Pref::Mr4(super::mr4_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Presence(super::presence_plugins::Setting::On(plugin, _)) => plugin.group(),
             _ => return None,
         })
@@ -2423,6 +2426,7 @@ impl<'a> Page<'a> {
         .chain(self.mr1_cards())
         .chain(self.mr3_cards())
         .chain(self.mr5_cards())
+        .chain(self.mr4_cards())
         .chain(self.presence_cards())
         .flatten()
         .collect();
@@ -2900,6 +2904,7 @@ impl<'a> Page<'a> {
             Extra::Mr1(plugin) => self.mr1_extra(plugin),
             Extra::Mr3(plugin) => self.mr3_extra(plugin),
             Extra::Mr5(plugin) => self.mr5_extra(plugin),
+            Extra::Mr4(plugin) => self.mr4_extra(plugin),
             Extra::Presence(plugin) => self.presence_extra(plugin),
             Extra::EmulatePlatforms => {
                 let chosen = prefs.emulated_platform.unwrap_or(0);

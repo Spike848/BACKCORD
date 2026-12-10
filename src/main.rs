@@ -111,11 +111,15 @@ fn main() -> Result<()> {
     if let Some(mb) = asked.peak_mb {
         backcord_core::mq11_memory::set_cli_ceiling(mb);
     }
+    // Headless Mode: --headless and --panel PORT (`mr4`).
+    #[cfg(feature = "discord")]
+    let headless = backcord_core::mr4_headless::take(&mut arguments).map_err(anyhow::Error::msg)?;
     let account = account_argument(&mut arguments)?;
     let mut links: Vec<String> = handed.clone().ok().flatten().into_iter().collect();
+    // A session or Scriptable Mode command's words are never links.
     if !arguments
         .first()
-        .is_some_and(|argument| argument == "session")
+        .is_some_and(|argument| argument == "session" || argument == MR4_CLI)
     {
         links.extend(link_arguments(&mut arguments));
     }
@@ -134,8 +138,16 @@ fn main() -> Result<()> {
         }
         _ => logging::init(),
     }
+    // Scriptable Mode's standard output is its JSON alone (`mr4`).
     #[cfg(not(all(windows, feature = "desktop")))]
-    logging::init();
+    if arguments
+        .first()
+        .is_some_and(|argument| argument == MR4_CLI)
+    {
+        logging::init_to_stderr();
+    } else {
+        logging::init();
+    }
     // Next, so a panic from here on says what and where, in the log and,
     // when it ends BACKCORD, in a report in the data folder.
     #[cfg(feature = "desktop")]
@@ -183,6 +195,25 @@ fn main() -> Result<()> {
         .is_some_and(|argument| argument == "session")
     {
         return runtime.block_on(cli::session(&arguments[1..]));
+    }
+    // Scriptable Mode: one command, JSON out, an exit code (`mr4`).
+    #[cfg(feature = "discord")]
+    if arguments
+        .first()
+        .is_some_and(|argument| argument == MR4_CLI)
+    {
+        let code = backcord_core::mr4_cli::run(&runtime, &arguments[1..]);
+        std::process::exit(code);
+    }
+    // Headless Mode: no window, until Ctrl+C (`mr4`).
+    #[cfg(feature = "discord")]
+    if let Some(asked) = headless {
+        let root = match arguments.as_slice() {
+            [] => backcord_core::default_directory()?,
+            [argument, path] if argument == "--data-dir" => path.into(),
+            _ => bail!("--headless takes --panel PORT and --data-dir PATH alone"),
+        };
+        return backcord_core::mr4_headless::run(std::sync::Arc::new(runtime), root, &asked);
     }
     let start = Start {
         renderer,
@@ -303,6 +334,13 @@ fn help() -> String {
     } else {
         ""
     };
+    // Scriptable Mode and Headless Mode (`mr4`).
+    let mr4 = if cfg!(feature = "discord") {
+        "backcord cli COMMAND runs one command with the saved session and prints JSON (Scriptable Mode, in Plugins); backcord cli help lists them.\n\
+         --headless runs without a window (Headless Mode, in Plugins): the saved session, custom plug-ins, IRC Bridge and Folder Mirror. --panel PORT adds a web panel on 127.0.0.1:PORT.\n"
+    } else {
+        ""
+    };
     let links = if cfg!(feature = "desktop") {
         " | --release-discord-links"
     } else {
@@ -318,7 +356,7 @@ fn help() -> String {
          \x20      backcord session recover --key-stdin [--data-dir PATH]\n\
          \x20      backcord session logout [--data-dir PATH]\n\
          \n\
-         {window}{mq11}\
+         {window}{mq11}{mr4}\
          --preview opens local sample conversations without connecting to Matrix.\n\
          --smoke-test checks the linked stack without signing in or opening audio devices.\n\
          --version prints which build this is: its version, whether it is a stable release, a nightly or a development build, and its commit.\n\
@@ -591,6 +629,9 @@ fn flag_argument(arguments: &mut Vec<String>, flag: &str) -> bool {
     arguments.retain(|argument| argument != flag);
     arguments.len() != before
 }
+
+/// The first word of a Scriptable Mode command: `backcord cli ...`.
+const MR4_CLI: &str = "cli";
 
 /// Comes before the link a desktop hands BACKCORD, as its registrations
 /// write it: `backcord --open-link LINK`.

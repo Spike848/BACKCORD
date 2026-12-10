@@ -92,6 +92,7 @@ pub mod mr2_plugins;
 pub mod mr1_plugins;
 pub mod mr3_plugins;
 pub mod mr5_plugins;
+pub mod mr4_plugins;
 mod notifications;
 mod notify_plugins;
 pub mod presence_plugins;
@@ -208,6 +209,9 @@ pub enum Pref {
     Mr3(mr3_plugins::Setting),
     /// One of the developer tools' switch or setting (`mr5_plugins.rs`).
     Mr5(mr5_plugins::Setting),
+    /// One of the ways to run BACKCORD beside its window: its switch or
+    /// setting (`mr4_plugins.rs`).
+    Mr4(mr4_plugins::Setting),
     /// A status or rich presence plug-in's switch or setting
     /// (`presence_plugins.rs`).
     Presence(presence_plugins::Setting),
@@ -824,6 +828,7 @@ impl Settings {
             Pref::Mr1(setting) => mr1_plugins::set(setting, cx),
             Pref::Mr3(setting) => mr3_plugins::set(setting, cx),
             Pref::Mr5(setting) => mr5_plugins::set(setting, cx),
+            Pref::Mr4(setting) => mr4_plugins::set(setting, cx),
             Pref::Presence(setting) => presence_plugins::set(setting, cx),
             Pref::GameMode(on) => {
                 prefs.game_mode = Some(on);
