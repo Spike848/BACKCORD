@@ -256,6 +256,10 @@ fn chat_layout(layout: &mut Layout) {
         prefs.mq6_on.remove(Mq6::PriorityDucking.key());
         prefs.mq10_on.remove(Mq10::Controller.key());
         prefs.mq11_on.remove(Mq11::MemoryCeiling.key());
+        // Bot Manager's bots run in the main window's BACKCORD only.
+        prefs
+            .mr5_on
+            .remove(crate::settings::mr5_plugins::Mr5::BotManager.key());
     }
     // Status Alerts and Keep Awake in Calls are the main window's too:
     // told once, asked of the desktop once.

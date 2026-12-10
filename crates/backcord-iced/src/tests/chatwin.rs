@@ -265,6 +265,7 @@ fn a_chat_window_shows_its_conversation_alone_and_keeps_its_own_place() {
             "mp2_on": {"autosave_files": true, "greentext": true},
             "mq9_on": {"channel_bridge": true, "giveaway_joiner": true, "soften": true},
             "mq4_on": {"aurora": true, "dm_by_id": true},
+            "mr5_on": {"bot_manager": true, "dev_portal": true},
         }),
     );
     let before = std::fs::read(folder.path().join("layout.json")).expect("the layout");
@@ -295,6 +296,12 @@ fn a_chat_window_shows_its_conversation_alone_and_keeps_its_own_place() {
     assert_ne!(prefs.mq4_on.get("aurora"), Some(&true), "nor lights");
     assert_eq!(prefs.mq9_on.get("soften"), Some(&true));
     assert_eq!(prefs.mq4_on.get("dm_by_id"), Some(&true));
+    assert_ne!(
+        prefs.mr5_on.get("bot_manager"),
+        Some(&true),
+        "nor runs bots"
+    );
+    assert_eq!(prefs.mr5_on.get("dev_portal"), Some(&true));
     let _ = chatwin::start_child(&mut app);
     assert_eq!(app.shell.size, Some(Size::new(700.0, 500.0)));
     assert_eq!(app.shell.position, Some([30, 40]));

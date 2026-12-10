@@ -143,6 +143,7 @@ pub mod mq6_nat;
 pub mod mq7_camera;
 pub mod mq7_notify;
 pub mod mq8b_music;
+pub mod mr5_bots;
 pub mod narrator;
 pub mod people_plus;
 pub mod perf;

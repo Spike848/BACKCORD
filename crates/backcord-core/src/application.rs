@@ -713,6 +713,9 @@ pub struct AppState {
     /// The "mq8b" plug-ins' reads, by key: `None` while asked, then
     /// Discord's JSON or what went wrong.
     pub mq8b_reads: std::collections::BTreeMap<String, Option<Result<serde_json::Value, String>>>,
+    /// Developer Portal's requests (`mr5`), by key: `None` while one is
+    /// on its way, then Discord's answer or why it failed.
+    pub mr5_dev: std::collections::BTreeMap<String, Option<Result<serde_json::Value, String>>>,
     /// Bots' controls and forms used, waiting for Discord's word.
     pub interactions: Interactions,
     /// The open room's apps' commands, once the person typed `/`.
@@ -3344,6 +3347,18 @@ pub enum Action {
     /// Game Mentions: ask Discord's games, with the Discord account; the
     /// window takes the answer ([`chat::Event::Games`]) as it comes.
     Games(chat::GameAsk),
+    /// A request of Developer Portal (`mr5`) with the Discord account:
+    /// `method` on `path` with `body`, its answer kept in
+    /// [`AppState::mr5_dev`] under `key`.
+    Mr5Dev {
+        key: String,
+        method: String,
+        path: String,
+        body: Option<serde_json::Value>,
+    },
+    /// Forget Developer Portal's answer under this key, such as a bot's new
+    /// token once the window has taken it.
+    Mr5DevForget(String),
     /// A read for the "mq8b" plug-ins (Summaries, Server Hub): `path`'s
     /// JSON, kept in [`AppState::mq8b_reads`] under `key`. A key asked
     /// already is asked again.
@@ -6048,6 +6063,30 @@ impl Application {
                     ask,
                 )))]
             }
+            Action::Mr5Dev {
+                key,
+                method,
+                path,
+                body,
+            } => {
+                if self.state.preview || self.state.discord_user.is_none() {
+                    self.state
+                        .mr5_dev
+                        .insert(key, Some(Err("Discord isn't linked".to_owned())));
+                    return vec![];
+                }
+                self.state.mr5_dev.insert(key.clone(), None);
+                vec![Effect::Backend(Command::Discord(DiscordCommand::Mr5Dev {
+                    key,
+                    method,
+                    path,
+                    body,
+                }))]
+            }
+            Action::Mr5DevForget(key) => {
+                self.state.mr5_dev.remove(&key);
+                vec![]
+            }
             Action::Mq8bRead { key, path } => {
                 if self.state.preview || self.state.discord_user.is_none() {
                     self.state
@@ -6875,6 +6914,9 @@ impl Application {
             }
             // Game Mentions: the window keeps the games it asked for.
             Event::Games { .. } => {}
+            Event::Mr5Dev { key, body } => {
+                self.state.mr5_dev.insert(key, Some(body));
+            }
             Event::Mq8bRead { key, body } => {
                 self.state.mq8b_reads.insert(key, Some(body));
             }

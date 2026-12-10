@@ -874,3 +874,28 @@ in order.
   rules and, with an address set, an OpenAI-compatible chat completions
   model (HTTPS, or this computer), with its own key; each one changed is
   edited. Stop stops it after the message it's on.
+- **Bot Manager** (Tools): the person's own bots, each a name, a command
+  line run by the system's shell (`cmd /C` on Windows, `sh -c`
+  elsewhere), a working folder and `KEY=VALUE` environment pairs, kept in
+  `mr5_text`. Start, Stop, Restart, Output, Edit and Remove on each row;
+  Stop ends its process tree (its process group elsewhere), by force after
+  5 s. Start with BACKCORD starts it as the main window opens (not in a
+  Pop Out Chat window, nor the preview); Start again when it crashes
+  starts it after an exit with an error, waiting 1, 2, 4… up to 30 s, and
+  gives up after 6 crashes in 2 minutes, with a notice each time. The last
+  300 lines of its output show in the dialog, without terminal colours,
+  and every line goes to `bot-logs/bot-NAME.log` in the data folder
+  (moved to `.old.log` past 2 MiB). Every bot stops when BACKCORD closes or
+  restarts, or Bot Manager is turned off (`backcord_core::mr5_bots`).
+- **Developer Portal** (Tools): the account's applications
+  (`GET /applications?with_team_applications=true`) and teams
+  (`GET /teams`, `/teams/{id}/members`), on the developer portal's own
+  routes only (`backcord_discord::mr5_paths`): create an application (the
+  account's or a team's), rename it and its description, add a bot, rename
+  it, reset its token, move it to a team and delete it; create, rename and
+  delete teams, invite a friend as Admin, Developer or Read-only, change a
+  member's role and remove one. Deleting, moving and resetting the token
+  ask for a second click; a request Discord holds back for two-factor
+  authentication asks as Discord's client does. A new token is kept in
+  memory only, its first characters shown, with Copy and Use in Bot
+  Manager (into the bot form's environment as `DISCORD_TOKEN`).

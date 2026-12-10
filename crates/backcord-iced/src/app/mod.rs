@@ -471,6 +471,8 @@ impl App {
         let (proxy, dns) = crate::settings::network(&layout.prefs);
         // VLESS Tunnel's Xray, in place of the proxy (`mq11.rs`).
         let proxy = crate::mq11::start(client.root(), &mut layout.prefs).or(proxy);
+        // Bot Manager's bots that start with BACKCORD (`mr5.rs`).
+        crate::mr5::start(client.root(), &layout.prefs, client.state().preview);
         backcord_core::discord::set_network(proxy, dns);
         backcord_core::push_to_talk::set_ignore_required(
             layout.prefs.no_push_to_talk.unwrap_or(true),
@@ -864,6 +866,7 @@ impl App {
             Message::Mq9(event) => crate::mq9::update(self, event),
             Message::Mq10(event) => crate::mq10::update(self, event),
             Message::Mq11(event) => crate::mq11::update(self, event),
+            Message::Mr5(event) => crate::mr5::update(self, event),
             Message::StatusPlugins(event) => crate::status_plugins::update(self, event),
             Message::Mp4Voice(event) => crate::mp4_voice::update(self, event),
             Message::RiskyNotice(notice) => {

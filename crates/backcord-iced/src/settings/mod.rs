@@ -74,6 +74,7 @@ pub use pages::mq8b_plugins;
 pub use pages::mq9_plugins;
 pub use pages::mq10_plugins;
 pub use pages::mq11_plugins;
+pub use pages::mr5_plugins;
 pub use pages::people_plus;
 pub use pages::presence_plugins;
 pub use pages::profile_plugins;
