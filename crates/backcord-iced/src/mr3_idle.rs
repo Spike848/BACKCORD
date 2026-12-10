@@ -314,7 +314,7 @@ static ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new(
 /// Tells where the data folder is, for [`summary`].
 pub fn set_root(root: &Path) {
     if ROOT.get().is_none() {
-        let _ = ROOT.set(root.to_owned());
+        ROOT.get_or_init(|| root.to_owned());
     }
 }
 
