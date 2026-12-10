@@ -1105,6 +1105,9 @@ impl<'a> View<'a> {
         let copied = !link.is_empty() && choice.copied.as_deref() == Some(link);
         let shown = if invite.making {
             text(tr("Making a link...")).color(theme.muted)
+        } else if crate::mp5_private::streaming(self.cx) {
+            // Stream Proof: Copy still takes the link.
+            text(crate::mp5_private::dots(link)).color(theme.text)
         } else {
             text(link).color(theme.text)
         };

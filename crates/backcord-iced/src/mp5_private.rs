@@ -15,6 +15,18 @@ pub fn on(prefs: &crate::layout::Prefs) -> bool {
     mp5_plugins::is_on(prefs, mp5_plugins::Mp5::PrivateInfo)
 }
 
+/// Whether Stream Proof hides personal info now: it's on, and Hide
+/// Personal Information with it.
+pub fn streaming(cx: crate::ctx::Ctx<'_>) -> bool {
+    cx.stream_proof && cx.layout.prefs.stream_proof_private.unwrap_or(true)
+}
+
+/// Whether what Hide Personal Info covers is covered now: by it, or by
+/// Stream Proof.
+pub fn covered(cx: crate::ctx::Ctx<'_>) -> bool {
+    on(&cx.layout.prefs) || streaming(cx)
+}
+
 /// `value` as dots: as many as its characters, twelve at most, so its
 /// length tells little.
 pub fn dots(value: &str) -> String {

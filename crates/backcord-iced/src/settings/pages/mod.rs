@@ -624,6 +624,8 @@ pub enum Pref {
     StreamProof(bool),
     StreamProofLocation(usize),
     StreamProofBlackout(bool),
+    StreamProofPrivate(bool),
+    StreamProofQuiet(bool),
     StreamProofBlur(bool),
     StreamProofAuto(bool),
     /// Keep Awake in Calls, and whether the display stays on too.
@@ -1184,6 +1186,14 @@ impl Settings {
             Pref::StreamProofLocation(index) => {
                 prefs.stream_proof_location = Some(index);
                 cx.keep("stream_proof_location", index);
+            }
+            Pref::StreamProofPrivate(on) => {
+                prefs.stream_proof_private = Some(on);
+                cx.keep("stream_proof_private", on);
+            }
+            Pref::StreamProofQuiet(on) => {
+                prefs.stream_proof_quiet = Some(on);
+                cx.keep("stream_proof_quiet", on);
             }
             Pref::StreamProofBlackout(on) => {
                 prefs.stream_proof_blackout = Some(on);

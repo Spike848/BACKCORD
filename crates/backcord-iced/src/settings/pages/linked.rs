@@ -179,7 +179,7 @@ impl<'a> Page<'a> {
         let service = service_name(&found.kind);
         let mut name = row![crate::mp5_private::veil(
             theme,
-            crate::mp5_private::on(&self.cx.layout.prefs),
+            crate::mp5_private::covered(self.cx),
             &found.name,
             text(found.name.as_str())
                 .size(16)

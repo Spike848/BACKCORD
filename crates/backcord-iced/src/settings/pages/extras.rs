@@ -3230,6 +3230,8 @@ impl<'a> Page<'a> {
                 let blackout = prefs.stream_proof_blackout.unwrap_or(false);
                 let blur = prefs.stream_proof_blur.unwrap_or(true);
                 let auto = prefs.stream_proof_auto.unwrap_or(true);
+                let private = prefs.stream_proof_private.unwrap_or(true);
+                let quiet = prefs.stream_proof_quiet.unwrap_or(true);
                 (
                     tr("Stream Proof"),
                     tr("Hides messages on your screen while you stream, until you show one. Turn it on and off with its button."),
@@ -3250,6 +3252,12 @@ impl<'a> Page<'a> {
                             .view(look),
                         switch(tr("Auto Stream Proof"), auto, Some(pref(Pref::StreamProofAuto(!auto))))
                             .description(tr("Turns it on when you start streaming, and off when you stop."))
+                            .view(look),
+                        switch(tr("Hide Personal Information"), private, Some(pref(Pref::StreamProofPrivate(!private))))
+                            .description(tr("While it's on, your email and phone number can't be revealed, and your sessions, linked accounts and invite links show as dots."))
+                            .view(look),
+                        switch(tr("Hold Back Notifications"), quiet, Some(pref(Pref::StreamProofQuiet(!quiet))))
+                            .description(tr("While it's on, messages don't pop up or play their sound; calls still ring."))
                             .view(look),
                     ],
                 )

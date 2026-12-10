@@ -1353,6 +1353,32 @@ fn an_in_app_notification_shows_for_another_conversation_and_opens_it() {
         app.shell.notices.rooms().is_empty(),
         "Focus Mode holds it back"
     );
+    // So does Stream Proof, unless told not to.
+    app.layout.prefs.focus_mode = false;
+    app.stream_proof.active = true;
+    app.client.raise(message_alert("games"));
+    let _ = app.shell_sync();
+    assert!(
+        app.shell.notices.rooms().is_empty(),
+        "Stream Proof holds it back"
+    );
+    app.layout.prefs.stream_proof_quiet = Some(false);
+    app.client.raise(message_alert("games"));
+    let _ = app.shell_sync();
+    assert_eq!(app.shell.notices.rooms(), ["games"]);
+}
+
+/// Stream Proof's Hide Personal Information: dots for what Hide Personal
+/// Info covers, while it's on and unless turned off.
+#[test]
+fn stream_proof_covers_personal_information() {
+    let (mut app, _folder) = preview();
+    assert!(!crate::mp5_private::covered(app.ctx()));
+    app.stream_proof.active = true;
+    assert!(crate::mp5_private::covered(app.ctx()));
+    assert!(crate::mp5_private::streaming(app.ctx()));
+    app.layout.prefs.stream_proof_private = Some(false);
+    assert!(!crate::mp5_private::covered(app.ctx()));
 }
 
 /// Alone in a call for as long as Voice's "Leave when alone" says,

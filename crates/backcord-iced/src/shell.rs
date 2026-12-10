@@ -1109,7 +1109,11 @@ impl App {
         } else {
             crate::settings::quiet_now(&self.layout.prefs)
         };
-        let quiet = (self.layout.prefs.focus_mode && !alert.call) || hidden;
+        // Stream Proof's Hold Back Notifications, as Focus Mode.
+        let streaming = self.stream_proof.active
+            && self.layout.prefs.stream_proof.unwrap_or(true)
+            && self.layout.prefs.stream_proof_quiet.unwrap_or(true);
+        let quiet = ((self.layout.prefs.focus_mode || streaming) && !alert.call) || hidden;
         // Questify's: the sound chosen for it, and a notification if chosen.
         let quest = crate::questify::told(alert.notice);
         if let Some(kind) = quest {

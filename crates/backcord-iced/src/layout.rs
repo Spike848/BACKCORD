@@ -1222,6 +1222,11 @@ pub struct Prefs {
     pub stream_proof_blackout: Option<bool>,
     pub stream_proof_blur: Option<bool>,
     pub stream_proof_auto: Option<bool>,
+    /// Stream Proof's personal info (email, phone, sessions, linked
+    /// accounts, invite links) and notifications held back while it's on;
+    /// both unless turned off.
+    pub stream_proof_private: Option<bool>,
+    pub stream_proof_quiet: Option<bool>,
     pub skipped_update: Option<String>,
     /// The release whose banner over the conversation was dismissed.
     pub dismissed_update: Option<String>,

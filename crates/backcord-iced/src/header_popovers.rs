@@ -1141,7 +1141,14 @@ impl<'a> View<'a> {
             Some(link) => {
                 let copied = self.s.link_copied.as_deref() == Some(link.as_str());
                 (
-                    text(link.as_str()).size(14).color(theme.text),
+                    // Stream Proof: Copy still takes the link.
+                    text(if crate::mp5_private::streaming(self.cx) {
+                        crate::mp5_private::dots(link)
+                    } else {
+                        link.clone()
+                    })
+                    .size(14)
+                    .color(theme.text),
                     controls::action(
                         theme,
                         if copied { tr("Copied") } else { tr("Copy") },

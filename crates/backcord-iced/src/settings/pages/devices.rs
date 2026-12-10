@@ -121,7 +121,7 @@ impl<'a> Page<'a> {
                     .color(theme.text),
                 crate::mp5_private::veil(
                     theme,
-                    crate::mp5_private::on(&self.cx.layout.prefs),
+                    crate::mp5_private::covered(self.cx),
                     &detail.join(" · "),
                     text(detail.join(" · ")).size(14).color(theme.muted),
                     14.0,

@@ -339,14 +339,22 @@ impl<'a> Page<'a> {
             username
         };
         let loading = || tr("Loading...").to_owned();
+        // Stream Proof's Hide Personal Information: neither may be revealed.
+        let streaming = crate::mp5_private::streaming(self.cx);
+        let (reveal_email, reveal_phone) = (
+            self.s.reveal_email && !streaming,
+            self.s.reveal_phone && !streaming,
+        );
         let email_row = {
             let mut ends: Vec<Element<'a, Message>> = vec![];
             let value = match info.map(|info| info.email.as_deref()) {
                 None => loading(),
                 Some(None) => tr("You haven't added an email yet.").to_owned(),
                 Some(Some(email)) => {
-                    ends.push(reveal(true, self.s.reveal_email));
-                    if self.s.reveal_email {
+                    if !streaming {
+                        ends.push(reveal(true, reveal_email));
+                    }
+                    if reveal_email {
                         email.to_owned()
                     } else {
                         masked_email(email)
@@ -370,10 +378,12 @@ impl<'a> Page<'a> {
                     tr("You haven't added a phone number yet.").to_owned()
                 }
                 Some(Some(phone)) => {
-                    ends.push(reveal(false, self.s.reveal_phone));
+                    if !streaming {
+                        ends.push(reveal(false, reveal_phone));
+                    }
                     ends.push(button("Edit", Kind::Plain, AccountDialog::Phone));
                     ends.push(button("Remove", Kind::Ghost, AccountDialog::RemovePhone));
-                    if self.s.reveal_phone {
+                    if reveal_phone {
                         phone.to_owned()
                     } else {
                         masked_phone(phone)
