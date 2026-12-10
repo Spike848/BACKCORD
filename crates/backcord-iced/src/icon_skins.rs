@@ -215,8 +215,10 @@ fn copy_in(root: &Path, icon: &str, path: &Path) -> Result<String, String> {
 fn forget_files(folder: &Path, icon: &str) {
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let path = entry.path();
-        if path.file_stem().and_then(|stem| stem.to_str()) == Some(icon) {
-            let _ = std::fs::remove_file(path);
+        if path.file_stem().and_then(|stem| stem.to_str()) == Some(icon)
+            && let Err(error) = std::fs::remove_file(&path)
+        {
+            tracing::warn!(%error, path = %path.display(), "a custom icon's old picture stayed");
         }
     }
 }

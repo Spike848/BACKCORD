@@ -1263,8 +1263,7 @@ mod custom_tests {
         assert!(Custom::new(vec![(vec![0; 4], Duration::ZERO)]).is_none());
         let still = Custom::new(vec![(red.clone(), Duration::ZERO)]).unwrap();
         assert!(!still.animated());
-        let moving =
-            Custom::new(vec![(red.clone(), Duration::ZERO), (half, Duration::ZERO)]).unwrap();
+        let moving = Custom::new(vec![(red, Duration::ZERO), (half, Duration::ZERO)]).unwrap();
         assert!(moving.animated());
         set_custom(Icon::Gem, Some(moving));
         assert!(customs_move());
