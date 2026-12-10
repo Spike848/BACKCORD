@@ -95,7 +95,13 @@ fn microphone_vst_plugins_lists_moves_and_removes() {
         Mr1::MicVst,
     )))));
     assert!(shows(&app, "first.dll"));
-    assert!(shows(&app, "Not loaded"), "it says why");
+    let said = crate::mr1::vst_said();
+    let why = said
+        .iter()
+        .find(|(path, _)| path == "/nowhere/first.dll")
+        .and_then(|(_, word)| word.as_ref().err())
+        .expect("a missing file doesn't load");
+    assert!(shows(&app, &format!("Not loaded: {why}")), "it says why");
     let _ = app.update(Message::Mr1(Mr1Event::VstFlip(1, VstFlip::Up)));
     assert_eq!(listed(&app), ["/nowhere/second.dll", "/nowhere/first.dll"]);
     let _ = app.update(Message::Mr1(Mr1Event::VstFlip(0, VstFlip::On)));

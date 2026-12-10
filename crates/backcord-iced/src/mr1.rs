@@ -66,7 +66,7 @@ pub struct State {
     join: Option<(String, bool, Instant)>,
 }
 
-/// How each listed plug-in loaded, and Quiet Call's measurements: shown in
+/// How each plug-in listed loaded, last time it was, and Quiet Call's measurements: shown in
 /// Settings, which reads no window state.
 static VST_SAID: Mutex<Vec<(String, Result<String, String>)>> = Mutex::new(Vec::new());
 static QUIET: Mutex<Meter> = Mutex::new(Meter::new());
@@ -153,9 +153,17 @@ pub fn apply_vst(root: &Path, prefs: &Prefs) {
         Vec::new()
     };
     let said = mr1_vst::set_chain(&listed);
-    *VST_SAID
+    // Each file's latest word stays, so a list turned off and on again, or
+    // another window's settings, can't hide why a file didn't load.
+    let mut kept = VST_SAID
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = said;
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for (path, word) in said {
+        match kept.iter_mut().find(|(kept, _)| *kept == path) {
+            Some(entry) => entry.1 = word,
+            None => kept.push((path, word)),
+        }
+    }
 }
 
 /// As the window opens: Voice Relay and the plug-ins as Settings say.
