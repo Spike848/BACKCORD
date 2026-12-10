@@ -186,6 +186,63 @@ fn record(microphone: Option<&str>, keep: Keep, shared: &Shared) -> Result<Recor
     })
 }
 
+/// A sound file of any format BACKCORD plays made a voice message, as a
+/// recording is: mono at 48 kHz in Ogg Opus, with its waveform. Longer than
+/// [`MAX_MS`], it's refused.
+pub fn from_file(data: &[u8]) -> Result<Recorded> {
+    let mut file = crate::video::Video::open_sound(std::io::Cursor::new(data))
+        .context("not a sound BACKCORD can play")?;
+    let (rate, channels) = file.sound.context("the file has no sound")?;
+    let mut resampler = crate::video_player::Resampler::new(rate, channels);
+    let mut encoder = backcord_discord::opus::Encoder::new(
+        1,
+        backcord_discord::opus::Application::Voice,
+        BITRATE,
+    )?;
+    let mut ogg = OggOpus::new(rand::random());
+    let mut levels = Vec::new();
+    let mut mono: Vec<f32> = Vec::new();
+    let mut packet = vec![0u8; 4000];
+    let mut frames = 0u64;
+    let mut finished = false;
+    while !finished {
+        if file.decode_sound()?.is_some() {
+            let sound = file.sound();
+            resampler.follow(sound.rate, sound.channels);
+            let stereo = resampler.run(sound.samples);
+            mono.extend(stereo.chunks_exact(2).map(|both| (both[0] + both[1]) / 2.0));
+        } else {
+            finished = true;
+            // The last frame filled out with silence.
+            if !mono.is_empty() {
+                let short = FRAME - mono.len() % FRAME;
+                if short < FRAME {
+                    mono.extend(std::iter::repeat_n(0.0, short));
+                }
+            }
+        }
+        while mono.len() >= FRAME {
+            let frame: Vec<f32> = mono.drain(..FRAME).collect();
+            let length = encoder.encode_float(&frame, &mut packet)?;
+            ogg.push(&packet[..length]);
+            levels.push(
+                frame
+                    .iter()
+                    .fold(0f32, |most, sample| most.max(sample.abs()))
+                    .min(1.0),
+            );
+            frames += 1;
+            anyhow::ensure!(frames * 20 <= MAX_MS, "longer than a voice message may be");
+        }
+    }
+    Ok(Recorded {
+        duration_ms: frames * 20,
+        ogg: ogg.finish(),
+        waveform: waveform(&levels),
+        speech: Vec::new(),
+    })
+}
+
 /// A waveform of up to [`WAVEFORM_POINTS`] from each 20 ms's peak: each
 /// point the loudest of its stretch, the loudest of all at 255.
 pub fn waveform(levels: &[f32]) -> Vec<u8> {
@@ -325,6 +382,54 @@ fn crc(data: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A WAV file of `seconds` of a tone, 16-bit stereo at 44.1 kHz.
+    fn wav(seconds: u32) -> Vec<u8> {
+        let rate = 44_100u32;
+        let samples: Vec<i16> = (0..rate * seconds)
+            .flat_map(|at| {
+                let value = ((at as f32 * 440.0 * std::f32::consts::TAU / rate as f32).sin()
+                    * 12_000.0) as i16;
+                [value, value]
+            })
+            .collect();
+        let data = samples.len() as u32 * 2;
+        let mut file = Vec::new();
+        file.extend_from_slice(b"RIFF");
+        file.extend_from_slice(&(36 + data).to_le_bytes());
+        file.extend_from_slice(b"WAVEfmt ");
+        file.extend_from_slice(&16u32.to_le_bytes());
+        file.extend_from_slice(&1u16.to_le_bytes());
+        file.extend_from_slice(&2u16.to_le_bytes());
+        file.extend_from_slice(&rate.to_le_bytes());
+        file.extend_from_slice(&(rate * 4).to_le_bytes());
+        file.extend_from_slice(&4u16.to_le_bytes());
+        file.extend_from_slice(&16u16.to_le_bytes());
+        file.extend_from_slice(b"data");
+        file.extend_from_slice(&data.to_le_bytes());
+        for sample in samples {
+            file.extend_from_slice(&sample.to_le_bytes());
+        }
+        file
+    }
+
+    #[test]
+    fn a_sound_file_becomes_a_voice_message() {
+        let made = from_file(&wav(2)).expect("a voice message");
+        assert!(
+            (1960..=2060).contains(&made.duration_ms),
+            "{}",
+            made.duration_ms
+        );
+        assert!(made.ogg.starts_with(b"OggS"));
+        assert_eq!(made.waveform.len(), 100);
+        assert!(made.waveform.iter().any(|&point| point > 200));
+        // What it made plays as a voice message.
+        let back =
+            crate::video::Video::open_sound(std::io::Cursor::new(made.ogg)).expect("Ogg Opus");
+        assert!(back.sound.is_some());
+        assert!(from_file(b"not a sound").is_err());
+    }
 
     #[test]
     fn an_ogg_opus_file_plays_for_as_long_as_was_encoded() {

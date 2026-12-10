@@ -50,16 +50,17 @@ pub enum VoiceNote {
         path: PathBuf,
         clip: VoiceClip,
     },
-    /// The microphone wouldn't open, or the recording couldn't be kept.
-    Failed { room: String },
+    /// The microphone wouldn't open, or the recording couldn't be kept; or,
+    /// `from_file`, the sound file chosen couldn't be made one.
+    Failed { room: String, from_file: bool },
 }
 
 impl VoiceNote {
     fn room(&self) -> &str {
         match self {
-            Self::Recording { room, .. } | Self::Recorded { room, .. } | Self::Failed { room } => {
-                room
-            }
+            Self::Recording { room, .. }
+            | Self::Recorded { room, .. }
+            | Self::Failed { room, .. } => room,
         }
     }
 }
@@ -77,6 +78,12 @@ pub enum Event {
     Tick,
     /// Alt+R: start recording, or stop the recording going.
     Shortcut,
+    /// The composer's + menu: a sound file chosen, made a voice message to
+    /// play first and send as a recording is.
+    FromFile,
+    /// The file made one, in its room: nothing when none was chosen or it
+    /// was too short, else the recording or why not.
+    FromFileDone(String, Option<Result<(PathBuf, VoiceClip), String>>),
 }
 
 fn message(event: Event) -> Message {
@@ -109,6 +116,54 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 Some(_) => Task::none(),
             }
         }
+        Event::FromFile => {
+            let Some(room) = voice_room(app.client.state()).map(str::to_owned) else {
+                return Task::none();
+            };
+            if app.composer.voice.is_some() {
+                return Task::none();
+            }
+            Task::perform(
+                async move {
+                    let file = rfd::AsyncFileDialog::new()
+                        .set_title(backcord_iced_kit::i18n::tr("Choose a sound"))
+                        .add_filter(
+                            backcord_iced_kit::i18n::tr("Sound"),
+                            &[
+                                "mp3", "ogg", "opus", "wav", "flac", "m4a", "aac", "wma", "webm",
+                            ],
+                        )
+                        .pick_file()
+                        .await?;
+                    let path = file.path().to_owned();
+                    let made = tokio::task::spawn_blocking(move || from_file(&path))
+                        .await
+                        .map_err(|error| error.to_string())
+                        .and_then(|made| made);
+                    made.transpose()
+                },
+                move |made| message(Event::FromFileDone(room.clone(), made)),
+            )
+        }
+        Event::FromFileDone(room, made) => {
+            match made {
+                Some(Ok((path, clip))) if app.composer.voice.is_none() => {
+                    app.composer.voice = Some(VoiceNote::Recorded { room, path, clip });
+                }
+                Some(Ok((path, _))) => throw_away(&path),
+                Some(Err(error)) => {
+                    tracing::warn!(error, "could not make a voice message of a file");
+                    if app.composer.voice.is_none() {
+                        app.composer.voice = Some(VoiceNote::Failed {
+                            room,
+                            from_file: true,
+                        });
+                    }
+                }
+                None => {}
+            }
+            Task::none()
+        }
         Event::Start => {
             let Some(room) = voice_room(app.client.state()).map(str::to_owned) else {
                 return Task::none();
@@ -130,7 +185,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }) = &mut app.composer.voice
             {
                 if recording.failed() {
-                    app.composer.voice = Some(VoiceNote::Failed { room: room.clone() });
+                    app.composer.voice = Some(VoiceNote::Failed {
+                        room: room.clone(),
+                        from_file: false,
+                    });
                     return Task::none();
                 }
                 levels.push(recording.level());
@@ -159,7 +217,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                         error = format!("{error:#}"),
                         "could not keep a voice message"
                     );
-                    Some(VoiceNote::Failed { room })
+                    Some(VoiceNote::Failed {
+                        room,
+                        from_file: false,
+                    })
                 }
             };
             Task::none()
@@ -218,6 +279,22 @@ fn keep(
             waveform: recorded.waveform,
         },
     )))
+}
+
+/// A sound file made a voice message and written as a recording is; none
+/// when it's too short to send.
+fn from_file(path: &std::path::Path) -> Result<Option<(PathBuf, VoiceClip)>, String> {
+    std::fs::read(path)
+        .map_err(anyhow::Error::from)
+        .and_then(|data| backcord_core::recorder::from_file(&data))
+        .and_then(keep)
+        .map_err(|error| format!("{error:#}"))
+}
+
+/// Whether the composer's + menu offers a voice message from a file: where
+/// this account may send one and none is waiting.
+pub fn offers_file(app: &App) -> bool {
+    app.composer.voice.is_none() && voice_room(app.client.state()).is_some()
 }
 
 /// Deletes a recording thrown away, and its folder.
@@ -379,11 +456,15 @@ pub fn bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
             .align_y(Alignment::Center)
             .into()
         }
-        VoiceNote::Failed { .. } => row![
-            text(tr("BACKCORD couldn't record from the microphone."))
-                .size(14)
-                .color(theme.danger)
-                .width(Length::Fill),
+        VoiceNote::Failed { from_file, .. } => row![
+            text(if *from_file {
+                tr("BACKCORD couldn't make a voice message of that file.")
+            } else {
+                tr("BACKCORD couldn't record from the microphone.")
+            })
+            .size(14)
+            .color(theme.danger)
+            .width(Length::Fill),
             small(Icon::X, tr("Dismiss"), theme.secondary, Event::Cancel),
         ]
         .spacing(10)

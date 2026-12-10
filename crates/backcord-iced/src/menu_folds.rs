@@ -209,6 +209,7 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::Field(..)
         | MenuAct::Upload
         | MenuAct::UploadText
+        | MenuAct::VoiceFile
         | MenuAct::AnonLi
         | MenuAct::FileHost
         | MenuAct::NewPoll

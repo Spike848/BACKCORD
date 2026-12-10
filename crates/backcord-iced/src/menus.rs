@@ -241,6 +241,8 @@ pub enum MenuAct {
     /// The composer's + menu; its "Upload your message as a file".
     Upload,
     UploadText,
+    /// The composer's +: a sound file sent as a voice message.
+    VoiceFile,
     /// Anon.li Drop's upload, from the composer's +.
     AnonLi,
     /// External Upload: a file to Catbox or Litterbox.
@@ -1678,6 +1680,7 @@ pub fn act(
         MenuAct::Field(which, edit) => crate::composer::field_menu(app, which, edit),
         MenuAct::Upload => Task::batch([focus, crate::uploads::attach(app)]),
         MenuAct::UploadText => crate::composer::upload_draft_as_file(app),
+        MenuAct::VoiceFile => crate::voice_note::update(app, crate::voice_note::Event::FromFile),
         MenuAct::FileHost => Task::batch([
             focus,
             crate::file_hosts::update(app, crate::file_hosts::Event::Choose),

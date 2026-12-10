@@ -914,7 +914,10 @@ fn plus(app: &mut App) -> Task<Message> {
     let file_hosts = app.layout.prefs.file_hosts.unwrap_or(false);
     // Game Mentions, in Plugins: Mention a Game is in the menu.
     let games = !crate::mq3_games::composer_rows(app).is_empty();
+    // A voice message from a sound file, where one may be sent.
+    let voice_file = crate::voice_note::offers_file(app);
     if !look.plus
+        && !voice_file
         && !too_long
         && !anonli
         && !file_hosts
@@ -956,6 +959,18 @@ fn plus(app: &mut App) -> Task<Message> {
             check: crate::controls::Check::None,
             label: crate::file_hosts::label(&app.layout.prefs).into(),
             ..MenuRow::new(MenuAct::FileHost, "", Icon::Link)
+        });
+    }
+    if voice_file {
+        rows.push(MenuRow {
+            disabled: false,
+            subtitle: None,
+            check: crate::controls::Check::None,
+            ..MenuRow::new(
+                MenuAct::VoiceFile,
+                backcord_iced_kit::i18n::tr("Send a sound file as a voice message"),
+                Icon::Mic,
+            )
         });
     }
     // Past the limit, Discord's menu offers the text as a file.

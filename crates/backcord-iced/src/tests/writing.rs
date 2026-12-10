@@ -1504,3 +1504,51 @@ fn chat_buttons_show_the_custom_commands_over_the_composer() {
         "a click sends"
     );
 }
+
+/// The +'s voice message from a sound file: offered only where voice
+/// messages may go, it waits to go as a recording does, and a file that
+/// couldn't be made one says so.
+#[test]
+fn a_sound_file_waits_to_go_as_a_voice_message() {
+    use crate::voice_note::{Event as Voice, VoiceNote};
+    let (mut app, folder) = preview();
+    let voice = |event| Message::Write(crate::composer::Event::Voice(event));
+    assert!(
+        !crate::voice_note::offers_file(&app),
+        "not where it may not"
+    );
+    let mut selected = String::new();
+    super::change(&mut app, |state| {
+        selected = state.selected.clone().expect("a room open");
+        for room in state.rooms.iter_mut().map(std::sync::Arc::make_mut) {
+            if room.id == selected {
+                room.voice_messages = true;
+            }
+        }
+    });
+    assert!(crate::voice_note::offers_file(&app));
+    let _ = app.update(voice(Voice::FromFileDone(
+        selected.clone(),
+        Some(Err("not a sound".into())),
+    )));
+    assert!(shows(
+        &app,
+        "BACKCORD couldn't make a voice message of that file."
+    ));
+    let _ = app.update(voice(Voice::Cancel));
+    let path = folder.path().join("voice-message.ogg");
+    std::fs::write(&path, b"OggS").expect("written");
+    let clip = backcord_core::chat::VoiceClip {
+        duration_ms: 3_000,
+        waveform: vec![100; 150],
+    };
+    let _ = app.update(voice(Voice::FromFileDone(
+        selected,
+        Some(Ok((path.clone(), clip.clone()))),
+    )));
+    assert!(matches!(
+        &app.composer.voice,
+        Some(VoiceNote::Recorded { path: waiting, clip: made, .. }) if *waiting == path && *made == clip
+    ));
+    assert!(!crate::voice_note::offers_file(&app), "one at a time");
+}
