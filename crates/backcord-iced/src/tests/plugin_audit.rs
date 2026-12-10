@@ -394,3 +394,24 @@ fn the_second_tick_stops_in_the_tray_and_clocks_redraw_themselves() {
         "nothing ticks in the tray"
     );
 }
+
+/// World Clock's line moves on while the window shows, not in the tray.
+#[test]
+fn world_clock_ticks_only_while_the_window_shows() {
+    use crate::settings::mp6_plugins::{self, Mp6, Setting as Mp6Setting};
+    let (mut app, _folder) = preview();
+    let _ = app.settings_apply(Event::Pref(Pref::Mp6(Mp6Setting::Text(
+        mp6_plugins::CLOCK_ZONES,
+        "Tokyo +9".into(),
+    ))));
+    let _ = app.settings_apply(Event::Pref(Pref::Mp6(Mp6Setting::On(
+        Mp6::WorldClock,
+        true,
+    ))));
+    assert_eq!(crate::mp6::subscriptions(&app).len(), 1, "its clock, shown");
+    app.shell.window = None;
+    assert!(
+        crate::mp6::subscriptions(&app).is_empty(),
+        "nothing in the tray"
+    );
+}
