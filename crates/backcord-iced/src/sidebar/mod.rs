@@ -282,7 +282,9 @@ pub fn width(layout: &crate::layout::Layout) -> f32 {
 /// `width` within what the sidebar may take: 180 to 380 px, and no more
 /// than leaves the conversation 420 px.
 fn room(app: &App, width: f32) -> f32 {
-    let beside = app.window.width - crate::conversation::chat_right(app);
+    let beside = app.window.width
+        - crate::conversation::chat_right(app)
+        - crate::free_layout::right_width(&app.layout);
     let most =
         app.window.width - crate::rail::shown(&app.layout) - crate::thread::CHAT_KEPT - beside;
     width.clamp(LEAST, most.clamp(LEAST, MOST))
@@ -554,7 +556,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 app.win.menu = None;
                 return Task::none();
             }
-            let at = Point::new(crate::rail::shown(&app.layout) + INSET, HEADER - 4.0);
+            let at = Point::new(
+                crate::free_layout::sidebar_x(&app.layout, app.window.width) + INSET,
+                HEADER - 4.0,
+            );
             return crate::place_menus::open_place_menu(app, &server, at, true);
         }
         Event::HeaderAt(at) => {

@@ -157,7 +157,10 @@ pub fn width(layout: &crate::layout::Layout) -> f32 {
 /// `width` within what the list may take: 200 to 480 px, and no more than
 /// leaves the conversation 420 px.
 fn room(app: &App, width: f32) -> f32 {
-    let most = app.window.width - crate::conversation::chat_left(app) - crate::thread::CHAT_KEPT;
+    let most = app.window.width
+        - crate::free_layout::right_width(&app.layout)
+        - crate::conversation::chat_left(app)
+        - crate::thread::CHAT_KEPT;
     width.clamp(LEAST, most.clamp(LEAST, MOST))
 }
 /// Where each line starts after the last, and the room above the first.

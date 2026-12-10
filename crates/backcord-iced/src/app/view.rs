@@ -45,54 +45,103 @@ impl App {
         // Phoenix's, so the card sits inset in one column: the rail's
         // ground beside its left, the sidebar's beside its right, and
         // the same gap above it as at its sides and foot.
+        // Free Layout may put the rail and the sidebar at the window's
+        // right, together or apart; the card spans the column the sidebar
+        // is in (the rail's too, together), at its foot or top.
         let rail = self.theme.rail;
         let sidebar_ground = self.theme.sidebar;
-        let grounds = row![
-            Space::new().width(crate::rail::shown(&self.layout)),
+        let layout = &self.layout;
+        let rail_right = crate::free_layout::rail_right(layout);
+        let sidebar_right = crate::free_layout::sidebar_right(layout);
+        let together = crate::free_layout::together(layout);
+        let sidebar_fill = || {
             container(Space::new())
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .style(move |_| crate::style::fill(sidebar_ground)),
-        ];
+                .style(move |_| crate::style::fill(sidebar_ground))
+        };
+        let rail_room = Space::new().width(crate::rail::shown(layout));
+        let grounds = match (together, rail_right) {
+            (true, false) => row![rail_room, sidebar_fill()],
+            (true, true) => row![sidebar_fill(), rail_room],
+            (false, _) => row![sidebar_fill()],
+        };
         // Focus Mode hides the rail: only the server you're in.
-        let mut lists = row![];
-        if !self.layout.focus_view {
-            lists = lists.push(crate::rail::view(&self.rail, self.ctx()));
-        }
-        let mut navigation_column = column![
-            lists
-                .push(crate::sidebar::view(&self.sidebar, self.ctx()))
-                .height(Length::Fill),
-        ];
+        let rail_view = (!layout.focus_view).then(|| crate::rail::view(&self.rail, self.ctx()));
+        let sidebar_view = crate::sidebar::view(&self.sidebar, self.ctx());
+        let (mut lists, rail_apart) = if together {
+            let lists = if rail_right {
+                row![sidebar_view].extend(rail_view)
+            } else {
+                row![].extend(rail_view).push(sidebar_view)
+            };
+            (lists, None)
+        } else {
+            (row![sidebar_view], rail_view)
+        };
+        lists = lists.height(Length::Fill);
         // Collapsible UI may hide the account card in Focus View.
-        if !crate::conversation::hides_card(&self.layout) {
-            navigation_column = navigation_column
-                .push(stack![crate::account::view(self.ctx())].push_under(grounds));
-        }
+        let card = (!crate::conversation::hides_card(layout))
+            .then(|| stack![crate::account::view(self.ctx())].push_under(grounds));
+        let navigation_column = if crate::free_layout::card_top(layout) {
+            column![].extend(card.map(Element::from)).push(lists)
+        } else {
+            column![lists].extend(card.map(Element::from))
+        };
+        let column_width = crate::free_layout::card_column(layout);
         let navigation = container(navigation_column)
-            .width(crate::conversation::navigation(&self.layout))
+            .width(column_width)
             .height(Length::Fill)
             .style(move |_| crate::style::fill(rail));
-        // The sidebar's edge drags it wider or narrower.
-        let splitter = crate::widgets::Splitter::new(
-            iced::Color::TRANSPARENT,
-            self.theme.line,
-            self.theme.faint,
-            |by| Message::Side(crate::sidebar::Event::Resize(by)),
-            Message::Side(crate::sidebar::Event::Resized),
-            Message::Side(crate::sidebar::Event::ResetWidth),
-        );
+        // The sidebar's edge drags it wider or narrower: the edge toward
+        // the chat, which drags the other way at the window's right.
+        let splitter = if sidebar_right {
+            crate::widgets::Splitter::new(
+                iced::Color::TRANSPARENT,
+                self.theme.line,
+                self.theme.faint,
+                |by| Message::Side(crate::sidebar::Event::Resize(-by)),
+                Message::Side(crate::sidebar::Event::Resized),
+                Message::Side(crate::sidebar::Event::ResetWidth),
+            )
+        } else {
+            crate::widgets::Splitter::new(
+                iced::Color::TRANSPARENT,
+                self.theme.line,
+                self.theme.faint,
+                |by| Message::Side(crate::sidebar::Event::Resize(by)),
+                Message::Side(crate::sidebar::Event::Resized),
+                Message::Side(crate::sidebar::Event::ResetWidth),
+            )
+        };
         let navigation = stack![
             navigation,
             container(splitter)
-                .width(crate::conversation::navigation(&self.layout))
-                .align_x(iced::Alignment::End)
+                .width(column_width)
+                .align_x(if sidebar_right {
+                    iced::Alignment::Start
+                } else {
+                    iced::Alignment::End
+                })
         ];
+        let rail_apart: Option<Element<'_, Message>> = rail_apart.map(|rail_view| {
+            container(rail_view)
+                .height(Length::Fill)
+                .style(move |_| crate::style::fill(rail))
+                .into()
+        });
+        let navigation: Element<'_, Message> = navigation.into();
         // Collapsible UI may hide the channel list in Focus View.
-        let base: Element<'_, Message> = if crate::conversation::hides_channels(&self.layout) {
-            row![crate::conversation::conversation(self)]
+        let conversation = crate::conversation::conversation(self);
+        let base: Element<'_, Message> = if crate::conversation::hides_channels(layout) {
+            row![conversation]
         } else {
-            row![navigation, crate::conversation::conversation(self)]
+            let (left, right) = if sidebar_right {
+                (rail_apart, Some(navigation))
+            } else {
+                (Some(navigation), rail_apart)
+            };
+            row![].extend(left).push(conversation).extend(right)
         }
         .width(Length::Fill)
         .height(Length::Fill)
@@ -109,6 +158,8 @@ impl App {
             .unwrap_or_else(|| iced::widget::Space::new().into());
         // Snowfall and Cursor Buddy over the window, taking no clicks.
         let under = stack![backdrop, base]
+            .extend(crate::free_layout::voice_card(self))
+            .extend(crate::free_layout::bar(self))
             .extend(crate::fun::overlays(self))
             .extend(crate::mp3_confetti::overlay(self))
             .width(Length::Fill)

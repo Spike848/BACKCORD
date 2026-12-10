@@ -1654,3 +1654,60 @@ fn keyboard_sounds_keep_their_switch_and_volume() {
     set(&mut app, crate::settings::Pref::KeyboardSwitch(99));
     assert_eq!(crate::fun::switch(&app.layout.prefs), Switch::Classic);
 }
+
+/// Free Layout moves the server list, the channel list, the account panel
+/// and the voice panel; the chat keeps the room between them, the choices
+/// are kept, Arrange mode's bar shows, and Reset puts all back.
+#[test]
+fn free_layout_moves_the_windows_parts_and_keeps_them() {
+    use crate::free_layout::Event;
+    let (mut app, folder) = super::preview();
+    let rail = crate::rail::shown(&app.layout);
+    let sidebar = crate::sidebar::width(&app.layout);
+    let left = crate::conversation::chat_left(&app);
+    assert_eq!(left, rail + sidebar, "where it always was");
+    let _ = app.update(Message::FreeLayout(Event::Arrange(true)));
+    assert!(super::shows(&app, "Arrange the window"));
+    let mut views = Vec::new();
+    for (rail_right, sidebar_right, top, apart) in [
+        (false, true, false, false),
+        (true, true, true, false),
+        (true, false, false, true),
+    ] {
+        let _ = app.update(Message::FreeLayout(Event::RailRight(rail_right)));
+        let _ = app.update(Message::FreeLayout(Event::SidebarRight(sidebar_right)));
+        let _ = app.update(Message::FreeLayout(Event::CardTop(top)));
+        let _ = app.update(Message::FreeLayout(Event::VoiceApart(apart)));
+        let at_left =
+            if rail_right { 0.0 } else { rail } + if sidebar_right { 0.0 } else { sidebar };
+        let at_right = rail + sidebar - at_left;
+        assert_eq!(crate::conversation::chat_left(&app), at_left);
+        assert!(crate::conversation::chat_right(&app) <= app.window.width - at_right);
+        // It draws, the bar still over it.
+        assert!(super::shows(&app, "Arrange the window"));
+        if let Ok(snaps) = std::env::var("BACKCORD_FREE_LAYOUT_SNAPS") {
+            let mut ui = iced_test::Simulator::with_size(
+                iced::Settings::default(),
+                app.shell.frame,
+                app.view(),
+            );
+            let (width, height, rgba) = super::drawn(&mut ui);
+            let picture = image::RgbaImage::from_raw(width, height, rgba).expect("a picture");
+            picture
+                .save(format!("{snaps}/free-layout-{}.png", views.len()))
+                .expect("saved");
+        }
+        views.push(());
+    }
+    let kept = crate::layout::Layout::read(folder.path()).prefs;
+    assert_eq!(kept.ui_rail_right, Some(true));
+    assert_eq!(kept.ui_sidebar_right, Some(false));
+    assert_eq!(kept.ui_voice_apart, Some(true));
+    let _ = app.update(Message::FreeLayout(Event::Reset));
+    assert!(!crate::free_layout::moved(&app.layout));
+    assert_eq!(crate::conversation::chat_left(&app), rail + sidebar);
+    let kept = crate::layout::Layout::read(folder.path()).prefs;
+    assert_eq!(kept.ui_rail_right, None);
+    let _ = app.update(Message::FreeLayout(Event::Arrange(false)));
+    assert!(!super::shows(&app, "Arrange the window"));
+}

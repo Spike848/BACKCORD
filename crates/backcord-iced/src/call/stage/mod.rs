@@ -127,10 +127,12 @@ pub fn stage_size(app: &App) -> Size {
     }
     // The banners show under the header too.
     let below_header = app.window.height - header::HEIGHT - 1.0 - crate::banners::height(app.ctx());
+    // Free Layout's navigation at the right stands beside it there.
+    let window_right = app.window.width - crate::free_layout::right_width(&app.layout);
     let (right, height) = if voice_chat_shown(app) {
-        (app.window.width - voice_chat_width(app), below_header)
+        (window_right - voice_chat_width(app), below_header)
     } else if voice_panel(app) {
-        (app.window.width, below_header)
+        (window_right, below_header)
     } else {
         // Above a DM's messages, beside its profile panel.
         (
@@ -138,7 +140,7 @@ pub fn stage_size(app: &App) -> Size {
             crate::call::dm::dm_panel_height(app, below_header),
         )
     };
-    let width = right - crate::conversation::navigation(&app.layout);
+    let width = right - crate::free_layout::left_width(&app.layout);
     // A stage's bar and audience take their part.
     let stage = crate::call::stage_channel::height(app);
     Size::new(width, (height - CONTROLS - stage).max(0.0))

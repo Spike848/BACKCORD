@@ -755,6 +755,13 @@ pub struct Prefs {
     /// `backcord_core::fun_sounds::Switch::ALL` (Classic unless chosen) and
     /// its volume in percent of the message sound's (100 unless set).
     pub keyboard_sounds: Option<bool>,
+    /// Free Layout (`free_layout.rs`): the server list and the channel
+    /// list at the window's right, the account panel at the channel list's
+    /// top, the voice panel apart; each unset where it always was.
+    pub ui_rail_right: Option<bool>,
+    pub ui_sidebar_right: Option<bool>,
+    pub ui_card_top: Option<bool>,
+    pub ui_voice_apart: Option<bool>,
     pub keyboard_switch: Option<usize>,
     pub keyboard_volume: Option<u8>,
     /// Moyai.

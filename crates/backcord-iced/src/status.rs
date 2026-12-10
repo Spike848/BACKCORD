@@ -681,13 +681,21 @@ impl<'a> View<'a> {
                 .style(crate::profile::frame_style(inks, theme.line, 8.0, true))
                 .into(),
         };
-        let bottom =
-            self.cx.look.window.height - crate::account::HEIGHT - crate::account::INSET - 4.0;
-        Some(
-            Place::new(opaque(card), Point::new(crate::account::INSET, bottom), 8.0)
+        // Over the account panel, or under it at the top with Free
+        // Layout, at its left edge; Place keeps it in the window.
+        let layout = self.cx.layout;
+        let left = crate::free_layout::card_column_x(layout, self.cx.look.window.width)
+            + crate::account::INSET;
+        Some(if crate::free_layout::card_top(layout) {
+            let top = crate::account::HEIGHT + crate::account::INSET + 4.0;
+            Place::new(opaque(card), Point::new(left, top), 8.0).into()
+        } else {
+            let bottom =
+                self.cx.look.window.height - crate::account::HEIGHT - crate::account::INSET - 4.0;
+            Place::new(opaque(card), Point::new(left, bottom), 8.0)
                 .anchor(Anchor::Bottom)
-                .into(),
-        )
+                .into()
+        })
     }
 
     /// The popover's top, as Discord's card: the banner (its picture, else

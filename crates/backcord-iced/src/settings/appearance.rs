@@ -1074,6 +1074,7 @@ impl<'a> Page<'a> {
                 ),
                 self.glow_section(),
                 self.window_section(),
+                self.layout_section(),
             ]);
             return form::page(parts);
         }
@@ -1309,6 +1310,42 @@ impl<'a> Page<'a> {
 
     /// Window: Windows' own corners and the Dynamic Island, its look under
     /// More options while it's on.
+    /// Free Layout: where the server list, the channel list, the account
+    /// panel and the voice panel go, and Arrange mode to move them while
+    /// looking.
+    fn layout_section(self) -> Element<'a, Message> {
+        let tr = backcord_iced_kit::i18n::tr;
+        let theme = self.cx.look.theme;
+        let layout = self.cx.layout;
+        let ink = crate::theme::rgb(theme.text);
+        let mut parts = vec![
+            row![
+                action(
+                    theme,
+                    tr("Arrange the window"),
+                    Kind::Primary,
+                    Some(Message::FreeLayout(crate::free_layout::Event::Arrange(
+                        true
+                    ))),
+                )
+                .small()
+                .icon(self.cx.look.icon(Icon::ArrowsUpDown, 16, ink)),
+            ]
+            .into(),
+        ];
+        parts.extend(crate::free_layout::choices(theme, layout));
+        self.section(
+            tr("Layout"),
+            tr("Where the server list, the channel list, the account panel and the voice panel go. Arrange the window moves them while you look."),
+            Some((
+                Message::FreeLayout(crate::free_layout::Event::Reset),
+                crate::free_layout::moved(layout),
+            )),
+            parts,
+            None,
+        )
+    }
+
     fn window_section(self) -> Element<'a, Message> {
         let prefs = &self.cx.layout.prefs;
         let changed = prefs.window_corners.is_some()

@@ -236,6 +236,8 @@ pub enum Message {
     ChatWin(crate::chatwin::Event),
     /// The fun plug-ins (`fun.rs`).
     Fun(crate::fun::Event),
+    /// Free Layout (`free_layout.rs`).
+    FreeLayout(crate::free_layout::Event),
     Gallery(crate::gallery::Event),
     /// A risky plug-in's job, and what it says when it ends
     /// (`settings/pages/risky_plugins.rs`).

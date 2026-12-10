@@ -277,6 +277,8 @@ pub struct App {
     pub notes: crate::floating_notes::Notes,
     /// The fun plug-ins' own (`fun.rs`).
     pub fun: crate::fun::Fun,
+    /// Free Layout's Arrange mode, while on (`free_layout.rs`).
+    pub arranging: bool,
     /// Staff Scanner's watch (`mod_tools.rs`).
     pub scanner: crate::mod_tools::Scanner,
     /// Channel Gallery: open over the window.
@@ -603,6 +605,7 @@ impl App {
             stream_proof: Default::default(),
             notes: Default::default(),
             fun: Default::default(),
+            arranging: false,
             scanner: Default::default(),
             gallery_open: false,
             mic_recording: None,
@@ -861,6 +864,7 @@ impl App {
             Message::StreamProof(event) => self.stream_proof_event(event),
             Message::Notes(event) => self.notes_event(event),
             Message::Fun(event) => crate::fun::update(self, event),
+            Message::FreeLayout(event) => crate::free_layout::update(self, event),
             Message::Gallery(event) => self.gallery_event(event),
             Message::RiskyJob(job) => crate::settings::run_risky_job(self, job),
             Message::ToolJob(job) => crate::settings::run_tool_job(self, job),

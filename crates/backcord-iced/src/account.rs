@@ -278,7 +278,12 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     if let Some(suggestion) = crate::call::new_device::view(ctx) {
         body = body.push(suggestion).push(bar(edge, Length::Fill, 1));
     }
-    let dock = crate::call::dock::view(ctx);
+    // Free Layout may float the dock apart (`free_layout::voice_card`).
+    let dock = if crate::free_layout::voice_apart(ctx.layout) {
+        None
+    } else {
+        crate::call::dock::view(ctx)
+    };
     let docked = dock.is_some();
     if let Some(dock) = dock {
         body = body.push(dock).push(bar(edge, Length::Fill, 1));
@@ -579,7 +584,7 @@ fn account_row<'a>(ctx: crate::ctx::Ctx<'a>, docked: bool) -> Element<'a, Messag
 /// The width of the account's row: the card's, across the foot of the
 /// rail and the sidebar, inside its edge.
 fn row_width(layout: &crate::layout::Layout) -> f32 {
-    crate::conversation::navigation(layout) - 2.0 * INSET - 2.0
+    crate::free_layout::card_column(layout) - 2.0 * INSET - 2.0
 }
 
 /// The radius that the renderers, scaling corners by Appearance's Corner

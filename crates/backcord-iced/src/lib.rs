@@ -170,6 +170,7 @@ use backcord_iced_kit::look;
 mod bot_modal;
 mod crop_step;
 mod floating_notes;
+mod free_layout;
 mod fun;
 mod gallery;
 mod looks;

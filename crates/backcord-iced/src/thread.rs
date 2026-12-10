@@ -326,8 +326,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
 /// `width` within what the panel may take: 320 to 800 px, and no more
 /// than leaves the conversation 420 px.
 fn aside_room(app: &App, width: f32) -> f32 {
-    let most =
-        (app.window.width - CHAT_KEPT - crate::conversation::chat_left(app)).clamp(LEAST, MOST);
+    let most = (app.window.width
+        - crate::free_layout::right_width(&app.layout)
+        - CHAT_KEPT
+        - crate::conversation::chat_left(app))
+    .clamp(LEAST, MOST);
     width.clamp(LEAST, most)
 }
 

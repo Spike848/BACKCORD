@@ -414,7 +414,7 @@ fn finish_moving(app: &mut App) -> Task<Message> {
         return Task::none();
     };
     let (top, bottom) = side_list_span(app);
-    let left = crate::rail::shown(&app.layout);
+    let left = crate::free_layout::sidebar_x(&app.layout, app.window.width);
     let within = (left..left + sidebar::width(&app.layout)).contains(&moving.at.x)
         && (top..bottom).contains(&moving.at.y);
     let Some(room) = moving
@@ -471,7 +471,7 @@ fn finish_dm(app: &mut App) -> Task<Message> {
         return Task::none();
     };
     let (top, bottom) = side_list_span(app);
-    let left = crate::rail::shown(&app.layout);
+    let left = crate::free_layout::sidebar_x(&app.layout, app.window.width);
     let within = (left..left + sidebar::width(&app.layout)).contains(&moving.at.x)
         && (top..bottom).contains(&moving.at.y);
     match moving.hovered.filter(|_| within) {

@@ -766,9 +766,8 @@ impl<'a> crate::ctx::Ctx<'a> {
                     Some(self.lanes.timeline.place.get()).filter(|place| place.height > 0.0);
                 (
                     LanePlace {
-                        left: place.map_or(crate::conversation::navigation(self.layout), |place| {
-                            place.x
-                        }),
+                        left: place
+                            .map_or(crate::free_layout::left_width(self.layout), |place| place.x),
                         width: self.lanes.timeline.width,
                         top: place.map_or(crate::header::HEIGHT + 1.0, |place| place.y),
                     },
