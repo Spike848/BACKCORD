@@ -88,6 +88,7 @@ pub mod mq6_plugins;
 pub mod mq7_plugins;
 pub mod mq8b_plugins;
 pub mod mq9_plugins;
+pub mod mr4_plugins;
 mod notifications;
 mod notify_plugins;
 pub mod presence_plugins;
@@ -196,6 +197,9 @@ pub enum Pref {
     Mq10(mq10_plugins::Setting),
     /// One of the system tools' switch or setting (`mq11_plugins.rs`).
     Mq11(mq11_plugins::Setting),
+    /// One of the ways to run BACKCORD beside its window: its switch or
+    /// setting (`mr4_plugins.rs`).
+    Mr4(mr4_plugins::Setting),
     /// A status or rich presence plug-in's switch or setting
     /// (`presence_plugins.rs`).
     Presence(presence_plugins::Setting),
@@ -808,6 +812,7 @@ impl Settings {
             Pref::Mq9(setting) => mq9_plugins::set(setting, cx),
             Pref::Mq10(setting) => mq10_plugins::set(setting, cx),
             Pref::Mq11(setting) => mq11_plugins::set(setting, cx),
+            Pref::Mr4(setting) => mr4_plugins::set(setting, cx),
             Pref::Presence(setting) => presence_plugins::set(setting, cx),
             Pref::GameMode(on) => {
                 prefs.game_mode = Some(on);

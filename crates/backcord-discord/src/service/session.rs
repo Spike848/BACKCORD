@@ -1087,6 +1087,8 @@ impl Session<'_> {
         // Custom plug-ins hear each event as it came.
         crate::plugin_feed::set_me(&self.tracker.me);
         crate::plugin_feed::push(event.name(), data);
+        // The IRC bridge and the folder mirror hear its messages (`mr4`).
+        crate::mr4_feed::push(event.name(), data);
         // Surveillance and Message Statistics hear it too.
         crate::live_watch::note(event.name(), data, &self.tracker.me);
         if *event == Event::UserUpdate {

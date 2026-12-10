@@ -642,7 +642,7 @@ impl Api {
         }
     }
 
-    fn request(&self, method: Method, path: &str) -> RequestBuilder {
+    pub(crate) fn request(&self, method: Method, path: &str) -> RequestBuilder {
         let request = self.unsigned(method, path);
         let token = self.token();
         if token.is_empty() {
@@ -4881,7 +4881,7 @@ impl Api {
             .context("the download stopped")
     }
 
-    async fn json(&self, request: RequestBuilder) -> Result<Value> {
+    pub(crate) async fn json(&self, request: RequestBuilder) -> Result<Value> {
         let response = self.execute(request).await?;
         let noted = response
             .extensions()

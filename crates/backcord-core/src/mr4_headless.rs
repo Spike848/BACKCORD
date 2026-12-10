@@ -1,0 +1,306 @@
+//! Headless Mode (`mr4`): `backcord --headless` runs BACKCORD without a
+//! window, for a server that stays on: the saved session connects, custom
+//! (Luau) plug-ins and the core's automations run, and so do the IRC
+//! Bridge and the Folder Mirror when they're on. An optional web panel on
+//! this machine shows how it's doing and sends messages. It needs no
+//! display. Off unless turned on, in Plugins or with
+//! `backcord cli enable headless`.
+
+use std::{
+    net::{IpAddr, SocketAddr},
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use anyhow::{Context, bail};
+use serde::Serialize;
+use tokio::sync::{Notify, mpsc::UnboundedReceiver};
+
+use crate::{
+    application::{Action, Application, Effect},
+    backend::Backend,
+    chat::Event,
+    mr4_irc, mr4_mirror,
+    mr4_prefs::{self, Mr4Prefs},
+    runtime::BackgroundRuntime,
+};
+
+/// The flag that starts it, and the one that opens the panel on a port.
+pub const FLAG: &str = "--headless";
+pub const PANEL: &str = "--panel";
+/// How long it waits before connecting again after the session ended.
+const AGAIN: Duration = Duration::from_secs(30);
+
+/// What the command line asked of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Asked {
+    pub panel: Option<u16>,
+}
+
+/// Takes `--headless` and `--panel PORT` out of `arguments`: none
+/// without `--headless`.
+pub fn take(arguments: &mut Vec<String>) -> Result<Option<Asked>, String> {
+    let Some(at) = arguments.iter().position(|argument| argument == FLAG) else {
+        return Ok(None);
+    };
+    arguments.remove(at);
+    let mut asked = Asked::default();
+    if let Some(at) = arguments.iter().position(|argument| argument == PANEL) {
+        let port = arguments
+            .get(at + 1)
+            .and_then(|port| port.parse::<u16>().ok())
+            .filter(|port| *port > 0)
+            .ok_or("--panel takes a port from 1 to 65535")?;
+        arguments.drain(at..at + 2);
+        asked.panel = Some(port);
+    }
+    Ok(Some(asked))
+}
+
+/// How the headless BACKCORD is doing, as the panel shows it.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Status {
+    pub started: String,
+    pub online: bool,
+    pub account: String,
+    pub rooms: usize,
+    pub events: u64,
+    pub notice: String,
+    pub irc: String,
+    pub mirror: String,
+}
+
+/// The panel's address: 127.0.0.1 unless the setting names another.
+pub fn panel_address(prefs: &Mr4Prefs, port: Option<u16>) -> Option<SocketAddr> {
+    let port = port.or_else(|| prefs.text(mr4_prefs::PANEL_PORT).trim().parse().ok())?;
+    let ip: IpAddr = prefs
+        .text(mr4_prefs::PANEL_BIND)
+        .trim()
+        .parse()
+        .unwrap_or(IpAddr::from([127, 0, 0, 1]));
+    (port > 0).then_some(SocketAddr::new(ip, port))
+}
+
+/// Runs headless until Ctrl+C or the panel's Stop.
+pub fn run(runtime: Arc<BackgroundRuntime>, root: PathBuf, asked: &Asked) -> anyhow::Result<()> {
+    let layout = mr4_prefs::layout(&root);
+    let prefs = Mr4Prefs::of(&layout);
+    if !prefs.is_on(mr4_prefs::HEADLESS) {
+        bail!(
+            "Headless Mode is off: turn it on in Settings → Plugins, or run backcord cli enable headless"
+        );
+    }
+    let (proxy, dns) = mr4_prefs::network(&layout);
+    crate::discord::set_network(proxy, dns);
+    if !crate::chat::can_restore(&root) {
+        bail!("no saved session: sign in once in BACKCORD's window on this account");
+    }
+    // Custom plug-ins run as they do beside the window.
+    crate::plugins::start(root.clone());
+    let status = Arc::new(Mutex::new(Status {
+        started: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+        ..Status::default()
+    }));
+    let stop = Arc::new(Notify::new());
+    let mut services = Vec::new();
+    if prefs.is_on(mr4_prefs::IRC) {
+        mr4_irc::set_rules(prefs.text(mr4_prefs::IRC_RULES));
+        let config = mr4_irc::Config::of(
+            prefs.text(mr4_prefs::IRC_PORT),
+            prefs.text(mr4_prefs::IRC_PASSWORD),
+            prefs.text(mr4_prefs::IRC_HISTORY),
+        );
+        services.push(runtime.spawn(mr4_irc::serve(config)));
+    }
+    if prefs.is_on(mr4_prefs::MIRROR) {
+        let folder = mr4_mirror::folder(&root, prefs.text(mr4_prefs::MIRROR_FOLDER));
+        services.push(runtime.spawn(mr4_mirror::run(folder)));
+    }
+    if let Some(address) = panel_address(&prefs, asked.panel) {
+        let key = crate::mr4_panel::key(&root).context("could not make the panel's key")?;
+        eprintln!(
+            "BACKCORD headless: panel on http://{address}/?key={key} (the key is in mr4-panel.key)"
+        );
+        if !address.ip().is_loopback() {
+            eprintln!(
+                "BACKCORD headless: the panel listens beyond this machine; keep its key secret"
+            );
+        }
+        let panel = crate::mr4_panel::Panel {
+            status: status.clone(),
+            key,
+            stop: stop.clone(),
+        };
+        services.push(runtime.spawn(crate::mr4_panel::serve(address, Arc::new(panel))));
+    }
+    eprintln!("BACKCORD headless: connecting; Ctrl+C stops it.");
+    let running = runtime.clone();
+    runtime.block_on(async move { session(running, root, status, stop).await });
+    drop(services);
+    Ok(())
+}
+
+/// The session's loop: the core takes in the backend's events, and its
+/// commands go to the backend, as the window's client does.
+async fn session(
+    runtime: Arc<BackgroundRuntime>,
+    root: PathBuf,
+    status: Arc<Mutex<Status>>,
+    stop: Arc<Notify>,
+) {
+    let mut app = Application::default();
+    app.keep_relationship_alerts_in(&root);
+    let mut link = Link {
+        runtime,
+        root,
+        backend: None,
+        events: None,
+    };
+    let effects = app.dispatch(Action::Restore);
+    link.execute(&mut app, effects);
+    let mut again: Option<tokio::time::Instant> = None;
+    let mut told_online = false;
+    loop {
+        tokio::select! {
+            event = next(&mut link.events) => match event {
+                Some(event) => {
+                    let effects = app.apply(event);
+                    link.execute(&mut app, effects);
+                    let state = &app.state;
+                    if state.online && !told_online {
+                        told_online = true;
+                        eprintln!(
+                            "BACKCORD headless: connected as {}",
+                            state.account_username.as_deref().unwrap_or("?")
+                        );
+                    }
+                    let mut shown = status.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    shown.online = state.online;
+                    shown.account = state
+                        .account_name
+                        .clone()
+                        .or_else(|| state.account_username.clone())
+                        .unwrap_or_default();
+                    shown.rooms = state.rooms.len();
+                    shown.events += 1;
+                    shown.notice = state.notice.clone().unwrap_or_default();
+                    shown.irc = mr4_irc::status();
+                    shown.mirror = mr4_mirror::status();
+                }
+                None => {
+                    app.stopped();
+                    link.backend = None;
+                    link.events = None;
+                    told_online = false;
+                    status.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).online = false;
+                    eprintln!("BACKCORD headless: the session ended; connecting again in 30 s");
+                    again = Some(tokio::time::Instant::now() + AGAIN);
+                }
+            },
+            () = wait(again) => {
+                again = None;
+                let effects = app.dispatch(Action::Restore);
+                link.execute(&mut app, effects);
+            }
+            _ = tokio::signal::ctrl_c() => break,
+            () = stop.notified() => break,
+        }
+    }
+    eprintln!("BACKCORD headless: stopping");
+}
+
+async fn next(events: &mut Option<UnboundedReceiver<Event>>) -> Option<Event> {
+    match events {
+        Some(events) => events.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn wait(until: Option<tokio::time::Instant>) {
+    match until {
+        Some(until) => tokio::time::sleep_until(until).await,
+        None => std::future::pending().await,
+    }
+}
+
+/// The backend and its events, as the window's client holds them.
+struct Link {
+    runtime: Arc<BackgroundRuntime>,
+    root: PathBuf,
+    backend: Option<Backend>,
+    events: Option<UnboundedReceiver<Event>>,
+}
+
+impl Link {
+    fn execute(&mut self, app: &mut Application, effects: Vec<Effect>) {
+        for effect in effects {
+            match effect {
+                Effect::Start(start) => {
+                    let (backend, events) =
+                        Backend::start(self.runtime.clone(), self.root.clone(), start);
+                    self.backend = Some(backend);
+                    self.events = Some(events);
+                }
+                Effect::Backend(command) => {
+                    let result = match &self.backend {
+                        Some(backend) => backend.send(command),
+                        None => Err(command),
+                    };
+                    if let Err(command) = result {
+                        app.backend_failed(&command);
+                    }
+                }
+                // Nobody looks: no sounds, notifications, pages or pictures.
+                _ => {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strings(words: &[&str]) -> Vec<String> {
+        words.iter().map(|word| (*word).to_owned()).collect()
+    }
+
+    #[test]
+    fn the_flags_are_taken_out() {
+        let mut arguments = strings(&["--headless", "--panel", "8080", "--data-dir", "x"]);
+        assert_eq!(take(&mut arguments), Ok(Some(Asked { panel: Some(8080) })));
+        assert_eq!(arguments, ["--data-dir", "x"]);
+        let mut arguments = strings(&["--preview"]);
+        assert_eq!(take(&mut arguments), Ok(None));
+        assert!(take(&mut strings(&["--headless", "--panel", "nope"])).is_err());
+    }
+
+    #[test]
+    fn it_wont_start_while_off() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let runtime = Arc::new(BackgroundRuntime::new().expect("a runtime"));
+        let error = run(runtime, folder.path().to_owned(), &Asked::default()).expect_err("off");
+        assert!(error.to_string().contains("Headless Mode is off"));
+    }
+
+    #[test]
+    fn the_panel_listens_on_this_machine_unless_told() {
+        let mut prefs = Mr4Prefs::default();
+        assert_eq!(panel_address(&prefs, None), None);
+        assert_eq!(
+            panel_address(&prefs, Some(9000)),
+            Some("127.0.0.1:9000".parse().expect("address"))
+        );
+        prefs
+            .text
+            .insert(mr4_prefs::PANEL_PORT.into(), "8123".into());
+        prefs
+            .text
+            .insert(mr4_prefs::PANEL_BIND.into(), "0.0.0.0".into());
+        assert_eq!(
+            panel_address(&prefs, None),
+            Some("0.0.0.0:8123".parse().expect("address"))
+        );
+    }
+}

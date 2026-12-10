@@ -1,0 +1,571 @@
+//! Headless Mode's web panel (`mr4`): a small page served by BACKCORD
+//! itself, on 127.0.0.1 unless the setting names another address, that
+//! shows how the headless BACKCORD is doing (its session, custom plug-ins
+//! and their console, IRC Bridge and Folder Mirror) and sends a message.
+//! Every request needs the panel's key, made once and kept in
+//! `mr4-panel.key` in the data folder; forms carry it too, so another site
+//! can't post to the panel through the browser.
+
+use std::{
+    fmt::Write as _,
+    net::SocketAddr,
+    path::Path,
+    sync::{Arc, Mutex},
+};
+
+use backcord_discord::api::Api;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    sync::Notify,
+};
+
+use crate::mr4_headless::Status;
+
+/// The file the key is kept in, in the data folder.
+pub const KEY_FILE: &str = "mr4-panel.key";
+/// The most a request may be.
+const LARGEST: usize = 64 * 1024;
+
+/// What the panel shows and acts on.
+pub struct Panel {
+    pub status: Arc<Mutex<Status>>,
+    pub key: String,
+    pub stop: Arc<Notify>,
+}
+
+/// The panel's key: the one kept, or a new one.
+pub fn key(root: &Path) -> std::io::Result<String> {
+    let path = root.join(KEY_FILE);
+    if let Ok(kept) = std::fs::read_to_string(&path) {
+        let kept = kept.trim();
+        if kept.len() >= 32 {
+            return Ok(kept.to_owned());
+        }
+    }
+    let mut bytes = [0u8; 24];
+    rand::fill(&mut bytes);
+    let key: String = bytes.iter().fold(String::new(), |mut key, byte| {
+        let _ = write!(key, "{byte:02x}");
+        key
+    });
+    std::fs::create_dir_all(root)?;
+    std::fs::write(&path, &key)?;
+    Ok(key)
+}
+
+/// A request, read.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Request {
+    pub method: String,
+    pub path: String,
+    pub query: Vec<(String, String)>,
+    pub cookie_key: Option<String>,
+    pub form: Vec<(String, String)>,
+}
+
+impl Request {
+    fn query(&self, name: &str) -> Option<&str> {
+        find(&self.query, name)
+    }
+
+    fn form(&self, name: &str) -> Option<&str> {
+        find(&self.form, name)
+    }
+}
+
+fn find<'a>(pairs: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    pairs
+        .iter()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.as_str())
+}
+
+/// `a=1&b=x+y` as pairs, decoded.
+pub fn decode_form(text: &str) -> Vec<(String, String)> {
+    text.split('&')
+        .filter(|pair| !pair.is_empty())
+        .map(|pair| {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            (unescape(key), unescape(value))
+        })
+        .collect()
+}
+
+fn unescape(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'+' => out.push(b' '),
+            b'%' if at + 2 < bytes.len() => {
+                match std::str::from_utf8(&bytes[at + 1..at + 3])
+                    .ok()
+                    .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+                {
+                    Some(byte) => {
+                        out.push(byte);
+                        at += 2;
+                    }
+                    None => out.push(b'%'),
+                }
+            }
+            byte => out.push(byte),
+        }
+        at += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Text as HTML shows it.
+pub fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Reads a request from what came: its head, and a form body after it.
+pub fn parse(bytes: &[u8]) -> Option<Request> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let (head, body) = text.split_once("\r\n\r\n")?;
+    let mut lines = head.split("\r\n");
+    let mut first = lines.next()?.split(' ');
+    let method = first.next()?.to_owned();
+    let target = first.next()?;
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let mut request = Request {
+        method,
+        path: path.to_owned(),
+        query: decode_form(query),
+        ..Request::default()
+    };
+    for line in lines {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if name.eq_ignore_ascii_case("cookie") {
+            request.cookie_key = value
+                .split(';')
+                .filter_map(|cookie| cookie.trim().strip_prefix("bkpanel="))
+                .next()
+                .map(str::to_owned);
+        }
+    }
+    if request.method == "POST" {
+        request.form = decode_form(body);
+    }
+    Some(request)
+}
+
+/// How many bytes the body needs, from the head's Content-Length.
+fn wanted_length(head: &str) -> usize {
+    head.split("\r\n")
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, value)| value.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// Whether `given` is the key, compared in the same time whatever it is.
+fn same(given: &str, key: &str) -> bool {
+    given.len() == key.len()
+        && given
+            .bytes()
+            .zip(key.bytes())
+            .fold(0u8, |differ, (a, b)| differ | (a ^ b))
+            == 0
+}
+
+/// An answer: its status line, type, extra headers and body.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Answer {
+    pub status: &'static str,
+    pub kind: &'static str,
+    pub headers: Vec<String>,
+    pub body: String,
+}
+
+impl Answer {
+    fn html(body: String) -> Self {
+        Self {
+            status: "200 OK",
+            kind: "text/html; charset=utf-8",
+            headers: Vec::new(),
+            body,
+        }
+    }
+
+    fn redirect(to: &str) -> Self {
+        Self {
+            status: "303 See Other",
+            kind: "text/plain",
+            headers: vec![format!("Location: {to}")],
+            body: String::new(),
+        }
+    }
+
+    fn refused() -> Self {
+        Self {
+            status: "403 Forbidden",
+            kind: "text/plain; charset=utf-8",
+            headers: Vec::new(),
+            body:
+                "BACKCORD's panel needs its key: open it with ?key= and the key in mr4-panel.key."
+                    .into(),
+        }
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        let mut head = format!(
+            "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n",
+            self.status,
+            self.kind,
+            self.body.len()
+        );
+        for header in &self.headers {
+            head.push_str(header);
+            head.push_str("\r\n");
+        }
+        head.push_str("\r\n");
+        let mut bytes = head.into_bytes();
+        bytes.extend_from_slice(self.body.as_bytes());
+        bytes
+    }
+}
+
+/// What the panel does with a request, but sending, which [`answer`]
+/// does: `Err` holds the channel and text to send.
+pub fn route(panel: &Panel, request: &Request) -> Result<Answer, (String, String)> {
+    // The key in the address signs in: a cookie keeps it, and the address
+    // loses it.
+    if let Some(given) = request.query("key") {
+        if !same(given, &panel.key) {
+            return Ok(Answer::refused());
+        }
+        let mut answer = Answer::redirect("/");
+        answer.headers.push(format!(
+            "Set-Cookie: bkpanel={}; HttpOnly; SameSite=Strict; Path=/",
+            panel.key
+        ));
+        return Ok(answer);
+    }
+    if !request
+        .cookie_key
+        .as_deref()
+        .is_some_and(|given| same(given, &panel.key))
+    {
+        return Ok(Answer::refused());
+    }
+    if request.method == "POST"
+        && !request
+            .form("key")
+            .is_some_and(|given| same(given, &panel.key))
+    {
+        return Ok(Answer::refused());
+    }
+    let status = panel
+        .status
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    Ok(match (request.method.as_str(), request.path.as_str()) {
+        ("GET", "/") => Answer::html(page(
+            &status,
+            &panel.key,
+            request.query("said").unwrap_or(""),
+        )),
+        ("GET", "/status.json") => Answer {
+            status: "200 OK",
+            kind: "application/json",
+            headers: Vec::new(),
+            body: serde_json::to_string(&status).unwrap_or_default(),
+        },
+        ("POST", "/send") => {
+            let channel = request
+                .form("channel")
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+            let text = request.form("text").unwrap_or_default().to_owned();
+            return Err((channel, text));
+        }
+        ("POST", "/rescan") => {
+            crate::plugins::rescan();
+            Answer::redirect("/?said=Plug-ins%20reloaded")
+        }
+        ("POST", "/stop") => {
+            panel.stop.notify_one();
+            Answer::html("<p>BACKCORD is stopping.</p>".into())
+        }
+        _ => Answer {
+            status: "404 Not Found",
+            kind: "text/plain",
+            headers: Vec::new(),
+            body: "Not here.".into(),
+        },
+    })
+}
+
+/// The panel's page.
+pub fn page(status: &Status, key: &str, said: &str) -> String {
+    let mut html = String::from(
+        "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width'>\
+         <meta http-equiv=refresh content=20><title>BACKCORD headless</title><style>\
+         body{font:14px system-ui,sans-serif;background:#1e1f22;color:#dbdee1;margin:24px;max-width:900px}\
+         h1{font-size:20px}h2{font-size:15px;margin-top:22px;color:#b5bac1}td{padding:2px 12px 2px 0}\
+         input,textarea,button{font:inherit;background:#2b2d31;color:#dbdee1;border:1px solid #3f4147;border-radius:4px;padding:6px}\
+         textarea{width:100%;height:60px}pre{background:#111214;padding:8px;overflow:auto;max-height:300px}\
+         .on{color:#23a55a}.off{color:#f23f43}</style></head><body><h1>BACKCORD headless</h1>",
+    );
+    if !said.is_empty() {
+        let _ = write!(html, "<p><b>{}</b></p>", escape(said));
+    }
+    let online = if status.online {
+        "<span class=on>connected</span>"
+    } else {
+        "<span class=off>not connected</span>"
+    };
+    let _ = write!(
+        html,
+        "<table><tr><td>Session</td><td>{online}</td></tr><tr><td>Account</td><td>{}</td></tr>\
+         <tr><td>Conversations</td><td>{}</td></tr><tr><td>Events taken in</td><td>{}</td></tr>\
+         <tr><td>Running since</td><td>{}</td></tr><tr><td>Notice</td><td>{}</td></tr>\
+         <tr><td>IRC Bridge</td><td>{}</td></tr><tr><td>Folder Mirror</td><td>{}</td></tr></table>",
+        escape(&status.account),
+        status.rooms,
+        status.events,
+        escape(&status.started),
+        escape(&status.notice),
+        escape(&or_off(&status.irc)),
+        escape(&or_off(&status.mirror)),
+    );
+    let key = escape(key);
+    let _ = write!(
+        html,
+        "<h2>Send a message</h2><form method=post action=/send><input type=hidden name=key value='{key}'>\
+         <p><input name=channel placeholder='Channel id' size=24 required></p>\
+         <p><textarea name=text placeholder='Message' required></textarea></p><button>Send</button></form>"
+    );
+    html.push_str("<h2>Custom plug-ins</h2><table>");
+    for plugin in crate::plugins::list() {
+        let state = if plugin.running {
+            "<span class=on>running</span>"
+        } else if plugin.enabled {
+            "<span class=off>on, not running</span>"
+        } else {
+            "off"
+        };
+        let name = if plugin.manifest.name.is_empty() {
+            &plugin.id
+        } else {
+            &plugin.manifest.name
+        };
+        let _ = write!(
+            html,
+            "<tr><td>{}</td><td>{state}</td><td>{}</td></tr>",
+            escape(name),
+            escape(plugin.error.as_deref().unwrap_or_default())
+        );
+    }
+    let _ = write!(
+        html,
+        "</table><form method=post action=/rescan><input type=hidden name=key value='{key}'><button>Reload plug-ins</button></form>"
+    );
+    html.push_str("<h2>Plug-in console</h2><pre>");
+    let console = crate::plugins::console();
+    for line in console.iter().rev().take(60).rev() {
+        html.push_str(&escape(line));
+        html.push('\n');
+    }
+    let _ = write!(
+        html,
+        "</pre><h2>Stop</h2><form method=post action=/stop><input type=hidden name=key value='{key}'><button>Stop BACKCORD</button></form></body></html>"
+    );
+    html
+}
+
+fn or_off(said: &str) -> String {
+    if said.is_empty() {
+        "off".to_owned()
+    } else {
+        said.to_owned()
+    }
+}
+
+/// Serves the panel at `address` until dropped.
+pub async fn serve(address: SocketAddr, panel: Arc<Panel>) {
+    let listener = match TcpListener::bind(address).await {
+        Ok(listener) => listener,
+        Err(error) => {
+            eprintln!("BACKCORD headless: the panel couldn't listen on {address}: {error}");
+            return;
+        }
+    };
+    let api = backcord_discord::token::load()
+        .and_then(Api::new)
+        .ok()
+        .map(Arc::new);
+    while let Ok((stream, _)) = listener.accept().await {
+        tokio::spawn(answer(stream, panel.clone(), api.clone()));
+    }
+}
+
+async fn answer(mut stream: TcpStream, panel: Arc<Panel>, api: Option<Arc<Api>>) {
+    let mut bytes = Vec::new();
+    let mut buffer = [0u8; 4096];
+    // The head, then as much body as it says.
+    let request = loop {
+        let read =
+            tokio::time::timeout(std::time::Duration::from_secs(10), stream.read(&mut buffer))
+                .await;
+        let Ok(Ok(read)) = read else { return };
+        if read == 0 {
+            return;
+        }
+        bytes.extend_from_slice(&buffer[..read]);
+        if bytes.len() > LARGEST {
+            return;
+        }
+        let Some(end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") else {
+            continue;
+        };
+        let head = String::from_utf8_lossy(&bytes[..end]).into_owned();
+        if bytes.len() >= end + 4 + wanted_length(&head) {
+            break parse(&bytes);
+        }
+    };
+    let Some(request) = request else { return };
+    let answer = match route(&panel, &request) {
+        Ok(answer) => answer,
+        Err((channel, text)) => {
+            let said = match &api {
+                None => "No Discord account is linked".to_owned(),
+                Some(api) => match api.mr4_send(&channel, &text, Vec::new(), None, false).await {
+                    Ok(_) => "Sent".to_owned(),
+                    Err(error) => format!("Not sent: {error:#}"),
+                },
+            };
+            let said: String = said
+                .bytes()
+                .map(|byte| {
+                    if byte.is_ascii_alphanumeric() {
+                        char::from(byte).to_string()
+                    } else {
+                        format!("%{byte:02X}")
+                    }
+                })
+                .collect();
+            Answer::redirect(&format!("/?said={said}"))
+        }
+    };
+    let _ = stream.write_all(&answer.bytes()).await;
+    let _ = stream.shutdown().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn panel() -> Panel {
+        Panel {
+            status: Arc::new(Mutex::new(Status::default())),
+            key: "k".repeat(48),
+            stop: Arc::new(Notify::new()),
+        }
+    }
+
+    fn request(text: &str) -> Request {
+        parse(text.as_bytes()).expect("a request")
+    }
+
+    #[test]
+    fn forms_and_addresses_are_decoded() {
+        assert_eq!(
+            decode_form("channel=12&text=hi+there%21%F0%9F%99%82&x"),
+            vec![
+                ("channel".into(), "12".into()),
+                ("text".into(), "hi there!🙂".into()),
+                ("x".into(), String::new())
+            ]
+        );
+        assert_eq!(escape("<a href='x'>&"), "&lt;a href=&#39;x&#39;&gt;&amp;");
+        let request = request(
+            "POST /send?a=1 HTTP/1.1\r\nCookie: x=1; bkpanel=abc\r\nContent-Length: 5\r\n\r\nk=v&w",
+        );
+        assert_eq!(request.path, "/send");
+        assert_eq!(request.cookie_key.as_deref(), Some("abc"));
+        assert_eq!(request.form("k"), Some("v"));
+    }
+
+    #[test]
+    fn nothing_is_shown_or_done_without_the_key() {
+        let panel = panel();
+        let key = panel.key.clone();
+        let refused = route(&panel, &request("GET / HTTP/1.1\r\n\r\n")).expect("an answer");
+        assert_eq!(refused.status, "403 Forbidden");
+        let wrong = route(&panel, &request("GET /?key=nope HTTP/1.1\r\n\r\n")).expect("an answer");
+        assert_eq!(wrong.status, "403 Forbidden");
+        let signed = route(
+            &panel,
+            &request(&format!("GET /?key={key} HTTP/1.1\r\n\r\n")),
+        )
+        .expect("an answer");
+        assert_eq!(signed.status, "303 See Other");
+        assert!(
+            signed
+                .headers
+                .iter()
+                .any(|header| header.contains("HttpOnly"))
+        );
+        let cookie = format!("Cookie: bkpanel={key}\r\n");
+        let page =
+            route(&panel, &request(&format!("GET / HTTP/1.1\r\n{cookie}\r\n"))).expect("an answer");
+        assert_eq!(page.status, "200 OK");
+        assert!(page.body.contains("BACKCORD headless"));
+        // A form from elsewhere carries the cookie but not the key.
+        let forged = route(
+            &panel,
+            &request(&format!(
+                "POST /send HTTP/1.1\r\n{cookie}\r\nchannel=1&text=x"
+            )),
+        )
+        .expect("an answer");
+        assert_eq!(forged.status, "403 Forbidden");
+        let send = route(
+            &panel,
+            &request(&format!(
+                "POST /send HTTP/1.1\r\n{cookie}\r\nkey={key}&channel=1&text=hi"
+            )),
+        );
+        assert_eq!(send.err(), Some(("1".to_owned(), "hi".to_owned())));
+    }
+
+    #[test]
+    fn the_key_is_made_once_and_kept() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let first = key(folder.path()).expect("a key");
+        assert_eq!(first.len(), 48);
+        assert_eq!(key(folder.path()).expect("the key"), first);
+    }
+
+    #[test]
+    fn the_page_escapes_what_it_shows() {
+        let status = Status {
+            account: "<script>".into(),
+            ..Status::default()
+        };
+        let html = page(&status, "key", "<b>");
+        assert!(!html.contains("<script>"));
+        assert!(html.contains("&lt;script&gt;"));
+    }
+}

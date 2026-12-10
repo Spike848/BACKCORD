@@ -1,0 +1,294 @@
+//! Ways to run BACKCORD beside its window, in Plugins: Scriptable Mode
+//! (`backcord cli`), Headless Mode (`backcord --headless` with its web
+//! panel), IRC Bridge and Folder Mirror (`mr4.rs` runs the last two in the
+//! window; `backcord_core::mr4_*` does their work). Each is off unless
+//! turned on. Their switches and settings are kept in `layout.json` as
+//! `mr4_on` and `mr4_text`, by key, which the command line and headless
+//! mode read too.
+
+use backcord_core::mr4_prefs as keys;
+use backcord_iced_kit::i18n::{t, tr};
+use iced::{Element, widget::text};
+
+use super::extras::{Card, Extra, PluginGroup};
+use super::{Pref, pref};
+use crate::controls::{Kind, action};
+use crate::settings::Page;
+use crate::{
+    app::Message,
+    ctx::Cx,
+    form,
+    layout::Prefs,
+    mr4::{self, Event},
+};
+
+/// One of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mr4 {
+    ScriptCli,
+    Headless,
+    IrcBridge,
+    FolderMirror,
+}
+
+impl Mr4 {
+    pub const ALL: [Mr4; 4] = [
+        Mr4::ScriptCli,
+        Mr4::Headless,
+        Mr4::IrcBridge,
+        Mr4::FolderMirror,
+    ];
+
+    /// Its key in `mr4_on`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Mr4::ScriptCli => keys::CLI,
+            Mr4::Headless => keys::HEADLESS,
+            Mr4::IrcBridge => keys::IRC,
+            Mr4::FolderMirror => keys::MIRROR,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Mr4::ScriptCli => "Scriptable Mode",
+            Mr4::Headless => "Headless Mode",
+            Mr4::IrcBridge => "IRC Bridge",
+            Mr4::FolderMirror => "Folder Mirror",
+        }
+    }
+
+    /// What it does.
+    pub fn about(self) -> &'static str {
+        match self {
+            Mr4::ScriptCli => {
+                "Lets scripts and scheduled jobs use your saved session from the command line: backcord cli guilds, dms, read, send and watch print JSON and end with an exit code."
+            }
+            Mr4::Headless => {
+                "Runs BACKCORD without a window, on a server that stays on: backcord --headless keeps the session, custom plug-ins, IRC Bridge and Folder Mirror going, with an optional web panel."
+            }
+            Mr4::IrcBridge => {
+                "A small IRC server on this PC: any IRC client sees your servers' channels, threads and DMs, writes in them, and gets history with /topic, with rules that drop or rewrite messages."
+            }
+            Mr4::FolderMirror => {
+                "Your servers and channels as folders: a text file put in a channel's folder is sent there, any other file attached, and new messages are added to the folder's messages.log."
+            }
+        }
+    }
+
+    pub fn group(self) -> PluginGroup {
+        PluginGroup::Tools
+    }
+}
+
+/// Whether `plugin` is on.
+pub fn is_on(prefs: &Prefs, plugin: Mr4) -> bool {
+    prefs.mr4_on.get(plugin.key()).copied().unwrap_or(false)
+}
+
+/// A setting as written.
+pub fn text_of<'p>(prefs: &'p Prefs, key: &str) -> &'p str {
+    prefs.mr4_text.get(key).map_or("", String::as_str)
+}
+
+/// A setting changed.
+#[derive(Clone, Debug)]
+pub enum Setting {
+    On(Mr4, bool),
+    Text(&'static str, String),
+}
+
+pub fn set(setting: Setting, cx: &mut Cx<'_>) {
+    let prefs = &mut cx.layout.prefs;
+    match setting {
+        Setting::On(plugin, on) => {
+            prefs.mr4_on.insert(plugin.key().to_owned(), on);
+            cx.keep("mr4_on", &cx.layout.prefs.mr4_on);
+        }
+        Setting::Text(key, written) => {
+            prefs.mr4_text.insert(key.to_owned(), written);
+            cx.keep("mr4_text", &cx.layout.prefs.mr4_text);
+            if key == keys::IRC_RULES {
+                mr4::rules_changed(&cx.layout.prefs);
+            }
+        }
+    }
+}
+
+/// A field of a dialog: its key in `mr4_text`, what it shows empty.
+fn field<'a>(
+    theme: &crate::theme::Theme,
+    prefs: &'a Prefs,
+    key: &'static str,
+    example: &'a str,
+) -> iced::widget::TextInput<'a, Message> {
+    form::field(theme, key, example, text_of(prefs, key))
+        .on_input(move |typed| pref(Pref::Mr4(Setting::Text(key, typed))))
+}
+
+impl<'a> Page<'a> {
+    /// Their cards.
+    pub(super) fn mr4_cards(self) -> Vec<Option<Card<'a>>> {
+        let prefs = &self.cx.layout.prefs;
+        Mr4::ALL
+            .iter()
+            .map(|plugin| {
+                let on = is_on(prefs, *plugin);
+                self.plugin(
+                    tr(plugin.name()),
+                    tr(plugin.about()),
+                    on,
+                    Pref::Mr4(Setting::On(*plugin, !on)),
+                    Some(Extra::Mr4(*plugin)),
+                )
+            })
+            .collect()
+    }
+
+    /// One's settings, as its dialog shows them.
+    pub(super) fn mr4_extra(
+        self,
+        plugin: Mr4,
+    ) -> (&'static str, &'static str, Vec<Element<'a, Message>>) {
+        let theme = self.cx.look.theme;
+        let prefs = &self.cx.layout.prefs;
+        let on = is_on(prefs, plugin);
+        let small = |words: String| -> Element<'a, Message> {
+            text(words).size(13).color(theme.secondary).into()
+        };
+        let code = |words: &'static str| -> Element<'a, Message> {
+            text(words).size(13).font(iced::Font::MONOSPACE).into()
+        };
+        let mut options: Vec<Element<'a, Message>> = Vec::new();
+        if !on {
+            options.push(form::note(theme, tr("Turn it on to use this.")));
+        }
+        match plugin {
+            Mr4::ScriptCli => {
+                options.push(form::heading(theme, tr("COMMANDS")));
+                for line in mr4::CLI_LINES {
+                    options.push(code(line));
+                }
+                options.push(form::note(
+                    theme,
+                    tr("Run them in a terminal, a script or a scheduled job. Each prints JSON (one item a line with --jsonl) and ends with 0 when done, 1 when Discord refused or was out of reach, 2 when the command wasn't understood, 3 while this is off, 4 with no account linked and 5 when the channel isn't there or can't be seen. watch looks for new messages every few seconds through Discord's API, without a second connection. backcord cli enable cli turns this on from a terminal."),
+                ));
+            }
+            Mr4::Headless => {
+                options.push(form::heading(theme, tr("START")));
+                options.push(code("backcord --headless [--panel PORT] [--data-dir PATH]"));
+                options.push(form::heading(theme, tr("WEB PANEL")));
+                options.push(
+                    field(theme, prefs, keys::PANEL_PORT, tr("Port (empty: no panel)")).into(),
+                );
+                options.push(
+                    field(
+                        theme,
+                        prefs,
+                        keys::PANEL_BIND,
+                        tr("Address (empty: 127.0.0.1, this machine only)"),
+                    )
+                    .into(),
+                );
+                options.push(form::note(
+                    theme,
+                    tr("Headless, BACKCORD connects with the saved session, runs your custom plug-ins and the automations that need no window, and IRC Bridge and Folder Mirror when they're on; Ctrl+C or the panel's Stop ends it. It needs no display. The panel shows the session, the plug-ins and their console, and sends messages; it asks for the key BACKCORD prints at start and keeps in mr4-panel.key in its data folder. Run it on a folder no window is open on, or both will connect."),
+                ));
+            }
+            Mr4::IrcBridge => {
+                options.push(form::heading(theme, tr("SERVER")));
+                options.push(field(theme, prefs, keys::IRC_PORT, tr("Port (empty: 6667)")).into());
+                options.push(
+                    field(
+                        theme,
+                        prefs,
+                        keys::IRC_PASSWORD,
+                        tr("Password (empty: none)"),
+                    )
+                    .secure(true)
+                    .into(),
+                );
+                options.push(
+                    field(
+                        theme,
+                        prefs,
+                        keys::IRC_HISTORY,
+                        tr("Messages /topic replays (empty: 20)"),
+                    )
+                    .into(),
+                );
+                options.push(form::heading(theme, tr("RULES")));
+                options.push(
+                    field(
+                        theme,
+                        prefs,
+                        keys::IRC_RULES,
+                        "drop: ^!  ;;  (?i)lol => LOL  ;;  out: :\\) => 🙂",
+                    )
+                    .into(),
+                );
+                let rules = backcord_core::mr4_irc::parse_rules(text_of(prefs, keys::IRC_RULES)).1;
+                for error in rules {
+                    options.push(small(error));
+                }
+                let said = backcord_core::mr4_irc::status();
+                if on && !said.is_empty() {
+                    options.push(small(t(said)));
+                }
+                options.push(form::note(
+                    theme,
+                    tr("In your IRC client, connect to 127.0.0.1 on the port, with the password if you set one. /list shows the channels as #server.channel; /join opens one, or #ID any channel or thread by its id; threads of a joined channel and group DMs join when they speak; /msg username writes a DM; /topic #channel replays its latest messages. Rules, separated by ;; : drop: REGEX hides Discord messages that match, from: REGEX those of authors who match, REGEX => TEXT rewrites what Discord sends, out: REGEX => TEXT what you send. It listens on this PC only."),
+                ));
+            }
+            Mr4::FolderMirror => {
+                options.push(form::heading(theme, tr("FOLDER")));
+                options.push(
+                    field(
+                        theme,
+                        prefs,
+                        keys::MIRROR_FOLDER,
+                        tr("Folder (empty: Mirror in BACKCORD's data folder)"),
+                    )
+                    .into(),
+                );
+                let said = backcord_core::mr4_mirror::status();
+                if on && !said.is_empty() {
+                    options.push(small(t(said)));
+                }
+                options.push(
+                    action(
+                        theme,
+                        tr("Open Folder"),
+                        Kind::Plain,
+                        on.then_some(Message::Mr4(Event::OpenMirror)),
+                    )
+                    .into(),
+                );
+                options.push(form::note(
+                    theme,
+                    tr("Servers/NAME [ID]/#CHANNEL [ID] and Direct Messages/NAME [ID] are your channels. A .txt or .md file put in a channel's folder is sent as its text, any other file up to 10 MB as an attachment, once it stops changing; it then moves to sent, or to failed with the reason in errors.log. messages.log gets each new message while BACKCORD runs; an empty file named fetch writes the latest 50 into history.txt. It's a folder BACKCORD watches, on Windows and Linux alike, not a file system driver."),
+                ));
+            }
+        }
+        (tr(plugin.name()), tr(plugin.about()), options)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_one_starts_off_with_a_key_of_its_own() {
+        let mut prefs = Prefs::default();
+        let mut keys: Vec<&str> = Mr4::ALL.iter().map(|plugin| plugin.key()).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), Mr4::ALL.len());
+        for plugin in Mr4::ALL {
+            assert!(!is_on(&prefs, plugin), "{plugin:?} starts off");
+            prefs.mr4_on.insert(plugin.key().to_owned(), true);
+            assert!(is_on(&prefs, plugin));
+        }
+    }
+}

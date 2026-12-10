@@ -143,6 +143,17 @@ pub mod mq6_nat;
 pub mod mq7_camera;
 pub mod mq7_notify;
 pub mod mq8b_music;
+#[cfg(feature = "discord")]
+pub mod mr4_cli;
+#[cfg(feature = "discord")]
+pub mod mr4_headless;
+#[cfg(feature = "discord")]
+pub mod mr4_irc;
+#[cfg(feature = "discord")]
+pub mod mr4_mirror;
+#[cfg(feature = "discord")]
+pub mod mr4_panel;
+pub mod mr4_prefs;
 pub mod narrator;
 pub mod people_plus;
 pub mod perf;

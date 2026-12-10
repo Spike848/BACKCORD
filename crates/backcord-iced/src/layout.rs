@@ -1290,6 +1290,11 @@ pub struct Prefs {
     /// settings as written, by key.
     pub mq11_on: BTreeMap<String, bool>,
     pub mq11_text: BTreeMap<String, String>,
+    /// The ways to run BACKCORD beside its window, of
+    /// `settings/pages/mr4_plugins.rs`: on, and their settings as
+    /// written, by key; the command line and headless mode read them too.
+    pub mr4_on: BTreeMap<String, bool>,
+    pub mr4_text: BTreeMap<String, String>,
 }
 
 /// When GIFs, animated emoji and stickers play, as Messages' choice.
