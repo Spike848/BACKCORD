@@ -628,6 +628,7 @@ mod notify_plugins;
 mod people;
 mod permissions;
 mod pickers;
+mod plugin_audit;
 mod polls;
 mod profile_plugins;
 mod quick_tools;

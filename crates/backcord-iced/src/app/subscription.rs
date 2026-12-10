@@ -84,16 +84,21 @@ impl App {
                     .map(|_| Message::Updates(crate::updates::Event::Due)),
             );
         }
-        // The Dynamic Island follows the Spotify on this PC while it's on;
-        // the title bar's performance readout reads each second.
-        let island = self.layout.prefs.island == Some(true);
-        // System Media Controls follows it too, without the Island (`mq5.rs`).
+        // With the window closed to the tray, nothing shows.
+        let shown = self.shell.window.is_some();
+        // The Dynamic Island follows the Spotify on this PC while it's on
+        // and the window shows; System Media Controls follows it too,
+        // without the Island (`mq5.rs`).
+        let island = self.layout.prefs.island == Some(true) && shown;
         let media = crate::mq5::media(&self.layout.prefs);
         backcord_core::mq5_mpris::set_on(media);
         backcord_core::local_media::watch(island || media);
-        let perf = self.layout.prefs.perf_bar != Some(false);
+        // The title bar's performance readout reads each second while the
+        // window shows; it redraws itself (`window_bar.rs`).
+        let perf =
+            self.layout.prefs.perf_bar != Some(false) && shown && backcord_core::perf::SUPPORTED;
         backcord_core::perf::watch(perf);
-        if island || perf {
+        if each_second(island, perf, backcord_core::perf::now().is_some()) {
             subscriptions.push(
                 iced::time::every(Duration::from_secs(1))
                     .map(|_| Message::Island(crate::island::Event::Tick)),
@@ -114,9 +119,6 @@ impl App {
         }
         // The status plug-ins' clock, while one needs it.
         if let Some(tick) = crate::status_plugins::subscription(self) {
-            subscriptions.push(tick);
-        }
-        if let Some(tick) = crate::mp3::subscription(self) {
             subscriptions.push(tick);
         }
         // The voice plug-ins' clock, while a call needs it.
@@ -263,8 +265,6 @@ impl App {
                 _ => None,
             }));
         }
-        // With the window closed to the tray, nothing shows.
-        let shown = self.shell.window.is_some();
         // Settings: the push-to-talk key while it's recorded.
         if self.recording_keybind() {
             subscriptions.push(crate::settings::keybinds::record_keys());
@@ -361,6 +361,14 @@ impl App {
     }
 }
 
+/// Whether the window looks again each second for the Dynamic Island,
+/// shown, or for the performance readout, `perf`, until its first reading
+/// is there: after that the readout redraws itself with no message, so
+/// the window isn't built again each second for it.
+fn each_second(island: bool, perf: bool, read: bool) -> bool {
+    island || (perf && !read)
+}
+
 /// The key of a shortcut's letter, `letter` in lower case: that letter in
 /// the keyboard's layout, or in a layout without Latin letters (Cyrillic,
 /// Greek, Thai), the key in its place, `code`.
@@ -379,7 +387,25 @@ fn is_letter(key: &keyboard::Key, physical: key::Physical, letter: &str, code: k
 mod tests {
     use iced::keyboard::{Key, key};
 
-    use super::is_letter;
+    use super::{each_second, is_letter};
+
+    #[test]
+    fn the_second_tick_runs_for_the_island_and_until_the_readouts_first_reading() {
+        assert!(!each_second(false, false, false), "nothing on: no tick");
+        assert!(each_second(true, false, false), "the island");
+        assert!(
+            each_second(true, true, true),
+            "the island, with the readout"
+        );
+        assert!(
+            each_second(false, true, false),
+            "the readout's first reading"
+        );
+        assert!(
+            !each_second(false, true, true),
+            "the readout reading: it redraws itself"
+        );
+    }
 
     #[test]
     fn a_shortcuts_letter_is_the_key_in_its_place_where_the_layout_has_no_latin_letters() {

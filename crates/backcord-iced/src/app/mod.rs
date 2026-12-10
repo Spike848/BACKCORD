@@ -852,7 +852,6 @@ impl App {
             Message::FileHost(event) => crate::file_hosts::update(self, event),
             Message::LinkCheck(event) => crate::link_check::update(self, event),
             Message::Look(event) => crate::look_plugins::update(self, event),
-            Message::Mp3(event) => crate::mp3::update(self, event),
             Message::TextTool(event) => crate::text_tools::update(self, event),
             Message::Mp2(event) => crate::mp2_actions::update(self, event),
             Message::StatusCycler(event) => crate::status_cycler::update(self, event),

@@ -32,12 +32,13 @@ pub enum Control {
 static NOW: Mutex<Option<Local>> = Mutex::new(None);
 /// Counts each change of [`NOW`].
 static VERSION: AtomicU64 = AtomicU64::new(0);
-static WANTED: AtomicBool = AtomicBool::new(false);
+/// Whether it's watched: the reading thread sleeps while it isn't.
+static WANTED: crate::wanted::Wanted = crate::wanted::Wanted::new();
 static STARTED: AtomicBool = AtomicBool::new(false);
 
 /// Watches the local Spotify while `on`; off, it's forgotten.
 pub fn watch(on: bool) {
-    WANTED.store(on, Ordering::Relaxed);
+    WANTED.set(on);
     if !on {
         set(None);
         return;
@@ -94,7 +95,7 @@ pub fn control(control: Control) {
 
 #[cfg(windows)]
 mod imp {
-    use std::sync::{Arc, atomic::Ordering};
+    use std::sync::Arc;
 
     use windows::{
         Media::Control::{
@@ -185,19 +186,18 @@ mod imp {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let mut kept: Option<Manager> = None;
         loop {
-            if WANTED.load(Ordering::Relaxed) {
-                if kept.is_none() {
-                    kept = manager();
+            // Unwatched, it sleeps until watched again.
+            WANTED.wait();
+            if kept.is_none() {
+                kept = manager();
+            }
+            match &kept {
+                Some(manager) => {
+                    let last = super::now();
+                    let local = spotify(manager).and_then(|session| read(&session, last.as_ref()));
+                    set(local);
                 }
-                match &kept {
-                    Some(manager) => {
-                        let last = super::now();
-                        let local =
-                            spotify(manager).and_then(|session| read(&session, last.as_ref()));
-                        set(local);
-                    }
-                    None => set(None),
-                }
+                None => set(None),
             }
             std::thread::sleep(std::time::Duration::from_secs(1));
         }
@@ -225,20 +225,18 @@ mod imp {
 /// second while watched and the plug-in is on.
 #[cfg(target_os = "linux")]
 mod imp {
-    use std::sync::atomic::Ordering;
-
     pub(super) fn run() {
         let mut bus = crate::mq5_mpris::Bus::default();
         loop {
-            if super::WANTED.load(Ordering::Relaxed) {
-                let local = if crate::mq5_mpris::on() {
-                    let last = super::now();
-                    bus.read(last.as_ref())
-                } else {
-                    None
-                };
-                super::set(local);
-            }
+            // Unwatched, it sleeps until watched again.
+            super::WANTED.wait();
+            let local = if crate::mq5_mpris::on() {
+                let last = super::now();
+                bus.read(last.as_ref())
+            } else {
+                None
+            };
+            super::set(local);
             std::thread::sleep(std::time::Duration::from_secs(1));
         }
     }

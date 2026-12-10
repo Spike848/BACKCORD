@@ -122,13 +122,24 @@ pub fn configure(prefs: &Prefs) {
 }
 
 pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
-    let wanted = (on(&app.layout.prefs, Mq9::GiveawayJoiner) && !crate::chatwin::is_child())
-        || mq9_auto::rewrite_progress().running;
-    if wanted {
+    let giveaways = on(&app.layout.prefs, Mq9::GiveawayJoiner) && !crate::chatwin::is_child();
+    if mq9_auto::rewrite_progress().running {
+        // The rewrite's count, each second as it goes.
         vec![iced::time::every(Duration::from_secs(1)).map(|_| Message::Mq9(Event::Tick))]
+    } else if giveaways {
+        // Giveaway Joiner: woken as one is seen, not each second.
+        vec![Subscription::run(giveaways_seen).map(|()| Message::Mq9(Event::Tick))]
     } else {
         Vec::new()
     }
+}
+
+/// Each time Giveaway Joiner may have giveaways to tell of.
+fn giveaways_seen() -> impl iced::futures::Stream<Item = ()> {
+    iced::futures::stream::unfold((), |()| async {
+        mq9_auto::seen_waiting().await;
+        Some(((), ()))
+    })
 }
 
 fn notice(app: &mut App, words: String) -> Task<Message> {

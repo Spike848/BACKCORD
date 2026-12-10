@@ -455,6 +455,8 @@ static PROGRESS: Mutex<Progress> = Mutex::new(Progress {
 static WAKE_DIRECT: Notify = Notify::const_new();
 /// Hop On's pages, for the window to open.
 static HOPS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Wakes the window when a page joins [`HOPS`].
+static WAKE_HOPS: Notify = Notify::const_new();
 
 /// Changes what the automations are set to.
 pub fn configure(change: impl FnOnce(&mut Config)) {
@@ -1014,10 +1016,7 @@ pub(super) fn note(world: &impl World, event: &Event, data: &Value) {
     let (now, acts): (Vec<Act>, Vec<Act>) = acts.into_iter().partition(Act::direct);
     for act in now {
         match act {
-            Act::Open(url) => HOPS
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .push(url),
+            Act::Open(url) => keep_hop(url),
             act => {
                 DIRECT
                     .lock()
@@ -1266,6 +1265,20 @@ pub fn take_hops() -> Vec<String> {
     std::mem::take(&mut *HOPS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
 }
 
+/// Keeps a page Hop On matched for the window, and wakes it.
+fn keep_hop(url: String) {
+    HOPS.lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push(url);
+    WAKE_HOPS.notify_one();
+}
+
+/// Returns once a page for Hop On may be waiting ([`take_hops`]): the
+/// window waits on it rather than looking twice a second.
+pub async fn hops_waiting() {
+    WAKE_HOPS.notified().await;
+}
+
 /// A step that only finds the steps to do.
 fn fetches(act: &Act) -> bool {
     matches!(act, Act::KickAll { .. } | Act::Purge { .. })
@@ -1386,6 +1399,24 @@ mod tests {
     use super::*;
 
     const ME: &str = "100000000000000001";
+
+    #[test]
+    fn a_hop_kept_wakes_the_window_waiting_for_it() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .expect("runtime");
+        let url = "https://example.com/hop-wakes".to_owned();
+        runtime.block_on(async {
+            let waiting = tokio::spawn(hops_waiting());
+            keep_hop(url.clone());
+            tokio::time::timeout(std::time::Duration::from_secs(5), waiting)
+                .await
+                .expect("woken")
+                .expect("waited");
+        });
+        assert!(take_hops().contains(&url));
+    }
 
     struct Fake {
         voice: Option<String>,
