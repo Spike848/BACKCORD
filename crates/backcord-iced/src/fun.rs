@@ -232,11 +232,7 @@ pub fn pressed(app: &mut App, key: fun_sounds::Key) {
         return;
     };
     let samples = fun_sounds::key_sound(switch(&app.layout.prefs), key, app.fun.clicks);
-    backcord_core::sounds::play_made(
-        samples,
-        volume,
-        app.client.state().voice.speaker.as_deref(),
-    );
+    backcord_core::sounds::play_made(samples, volume, app.client.state().voice.speaker.as_deref());
 }
 
 /// Keyboard Sounds' switch or volume chosen in its dialog: a few keys of it,
@@ -602,7 +598,11 @@ mod tests {
         assert_eq!(super::key_of(3, "abc\n", 4), Some(Key::Enter));
         assert_eq!(super::key_of(4, "abc", 3), Some(Key::Backspace));
         assert_eq!(super::key_of(1, "", 0), Some(Key::Backspace));
-        assert_eq!(super::key_of(12, "", 0), None, "the text cleared after sending");
+        assert_eq!(
+            super::key_of(12, "", 0),
+            None,
+            "the text cleared after sending"
+        );
         assert_eq!(super::key_of(3, "abd", 3), None);
     }
 

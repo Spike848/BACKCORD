@@ -2960,16 +2960,22 @@ impl<'a> Page<'a> {
                     .view(theme),
                     form::note(
                         theme,
-                        tr("Each choice plays as it's picked. 100% is as loud as the message sound."),
+                        tr(
+                            "Each choice plays as it's picked. 100% is as loud as the message sound.",
+                        ),
                     ),
                     form::note(
                         theme,
-                        tr("Switch recordings: Keyboard sounds from Mechvibes (https://mechvibes.com), by Hai Nguyen, CC BY 4.0."),
+                        tr(
+                            "Switch recordings: Keyboard sounds from Mechvibes (https://mechvibes.com), by Hai Nguyen, CC BY 4.0.",
+                        ),
                     ),
                 ];
                 (
                     tr("Keyboard Sounds"),
-                    tr("Plays a key's sound as you write in the composer: a letter's, the space bar's, Enter's and Backspace's, each press and release a little different."),
+                    tr(
+                        "Plays a key's sound as you write in the composer: a letter's, the space bar's, Enter's and Backspace's, each press and release a little different.",
+                    ),
                     options,
                 )
             }

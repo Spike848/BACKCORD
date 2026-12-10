@@ -291,7 +291,10 @@ fn decode_clips(recording: &[u8]) -> Option<Clips> {
             trimmed(&mono[start..end])
         })
         .collect();
-    clips.iter().all(|clip| !clip.is_empty()).then(|| std::sync::Arc::new(clips))
+    clips
+        .iter()
+        .all(|clip| !clip.is_empty())
+        .then(|| std::sync::Arc::new(clips))
 }
 
 #[cfg(not(feature = "discord"))]
@@ -302,7 +305,9 @@ fn decode_clips(_: &[u8]) -> Option<Clips> {
 /// A slot's sound without the quiet around it: from a millisecond before
 /// it's heard to its last audible sample.
 fn trimmed(slot: &[f32]) -> Vec<f32> {
-    let peak = slot.iter().fold(0.0f32, |most, sample| most.max(sample.abs()));
+    let peak = slot
+        .iter()
+        .fold(0.0f32, |most, sample| most.max(sample.abs()));
     if peak <= 0.0 {
         return Vec::new();
     }
@@ -365,9 +370,16 @@ mod tests {
     /// Loudness, brightness (zero crossings a second) and length of a
     /// stereo sound's left channel.
     fn traits(samples: &[i16]) -> (f32, f32, f32) {
-        let left: Vec<f32> = samples.iter().step_by(2).map(|s| f32::from(*s) / 32768.0).collect();
+        let left: Vec<f32> = samples
+            .iter()
+            .step_by(2)
+            .map(|s| f32::from(*s) / 32768.0)
+            .collect();
         let energy = (left.iter().map(|s| s * s).sum::<f32>() / left.len() as f32).sqrt();
-        let crossings = left.windows(2).filter(|pair| (pair[0] < 0.0) != (pair[1] < 0.0)).count();
+        let crossings = left
+            .windows(2)
+            .filter(|pair| (pair[0] < 0.0) != (pair[1] < 0.0))
+            .count();
         let seconds = left.len() as f32 / RATE as f32;
         (energy, crossings as f32 / seconds, seconds)
     }
@@ -379,7 +391,10 @@ mod tests {
             assert_eq!(Switch::from_index(switch.index()), switch);
             let letter = key_sound(switch, Key::Letter, 7);
             assert!(!letter.is_empty() && letter.len() % 2 == 0, "{switch:?}");
-            assert!(letter.len() < RATE as usize * 2, "{switch:?}: under a second");
+            assert!(
+                letter.len() < RATE as usize * 2,
+                "{switch:?}: under a second"
+            );
             if switch != Switch::Classic {
                 assert!(clips(switch).is_some(), "{switch:?}'s recording decodes");
                 // Space and Enter have their own recordings.
@@ -388,7 +403,9 @@ mod tests {
                 assert_ne!(key_sound(switch, Key::Backspace, 7), letter, "{switch:?}");
             }
             // Several letters together, as typing sounds.
-            let typed: Vec<i16> = (0..12).flat_map(|seed| key_sound(switch, Key::Letter, seed)).collect();
+            let typed: Vec<i16> = (0..12)
+                .flat_map(|seed| key_sound(switch, Key::Letter, seed))
+                .collect();
             heard.push((switch, traits(&typed)));
         }
         for (at, (a, (ea, za, la))) in heard.iter().enumerate() {
@@ -400,7 +417,10 @@ mod tests {
             }
         }
         // Each press differs a little.
-        assert_ne!(key_sound(Switch::Blue, Key::Letter, 1), key_sound(Switch::Blue, Key::Letter, 2));
+        assert_ne!(
+            key_sound(Switch::Blue, Key::Letter, 1),
+            key_sound(Switch::Blue, Key::Letter, 2)
+        );
         // Classic is the click it always was.
         assert_eq!(key_sound(Switch::Classic, Key::Space, 3), key_click(3));
     }

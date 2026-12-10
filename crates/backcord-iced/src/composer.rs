@@ -1249,7 +1249,8 @@ pub fn field_menu(app: &mut App, which: Writing, edit: MenuEdit) -> Task<Message
 /// suggestions. A draft changed tells the room this account is typing (the
 /// core's).
 pub fn edited(app: &mut App, which: Writing, text: String, caret: usize) {
-    let before = matches!(which, Writing::Draft).then(|| app.client.state().draft().chars().count());
+    let before =
+        matches!(which, Writing::Draft).then(|| app.client.state().draft().chars().count());
     crate::fun::typed(app, before, &text, caret);
     // A custom emoji's name closed with its colon becomes the emoji.
     if text

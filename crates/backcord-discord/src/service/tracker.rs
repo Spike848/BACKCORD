@@ -3537,7 +3537,8 @@ mod tests {
 
     #[test]
     fn every_presence_says_where_its_person_is_online() {
-        let ready = json!({"user": {"id": "1", "username": "me"}, "users": [], "private_channels": []});
+        let ready =
+            json!({"user": {"id": "1", "username": "me"}, "users": [], "private_channels": []});
         let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
         tracker.apply(
             &Event::ReadySupplemental,

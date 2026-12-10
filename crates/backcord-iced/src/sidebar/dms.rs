@@ -73,8 +73,8 @@ impl<'a> super::View<'a> {
         }
         // Platform Indicators: where the person of a DM is online.
         if let Some(platforms) = room
-                .person
-                .as_deref()
+            .person
+            .as_deref()
             .and_then(|user| self.cx.platforms(user, 14, opacity))
         {
             name = name.push(platforms);
