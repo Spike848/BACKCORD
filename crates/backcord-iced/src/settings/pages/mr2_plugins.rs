@@ -148,14 +148,10 @@ pub fn apply(prefs: &mut Prefs) {
         .trim()
         .trim_matches('"')
         .to_owned();
-    let said = if eyes && !picture.is_empty() {
-        match mr2_eyes::set_picture(Some(std::path::Path::new(&picture))) {
-            Ok(()) => String::new(),
-            Err(error) => t(error),
-        }
-    } else {
-        let _ = mr2_eyes::set_picture(None);
-        String::new()
+    let chosen = (eyes && !picture.is_empty()).then(|| std::path::Path::new(&picture));
+    let said = match mr2_eyes::set_picture(chosen) {
+        Ok(()) => String::new(),
+        Err(error) => t(error),
     };
     prefs.mr2_text.insert(mr2::EYES_SAID.to_owned(), said);
     mr2_youtube::set(is_on(prefs, Mr2::YoutubeAdBlock));
