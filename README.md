@@ -68,7 +68,7 @@ Discord non vuole che tu faccia, e si accendono con un clic da **Impostazioni �
   camera virtuale, bitrate a piacere, scrittura finta e invisibile, azioni di massa…
 - **Plug-in tuoi**: carica plug-in in Luau scritti da te o da altri.
 
-## 🧰 Tutte le funzioni (558)
+## 🧰 Tutte le funzioni (561)
 
 Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 
@@ -121,7 +121,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Nitro finto** | Ti fa scegliere emoji e sticker di qualsiasi server senza Nitro: quelli che non puoi usare vengono inviati come link alle loro immagini, e i link di questo tipo che ricevi si vedono come emoji. |
 | **Badge spoofer** | Mostra sul tuo profilo i badge di Discord che scegli, come se li avessi. |
 | **Decorazione locale** | Indossa gratis qualsiasi decorazione avatar del Negozio, visibile solo a te in BACKCORD: apri una decorazione nel Negozio e scegli Indossa solo per me. |
-| **Emula piattaforme** | Mostra accanto ai nomi le piattaforme da cui le persone sono online, colorate secondo il loro stato, e sceglie la piattaforma su cui Discord ti vede. |
+| **Emula piattaforme** | Sceglie la piattaforma su cui Discord ti vede online (computer, telefono o web), come se usassi quel client. |
 | **Auto-smuta** | Quando un server ti silenzia o ti toglie l'audio in un canale vocale dove puoi silenziare e togliere l'audio ai membri, lo annulla subito. |
 | **Anti-disconnessione** | Rientra subito nel canale vocale da cui sei stato disconnesso, se esiste ancora e hai il permesso di entrarci. |
 | **Anti-cambio nickname** | Quando qualcun altro cambia il tuo nickname in un server dove puoi cambiarlo tu, lo rimette subito com'era. |
@@ -208,6 +208,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Scarica video** | Aggiunge "Scarica video" al menu dei link nei messaggi: YouTube, TikTok, Instagram, X e tutti i siti che yt-dlp conosce, salvati in Download. |
 | **Copia tutto** | Aggiunge Copia nome, Copia username e Copia stato al menu delle persone, per il testo che Discord non lascia selezionare. |
 | **Amici che scrivono** | La lista amici mostra chi ti sta scrivendo in DM, al posto del suo stato. |
+| **Indicatori piattaforma** | Accesi di serie: accanto ai nomi in chat, nella lista membri, nei DM, tra gli amici e in vocale le piattaforme da cui le persone sono online (computer, telefono, web), colorate secondo il loro stato, anche per chi incontri solo nei server. |
 
 </details>
 
@@ -454,6 +455,8 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Colori dallo sfondo** | Prende il colore principale della finestra e una tinta dei fondi dallo sfondo, come fa Material You: quello del desktop, l'immagine di sfondo di BACKCORD o un file di colori di Matugen. |
 | **Materiale della finestra** | Lascia vedere attraverso i fondi della finestra il materiale Mica, Acrilico o Tabbed di Windows 11, sfocato da ciò che c'è dietro. |
 | **Zoom per account** | Ogni account ha il suo zoom: cambiando account torna il livello che avevi impostato l'ultima volta con quello. |
+| **Disposizione libera** | Disponi la finestra (Impostazioni, Aspetto): lista server e lista canali a sinistra o a destra, insieme o separate, il pannello account in basso o in alto e il pannello vocale attaccato o staccato dalla parte opposta. Si vede subito, resta salvata e Ripristina torna alla disposizione di sempre. |
+| **Icone personalizzate** | Ogni icona di BACKCORD si può sostituire con un'immagine tua, PNG, JPG, WebP o GIF e PNG animati: ridimensionata e centrata da sola, animata se lo è l'immagine. Ripristina una icona o tutte. |
 
 </details>
 
@@ -852,7 +855,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Altri comandi** | Aggiunge /google, /ddg, /spaceout, /starify, /reverse, /mock, /vaporwave e /lenny: scritti nella barra, Invio manda ciò che ricavano dal tuo testo. |
 | **Auto Vaporwave** | Ogni messaggio che invii va in lettere ａ　ｌａｒｇｈｅｚｚａ　ｐｉｅｎａ; link, menzioni ed emoji restano come sono. |
 | **Inviato dal mio Uname** | Firma ogni messaggio che invii su Discord con una riga piccola sotto: il tuo nome utente e il sistema da cui scrivi. |
-| **Suoni tastiera** | Riproduce un leggero clic di tasto mentre scrivi nel compositore, al volume del suono dei messaggi. |
+| **Suoni tastiera** | Suoni di tasti veri mentre scrivi, con lo switch scelto da un menu: Classico, Blu, Marroni, Rossi, Neri, Topre, Crystal Purple e Oreo (registrazioni di Mechvibes, CC BY 4.0). Barra spaziatrice, Invio e Cancella hanno il loro suono; anteprima e volume fino al 200%, nessun costo quando è spento. |
 | **Moyai** | Riproduce un boom profondo quando un nuovo messaggio di qualcuno nella chat aperta contiene 🗿. |
 | **Suoni a comando** | Riproduce un rintocco quando un nuovo messaggio di qualcuno nella chat aperta contiene una delle parole o emoji che scegli. |
 | **Animalese** | Borbotta ogni nuovo messaggio degli altri nella chat aperta, nell'animalese di Animal Crossing: un breve bip per ogni lettera. |
