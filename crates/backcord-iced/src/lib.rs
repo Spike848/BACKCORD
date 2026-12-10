@@ -66,6 +66,7 @@ mod mq1;
 mod mq10;
 mod mq10_pad;
 mod mq11;
+mod mr2;
 mod mq1_lens;
 mod mq1_markup;
 mod mq2;

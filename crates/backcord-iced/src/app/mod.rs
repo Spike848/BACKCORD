@@ -403,6 +403,7 @@ impl App {
         crate::settings::apply_server_plugins(&layout.prefs);
         crate::settings::mp4_plugins::apply(&layout.prefs);
         crate::settings::mq7_plugins::apply(&layout.prefs);
+        crate::settings::mr2_plugins::apply(&mut layout.prefs);
         backcord_core::extras::set_account_windows(layout.prefs.account_windows.unwrap_or(false));
         backcord_core::extras::set_reveal_links(layout.prefs.reveal_links.unwrap_or(false));
         crate::highlight::set_on(layout.prefs.code_colours.unwrap_or(true));
@@ -864,6 +865,7 @@ impl App {
             Message::Mq9(event) => crate::mq9::update(self, event),
             Message::Mq10(event) => crate::mq10::update(self, event),
             Message::Mq11(event) => crate::mq11::update(self, event),
+            Message::Mr2(event) => crate::mr2::update(self, event),
             Message::StatusPlugins(event) => crate::status_plugins::update(self, event),
             Message::Mp4Voice(event) => crate::mp4_voice::update(self, event),
             Message::RiskyNotice(notice) => {

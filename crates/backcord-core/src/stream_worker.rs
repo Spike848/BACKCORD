@@ -564,6 +564,9 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
             clips,
         } => {
             let fps = fps.clamp(1, 60);
+            // Hide My Eyes and Share to a Browser, as the window has them.
+            crate::mr2_eyes::from_env();
+            let _web = crate::mr2_webshare::serve_for_share();
             let media = media.and_then(|path| {
                 stream_media::Mix::open(&path)
                     .inspect_err(|error| {
@@ -785,6 +788,13 @@ impl Sink {
             picture
         };
         let (width, height) = (picture.width(), picture.height());
+        // Share to a Browser: a smaller copy for whoever watches its link.
+        if let Some((small_width, small_height)) = crate::mr2_webshare::wanted(width, height) {
+            let small = picture.scale(small_width as i32, small_height as i32);
+            let mut rgba = vec![0; (small_width * small_height * 4) as usize];
+            to_rgba(&small, &mut rgba, Colours::of_stream(height));
+            crate::mr2_webshare::offer(small_width, small_height, rgba);
+        }
         let thumbnail_due = self.preview_due.is_some_and(|due| due <= Instant::now());
         let drawn = self
             .previewed
@@ -2274,6 +2284,15 @@ impl Worker {
             .stderr(crate::logging::for_worker());
         if crate::picture::wakes_for_frames() {
             command.env(FRAME_LINES, "1");
+        }
+        // Share to a Browser and Hide My Eyes, as the window has them.
+        if matches!(job, Job::Share { .. }) {
+            if let Some(config) = crate::mr2_webshare::for_worker() {
+                command.env(crate::mr2_webshare::ENV, config);
+            }
+            if crate::mr2_eyes::on() {
+                command.env(crate::mr2_eyes::ENV, "1");
+            }
         }
         let mut child = command
             .spawn()

@@ -610,6 +610,7 @@ mod mp6;
 mod mq1;
 mod mq10;
 mod mq11;
+mod mr2;
 mod mq2;
 mod mq3;
 mod mq4;

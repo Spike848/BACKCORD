@@ -136,6 +136,9 @@ pub fn open(window: &dyn backcord_iced::Window, page: WebPage) -> bool {
                 .unwrap_or_else(|_| Response::new(Cow::Borrowed(NONE)))
         })
         .with_url(PAGE)
+        // YouTube Ad Block (`backcord_core::mr2_youtube`): in each of
+        // YouTube's frames as it starts, while it's on; nothing while off.
+        .with_initialization_script(backcord_core::mr2_youtube::frame_script().unwrap_or_default())
         .with_autoplay(true)
         .with_focused(false)
         .with_background_color((0, 0, 0, 255))

@@ -126,6 +126,8 @@ impl WebVideo {
             Site::TikTok => TIKTOK_SOUND,
             _ => "",
         };
+        // YouTube Ad Block: where the video plays when YouTube won't.
+        let elsewhere = crate::mr2_youtube::page_script(self);
         format!(
             "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\
              <meta name=\"referrer\" content=\"strict-origin-when-cross-origin\">\
@@ -133,7 +135,7 @@ impl WebVideo {
              iframe{{border:0;width:100%;height:100%;display:block}}</style></head><body>\
              <iframe src=\"{}\" allow=\"autoplay; encrypted-media; fullscreen; picture-in-picture\" \
              allowfullscreen referrerpolicy=\"strict-origin-when-cross-origin\"></iframe>\
-             {script}</body></html>",
+             {script}{elsewhere}</body></html>",
             self.player()
         )
     }

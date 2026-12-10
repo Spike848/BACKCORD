@@ -1,0 +1,313 @@
+//! What the plugins of `settings/pages/mr2_plugins.rs` do in the window:
+//! Share to a Browser's link buttons, and Page Preview's button and card
+//! under a message's links. Hide My Eyes, Share to a Browser's server and
+//! YouTube Ad Block work in the core (`backcord_core::mr2_*`), set by
+//! `mr2_plugins::apply`.
+
+use std::{cell::RefCell, collections::HashMap, sync::Arc};
+
+use backcord_core::{
+    backcord_discord::plugin_fetch,
+    chat::ChatMessage,
+    mr2_page::{self, PagePreview},
+};
+use backcord_iced_kit::i18n::{t, tr};
+use iced::{
+    Alignment, Border, Element, Length, Point, Task,
+    widget::{button, column, container, image::Handle, row, text},
+};
+
+use crate::{
+    app::{App, Message},
+    controls,
+    ctx::Ctx,
+    pictures::Icon,
+    settings::mr2_plugins::{self as plugins, Mr2},
+};
+
+/// What Hide My Eyes' dialog says of the picture chosen, for the moment.
+pub const EYES_SAID: &str = "~eyes_said";
+/// The most links of a message with a Preview Page button, and the most
+/// pages kept read while BACKCORD runs.
+const LINKS: usize = 3;
+const KEPT: usize = 40;
+/// The widest a card is.
+const WIDEST: f32 = 440.0;
+
+#[derive(Clone, Debug)]
+pub enum Event {
+    /// Words to the clipboard.
+    Copy(String),
+    /// Share to a Browser: a new key, so the old link stops working.
+    NewKey,
+    /// Page Preview: a link's page read, or its card closed.
+    Preview(String),
+    /// A page read.
+    PageCame(String, Result<Page, String>),
+}
+
+/// A page as its card shows it.
+#[derive(Clone, Debug)]
+pub struct Page {
+    pub preview: PagePreview,
+    pub picture: Option<Handle>,
+}
+
+/// A link's page, as it goes.
+enum Shown {
+    Reading,
+    Read(Arc<Page>),
+    Failed(String),
+}
+
+thread_local! {
+    /// The pages asked for, by link: the window's, until BACKCORD closes.
+    static PAGES: RefCell<HashMap<String, Shown>> = RefCell::new(HashMap::new());
+}
+
+pub fn update(app: &mut App, event: Event) -> Task<Message> {
+    match event {
+        Event::Copy(words) => iced::clipboard::write(words),
+        Event::NewKey => {
+            let prefs = &mut app.layout.prefs;
+            prefs.mr2_text.insert(
+                plugins::SHARE_KEY.to_owned(),
+                backcord_core::mr2_webshare::new_key(),
+            );
+            plugins::keep_text(app.client.root(), &app.layout.prefs);
+            plugins::apply(&mut app.layout.prefs);
+            app.sync()
+        }
+        Event::Preview(link) => {
+            if !plugins::is_on(&app.layout.prefs, Mr2::PagePreview) {
+                return Task::none();
+            }
+            let ask = PAGES.with_borrow_mut(|pages| {
+                match pages.get(&link) {
+                    Some(Shown::Reading) => return false,
+                    Some(_) => {
+                        pages.remove(&link);
+                        return false;
+                    }
+                    None => {}
+                }
+                if pages.len() >= KEPT {
+                    pages.retain(|_, shown| matches!(shown, Shown::Reading));
+                }
+                pages.insert(link.clone(), Shown::Reading);
+                true
+            });
+            if !ask {
+                return Task::none();
+            }
+            Task::perform(read(link.clone()), move |came| {
+                Message::Mr2(Event::PageCame(link, came))
+            })
+        }
+        Event::PageCame(link, came) => {
+            PAGES.with_borrow_mut(|pages| {
+                // Closed while it was read.
+                if !pages.contains_key(&link) {
+                    return;
+                }
+                let shown = match came {
+                    Ok(page) => Shown::Read(Arc::new(page)),
+                    Err(error) => Shown::Failed(error),
+                };
+                pages.insert(link, shown);
+            });
+            Task::none()
+        }
+    }
+}
+
+/// The address a link's page is read from: over HTTPS, as BACKCORD reads
+/// nothing over plain HTTP.
+pub fn address(link: &str) -> String {
+    match link.strip_prefix("http://") {
+        Some(rest) => format!("https://{rest}"),
+        None => link.to_owned(),
+    }
+}
+
+/// Reads `link`'s page, and its picture.
+async fn read(link: String) -> Result<Page, String> {
+    let address = address(&link);
+    let bytes = plugin_fetch::get_up_to(address.clone(), mr2_page::PAGE_BYTES).await?;
+    let html = String::from_utf8_lossy(&bytes).into_owned();
+    let preview = mr2_page::read(&html, &address);
+    let picture = match preview.picture.clone() {
+        Some(picture) => match plugin_fetch::get_up_to(picture, mr2_page::PICTURE_BYTES).await {
+            Ok(bytes) => tokio::task::spawn_blocking(move || mr2_page::picture(&bytes))
+                .await
+                .ok()
+                .flatten()
+                .map(|(width, height, rgba)| Handle::from_rgba(width, height, rgba)),
+            Err(_) => None,
+        },
+        None => None,
+    };
+    Ok(Page { preview, picture })
+}
+
+/// The links of `message` whose page can be previewed: web links in its
+/// words, and its HTML files.
+pub fn links(message: &ChatMessage) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    let words = message.body.split_whitespace().map(|word| {
+        word.trim_matches(['<', '>', '(', ')', '[', ']', '"', '\'', ','])
+    });
+    for word in words {
+        if mr2_page::previewable(word) && !found.iter().any(|link| link == word) {
+            found.push(word.to_owned());
+        }
+    }
+    for attachment in &message.attachments {
+        let name = attachment.name.to_ascii_lowercase();
+        if (name.ends_with(".html") || name.ends_with(".htm"))
+            && let Some(url) = &attachment.url
+            && url.starts_with("https://")
+        {
+            found.push(url.to_string());
+        }
+    }
+    found.truncate(LINKS);
+    found
+}
+
+/// What Page Preview draws under `message`: a button for each link, or
+/// its page's card.
+pub fn under<'a>(ctx: Ctx<'a>, message: &'a ChatMessage) -> Vec<Element<'a, Message>> {
+    if !plugins::is_on(&ctx.layout.prefs, Mr2::PagePreview)
+        || message.deleted
+        || message.notice.is_some()
+    {
+        return Vec::new();
+    }
+    let theme = ctx.look.theme;
+    PAGES.with_borrow(|pages| {
+        links(message)
+            .into_iter()
+            .map(|link| match pages.get(&link) {
+                None => {
+                    let host = mr2_page::host(&link).unwrap_or_default().to_owned();
+                    button(
+                        row![
+                            ctx.look.glyph(Icon::Link, 14, theme.link),
+                            text(t(format!("Preview Page: {host}"))).size(13)
+                        ]
+                        .spacing(4)
+                        .align_y(Alignment::Center),
+                    )
+                    .padding(0)
+                    .on_press(Message::Mr2(Event::Preview(link)))
+                    .style(controls::ink_style(theme.link, theme.text))
+                    .into()
+                }
+                Some(Shown::Reading) => text(tr("Reading the page…"))
+                    .size(13)
+                    .color(theme.muted)
+                    .into(),
+                Some(Shown::Failed(error)) => row![
+                    text(t(format!("The page couldn't be read: {}", t(error.clone()))))
+                        .size(13)
+                        .color(theme.muted),
+                    close(ctx, link),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .into(),
+                Some(Shown::Read(page)) => card(ctx, link, page),
+            })
+            .collect()
+    })
+}
+
+fn close<'a>(ctx: Ctx<'a>, link: String) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    button(text(tr("Close")).size(12))
+        .padding(0)
+        .on_press(Message::Mr2(Event::Preview(link)))
+        .style(controls::ink_style(theme.link, theme.text))
+        .into()
+}
+
+/// A page's card: its site, title, picture, description and paragraphs.
+fn card<'a>(ctx: Ctx<'a>, link: String, page: &Page) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let preview = &page.preview;
+    let mut lines = column![].spacing(6);
+    lines = lines.push(
+        row![
+            text(preview.site.clone())
+                .size(12)
+                .color(theme.muted)
+                .width(Length::Fill),
+            close(ctx, link.clone()),
+        ]
+        .align_y(Alignment::Center),
+    );
+    let title = if preview.title.is_empty() {
+        link.clone()
+    } else {
+        preview.title.clone()
+    };
+    lines = lines.push(
+        button(text(title).size(15).font(iced::Font {
+            weight: iced::font::Weight::Bold,
+            ..iced::Font::DEFAULT
+        }))
+        .padding(0)
+        .on_press(Message::Link(link, Point::ORIGIN))
+        .style(controls::ink_style(theme.link, theme.text)),
+    );
+    if let Some(picture) = &page.picture {
+        lines = lines.push(iced::widget::image(picture.clone()).width(Length::Shrink));
+    }
+    if !preview.description.is_empty() {
+        lines = lines.push(text(preview.description.clone()).size(13).color(theme.text));
+    }
+    for paragraph in &preview.paragraphs {
+        lines = lines.push(text(paragraph.clone()).size(13).color(theme.secondary));
+    }
+    if preview.description.is_empty() && preview.paragraphs.is_empty() {
+        lines = lines.push(
+            text(tr("The page has no words to show: it may be made by its scripts."))
+                .size(13)
+                .color(theme.muted),
+        );
+    }
+    container(lines)
+        .padding(10)
+        .max_width(WIDEST)
+        .style(move |_| container::Style {
+            background: Some(theme.raised.into()),
+            border: Border {
+                color: theme.link,
+                width: 0.0,
+                radius: 6.0.into(),
+            },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// Puts a page in as read, for the tests.
+#[cfg(test)]
+pub fn set_read(link: &str, preview: PagePreview) {
+    PAGES.with_borrow_mut(|pages| {
+        pages.insert(
+            link.to_owned(),
+            Shown::Read(Arc::new(Page {
+                preview,
+                picture: None,
+            })),
+        );
+    });
+}
+
+/// Whether `link`'s page is being read, for the tests.
+#[cfg(test)]
+pub fn reading(link: &str) -> bool {
+    PAGES.with_borrow(|pages| matches!(pages.get(link), Some(Shown::Reading)))
+}

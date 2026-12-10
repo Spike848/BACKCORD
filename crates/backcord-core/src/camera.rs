@@ -323,6 +323,8 @@ impl Camera {
     pub fn open_at(id: Option<&str>, size: Size, sink: Sink) -> Result<Self> {
         // Camera Image: its exposure and saturation, on every picture.
         let sink = crate::mq7_camera::adjusting(sink);
+        // Hide My Eyes: the eyes covered, before the exposure is changed.
+        let sink = crate::mr2_eyes::hiding(sink);
         if let Some(file) = virtual_file() {
             return Self::virtual_camera(&file, size, sink);
         }
