@@ -104,8 +104,8 @@ pub fn id_order(a: &str, b: &str) -> std::cmp::Ordering {
     a.len().cmp(&b.len()).then_with(|| a.cmp(b))
 }
 
-/// `text` in parts of at most `limit` characters, cut at a line's end or
-/// a space where there's one in the second half; no empty parts.
+/// `text` in parts of at most `limit` characters, cut at a line's end
+/// where there's one, else at a space in the second half; no empty parts.
 pub fn split(text: &str, limit: usize) -> Vec<String> {
     let mut parts = Vec::new();
     let mut rest = text.trim();
@@ -121,8 +121,8 @@ pub fn split(text: &str, limit: usize) -> Vec<String> {
         let window = &rest[..end];
         let cut = window
             .rfind('\n')
-            .or_else(|| window.rfind(' '))
-            .filter(|at| *at >= end / 2)
+            .filter(|at| *at > 0)
+            .or_else(|| window.rfind(' ').filter(|at| *at >= end / 2))
             .unwrap_or(end);
         let (part, next) = rest.split_at(cut);
         let part = part.trim_end();
