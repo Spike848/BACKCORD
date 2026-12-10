@@ -44,6 +44,12 @@ pub(super) fn customize<'a>(
     let group = |title: &'a str, body: Element<'a, Message>| {
         column![elide(title).size(14).font(SEMIBOLD).color(theme.text), body].spacing(8)
     };
+    // What BACKCORD alone shows, which saving doesn't send, says so.
+    let local_note = |note: &'static str| {
+        text(backcord_iced_kit::i18n::tr(note))
+            .size(12)
+            .color(theme.muted)
+    };
     // The account's nameplate fills its tile, still and as strong as
     // under the pointer, with the avatar and name over it, as the
     // account card composes it; without one, the empty row and add.
@@ -291,11 +297,23 @@ pub(super) fn customize<'a>(
     ]
     .spacing(6)
     .align_y(Alignment::Center);
+    let mut decorations = column![row![avatar, decoration].spacing(8)].spacing(6);
+    if local_decoration(ctx) {
+        decorations = decorations.push(local_note(
+            "Local Decoration: only visible to you, Discord isn't told.",
+        ));
+    }
+    let mut badges = column![badges].spacing(6);
+    if spoofs_badges(&shown.look.spoofer) {
+        badges = badges.push(local_note(
+            "Badge Spoofer's badges: only visible to you, Discord isn't told.",
+        ));
+    }
     let list = column![
         group(backcord_iced_kit::i18n::tr("Nameplate"), nameplate),
         group(
             backcord_iced_kit::i18n::tr("Avatar & Decorations"),
-            row![avatar, decoration].spacing(8).into()
+            decorations.into()
         ),
         banner_group,
         group(
@@ -303,7 +321,7 @@ pub(super) fn customize<'a>(
             row![effect, frame].spacing(8).into()
         ),
         column![style_title, style].spacing(8),
-        group(backcord_iced_kit::i18n::tr("Badges"), badges),
+        group(backcord_iced_kit::i18n::tr("Badges"), badges.into()),
     ]
     .spacing(16)
     .padding(16);
@@ -339,6 +357,27 @@ pub(super) fn customize<'a>(
             ..Default::default()
         })
         .into()
+}
+
+/// Whether Local Decoration (Extra Features) puts a decoration on this
+/// account that only this window shows.
+fn local_decoration(ctx: crate::ctx::Ctx<'_>) -> bool {
+    let prefs = &ctx.layout.prefs;
+    prefs.local_decoration_on.unwrap_or(false)
+        && prefs
+            .local_decoration
+            .as_deref()
+            .is_some_and(|sku| sku.parse::<u64>().is_ok())
+}
+
+/// Whether Badge Spoofer changes the badges the profile shows here.
+pub(super) fn spoofs_badges(spoofer: &backcord_core::badge_spoofer::BadgeSpoofer) -> bool {
+    spoofer.on
+        && (spoofer.badges != 0
+            || spoofer.house != 0
+            || spoofer.nitro != 0
+            || spoofer.boost != 0
+            || !spoofer.keep_real)
 }
 
 /// Nitro's offer pinned at the column's foot, as Discord's: a lock, what

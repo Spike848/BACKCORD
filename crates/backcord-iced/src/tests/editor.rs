@@ -9,7 +9,7 @@ use backcord_core::{
 };
 use iced::keyboard::{Key, key};
 
-use super::{centred_in_button, change, interact, preview, shows};
+use super::{centred_in_button, change, interact, present, preview, shows};
 use crate::{
     app::{App, Message},
     profile::{Event, editor::Event as EditorEvent},
@@ -691,4 +691,33 @@ fn a_field_written_in_the_new_layout_is_saved() {
     let core = app.client.state().profile_editor.clone().expect("open");
     assert!(core.saving);
     assert_eq!(core.pronouns, "they/them");
+}
+
+#[test]
+fn what_only_this_window_shows_says_so_in_the_styles_column() {
+    let local_decoration = "Local Decoration: only visible to you, Discord isn't told.";
+    let spoofed = "Badge Spoofer's badges: only visible to you, Discord isn't told.";
+    let mut app = open();
+    assert!(!shows(&app, local_decoration) && !present(&app, spoofed));
+    app.layout.prefs.local_decoration_on = Some(true);
+    app.layout.prefs.local_decoration = Some("1500000000000000003".into());
+    change(&mut app, |state| {
+        state.badge_spoofer = backcord_core::badge_spoofer::BadgeSpoofer {
+            on: true,
+            badges: 1,
+            ..backcord_core::badge_spoofer::BadgeSpoofer::OFF
+        };
+    });
+    assert!(shows(&app, local_decoration), "Local Decoration says so");
+    // The badges are at the column's foot, which scrolls.
+    assert!(present(&app, spoofed), "Badge Spoofer says so");
+    // Turned on with nothing to show, neither says anything.
+    app.layout.prefs.local_decoration = None;
+    change(&mut app, |state| {
+        state.badge_spoofer = backcord_core::badge_spoofer::BadgeSpoofer {
+            on: true,
+            ..backcord_core::badge_spoofer::BadgeSpoofer::OFF
+        };
+    });
+    assert!(!shows(&app, local_decoration) && !present(&app, spoofed));
 }

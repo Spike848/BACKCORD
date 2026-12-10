@@ -822,3 +822,101 @@ fn a_bios_emoji_are_written_by_name_and_saved_as_discord_has_them() {
         "the bio's own emoji and any server's go out in Discord's form"
     );
 }
+
+/// A collectible worn from the editor shows in its preview once Discord
+/// has it: the profile read again replaces what Discord had, and what's
+/// written stays.
+#[test]
+#[cfg(feature = "discord")]
+fn a_collectible_worn_shows_in_the_editor_and_whats_written_stays() {
+    use chat::{Collectible, CollectibleKind, OwnProfile, Wardrobe};
+    let mut app = discord_server();
+    app.state.discord_user = Some("1".into());
+    app.dispatch(Action::EditProfile);
+    let profile = |decoration: Option<&str>| OwnProfile {
+        name: "Alice".into(),
+        fallback: chat::Profile {
+            name: "Alice".into(),
+            decoration: decoration.map(Arc::from),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    app.apply(Event::OwnProfile {
+        server: None,
+        result: Ok(profile(None)),
+    });
+    app.dispatch(Action::OpenWardrobe);
+    app.apply(Event::Wardrobe(Wardrobe::Loaded {
+        owned: vec![Collectible {
+            kind: CollectibleKind::Decoration,
+            sku: "7".into(),
+            product: "7".into(),
+            name: "Wisp".into(),
+            picture: Some("wisp.png".into()),
+            frame: Vec::new(),
+        }],
+        shop: Vec::new(),
+    }));
+    app.dispatch(Action::WriteProfile {
+        field: ProfileText::Pronouns,
+        text: "she/her".into(),
+    });
+    assert!(matches!(
+        app.dispatch(Action::Wear {
+            kind: CollectibleKind::Decoration,
+            sku: Some("7".into()),
+        })
+        .as_slice(),
+        [Effect::Backend(Command::Discord(
+            DiscordCommand::Wear { .. }
+        ))]
+    ));
+    let effects = app.apply(Event::Worn {
+        kind: CollectibleKind::Decoration,
+        result: Ok(()),
+    });
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Backend(Command::Discord(
+            DiscordCommand::OwnProfile { server: None }
+        ))]
+    ));
+    app.apply(Event::OwnProfile {
+        server: None,
+        result: Ok(profile(Some("wisp.png"))),
+    });
+    let editor = app.state.profile_editor.as_ref().unwrap();
+    assert!(!editor.rereading);
+    assert_eq!(
+        editor
+            .profile
+            .as_ref()
+            .and_then(|profile| profile.fallback.decoration.as_deref()),
+        Some("wisp.png"),
+        "the preview wears what Discord now has"
+    );
+    assert_eq!(editor.pronouns, "she/her", "what's written stays");
+    assert_eq!(
+        editor.change().and_then(|change| change.pronouns),
+        Some("she/her".into()),
+        "and is still a change"
+    );
+    // A later answer, with nothing asked, changes nothing.
+    app.apply(Event::OwnProfile {
+        server: None,
+        result: Ok(profile(None)),
+    });
+    assert!(
+        app.state
+            .profile_editor
+            .as_ref()
+            .unwrap()
+            .profile
+            .as_ref()
+            .unwrap()
+            .fallback
+            .decoration
+            .is_some()
+    );
+}

@@ -1,8 +1,8 @@
 //! The collectibles this account owns, and the shop's, for the profile
 //! editor's choices: avatar decorations, profile effects, nameplates and
 //! profile frames. `GET /users/@me/collectibles-purchases` lists those owned;
-//! wearing one is a field of `PATCH /users/@me` or `/users/@me/profile`, as
-//! Discord's client saves it. Buying goes through Discord's own checkout,
+//! wearing one is a field of `PATCH /users/@me` (a decoration or nameplate)
+//! or `/users/@me/profile` (an effect or frame), as Discord's client saves it. Buying goes through Discord's own checkout,
 //! which BACKCORD leaves to Discord's shop page.
 
 use serde_json::{Value, json};
@@ -29,9 +29,16 @@ impl Kind {
         }
     }
 
-    /// The body that wears `sku`, or with none takes it off, sent to
-    /// `PATCH /users/@me/profile` as Discord's profile editor saves all four,
-    /// or failing that to `PATCH /users/@me`.
+    /// Whether it's worn on the user, `PATCH /users/@me`, as Discord's
+    /// `avatar_decoration_sku_id` and `nameplate_sku_id` are, rather than on
+    /// the profile, `PATCH /users/@me/profile`, as `profile_effect_id` is,
+    /// and the frame with it.
+    pub fn on_user(self) -> bool {
+        matches!(self, Self::Decoration | Self::Nameplate)
+    }
+
+    /// The body that wears `sku`, or with none takes it off, sent where
+    /// [`Self::on_user`] says, or failing that to the other.
     pub fn wear(self, sku: Option<&str>) -> Value {
         match self {
             Self::Decoration => json!({"avatar_decoration_sku_id": sku}),
@@ -226,5 +233,9 @@ mod tests {
             Kind::Frame.wear(Some("3")),
             json!({"profile_frame_sku_id": "3"})
         );
+        // As docs.discord.food has them: decorations and nameplates on the
+        // user, effects on the profile.
+        assert!(Kind::Decoration.on_user() && Kind::Nameplate.on_user());
+        assert!(!Kind::Effect.on_user() && !Kind::Frame.on_user());
     }
 }

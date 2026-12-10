@@ -618,3 +618,125 @@ async fn edits_the_main_profile_as_discords_client_does() {
     post_control(server, "/_control/profile-reset", "");
     snapshot_where(discord, renamed("Alice")).await;
 }
+
+/// The rest of the main profile's styles, as Discord's client saves them:
+/// the name style on the user and the theme on the profile, each taking
+/// Nitro, then a decoration and nameplate worn on the user and an effect and
+/// frame on the profile. USER_UPDATE brings each back everywhere, and a
+/// card asked for again shows what she now wears.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn the_main_profiles_styles_and_collectibles_reach_discord() {
+    use backcord_discord::wardrobe::Kind;
+    let fixture = Fixture::start("the_main_profiles_styles_and_collectibles_reach_discord").await;
+    let discord = &fixture.discord;
+    let server = fixture.server;
+    let me = discord.snapshots().borrow().user_id.clone().unwrap();
+    let private = backcord_discord::ready::PRIVATE;
+    let card = discord.profile(private, &me, |_| {}).await.unwrap();
+    assert_eq!((card.theme, card.effect, card.frame), (None, None, None));
+    let empty = serde_json::json!({});
+    let style = serde_json::json!({"display_name_font_id": 4, "display_name_effect_id": 2, "display_name_colors": [0xff0000, 0x00ff00]});
+    let theme = serde_json::json!({"theme_colors": [0x112233, 0x445566]});
+    assert!(
+        discord
+            .save_main_profile(&style, &empty, None)
+            .await
+            .is_err(),
+        "a name style takes Nitro"
+    );
+    assert!(
+        discord
+            .save_main_profile(&empty, &theme, None)
+            .await
+            .is_err(),
+        "a theme takes Nitro"
+    );
+    post_control(server, "/_control/nitro", "");
+    snapshot_where(discord, |snapshot| {
+        snapshot
+            .account
+            .as_ref()
+            .is_some_and(|account| account.premium_type == 2)
+    })
+    .await;
+    discord
+        .save_main_profile(&style, &theme, None)
+        .await
+        .unwrap();
+    until("USER_UPDATE brings her name style", || {
+        discord
+            .style(None, &me)
+            .is_some_and(|style| (style.font, style.effect) == (4, 2))
+    })
+    .await;
+    let own = discord.own_profile(None).await.unwrap();
+    assert_eq!(own.fallback.theme, Some([0x112233, 0x445566]));
+    // A decoration goes on and her nameplate comes off, on the user.
+    let wisp = "1600000000000000010";
+    discord.wear(Kind::Decoration, Some(wisp)).await.unwrap();
+    until("her new decoration shows everywhere", || {
+        discord
+            .decoration(None, &me)
+            .is_some_and(|decoration| decoration.contains(wisp))
+    })
+    .await;
+    discord.wear(Kind::Nameplate, None).await.unwrap();
+    until("her nameplate is off everywhere", || {
+        discord.nameplate(None, &me).is_none()
+    })
+    .await;
+    // An effect and a frame go on the profile, which a card asked for again
+    // shows, the one kept before dropped.
+    let (effect, frame) = ("1700000000000000001", "1700000000000000002");
+    discord.wear(Kind::Effect, Some(effect)).await.unwrap();
+    discord.wear(Kind::Frame, Some(frame)).await.unwrap();
+    let card = discord.profile(private, &me, |_| {}).await.unwrap();
+    assert_eq!(card.effect.as_deref(), Some(effect));
+    assert_eq!(card.frame.as_deref(), Some(frame));
+    assert_eq!(card.theme, Some([0x112233, 0x445566]));
+    // None takes each off again.
+    discord
+        .save_main_profile(
+            &serde_json::json!({"display_name_font_id": null, "display_name_effect_id": null, "display_name_colors": null}),
+            &serde_json::json!({"theme_colors": null}),
+            None,
+        )
+        .await
+        .unwrap();
+    until("her name style is off", || {
+        discord.style(None, &me).is_none()
+    })
+    .await;
+    discord.wear(Kind::Effect, None).await.unwrap();
+    let card = discord.profile(private, &me, |_| {}).await.unwrap();
+    assert_eq!((card.theme, card.effect), (None, None));
+}
+
+/// Someone who changes how they show on another client: a card of theirs
+/// kept from before is asked for again once the gateway says so, not five
+/// minutes later.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn a_profile_is_asked_for_again_once_its_person_changes() {
+    let Fixture {
+        _fake,
+        discord,
+        server,
+        guild,
+        bob,
+        ..
+    } = Fixture::start("a_profile_is_asked_for_again_once_its_person_changes").await;
+    let card = discord.profile(&guild, &bob, |_| {}).await.unwrap();
+    assert_eq!(card.name, "Bob");
+    // Kept, it comes again with no request.
+    let again = discord.profile(&guild, &bob, |_| {}).await.unwrap();
+    assert_eq!(again.name, "Bob");
+    post_control(server, "/_control/restyle-bob", "Bobby");
+    until("GUILD_MEMBER_UPDATE brings his style", || {
+        discord.style(Some(&guild), &bob).is_some()
+    })
+    .await;
+    let card = discord.profile(&guild, &bob, |_| {}).await.unwrap();
+    assert_eq!(card.name, "Bobby");
+}

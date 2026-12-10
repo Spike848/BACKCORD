@@ -1568,11 +1568,25 @@ struct Kept {
     at: Instant,
     /// Whether [`Discord::badge_levels`] asked for its badges' levels.
     levels_asked: bool,
-    /// Their server nickname and avatar when it was fetched: once
-    /// GUILD_MEMBER_UPDATE changes either, it's fetched again, with the
-    /// rest of what they changed in their server profile.
-    member: (Option<String>, String),
+    /// How they showed when it was fetched: once USER_UPDATE,
+    /// GUILD_MEMBER_UPDATE, a presence or a message changes any of it, it's
+    /// fetched again, with the rest of what they changed in their profile.
+    member: Face,
     profile: Profile,
+}
+
+/// How a user shows, as the gateway keeps it up to date: their server
+/// nickname, avatar, display name, decoration, nameplate and name style.
+/// Their bio, banner and theme come with no event, so only a profile's age
+/// tells of those.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Face {
+    nick: Option<String>,
+    avatar: String,
+    name: Option<String>,
+    decoration: Option<u64>,
+    plate: Option<crate::collectibles::Plate>,
+    style: Option<crate::collectibles::Style>,
 }
 
 /// A server's profile fetched lately for a server tag's card, or none for one
@@ -3134,13 +3148,19 @@ impl Discord {
         true
     }
 
-    /// A member's nickname and avatar in a server, as Names knows them.
-    fn member_face(&self, guild: &str, user: &str) -> (Option<String>, String) {
+    /// What Names knows of how a user shows in a server, or outside any:
+    /// a kept profile no longer like it is fetched again.
+    fn member_face(&self, guild: &str, user: &str) -> Face {
         let names = self.read_names();
-        (
-            names.nickname(guild, user).map(str::to_owned),
-            names.avatar(server(guild), user),
-        )
+        let place = server(guild);
+        Face {
+            nick: names.nickname(guild, user).map(str::to_owned),
+            avatar: names.avatar(place, user),
+            name: names.user_name(user).map(str::to_owned),
+            decoration: names.decoration_sku(place, user),
+            plate: names.plate(place, user),
+            style: names.style(place, user),
+        }
     }
 
     /// Does `work`, and when Discord holds it back for two-factor
@@ -5167,18 +5187,38 @@ impl Discord {
         self.api
             .badge_settings(&crate::badges::settings(order, hidden))
             .await?;
+        // Every card of this account shows the badges afresh.
+        self.forget_own_profile(None);
         Ok(())
     }
 
     /// Wears the collectible `sku` of `kind`, or with none takes that kind
-    /// off, as Discord's profile editor saves it.
+    /// off, as Discord's profile editor saves it: a decoration and a
+    /// nameplate on the user, `PATCH /users/@me`, an effect and a frame on
+    /// the profile, `PATCH /users/@me/profile`; refused there, the other.
+    /// USER_UPDATE brings a decoration and nameplate everywhere; this
+    /// account's kept profiles go, so each card shows what it now wears.
     pub async fn wear(&self, kind: crate::wardrobe::Kind, sku: Option<&str>) -> Result<()> {
         let body = kind.wear(sku);
-        if let Err(error) = self.api.modify_profile_me(&body).await {
-            tracing::info!(%error, ?kind, "the profile wouldn't wear it; trying the user");
-            self.api.modify_me(&body).await?;
-        }
-        Ok(())
+        let worn = if kind.on_user() {
+            match self.api.modify_me(&body).await {
+                Ok(_) => Ok(()),
+                Err(error) => {
+                    tracing::info!(%error, ?kind, "the user wouldn't wear it; trying the profile");
+                    self.api.modify_profile_me(&body).await.map(drop)
+                }
+            }
+        } else {
+            match self.api.modify_profile_me(&body).await {
+                Ok(_) => Ok(()),
+                Err(error) => {
+                    tracing::info!(%error, ?kind, "the profile wouldn't wear it; trying the user");
+                    self.api.modify_me(&body).await.map(drop)
+                }
+            }
+        };
+        self.forget_own_profile(None);
+        worn
     }
 
     /// The items on a wishlist, by the id a profile gave, as Discord's client
