@@ -143,16 +143,15 @@ pub mod mq6_nat;
 pub mod mq7_camera;
 pub mod mq7_notify;
 pub mod mq8b_music;
+pub mod mr1_quiet;
+#[cfg(feature = "discord")]
+pub mod mr1_vst;
 pub mod mr2_eyes;
 pub mod mr2_page;
 pub mod mr2_webshare;
 pub mod mr2_youtube;
-pub mod mr1_quiet;
-#[cfg(feature = "discord")]
-pub mod mr1_vst;
 #[cfg(feature = "discord")]
 pub mod mr3_playground;
-pub mod mr5_bots;
 #[cfg(feature = "discord")]
 pub mod mr4_cli;
 #[cfg(feature = "discord")]
@@ -164,6 +163,7 @@ pub mod mr4_mirror;
 #[cfg(feature = "discord")]
 pub mod mr4_panel;
 pub mod mr4_prefs;
+pub mod mr5_bots;
 pub mod narrator;
 pub mod people_plus;
 pub mod perf;
