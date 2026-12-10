@@ -300,14 +300,18 @@ const DISCOVERY_ASKS: u32 = 5;
 
 /// Discord's address discovery: the server tells the client its public
 /// address and port, which it then selects the protocol with.
-async fn discover(udp: &UdpSocket, ssrc: u32) -> Result<(IpAddr, u16)> {
+pub(crate) async fn discover(udp: &UdpSocket, ssrc: u32) -> Result<(IpAddr, u16)> {
     discover_waiting(udp, ssrc, DISCOVERY_WAIT).await
 }
 
 /// Asks up to [`DISCOVERY_ASKS`] times, `wait` apart, and takes the first
 /// answer it can read. Anything else that arrives is passed over, so a
 /// stray packet can't end the connection either.
-async fn discover_waiting(udp: &UdpSocket, ssrc: u32, wait: Duration) -> Result<(IpAddr, u16)> {
+pub(crate) async fn discover_waiting(
+    udp: &UdpSocket,
+    ssrc: u32,
+    wait: Duration,
+) -> Result<(IpAddr, u16)> {
     let mut request = [0u8; 74];
     request[..2].copy_from_slice(&1u16.to_be_bytes());
     request[2..4].copy_from_slice(&70u16.to_be_bytes());
@@ -406,6 +410,8 @@ pub(crate) struct Identity {
 pub(crate) struct Connection {
     pub ws: Socket,
     pub udp: UdpSocket,
+    /// Voice Relay's pump, while the call goes through it.
+    pub _relay: Option<crate::mr1_relay::Relay>,
     pub transport: Transport,
     pub dave: Dave,
     pub ssrc: u32,
@@ -509,9 +515,8 @@ impl Connection {
                 .as_u64()
                 .map_or(ssrc.wrapping_add(2), |ssrc| ssrc as u32);
 
-            let udp = UdpSocket::bind(if ip.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" }).await?;
-            udp.connect((ip, port)).await?;
-            let (address, port) = discover(&udp, ssrc).await?;
+            // Straight, or through Voice Relay's SOCKS5 relay (`mr1_relay.rs`).
+            let (udp, relay, (address, port)) = crate::mr1_relay::connect(ip, port, ssrc).await?;
             send_json(
                 &mut ws,
                 1,
@@ -546,10 +551,10 @@ impl Connection {
             let version = session["dave_protocol_version"].as_u64().unwrap_or(0) as u16;
             let codec = session["video_codec"].as_str().and_then(Codec::from_name);
             anyhow::Ok((
-                interval, ssrc, video, rtx, udp, transport, version, codec, mode, external,
+                interval, ssrc, video, rtx, udp, relay, transport, version, codec, mode, external,
             ))
         };
-        let (interval, ssrc, video, rtx, udp, transport, version, codec, mode, external) =
+        let (interval, ssrc, video, rtx, udp, relay, transport, version, codec, mode, external) =
             timeout(HANDSHAKE, handshake)
                 .await
                 .context("the voice server took too long to connect")??;
@@ -580,6 +585,7 @@ impl Connection {
         Ok(Self {
             ws,
             udp,
+            _relay: relay,
             transport,
             dave,
             ssrc,

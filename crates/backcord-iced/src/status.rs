@@ -1339,10 +1339,16 @@ fn played_for(elapsed_ms: u64) -> String {
     }
 }
 
+/// The data folder of the saved account `id`'s own window.
+pub(crate) fn account_folder(root: &std::path::Path, id: &str) -> std::path::PathBuf {
+    root.join("windows").join(id)
+}
+
 /// Account Windows: starts another BACKCORD for the saved account `id`,
-/// pinned to it, on a data folder of its own beside this one's.
-fn open_window(root: &std::path::Path, id: &str) -> std::io::Result<()> {
-    let folder = root.join("windows").join(id);
+/// pinned to it, on a data folder of its own beside this one's. Double
+/// Call (`mr1.rs`) opens one too.
+pub(crate) fn open_window(root: &std::path::Path, id: &str) -> std::io::Result<()> {
+    let folder = account_folder(root, id);
     let started = std::env::current_exe().and_then(|program| {
         tracing::info!(program = %program.display(), folder = %folder.display(), "opening an account in another window");
         std::process::Command::new(program)

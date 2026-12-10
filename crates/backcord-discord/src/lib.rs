@@ -62,6 +62,7 @@ pub mod mq5_bot_api;
 pub mod mq5_fetch;
 pub mod mq5_stats;
 pub mod mq8b_paths;
+pub mod mr1_relay;
 pub mod music_presence;
 pub mod name_history;
 pub mod net;

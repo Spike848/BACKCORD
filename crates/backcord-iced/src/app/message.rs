@@ -272,6 +272,8 @@ pub enum Message {
     Mq11(crate::mq11::Event),
     /// The "mr2" plugins' buttons and pages read (`mr2.rs`).
     Mr2(crate::mr2::Event),
+    /// The call tools' checks and buttons (`mr1.rs`).
+    Mr1(crate::mr1::Event),
     /// The status plug-ins' ticks and buttons (`status_plugins.rs`).
     StatusPlugins(crate::status_plugins::Event),
     /// The voice plug-ins' clock (`mp4_voice.rs`).

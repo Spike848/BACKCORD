@@ -1056,6 +1056,40 @@ does. While someone, this account or another whose op 5 carries the flag, is
 speaking with priority, the others play at a quarter of their volume
 (`backcord_discord::priority::DUCK`) on top of their own volume.
 
+## Call tools in Plugins (`mr1`)
+
+Four plug-ins in Plugins → Voice, each off until turned on
+(`settings/pages/mr1_plugins.rs`, `mr1.rs`):
+
+- **Double Call.** Discord keeps one voice state per account: a second op 4
+  from any session moves the account's call (see above, "Joining here takes
+  the call over"). So the second channel is joined by a second saved
+  account: a voice channel's menu offers Join with Second Account, which
+  writes `mr1-join.json` (the room, whether to join muted, when) in that
+  account's window's data folder and opens the window as Account Windows
+  does. An account window (`BACKCORD_WINDOW_ACCOUNT` set) looks for the
+  file every 2 s, deletes it, and joins once Discord is online and the
+  channel is known, for up to two minutes.
+- **Microphone VST Plugins.** VST 2.4 effects (`backcord-core/src/mr1_vst.rs`)
+  run on the microphone in `Processing::pair`, after the pitch and before
+  the gate, at 48 kHz mono in 10 ms blocks. The chain is swapped under a
+  generation counter the microphone thread checks each block; a plug-in
+  two microphones would run at once is passed over by the second. Each
+  one's chunk (or parameters) is saved in `vst-plugins/` in the data folder.
+  Editors open on Windows, each in a window on a thread of its own.
+- **Quiet Call.** In a call with the window minimized or in the tray, the
+  window's thread runs at EcoQoS (`mr1_quiet.rs`) and unused memory is
+  trimmed; the call's threads keep `FullSpeed`. The process's CPU time is
+  measured while quiet and while shown, for its dialog.
+- **Voice Relay.** `backcord-discord/src/mr1_relay.rs`: a SOCKS5 UDP
+  ASSOCIATE with the relay's server, or Security's proxy when it is a
+  SOCKS5 one (VLESS Tunnel's Xray relays UDP). The call's socket is
+  connected to a pump on 127.0.0.1 that wraps each datagram in SOCKS5's
+  header for the voice server and unwraps the answers; address discovery
+  goes through it too. When the relay can't be set up or discovery gets no
+  answer through it within 6 s, the call connects straight, unless Relay
+  only is on.
+
 ## Troubleshooting
 
 `BACKCORD_VOICE_NO_PRIORITY` leaves audio threads at the priority they start

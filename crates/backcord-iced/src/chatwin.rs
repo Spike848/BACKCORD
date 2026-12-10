@@ -243,7 +243,7 @@ fn chat_layout(layout: &mut Layout) {
     {
         use crate::settings::{
             mq4_plugins::Mq4, mq5_plugins::Mq5, mq6_plugins::Mq6, mq9_plugins::Mq9,
-            mq10_plugins::Mq10, mq11_plugins::Mq11,
+            mq10_plugins::Mq10, mq11_plugins::Mq11, mr1_plugins::Mr1,
         };
         prefs.mq9_on.remove(Mq9::ChannelBridge.key());
         prefs.mq9_on.remove(Mq9::GiveawayJoiner.key());
@@ -260,6 +260,10 @@ fn chat_layout(layout: &mut Layout) {
         prefs
             .mr2_on
             .remove(crate::settings::mr2_plugins::Mr2::BrowserShare.key());
+        // The calls' tools are the main window's, as its calls are.
+        for plugin in [Mr1::MicVst, Mr1::QuietCall, Mr1::VoiceRelay] {
+            prefs.mr1_on.remove(plugin.key());
+        }
     }
     // Status Alerts and Keep Awake in Calls are the main window's too:
     // told once, asked of the desktop once.

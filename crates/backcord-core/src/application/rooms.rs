@@ -17,6 +17,10 @@ pub enum MenuChoice {
     /// Join Without Entrance Sound: a Discord server's voice channel, when
     /// a join sound would play there.
     JoinQuietly,
+    /// Join with Second Account: a voice channel joined by the second
+    /// saved account, in its own window (Double Call). The window adds it,
+    /// as Double Call is the window's (`mr1.rs`).
+    JoinWithSecondAccount,
     /// A voice channel's chat, without joining it.
     OpenChat,
     /// The other person's profile, in a one-to-one DM.

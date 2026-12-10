@@ -147,6 +147,9 @@ pub mod mr2_eyes;
 pub mod mr2_page;
 pub mod mr2_webshare;
 pub mod mr2_youtube;
+pub mod mr1_quiet;
+#[cfg(feature = "discord")]
+pub mod mr1_vst;
 pub mod narrator;
 pub mod people_plus;
 pub mod perf;
