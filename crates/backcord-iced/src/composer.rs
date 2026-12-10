@@ -1106,6 +1106,8 @@ pub(crate) fn send(app: &mut App) -> Task<Message> {
         if discord {
             crate::fun::sign(app, &mut text);
         }
+        // Keyboard Sounds: Enter's.
+        crate::fun::pressed(app, backcord_core::fun_sounds::Key::Enter);
         app.client.dispatch(Action::SetDraft(text));
         // Past Discord's limit without Split Long Messages: Discord's
         // "Your message is too long.", which offers it as a file.
@@ -1247,7 +1249,8 @@ pub fn field_menu(app: &mut App, which: Writing, edit: MenuEdit) -> Task<Message
 /// suggestions. A draft changed tells the room this account is typing (the
 /// core's).
 pub fn edited(app: &mut App, which: Writing, text: String, caret: usize) {
-    crate::fun::typed(app);
+    let before = matches!(which, Writing::Draft).then(|| app.client.state().draft().chars().count());
+    crate::fun::typed(app, before, &text, caret);
     // A custom emoji's name closed with its colon becomes the emoji.
     if text
         .get(..caret)

@@ -166,9 +166,244 @@ pub fn trigger<'a>(body: &str, triggers: &'a str) -> Option<&'a str> {
         })
 }
 
+// ---------------------------------------------------------------------------
+// Keyboard Sounds' switches
+
+/// Keyboard Sounds' switches: Classic is BACKCORD's own click; the rest are
+/// real keyboards' recordings from Mechvibes (by Hai Nguyen, CC BY 4.0; see
+/// `assets/keyboard-switches/CREDITS.md`), each key's press and release.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Switch {
+    #[default]
+    Classic,
+    Blue,
+    Brown,
+    Red,
+    Black,
+    Topre,
+    CrystalPurple,
+    Oreo,
+}
+
+/// Which key a sound is for: the stabilised ones sound their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Letter,
+    Space,
+    Enter,
+    Backspace,
+}
+
+/// The recordings' slots: five letters, then Space, Enter and Backspace,
+/// each a press and a release, a quarter second apart.
+const SLOT_SECONDS: f32 = 0.25;
+const LETTERS: usize = 5;
+const SLOTS: usize = (LETTERS + 3) * 2;
+
+impl Switch {
+    pub const ALL: [Self; 8] = [
+        Self::Classic,
+        Self::Blue,
+        Self::Brown,
+        Self::Red,
+        Self::Black,
+        Self::Topre,
+        Self::CrystalPurple,
+        Self::Oreo,
+    ];
+
+    /// By its place in [`Self::ALL`], as the preferences keep it.
+    pub fn from_index(index: usize) -> Self {
+        Self::ALL.get(index).copied().unwrap_or_default()
+    }
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    /// Its name, as the Switch menu lists it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Classic => "Classic",
+            Self::Blue => "Cherry MX Blue (clicky)",
+            Self::Brown => "Cherry MX Brown (tactile)",
+            Self::Red => "Cherry MX Red (linear)",
+            Self::Black => "Cherry MX Black (heavy linear)",
+            Self::Topre => "Topre Purple Hybrid (rubber dome)",
+            Self::CrystalPurple => "Everglide Crystal Purple (tactile)",
+            Self::Oreo => "Everglide Oreo (linear)",
+        }
+    }
+
+    /// Its recording, Ogg Opus, mono, 48 kHz, in [`SLOTS`] slots; none for
+    /// Classic.
+    fn recording(self) -> Option<&'static [u8]> {
+        macro_rules! asset {
+            ($name:literal) => {
+                include_bytes!(concat!("../assets/keyboard-switches/", $name, ".opus"))
+            };
+        }
+        Some(match self {
+            Self::Classic => return None,
+            Self::Blue => asset!("blue"),
+            Self::Brown => asset!("brown"),
+            Self::Red => asset!("red"),
+            Self::Black => asset!("black"),
+            Self::Topre => asset!("topre"),
+            Self::CrystalPurple => asset!("crystal-purple"),
+            Self::Oreo => asset!("oreo"),
+        })
+    }
+}
+
+/// A switch's press and release clips, mono, -1 to 1, in [`SLOTS`]' order.
+type Clips = std::sync::Arc<Vec<Vec<f32>>>;
+
+/// The switches' clips, each decoded the first time it sounds and kept.
+static CLIPS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<Switch, Option<Clips>>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// `switch`'s clips, decoded once; none for Classic or one that won't
+/// decode.
+fn clips(switch: Switch) -> Option<Clips> {
+    let mut known = CLIPS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    known
+        .entry(switch)
+        .or_insert_with(|| decode_clips(switch.recording()?))
+        .clone()
+}
+
+#[cfg(feature = "discord")]
+fn decode_clips(recording: &[u8]) -> Option<Clips> {
+    let stereo = crate::soundboard::decode(recording).ok()?;
+    let mono: Vec<f32> = stereo
+        .chunks_exact(2)
+        .map(|pair| f32::from(pair[0]) / f32::from(i16::MAX))
+        .collect();
+    let slot = length(SLOT_SECONDS);
+    let clips: Vec<Vec<f32>> = (0..SLOTS)
+        .map(|at| {
+            let start = (at * slot).min(mono.len());
+            let end = ((at + 1) * slot).min(mono.len());
+            trimmed(&mono[start..end])
+        })
+        .collect();
+    clips.iter().all(|clip| !clip.is_empty()).then(|| std::sync::Arc::new(clips))
+}
+
+#[cfg(not(feature = "discord"))]
+fn decode_clips(_: &[u8]) -> Option<Clips> {
+    None
+}
+
+/// A slot's sound without the quiet around it: from a millisecond before
+/// it's heard to its last audible sample.
+fn trimmed(slot: &[f32]) -> Vec<f32> {
+    let peak = slot.iter().fold(0.0f32, |most, sample| most.max(sample.abs()));
+    if peak <= 0.0 {
+        return Vec::new();
+    }
+    let heard = |sample: &f32| sample.abs() > peak * 0.02;
+    let first = slot.iter().position(heard).unwrap_or(0);
+    let last = slot.iter().rposition(heard).unwrap_or(slot.len() - 1);
+    slot[first.saturating_sub(length(0.001))..=last].to_vec()
+}
+
+/// `clip` played `rate` times as fast, added into `out` from `at`, at `gain`.
+fn mix(out: &mut Vec<f32>, clip: &[f32], at: usize, rate: f32, gain: f32) {
+    let count = (clip.len() as f32 / rate) as usize;
+    if out.len() < at + count {
+        out.resize(at + count, 0.0);
+    }
+    for index in 0..count {
+        let place = index as f32 * rate;
+        let low = place as usize;
+        let high = (low + 1).min(clip.len() - 1);
+        let part = place - low as f32;
+        out[at + index] += (clip[low] * (1.0 - part) + clip[high] * part) * gain;
+    }
+}
+
+/// Keyboard Sounds: `key`'s sound on `switch`, as 48 kHz interleaved
+/// stereo: its press, then its release as a finger lifts, a little
+/// different for each `seed` (which letter's recording, how fast and hard
+/// it's struck, how long it's held). Classic, or a recording that won't
+/// decode, clicks as BACKCORD always has.
+pub fn key_sound(switch: Switch, key: Key, seed: u32) -> Vec<i16> {
+    let Some(clips) = clips(switch) else {
+        return key_click(seed);
+    };
+    let mut noise = Noise(seed.wrapping_mul(2_654_435_761).wrapping_add(0x9E37));
+    let mut unit = || (noise.next() + 1.0) / 2.0;
+    let pair = match key {
+        Key::Letter => (unit() * LETTERS as f32) as usize % LETTERS,
+        Key::Space => LETTERS,
+        Key::Enter => LETTERS + 1,
+        Key::Backspace => LETTERS + 2,
+    };
+    let rate = 0.97 + unit() * 0.06;
+    let gain = 0.8 + unit() * 0.2;
+    let held = length(0.065 + unit() * 0.05);
+    let mut mono = Vec::new();
+    mix(&mut mono, &clips[pair * 2], 0, rate, gain);
+    mix(&mut mono, &clips[pair * 2 + 1], held, rate, gain * 0.85);
+    stereo(&mono)
+}
+
+/// Decodes `switch`'s recording ahead of its first key, as it's chosen.
+pub fn warm(switch: Switch) {
+    let _ = clips(switch);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Loudness, brightness (zero crossings a second) and length of a
+    /// stereo sound's left channel.
+    fn traits(samples: &[i16]) -> (f32, f32, f32) {
+        let left: Vec<f32> = samples.iter().step_by(2).map(|s| f32::from(*s) / 32768.0).collect();
+        let energy = (left.iter().map(|s| s * s).sum::<f32>() / left.len() as f32).sqrt();
+        let crossings = left.windows(2).filter(|pair| (pair[0] < 0.0) != (pair[1] < 0.0)).count();
+        let seconds = left.len() as f32 / RATE as f32;
+        (energy, crossings as f32 / seconds, seconds)
+    }
+
+    #[test]
+    fn each_switch_sounds_its_own() {
+        let mut heard = Vec::new();
+        for switch in Switch::ALL {
+            assert_eq!(Switch::from_index(switch.index()), switch);
+            let letter = key_sound(switch, Key::Letter, 7);
+            assert!(!letter.is_empty() && letter.len() % 2 == 0, "{switch:?}");
+            assert!(letter.len() < RATE as usize * 2, "{switch:?}: under a second");
+            if switch != Switch::Classic {
+                assert!(clips(switch).is_some(), "{switch:?}'s recording decodes");
+                // Space and Enter have their own recordings.
+                assert_ne!(key_sound(switch, Key::Space, 7), letter, "{switch:?}");
+                assert_ne!(key_sound(switch, Key::Enter, 7), letter, "{switch:?}");
+                assert_ne!(key_sound(switch, Key::Backspace, 7), letter, "{switch:?}");
+            }
+            // Several letters together, as typing sounds.
+            let typed: Vec<i16> = (0..12).flat_map(|seed| key_sound(switch, Key::Letter, seed)).collect();
+            heard.push((switch, traits(&typed)));
+        }
+        for (at, (a, (ea, za, la))) in heard.iter().enumerate() {
+            for (b, (eb, zb, lb)) in &heard[at + 1..] {
+                let apart = ((ea - eb) / ea.max(*eb)).abs()
+                    + ((za - zb) / za.max(*zb)).abs()
+                    + ((la - lb) / la.max(*lb)).abs();
+                assert!(apart > 0.05, "{a:?} and {b:?} sound alike: {apart}");
+            }
+        }
+        // Each press differs a little.
+        assert_ne!(key_sound(Switch::Blue, Key::Letter, 1), key_sound(Switch::Blue, Key::Letter, 2));
+        // Classic is the click it always was.
+        assert_eq!(key_sound(Switch::Classic, Key::Space, 3), key_click(3));
+    }
 
     #[test]
     fn sounds_are_short_stereo() {

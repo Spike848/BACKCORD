@@ -442,6 +442,8 @@ pub enum Drop {
     TranslateSentTo,
     /// A keybind's action, by its row.
     Keybind(usize),
+    /// Keyboard Sounds' switch.
+    KeyboardSwitch,
 }
 
 /// Settings while open.

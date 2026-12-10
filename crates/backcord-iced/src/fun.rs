@@ -37,8 +37,10 @@ pub struct Fun {
     /// message then.
     room: String,
     newest: String,
-    /// Keyboard Sounds' clicks so far, each a little different.
+    /// Keyboard Sounds' clicks so far, each a little different, and how
+    /// long the text being written was at the last.
     clicks: u32,
+    typed_chars: usize,
     /// Chinese Whispers, while it runs, for this conversation.
     pub whispering: Option<String>,
 }
@@ -172,13 +174,100 @@ fn play(app: &App, samples: Vec<i16>) {
     }
 }
 
-/// Keyboard Sounds: a key's click as the composer's text changes.
-pub fn typed(app: &mut App) {
+/// Keyboard Sounds' switch, as chosen: Classic unless.
+pub fn switch(prefs: &Prefs) -> fun_sounds::Switch {
+    fun_sounds::Switch::from_index(prefs.keyboard_switch.unwrap_or(0))
+}
+
+/// Keyboard Sounds' volume: the message sound's, times its own.
+fn key_volume(prefs: &Prefs, message: f32) -> f32 {
+    message * f32::from(prefs.keyboard_volume.unwrap_or(100)) / 100.0
+}
+
+/// Which key changed the text from `before` characters to `text`, the caret
+/// at `caret` (a byte): none for a change no one key makes, as the text
+/// cleared after sending.
+pub fn key_of(before: usize, text: &str, caret: usize) -> Option<fun_sounds::Key> {
+    use fun_sounds::Key;
+    let now = text.chars().count();
+    if now < before {
+        return (now > 0 || before == 1).then_some(Key::Backspace);
+    }
+    if now == before {
+        return None;
+    }
+    Some(
+        match text.get(..caret).and_then(|before| before.chars().last()) {
+            Some(' ') => Key::Space,
+            Some('\n') => Key::Enter,
+            _ => Key::Letter,
+        },
+    )
+}
+
+/// Keyboard Sounds: a key's sound as the composer's text changes from
+/// `before` characters to `text`, the caret at `caret`. Nothing is
+/// decoded or played while it's off.
+pub fn typed(app: &mut App, before: Option<usize>, text: &str, caret: usize) {
+    let before = before.unwrap_or(app.fun.typed_chars);
+    app.fun.typed_chars = text.chars().count();
+    if !on(app.layout.prefs.keyboard_sounds) {
+        return;
+    }
+    if let Some(key) = key_of(before, text, caret) {
+        pressed(app, key);
+    }
+}
+
+/// Keyboard Sounds: `key`'s sound on the switch chosen, as Enter sending.
+pub fn pressed(app: &mut App, key: fun_sounds::Key) {
+    if key == fun_sounds::Key::Enter {
+        app.fun.typed_chars = 0;
+    }
     if !on(app.layout.prefs.keyboard_sounds) {
         return;
     }
     app.fun.clicks = app.fun.clicks.wrapping_add(1);
-    play(app, fun_sounds::key_click(app.fun.clicks));
+    let Some(volume) = volume(app).map(|volume| key_volume(&app.layout.prefs, volume)) else {
+        return;
+    };
+    let samples = fun_sounds::key_sound(switch(&app.layout.prefs), key, app.fun.clicks);
+    backcord_core::sounds::play_made(
+        samples,
+        volume,
+        app.client.state().voice.speaker.as_deref(),
+    );
+}
+
+/// Keyboard Sounds' switch or volume chosen in its dialog: a few keys of it,
+/// to hear.
+pub fn try_switch(cx: &crate::ctx::Cx<'_>) {
+    use backcord_core::sounds::Sound;
+    use fun_sounds::Key;
+    let prefs = &cx.layout.prefs;
+    let chosen = switch(prefs);
+    fun_sounds::warm(chosen);
+    let volume = key_volume(prefs, cx.layout.voice.sound_gain(Sound::Message));
+    if prefs.disable_all_sounds || volume <= 0.0 {
+        return;
+    }
+    // A letter, another, then the space bar, a beat apart.
+    let gap = fun_sounds::RATE as usize * 2 / 6;
+    let mut samples: Vec<i16> = Vec::new();
+    for (at, (key, seed)) in [(Key::Letter, 1), (Key::Letter, 2), (Key::Space, 3)]
+        .into_iter()
+        .enumerate()
+    {
+        let sound = fun_sounds::key_sound(chosen, key, seed);
+        let start = at * gap;
+        if samples.len() < start + sound.len() {
+            samples.resize(start + sound.len(), 0);
+        }
+        for (into, sample) in samples[start..].iter_mut().zip(sound) {
+            *into = into.saturating_add(sample);
+        }
+    }
+    backcord_core::sounds::play_made(samples, volume, cx.state().voice.speaker.as_deref());
 }
 
 /// What the open conversation's new messages sound, of others' only, with
@@ -504,6 +593,18 @@ pub fn overlays<'a>(app: &'a App) -> Vec<Element<'a, Message>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keyboard_sounds_tell_the_key_from_the_text() {
+        use backcord_core::fun_sounds::Key;
+        assert_eq!(super::key_of(2, "abc", 3), Some(Key::Letter));
+        assert_eq!(super::key_of(3, "abc ", 4), Some(Key::Space));
+        assert_eq!(super::key_of(3, "abc\n", 4), Some(Key::Enter));
+        assert_eq!(super::key_of(4, "abc", 3), Some(Key::Backspace));
+        assert_eq!(super::key_of(1, "", 0), Some(Key::Backspace));
+        assert_eq!(super::key_of(12, "", 0), None, "the text cleared after sending");
+        assert_eq!(super::key_of(3, "abd", 3), None);
+    }
 
     #[test]
     fn whispers_reads_its_text() {

@@ -24,6 +24,7 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Extra {
     EmulatePlatforms,
+    KeyboardSounds,
     MessageLogger,
     SilentTyping,
     ViewIcons,
@@ -807,6 +808,8 @@ impl PluginGroup {
             | Pref::FunCommands(..)
             | Pref::SentFromMyUname(..)
             | Pref::KeyboardSounds(..)
+            | Pref::KeyboardSwitch(..)
+            | Pref::KeyboardVolume(..)
             | Pref::AutoDelete(..) => PluginGroup::Writing,
             Pref::MessageLogger(..)
             | Pref::RevealLinks(..)
@@ -2331,10 +2334,10 @@ impl<'a> Page<'a> {
             ),
             self.plugin(
                 tr("Keyboard Sounds"),
-                tr("Plays a soft key click as you write in the composer, as loud as the message sound."),
+                tr("Plays a key's sound as you write in the composer: Classic's soft click, or real mechanical switches (Cherry MX Blue, Brown, Red, Black, Topre, Everglide), each with its own space bar, Enter and Backspace."),
                 keyboard_sounds,
                 Pref::KeyboardSounds(!keyboard_sounds),
-                None,
+                Some(Extra::KeyboardSounds),
             ),
             self.plugin(
                 tr("Moyai"),
@@ -2927,6 +2930,49 @@ impl<'a> Page<'a> {
             Extra::Mr5(plugin) => self.mr5_extra(plugin),
             Extra::Mr4(plugin) => self.mr4_extra(plugin),
             Extra::Presence(plugin) => self.presence_extra(plugin),
+            Extra::KeyboardSounds => {
+                use backcord_core::fun_sounds::Switch;
+                let chosen = crate::fun::switch(prefs);
+                let names = Switch::ALL
+                    .iter()
+                    .map(|switch| tr(switch.name()).to_owned())
+                    .collect();
+                let volume = u32::from(prefs.keyboard_volume.unwrap_or(100));
+                let options = vec![
+                    form::group([
+                        form::heading(theme, tr("SWITCH")),
+                        form::dropdown(
+                            names,
+                            Some(chosen.index()),
+                            self.s.open == Some(crate::settings::Drop::KeyboardSwitch),
+                            Message::Settings(crate::settings::Event::Drop(
+                                crate::settings::Drop::KeyboardSwitch,
+                            )),
+                            |index| pref(Pref::KeyboardSwitch(index)),
+                        )
+                        .view(look),
+                    ]),
+                    crate::controls::slider(tr("Volume"), volume, 200, move |value| {
+                        pref(Pref::KeyboardVolume(value, false))
+                    })
+                    .on_release(pref(Pref::KeyboardVolume(volume, true)))
+                    .typed(move |value| pref(Pref::KeyboardVolume(value, true)))
+                    .view(theme),
+                    form::note(
+                        theme,
+                        tr("Each choice plays as it's picked. 100% is as loud as the message sound."),
+                    ),
+                    form::note(
+                        theme,
+                        tr("Switch recordings: Keyboard sounds from Mechvibes (https://mechvibes.com), by Hai Nguyen, CC BY 4.0."),
+                    ),
+                ];
+                (
+                    tr("Keyboard Sounds"),
+                    tr("Plays a key's sound as you write in the composer: a letter's, the space bar's, Enter's and Backspace's, each press and release a little different."),
+                    options,
+                )
+            }
             Extra::EmulatePlatforms => {
                 let chosen = prefs.emulated_platform.unwrap_or(0);
                 let mut options = vec![

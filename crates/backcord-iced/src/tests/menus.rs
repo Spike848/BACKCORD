@@ -1627,3 +1627,23 @@ fn a_full_voice_channel_offers_to_wait_for_a_spot() {
     let _ = app.update(Message::WaitForSpot(None));
     assert_eq!(app.client.state().spot_wait, None);
 }
+
+/// Keyboard Sounds' switch and volume are kept, a switch past the list's
+/// end goes back to Classic, and its dialog lists the switches.
+#[test]
+fn keyboard_sounds_keep_their_switch_and_volume() {
+    use backcord_core::fun_sounds::Switch;
+    let (mut app, folder) = super::preview();
+    assert_eq!(crate::fun::switch(&app.layout.prefs), Switch::Classic, "Classic unless chosen");
+    let set = |app: &mut crate::app::App, pref| {
+        let _ = app.settings_apply(crate::settings::Event::Pref(pref));
+    };
+    set(&mut app, crate::settings::Pref::KeyboardSwitch(Switch::Blue.index()));
+    set(&mut app, crate::settings::Pref::KeyboardVolume(60, true));
+    assert_eq!(crate::fun::switch(&app.layout.prefs), Switch::Blue);
+    let kept = crate::layout::Layout::read(folder.path()).prefs;
+    assert_eq!(kept.keyboard_switch, Some(Switch::Blue.index()));
+    assert_eq!(kept.keyboard_volume, Some(60));
+    set(&mut app, crate::settings::Pref::KeyboardSwitch(99));
+    assert_eq!(crate::fun::switch(&app.layout.prefs), Switch::Classic);
+}

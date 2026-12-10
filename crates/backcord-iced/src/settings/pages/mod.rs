@@ -466,6 +466,11 @@ pub enum Pref {
     FunCommands(bool),
     SentFromMyUname(bool),
     KeyboardSounds(bool),
+    /// Keyboard Sounds' switch, by its place in `Switch::ALL`.
+    KeyboardSwitch(usize),
+    /// Keyboard Sounds' volume in percent, and whether it's let go of (kept
+    /// and heard).
+    KeyboardVolume(u32, bool),
     Moyai(bool),
     SoundTriggers(bool),
     Animalese(bool),
@@ -2029,6 +2034,20 @@ impl Settings {
             Pref::KeyboardSounds(on) => {
                 prefs.keyboard_sounds = Some(on);
                 cx.keep("keyboard_sounds", on);
+            }
+            Pref::KeyboardSwitch(index) => {
+                let index = backcord_core::fun_sounds::Switch::from_index(index).index();
+                prefs.keyboard_switch = Some(index);
+                cx.keep("keyboard_switch", index);
+                crate::fun::try_switch(cx);
+            }
+            Pref::KeyboardVolume(percent, done) => {
+                let percent = percent.min(200) as u8;
+                prefs.keyboard_volume = Some(percent);
+                if done {
+                    cx.keep("keyboard_volume", percent);
+                    crate::fun::try_switch(cx);
+                }
             }
             Pref::Moyai(on) => {
                 prefs.moyai = Some(on);

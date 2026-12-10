@@ -751,8 +751,12 @@ pub struct Prefs {
     pub fun_commands: Option<bool>,
     /// Sent From My Uname.
     pub sent_from: Option<bool>,
-    /// Keyboard Sounds.
+    /// Keyboard Sounds, its switch by its place in
+    /// `backcord_core::fun_sounds::Switch::ALL` (Classic unless chosen) and
+    /// its volume in percent of the message sound's (100 unless set).
     pub keyboard_sounds: Option<bool>,
+    pub keyboard_switch: Option<usize>,
+    pub keyboard_volume: Option<u8>,
     /// Moyai.
     pub moyai: Option<bool>,
     /// Sound Triggers.
