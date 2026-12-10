@@ -3320,6 +3320,67 @@ fn settings_sections_fold_kept_and_open_in_a_search() {
 /// Themes' Icons: a picture chosen for an icon is kept, listed first with
 /// its Reset, drawn in the icon's place, and Reset puts the icon back.
 #[test]
+fn themes_icons_take_a_preset_and_list_more_on_demand() {
+    use backcord_iced_kit::icons::{Pack, pack};
+    let (mut app, folder) = preview();
+    let listed = |app: &App| {
+        let mut ui = iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            iced::Size::new(800.0, 9000.0),
+            iced::widget::column(crate::icon_skins::settings(app.ctx())),
+        );
+        let mut found = |name: &str| ui.find(name).is_ok();
+        (
+            found("Heart"),
+            found("FileVideo"),
+            found("Show more (165)"),
+            found("Show less"),
+            found("8-bit"),
+        )
+    };
+    // The first icons, the rest behind Show more; the presets on top.
+    assert_eq!(listed(&app), (true, false, true, false, true));
+    let _ = app.update(Message::IconSkins(crate::icon_skins::Event::ShowAll(true)));
+    assert_eq!(listed(&app), (true, true, false, true, true));
+    let _ = app.update(Message::IconSkins(crate::icon_skins::Event::ShowAll(false)));
+    // A search looks among them all.
+    let _ = app.update(Message::IconSkins(crate::icon_skins::Event::Search(
+        "filevid".into(),
+    )));
+    assert_eq!(listed(&app), (false, true, false, false, true));
+    let _ = app.update(Message::IconSkins(crate::icon_skins::Event::Search(
+        String::new(),
+    )));
+    // The 8-bit preset draws every icon and is kept; the default puts
+    // them back.
+    let _ = app.update(Message::IconSkins(crate::icon_skins::Event::Pack(
+        "8bit".into(),
+    )));
+    let chosen = pack();
+    let kept = stored(&folder)["icon_pack"].clone();
+    if let Ok(snaps) = std::env::var("BACKCORD_FREE_LAYOUT_SNAPS") {
+        let mut ui = iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            iced::Size::new(700.0, 1100.0),
+            iced::widget::column(crate::icon_skins::settings(app.ctx())),
+        );
+        let (width, height, rgba) = super::drawn(&mut ui);
+        image::RgbaImage::from_raw(width, height, rgba)
+            .unwrap()
+            .save(format!("{snaps}/icons-8bit.png"))
+            .unwrap();
+    }
+    let _ = app.update(Message::IconSkins(crate::icon_skins::Event::Pack(
+        "default".into(),
+    )));
+    assert_eq!(chosen, Pack::Pixel);
+    assert_eq!(kept, "8bit");
+    assert_eq!(pack(), Pack::Default);
+    assert!(stored(&folder)["icon_pack"].is_null());
+    assert_eq!(app.layout.prefs.icon_pack, None);
+}
+
+#[test]
 fn themes_icons_take_a_picture_of_ones_own() {
     use backcord_iced_kit::icons::Icon;
     let (mut app, folder) = preview();

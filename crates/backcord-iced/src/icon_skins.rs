@@ -3,17 +3,22 @@
 //! (GIF, animated PNG or WebP): copied into BACKCORD's folder, fitted into a
 //! square without stretching and drawn at whatever size the icon shows at
 //! (`backcord_iced_kit::icons::Custom`). Animated ones move while shown;
-//! with none, nothing ticks.
+//! with none, nothing ticks. A preset draws every icon at once
+//! (`icons::Pack`): the default ones or 8-bit pixel art; one's own pictures
+//! go over it, and Reset all takes only them away, back to the preset.
 
 use std::{
     collections::BTreeMap,
     io::Cursor,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
-use backcord_iced_kit::icons::{CUSTOM_SIDE, Custom, Icon};
+use backcord_iced_kit::icons::{CUSTOM_SIDE, Custom, Icon, Pack};
 use iced::{
     Alignment, Element, Length, Subscription, Task,
     widget::{column, row, text},
@@ -29,7 +34,7 @@ pub const FOLDER: &str = "custom-icons";
 /// The largest picture taken, and the most frames kept of one that moves.
 const LARGEST: u64 = 16 * 1024 * 1024;
 const MOST_FRAMES: usize = 240;
-/// How many icons the list shows before a search narrows it.
+/// How many icons the list shows before Show more or a search.
 const LISTED: usize = 24;
 /// How often the window redraws while some icon moves.
 const TICK: Duration = Duration::from_millis(40);
@@ -43,6 +48,10 @@ pub enum Event {
     Chosen(String, Option<Result<String, String>>),
     Reset(String),
     ResetAll,
+    /// Drawing every icon from the preset of this key.
+    Pack(String),
+    /// Listing every icon, or only the first.
+    ShowAll(bool),
     /// A moving icon's next frame.
     Tick,
 }
@@ -50,6 +59,17 @@ pub enum Event {
 /// What the search reads and how the last choice went, while BACKCORD runs.
 static SEARCH: Mutex<String> = Mutex::new(String::new());
 static NOTE: Mutex<Option<String>> = Mutex::new(None);
+static SHOW_ALL: AtomicBool = AtomicBool::new(false);
+
+/// The preset `prefs` keeps.
+pub fn pack(prefs: &crate::layout::Prefs) -> Pack {
+    Pack::from_key(prefs.icon_pack.as_deref().unwrap_or_default())
+}
+
+/// Draws every icon from the preset `prefs` keeps, as BACKCORD starts.
+pub fn apply_pack(prefs: &crate::layout::Prefs) {
+    backcord_iced_kit::icons::set_pack(pack(prefs));
+}
 
 fn message(event: Event) -> Message {
     Message::IconSkins(event)
@@ -235,6 +255,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     let root = app.client.root().to_owned();
     match event {
         Event::Tick => {}
+        Event::Pack(key) => {
+            let chosen = Pack::from_key(&key);
+            app.layout.prefs.icon_pack = (chosen != Pack::Default).then(|| chosen.key().to_owned());
+            apply_pack(&app.layout.prefs);
+            crate::layout::store(app.client.root(), "icon_pack", &app.layout.prefs.icon_pack);
+        }
+        Event::ShowAll(all) => SHOW_ALL.store(all, Ordering::Relaxed),
         Event::Search(query) => {
             *SEARCH
                 .lock()
@@ -336,6 +363,35 @@ pub fn settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
         .on_input(|query| message(Event::Search(query)))
         .into(),
     ];
+    // The presets, the one chosen lit.
+    let chosen = pack(&ctx.layout.prefs);
+    let mut presets = row![text(tr("Preset")).size(14).color(theme.text)]
+        .spacing(8)
+        .align_y(Alignment::Center);
+    for preset in Pack::ALL {
+        presets = presets.push(
+            action(
+                theme,
+                tr(preset.name()),
+                if preset == chosen {
+                    Kind::Primary
+                } else {
+                    Kind::Plain
+                },
+                Some(message(Event::Pack(preset.key().to_owned()))),
+            )
+            .small(),
+        );
+    }
+    parts.insert(0, presets.into());
+    if chosen == Pack::Pixel {
+        parts.push(
+            text(tr("8-bit icons from Pixelarticons by Gerrit Halfmann (MIT licence); those it lacks are BACKCORD's own, drawn on a 16 pixel grid."))
+                .size(13)
+                .color(theme.muted)
+                .into(),
+        );
+    }
     if let Some(note) = NOTE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -354,8 +410,11 @@ pub fn settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
         .filter(|icon| wanted.is_empty() || name(*icon).to_lowercase().contains(&wanted))
         .collect();
     found.sort_by_key(|icon| !kept.contains_key(&name(*icon)));
+    // A search finds among them all; else the first, or all with Show more.
+    let all = !wanted.is_empty() || SHOW_ALL.load(Ordering::Relaxed);
     let more = found.len().saturating_sub(LISTED);
-    for icon in found.into_iter().take(LISTED) {
+    let shown = if all { found.len() } else { LISTED };
+    for icon in found.into_iter().take(shown) {
         let label = name(icon);
         let custom = kept.contains_key(&label);
         let mut line = row![
@@ -387,12 +446,21 @@ pub fn settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
         }
         parts.push(line.into());
     }
-    if more > 0 {
+    if more > 0 && wanted.is_empty() {
+        let (label, show) = if all {
+            (tr("Show less").to_string(), false)
+        } else {
+            (format!("{} ({more})", tr("Show more")), true)
+        };
         parts.push(
-            text(format!("{} {more}", tr("Search to find the others:")))
-                .size(13)
-                .color(theme.muted)
-                .into(),
+            action(
+                theme,
+                label,
+                Kind::Ghost,
+                Some(message(Event::ShowAll(show))),
+            )
+            .small()
+            .into(),
         );
     }
     parts.push(

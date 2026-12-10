@@ -9981,3 +9981,7 @@ PNG, JPEG, WebP or GIF, still or animated: fitted into a square without stretchi
 That isn't a picture BACKCORD reads.	Non è un'immagine che BACKCORD sa leggere.
 Choose a PNG, JPEG, WebP or GIF picture.	Scegli un'immagine PNG, JPEG, WebP o GIF.
 That picture is over 16 MB.	Quell'immagine supera i 16 MB.
+Preset	Preset
+8-bit	8 bit
+8-bit icons from Pixelarticons by Gerrit Halfmann (MIT licence); those it lacks are BACKCORD's own, drawn on a 16 pixel grid.	Icone 8 bit da Pixelarticons di Gerrit Halfmann (licenza MIT); quelle che mancano sono quelle di BACKCORD, ridisegnate su una griglia di 16 pixel.
+Every icon from a preset, and a picture of your own in place of any icon, one by one.	Tutte le icone da un preset, e un'immagine tua al posto di qualsiasi icona, una per una.

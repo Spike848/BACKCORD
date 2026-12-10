@@ -1077,7 +1077,7 @@ impl<'a> Page<'a> {
                 self.layout_section(),
                 self.section(
                     tr("Icons"),
-                    tr("A picture of your own in place of any icon, one by one."),
+                    tr("Every icon from a preset, and a picture of your own in place of any icon, one by one."),
                     Some((
                         Message::IconSkins(crate::icon_skins::Event::ResetAll),
                         !prefs.custom_icons.is_empty(),

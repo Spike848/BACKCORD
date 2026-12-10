@@ -765,6 +765,9 @@ pub struct Prefs {
     /// Custom Icons (`icon_skins.rs`): each icon's picture, by the icon's
     /// name, as its file's name in `custom-icons/`.
     pub custom_icons: std::collections::BTreeMap<String, String>,
+    /// The preset every icon is drawn from (`icons::Pack`'s key), unset
+    /// for the default.
+    pub icon_pack: Option<String>,
     pub keyboard_switch: Option<usize>,
     pub keyboard_volume: Option<u8>,
     /// Moyai.

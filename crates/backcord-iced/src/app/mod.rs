@@ -491,6 +491,7 @@ impl App {
         // The platform Emulate Platforms says, before Discord connects.
         crate::settings::emulate_platform(&layout.prefs);
         // Custom Icons' pictures, before anything is drawn.
+        crate::icon_skins::apply_pack(&layout.prefs);
         crate::icon_skins::apply(client.root(), &layout.prefs.custom_icons);
         // The window opens at its size in the desktop's pixels whatever the
         // zoom, and its layout gets fewer.

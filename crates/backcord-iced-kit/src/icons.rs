@@ -3,9 +3,12 @@
 //! goes or the theme changes.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
-    sync::{Arc, LazyLock, Mutex, PoisonError, RwLock},
+    sync::{
+        Arc, LazyLock, Mutex, PoisonError, RwLock,
+        atomic::{AtomicU8, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -18,6 +21,8 @@ use crate::canvas::{self, handle};
 #[derive(Default)]
 pub struct Icons {
     drawn: RefCell<HashMap<Drawn, Handle>>,
+    /// The pack those drawn are from; another lets them all go.
+    pack: Cell<Pack>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -82,10 +87,25 @@ impl Icons {
                 }
             }
         }
+        let pack = pack();
+        if self.pack.get() != pack {
+            self.drawn.borrow_mut().clear();
+            self.pack.set(pack);
+        }
         if let Some(handle) = self.drawn.borrow().get(&drawn) {
             return handle.clone();
         }
         let canvas = match drawn {
+            // The 8-bit pack's: still, its pixels too few to turn.
+            Drawn::Coloured(icon, size, rgb) | Drawn::Frame(icon, size, rgb, _)
+                if pack == Pack::Pixel =>
+            {
+                pixelated(icon, size, Some(rgb))
+            }
+            Drawn::Own(icon, size) if pack == Pack::Pixel => pixelated(icon, size, None),
+            Drawn::Halo(icon, size, rgb, level) if pack == Pack::Pixel => {
+                halo_around(pixelated(icon, size, Some(rgb)), size, rgb, level)
+            }
             Drawn::Coloured(icon, size, rgb) => canvas::svg_icon(icon.drawing(), size, rgb),
             Drawn::Frame(icon, size, rgb, frame) => {
                 let svg = icon.drawing();
@@ -838,9 +858,13 @@ pub fn halo_pad(size: u32) -> u32 {
 /// soft (three box blurs, near a Gaussian's), in its own colour, stronger
 /// with `level` (1 to 10), on a square [`halo_pad`] wider each side.
 fn halo(svg: &str, size: u32, rgb: u32, level: u8) -> canvas::Canvas {
+    halo_around(canvas::svg_icon(svg, size, rgb), size, rgb, level)
+}
+
+/// A neon halo round `icon`, drawn `size` square, as [`halo`] makes.
+fn halo_around(icon: canvas::Canvas, size: u32, rgb: u32, level: u8) -> canvas::Canvas {
     let pad = halo_pad(size);
     let side = size + 2 * pad;
-    let icon = canvas::svg_icon(svg, size, rgb);
     let (wide, inner) = (side as usize, size as usize);
     let mut alpha = vec![0.0f32; wide * wide];
     for y in 0..inner {
@@ -1226,6 +1250,292 @@ pub fn customs_move() -> bool {
         .unwrap_or_else(PoisonError::into_inner)
         .values()
         .any(|custom| custom.animated())
+}
+
+// ---------------------------------------------------------------------------
+// Icon packs
+
+/// A drawing for every icon at once, as Themes' Icons offers them: the
+/// client's own, or 8-bit pixel art. A picture of one's own for an icon
+/// still goes over either.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum Pack {
+    #[default]
+    Default,
+    /// Pixelarticons (`icons/pixel/`, MIT) where one matches, and for the
+    /// rest the icon's own drawing on a 16 pixel grid; each drawn with no
+    /// smoothing and blown up pixel by pixel.
+    Pixel,
+}
+
+impl Pack {
+    pub const ALL: [Pack; 2] = [Pack::Default, Pack::Pixel];
+
+    /// Its key in the settings.
+    pub fn key(self) -> &'static str {
+        match self {
+            Pack::Default => "default",
+            Pack::Pixel => "8bit",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Pack::Default => "Default",
+            Pack::Pixel => "8-bit",
+        }
+    }
+
+    /// The pack a key names; the default for none it knows.
+    pub fn from_key(key: &str) -> Self {
+        Pack::ALL
+            .into_iter()
+            .find(|pack| pack.key() == key)
+            .unwrap_or_default()
+    }
+}
+
+static PACK: AtomicU8 = AtomicU8::new(0);
+
+/// Draws every icon from `pack` from now on.
+pub fn set_pack(pack: Pack) {
+    PACK.store(pack as u8, Ordering::Relaxed);
+}
+
+/// The pack icons are drawn from.
+pub fn pack() -> Pack {
+    match PACK.load(Ordering::Relaxed) {
+        1 => Pack::Pixel,
+        _ => Pack::Default,
+    }
+}
+
+/// The grids the 8-bit pack draws on: Pixelarticons' own, and the one an
+/// icon without a match is drawn on from its usual drawing.
+const PIXEL_GRID: u32 = 24;
+const MADE_GRID: u32 = 16;
+/// How covered a pixel of the small grid must be to be drawn, out of 255.
+const PIXEL_SOLID: u8 = 110;
+
+impl Icon {
+    /// Its Pixelarticons drawing in the 8-bit pack, if one matches it.
+    fn pixel_art(self) -> Option<&'static str> {
+        macro_rules! pixel {
+            ($file:literal) => {
+                include_str!(concat!("../icons/pixel/", $file))
+            };
+        }
+        Some(match self {
+            Icon::Heart => pixel!("heart.svg"),
+            Icon::Smile => pixel!("smile.svg"),
+            Icon::Pencil => pixel!("pencil.svg"),
+            Icon::Reply => pixel!("corner-up-left.svg"),
+            Icon::Copy => pixel!("copy.svg"),
+            Icon::TextSelect => pixel!("text-cursor.svg"),
+            Icon::Trash => pixel!("trash.svg"),
+            Icon::Thread => pixel!("comment-text.svg"),
+            Icon::Bell => pixel!("bell.svg"),
+            Icon::Bookmark => pixel!("bookmark.svg"),
+            Icon::Flag => pixel!("flag.svg"),
+            Icon::Filter => pixel!("filter.svg"),
+            Icon::Camera => pixel!("camera.svg"),
+            Icon::Users => pixel!("users.svg"),
+            Icon::X => pixel!("close.svg"),
+            Icon::Scissors => pixel!("scissors.svg"),
+            Icon::Paste => pixel!("clipboard.svg"),
+            Icon::Crown => pixel!("crown.svg"),
+            Icon::Gamepad => pixel!("gamepad.svg"),
+            Icon::Timestamp => pixel!("date-time.svg"),
+            Icon::Monitor => pixel!("monitor.svg"),
+            Icon::Smartphone => pixel!("smartphone.svg"),
+            Icon::Globe => pixel!("globe.svg"),
+            Icon::Music => pixel!("music.svg"),
+            Icon::Tv => pixel!("tv.svg"),
+            Icon::Video => pixel!("video.svg"),
+            Icon::Trophy => pixel!("trophy.svg"),
+            Icon::Check => pixel!("check.svg"),
+            Icon::Tick => pixel!("check.svg"),
+            Icon::Lock => pixel!("lock.svg"),
+            Icon::Folder => pixel!("folder.svg"),
+            Icon::Speaker => pixel!("volume-3.svg"),
+            Icon::ChevronDown => pixel!("chevron-down.svg"),
+            Icon::ChevronUp => pixel!("chevron-up.svg"),
+            Icon::ChevronRight => pixel!("chevron-right.svg"),
+            Icon::ChevronLeft => pixel!("chevron-left.svg"),
+            Icon::UserPlus => pixel!("user-plus.svg"),
+            Icon::Calendar => pixel!("calendar.svg"),
+            Icon::MarkRead => pixel!("check-double.svg"),
+            Icon::SquarePen => pixel!("pen-square.svg"),
+            Icon::Inbox => pixel!("inbox.svg"),
+            Icon::Hash => pixel!("hash.svg"),
+            Icon::Voice => pixel!("volume-2.svg"),
+            Icon::Forum => pixel!("message-text.svg"),
+            Icon::Announcement => pixel!("megaphone.svg"),
+            Icon::Media => pixel!("image.svg"),
+            Icon::Dm => pixel!("message.svg"),
+            Icon::Phone => pixel!("phone.svg"),
+            Icon::Mic => pixel!("mic.svg"),
+            Icon::MicOff => pixel!("mic-off.svg"),
+            Icon::Keyboard => pixel!("keyboard.svg"),
+            Icon::Headphones => pixel!("headphone.svg"),
+            Icon::Settings => pixel!("settings-cog.svg"),
+            Icon::Community => pixel!("building-community.svg"),
+            Icon::CircleInfoFilled => pixel!("circle-info-solid.svg"),
+            Icon::EllipsisVertical => pixel!("more-vertical.svg"),
+            Icon::Id => pixel!("membercard.svg"),
+            Icon::Forward => pixel!("forward.svg"),
+            Icon::BellOff => pixel!("bell-off.svg"),
+            Icon::User => pixel!("user.svg"),
+            Icon::Ellipsis => pixel!("more-horizontal.svg"),
+            Icon::ChartBar => pixel!("chart-bar-big.svg"),
+            Icon::Search => pixel!("search.svg"),
+            Icon::ArrowsUpDown => pixel!("arrows-vertical.svg"),
+            Icon::ForumPost => pixel!("message-text.svg"),
+            Icon::File => pixel!("file.svg"),
+            Icon::Download => pixel!("download.svg"),
+            Icon::Play => pixel!("play.svg"),
+            Icon::Pause => pixel!("pause.svg"),
+            Icon::Volume => pixel!("volume-2.svg"),
+            Icon::VolumeLow => pixel!("volume-1.svg"),
+            Icon::VolumeOff => pixel!("volume-x.svg"),
+            Icon::Link => pixel!("external-link.svg"),
+            Icon::Chain => pixel!("link.svg"),
+            Icon::Eye => pixel!("eye.svg"),
+            Icon::EyeOff => pixel!("eye-off.svg"),
+            Icon::Sticker => pixel!("sticker.svg"),
+            Icon::Star => pixel!("star.svg"),
+            Icon::Clock => pixel!("clock.svg"),
+            Icon::MessageCircle => pixel!("message.svg"),
+            Icon::Chat => pixel!("message-text.svg"),
+            Icon::CircleStop => pixel!("stop.svg"),
+            Icon::TrendingUp => pixel!("trending-up.svg"),
+            Icon::Add => pixel!("plus.svg"),
+            Icon::Square => pixel!("checkbox.svg"),
+            Icon::Gem => pixel!("diamond-gem.svg"),
+            Icon::Hand => pixel!("hand.svg"),
+            Icon::Discord => pixel!("discord.svg"),
+            Icon::Maximize => pixel!("expand.svg"),
+            Icon::Minimize => pixel!("collapse.svg"),
+            Icon::SignalHigh => pixel!("cellular-signal-3.svg"),
+            Icon::SignalMedium => pixel!("cellular-signal-2.svg"),
+            Icon::SignalLow => pixel!("cellular-signal-1.svg"),
+            Icon::NoiseBars => pixel!("audio-waveform.svg"),
+            Icon::Palette => pixel!("colors-swatch.svg"),
+            Icon::Help => pixel!("circle-question.svg"),
+            Icon::Explore => pixel!("compass.svg"),
+            Icon::ArrowLeft => pixel!("arrow-left.svg"),
+            Icon::ArrowRight => pixel!("arrow-right.svg"),
+            Icon::Minus => pixel!("minus.svg"),
+            Icon::ZoomIn => pixel!("zoom-in.svg"),
+            Icon::ZoomOut => pixel!("zoom-out.svg"),
+            Icon::Refresh => pixel!("reload.svg"),
+            Icon::LogOut => pixel!("logout.svg"),
+            Icon::Ban => pixel!("cancel.svg"),
+            Icon::GitHub => pixel!("github.svg"),
+            Icon::Image => pixel!("image.svg"),
+            Icon::Shop => pixel!("store.svg"),
+            Icon::Brush => pixel!("brush.svg"),
+            Icon::Shield => pixel!("shield.svg"),
+            Icon::StickyNote => pixel!("sticky-note.svg"),
+            Icon::Send => pixel!("send.svg"),
+            Icon::Eyedropper => pixel!("pipette.svg"),
+            Icon::Moon => pixel!("moon.svg"),
+            Icon::Sun => pixel!("sun.svg"),
+            Icon::AtSign => pixel!("at-sign.svg"),
+            Icon::UserMinus => pixel!("user-minus.svg"),
+            Icon::UserX => pixel!("user-x.svg"),
+            Icon::FolderPlus => pixel!("folder-plus.svg"),
+            Icon::Clips => pixel!("clapperboard.svg"),
+            Icon::Plus => pixel!("plus-box.svg"),
+            Icon::CirclePlus => pixel!("plus-box.svg"),
+            Icon::Rules => pixel!("notes.svg"),
+            _ => return None,
+        })
+    }
+}
+
+/// `icon` in the 8-bit pack at `size`, in `rgb` or with none in its own
+/// colours: drawn on its small grid, each pixel either solid or clear, then
+/// blown up nearest-neighbour so its edges stay sharp.
+fn pixelated(icon: Icon, size: u32, rgb: Option<u32>) -> canvas::Canvas {
+    let (svg, grid) = match icon.pixel_art() {
+        Some(svg) => (svg, PIXEL_GRID),
+        None => (icon.drawing(), MADE_GRID),
+    };
+    let mut small = match rgb {
+        Some(rgb) => canvas::svg_icon(svg, grid, rgb),
+        None => canvas::svg_drawn(svg, grid),
+    };
+    for pixel in small.pixels.chunks_exact_mut(4) {
+        let a = pixel[3];
+        if a < PIXEL_SOLID {
+            pixel.copy_from_slice(&[0; 4]);
+        } else if let Some(rgb) = rgb {
+            pixel.copy_from_slice(&[rgb as u8, (rgb >> 8) as u8, (rgb >> 16) as u8, 255]);
+        } else {
+            for channel in &mut pixel[..3] {
+                *channel =
+                    ((u16::from(*channel) * 255 + u16::from(a) / 2) / u16::from(a)).min(255) as u8;
+            }
+            pixel[3] = 255;
+        }
+    }
+    let size = size.max(1);
+    let mut canvas = canvas::Canvas::new(size, size);
+    for y in 0..size {
+        let from_y = y * grid / size;
+        for x in 0..size {
+            let from_x = x * grid / size;
+            let from = ((from_y * grid + from_x) * 4) as usize;
+            let to = ((y * size + x) * 4) as usize;
+            canvas.pixels[to..to + 4].copy_from_slice(&small.pixels[from..from + 4]);
+        }
+    }
+    canvas
+}
+
+#[cfg(test)]
+mod pack_tests {
+    use super::*;
+
+    #[test]
+    fn the_8_bit_pack_draws_every_icon_sharp_in_its_colour() {
+        assert_eq!(Pack::from_key("8bit"), Pack::Pixel);
+        assert_eq!(Pack::from_key("nothing"), Pack::Default);
+        let rgb = 0x20_c0_40;
+        for icon in Icon::ALL {
+            let drawn = pixelated(icon, 32, Some(rgb));
+            let solid: Vec<_> = drawn
+                .pixels
+                .chunks_exact(4)
+                .filter(|pixel| pixel[3] != 0)
+                .collect();
+            assert!(!solid.is_empty(), "{icon:?} draws");
+            // No soft edges: every pixel solid in the colour, or clear.
+            assert!(
+                solid.iter().all(|pixel| *pixel == [0x40, 0xc0, 0x20, 255]),
+                "{icon:?}"
+            );
+        }
+        assert!(Icon::Heart.pixel_art().is_some());
+        assert!(
+            Icon::Gavel.pixel_art().is_none(),
+            "made from its own drawing"
+        );
+        assert_ne!(
+            pixelated(Icon::Heart, 20, Some(rgb)).pixels,
+            canvas::svg_icon(Icon::Heart.drawing(), 20, rgb).pixels,
+            "the pack changes the drawing"
+        );
+        // Icons drawn before the pack changed are let go.
+        let icons = Icons::default();
+        let _ = icons.coloured(Icon::Heart, 20, rgb);
+        set_pack(Pack::Pixel);
+        let _ = icons.coloured(Icon::Gem, 20, rgb);
+        set_pack(Pack::Default);
+        assert_eq!(icons.pack.get(), Pack::Pixel);
+        assert_eq!(icons.drawn.borrow().len(), 1);
+    }
 }
 
 #[cfg(test)]
