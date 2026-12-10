@@ -122,7 +122,7 @@ fn bot_manager_adds_edits_and_removes_bots() {
     assert!(kept.get("~bot_env").is_none(), "what's typed isn't kept");
     assert_eq!(said(&app, mr5_plugins::BOT_NAME), "", "the form empties");
     assert!(shows(&app, "Form r5"));
-    assert!(shows(&app, "node index.js"));
+    assert!(shows(&app, "node index.js · restarts on crashes"));
 
     // A second bot can't take its name.
     type_in(&mut app, mr5_plugins::BOT_NAME, "form R5");
@@ -285,7 +285,13 @@ fn developer_portal_lists_opens_and_changes_applications_and_teams() {
         "Discord refused it: Missing Access"
     );
 
-    // A team opened asks for its members, who show with their roles.
+    // A team opened asks for its members, who show with their roles; the
+    // lists asked again after the refusal have come back.
+    came(
+        &mut app,
+        mr5::TEAMS,
+        Ok(json!([{"id": "700", "name": "Crew", "owner_user_id": "99"}])),
+    );
     mr5(&mut app, Mr5Event::DevTeam(Some("700".into())));
     assert_eq!(said(&app, mr5_plugins::TEAM_NAME), "Crew");
     let members = mr5::members_key("700");
