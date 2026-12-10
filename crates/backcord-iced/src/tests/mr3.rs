@@ -56,7 +56,10 @@ fn the_mr3_plugins_start_off_and_keep_their_switches() {
         let _ = app.update(Message::Settings(Event::Extra(None)));
     }
     let kept = crate::layout::Layout::read(folder.path());
-    assert!(mr3_plugins::is_on(&kept.prefs, Mr3::IdleGames), "after a restart");
+    assert!(
+        mr3_plugins::is_on(&kept.prefs, Mr3::IdleGames),
+        "after a restart"
+    );
 }
 
 /// Animated Background makes the grounds see-through and draws under the
@@ -72,8 +75,14 @@ fn the_animated_background_shows_through_the_grounds() {
     assert!(crate::mr3_fx::backdrop(&app).is_some());
     set(&mut app, Setting::Text(mr3_plugins::FX_SHOW, "10".into()));
     assert!((app.theme.chat.a - 0.9).abs() < 0.01);
-    set(&mut app, Setting::Text(mr3_plugins::FX_PACK, "starfield".into()));
-    assert_eq!(crate::mr3_fx::pack(&app.layout.prefs), crate::mr3_fx::Pack::Starfield);
+    set(
+        &mut app,
+        Setting::Text(mr3_plugins::FX_PACK, "starfield".into()),
+    );
+    assert_eq!(
+        crate::mr3_fx::pack(&app.layout.prefs),
+        crate::mr3_fx::Pack::Starfield
+    );
     set(&mut app, Setting::On(Mr3::Background, false));
     assert_eq!(app.theme.chat.a, 1.0);
     assert!(crate::mr3_fx::backdrop(&app).is_none());
@@ -124,7 +133,10 @@ fn idle_games_play_and_keep_their_progress() {
     mr3(&mut app, Mr3Event::IdleTab(crate::mr3_idle::Tab::Fireplace));
     mr3(&mut app, Mr3Event::AddLog);
     let kept = crate::mr3_idle::Progress::read(folder.path());
-    assert_eq!(kept.plots[0].as_ref().map(|plot| plot.plant.as_str()), Some("sunflower"));
+    assert_eq!(
+        kept.plots[0].as_ref().map(|plot| plot.plant.as_str()),
+        Some("sunflower")
+    );
     assert!(kept.cast.is_some());
     assert!(kept.fire_until > 0);
     mr3(&mut app, Mr3Event::Close);
@@ -142,7 +154,10 @@ fn the_playground_runs_a_plugin_against_the_fake_app() {
     mr3(&mut app, Mr3Event::Play(Act::Run));
     assert!(shows(&app, "loaded"), "the example's log");
     mr3(&mut app, Mr3Event::Play(Act::Written("!ping".into())));
-    mr3(&mut app, Mr3Event::Play(Act::Feed(backcord_core::mr3_playground::Fake::Message)));
+    mr3(
+        &mut app,
+        Mr3Event::Play(Act::Feed(backcord_core::mr3_playground::Fake::Message)),
+    );
     assert!(
         app.mr3
             .play
@@ -179,6 +194,9 @@ fn the_messenger_skin_lists_buddies_in_place_of_the_dms() {
         assert!(shows(&app, "Classic List"));
     }
     mr3(&mut app, Mr3Event::Classic(true));
-    assert!(!crate::mr3_msn::shows(&app.layout.prefs, app.client.state()));
+    assert!(!crate::mr3_msn::shows(
+        &app.layout.prefs,
+        app.client.state()
+    ));
     mr3(&mut app, Mr3Event::Classic(false));
 }

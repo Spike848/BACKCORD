@@ -172,9 +172,7 @@ fn place(channel: &str) -> String {
 /// The plug-in's events, by `backcord.on`'s name: whether it's one.
 fn known_event(event: &str) -> Option<&'static str> {
     Some(match event {
-        "message" | "message_update" | "message_delete" | "reaction" | "typing" | "voice" => {
-            "read"
-        }
+        "message" | "message_update" | "message_delete" | "reaction" | "typing" | "voice" => "read",
         "gateway" => "gateway",
         _ => return None,
     })
@@ -804,9 +802,17 @@ mod tests {
         let mut sandbox = Sandbox::start(&code, &perms(&["full_access"])).expect("it runs");
         assert!(!path.exists(), "no file was written");
         let lines = texts(&mut sandbox);
-        assert!(lines.iter().any(|line| line.starts_with("Would write 2 bytes")));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("Would write 2 bytes"))
+        );
         assert!(lines.contains(&"nil".to_owned()));
-        assert!(lines.iter().any(|line| line == "Would GET https://example.com"));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line == "Would GET https://example.com")
+        );
         // Without Full Access there's no fs at all.
         assert!(Sandbox::start("backcord.fs.read('x')", &[]).is_err());
     }
@@ -829,11 +835,17 @@ mod tests {
         let mut sandbox = Sandbox::start(code, &perms(&["gateway"])).expect("it runs");
         sandbox.feed(Fake::Reaction, "🔥", false);
         let lines = texts(&mut sandbox);
-        assert!(lines.contains(&"MESSAGE_REACTION_ADD 🔥".to_owned()), "{lines:?}");
+        assert!(
+            lines.contains(&"MESSAGE_REACTION_ADD 🔥".to_owned()),
+            "{lines:?}"
+        );
         let manifest = manifest("My \"Bot\"", &perms(&["read", "bogus", "send"]));
         let parsed: crate::plugins::Manifest = toml::from_str(&manifest).expect("valid toml");
         assert_eq!(parsed.name, "My Bot");
-        assert_eq!(parsed.permissions, vec!["read".to_owned(), "send".to_owned()]);
+        assert_eq!(
+            parsed.permissions,
+            vec!["read".to_owned(), "send".to_owned()]
+        );
         assert_eq!(parsed.api, crate::plugins::API);
     }
 }

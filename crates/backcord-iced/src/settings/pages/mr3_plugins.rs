@@ -141,10 +141,7 @@ pub enum Setting {
 pub fn set(setting: Setting, cx: &mut Cx<'_>) {
     match setting {
         Setting::On(plugin, on) => {
-            cx.layout
-                .prefs
-                .mr3_on
-                .insert(plugin.key().to_owned(), on);
+            cx.layout.prefs.mr3_on.insert(plugin.key().to_owned(), on);
             cx.keep("mr3_on", &cx.layout.prefs.mr3_on);
             mr3::switched(cx, plugin, on);
         }
@@ -256,7 +253,9 @@ impl<'a> Page<'a> {
                 }
                 options.push(packs.wrap().into());
                 options.push(form::heading(theme, tr("MOTION")));
-                options.push(field(theme, prefs, FX_SPEED, tr("Speed in percent (empty: 100)")).into());
+                options.push(
+                    field(theme, prefs, FX_SPEED, tr("Speed in percent (empty: 100)")).into(),
+                );
                 options.push(
                     field(
                         theme,
@@ -300,7 +299,10 @@ impl<'a> Page<'a> {
                 options.push(flip(MSN_SHAKE, "Shake the window"));
                 options.push(flip(MSN_SOUND, "Play a sound"));
                 options.push(form::heading(theme, tr("CONVERSATIONS")));
-                options.push(flip(MSN_WINDOWS, "Open conversations in windows of their own"));
+                options.push(flip(
+                    MSN_WINDOWS,
+                    "Open conversations in windows of their own",
+                ));
                 options.push(form::note(
                     theme,
                     t(format!(

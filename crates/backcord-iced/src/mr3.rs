@@ -108,10 +108,7 @@ pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
 /// Changes the progress with `change`, keeps it, and says what it says.
 fn idle(app: &mut App, change: impl FnOnce(&mut Progress, u64) -> Option<String>) -> Task<Message> {
     let root = app.client.root().to_owned();
-    let progress = app
-        .mr3
-        .idle
-        .get_or_insert_with(|| Progress::read(&root));
+    let progress = app.mr3.idle.get_or_insert_with(|| Progress::read(&root));
     let now = backcord_core::clock::now_ms();
     let said = change(progress, now);
     progress.keep(&root);
@@ -121,7 +118,10 @@ fn idle(app: &mut App, change: impl FnOnce(&mut Progress, u64) -> Option<String>
     app.sync()
 }
 
-#[allow(clippy::too_many_lines, reason = "one arm for each of the panels' buttons")]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one arm for each of the panels' buttons"
+)]
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Open(panel) => {
@@ -156,7 +156,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.sync()
         }
         Event::Plant(index, key) => idle(app, |progress, now| {
-            (!progress.sow(index, key, now)).then(|| tr("Not enough coins for that seed.").to_owned())
+            (!progress.sow(index, key, now))
+                .then(|| tr("Not enough coins for that seed.").to_owned())
         }),
         Event::Harvest(index) => idle(app, |progress, now| {
             progress

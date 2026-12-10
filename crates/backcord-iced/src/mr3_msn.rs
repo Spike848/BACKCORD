@@ -96,7 +96,9 @@ pub fn sections(state: &AppState, groups: &[FriendGroup]) -> Vec<Section> {
         buddies.push(Buddy {
             user: friend.id.clone(),
             name: friend.name.clone(),
-            presence: friend.presence.or_else(|| room.and_then(|room| room.presence)),
+            presence: friend
+                .presence
+                .or_else(|| room.and_then(|room| room.presence)),
             line: friend.activity.clone(),
             room: room.map(|room| room.id.clone()),
             unread: room.is_some_and(|room| room.unread > 0 || room.mentions > 0),
@@ -136,7 +138,11 @@ pub fn sections(state: &AppState, groups: &[FriendGroup]) -> Vec<Section> {
         });
     }
     for (title, fits) in [
-        ("Online", &(|p: Option<Presence>| matches!(p, Some(Presence::Online | Presence::Mobile))) as &dyn Fn(Option<Presence>) -> bool),
+        (
+            "Online",
+            &(|p: Option<Presence>| matches!(p, Some(Presence::Online | Presence::Mobile)))
+                as &dyn Fn(Option<Presence>) -> bool,
+        ),
         ("Away", &|p| matches!(p, Some(Presence::Idle))),
         ("Busy", &|p| matches!(p, Some(Presence::DoNotDisturb))),
         ("Offline", &|p| matches!(p, None | Some(Presence::Offline))),
@@ -200,10 +206,14 @@ pub fn buddy_list(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
         };
         list = list.push(
             container(
-                text(t(format!("{} ({})", title.to_uppercase(), section.buddies.len())))
-                    .size(12)
-                    .font(BOLD)
-                    .color(theme.secondary),
+                text(t(format!(
+                    "{} ({})",
+                    title.to_uppercase(),
+                    section.buddies.len()
+                )))
+                .size(12)
+                .font(BOLD)
+                .color(theme.secondary),
             )
             .padding([8, 4]),
         );
@@ -252,14 +262,12 @@ pub fn buddy_list(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
                 });
             let mut line = row![open].spacing(4).align_y(Alignment::Center);
             if let Some(room) = buddy.room.clone().filter(|_| !buddy.user.is_empty()) {
-                line = line.push(
-                    action(
-                        theme,
-                        "📳",
-                        Kind::Plain,
-                        Some(Message::Mr3(Event::Nudge(room))),
-                    ),
-                );
+                line = line.push(action(
+                    theme,
+                    "📳",
+                    Kind::Plain,
+                    Some(Message::Mr3(Event::Nudge(room))),
+                ));
             }
             list = list.push(line);
         }
@@ -405,8 +413,14 @@ pub fn buzz() -> Vec<i16> {
         let length = (RATE * 0.16) as usize;
         for n in 0..length {
             let time = n as f32 / RATE;
-            let fade = (1.0 - n as f32 / length as f32).min(n as f32 / 400.0).min(1.0);
-            let tone = if (time * 150.0).fract() < 0.5 { 1.0 } else { -1.0 };
+            let fade = (1.0 - n as f32 / length as f32)
+                .min(n as f32 / 400.0)
+                .min(1.0);
+            let tone = if (time * 150.0).fract() < 0.5 {
+                1.0
+            } else {
+                -1.0
+            };
             let wobble = 0.6 + 0.4 * (time * 2.0 * std::f32::consts::PI * 30.0).sin();
             let value = (tone * wobble * fade * 0.35 * f32::from(i16::MAX)) as i16;
             samples.push(value);

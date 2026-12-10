@@ -143,6 +143,8 @@ pub mod mq6_nat;
 pub mod mq7_camera;
 pub mod mq7_notify;
 pub mod mq8b_music;
+#[cfg(feature = "discord")]
+pub mod mr3_playground;
 pub mod narrator;
 pub mod people_plus;
 pub mod perf;
@@ -151,8 +153,6 @@ pub mod pitch;
 pub mod playback;
 #[cfg(feature = "discord")]
 pub mod plugin_url;
-#[cfg(feature = "discord")]
-pub mod mr3_playground;
 #[cfg(feature = "discord")]
 pub mod plugins;
 pub mod push_to_talk;

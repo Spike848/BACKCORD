@@ -114,18 +114,90 @@ pub struct Fish {
 }
 
 pub const FISH: [Fish; 12] = [
-    Fish { key: "minnow", name: "Minnow", weight: 300, colour: 0x9fb8c8, size: 0.6 },
-    Fish { key: "goldfish", name: "Goldfish", weight: 200, colour: 0xf39c12, size: 0.7 },
-    Fish { key: "perch", name: "Perch", weight: 160, colour: 0x7cb342, size: 0.85 },
-    Fish { key: "carp", name: "Carp", weight: 120, colour: 0xb08d57, size: 1.0 },
-    Fish { key: "trout", name: "Rainbow Trout", weight: 90, colour: 0xe57399, size: 0.95 },
-    Fish { key: "pike", name: "Pike", weight: 60, colour: 0x558b2f, size: 1.2 },
-    Fish { key: "catfish", name: "Catfish", weight: 50, colour: 0x6d5d4b, size: 1.15 },
-    Fish { key: "salmon", name: "Salmon", weight: 40, colour: 0xff7f50, size: 1.1 },
-    Fish { key: "koi", name: "Koi", weight: 30, colour: 0xff5722, size: 1.0 },
-    Fish { key: "puffer", name: "Pufferfish", weight: 20, colour: 0xe6d36a, size: 0.8 },
-    Fish { key: "swordfish", name: "Swordfish", weight: 15, colour: 0x3f6fb5, size: 1.4 },
-    Fish { key: "golden_koi", name: "Golden Koi", weight: 5, colour: 0xffd700, size: 1.1 },
+    Fish {
+        key: "minnow",
+        name: "Minnow",
+        weight: 300,
+        colour: 0x9fb8c8,
+        size: 0.6,
+    },
+    Fish {
+        key: "goldfish",
+        name: "Goldfish",
+        weight: 200,
+        colour: 0xf39c12,
+        size: 0.7,
+    },
+    Fish {
+        key: "perch",
+        name: "Perch",
+        weight: 160,
+        colour: 0x7cb342,
+        size: 0.85,
+    },
+    Fish {
+        key: "carp",
+        name: "Carp",
+        weight: 120,
+        colour: 0xb08d57,
+        size: 1.0,
+    },
+    Fish {
+        key: "trout",
+        name: "Rainbow Trout",
+        weight: 90,
+        colour: 0xe57399,
+        size: 0.95,
+    },
+    Fish {
+        key: "pike",
+        name: "Pike",
+        weight: 60,
+        colour: 0x558b2f,
+        size: 1.2,
+    },
+    Fish {
+        key: "catfish",
+        name: "Catfish",
+        weight: 50,
+        colour: 0x6d5d4b,
+        size: 1.15,
+    },
+    Fish {
+        key: "salmon",
+        name: "Salmon",
+        weight: 40,
+        colour: 0xff7f50,
+        size: 1.1,
+    },
+    Fish {
+        key: "koi",
+        name: "Koi",
+        weight: 30,
+        colour: 0xff5722,
+        size: 1.0,
+    },
+    Fish {
+        key: "puffer",
+        name: "Pufferfish",
+        weight: 20,
+        colour: 0xe6d36a,
+        size: 0.8,
+    },
+    Fish {
+        key: "swordfish",
+        name: "Swordfish",
+        weight: 15,
+        colour: 0x3f6fb5,
+        size: 1.4,
+    },
+    Fish {
+        key: "golden_koi",
+        name: "Golden Koi",
+        weight: 5,
+        colour: 0xffd700,
+        size: 1.1,
+    },
 ];
 
 /// A plot planted: what, and when.
@@ -388,7 +460,11 @@ pub fn view<'a>(
         tabs = tabs.push(action(
             theme,
             tr(each.name()),
-            if each == tab { Kind::Primary } else { Kind::Plain },
+            if each == tab {
+                Kind::Primary
+            } else {
+                Kind::Plain
+            },
             Some(message(Event::IdleTab(each))),
         ));
     }
@@ -431,7 +507,10 @@ pub fn view<'a>(
                 ctx.plays,
             ));
             let (words, button) = match progress.cast {
-                None => (tr("The line is out of the water."), (tr("Cast"), Event::Cast)),
+                None => (
+                    tr("The line is out of the water."),
+                    (tr("Cast"), Event::Cast),
+                ),
                 Some(_) if biting => (tr("A fish is biting!"), (tr("Reel In"), Event::Reel)),
                 Some(_) => (tr("Waiting for a bite…"), (tr("Reel In"), Event::Reel)),
             };
@@ -536,7 +615,12 @@ pub fn view<'a>(
     body
 }
 
-fn plot_view<'a>(ctx: Ctx<'a>, progress: &'a Progress, index: usize, now: u64) -> Element<'a, Message> {
+fn plot_view<'a>(
+    ctx: Ctx<'a>,
+    progress: &'a Progress,
+    index: usize,
+    now: u64,
+) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let mut cell = column![].spacing(6).padding(10).width(Length::Fill);
     match progress.plots.get(index).cloned().flatten() {
@@ -555,13 +639,16 @@ fn plot_view<'a>(ctx: Ctx<'a>, progress: &'a Progress, index: usize, now: u64) -
                     Some(Message::Mr3(Event::Harvest(index))),
                 ));
             } else {
-                let left = plant.map_or(0, |plant| {
-                    (plot.planted + plant.grows).saturating_sub(now)
-                });
+                let left =
+                    plant.map_or(0, |plant| (plot.planted + plant.grows).saturating_sub(now));
                 cell = cell.push(
-                    text(t(format!("{}% · {}", (grown * 100.0) as u32, minutes(left))))
-                        .size(12)
-                        .color(theme.secondary),
+                    text(t(format!(
+                        "{}% · {}",
+                        (grown * 100.0) as u32,
+                        minutes(left)
+                    )))
+                    .size(12)
+                    .color(theme.secondary),
                 );
             }
         }
@@ -628,7 +715,9 @@ fn shape(x: f32, y: f32, w: f32, h: f32, round: f32, colour: Color) -> Shape {
 }
 
 fn wave(n: f32, salt: f32) -> f32 {
-    ((n * 12.9898 + salt * 78.233).sin() * 43_758.547).fract().abs()
+    ((n * 12.9898 + salt * 78.233).sin() * 43_758.547)
+        .fract()
+        .abs()
 }
 
 /// `scenery`'s shapes `seconds` in, over `size`, from its top left.
@@ -640,17 +729,52 @@ pub fn shapes(scenery: &Scenery, seconds: f32, size: Size) -> Vec<Shape> {
         Scenery::Sprout { grown, colour } => {
             out.push(shape(0.0, h * 0.8, w, h * 0.2, 4.0, hex(0x6d4c41)));
             let stem = h * 0.7 * grown.max(0.08);
-            out.push(shape(w / 2.0 - 2.0, h * 0.8 - stem, 4.0, stem, 2.0, hex(0x43a047)));
+            out.push(shape(
+                w / 2.0 - 2.0,
+                h * 0.8 - stem,
+                4.0,
+                stem,
+                2.0,
+                hex(0x43a047),
+            ));
             if *grown > 0.3 {
                 let leaf = 6.0 + 6.0 * grown;
-                out.push(shape(w / 2.0 - leaf - 1.0, h * 0.8 - stem * 0.5, leaf, leaf * 0.5, leaf * 0.25, hex(0x66bb6a)));
-                out.push(shape(w / 2.0 + 1.0, h * 0.8 - stem * 0.65, leaf, leaf * 0.5, leaf * 0.25, hex(0x66bb6a)));
+                out.push(shape(
+                    w / 2.0 - leaf - 1.0,
+                    h * 0.8 - stem * 0.5,
+                    leaf,
+                    leaf * 0.5,
+                    leaf * 0.25,
+                    hex(0x66bb6a),
+                ));
+                out.push(shape(
+                    w / 2.0 + 1.0,
+                    h * 0.8 - stem * 0.65,
+                    leaf,
+                    leaf * 0.5,
+                    leaf * 0.25,
+                    hex(0x66bb6a),
+                ));
             }
             if *grown >= 1.0 {
                 let bloom = 16.0;
-                out.push(shape(w / 2.0 - bloom / 2.0, h * 0.8 - stem - bloom / 2.0, bloom, bloom, bloom / 2.0, *colour));
+                out.push(shape(
+                    w / 2.0 - bloom / 2.0,
+                    h * 0.8 - stem - bloom / 2.0,
+                    bloom,
+                    bloom,
+                    bloom / 2.0,
+                    *colour,
+                ));
             } else if *grown > 0.7 {
-                out.push(shape(w / 2.0 - 4.0, h * 0.8 - stem - 4.0, 8.0, 8.0, 4.0, *colour));
+                out.push(shape(
+                    w / 2.0 - 4.0,
+                    h * 0.8 - stem - 4.0,
+                    8.0,
+                    8.0,
+                    4.0,
+                    *colour,
+                ));
             }
         }
         Scenery::Pond { cast, biting } => {
@@ -658,9 +782,17 @@ pub fn shapes(scenery: &Scenery, seconds: f32, size: Size) -> Vec<Shape> {
             out.push(shape(0.0, h * 0.35, w, h * 0.65, 0.0, hex(0x1e6091)));
             for n in 0..8 {
                 let n = n as f32;
-                let x = ((wave(n, 1.0) * w + seconds * 12.0 * (0.5 + wave(n, 2.0))) % (w + 60.0)) - 30.0;
+                let x = ((wave(n, 1.0) * w + seconds * 12.0 * (0.5 + wave(n, 2.0))) % (w + 60.0))
+                    - 30.0;
                 let y = h * (0.42 + 0.5 * wave(n, 3.0));
-                out.push(shape(x, y, 30.0, 2.0, 1.0, Color::from_rgba(1.0, 1.0, 1.0, 0.25)));
+                out.push(shape(
+                    x,
+                    y,
+                    30.0,
+                    2.0,
+                    1.0,
+                    Color::from_rgba(1.0, 1.0, 1.0, 0.25),
+                ));
             }
             // The rod's line from the top left.
             if *cast {
@@ -675,9 +807,23 @@ pub fn shapes(scenery: &Scenery, seconds: f32, size: Size) -> Vec<Shape> {
                     let f = step as f32 / steps as f32;
                     let x = w * 0.08 + (at.x - w * 0.08) * f;
                     let y = h * 0.05 + (at.y - h * 0.05) * f + (f * (1.0 - f)) * 30.0;
-                    out.push(shape(x, y, 3.0, 1.0, 0.5, Color::from_rgba(0.1, 0.1, 0.1, 0.6)));
+                    out.push(shape(
+                        x,
+                        y,
+                        3.0,
+                        1.0,
+                        0.5,
+                        Color::from_rgba(0.1, 0.1, 0.1, 0.6),
+                    ));
                 }
-                out.push(shape(at.x - 6.0, at.y - 6.0, 12.0, 12.0, 6.0, hex(0xe53935)));
+                out.push(shape(
+                    at.x - 6.0,
+                    at.y - 6.0,
+                    12.0,
+                    12.0,
+                    6.0,
+                    hex(0xe53935),
+                ));
                 out.push(shape(at.x - 6.0, at.y, 12.0, 6.0, 3.0, Color::WHITE));
                 if *biting {
                     let ring = 10.0 + (seconds * 3.0).fract() * 30.0;
@@ -711,21 +857,47 @@ pub fn shapes(scenery: &Scenery, seconds: f32, size: Size) -> Vec<Shape> {
                 let body = 26.0 * size;
                 out.push(shape(x, y, body, body * 0.55, body * 0.27, *colour));
                 let tail = if right { x - body * 0.3 } else { x + body };
-                out.push(shape(tail, y + body * 0.1, body * 0.3, body * 0.35, body * 0.1, *colour));
-                let eye = if right { x + body * 0.75 } else { x + body * 0.15 };
+                out.push(shape(
+                    tail,
+                    y + body * 0.1,
+                    body * 0.3,
+                    body * 0.35,
+                    body * 0.1,
+                    *colour,
+                ));
+                let eye = if right {
+                    x + body * 0.75
+                } else {
+                    x + body * 0.15
+                };
                 out.push(shape(eye, y + body * 0.15, 3.0, 3.0, 1.5, Color::BLACK));
             }
             for n in 0..10 {
                 let n = n as f32;
                 let rise = (seconds * (20.0 + 20.0 * wave(n, 7.0)) + wave(n, 8.0) * h) % h;
                 let x = w * wave(n, 9.0) + (seconds + n).sin() * 4.0;
-                out.push(shape(x, h - rise, 5.0, 5.0, 2.5, Color::from_rgba(1.0, 1.0, 1.0, 0.4)));
+                out.push(shape(
+                    x,
+                    h - rise,
+                    5.0,
+                    5.0,
+                    2.5,
+                    Color::from_rgba(1.0, 1.0, 1.0, 0.4),
+                ));
             }
         }
         Scenery::Fire(strength) => {
             out.push(shape(0.0, 0.0, w, h, 6.0, hex(0x3e2723)));
-            let opening = Rectangle::new(Point::new(w * 0.2, h * 0.2), Size::new(w * 0.6, h * 0.75));
-            out.push(shape(opening.x, opening.y, opening.width, opening.height, 30.0, hex(0x120a06)));
+            let opening =
+                Rectangle::new(Point::new(w * 0.2, h * 0.2), Size::new(w * 0.6, h * 0.75));
+            out.push(shape(
+                opening.x,
+                opening.y,
+                opening.width,
+                opening.height,
+                30.0,
+                hex(0x120a06),
+            ));
             for row in 0..4 {
                 for col in 0..2 {
                     let x = if col == 0 { 4.0 } else { w * 0.82 };
@@ -735,18 +907,33 @@ pub fn shapes(scenery: &Scenery, seconds: f32, size: Size) -> Vec<Shape> {
             }
             let floor = opening.y + opening.height - 14.0;
             out.push(shape(w * 0.3, floor, w * 0.4, 10.0, 5.0, hex(0x5d4037)));
-            out.push(shape(w * 0.35, floor - 8.0, w * 0.3, 10.0, 5.0, hex(0x6d4c41)));
+            out.push(shape(
+                w * 0.35,
+                floor - 8.0,
+                w * 0.3,
+                10.0,
+                5.0,
+                hex(0x6d4c41),
+            ));
             let embers = 6;
             for n in 0..embers {
                 let n = n as f32;
                 let glow = 0.5 + 0.5 * (seconds * 2.0 + n).sin();
-                out.push(shape(w * (0.32 + 0.06 * n), floor + 2.0, 6.0, 4.0, 2.0, Color::from_rgba(1.0, 0.35, 0.05, 0.4 + 0.5 * glow)));
+                out.push(shape(
+                    w * (0.32 + 0.06 * n),
+                    floor + 2.0,
+                    6.0,
+                    4.0,
+                    2.0,
+                    Color::from_rgba(1.0, 0.35, 0.05, 0.4 + 0.5 * glow),
+                ));
             }
             if *strength > 0.0 {
                 let tallest = opening.height * 0.7 * strength;
                 for n in 0..9 {
                     let n = n as f32;
-                    let flicker = 0.7 + 0.3 * (seconds * (6.0 + wave(n, 10.0) * 5.0) + n * 2.0).sin();
+                    let flicker =
+                        0.7 + 0.3 * (seconds * (6.0 + wave(n, 10.0) * 5.0) + n * 2.0).sin();
                     let tall = tallest * (0.4 + 0.6 * wave(n, 11.0)) * flicker;
                     let width = 12.0 + 10.0 * wave(n, 12.0);
                     let x = w * 0.5 + (n - 4.0) * 7.0 - width / 2.0;
@@ -755,13 +942,29 @@ pub fn shapes(scenery: &Scenery, seconds: f32, size: Size) -> Vec<Shape> {
                         1 => Color::from_rgba(1.0, 0.6, 0.0, 0.8),
                         _ => Color::from_rgba(1.0, 0.85, 0.3, 0.7),
                     };
-                    out.push(shape(x, floor - 6.0 - tall, width, tall, width / 2.0, colour));
+                    out.push(shape(
+                        x,
+                        floor - 6.0 - tall,
+                        width,
+                        tall,
+                        width / 2.0,
+                        colour,
+                    ));
                 }
                 for n in 0..6 {
                     let n = n as f32;
-                    let rise = (seconds * 40.0 * (0.6 + wave(n, 13.0)) + wave(n, 14.0) * tallest) % (tallest + 30.0);
-                    let x = w * 0.5 + (wave(n, 15.0) - 0.5) * w * 0.3 + (seconds * 3.0 + n).sin() * 5.0;
-                    out.push(shape(x, floor - rise, 3.0, 3.0, 1.5, Color::from_rgba(1.0, 0.7, 0.2, 0.8)));
+                    let rise = (seconds * 40.0 * (0.6 + wave(n, 13.0)) + wave(n, 14.0) * tallest)
+                        % (tallest + 30.0);
+                    let x =
+                        w * 0.5 + (wave(n, 15.0) - 0.5) * w * 0.3 + (seconds * 3.0 + n).sin() * 5.0;
+                    out.push(shape(
+                        x,
+                        floor - rise,
+                        3.0,
+                        3.0,
+                        1.5,
+                        Color::from_rgba(1.0, 0.7, 0.2, 0.8),
+                    ));
                 }
             }
         }
@@ -917,9 +1120,7 @@ mod tests {
             progress.reel(at);
         }
         assert!(progress.kinds() >= 8, "{:?}", progress.caught);
-        assert!(
-            progress.caught["minnow"] > progress.caught.get("swordfish").copied().unwrap_or(0)
-        );
+        assert!(progress.caught["minnow"] > progress.caught.get("swordfish").copied().unwrap_or(0));
     }
 
     #[test]
@@ -948,23 +1149,39 @@ mod tests {
         let read = Progress::read(folder.path());
         assert_eq!(read, progress);
         std::fs::write(folder.path().join(FILE), b"not json").unwrap();
-        assert_eq!(Progress::read(folder.path()).coins, 0, "a broken file starts over");
+        assert_eq!(
+            Progress::read(folder.path()).coins,
+            0,
+            "a broken file starts over"
+        );
     }
 
     #[test]
     fn the_pictures_stay_in_their_area() {
         let size = Size::new(400.0, 200.0);
         for scenery in [
-            Scenery::Sprout { grown: 1.0, colour: Color::WHITE },
-            Scenery::Pond { cast: true, biting: true },
+            Scenery::Sprout {
+                grown: 1.0,
+                colour: Color::WHITE,
+            },
+            Scenery::Pond {
+                cast: true,
+                biting: true,
+            },
             Scenery::Tank(vec![(Color::WHITE, 1.4); 12]),
             Scenery::Fire(1.0),
         ] {
             for seconds in [0.0, 3.3, 120.0] {
                 for drawn in shapes(&scenery, seconds, size) {
                     let area = drawn.area;
-                    assert!(area.x >= -80.0 && area.x + area.width <= size.width + 80.0, "{scenery:?} {area:?}");
-                    assert!(area.y >= -10.0 && area.y + area.height <= size.height + 10.0, "{scenery:?} {area:?}");
+                    assert!(
+                        area.x >= -80.0 && area.x + area.width <= size.width + 80.0,
+                        "{scenery:?} {area:?}"
+                    );
+                    assert!(
+                        area.y >= -10.0 && area.y + area.height <= size.height + 10.0,
+                        "{scenery:?} {area:?}"
+                    );
                 }
             }
         }

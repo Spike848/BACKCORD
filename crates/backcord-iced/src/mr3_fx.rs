@@ -361,7 +361,10 @@ impl shader::Primitive for Frame {
         viewport: &shader::Viewport,
     ) {
         let uniforms = self.uniforms(bounds, viewport.scale_factor());
-        let bytes: Vec<u8> = uniforms.iter().flat_map(|value| value.to_le_bytes()).collect();
+        let bytes: Vec<u8> = uniforms
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect();
         queue.write_buffer(&pipeline.uniforms, 0, &bytes);
     }
 
@@ -611,7 +614,9 @@ pub struct Spot {
 }
 
 fn hash(n: f32, salt: f32) -> f32 {
-    ((n * 12.9898 + salt * 78.233).sin() * 43_758.547).fract().abs()
+    ((n * 12.9898 + salt * 78.233).sin() * 43_758.547)
+        .fract()
+        .abs()
 }
 
 /// The software picture's spots for `pack`, `seconds` in, over an area
@@ -790,7 +795,10 @@ mod tests {
         for _ in 0..LATE_RUN - 1 {
             assert_eq!(governor.frame(Duration::from_millis(20), limit), FULL);
         }
-        assert_eq!(governor.frame(Duration::from_millis(20), limit), LESS_DETAIL);
+        assert_eq!(
+            governor.frame(Duration::from_millis(20), limit),
+            LESS_DETAIL
+        );
         for _ in 0..KEPT_RUN {
             governor.frame(Duration::from_millis(1), limit);
         }

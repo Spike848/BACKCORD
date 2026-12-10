@@ -103,8 +103,14 @@ pub fn turn_on(cx: &mut Cx<'_>) {
     let prefs = &mut cx.layout.prefs;
     if before != id {
         say(prefs, plugins::RETRO_BEFORE, before);
-        let corners = prefs.corners.map(|value| value.to_string()).unwrap_or_default();
-        let round = prefs.round.map(|value| value.to_string()).unwrap_or_default();
+        let corners = prefs
+            .corners
+            .map(|value| value.to_string())
+            .unwrap_or_default();
+        let round = prefs
+            .round
+            .map(|value| value.to_string())
+            .unwrap_or_default();
         say(prefs, plugins::RETRO_CORNERS, corners);
         say(prefs, plugins::RETRO_ROUND, round);
     }

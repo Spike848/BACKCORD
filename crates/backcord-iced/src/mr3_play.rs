@@ -41,7 +41,7 @@ impl Default for Play {
             sandbox: None,
             console: Vec::new(),
             mine: false,
-            }
+        }
     }
 }
 
@@ -227,7 +227,11 @@ pub fn view<'a>(ctx: Ctx<'a>, play: &'a Play) -> Vec<Element<'a, Message>> {
         perms = perms.push(action(
             theme,
             word,
-            if has(word) { Kind::Primary } else { Kind::Plain },
+            if has(word) {
+                Kind::Primary
+            } else {
+                Kind::Plain
+            },
             Some(act(Act::Permission(word))),
         ));
     }
@@ -243,9 +247,14 @@ pub fn view<'a>(ctx: Ctx<'a>, play: &'a Play) -> Vec<Element<'a, Message>> {
         .font(iced::Font::MONOSPACE)
         .size(13)
         .height(260);
-    let field = crate::form::field(theme, "mr3-play-written", tr("Message words, or /command args"), &play.written)
-        .on_input(|typed| act(Act::Written(typed)))
-        .on_submit(act(Act::Feed(Fake::Message)));
+    let field = crate::form::field(
+        theme,
+        "mr3-play-written",
+        tr("Message words, or /command args"),
+        &play.written,
+    )
+    .on_input(|typed| act(Act::Written(typed)))
+    .on_submit(act(Act::Feed(Fake::Message)));
     let mut fakes = row![].spacing(6).align_y(Alignment::Center);
     for fake in Fake::ALL {
         let label = match fake {
@@ -256,11 +265,26 @@ pub fn view<'a>(ctx: Ctx<'a>, play: &'a Play) -> Vec<Element<'a, Message>> {
             Fake::Typing => tr("Typing"),
             Fake::Voice => tr("Voice"),
         };
-        fakes = fakes.push(action(theme, label, Kind::Plain, Some(act(Act::Feed(fake)))));
+        fakes = fakes.push(action(
+            theme,
+            label,
+            Kind::Plain,
+            Some(act(Act::Feed(fake))),
+        ));
     }
     fakes = fakes
-        .push(action(theme, tr("Run as Command"), Kind::Plain, Some(act(Act::Command))))
-        .push(action(theme, tr("Fire Timers"), Kind::Plain, Some(act(Act::Timers))));
+        .push(action(
+            theme,
+            tr("Run as Command"),
+            Kind::Plain,
+            Some(act(Act::Command)),
+        ))
+        .push(action(
+            theme,
+            tr("Fire Timers"),
+            Kind::Plain,
+            Some(act(Act::Timers)),
+        ));
     let who = crate::form::switch(
         tr("Sent by me rather than by Ann"),
         play.mine,
@@ -293,8 +317,16 @@ pub fn view<'a>(ctx: Ctx<'a>, play: &'a Play) -> Vec<Element<'a, Message>> {
         state.push(
             text(t(format!(
                 "Listening: {}   Commands: {}   Timers: {}",
-                if listening.is_empty() { "—".to_owned() } else { listening.join(", ") },
-                if commands.is_empty() { "—".to_owned() } else { commands.join(" ") },
+                if listening.is_empty() {
+                    "—".to_owned()
+                } else {
+                    listening.join(", ")
+                },
+                if commands.is_empty() {
+                    "—".to_owned()
+                } else {
+                    commands.join(" ")
+                },
                 sandbox.timers()
             )))
             .size(12)
@@ -312,7 +344,12 @@ pub fn view<'a>(ctx: Ctx<'a>, play: &'a Play) -> Vec<Element<'a, Message>> {
         row![
             action(theme, tr("Run"), Kind::Primary, Some(act(Act::Run))),
             action(theme, tr("Example"), Kind::Plain, Some(act(Act::Example))),
-            action(theme, tr("Clear Console"), Kind::Plain, Some(act(Act::Clear))),
+            action(
+                theme,
+                tr("Clear Console"),
+                Kind::Plain,
+                Some(act(Act::Clear))
+            ),
             iced::widget::Space::new().width(Length::Fill),
             action(theme, tr("Install"), Kind::Primary, Some(act(Act::Install))),
         ]
