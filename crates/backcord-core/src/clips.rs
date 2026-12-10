@@ -30,6 +30,7 @@ use backcord_discord::rtp::Codec;
 
 pub mod edit;
 mod mp4;
+pub mod shrink;
 mod voice;
 pub use voice::{allowed as voice_allowed, push as push_voice, set_allowed as set_voice};
 

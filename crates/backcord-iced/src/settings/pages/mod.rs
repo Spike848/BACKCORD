@@ -625,6 +625,7 @@ pub enum Pref {
     StreamProofLocation(usize),
     StreamProofBlackout(bool),
     StreamProofPrivate(bool),
+    ShrinkFiles(bool),
     StreamProofQuiet(bool),
     StreamProofBlur(bool),
     StreamProofAuto(bool),
@@ -1186,6 +1187,10 @@ impl Settings {
             Pref::StreamProofLocation(index) => {
                 prefs.stream_proof_location = Some(index);
                 cx.keep("stream_proof_location", index);
+            }
+            Pref::ShrinkFiles(on) => {
+                prefs.shrink_files = Some(on);
+                cx.keep("shrink_files", on);
             }
             Pref::StreamProofPrivate(on) => {
                 prefs.stream_proof_private = Some(on);

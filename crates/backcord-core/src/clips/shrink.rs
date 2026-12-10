@@ -1,0 +1,300 @@
+//! Compress Large Files (Plugins): a picture or a video larger than a
+//! channel takes, made smaller until it fits. A picture is made a JPEG,
+//! smaller and at a lower quality step by step; a video is decoded and
+//! encoded again as H264 at the bitrate its length leaves, at most 30
+//! frames a second and no larger than that bitrate shows well, with its
+//! sound as stereo Opus at 64 kbps, in an MP4 as BACKCORD's clips are.
+
+use std::{io::Cursor, sync::Arc, time::Instant};
+
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use backcord_discord::rtp::Codec;
+
+use super::{Audio, Frame, Taken};
+use crate::video::{Next, Video};
+
+/// What the sound takes of a video's budget.
+const SOUND_KBPS: u32 = 64;
+/// Fewer than this and a video isn't worth watching: refused.
+const LEAST_KBPS: u32 = 80;
+/// A picture shown at most this often, in ms: 30 a second.
+const FRAME_MS: u64 = 33;
+/// Samples of both channels in 20 ms at 48 kHz.
+const SOUND_FRAME: usize = 960 * 2;
+
+/// Whether a file, by its name, is a picture this makes smaller.
+pub fn is_picture(name: &str) -> bool {
+    let name = name.to_lowercase();
+    [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"]
+        .iter()
+        .any(|end| name.ends_with(end))
+}
+
+/// Whether a file, by its name, is a video this encodes again.
+pub fn is_video(name: &str) -> bool {
+    let name = name.to_lowercase();
+    [
+        ".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".wmv", ".flv",
+    ]
+    .iter()
+    .any(|end| name.ends_with(end))
+}
+
+/// A picture as a JPEG of at most `budget` bytes.
+pub fn picture(data: &[u8], budget: u64) -> Result<Vec<u8>> {
+    let image = image::load_from_memory(data).context("not a picture BACKCORD can read")?;
+    let image = image::DynamicImage::ImageRgb8(image.to_rgb8());
+    let (width, height) = (image.width(), image.height());
+    // Its sides shrink by this much each round once quality can't help.
+    let mut scale = 1.0f64;
+    for _ in 0..12 {
+        let resized = if scale < 1.0 {
+            image.resize(
+                ((f64::from(width) * scale) as u32).max(1),
+                ((f64::from(height) * scale) as u32).max(1),
+                image::imageops::FilterType::Lanczos3,
+            )
+        } else {
+            image.clone()
+        };
+        for quality in [88, 78, 68] {
+            let mut out = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality)
+                .encode_image(&resized)
+                .context("could not write the picture")?;
+            if out.len() as u64 <= budget {
+                return Ok(out);
+            }
+        }
+        scale *= 0.8;
+    }
+    bail!("the picture doesn't fit even made smaller")
+}
+
+/// A video as an MP4 of at most `budget` bytes: tried at 90% of what fits,
+/// then less, as the encoder can go over.
+pub fn video(data: &[u8], budget: u64) -> Result<Vec<u8>> {
+    for share in [0.9, 0.7, 0.5] {
+        let out = encoded(data, budget, share)?;
+        if out.len() as u64 <= budget {
+            return Ok(out);
+        }
+    }
+    bail!("the video doesn't fit even compressed")
+}
+
+/// The side of a picture as high as `tallest` at most, from `width` by
+/// `height`, never larger, both even.
+fn fitted(width: u32, height: u32, tallest: u32) -> (u32, u32) {
+    let scale = (f64::from(tallest) / f64::from(width.min(height).max(1))).min(1.0);
+    let even = |side: u32| ((f64::from(side) * scale) as u32 & !1).max(2);
+    (even(width), even(height))
+}
+
+/// The video encoded once, for `share` of `budget`.
+fn encoded(data: &[u8], budget: u64, share: f64) -> Result<Vec<u8>> {
+    use crate::encode::{Colours, Effort, Encoder};
+    let mut video = Video::try_open(Cursor::new(data), true)
+        .map_err(|why| anyhow!("not a video BACKCORD can read ({why:?})"))?;
+    let duration = video
+        .duration_ms
+        .filter(|&ms| ms > 0)
+        .context("the video doesn't say how long it is")?;
+    let seconds = duration as f64 / 1000.0;
+    let sound = video.sound.is_some();
+    let total = budget as f64 * 8.0 / 1000.0 / seconds * share;
+    let kbps = (total - f64::from(if sound { SOUND_KBPS } else { 0 })).max(0.0) as u32;
+    ensure!(kbps >= LEAST_KBPS, "the video is too long to fit");
+    let tallest = match kbps {
+        2500.. => 1080,
+        1200.. => 720,
+        600.. => 480,
+        _ => 360,
+    };
+    let (width, height) = fitted(video.width, video.height, tallest);
+    let mut encoder = Encoder::new(
+        Codec::H264,
+        width,
+        height,
+        30,
+        kbps,
+        Effort::High,
+        false,
+        Colours::Bt601,
+    )?;
+    let mut opus = backcord_discord::opus::Encoder::new(
+        2,
+        backcord_discord::opus::Application::Audio,
+        SOUND_KBPS as i32 * 1000,
+    )?;
+    let mut resampler = video
+        .sound
+        .map(|(rate, channels)| crate::video_player::Resampler::new(rate, channels));
+    let base = Instant::now();
+    let at = |ms: u64| base + std::time::Duration::from_millis(ms);
+    let mut rgba = vec![0u8; width as usize * height as usize * 4];
+    let mut frames: Vec<Frame> = Vec::new();
+    let (mut last_shown, mut last_key): (Option<u64>, Option<u64>) = (None, None);
+    let mut pcm: Vec<f32> = Vec::new();
+    let mut packet = vec![0u8; 4000];
+    let mut sounds = Vec::new();
+    let mut sound_start: Option<u64> = None;
+    loop {
+        match video.decode()? {
+            Next::Picture(time) => {
+                let ms = time.unwrap_or_else(|| last_shown.map_or(0, |last| last + FRAME_MS));
+                if last_shown.is_some_and(|last| ms < last + FRAME_MS) {
+                    continue;
+                }
+                last_shown = Some(ms);
+                video.picture(&mut rgba, width, height)?;
+                let keyframe = last_key.is_none_or(|last| ms >= last + 2000);
+                let pts = ms * 90;
+                let Some(made) = encoder.encode(&rgba, pts, keyframe)? else {
+                    continue;
+                };
+                if frames.is_empty() && !made.keyframe {
+                    continue;
+                }
+                if made.keyframe {
+                    last_key = Some(ms);
+                }
+                frames.push(Frame {
+                    at: at(ms),
+                    rtp: pts as u32,
+                    keyframe: made.keyframe,
+                    data: Arc::from(made.data),
+                });
+            }
+            Next::Sound(time) => {
+                let Some(resampler) = resampler.as_mut() else {
+                    continue;
+                };
+                let start = *sound_start.get_or_insert(time.unwrap_or(0));
+                let heard = video.sound();
+                resampler.follow(heard.rate, heard.channels);
+                pcm.extend(resampler.run(heard.samples));
+                while pcm.len() >= SOUND_FRAME {
+                    let frame: Vec<f32> = pcm.drain(..SOUND_FRAME).collect();
+                    let length = opus.encode_float(&frame, &mut packet)?;
+                    let slot = sounds.len() as u64;
+                    sounds.push((at(start + slot * 20), Arc::<[u8]>::from(&packet[..length])));
+                }
+            }
+            Next::End => break,
+        }
+    }
+    ensure!(
+        !frames.is_empty(),
+        "no picture of the video could be encoded"
+    );
+    let taken = Taken {
+        codec: Codec::H264,
+        width,
+        height,
+        frames,
+        audio: if sounds.is_empty() {
+            Vec::new()
+        } else {
+            vec![Audio {
+                name: "Sound".into(),
+                frames: sounds,
+            }]
+        },
+    };
+    let mut out = Vec::new();
+    super::mp4::write(&taken, &mut out)?;
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_gets_under_its_budget() {
+        let mut noisy = image::RgbImage::new(800, 600);
+        for (x, y, pixel) in noisy.enumerate_pixels_mut() {
+            *pixel = image::Rgb([
+                (x * 7 % 256) as u8,
+                (y * 13 % 256) as u8,
+                ((x ^ y) % 256) as u8,
+            ]);
+        }
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(noisy)
+            .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let budget = png.len() as u64 / 4;
+        let made = picture(&png, budget).expect("smaller");
+        assert!(made.len() as u64 <= budget);
+        assert!(image::load_from_memory(&made).is_ok());
+        assert!(picture(&png, 100).is_err(), "never smaller than can be");
+    }
+
+    /// Two seconds of moving noise, 640 by 480 at 30 a second, as an MP4.
+    fn movie() -> Vec<u8> {
+        use crate::encode::{Colours, Effort, Encoder};
+        let (width, height) = (640u32, 480u32);
+        let mut encoder = Encoder::new(
+            Codec::H264,
+            width,
+            height,
+            30,
+            6000,
+            Effort::Light,
+            false,
+            Colours::Bt601,
+        )
+        .unwrap();
+        let base = Instant::now();
+        let mut frames = Vec::new();
+        for index in 0..60u64 {
+            let rgba: Vec<u8> = (0..width * height * 4)
+                .map(|at| ((u64::from(at) * 2654435761 + index * 97) >> 7) as u8)
+                .collect();
+            let ms = index * 33;
+            if let Some(made) = encoder.encode(&rgba, ms * 90, index == 0).unwrap() {
+                frames.push(Frame {
+                    at: base + std::time::Duration::from_millis(ms),
+                    rtp: (ms * 90) as u32,
+                    keyframe: made.keyframe,
+                    data: Arc::from(made.data),
+                });
+            }
+        }
+        let taken = Taken {
+            codec: Codec::H264,
+            width,
+            height,
+            frames,
+            audio: Vec::new(),
+        };
+        let mut out = Vec::new();
+        super::super::mp4::write(&taken, &mut out).unwrap();
+        out
+    }
+
+    #[test]
+    fn a_video_gets_under_its_budget() {
+        let original = movie();
+        let budget = original.len() as u64 / 3;
+        let made = video(&original, budget).expect("smaller");
+        assert!(made.len() as u64 <= budget, "{} > {budget}", made.len());
+        let back = Video::try_open(Cursor::new(made.as_slice()), false).expect("it plays");
+        assert!(back.width <= 640 && back.height <= 480);
+    }
+
+    #[test]
+    fn sides_fit_never_grow_and_stay_even() {
+        assert_eq!(fitted(1920, 1080, 720), (1280, 720));
+        assert_eq!(fitted(641, 359, 720), (640, 358));
+        assert_eq!(fitted(1080, 1920, 480), (480, 852));
+    }
+
+    #[test]
+    fn files_are_told_apart_by_name() {
+        assert!(is_picture("Cat.PNG") && is_video("clip.mov"));
+        assert!(!is_picture("song.mp3") && !is_video("cat.gif"));
+    }
+}

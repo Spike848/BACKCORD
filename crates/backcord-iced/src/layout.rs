@@ -707,6 +707,9 @@ pub struct Prefs {
     pub link_check: Option<bool>,
     pub picture_in_picture: Option<bool>,
     pub split_files: Option<bool>,
+    /// Compress Large Files: pictures and videos too large for a channel
+    /// made smaller before they wait to go; on unless turned off.
+    pub shrink_files: Option<bool>,
     pub account_windows: Option<bool>,
     /// Virtual Camera's picture or GIF, by its path.
     pub virtual_camera_file: Option<String>,

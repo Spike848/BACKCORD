@@ -931,6 +931,7 @@ impl PluginGroup {
             | Pref::GifTransfer(..)
             | Pref::AutoZip(..)
             | Pref::SplitFiles(..)
+            | Pref::ShrinkFiles(..)
             | Pref::FileHosts(..)
             | Pref::ViewIcons(..)
             | Pref::VideoDownload(..)
@@ -1087,6 +1088,7 @@ impl<'a> Page<'a> {
         let save_all_attachments = prefs.save_all_attachments.unwrap_or(true);
         let zip_preview = prefs.zip_preview.unwrap_or(true);
         let split_files = prefs.split_files.unwrap_or(false);
+        let shrink_files = prefs.shrink_files.unwrap_or(true);
         let account_windows = prefs.account_windows.unwrap_or(false);
         let reveal_links = prefs.reveal_links.unwrap_or(false);
         let show_names = prefs.show_me_your_name.unwrap_or(false);
@@ -1430,6 +1432,13 @@ impl<'a> Page<'a> {
                 auto_zip,
                 Pref::AutoZip(!auto_zip),
                 Some(Extra::AutoZip),
+            ),
+            self.plugin(
+                tr("Compress Large Files"),
+                tr("A picture or a video larger than the channel takes is made smaller until it fits, before it waits to go: a picture as a JPEG, a video encoded again as an MP4 at the quality its length allows. What still doesn't fit is split, with Split Large Files on."),
+                shrink_files,
+                Pref::ShrinkFiles(!shrink_files),
+                None,
             ),
             self.plugin(
                 tr("Split Large Files"),

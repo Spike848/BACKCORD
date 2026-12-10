@@ -169,7 +169,11 @@ fn follow_drop(app: &mut App) {
 /// parts off the window's thread, then chosen as the others are; none
 /// when nothing needs it.
 fn split_first(app: &mut App, files: &[std::path::PathBuf]) -> Option<Task<Message>> {
-    if !backcord_core::extras::split_files() {
+    // Compress Large Files, in Plugins: pictures and videos made smaller
+    // first; what still doesn't fit is split, when that's on too.
+    let shrink = app.layout.prefs.shrink_files.unwrap_or(true);
+    let split = backcord_core::extras::split_files();
+    if !shrink && !split {
         return None;
     }
     let state = app.client.state();
@@ -184,10 +188,17 @@ fn split_first(app: &mut App, files: &[std::path::PathBuf]) -> Option<Task<Messa
     if !files.iter().any(large) {
         return None;
     }
-    app.client.app.state.notice =
-        Some(backcord_iced_kit::i18n::tr("Splitting the large files…").to_owned());
+    app.client.app.state.notice = Some(
+        if shrink {
+            backcord_iced_kit::i18n::tr("Compressing the large files…")
+        } else {
+            backcord_iced_kit::i18n::tr("Splitting the large files…")
+        }
+        .to_owned(),
+    );
     let files = files.to_vec();
     let folder = std::env::temp_dir().join("backcord-split");
+    let smaller = std::env::temp_dir().join("backcord-compressed");
     Some(Task::batch([
         app.sync(),
         Task::perform(
@@ -195,9 +206,16 @@ fn split_first(app: &mut App, files: &[std::path::PathBuf]) -> Option<Task<Messa
                 tokio::task::spawn_blocking(move || {
                     let mut out = Vec::new();
                     for path in files {
-                        if large(&path) {
+                        if !large(&path) {
+                            out.push(path);
+                            continue;
+                        }
+                        if shrink && let Some(made) = shrunk(&path, limit, &smaller) {
+                            out.push(made);
+                        } else if split {
                             out.extend(backcord_core::chat::split_file(&path, limit, &folder)?);
                         } else {
+                            // Too large still: the room refuses it as before.
                             out.push(path);
                         }
                     }
@@ -209,6 +227,35 @@ fn split_first(app: &mut App, files: &[std::path::PathBuf]) -> Option<Task<Messa
             |split| Message::Write(Write::Uploads(Event::Split(split))),
         ),
     ]))
+}
+
+/// Compress Large Files: a picture or a video made smaller than `limit`,
+/// written in a folder of its own under `folder` by the same name (a
+/// picture as .jpg, a video as .mp4); none for another file, or one that
+/// can't be made to fit.
+fn shrunk(path: &std::path::Path, limit: u64, folder: &std::path::Path) -> Option<PathBuf> {
+    use backcord_core::clips::shrink;
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    let (made, extension) = if shrink::is_picture(&name) {
+        (shrink::picture(&std::fs::read(path).ok()?, limit), "jpg")
+    } else if shrink::is_video(&name) {
+        (shrink::video(&std::fs::read(path).ok()?, limit), "mp4")
+    } else {
+        return None;
+    };
+    let made = made
+        .inspect_err(|error| {
+            tracing::warn!(error = format!("{error:#}"), "could not compress a file")
+        })
+        .ok()?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    let folder = folder.join(stamp.to_string());
+    std::fs::create_dir_all(&folder).ok()?;
+    let out = folder.join(std::path::Path::new(&name).with_extension(extension));
+    std::fs::write(&out, made).ok()?;
+    Some(out)
 }
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
@@ -781,4 +828,31 @@ pub fn drop_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         .on_press(Message::Write(Write::Uploads(Event::Understood)))
         .into(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    /// Compress Large Files: a picture too large comes back as a JPEG that
+    /// fits, by its name; anything else isn't touched.
+    #[test]
+    fn a_large_picture_is_made_to_fit() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut noisy = image::RgbImage::new(600, 400);
+        for (x, y, pixel) in noisy.enumerate_pixels_mut() {
+            *pixel = image::Rgb([
+                (x * 7 % 256) as u8,
+                (y * 13 % 256) as u8,
+                ((x ^ y) % 256) as u8,
+            ]);
+        }
+        let path = folder.path().join("cat.png");
+        noisy.save(&path).unwrap();
+        let limit = std::fs::metadata(&path).unwrap().len() / 3;
+        let made = super::shrunk(&path, limit, folder.path()).expect("made smaller");
+        assert!(made.ends_with("cat.jpg"));
+        assert!(std::fs::metadata(&made).unwrap().len() <= limit);
+        let text = folder.path().join("notes.txt");
+        std::fs::write(&text, "x".repeat(1000)).unwrap();
+        assert_eq!(super::shrunk(&text, 10, folder.path()), None);
+    }
 }
