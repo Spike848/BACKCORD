@@ -80,6 +80,7 @@ pub use pages::mr3_plugins;
 pub use pages::mr4_plugins;
 pub use pages::mr5_plugins;
 pub use pages::people_plus;
+#[cfg(test)]
 pub use pages::plugin_homes;
 pub use pages::presence_plugins;
 pub use pages::profile_plugins;
