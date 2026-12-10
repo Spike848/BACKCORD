@@ -423,13 +423,15 @@ impl Editor {
     /// Takes in the core's editor: its card is made again only when what it
     /// would show changed.
     fn sync(&mut self, state: &AppState, core: &ProfileEditor, link: u32) {
-        // The preview is made from the editor and the servers' tags alone.
+        // The preview is made from the editor and the servers' tags alone,
+        // and shows Badge Spoofer's badges as every other card does.
         let made = (state.profile_editor_changes, state.list_changes);
-        if self.made == made {
+        let spoofed = self.shown.look.spoofer == state.badge_spoofer;
+        if self.made == made && spoofed {
             return;
         }
         let view = Arc::new(preview(state, core));
-        if *self.shown.look.view != *view {
+        if *self.shown.look.view != *view || !spoofed {
             self.shown.look = crate::profile::look::Look::new(state, &view, None, &[], link);
         }
         let mut picked = std::collections::HashMap::new();

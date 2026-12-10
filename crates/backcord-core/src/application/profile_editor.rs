@@ -123,6 +123,10 @@ pub struct ProfileEditor {
     pub kept_tag: Option<Option<String>>,
     /// Saved, or failed part way, and waiting for what Discord now has.
     pub refreshing: bool,
+    /// A collectible worn or the badges arranged, and waiting for the
+    /// profile that shows them: its answer replaces what Discord has and
+    /// leaves what's written.
+    pub rereading: bool,
     /// What the last save sent.
     pub sent: Option<Sent>,
     /// How many times a picture was chosen, reset or put back, which says
@@ -564,6 +568,7 @@ impl Application {
             return vec![];
         };
         editor.arranging = false;
+        editor.rereading = true;
         editor.arranged = Some(result);
         vec![
             Effect::Backend(Command::Discord(DiscordCommand::OwnBadges)),
@@ -649,6 +654,7 @@ impl Application {
             return vec![];
         };
         editor.wearing = None;
+        editor.rereading = true;
         editor.wear_saved = result.is_ok();
         // What went on is what the profile now wears, once it comes again.
         if result.is_ok() {
@@ -681,13 +687,15 @@ impl Application {
         server: Option<String>,
         result: Result<OwnProfile, String>,
     ) -> Vec<Effect> {
-        let Some(editor) = self
-            .state
-            .edited_profile()
-            .filter(|editor| editor.server == server && (editor.loading() || editor.refreshing))
-        else {
+        let Some(editor) = self.state.edited_profile().filter(|editor| {
+            editor.server == server && (editor.loading() || editor.refreshing || editor.rereading)
+        }) else {
             return vec![];
         };
+        // Read again for a collectible or the badges alone: what's written
+        // stays as it is, a change or not against what Discord now has.
+        let reread = !editor.loading() && !editor.refreshing;
+        editor.rereading = false;
         let refreshed = std::mem::take(&mut editor.refreshing);
         // After a save, what was written since stays, and so does all that's
         // written when the save failed part way.
@@ -703,8 +711,34 @@ impl Application {
         }
         match result {
             // What was saved stays in the editor if it can't be read back.
-            Err(error) if refreshed => {
+            Err(error) if refreshed || reread => {
                 tracing::warn!(error, "could not read back the saved profile");
+            }
+            Ok(mut profile) if reread => {
+                // What's written as Discord had it follows what it now has.
+                if let Some(old) = editor.profile.as_ref() {
+                    if editor.name == old.name {
+                        editor.name.clone_from(&profile.name);
+                    }
+                    if editor.pronouns == old.pronouns {
+                        editor.pronouns.clone_from(&profile.pronouns);
+                    }
+                    if editor.bio == old.bio {
+                        editor.bio.clone_from(&profile.bio);
+                    }
+                    if editor.colour == colour_text(old.accent) {
+                        editor.colour = colour_text(profile.accent);
+                    }
+                }
+                if let Some(old) = editor
+                    .profile
+                    .as_mut()
+                    .map(|old| &mut old.fallback)
+                    .filter(|old| same_board(old, &profile.fallback))
+                {
+                    keep_board(&mut profile.fallback, old);
+                }
+                editor.profile = Some(profile);
             }
             Ok(mut profile) => {
                 // Custom emoji stay in Discord's form, which the field
@@ -760,7 +794,7 @@ impl Application {
             )));
         }
         // The tab opened before the profile came, so its asking is due.
-        if !refreshed && editor.wishlist == Wishlist::Loading {
+        if !refreshed && !reread && editor.wishlist == Wishlist::Loading {
             effects.extend(editor.ask_wishlist());
         }
         // Fast PFP: the picture downloaded for it goes in now.

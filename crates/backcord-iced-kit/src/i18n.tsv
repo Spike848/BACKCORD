@@ -9633,3 +9633,5 @@ the link's server has no port	il server del link non ha la porta
 the link's port isn't a number	la porta del link non è un numero
 the link has no id, server or port	il link non ha id, server o porta
 the local port isn't a number from 1 to 65535	la porta locale non è un numero da 1 a 65535
+Local Decoration: only visible to you, Discord isn't told.	Decorazione locale: la vedi solo tu, Discord non ne sa nulla.
+Badge Spoofer's badges: only visible to you, Discord isn't told.	Badge di Badge spoofer: li vedi solo tu, Discord non ne sa nulla.

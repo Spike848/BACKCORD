@@ -547,7 +547,12 @@ friend's full profile, not the DM's panel, also shows "Friends Since", from
 `since` on their relationship in READY, RELATIONSHIP_ADD and
 RELATIONSHIP_UPDATE, kept for friends alone. These dates read as
 the client writes them, "Nov 5, 2026", whatever date format is chosen. Profiles are kept for
-five minutes, at most 32 of them. This account's own profile shares its
+five minutes, at most 32 of them, and one is asked for again sooner once
+what the gateway keeps of the person changes: their server nickname or
+avatar, avatar, display name, decoration, nameplate or name style, from
+USER_UPDATE, GUILD_MEMBER_UPDATE, a presence's user or a message. Discord
+sends no event for someone else's bio, banner or theme, so only the five
+minutes bring those. This account's own profile shares its
 friends and servers with nobody, so, as in Discord's client, its card shows
 no mutual line, its full profile no mutual tabs, and it has no Friends
 Since. Presence and activity come from the member list, since the profile
@@ -984,12 +989,14 @@ products, each with `items` of a `type` (0 decoration, 1 effect, 2
 nameplate, 3 frame) and a `sku_id`, a product that groups variants with
 `variants`. The shop's come from the same catalog as the frames, the
 categories whose `unpublished_at` hasn't passed. Wearing one, or taking it
-off with `null`, is `PATCH /users/@me/profile` with
-`avatar_decoration_sku_id`, `profile_effect_id` (Nitro only),
-`nameplate_sku_id` or `profile_frame_sku_id`, as Discord's client saves
-all four; if that's refused, the same body goes to `PATCH /users/@me`. No
-documentation names these fields: they're what a client plugin that sets
-them sends. One clicked is first only chosen: the editor's preview wears
+off with `null`, is, as docs.discord.food has them, `PATCH /users/@me`
+with `avatar_decoration_sku_id` or `nameplate_sku_id`, and `PATCH
+/users/@me/profile` with `profile_effect_id` (Nitro only) or
+`profile_frame_sku_id`, which no documentation names (a client plugin
+that sets it sends it there); if that's refused, the same body goes to the
+other. USER_UPDATE brings a decoration and nameplate to messages, member
+lists and the account's card, and this account's kept profiles go, so every
+card shows what it now wears. One clicked is first only chosen: the editor's preview wears
 it, and Apply asks before it's sent. The
 profile is asked for again after. Buying stays in Discord's shop, at
 `https://discord.com/shop#itemSkuId={product}`: its checkout takes payment
@@ -1012,7 +1019,8 @@ Extra Features' Badge Spoofer, off by default, is Testcord's BadgeSpoofer
 without anything that reaches Discord: that plugin inflates the levelling
 badges through `/science` events and changes the HypeSquad house with
 `POST /hypesquad/online`; BACKCORD only shows, on this account's own
-profile and on this screen alone, the badges chosen in its dialog. Nobody
+profile and on this screen alone, the badges chosen in its dialog, which the
+profile editor's Badges tile says only this account sees. Nobody
 else sees them and the profile Discord keeps doesn't change.
 
 Its dialog ticks Discord Staff, Partnered Server Owner, Moderator Programs
@@ -1337,9 +1345,13 @@ refused, shows Discord's refusal, asks for the profile in the same way and
 keeps all that's written, so what Discord took is no longer a change and
 what it refused still is. Save Changes waits until that answer comes.
 
-The client's tab also edits Profile Widgets, an avatar decoration, a
-nameplate, a profile effect, a frame and badges. BACKCORD shows those but
-doesn't change them. Changing the username is Account Info's, with the password ([account
+The decoration, nameplate, effect and frame tiles open the choice of
+[collectibles](#wearing-collectibles), saved as soon as one is applied, and
+the badges' tile their [window](#arranging-ones-badges). What only BACKCORD
+shows says so under its tile, "only visible to you": Extra Features'
+Local Decoration and the [Badge
+Spoofer's](#badge-spoofer) badges, which saving never sends. Profile
+Widgets, the board, stay as Discord has them: no endpoint changes them. Changing the username is Account Info's, with the password ([account
 security](README.md#account-security)).
 
 ### The editor's tabs
@@ -1422,8 +1434,9 @@ member object, and their server banner, bio and pronouns on their profile
 card, from `GET /users/{id}/profile?guild_id=...`, whose
 `guild_member_profile` wins over their own where it isn't empty. BACKCORD
 keeps a fetched profile for five minutes, but fetches it again once
-GUILD_MEMBER_UPDATE changes their nickname or server avatar, and after
-this account saves its own.
+GUILD_MEMBER_UPDATE changes their nickname, server avatar or anything else
+of how they show (see [profiles](#profiles)), and after this account saves
+its own or wears a collectible.
 
 `scripts/ui-session do 'pick avatar PATH'` chooses a picture in the editor,
 as its file chooser would.

@@ -1030,7 +1030,8 @@ function collectiblePicture(sku: string, animated: boolean): Uint8Array {
 // /_control/timeout-alice with a number of seconds has Bob time her out, which
 // leaves her only reading "Server" as it does in Discord, and 0 ends it.
 // POST /_control/rename-alice with a nickname has Bob rename her, and an
-// empty one takes hers away. Staff may also mute,
+// empty one takes hers away. POST /_control/restyle-bob with a name gives
+// Bob that display name and a name style, as if set on another client. Staff may also mute,
 // deafen and move members in voice: PATCH .../members/{user} with `mute`,
 // `deaf` or `channel_id`, null to disconnect them, changes the voice state
 // of someone in the server's voice, which VOICE_STATE_UPDATE says, and GET
@@ -1051,7 +1052,11 @@ function collectiblePicture(sku: string, animated: boolean): Uint8Array {
 // Alice changes her main profile as Discord's profile editor does: her
 // display name and avatar with PATCH /users/@me, and her bio, pronouns,
 // banner and banner colour with PATCH /users/@me/profile, each answered
-// with USER_UPDATE. An empty display name goes by her username, and null
+// with USER_UPDATE. Her name style (display_name_font_id, _effect_id and
+// _colors, Nitro), decoration (avatar_decoration_sku_id) and nameplate
+// (nameplate_sku_id) go with PATCH /users/@me, her theme (theme_colors,
+// Nitro), profile effect (profile_effect_id, Nitro) and frame
+// (profile_frame_sku_id) with PATCH /users/@me/profile; null takes each off. An empty display name goes by her username, and null
 // takes a picture or colour away. The banner needs Nitro, and an animated
 // avatar Nitro or Classic, here `--nitro`. PUT /users/@me/clan with
 // {identity_guild_id, identity_enabled} chooses the server tag she wears,
@@ -1062,7 +1067,14 @@ const memberNicks = new Map<string, string>();
 /** Server profiles by user: avatar and banner hashes, bio and pronouns. */
 const serverProfiles = new Map<string, { avatar: string | null; banner: string | null; bio: string; pronouns: string }>();
 /** Alice's main profile, which PATCH /users/@me/profile changes. */
-const aliceProfile = { bio: "", pronouns: "", banner: null as string | null, accent_color: null as number | null };
+const aliceProfile = {
+  bio: "", pronouns: "", banner: null as string | null, accent_color: null as number | null,
+  theme_colors: null as number[] | null,
+};
+/** The SKU of the profile frame Alice wears, from PATCH /users/@me/profile. */
+let aliceFrame: string | null = null;
+/** What Alice wears as she starts, which POST /_control/profile-reset puts back. */
+const aliceLook = { decoration: users.alice.decoration, nameplate: users.alice.nameplate };
 /** Pictures uploaded as avatars and banners, by hash, served from the CDN. */
 const uploadedPictures = new Map<string, { type: string; data: Uint8Array }>();
 function serverProfile(id: string) {
@@ -1366,7 +1378,9 @@ function wireProfile(user: User, guild: string | null, origin: string) {
     user: { ...wireUser(user), banner: profile.banner, accent_color: profile.accent_color, bio: profile.bio },
     user_profile: {
       ...profile, profile_effect: user.effect ? { id: user.effect, expires_at: null } : null,
-      collectibles: dave ? [{ type: 3, sku_id: PROFILE_FRAME }] : [],
+      collectibles: dave
+        ? [{ type: 3, sku_id: PROFILE_FRAME }]
+        : user.id === ALICE && aliceFrame ? [{ type: 3, sku_id: aliceFrame }] : [],
     },
     ...(guild === GUILD && isMember
       ? {
@@ -10819,6 +10833,7 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     const body: any = await req.json().catch(() => ({}));
     const alice: any = users.alice;
     if (typeof body.global_name === "string" && body.global_name.length > 32) return tooLong("global_name", 32);
+    if (body.display_name_font_id != null && !nitro) return premiumRequired("display_name_font_id");
     // Her username, email and password, which take her password; see
     // "Account security".
     const guarded = ["username", "email", "new_password"].filter((field) => field in body);
@@ -10854,6 +10869,17 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       alice.avatar = null;
     }
     if ("global_name" in body) alice.global_name = body.global_name || null;
+    if ("display_name_font_id" in body) {
+      alice.style = body.display_name_font_id == null
+        ? undefined
+        : { font: body.display_name_font_id, effect: body.display_name_effect_id ?? 1, colors: body.display_name_colors ?? [] };
+    }
+    if ("avatar_decoration_sku_id" in body) alice.decoration = body.avatar_decoration_sku_id ?? undefined;
+    if ("nameplate_sku_id" in body) {
+      alice.nameplate = body.nameplate_sku_id == null
+        ? undefined
+        : { sku: String(body.nameplate_sku_id), palette: alice.nameplate?.palette ?? "sky" };
+    }
     const wire = { ...wireUser(users.alice), premium_type: nitro ? 2 : 0 };
     dispatch("USER_UPDATE", wire);
     return json(token ? { ...wire, token } : wire);
@@ -10875,6 +10901,11 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     if (typeof body.pronouns === "string" && body.pronouns.length > 40) return tooLong("pronouns", 40);
     if (typeof body.bio === "string" && body.bio.length > 300) return tooLong("bio", 300);
     if (body.banner && !nitro) return premiumRequired("banner");
+    if (body.theme_colors && !nitro) return premiumRequired("theme_colors");
+    if (body.profile_effect_id && !nitro) return premiumRequired("profile_effect_id");
+    if ("theme_colors" in body) aliceProfile.theme_colors = body.theme_colors ?? null;
+    if ("profile_effect_id" in body) (users.alice as User).effect = body.profile_effect_id ?? undefined;
+    if ("profile_frame_sku_id" in body) aliceFrame = body.profile_frame_sku_id ?? null;
     if ("banner" in body) {
       const kept = body.banner === null ? { hash: null } : keepPicture(body.banner);
       if ("error" in kept) return json({ message: "Invalid Form Body", code: 50035, errors: { banner: { _errors: [{ code: "IMAGE_INVALID", message: kept.error }] } } }, 400);
@@ -12713,8 +12744,9 @@ const server = Bun.serve<SocketData>({
       return Response.json({ global_name, avatar, ...aliceProfile });
     }
     if (req.method === "POST" && path === "/_control/profile-reset") {
-      Object.assign(users.alice, { global_name: "Alice", avatar: "alice1", clan: null });
-      Object.assign(aliceProfile, { bio: "", pronouns: "", banner: null, accent_color: null });
+      Object.assign(users.alice, { global_name: "Alice", avatar: "alice1", clan: null, ...aliceLook, style: undefined, effect: undefined });
+      Object.assign(aliceProfile, { bio: "", pronouns: "", banner: null, accent_color: null, theme_colors: null });
+      aliceFrame = null;
       dispatch("USER_UPDATE", { ...wireUser(users.alice), premium_type: nitro ? 2 : 0 });
       return new Response("Alice's profile is as it started\n");
     }
@@ -13117,6 +13149,17 @@ const server = Bun.serve<SocketData>({
       const invite = post(DM_BOB, users.bob, "", Date.now(), { activity: { type: 3, party: `spotify:${users.bob.id}` } });
       dispatch("MESSAGE_CREATE", dispatched(invite, ""));
       return new Response(`Bob invited Alice to listen along: ${invite.id}\n`);
+    }
+    if (req.method === "POST" && path === "/_control/restyle-bob") {
+      // Bob changes his display name and name style on another client:
+      // GUILD_MEMBER_UPDATE carries his user, as Discord tells the servers
+      // he's in.
+      const name = (await req.text()).trim() || "Bobby";
+      changeMembers(() => {
+        Object.assign(users.bob, { global_name: name, style: { font: 7, effect: 2, colors: [0x112233, 0x445566] } });
+        memberUpdated(users.bob);
+      });
+      return new Response(`Bob is ${name} now\n`);
     }
     if (req.method === "POST" && path === "/_control/rename-alice") {
       const nick = (await req.text()).trim();
