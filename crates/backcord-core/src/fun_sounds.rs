@@ -390,7 +390,10 @@ mod tests {
         for switch in Switch::ALL {
             assert_eq!(Switch::from_index(switch.index()), switch);
             let letter = key_sound(switch, Key::Letter, 7);
-            assert!(!letter.is_empty() && letter.len() % 2 == 0, "{switch:?}");
+            assert!(
+                !letter.is_empty() && letter.len().is_multiple_of(2),
+                "{switch:?}"
+            );
             assert!(
                 letter.len() < RATE as usize * 2,
                 "{switch:?}: under a second"
