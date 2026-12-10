@@ -12,7 +12,8 @@
 //! It's off unless Settings turn it on (Game Overlay); then it opens as a
 //! call starts and closes as it ends. Toggle Overlay hides it and shows it
 //! again; Toggle Overlay Lock lets the pointer onto it, to move it, and
-//! back through it.
+//! back through it. Unlocked, its bar has Mute, Deafen and Disconnect: a
+//! small call window above everything else.
 
 use std::collections::VecDeque;
 
@@ -428,9 +429,47 @@ pub fn view(app: &App) -> Element<'_, Message> {
     }
     let mut body = column![].spacing(8).width(Length::Fill);
     if !app.overlay.locked {
+        // Unlocked, it's a small call window too: mute, deafen and leave,
+        // over whatever is in front.
+        let button = |icon: Icon, on: bool, tip: &'static str, press: Message| {
+            iced::widget::tooltip(
+                iced::widget::button(ctx.look.glyph(
+                    icon,
+                    16,
+                    if on { theme.danger } else { Color::WHITE },
+                ))
+                .padding(4)
+                .on_press(press)
+                .style(|_, _| iced::widget::button::Style::default()),
+                controls::tip(theme, tr(tip).to_owned()),
+                iced::widget::tooltip::Position::Bottom,
+            )
+        };
         let bar = row![
             text(tr("Overlay unlocked")).size(12).color(Color::WHITE),
             Space::new().width(Length::Fill),
+            button(
+                if voice.muted { Icon::MicOff } else { Icon::Mic },
+                voice.muted,
+                if voice.muted { "Unmute" } else { "Mute" },
+                Message::Account(crate::account::Event::Mute),
+            ),
+            button(
+                if voice.deafened {
+                    Icon::HeadphoneOff
+                } else {
+                    Icon::Headphones
+                },
+                voice.deafened,
+                if voice.deafened { "Undeafen" } else { "Deafen" },
+                Message::Account(crate::account::Event::Deafen),
+            ),
+            button(
+                Icon::PhoneOff,
+                true,
+                "Disconnect",
+                Message::Call(crate::call::Event::Leave),
+            ),
             controls::action(
                 theme,
                 tr("Lock"),
