@@ -245,10 +245,6 @@ pub fn history_keys() -> iced::Subscription<Message> {
     })
 }
 
-/// While the bar is pressed, the pointer's moves and the button let go,
-/// anywhere in the window: a quick drag leaves the bar's few pixels at
-/// once, and heard only over the bar, the window didn't move, and the
-/// press stayed armed for a move with the button up.
 /// The performance readout's words for a reading.
 fn perf_words(usage: backcord_core::perf::Usage) -> String {
     let ram = usage.memory / (1024 * 1024);
@@ -258,6 +254,10 @@ fn perf_words(usage: backcord_core::perf::Usage) -> String {
     }
 }
 
+/// While the bar is pressed, the pointer's moves and the button let go,
+/// anywhere in the window: a quick drag leaves the bar's few pixels at
+/// once, and heard only over the bar, the window didn't move, and the
+/// press stayed armed for a move with the button up.
 pub fn drag_subscription() -> iced::Subscription<Message> {
     iced::event::listen_with(|event, _, _| match event {
         iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
