@@ -1032,6 +1032,12 @@ impl<'a> Page<'a> {
         form::page(parts)
     }
 
+    /// Backy Scanner (`backy.rs`): what it is, Send Trail and its
+    /// settings, then its history and purge, in that order.
+    pub(in crate::settings) fn backy_page(self) -> Element<'a, Message> {
+        form::page(crate::backy::page(&self.s.backy, self.cx))
+    }
+
     /// The plugin cards at home on `section` (`plugin_homes.rs`), two to a
     /// row under a Plugins heading; none for a page without any.
     pub(in crate::settings) fn homed_plugins(

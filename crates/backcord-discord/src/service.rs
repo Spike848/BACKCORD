@@ -2633,28 +2633,79 @@ impl Discord {
                     done.skipped += 1;
                     continue;
                 }
-                let mut waits = 0;
-                loop {
-                    if stop.load(Ordering::Relaxed) {
-                        return Ok(done);
-                    }
-                    match self.api.delete(&hit.channel, &hit.id.to_string()).await {
-                        Ok(()) => done.deleted += 1,
-                        Err(error) if slowed(&error) && waits < PURGE_PATIENCE => {
-                            waits += 1;
-                            tokio::time::sleep(PURGE_BACKOFF).await;
-                            continue;
-                        }
-                        Err(error) if refused_here(&error) => {
-                            tracing::debug!(error = format!("{error:#}"), "skipped a message");
-                            done.skipped += 1;
-                        }
-                        Err(error) => return Err(error),
-                    }
-                    break;
+                match self
+                    .purge_message(&hit.channel, &hit.id.to_string(), stop)
+                    .await?
+                {
+                    None => return Ok(done),
+                    Some(true) => done.deleted += 1,
+                    Some(false) => done.skipped += 1,
                 }
                 progress(done);
                 tokio::time::sleep(PURGE_GAP).await;
+            }
+        }
+    }
+
+    /// Backy Scanner's selective purge: deletes the messages `listed`, by
+    /// channel and id, one at a time as [`Discord::delete_own_messages`]
+    /// deletes each, with Discord's limits and `gap` more between them.
+    /// What Discord refuses to delete, or no longer has, is skipped.
+    /// `progress` hears the count after each one, with its id and whether
+    /// it went, and `stop` ends it after the deletion going on.
+    pub async fn delete_listed_messages(
+        &self,
+        listed: &[(String, String)],
+        gap: Duration,
+        stop: &std::sync::atomic::AtomicBool,
+        progress: &(dyn Fn(Purged, &str, bool) + Send + Sync),
+    ) -> Result<Purged> {
+        let mut done = Purged::default();
+        for (at, (channel, id)) in listed.iter().enumerate() {
+            if at > 0 {
+                tokio::time::sleep(gap).await;
+            }
+            let went = match self.purge_message(channel, id, stop).await? {
+                None => return Ok(done),
+                Some(went) => went,
+            };
+            if went {
+                done.deleted += 1;
+            } else {
+                done.skipped += 1;
+            }
+            progress(done, id, went);
+        }
+        Ok(done)
+    }
+
+    /// Deletes one message as a purge does: a 429 or a failure of
+    /// Discord's own waits [`PURGE_BACKOFF`] and goes again, up to
+    /// [`PURGE_PATIENCE`] times. Whether it went, or was refused here and
+    /// skipped; none when `stop` came first.
+    async fn purge_message(
+        &self,
+        channel: &str,
+        id: &str,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<Option<bool>> {
+        use std::sync::atomic::Ordering;
+        let mut waits = 0;
+        loop {
+            if stop.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
+            match self.api.delete(channel, id).await {
+                Ok(()) => return Ok(Some(true)),
+                Err(error) if slowed(&error) && waits < PURGE_PATIENCE => {
+                    waits += 1;
+                    tokio::time::sleep(PURGE_BACKOFF).await;
+                }
+                Err(error) if refused_here(&error) => {
+                    tracing::debug!(error = format!("{error:#}"), "skipped a message");
+                    return Ok(Some(false));
+                }
+                Err(error) => return Err(error),
             }
         }
     }

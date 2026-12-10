@@ -76,6 +76,8 @@ pub enum Layer {
     Mq5Compare,
     /// LarpCord's panel (`larpcord.rs`).
     LarpCord,
+    /// Backy activity's popout, the title bar's clock's (`backy.rs`).
+    BackyActivity,
     /// The "mq8b" plug-ins' dialog: Channel Statistics, Conversation
     /// Summaries or Server Hub.
     Mq8b,
@@ -141,7 +143,7 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 74] = [
+const LAYERS: [Layer; 75] = [
     Layer::TtsPanel,
     // Over Schedule Message and Forward To, which it may ask about.
     Layer::Sendguard,
@@ -175,6 +177,7 @@ const LAYERS: [Layer; 74] = [
     Layer::Mq3,
     Layer::Mq5Compare,
     Layer::LarpCord,
+    Layer::BackyActivity,
     Layer::Mq8b,
     Layer::Mr3,
     Layer::SecretChat,
@@ -317,6 +320,7 @@ impl Layer {
                 | Layer::Mq3
                 | Layer::Mq5Compare
                 | Layer::LarpCord
+                | Layer::BackyActivity
                 | Layer::Mq8b
                 | Layer::Mr3
                 | Layer::SecretChat
@@ -491,6 +495,7 @@ impl App {
             Layer::Mq3 => crate::mq3::open(&self.mq3),
             Layer::Mq5Compare => crate::mq5_compare::open(&self.mq5.compare),
             Layer::LarpCord => crate::larpcord::open(&self.larpcord),
+            Layer::BackyActivity => self.backy_activity,
             Layer::Mq8b => crate::mq8b::open(&self.mq8b),
             Layer::Mr3 => crate::mr3::open(&self.mr3),
             Layer::SecretChat => self.secret_chat.is_some(),
@@ -879,6 +884,7 @@ impl App {
             Layer::Mq3 => crate::mq3::update(self, crate::mq3::Event::Close),
             Layer::Mq5Compare => crate::mq5::update(self, crate::mq5::Event::CompareClose),
             Layer::LarpCord => crate::larpcord::update(self, crate::larpcord::Event::Close),
+            Layer::BackyActivity => crate::backy::popout(self, crate::backy::Popout::Close),
             Layer::Mq8b => crate::mq8b::update(self, crate::mq8b::Event::Close),
             Layer::Mr3 => crate::mr3::update(self, crate::mr3::Event::Close),
             Layer::InvisibleChat => crate::look_plugins::update(

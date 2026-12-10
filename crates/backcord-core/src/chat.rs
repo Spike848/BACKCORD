@@ -4847,6 +4847,16 @@ pub enum DiscordCommand {
     StopDeleteAll {
         place: String,
     },
+    /// Backy Scanner's selective purge: delete the messages listed, this
+    /// account's own, by channel and message id, one at a time as
+    /// Cancella tutto deletes them, [`crate::send_trail::PURGE_GAP`]
+    /// apart; [`Event::PurgedSent`] follows with each one, and when it
+    /// ends. One runs at a time.
+    PurgeSent {
+        messages: Vec<(String, String)>,
+    },
+    /// Stop the selective purge going on, after the deletion going on.
+    StopPurgeSent,
     /// Export Chat: fetch a channel's, DM's or group's history a page at a
     /// time and write it to a file; [`Event::ChatExported`] follows after
     /// each page, and when it ends. One goes at a time.
@@ -8126,6 +8136,15 @@ pub enum Event {
     DeletedAll {
         place: String,
         deleted: u32,
+        ended: bool,
+        error: Option<String>,
+    },
+    /// How Backy Scanner's selective purge goes: how many of the messages
+    /// listed it deleted and skipped so far, and once it `ended`, why it
+    /// stopped early, if it did.
+    PurgedSent {
+        deleted: u32,
+        skipped: u32,
         ended: bool,
         error: Option<String>,
     },

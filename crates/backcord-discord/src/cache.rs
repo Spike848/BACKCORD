@@ -30,6 +30,8 @@
 //! - `discord-message-log.json` and `discord-message-log/`: Message
 //!   Logger's log of deleted and edited messages, and the files of deleted
 //!   ones, when Settings keep them; see `backcord_core::message_log`.
+//! - `discord-send-trail.json`: Backy Scanner's Send Trail, the messages
+//!   this account sent while it recorded; see `backcord_core::send_trail`.
 //! - `discord-favorite-gifs.json`: the favourite GIFs, as Discord's settings
 //!   last gave them, so the picker shows them before Discord answers.
 //! - `discord-gifs/`: a thumbnail of each favourite GIF, by its picture's
@@ -518,6 +520,31 @@ pub fn keep_message_log(log: Option<&impl Serialize>) {
     };
     if let Err(error) = write_sealed(&file, log) {
         tracing::warn!(%error, "could not keep the message log");
+    }
+}
+
+fn send_trail_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-send-trail.json"))
+}
+
+/// Backy Scanner's Send Trail for this login: the messages this account
+/// sent while it recorded, as [`keep_send_trail`] kept them. It reads the
+/// disk, so the async side calls it off its threads.
+pub fn send_trail<T: DeserializeOwned>() -> Option<T> {
+    read_sealed(&send_trail_file()?, "the send trail")
+}
+
+/// Keeps Send Trail for this login, encrypted; none deletes it.
+pub fn keep_send_trail(trail: Option<&impl Serialize>) {
+    let Some(file) = send_trail_file() else {
+        return;
+    };
+    let Some(trail) = trail else {
+        let _ = std::fs::remove_file(&file);
+        return;
+    };
+    if let Err(error) = write_sealed(&file, trail) {
+        tracing::warn!(%error, "could not keep the send trail");
     }
 }
 
@@ -1163,13 +1190,14 @@ fn set_aside_folder(login: &str) -> Option<PathBuf> {
 }
 
 /// The files that are one login's alone, beside the account's.
-fn login_files() -> [Option<PathBuf>; 8] {
+fn login_files() -> [Option<PathBuf>; 9] {
     [
         file(),
         favorite_gifs_file(),
         auto_delete_file(),
         drafts_file(),
         message_log_file(),
+        send_trail_file(),
         private_bookmarks_file(),
         secret_chats_file(),
         scheduled_messages_file(),
@@ -1320,6 +1348,7 @@ pub(crate) fn relogin(token: &str) {
         auto_delete_file(),
         drafts_file(),
         message_log_file(),
+        send_trail_file(),
     ]
     .into_iter()
     .flatten()
@@ -1807,6 +1836,7 @@ pub fn forget() {
         auto_delete_file(),
         drafts_file(),
         message_log_file(),
+        send_trail_file(),
         gif_home_answer_file(),
         sticker_packs_file(),
         profile_frames_file(),

@@ -74,6 +74,7 @@ mod render;
 mod reporting;
 mod roles;
 mod security;
+mod send_trail;
 pub(crate) use security::standing;
 mod server_settings;
 mod shop;

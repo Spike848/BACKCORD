@@ -171,6 +171,8 @@ pub struct App {
     pub tts_panel: crate::tts_panel::Panel,
     /// LarpCord's panel, the title bar's pencil's (`larpcord.rs`).
     pub larpcord: crate::larpcord::Panel,
+    /// Backy activity's popout, the title bar's clock's (`backy.rs`).
+    pub backy_activity: bool,
     /// Safe Mode, the culprit finder's search and whether Keep Awake in
     /// Calls holds the system awake (`sysplus_safe.rs`).
     pub sysplus: crate::sysplus_safe::State,
@@ -467,6 +469,7 @@ impl App {
         );
         backcord_core::extras::set_log_own(layout.prefs.message_logger_own.unwrap_or(true));
         crate::message_log::apply(&layout.prefs);
+        crate::backy::apply(&layout.prefs);
         crate::settings::relationship_notifier(&layout.prefs);
         crate::questify::start(&mut client, &layout.prefs);
         crate::settings::notify_rules(&layout.prefs);
@@ -561,6 +564,7 @@ impl App {
             devtools: Default::default(),
             tts_panel: Default::default(),
             larpcord: Default::default(),
+            backy_activity: false,
             sysplus: Default::default(),
             mp2: Default::default(),
             mp6: Default::default(),
@@ -744,6 +748,7 @@ impl App {
             Message::DevTools(event) => crate::devtools::update(self, event),
             Message::TtsPanel(event) => crate::tts_panel::update(self, event),
             Message::LarpCord(event) => crate::larpcord::update(self, event),
+            Message::Backy(event) => crate::backy::popout(self, event),
             Message::SysplusSafe(event) => crate::sysplus_safe::update(self, event),
             Message::ChatWin(event) => crate::chatwin::update(self, event),
             Message::Link(link, at) => crate::links::follow_link(self, &link, at),

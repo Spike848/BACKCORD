@@ -120,6 +120,8 @@ pub enum Event {
     Focus,
     /// LarpCord's pencil, by the Inbox: its panel opens or closes.
     LarpCord,
+    /// Backy activity's clock, by the Inbox: its popout opens or closes.
+    BackyActivity,
     /// Stream Proof's button, by the Inbox.
     StreamProof,
     /// The channel tabs across the middle (`tabs.rs`).
@@ -460,6 +462,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::StreamProof => app.stream_proof_event(crate::stream_proof::Event::Toggle),
         Event::LarpCord => crate::larpcord::update(app, crate::larpcord::Event::Open),
+        Event::BackyActivity => crate::backy::popout(app, crate::backy::Popout::Toggle),
         Event::Tabs(_) if !crate::signin::workspace(app) || app.win.settings.is_open() => {
             Task::none()
         }
@@ -981,7 +984,8 @@ impl BarSize {
 /// A button in the bar's own row: a glyph on a 4 px rounded ground, its
 /// label in a tip below.
 /// The title bar's tools at its right, after the readouts and Stream
-/// Proof's: Focus View, LarpCord's pencil while it's shown, the Inbox and
+/// Proof's: Focus View, LarpCord's pencil while it's shown, Backy
+/// activity's clock while Settings show it, the Inbox and
 /// Help, each with its icon, its tip, what a click does and whether it's
 /// lit.
 pub(crate) fn bar_tools(app: &App) -> Vec<(Icon, &'static str, Event, bool)> {
@@ -1003,6 +1007,14 @@ pub(crate) fn bar_tools(app: &App) -> Vec<(Icon, &'static str, Event, bool)> {
             tr("LarpCord"),
             Event::LarpCord,
             app.larpcord.open,
+        ));
+    }
+    if crate::backy::button_shown(&app.layout.prefs) {
+        tools.push((
+            Icon::Clock,
+            tr("Backy activity"),
+            Event::BackyActivity,
+            app.backy_activity,
         ));
     }
     tools.push((Icon::Inbox, tr("Inbox"), Event::Inbox, app.inbox.is_some()));

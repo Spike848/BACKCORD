@@ -2,6 +2,10 @@
 //! then deletes every message this account sent there, one at a time,
 //! with how many went so far in the notice and in the menu, which stops
 //! it. See "Cancella tutto" in docs/discord/messages.md.
+//!
+//! Backy Scanner's selective purge goes the same way, through the same
+//! deletion and its handling of Discord's limits, for the messages Send
+//! Trail lists and the window picked.
 
 use super::*;
 
@@ -23,6 +27,33 @@ pub struct DeletingAll {
     pub deleted: u32,
     /// Asked to stop, which it does after the deletion going on.
     pub stopping: bool,
+}
+
+/// Backy Scanner's selective purge: going on, or how the last one ended.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SentPurge {
+    /// How many messages it was given.
+    pub total: u32,
+    pub deleted: u32,
+    /// Those Discord refused or no longer had.
+    pub skipped: u32,
+    pub ended: bool,
+    /// Asked to stop, which it does after the deletion going on.
+    pub stopping: bool,
+    /// Why it stopped early, if it did.
+    pub error: Option<String>,
+}
+
+impl SentPurge {
+    /// Whether it's still going.
+    pub fn running(&self) -> bool {
+        !self.ended
+    }
+
+    /// How many it has been through.
+    pub fn done(&self) -> u32 {
+        (self.deleted + self.skipped).min(self.total)
+    }
 }
 
 impl AppState {
@@ -149,5 +180,66 @@ impl Application {
             }
             None => format!("Cancella tutto in {name} finito: {count} {messages} cancellati."),
         });
+    }
+}
+
+impl Application {
+    /// Starts Backy Scanner's selective purge of `messages`, by channel
+    /// and id, unless one is going on.
+    pub(super) fn purge_sent(&mut self, messages: Vec<(String, String)>) -> Vec<Effect> {
+        if messages.is_empty()
+            || self
+                .state
+                .sent_purge
+                .as_ref()
+                .is_some_and(SentPurge::running)
+        {
+            return vec![];
+        }
+        self.state.sent_purge = Some(SentPurge {
+            total: u32::try_from(messages.len()).unwrap_or(u32::MAX),
+            ..SentPurge::default()
+        });
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::PurgeSent { messages },
+        ))]
+    }
+
+    pub(super) fn stop_purge_sent(&mut self) -> Vec<Effect> {
+        let Some(purge) = self
+            .state
+            .sent_purge
+            .as_mut()
+            .filter(|purge| purge.running() && !purge.stopping)
+        else {
+            return vec![];
+        };
+        purge.stopping = true;
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::StopPurgeSent,
+        ))]
+    }
+
+    pub(super) fn purged_sent(
+        &mut self,
+        deleted: u32,
+        skipped: u32,
+        ended: bool,
+        error: Option<String>,
+    ) {
+        let Some(purge) = self
+            .state
+            .sent_purge
+            .as_mut()
+            .filter(|purge| purge.running())
+        else {
+            return;
+        };
+        purge.deleted = purge.deleted.max(deleted);
+        purge.skipped = purge.skipped.max(skipped);
+        if ended {
+            purge.ended = true;
+            purge.error = error;
+        }
     }
 }

@@ -106,6 +106,8 @@ pub mod opsec;
 pub mod picture;
 pub mod picture_scale;
 pub mod security;
+#[cfg(feature = "discord")]
+pub mod send_trail;
 pub mod sendguard_secrets;
 pub mod shared;
 pub mod tweaks;

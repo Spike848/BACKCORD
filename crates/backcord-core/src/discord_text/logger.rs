@@ -157,7 +157,10 @@ fn find(
 }
 
 /// Where a channel is: its server's id and name, and its name.
-fn whereabouts(snapshot: &Snapshot, channel: &str) -> (Option<String>, Option<String>, String) {
+pub(super) fn whereabouts(
+    snapshot: &Snapshot,
+    channel: &str,
+) -> (Option<String>, Option<String>, String) {
     for marked in &snapshot.servers {
         let server = &marked.server;
         let found = server

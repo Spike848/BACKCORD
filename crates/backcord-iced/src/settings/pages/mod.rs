@@ -396,6 +396,8 @@ pub enum Pref {
     MessageLoggerOwn(bool),
     /// One of Message Logger's log's settings.
     MessageLog(crate::message_log::Setting),
+    /// Backy Scanner's Send Trail and Backy activity (`backy.rs`).
+    Backy(crate::backy::Setting),
     PlatformIndicators(bool),
     /// Emulate Platforms' switch: on says this computer's own system until
     /// another platform is chosen, off says none.
@@ -1528,6 +1530,7 @@ impl Settings {
                 cx.keep("message_logger_own", on);
             }
             Pref::MessageLog(setting) => crate::message_log::set(setting, cx),
+            Pref::Backy(setting) => crate::backy::set(setting, cx),
             Pref::PlatformIndicators(on) => {
                 prefs.show_platforms = Some(on);
                 cx.keep("show_platforms", on);

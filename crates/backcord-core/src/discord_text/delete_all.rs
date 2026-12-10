@@ -1,7 +1,8 @@
 //! Cancella tutto: deletes every message this account sent in a Discord
 //! DM or server, one at a time, telling the app how many went after each;
 //! see "Cancella tutto" in docs/discord/messages.md. One runs at a time in
-//! each place, and its menu stops it.
+//! each place, and its menu stops it. Backy Scanner's selective purge runs
+//! here too, through the same deletion, for the messages it lists.
 
 use std::{
     collections::HashMap,
@@ -41,9 +42,22 @@ pub(super) fn command(
             }
             None
         }
+        Command::Discord(DiscordCommand::PurgeSent { messages }) => {
+            purge_sent(messages, discord, events);
+            None
+        }
+        Command::Discord(DiscordCommand::StopPurgeSent) => {
+            if let Some(stop) = running().get(SENT_PURGE) {
+                stop.store(true, Ordering::Relaxed);
+            }
+            None
+        }
         command => Some(command),
     }
 }
+
+/// The name the selective purge runs under among the places.
+const SENT_PURGE: &str = "backy:send-trail";
 
 /// Where a place's messages are searched: a server, or a DM's channel.
 fn target(place: &str) -> Option<(Option<String>, String)> {
@@ -115,6 +129,77 @@ fn start(place: String, discord: Result<&Discord, &str>, events: &UnboundedSende
         let _ = events.send(Event::DeletedAll {
             place,
             deleted,
+            ended: true,
+            error,
+        });
+    });
+}
+
+/// Backy Scanner's selective purge: deletes `messages`, by channel and
+/// id, telling the app how many went after each; each deleted leaves Send
+/// Trail at once.
+fn purge_sent(
+    messages: Vec<(String, String)>,
+    discord: Result<&Discord, &str>,
+    events: &UnboundedSender<Event>,
+) {
+    let discord = match discord {
+        Ok(discord) => discord.clone(),
+        Err(why) => {
+            let _ = events.send(Event::PurgedSent {
+                deleted: 0,
+                skipped: 0,
+                ended: true,
+                error: Some(why.to_owned()),
+            });
+            return;
+        }
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    {
+        let mut running = running();
+        if running.contains_key(SENT_PURGE) {
+            return;
+        }
+        running.insert(SENT_PURGE.to_owned(), stop.clone());
+    }
+    let events = events.clone();
+    tokio::spawn(async move {
+        let progress = {
+            let events = events.clone();
+            move |done: Purged, id: &str, went: bool| {
+                if went {
+                    crate::send_trail::remove(id);
+                }
+                let _ = events.send(Event::PurgedSent {
+                    deleted: done.deleted,
+                    skipped: done.skipped,
+                    ended: false,
+                    error: None,
+                });
+            }
+        };
+        let result = discord
+            .delete_listed_messages(&messages, crate::send_trail::PURGE_GAP, &stop, &progress)
+            .await;
+        running().remove(SENT_PURGE);
+        let (done, error) = match result {
+            Ok(done) => {
+                tracing::info!(
+                    deleted = done.deleted,
+                    skipped = done.skipped,
+                    "selective purge ended"
+                );
+                (done, None)
+            }
+            Err(error) => {
+                tracing::warn!(error = format!("{error:#}"), "selective purge stopped");
+                (Purged::default(), Some(error.to_string()))
+            }
+        };
+        let _ = events.send(Event::PurgedSent {
+            deleted: done.deleted,
+            skipped: done.skipped,
             ended: true,
             error,
         });

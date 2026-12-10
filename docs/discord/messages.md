@@ -1761,6 +1761,37 @@ The service's `Discord::delete_own_messages` does the work;
 `discord_text/delete_all.rs` runs it and keeps each run's stop, and the
 core's `application/delete_all.rs` the dialog and the counts.
 
+## Backy Scanner: Send Trail
+
+Settings › PLUGINS › **Backy Scanner** gathers the tools ported from
+Illegalcord's Kamidere that look only at this account's own messages. Send
+Trail is the one ported; Kamidere's Presence Lab and Mutual Scanner, which
+collect data about other people, are left out on purpose.
+
+With **Record what I send** on (off unless turned on), each MESSAGE_CREATE
+whose author is this account (forwards included, an app's ephemeral answer
+not) is recorded by `discord_text/send_trail.rs` into
+`backcord_core::send_trail`: its id, channel and server, when it was sent
+(from its snowflake), what it said and a one-line preview, its files'
+addresses, its `discord.com/channels/…` link, the channel's and server's
+names, a DM's people and the message it replies to. The trail stays on
+this computer, sealed for the login in `discord-send-trail.json`, at most
+20,000 records; nothing is uploaded. A MESSAGE_DELETE, or each id of a
+MESSAGE_DELETE_BULK, takes a record out, recording on or not.
+
+Its page lists the trail newest first, 50 to a page, grouped by where each
+went (`server › #channel` or the DM), searched by words and filtered by one
+destination, a kind (text, with media, forwarded, replies) and a period
+(today, 7 days, 30 days, all time). **Purge selected** hands the picked
+messages to the same deletion Cancella tutto uses (`Discord::delete_listed_messages`
+shares its `DELETE /channels/{id}/messages/{id}`, its waits on a 429 or a
+5xx and its skips), one at a time and 850 ms apart, with a live card and
+Cancel. What Settings protect never goes: the purge target (all, DMs only,
+servers only), Protect all DMs, and the DM channels and people listed by id.
+**Clear history** empties the trail on this computer alone. With **Show the
+activity button** on, a clock by the Inbox opens Backy activity, which lists
+the purge running or done, with its progress and Open tool.
+
 ## Message Logger and ghost pings
 
 Message Logger asks Discord for nothing: it reads the gateway's

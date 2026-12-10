@@ -218,6 +218,8 @@ pub enum Section {
     Extras,
     /// Tools: the plugins that are tools of their own (`plugin_homes.rs`).
     Tools,
+    /// Backy Scanner: Send Trail, its history and purge (`backy.rs`).
+    BackyScanner,
     /// The accounts on other services linked to the Discord account.
     Connections,
     /// The applications the Discord account authorized.
@@ -262,6 +264,7 @@ impl Section {
             Section::About => "updates",
             Section::Extras => "plugins",
             Section::Tools => "tools",
+            Section::BackyScanner => "backy-scanner",
             Section::Connections => "connections",
             Section::AuthorizedApps => "authorized-apps",
             Section::ServerBoost => "server-boost",
@@ -293,6 +296,7 @@ impl Section {
             Section::About => backcord_iced_kit::i18n::tr("Updates"),
             Section::Extras => backcord_iced_kit::i18n::tr("Plugins"),
             Section::Tools => backcord_iced_kit::i18n::tr("Tools"),
+            Section::BackyScanner => backcord_iced_kit::i18n::tr("Backy Scanner"),
             Section::Connections => backcord_iced_kit::i18n::tr("Connections"),
             Section::AuthorizedApps => backcord_iced_kit::i18n::tr("Authorized Apps"),
             Section::ServerBoost => backcord_iced_kit::i18n::tr("Server Boost"),
@@ -323,6 +327,7 @@ impl Section {
             Section::About => Icon::Refresh,
             Section::Extras => Icon::CirclePlus,
             Section::Tools => Icon::Gavel,
+            Section::BackyScanner => Icon::History,
             Section::Connections => Icon::Globe,
             Section::AuthorizedApps => Icon::Verified,
             Section::ServerBoost => Icon::Gem,
@@ -358,6 +363,11 @@ impl Section {
             Section::Overlay => &["Enable Overlay", "Overlay"],
             Section::ServerBoost => &["Transfer Boost", "Active Boosts"],
             Section::GiftInventory => &["Redeem Codes", "Gifts I Purchased"],
+            Section::BackyScanner => &[
+                "Send Trail",
+                "Record what I send",
+                "Selective outbound purge",
+            ],
             _ => &[],
         }
     }
@@ -431,7 +441,10 @@ const GROUPS: [(&str, &[Section]); 6] = [
             Section::About,
         ],
     ),
-    ("PLUGINS", &[Section::Extras, Section::Tools]),
+    (
+        "PLUGINS",
+        &[Section::Extras, Section::Tools, Section::BackyScanner],
+    ),
     (LINKED, &LINKED_PAGES),
 ];
 
@@ -544,6 +557,8 @@ pub struct Settings {
     /// it.
     pub redeem: String,
     pub redeem_invalid: bool,
+    /// Backy Scanner's history: its search, filters, page and picks.
+    pub backy: crate::backy::Scanner,
 }
 
 /// Starting at sign-in, where the build and the desktop can: none where
@@ -717,6 +732,8 @@ pub enum Event {
     Redeem,
     /// A gift link copied, by its code.
     CopyGiftLink(String),
+    /// Something done on Backy Scanner's page.
+    Backy(crate::backy::Event),
 }
 
 impl Settings {
@@ -899,6 +916,9 @@ impl Settings {
         if section == Section::Clips {
             self.clip_list = pages::clips_list(cx);
         }
+        if section == Section::BackyScanner {
+            self.backy.read();
+        }
         if ACCOUNT_PAGES.contains(&section) {
             self.account_folded = false;
         }
@@ -1049,6 +1069,7 @@ impl Settings {
                 }
             }
             Event::BoostSearch(query) => self.boost_search = query,
+            Event::Backy(event) => return crate::backy::update(&mut self.backy, event, cx),
             Event::PluginSearch(query) => self.plugin_search = query,
             Event::PickPlugin => {
                 return Task::perform(
@@ -1657,6 +1678,7 @@ impl<'a> Page<'a> {
             Section::About => self.about_page(),
             Section::Extras => self.extras_page(),
             Section::Tools => self.tools_page(),
+            Section::BackyScanner => self.backy_page(),
             Section::Connections => self.connections_page(),
             Section::AuthorizedApps => self.authorized_apps_page(),
             Section::ServerBoost => self.server_boost_page(),

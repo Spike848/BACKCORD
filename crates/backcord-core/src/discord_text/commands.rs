@@ -844,6 +844,7 @@ pub fn live(
     // change it.
     if let Ok(event) = &event {
         super::logger::observe(event, discord, channels, events);
+        super::send_trail::observe(event, discord);
     }
     if let Ok(Live::ActivityFeedStale { refresh_after_ms }) = &event {
         let wait = discord.activity_feed_stale_wait(*refresh_after_ms);

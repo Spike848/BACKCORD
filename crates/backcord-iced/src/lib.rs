@@ -36,6 +36,7 @@ mod app;
 mod arrange;
 mod avatar_neon;
 mod away;
+mod backy;
 mod banners;
 mod bot_select;
 mod browse_channels;

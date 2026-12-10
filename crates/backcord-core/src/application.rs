@@ -131,7 +131,7 @@ pub use cosmetics::Cosmetics;
 pub use data_privacy::{
     DataInput, DataPrivacy, EMAIL_KINDS, REQUEST_KINDS, RequestBlock, RequestDialog,
 };
-pub use delete_all::{DeleteAllDialog, DeletingAll};
+pub use delete_all::{DeleteAllDialog, DeletingAll, SentPurge};
 pub use dm_folders::{DmFolder, DmFolderChange};
 pub use event_calendar::{
     CalendarSite, EventCalendar, Occurrence, calendar_link, event_ics, occurrences,
@@ -808,6 +808,8 @@ pub struct AppState {
     pub delete_all: Option<DeleteAllDialog>,
     /// Cancella tutto going on, in each DM or server.
     pub deleting_all: Vec<DeletingAll>,
+    /// Backy Scanner's selective purge going on, or the last one, ended.
+    pub sent_purge: Option<SentPurge>,
     /// Clean Up Inactive Group DMs' dialog, while it's open.
     pub clean_up: Option<CleanUp>,
     /// Bulk Actions' dialog, while it's open.
@@ -3041,6 +3043,10 @@ pub enum Action {
     DeleteAll,
     CloseDeleteAll,
     StopDeleteAll(String),
+    /// Backy Scanner's selective purge: delete these of this account's
+    /// messages, by channel and message id, one at a time; or stop it.
+    PurgeSent(Vec<(String, String)>),
+    StopPurgeSent,
     /// Something done in Clean Up Inactive Group DMs.
     CleanUp(CleanUpInput),
     /// Something done in Bulk Actions.
@@ -5696,6 +5702,8 @@ impl Application {
                 vec![]
             }
             Action::StopDeleteAll(place) => self.stop_delete_all(place),
+            Action::PurgeSent(messages) => self.purge_sent(messages),
+            Action::StopPurgeSent => self.stop_purge_sent(),
             Action::CleanUp(input) => self.clean_up(input),
             Action::MassActions(input) => self.mass_actions(input),
             Action::CopyExpressions(input) => self.copy_expressions(input),
@@ -7128,6 +7136,12 @@ impl Application {
                 ended,
                 error,
             } => self.deleted_all(place, deleted, ended, error),
+            Event::PurgedSent {
+                deleted,
+                skipped,
+                ended,
+                error,
+            } => self.purged_sent(deleted, skipped, ended, error),
             Event::ChatExported {
                 room,
                 messages,

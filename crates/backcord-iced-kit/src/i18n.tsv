@@ -10089,3 +10089,44 @@ How your own account shows on this computer, edited in one panel. Nothing is sen
 Show the pencil button	Mostra il pulsante matita
 A pencil on the title bar, by the Inbox, opens the LarpCord panel.	Una matita nella barra del titolo, accanto a Posta in arrivo, apre il pannello di LarpCord.
 Open LarpCord	Apri LarpCord
+Backy Scanner	Backy Scanner
+Send Trail	Send Trail
+Record what I send	Registra ciò che invio
+Selective outbound purge	Eliminazione selettiva dei messaggi inviati
+With media	Con media
+Replies	Risposte
+All time	Sempre
+DMs only	Solo DM
+Servers only	Solo server
+{} protected messages were left out.	{} messaggi protetti sono stati esclusi.
+Backy Scanner gathers the Kamidere tools that look only at your own messages. What they keep stays on this computer and is never uploaded.	Backy Scanner riunisce gli strumenti di Kamidere che guardano solo i tuoi messaggi. Ciò che conservano resta su questo computer e non viene mai caricato.
+Keeps each message you send, forwards included: where it went, what it said, its files and a link to it. Deleted messages leave the trail.	Conserva ogni messaggio che invii, inoltri compresi: dove è andato, cosa diceva, i suoi file e un link. I messaggi eliminati escono dalla traccia.
+PURGE TARGET	COSA ELIMINARE
+Protect all DMs	Proteggi tutti i DM
+No message sent in a DM is ever purged.	Nessun messaggio inviato in un DM viene mai eliminato.
+PROTECTED DM CHANNELS	CANALI DM PROTETTI
+PROTECTED DM USERS	UTENTI DM PROTETTI
+Show the activity button	Mostra il pulsante attività
+A clock on the title bar, by the Inbox, lists the tools running and done.	Un orologio nella barra del titolo, accanto a Posta in arrivo, elenca gli strumenti in corso e conclusi.
+{} messages recorded	{} messaggi registrati
+Search what you sent	Cerca ciò che hai inviato
+Destination: {}	Destinazione: {}
+All destinations	Tutte le destinazioni
+Nothing recorded yet: turn on Record what I send, and what you send shows here.	Ancora niente di registrato: attiva Registra ciò che invio e ciò che invii comparirà qui.
+No recorded messages match.	Nessun messaggio registrato corrisponde.
+Select all in view	Seleziona tutti quelli visibili
+Purge selected	Elimina selezionati
+Clear the whole history? Your messages stay on Discord.	Svuotare tutta la cronologia? I tuoi messaggi restano su Discord.
+Clear history	Svuota cronologia
+Only this	Solo questa
+(no text)	(nessun testo)
+In reply	In risposta
+Stopped after {} deleted: {}	Fermato dopo {} eliminati: {}
+Cancelled: {} deleted.	Annullato: {} eliminati.
+Done: {} deleted, {} skipped.	Finito: {} eliminati, {} saltati.
+Running: {} of {}	In corso: {} di {}
+Open tool	Apri strumento
+Send Trail purge	Eliminazione di Send Trail
+{} of {}	{} di {}
+Backy activity	Attività di Backy
+No tools are running.	Nessuno strumento è in esecuzione.

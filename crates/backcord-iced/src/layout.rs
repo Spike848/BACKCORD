@@ -1074,6 +1074,18 @@ pub struct Prefs {
     pub larpcord_button: Option<bool>,
     pub larpcord_profiles: std::collections::BTreeMap<String, crate::larpcord::Larp>,
     pub larpcord_saved: Vec<crate::larpcord::Saved>,
+    /// Backy Scanner's Send Trail (`backy.rs`): Record what I send, off
+    /// unless turned on; the purge's target, by its place in
+    /// `send_trail::Target::ALL` (all unless chosen); Protect all DMs, off
+    /// unless turned on; the DM channels and people protected, ids written
+    /// with commas; and Backy activity's clock on the title bar, hidden
+    /// unless shown.
+    pub send_trail: Option<bool>,
+    pub send_trail_target: Option<usize>,
+    pub send_trail_protect_dms: Option<bool>,
+    pub send_trail_protected_channels: Option<String>,
+    pub send_trail_protected_users: Option<String>,
+    pub backy_activity_button: Option<bool>,
     pub role_colors_everywhere: Option<bool>,
     /// Messages' Code block colours (on unless turned off) and Markdown
     /// Tables (off unless turned on).

@@ -90,6 +90,9 @@ impl Application {
             Command::Recover(_) | Command::RefreshTrust | Command::Logout => {
                 self.state.busy = false;
             }
+            Command::Discord(DiscordCommand::PurgeSent { .. }) => {
+                self.purged_sent(0, 0, true, Some(STOPPED.into()));
+            }
             _ => {}
         }
         self.stop_waiting();
