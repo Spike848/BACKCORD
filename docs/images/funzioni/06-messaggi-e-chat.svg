@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1441" viewBox="0 0 1200 1441">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1542" viewBox="0 0 1200 1542">
 <defs>
   <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
     <stop offset="0" stop-color="#8f0710"/>
@@ -32,7 +32,7 @@
     <circle cx="4" cy="8" r="1" fill="#ff6a24" opacity=".14"/>
     <circle cx="27" cy="29" r=".8" fill="#ffb34a" opacity=".12"/>
   </pattern>
-  <clipPath id="clip"><rect x="10" y="10" width="1180" height="1421" rx="20"/></clipPath>
+  <clipPath id="clip"><rect x="10" y="10" width="1180" height="1522" rx="20"/></clipPath>
   <style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.h{font-size:30px;font-weight:800;fill:#fff;letter-spacing:1px}.c{font-size:18px;font-weight:700;fill:#ffe3c8}.th{font-size:14px;font-weight:700;fill:#ff9a6a;letter-spacing:2px}.n{font-size:19px;font-weight:700;fill:#ff5a3c}.d{font-size:17px;fill:#ece4e1}</style>
 </defs>
 
@@ -40,18 +40,18 @@
 <g opacity=".65" filter="url(#glow)">
   <path d="M0 180 C35 130 12 95 58 45 C54 115 102 117 87 180 C127 130 116 84 158 20 C157 100 195 118 177 180Z" fill="url(#flame)"/>
   <path d="M1040 180 C1082 120 1050 86 1104 22 C1097 108 1150 119 1133 180 C1170 130 1168 82 1200 48 L1200 200Z" fill="url(#flame)"/>
-  <path d="M0 1441 C35 1376 15 1336 65 1291 C57 1366 105 1378 88 1441Z" fill="url(#flame)"/>
-  <path d="M1110 1441 C1148 1371 1120 1336 1175 1284 C1166 1366 1200 1380 1200 1441Z" fill="url(#flame)"/>
+  <path d="M0 1542 C35 1477 15 1437 65 1392 C57 1467 105 1479 88 1542Z" fill="url(#flame)"/>
+  <path d="M1110 1542 C1148 1472 1120 1437 1175 1385 C1166 1467 1200 1481 1200 1542Z" fill="url(#flame)"/>
 </g>
 </g>
 
 <g clip-path="url(#clip)">
-  <rect x="10" y="10" width="1180" height="1421" rx="20" fill="#0b090a"/>
+  <rect x="10" y="10" width="1180" height="1522" rx="20" fill="#0b090a"/>
   <rect x="10" y="10" width="1180" height="76" fill="url(#header)"/>
-  <rect x="10" y="10" width="1180" height="1421" fill="url(#grain)" opacity=".7"/>
+  <rect x="10" y="10" width="1180" height="1522" fill="url(#grain)" opacity=".7"/>
   <path d="M34 28 H1165" stroke="#ffb15c" stroke-opacity=".28" stroke-width="1"/>
   <path d="M34 68 H1165" stroke="#ffb15c" stroke-opacity=".25" stroke-width="1"/>
-  <text x="40" y="59" class="h" filter="url(#soft)">MESSAGGI E CHAT</text><text x="1160" y="57" class="c" text-anchor="end">16 funzioni</text>
+  <text x="40" y="59" class="h" filter="url(#soft)">MESSAGGI E CHAT</text><text x="1160" y="57" class="c" text-anchor="end">17 funzioni</text>
   <rect x="12" y="86" width="1176" height="46" fill="#19090b"/>
   <text x="52" y="115" class="th">FUNZIONE</text><text x="362" y="115" class="th">COSA FA</text>
   <rect x="12" y="132" width="1176" height="78" fill="#100d0e"/>
@@ -62,62 +62,65 @@
   <text x="52" y="332" class="n">Anteprima messaggio</text><text x="362" y="332" class="d">Sopra la casella vedi il messaggio già formattato come apparirà.</text>
   <rect x="12" y="366" width="1176" height="78" fill="#171112"/>
   <text x="52" y="410" class="n">Messaggi vocali</text><text x="362" y="410" class="d">Registri, riascolti e invii dalla chat.</text>
-  <rect x="12" y="444" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="488" class="n">Esporta chat</text><text x="362" y="488" class="d">Un canale, una DM o un gruppo in TXT, HTML o JSON, anche con tutti i file scaricati.</text>
-  <rect x="12" y="522" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="566" class="n">Traduzione</text><text x="362" y="566" class="d">Traduci i messaggi e traduci prima di inviare.</text>
-  <rect x="12" y="600" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="644" class="n">Controllo ortografico</text><text x="362" y="644" class="d">Segnala gli errori mentre scrivi.</text>
-  <rect x="12" y="678" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="722" class="n">Segnalibri e promemoria</text><text x="362" y="722" class="d">Salva messaggi e fatti ricordare di rispondere.</text>
-  <rect x="12" y="756" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="800" class="n">Menzioni recenti</text><text x="362" y="800" class="d">Ritrova chi ti ha menzionato; Segna come non letto e link ai messaggi.</text>
-  <rect x="12" y="834" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="878" class="n">Schede degli inviti</text><text x="362" y="878" class="d">Gli inviti nei messaggi diventano schede: entri con un clic.</text>
-  <rect x="12" y="912" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="956" class="n">Comandi e app</text><text x="362" y="956" class="d">Comandi slash, pulsanti, menu e moduli dei bot, dadi e comandi integrati.</text>
-  <rect x="12" y="990" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="1023" class="n">Cambio rapido</text><text x="362" y="1023" class="d">Il Quick Switcher salta a server, canali e persone, anche incollando l'ID di un</text><text x="362" y="1046" class="d">utente.</text>
-  <rect x="12" y="1068" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="1112" class="n">Mostra i secondi</text><text x="362" y="1112" class="d">Gli orari dei messaggi con i secondi.</text>
-  <rect x="12" y="1146" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="1179" class="n">Colori nei blocchi di</text><text x="52" y="1202" class="n">codice</text><text x="362" y="1179" class="d">Il codice in un blocco che indica il linguaggio, come ```rust, ```py o ```json, mostra</text><text x="362" y="1202" class="d">parole chiave, stringhe, commenti e numeri a colori, come in un editor di codice.</text>
-  <rect x="12" y="1224" width="1176" height="101" fill="#100d0e"/>
-  <text x="52" y="1257" class="n">Tabelle Markdown</text><text x="362" y="1257" class="d">Una tabella scritta come su GitHub, con le celle tra | e una riga di trattini sotto la</text><text x="362" y="1280" class="d">prima, si vede come tabella, con le colonne allineate come dicono i trattini (:-: al</text><text x="362" y="1303" class="d">centro, --: a destra).</text>
-  <rect x="12" y="1325" width="1176" height="104" fill="#171112"/>
-  <text x="52" y="1358" class="n">Chat in finestra</text><text x="52" y="1381" class="n">separata</text><text x="362" y="1358" class="d">Aggiunge Apri in una nuova finestra al menu di un canale, DM, gruppo o thread, e un</text><text x="362" y="1381" class="d">pulsante nell'intestazione della chat: la conversazione si apre in una finestra tutta</text><text x="362" y="1404" class="d">sua, che ricorda dimensione e posizione.</text>
-  <path d="M340 86 V1431" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
+  <rect x="12" y="444" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="477" class="n">Messaggio vocale da un</text><text x="52" y="500" class="n">file</text><text x="362" y="477" class="d">Nel + della chat, Invia un file audio come messaggio vocale: un mp3, ogg, wav, flac o</text><text x="362" y="500" class="d">m4a diventa un messaggio vocale con la sua forma d'onda, da ascoltare prima di</text><text x="362" y="523" class="d">inviarlo.</text>
+  <rect x="12" y="545" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="589" class="n">Esporta chat</text><text x="362" y="589" class="d">Un canale, una DM o un gruppo in TXT, HTML o JSON, anche con tutti i file scaricati.</text>
+  <rect x="12" y="623" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="667" class="n">Traduzione</text><text x="362" y="667" class="d">Traduci i messaggi e traduci prima di inviare.</text>
+  <rect x="12" y="701" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="745" class="n">Controllo ortografico</text><text x="362" y="745" class="d">Segnala gli errori mentre scrivi.</text>
+  <rect x="12" y="779" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="823" class="n">Segnalibri e promemoria</text><text x="362" y="823" class="d">Salva messaggi e fatti ricordare di rispondere.</text>
+  <rect x="12" y="857" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="901" class="n">Menzioni recenti</text><text x="362" y="901" class="d">Ritrova chi ti ha menzionato; Segna come non letto e link ai messaggi.</text>
+  <rect x="12" y="935" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="979" class="n">Schede degli inviti</text><text x="362" y="979" class="d">Gli inviti nei messaggi diventano schede: entri con un clic.</text>
+  <rect x="12" y="1013" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1057" class="n">Comandi e app</text><text x="362" y="1057" class="d">Comandi slash, pulsanti, menu e moduli dei bot, dadi e comandi integrati.</text>
+  <rect x="12" y="1091" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1124" class="n">Cambio rapido</text><text x="362" y="1124" class="d">Il Quick Switcher salta a server, canali e persone, anche incollando l'ID di un</text><text x="362" y="1147" class="d">utente.</text>
+  <rect x="12" y="1169" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1213" class="n">Mostra i secondi</text><text x="362" y="1213" class="d">Gli orari dei messaggi con i secondi.</text>
+  <rect x="12" y="1247" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1280" class="n">Colori nei blocchi di</text><text x="52" y="1303" class="n">codice</text><text x="362" y="1280" class="d">Il codice in un blocco che indica il linguaggio, come ```rust, ```py o ```json, mostra</text><text x="362" y="1303" class="d">parole chiave, stringhe, commenti e numeri a colori, come in un editor di codice.</text>
+  <rect x="12" y="1325" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="1358" class="n">Tabelle Markdown</text><text x="362" y="1358" class="d">Una tabella scritta come su GitHub, con le celle tra | e una riga di trattini sotto la</text><text x="362" y="1381" class="d">prima, si vede come tabella, con le colonne allineate come dicono i trattini (:-: al</text><text x="362" y="1404" class="d">centro, --: a destra).</text>
+  <rect x="12" y="1426" width="1176" height="104" fill="#100d0e"/>
+  <text x="52" y="1459" class="n">Chat in finestra</text><text x="52" y="1482" class="n">separata</text><text x="362" y="1459" class="d">Aggiunge Apri in una nuova finestra al menu di un canale, DM, gruppo o thread, e un</text><text x="362" y="1482" class="d">pulsante nell'intestazione della chat: la conversazione si apre in una finestra tutta</text><text x="362" y="1505" class="d">sua, che ricorda dimensione e posizione.</text>
+  <path d="M340 86 V1532" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
   <path d="M12 132 H1188" stroke="#b52a1c" stroke-opacity=".45"/>
   <g stroke="#64201b" stroke-opacity=".35" stroke-width="1">
-    <path d="M12 210 H1188 M12 288 H1188 M12 366 H1188 M12 444 H1188 M12 522 H1188 M12 600 H1188 M12 678 H1188 M12 756 H1188 M12 834 H1188 M12 912 H1188 M12 990 H1188 M12 1068 H1188 M12 1146 H1188 M12 1224 H1188 M12 1325 H1188"/>
+    <path d="M12 210 H1188 M12 288 H1188 M12 366 H1188 M12 444 H1188 M12 545 H1188 M12 623 H1188 M12 701 H1188 M12 779 H1188 M12 857 H1188 M12 935 H1188 M12 1013 H1188 M12 1091 H1188 M12 1169 H1188 M12 1247 H1188 M12 1325 H1188 M12 1426 H1188"/>
   </g>
   <g fill="url(#gold)" opacity=".85" filter="url(#glow)">
     <path d="M31 170 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 237 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 326 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 404 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 482 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 560 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 638 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 716 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 794 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 872 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 950 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1017 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1106 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1173 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1251 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 471 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 583 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 661 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 739 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 817 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 895 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 973 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1051 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1118 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1207 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1274 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 1352 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1453 l5 -8 l5 8 l-5 8Z"/>
   </g>
-  <path d="M0 1430 C160 1406 220 1446 365 1426 S620 1406 770 1429 S1030 1451 1200 1416" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
+  <path d="M0 1531 C160 1507 220 1547 365 1527 S620 1507 770 1530 S1030 1552 1200 1517" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
 </g>
 
-<rect x="10" y="10" width="1180" height="1421" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
-<rect x="10" y="10" width="1180" height="1421" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
-<rect x="17" y="17" width="1166" height="1407" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
+<rect x="10" y="10" width="1180" height="1522" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
+<rect x="10" y="10" width="1180" height="1522" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
+<rect x="17" y="17" width="1166" height="1508" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
 
 <g fill="#ffb33f" filter="url(#glow)">
   <circle cx="27" cy="27" r="2.5"/><circle cx="1173" cy="27" r="2.5"/>
-  <circle cx="27" cy="1414" r="2.5"/><circle cx="1173" cy="1414" r="2.5"/>
+  <circle cx="27" cy="1515" r="2.5"/><circle cx="1173" cy="1515" r="2.5"/>
 </g>
 </svg>

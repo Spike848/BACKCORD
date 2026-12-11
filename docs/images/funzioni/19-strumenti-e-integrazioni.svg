@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="3906" viewBox="0 0 1200 3906">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="4558" viewBox="0 0 1200 4558">
 <defs>
   <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
     <stop offset="0" stop-color="#8f0710"/>
@@ -32,7 +32,7 @@
     <circle cx="4" cy="8" r="1" fill="#ff6a24" opacity=".14"/>
     <circle cx="27" cy="29" r=".8" fill="#ffb34a" opacity=".12"/>
   </pattern>
-  <clipPath id="clip"><rect x="10" y="10" width="1180" height="3886" rx="20"/></clipPath>
+  <clipPath id="clip"><rect x="10" y="10" width="1180" height="4538" rx="20"/></clipPath>
   <style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.h{font-size:30px;font-weight:800;fill:#fff;letter-spacing:1px}.c{font-size:18px;font-weight:700;fill:#ffe3c8}.th{font-size:14px;font-weight:700;fill:#ff9a6a;letter-spacing:2px}.n{font-size:19px;font-weight:700;fill:#ff5a3c}.d{font-size:17px;fill:#ece4e1}</style>
 </defs>
 
@@ -40,18 +40,18 @@
 <g opacity=".65" filter="url(#glow)">
   <path d="M0 180 C35 130 12 95 58 45 C54 115 102 117 87 180 C127 130 116 84 158 20 C157 100 195 118 177 180Z" fill="url(#flame)"/>
   <path d="M1040 180 C1082 120 1050 86 1104 22 C1097 108 1150 119 1133 180 C1170 130 1168 82 1200 48 L1200 200Z" fill="url(#flame)"/>
-  <path d="M0 3906 C35 3841 15 3801 65 3756 C57 3831 105 3843 88 3906Z" fill="url(#flame)"/>
-  <path d="M1110 3906 C1148 3836 1120 3801 1175 3749 C1166 3831 1200 3845 1200 3906Z" fill="url(#flame)"/>
+  <path d="M0 4558 C35 4493 15 4453 65 4408 C57 4483 105 4495 88 4558Z" fill="url(#flame)"/>
+  <path d="M1110 4558 C1148 4488 1120 4453 1175 4401 C1166 4483 1200 4497 1200 4558Z" fill="url(#flame)"/>
 </g>
 </g>
 
 <g clip-path="url(#clip)">
-  <rect x="10" y="10" width="1180" height="3886" rx="20" fill="#0b090a"/>
+  <rect x="10" y="10" width="1180" height="4538" rx="20" fill="#0b090a"/>
   <rect x="10" y="10" width="1180" height="76" fill="url(#header)"/>
-  <rect x="10" y="10" width="1180" height="3886" fill="url(#grain)" opacity=".7"/>
+  <rect x="10" y="10" width="1180" height="4538" fill="url(#grain)" opacity=".7"/>
   <path d="M34 28 H1165" stroke="#ffb15c" stroke-opacity=".28" stroke-width="1"/>
   <path d="M34 68 H1165" stroke="#ffb15c" stroke-opacity=".25" stroke-width="1"/>
-  <text x="40" y="59" class="h" filter="url(#soft)">STRUMENTI E INTEGRAZIONI</text><text x="1160" y="57" class="c" text-anchor="end">42 funzioni</text>
+  <text x="40" y="59" class="h" filter="url(#soft)">STRUMENTI E INTEGRAZIONI</text><text x="1160" y="57" class="c" text-anchor="end">48 funzioni</text>
   <rect x="12" y="86" width="1176" height="46" fill="#19090b"/>
   <text x="52" y="115" class="th">FUNZIONE</text><text x="362" y="115" class="th">COSA FA</text>
   <rect x="12" y="132" width="1176" height="78" fill="#100d0e"/>
@@ -62,86 +62,98 @@
   <text x="52" y="321" class="n">Calendario</text><text x="362" y="321" class="d">Un calendario tuo nelle sue impostazioni: eventi con una nota, una volta o ogni</text><text x="362" y="344" class="d">giorno, settimana, mese o anno, e una notifica quando arrivano, o i minuti prima che</text><text x="362" y="367" class="d">scegli.</text>
   <rect x="12" y="389" width="1176" height="101" fill="#171112"/>
   <text x="52" y="422" class="n">Esporta membri</text><text x="362" y="422" class="d">Salva la lista membri del canale aperto, per quanto è caricata, in un file JSON o CSV:</text><text x="362" y="445" class="d">ID, nomi, avatar, ruoli, stato, tag del server e potenziamenti; con Includi profili,</text><text x="362" y="468" class="d">anche bio e badge.</text>
-  <rect x="12" y="490" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="523" class="n">Tempo di caricamento</text><text x="52" y="546" class="n">messaggi</text><text x="362" y="523" class="d">Accanto al nome del canale, quanto ci hanno messo ad arrivare i messaggi quando l'hai</text><text x="362" y="546" class="d">aperto: quelli salvati su questo PC, poi quelli di Discord.</text>
-  <rect x="12" y="568" width="1176" height="101" fill="#171112"/>
-  <text x="52" y="601" class="n">Statistiche messaggi</text><text x="362" y="601" class="d">Conta i messaggi che invii ogni giorno, da qualsiasi tuo dispositivo: oggi, questa</text><text x="362" y="624" class="d">settimana e questo mese, il giorno migliore, i giorni di fila e un tuo obiettivo</text><text x="362" y="647" class="d">giornaliero.</text>
-  <rect x="12" y="669" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="702" class="n">Benessere</text><text x="362" y="702" class="d">Un pannello privato nelle sue impostazioni: quanto BACKCORD è rimasto aperto e in</text><text x="362" y="725" class="d">primo piano oggi, i messaggi inviati e le pause, con un promemoria per farne una.</text>
-  <rect x="12" y="747" width="1176" height="101" fill="#171112"/>
-  <text x="52" y="780" class="n">Controllo remoto OBS</text><text x="362" y="780" class="d">Avvia e ferma la registrazione e la diretta di OBS Studio, o ne cambia la scena, dalle</text><text x="362" y="803" class="d">sue impostazioni, tramite il server WebSocket di OBS su questo PC (OBS 28 o</text><text x="362" y="826" class="d">successivo).</text>
-  <rect x="12" y="848" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="881" class="n">Socket</text><text x="362" y="881" class="d">Invia messaggi alla chat aperta da altri programmi su questo PC: un socket TCP solo su</text><text x="362" y="904" class="d">127.0.0.1, che li accetta dopo il tuo token segreto.</text>
-  <rect x="12" y="926" width="1176" height="101" fill="#171112"/>
-  <text x="52" y="959" class="n">Sorveglianza</text><text x="362" y="959" class="d">Un pannello nelle sue impostazioni di cosa fanno le persone e i server che scegli,</text><text x="362" y="982" class="d">come Discord già dice a BACKCORD: messaggi, modifiche, stato, vocale, scrittura,</text><text x="362" y="1005" class="d">arrivi e uscite.</text>
-  <rect x="12" y="1027" width="1176" height="101" fill="#100d0e"/>
-  <text x="52" y="1060" class="n">Ricerca unificata</text><text x="362" y="1060" class="d">Una sola casella, nelle sue impostazioni, per cercare sul web, nei messaggi o nei</text><text x="362" y="1083" class="d">media della chat aperta, o per saltare a un canale o a una persona, con le stesse</text><text x="362" y="1106" class="d">parole.</text>
-  <rect x="12" y="1128" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="1161" class="n">Cambio DM recenti</text><text x="362" y="1161" class="d">Ctrl+Tab va al DM che avevi aperto prima, e di nuovo a quello ancora prima;</text><text x="362" y="1184" class="d">Ctrl+Maiusc+Tab torna indietro. Senza, Ctrl+Tab scorre le schede dei canali.</text>
-  <rect x="12" y="1206" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="1239" class="n">Note flottanti</text><text x="362" y="1239" class="d">Aggiunge una matita all'intestazione della chat: apre un blocco note sopra la chat con</text><text x="362" y="1262" class="d">le tue note per quel canale o DM, salvate solo su questo PC.</text>
-  <rect x="12" y="1284" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="1317" class="n">Vedi grezzo</text><text x="362" y="1317" class="d">Aggiunge Vedi grezzo al menu di un messaggio: il testo così come è scritto, col</text><text x="362" y="1340" class="d">markdown, e i suoi ID, da leggere e copiare.</text>
-  <rect x="12" y="1362" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="1395" class="n">Decodifica Base64</text><text x="362" y="1395" class="d">Aggiunge Decodifica Base64 al menu di un messaggio che contiene base64: il testo</text><text x="362" y="1418" class="d">decodificato, da leggere e copiare.</text>
-  <rect x="12" y="1440" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="1473" class="n">Convertitore di unità</text><text x="362" y="1473" class="d">Aggiunge Converti unità al menu di un messaggio con delle misure: da metrico a</text><text x="362" y="1496" class="d">imperiale e viceversa (km, mi, kg, lb, °C, °F, cm, in, ft, m, l, gal).</text>
-  <rect x="12" y="1518" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="1551" class="n">Cerca selezione</text><text x="362" y="1551" class="d">Con del testo selezionato in un messaggio, il menu offre di cercarlo sul web col</text><text x="362" y="1574" class="d">motore scelto, su Wikipedia o nel dizionario.</text>
-  <rect x="12" y="1596" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="1629" class="n">Plugin preferiti</text><text x="362" y="1629" class="d">Una stella sulla scheda di ogni plugin: i plugin con la stella compaiono per primi,</text><text x="362" y="1652" class="d">sotto Preferiti.</text>
-  <rect x="12" y="1674" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="1707" class="n">Scorciatoia plugin</text><text x="362" y="1707" class="d">Aggiunge Plug-in al menu del tuo account (un clic sul tuo avatar in basso a sinistra):</text><text x="362" y="1730" class="d">apre questa pagina.</text>
-  <rect x="12" y="1752" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="1785" class="n">Modalità provvisoria</text><text x="362" y="1785" class="d">Riavvia con tutti i plugin spenti e trova quello che dà problemi spegnendone metà alla</text><text x="362" y="1808" class="d">volta.</text>
-  <rect x="12" y="1830" width="1176" height="101" fill="#100d0e"/>
-  <text x="52" y="1863" class="n">Ricerca anime e manga</text><text x="362" y="1863" class="d">Cerca un anime, un manga o una light novel su Kitsu o MyAnimeList dalle sue</text><text x="362" y="1886" class="d">impostazioni e ne mostra la scheda: escono solo le parole cercate, niente del tuo</text><text x="362" y="1909" class="d">account.</text>
-  <rect x="12" y="1931" width="1176" height="101" fill="#171112"/>
-  <text x="52" y="1964" class="n">Illuminazione RGB</text><text x="52" y="1987" class="n">(Aurora)</text><text x="362" y="1964" class="d">Comunica a Project Aurora su questo PC stato, muto, silenziamento audio, menzioni,</text><text x="362" y="1987" class="d">messaggi non letti, chiamate e dove ti trovi, per le luci della tastiera, come fa</text><text x="362" y="2010" class="d">AuroraGSI di BetterDiscord.</text>
-  <rect x="12" y="2032" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="2065" class="n">Esplora API con token</text><text x="52" y="2088" class="n">bot</text><text x="362" y="2065" class="d">Nell'ingranaggio di questa scheda: chiama le API di Discord con il token di un bot e</text><text x="362" y="2088" class="d">leggi la risposta.</text>
-  <rect x="12" y="2110" width="1176" height="101" fill="#171112"/>
-  <text x="52" y="2143" class="n">Statistiche del bot</text><text x="362" y="2143" class="d">Nell'ingranaggio di questa scheda, un pannello per l'account con cui gira BACKCORD,</text><text x="362" y="2166" class="d">pensato per i bot: da quanto è connesso il gateway, il suo ping, la memoria in uso, il</text><text x="362" y="2189" class="d">numero di server e i messaggi del gateway man mano che arrivano.</text>
-  <rect x="12" y="2211" width="1176" height="101" fill="#100d0e"/>
-  <text x="52" y="2244" class="n">Azioni da riga di</text><text x="52" y="2267" class="n">comando</text><text x="362" y="2244" class="d">Permette ad altre app e script di comandare il BACKCORD aperto dalla riga di comando:</text><text x="362" y="2267" class="d">backcord --toggle-mic, --toggle-deafen, --toggle-vad, --disconnect o --run-shortcut</text><text x="362" y="2290" class="d">con l'azione di qualsiasi scorciatoia.</text>
-  <rect x="12" y="2312" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="2345" class="n">Chiedi conferma prima</text><text x="362" y="2345" class="d">Chiede conferma prima di aggiungere una reazione a un messaggio vecchio e prima di</text><text x="362" y="2368" class="d">ogni chiamata, anche dopo Non chiedere più.</text>
-  <rect x="12" y="2390" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="2434" class="n">Stato di Discord</text><text x="362" y="2434" class="d">com viene interrogato ogni 5 minuti, senza nulla del tuo account.</text>
-  <rect x="12" y="2468" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="2501" class="n">Importa da altre mod</text><text x="362" y="2501" class="d">Legge le impostazioni di Vencord, Equicord, Vesktop, Equibop o BetterDiscord su questo</text><text x="362" y="2524" class="d">PC: attiva i plugin di BACKCORD con lo stesso nome e importa i colori dei loro temi.</text>
-  <rect x="12" y="2546" width="1176" height="101" fill="#100d0e"/>
-  <text x="52" y="2579" class="n">Server MCP</text><text x="362" y="2579" class="d">Un server MCP locale per un agente IA su questo PC: con il tuo token segreto elenca</text><text x="362" y="2602" class="d">server, canali e DM, legge e cerca nella conversazione aperta, apre un canale e invia</text><text x="362" y="2625" class="d">messaggi a tuo nome.</text>
-  <rect x="12" y="2647" width="1176" height="101" fill="#171112"/>
-  <text x="52" y="2680" class="n">Tetto di memoria</text><text x="362" y="2680" class="d">Controlla la memoria di BACKCORD e il suo picco rispetto a un tetto che scegli tu:</text><text x="362" y="2703" class="d">oltre il tetto BACKCORD restituisce memoria al sistema, e su Windows un tetto rigido</text><text x="362" y="2726" class="d">può tenerla lì.</text>
-  <rect x="12" y="2748" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="2781" class="n">Prova espressioni</text><text x="52" y="2804" class="n">regolari</text><text x="362" y="2781" class="d">Sotto un blocco di codice marcato regex, una casella per provare il pattern su un tuo</text><text x="362" y="2804" class="d">testo: le corrispondenze, le loro posizioni e i loro gruppi compaiono mentre scrivi.</text>
-  <rect x="12" y="2826" width="1176" height="101" fill="#171112"/>
-  <text x="52" y="2859" class="n">Archivio su server</text><text x="52" y="2882" class="n">privato</text><text x="362" y="2859" class="d">Usa un canale di un tuo server come archivio personale: sceglilo nell'ingranaggio di</text><text x="362" y="2882" class="d">questa scheda, poi Salva nell'archivio nel menu di un messaggio lo inoltra lì, file</text><text x="362" y="2905" class="d">compresi, con un clic, e ti lascia dov'eri.</text>
-  <rect x="12" y="2927" width="1176" height="101" fill="#100d0e"/>
-  <text x="52" y="2960" class="n">Condividi configurazione</text><text x="362" y="2960" class="d">Allega le tue impostazioni di BACKCORD alla conversazione aperta per un amico, senza</text><text x="362" y="2983" class="d">accessi né webhook; Importa configurazione condivisa su quel file mostra cosa cambia</text><text x="362" y="3006" class="d">prima di Applica.</text>
-  <rect x="12" y="3028" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="3061" class="n">Salta le conferme</text><text x="362" y="3061" class="d">Eliminare un messaggio e bloccare qualcuno avvengono subito, senza la domanda di</text><text x="362" y="3084" class="d">conferma.</text>
-  <rect x="12" y="3106" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="3139" class="n">Orologio mondiale</text><text x="362" y="3139" class="d">Un orologio nella barra del titolo con l'ora nei luoghi che scegli, ciascuno un nome e</text><text x="362" y="3162" class="d">la sua differenza da UTC.</text>
-  <rect x="12" y="3184" width="1176" height="101" fill="#171112"/>
-  <text x="52" y="3217" class="n">Laboratorio plugin</text><text x="362" y="3217" class="d">Un editor per scrivere e provare un plugin Luau su un BACKCORD finto, con messaggi,</text><text x="362" y="3240" class="d">comandi e timer inventati, prima di installarlo. Niente di quello che fa esce dal</text><text x="362" y="3263" class="d">laboratorio.</text>
-  <rect x="12" y="3285" width="1176" height="101" fill="#100d0e"/>
-  <text x="52" y="3318" class="n">Modalità script</text><text x="362" y="3318" class="d">Permette a script e attività pianificate di usare la sessione salvata dalla riga di</text><text x="362" y="3341" class="d">comando: backcord cli guilds, dms, read, send e watch stampano JSON e finiscono con un</text><text x="362" y="3364" class="d">codice d'uscita.</text>
-  <rect x="12" y="3386" width="1176" height="101" fill="#171112"/>
-  <text x="52" y="3419" class="n">Modalità senza finestra</text><text x="362" y="3419" class="d">Fa girare BACKCORD senza finestra, su un server sempre acceso: backcord --headless</text><text x="362" y="3442" class="d">tiene attivi la sessione, i plug-in personalizzati, il Ponte IRC e lo Specchio in</text><text x="362" y="3465" class="d">cartella, con un pannello web facoltativo.</text>
-  <rect x="12" y="3487" width="1176" height="101" fill="#100d0e"/>
-  <text x="52" y="3520" class="n">Ponte IRC</text><text x="362" y="3520" class="d">Un piccolo server IRC su questo PC: qualsiasi client IRC vede i canali dei tuoi</text><text x="362" y="3543" class="d">server, i thread e i messaggi diretti, ci scrive e ne riceve la cronologia con /topic,</text><text x="362" y="3566" class="d">con regole che scartano o riscrivono i messaggi.</text>
-  <rect x="12" y="3588" width="1176" height="101" fill="#171112"/>
-  <text x="52" y="3621" class="n">Specchio in cartella</text><text x="362" y="3621" class="d">I tuoi server e canali come cartelle: un file di testo messo nella cartella di un</text><text x="362" y="3644" class="d">canale viene inviato lì, ogni altro file come allegato, e i nuovi messaggi si</text><text x="362" y="3667" class="d">aggiungono al messages.log della cartella.</text>
-  <rect x="12" y="3689" width="1176" height="101" fill="#100d0e"/>
-  <text x="52" y="3722" class="n">Gestione bot</text><text x="362" y="3722" class="d">Esegue i tuoi bot su questo PC da BACKCORD: ognuno con il suo comando, la cartella di</text><text x="362" y="3745" class="d">lavoro e l'ambiente, avviato a mano o con BACKCORD, riavviato quando va in crash, con</text><text x="362" y="3768" class="d">l'output salvato in un registro.</text>
-  <rect x="12" y="3790" width="1176" height="104" fill="#171112"/>
-  <text x="52" y="3823" class="n">Portale sviluppatori</text><text x="362" y="3823" class="d">Gestisce le tue applicazioni, i loro bot e i tuoi team come il portale sviluppatori di</text><text x="362" y="3846" class="d">Discord: crea, rinomina, sposta ed elimina applicazioni, rinomina un bot o reimpostane</text><text x="362" y="3869" class="d">il token, crea team e invita membri.</text>
-  <path d="M340 86 V3896" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
+  <rect x="12" y="490" width="1176" height="124" fill="#100d0e"/>
+  <text x="52" y="523" class="n">Backy Scanner</text><text x="362" y="523" class="d">Per i server che scegli, i membri già noti a BACKCORD con server o amici in comune con</text><text x="362" y="546" class="d">te, senza richieste proprie. Esporta e analizza esegue l'esportazione di Esporta</text><text x="362" y="569" class="d">membri con i profili e la analizza; Importa un'esportazione legge un file fatto prima.</text><text x="362" y="592" class="d">Spento di default.</text>
+  <rect x="12" y="614" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="647" class="n">Backy Presence Lab</text><text x="362" y="647" class="d">Segui le persone che scegli, per ID o dal loro menu: sessioni in vocale, cambi di</text><text x="362" y="670" class="d">stato e attività da ciò che Discord manda già, cadenza sui 14 giorni, cronologia e</text><text x="362" y="693" class="d">note. Resta cifrato su questo PC. Spento di default.</text>
+  <rect x="12" y="715" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="748" class="n">Backy Send Trail</text><text x="362" y="748" class="d">Registra ogni messaggio che invii, inoltri compresi, con cronologia filtrabile ed</text><text x="362" y="771" class="d">Elimina selezionati per cancellarne quanti vuoi; un orologio accanto a Posta in arrivo</text><text x="362" y="794" class="d">mostra gli strumenti in corso. Spento di default.</text>
+  <rect x="12" y="816" width="1176" height="124" fill="#171112"/>
+  <text x="52" y="849" class="n">Stalking</text><text x="362" y="849" class="d">Avvisi e registri locali su stato, dispositivi, attività, vocale e messaggi delle</text><text x="362" y="872" class="d">persone che scegli, anche da Stalk nel loro menu. Solo per un uso autorizzato e</text><text x="362" y="895" class="d">responsabile: mai per stalking, molestie, doxxing o profilazione non autorizzata.</text><text x="362" y="918" class="d">Spento di default.</text>
+  <rect x="12" y="940" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="973" class="n">Tempo di caricamento</text><text x="52" y="996" class="n">messaggi</text><text x="362" y="973" class="d">Accanto al nome del canale, quanto ci hanno messo ad arrivare i messaggi quando l'hai</text><text x="362" y="996" class="d">aperto: quelli salvati su questo PC, poi quelli di Discord.</text>
+  <rect x="12" y="1018" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="1051" class="n">Statistiche messaggi</text><text x="362" y="1051" class="d">Conta i messaggi che invii ogni giorno, da qualsiasi tuo dispositivo: oggi, questa</text><text x="362" y="1074" class="d">settimana e questo mese, il giorno migliore, i giorni di fila e un tuo obiettivo</text><text x="362" y="1097" class="d">giornaliero.</text>
+  <rect x="12" y="1119" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1152" class="n">Benessere</text><text x="362" y="1152" class="d">Un pannello privato nelle sue impostazioni: quanto BACKCORD è rimasto aperto e in</text><text x="362" y="1175" class="d">primo piano oggi, i messaggi inviati e le pause, con un promemoria per farne una.</text>
+  <rect x="12" y="1197" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="1230" class="n">Controllo remoto OBS</text><text x="362" y="1230" class="d">Avvia e ferma la registrazione e la diretta di OBS Studio, o ne cambia la scena, dalle</text><text x="362" y="1253" class="d">sue impostazioni, tramite il server WebSocket di OBS su questo PC (OBS 28 o</text><text x="362" y="1276" class="d">successivo).</text>
+  <rect x="12" y="1298" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1331" class="n">Socket</text><text x="362" y="1331" class="d">Invia messaggi alla chat aperta da altri programmi su questo PC: un socket TCP solo su</text><text x="362" y="1354" class="d">127.0.0.1, che li accetta dopo il tuo token segreto.</text>
+  <rect x="12" y="1376" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="1409" class="n">Sorveglianza</text><text x="362" y="1409" class="d">Un pannello nelle sue impostazioni di cosa fanno le persone e i server che scegli,</text><text x="362" y="1432" class="d">come Discord già dice a BACKCORD: messaggi, modifiche, stato, vocale, scrittura,</text><text x="362" y="1455" class="d">arrivi e uscite.</text>
+  <rect x="12" y="1477" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="1510" class="n">Ricerca unificata</text><text x="362" y="1510" class="d">Una sola casella, nelle sue impostazioni, per cercare sul web, nei messaggi o nei</text><text x="362" y="1533" class="d">media della chat aperta, o per saltare a un canale o a una persona, con le stesse</text><text x="362" y="1556" class="d">parole.</text>
+  <rect x="12" y="1578" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1611" class="n">Cambio DM recenti</text><text x="362" y="1611" class="d">Ctrl+Tab va al DM che avevi aperto prima, e di nuovo a quello ancora prima;</text><text x="362" y="1634" class="d">Ctrl+Maiusc+Tab torna indietro. Senza, Ctrl+Tab scorre le schede dei canali.</text>
+  <rect x="12" y="1656" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1689" class="n">Note flottanti</text><text x="362" y="1689" class="d">Aggiunge una matita all'intestazione della chat: apre un blocco note sopra la chat con</text><text x="362" y="1712" class="d">le tue note per quel canale o DM, salvate solo su questo PC.</text>
+  <rect x="12" y="1734" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1767" class="n">Vedi grezzo</text><text x="362" y="1767" class="d">Aggiunge Vedi grezzo al menu di un messaggio: il testo così come è scritto, col</text><text x="362" y="1790" class="d">markdown, e i suoi ID, da leggere e copiare.</text>
+  <rect x="12" y="1812" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1845" class="n">Decodifica Base64</text><text x="362" y="1845" class="d">Aggiunge Decodifica Base64 al menu di un messaggio che contiene base64: il testo</text><text x="362" y="1868" class="d">decodificato, da leggere e copiare.</text>
+  <rect x="12" y="1890" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1923" class="n">Convertitore di unità</text><text x="362" y="1923" class="d">Aggiunge Converti unità al menu di un messaggio con delle misure: da metrico a</text><text x="362" y="1946" class="d">imperiale e viceversa (km, mi, kg, lb, °C, °F, cm, in, ft, m, l, gal).</text>
+  <rect x="12" y="1968" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="2001" class="n">Cerca selezione</text><text x="362" y="2001" class="d">Con del testo selezionato in un messaggio, il menu offre di cercarlo sul web col</text><text x="362" y="2024" class="d">motore scelto, su Wikipedia o nel dizionario.</text>
+  <rect x="12" y="2046" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2079" class="n">Plugin preferiti</text><text x="362" y="2079" class="d">Una stella sulla scheda di ogni plugin: i plugin con la stella compaiono per primi,</text><text x="362" y="2102" class="d">sotto Preferiti.</text>
+  <rect x="12" y="2124" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="2157" class="n">Plug-in accesi di</text><text x="52" y="2180" class="n">default</text><text x="362" y="2157" class="d">31 plug-in di uso quotidiano partono già accesi: anteprime PDF, ZIP e Office, immagini</text><text x="362" y="2180" class="d">originali, controllo link, link truffa, file sospetti, guardia dei segreti, posizione</text><text x="362" y="2203" class="d">di lettura e altri. Chi li ha spenti a mano li tiene spenti.</text>
+  <rect x="12" y="2225" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="2258" class="n">Plug-in nelle pagine</text><text x="52" y="2281" class="n">giuste</text><text x="362" y="2258" class="d">Le schede dei plug-in stanno nelle loro pagine delle impostazioni: Temi, Voce e video,</text><text x="362" y="2281" class="d">Notifiche, Sicurezza e la nuova pagina Strumenti. Plugin tiene il resto, e la sua</text><text x="362" y="2304" class="d">ricerca li trova tutti.</text>
+  <rect x="12" y="2326" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="2359" class="n">Scorciatoia plugin</text><text x="362" y="2359" class="d">Aggiunge Plug-in al menu del tuo account (un clic sul tuo avatar in basso a sinistra):</text><text x="362" y="2382" class="d">apre questa pagina.</text>
+  <rect x="12" y="2404" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2437" class="n">Modalità provvisoria</text><text x="362" y="2437" class="d">Riavvia con tutti i plugin spenti e trova quello che dà problemi spegnendone metà alla</text><text x="362" y="2460" class="d">volta.</text>
+  <rect x="12" y="2482" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="2515" class="n">Ricerca anime e manga</text><text x="362" y="2515" class="d">Cerca un anime, un manga o una light novel su Kitsu o MyAnimeList dalle sue</text><text x="362" y="2538" class="d">impostazioni e ne mostra la scheda: escono solo le parole cercate, niente del tuo</text><text x="362" y="2561" class="d">account.</text>
+  <rect x="12" y="2583" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="2616" class="n">Illuminazione RGB</text><text x="52" y="2639" class="n">(Aurora)</text><text x="362" y="2616" class="d">Comunica a Project Aurora su questo PC stato, muto, silenziamento audio, menzioni,</text><text x="362" y="2639" class="d">messaggi non letti, chiamate e dove ti trovi, per le luci della tastiera, come fa</text><text x="362" y="2662" class="d">AuroraGSI di BetterDiscord.</text>
+  <rect x="12" y="2684" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="2717" class="n">Esplora API con token</text><text x="52" y="2740" class="n">bot</text><text x="362" y="2717" class="d">Nell'ingranaggio di questa scheda: chiama le API di Discord con il token di un bot e</text><text x="362" y="2740" class="d">leggi la risposta.</text>
+  <rect x="12" y="2762" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="2795" class="n">Statistiche del bot</text><text x="362" y="2795" class="d">Nell'ingranaggio di questa scheda, un pannello per l'account con cui gira BACKCORD,</text><text x="362" y="2818" class="d">pensato per i bot: da quanto è connesso il gateway, il suo ping, la memoria in uso, il</text><text x="362" y="2841" class="d">numero di server e i messaggi del gateway man mano che arrivano.</text>
+  <rect x="12" y="2863" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="2896" class="n">Azioni da riga di</text><text x="52" y="2919" class="n">comando</text><text x="362" y="2896" class="d">Permette ad altre app e script di comandare il BACKCORD aperto dalla riga di comando:</text><text x="362" y="2919" class="d">backcord --toggle-mic, --toggle-deafen, --toggle-vad, --disconnect o --run-shortcut</text><text x="362" y="2942" class="d">con l'azione di qualsiasi scorciatoia.</text>
+  <rect x="12" y="2964" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2997" class="n">Chiedi conferma prima</text><text x="362" y="2997" class="d">Chiede conferma prima di aggiungere una reazione a un messaggio vecchio e prima di</text><text x="362" y="3020" class="d">ogni chiamata, anche dopo Non chiedere più.</text>
+  <rect x="12" y="3042" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="3075" class="n">Stato di Discord</text><text x="362" y="3075" class="d">Ti avvisa quando Discord stesso ha un'interruzione, e quando finisce:</text><text x="362" y="3098" class="d">discordstatus.com viene interrogato ogni 5 minuti, senza nulla del tuo account.</text>
+  <rect x="12" y="3120" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="3153" class="n">Importa da altre mod</text><text x="362" y="3153" class="d">Legge le impostazioni di Vencord, Equicord, Vesktop, Equibop o BetterDiscord su questo</text><text x="362" y="3176" class="d">PC: attiva i plugin di BACKCORD con lo stesso nome e importa i colori dei loro temi.</text>
+  <rect x="12" y="3198" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="3231" class="n">Server MCP</text><text x="362" y="3231" class="d">Un server MCP locale per un agente IA su questo PC: con il tuo token segreto elenca</text><text x="362" y="3254" class="d">server, canali e DM, legge e cerca nella conversazione aperta, apre un canale e invia</text><text x="362" y="3277" class="d">messaggi a tuo nome.</text>
+  <rect x="12" y="3299" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="3332" class="n">Tetto di memoria</text><text x="362" y="3332" class="d">Controlla la memoria di BACKCORD e il suo picco rispetto a un tetto che scegli tu:</text><text x="362" y="3355" class="d">oltre il tetto BACKCORD restituisce memoria al sistema, e su Windows un tetto rigido</text><text x="362" y="3378" class="d">può tenerla lì.</text>
+  <rect x="12" y="3400" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="3433" class="n">Prova espressioni</text><text x="52" y="3456" class="n">regolari</text><text x="362" y="3433" class="d">Sotto un blocco di codice marcato regex, una casella per provare il pattern su un tuo</text><text x="362" y="3456" class="d">testo: le corrispondenze, le loro posizioni e i loro gruppi compaiono mentre scrivi.</text>
+  <rect x="12" y="3478" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="3511" class="n">Archivio su server</text><text x="52" y="3534" class="n">privato</text><text x="362" y="3511" class="d">Usa un canale di un tuo server come archivio personale: sceglilo nell'ingranaggio di</text><text x="362" y="3534" class="d">questa scheda, poi Salva nell'archivio nel menu di un messaggio lo inoltra lì, file</text><text x="362" y="3557" class="d">compresi, con un clic, e ti lascia dov'eri.</text>
+  <rect x="12" y="3579" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="3612" class="n">Condividi configurazione</text><text x="362" y="3612" class="d">Allega le tue impostazioni di BACKCORD alla conversazione aperta per un amico, senza</text><text x="362" y="3635" class="d">accessi né webhook; Importa configurazione condivisa su quel file mostra cosa cambia</text><text x="362" y="3658" class="d">prima di Applica.</text>
+  <rect x="12" y="3680" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="3713" class="n">Salta le conferme</text><text x="362" y="3713" class="d">Eliminare un messaggio e bloccare qualcuno avvengono subito, senza la domanda di</text><text x="362" y="3736" class="d">conferma.</text>
+  <rect x="12" y="3758" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="3791" class="n">Orologio mondiale</text><text x="362" y="3791" class="d">Un orologio nella barra del titolo con l'ora nei luoghi che scegli, ciascuno un nome e</text><text x="362" y="3814" class="d">la sua differenza da UTC.</text>
+  <rect x="12" y="3836" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="3869" class="n">Laboratorio plugin</text><text x="362" y="3869" class="d">Un editor per scrivere e provare un plugin Luau su un BACKCORD finto, con messaggi,</text><text x="362" y="3892" class="d">comandi e timer inventati, prima di installarlo. Niente di quello che fa esce dal</text><text x="362" y="3915" class="d">laboratorio.</text>
+  <rect x="12" y="3937" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="3970" class="n">Modalità script</text><text x="362" y="3970" class="d">Permette a script e attività pianificate di usare la sessione salvata dalla riga di</text><text x="362" y="3993" class="d">comando: backcord cli guilds, dms, read, send e watch stampano JSON e finiscono con un</text><text x="362" y="4016" class="d">codice d'uscita.</text>
+  <rect x="12" y="4038" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="4071" class="n">Modalità senza finestra</text><text x="362" y="4071" class="d">Fa girare BACKCORD senza finestra, su un server sempre acceso: backcord --headless</text><text x="362" y="4094" class="d">tiene attivi la sessione, i plug-in personalizzati, il Ponte IRC e lo Specchio in</text><text x="362" y="4117" class="d">cartella, con un pannello web facoltativo.</text>
+  <rect x="12" y="4139" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="4172" class="n">Ponte IRC</text><text x="362" y="4172" class="d">Un piccolo server IRC su questo PC: qualsiasi client IRC vede i canali dei tuoi</text><text x="362" y="4195" class="d">server, i thread e i messaggi diretti, ci scrive e ne riceve la cronologia con /topic,</text><text x="362" y="4218" class="d">con regole che scartano o riscrivono i messaggi.</text>
+  <rect x="12" y="4240" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="4273" class="n">Specchio in cartella</text><text x="362" y="4273" class="d">I tuoi server e canali come cartelle: un file di testo messo nella cartella di un</text><text x="362" y="4296" class="d">canale viene inviato lì, ogni altro file come allegato, e i nuovi messaggi si</text><text x="362" y="4319" class="d">aggiungono al messages.log della cartella.</text>
+  <rect x="12" y="4341" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="4374" class="n">Gestione bot</text><text x="362" y="4374" class="d">Esegue i tuoi bot su questo PC da BACKCORD: ognuno con il suo comando, la cartella di</text><text x="362" y="4397" class="d">lavoro e l'ambiente, avviato a mano o con BACKCORD, riavviato quando va in crash, con</text><text x="362" y="4420" class="d">l'output salvato in un registro.</text>
+  <rect x="12" y="4442" width="1176" height="104" fill="#171112"/>
+  <text x="52" y="4475" class="n">Portale sviluppatori</text><text x="362" y="4475" class="d">Gestisce le tue applicazioni, i loro bot e i tuoi team come il portale sviluppatori di</text><text x="362" y="4498" class="d">Discord: crea, rinomina, sposta ed elimina applicazioni, rinomina un bot o reimpostane</text><text x="362" y="4521" class="d">il token, crea team e invita membri.</text>
+  <path d="M340 86 V4548" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
   <path d="M12 132 H1188" stroke="#b52a1c" stroke-opacity=".45"/>
   <g stroke="#64201b" stroke-opacity=".35" stroke-width="1">
-    <path d="M12 210 H1188 M12 288 H1188 M12 389 H1188 M12 490 H1188 M12 568 H1188 M12 669 H1188 M12 747 H1188 M12 848 H1188 M12 926 H1188 M12 1027 H1188 M12 1128 H1188 M12 1206 H1188 M12 1284 H1188 M12 1362 H1188 M12 1440 H1188 M12 1518 H1188 M12 1596 H1188 M12 1674 H1188 M12 1752 H1188 M12 1830 H1188 M12 1931 H1188 M12 2032 H1188 M12 2110 H1188 M12 2211 H1188 M12 2312 H1188 M12 2390 H1188 M12 2468 H1188 M12 2546 H1188 M12 2647 H1188 M12 2748 H1188 M12 2826 H1188 M12 2927 H1188 M12 3028 H1188 M12 3106 H1188 M12 3184 H1188 M12 3285 H1188 M12 3386 H1188 M12 3487 H1188 M12 3588 H1188 M12 3689 H1188 M12 3790 H1188"/>
+    <path d="M12 210 H1188 M12 288 H1188 M12 389 H1188 M12 490 H1188 M12 614 H1188 M12 715 H1188 M12 816 H1188 M12 940 H1188 M12 1018 H1188 M12 1119 H1188 M12 1197 H1188 M12 1298 H1188 M12 1376 H1188 M12 1477 H1188 M12 1578 H1188 M12 1656 H1188 M12 1734 H1188 M12 1812 H1188 M12 1890 H1188 M12 1968 H1188 M12 2046 H1188 M12 2124 H1188 M12 2225 H1188 M12 2326 H1188 M12 2404 H1188 M12 2482 H1188 M12 2583 H1188 M12 2684 H1188 M12 2762 H1188 M12 2863 H1188 M12 2964 H1188 M12 3042 H1188 M12 3120 H1188 M12 3198 H1188 M12 3299 H1188 M12 3400 H1188 M12 3478 H1188 M12 3579 H1188 M12 3680 H1188 M12 3758 H1188 M12 3836 H1188 M12 3937 H1188 M12 4038 H1188 M12 4139 H1188 M12 4240 H1188 M12 4341 H1188 M12 4442 H1188"/>
   </g>
   <g fill="url(#gold)" opacity=".85" filter="url(#glow)">
     <path d="M31 159 l5 -8 l5 8 l-5 8Z"/>
@@ -149,53 +161,59 @@
     <path d="M31 315 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 416 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 517 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 595 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 696 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 774 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 875 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 953 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1054 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1155 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1233 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1311 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1389 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1467 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1545 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1623 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1701 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1779 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1857 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1958 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2059 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2137 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2238 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2339 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2428 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2495 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2573 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2674 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2775 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2853 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2954 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3055 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3133 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3211 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3312 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3413 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3514 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3615 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3716 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3817 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 641 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 742 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 843 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 967 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1045 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1146 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1224 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1325 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1403 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1504 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1605 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1683 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1761 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1839 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1917 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1995 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2073 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2151 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2252 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2353 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2431 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2509 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2610 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2711 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2789 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2890 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2991 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3069 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3147 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3225 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3326 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3427 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3505 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3606 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3707 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3785 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3863 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3964 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 4065 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 4166 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 4267 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 4368 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 4469 l5 -8 l5 8 l-5 8Z"/>
   </g>
-  <path d="M0 3895 C160 3871 220 3911 365 3891 S620 3871 770 3894 S1030 3916 1200 3881" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
+  <path d="M0 4547 C160 4523 220 4563 365 4543 S620 4523 770 4546 S1030 4568 1200 4533" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
 </g>
 
-<rect x="10" y="10" width="1180" height="3886" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
-<rect x="10" y="10" width="1180" height="3886" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
-<rect x="17" y="17" width="1166" height="3872" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
+<rect x="10" y="10" width="1180" height="4538" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
+<rect x="10" y="10" width="1180" height="4538" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
+<rect x="17" y="17" width="1166" height="4524" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
 
 <g fill="#ffb33f" filter="url(#glow)">
   <circle cx="27" cy="27" r="2.5"/><circle cx="1173" cy="27" r="2.5"/>
-  <circle cx="27" cy="3879" r="2.5"/><circle cx="1173" cy="3879" r="2.5"/>
+  <circle cx="27" cy="4531" r="2.5"/><circle cx="1173" cy="4531" r="2.5"/>
 </g>
 </svg>

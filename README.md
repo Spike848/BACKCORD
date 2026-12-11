@@ -68,7 +68,7 @@ Discord non vuole che tu faccia, e si accendono con un clic da **Impostazioni �
   camera virtuale, bitrate a piacere, scrittura finta e invisibile, azioni di massa…
 - **Plug-in tuoi**: carica plug-in in Luau scritti da te o da altri.
 
-## 🧰 Tutte le funzioni (580)
+## 🧰 Tutte le funzioni (598)
 
 Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 
@@ -130,7 +130,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Mostra canali nascosti** | Mostra i canali a cui non hai accesso, con un lucchetto: i loro nomi e chi c'è in quelli vocali. |
 | **Niente push to talk obbligatorio** | Puoi parlare con l'attivazione vocale anche nei canali che impongono il push to talk. |
 | **Attivazione vocale libera** | Nei canali vocali che richiedono il push-to-talk puoi usare comunque l'attivazione vocale: è il client di Discord a imporlo. |
-| **Soundboard ovunque** | I suoni della soundboard di tutti i server compaiono in ogni chiamata, anche senza Nitro o senza il permesso Usa soundboard. |
+| **Soundboard ovunque** | I suoni della soundboard di tutti i server compaiono in ogni chiamata, anche senza Nitro o senza il permesso Usa soundboard. Quelli che Discord non ti fa usare passano dal microfono, anche a microfono mutato; se Discord rifiuta un suono, quello e i successivi della chiamata vanno subito dal microfono. |
 | **Registro messaggi** | Registra i messaggi eliminati e modificati, ovunque fossero, in un registro in cui puoi cercare. |
 | **Scrittura silenziosa** | Nasconde agli altri che stai scrivendo. |
 | **Scrittura finta** | Finché è attiva, risulti mentre scrivi nel canale o DM di Discord che hai aperto, per tutto il tempo che la lasci accesa. |
@@ -145,6 +145,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Azioni di massa** | Chiudi tutti i DM, ignora tutte le richieste di amicizia o lascia tanti server insieme. |
 | **ZIP automatico** | I file dei tipi che elenchi vengono inviati dentro uno ZIP, come nome.zip. |
 | **Dividi file grandi** | Un file più grande di quanto accetta il canale viene diviso in parti che ci stanno (nome.001, nome.002…), fino a 10, inviate in un messaggio. |
+| **Comprimi file grandi** | Un'immagine o un video troppo grande per il canale viene rimpicciolito finché ci sta: l'immagine come JPEG, il video ricodificato in MP4 alla qualità che la sua durata permette. Quello che ancora non ci sta va a Dividi file grandi. Acceso di default. |
 | **Messaggi lunghi come file** | Un messaggio scritto oltre il limite di Discord parte come message.txt invece di essere rifiutato, come già succede quando incolli un testo lungo. |
 | **Dividi messaggi lunghi** | Invia un messaggio più lungo di quanto Discord consente (2.000 caratteri, 4.000 con Nitro) in più messaggi, divisi a fine riga e tra le parole, senza spezzare i blocchi di codice. |
 | **Sbircia stream** | Passando sopra il LIVE di chi trasmette nell'elenco di un canale vocale vedi l'anteprima dello stream, senza entrare in chiamata. |
@@ -161,6 +162,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **God Mode migliorata** | Mostra ogni server come se avessi tutti i permessi: tutti i pulsanti e i menu, solo qui. Discord rifiuta comunque quello che non puoi fare. |
 | **Permessi senza limiti** | Toglie i limiti dell'ordine dei ruoli su ruoli e membri nelle impostazioni e nei menu dei server, solo qui: puoi provare a modificare ruoli e persone sopra di te. |
 | **Temi profilo finti** | Temi del profilo senza Nitro: i due colori che scegli vanno nella bio come codice 3y3 invisibile, e i profili con quel codice mostrano qui il loro tema. |
+| **LarpCord** | Una matita accanto a Posta in arrivo apre un pannello per come appare il tuo account su questo PC: nome, avatar, banner, bio, colori, Nitro, badge, decorazione, collegamenti, email e telefono, per ogni account. Il menu di una persona ne importa il profilo. Niente viene inviato a Discord. |
 | **Niente onboarding** | Un server in cui entri che fa solo le sue domande di onboarding non ti ferma: le domande obbligatorie prendono la prima scelta, inviata subito. |
 | **Fake Camera** | Gli altri in vocale vedono la tua camera accesa mentre non viene ripreso nulla. Per giochi e stream finti nell'attività, vedi Custom Activity. |
 | **Connessioni finte** | Aggiunge al tuo profilo account collegati inventati (Steam, Spotify, GitHub e gli altri). Li vedi solo tu, in BACKCORD su questo computer. |
@@ -198,7 +200,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Statistiche vocali** | Conta quanto tempo passi in vocale, per canale e per giorno, solo su questo PC. |
 | **Caricamento esterno** | Il + nel composer offre Carica sul servizio scelto: il file va lì e il link finisce nel messaggio. |
 | **Visualizza icone** | Avatar e banner nei profili si aprono grandi con un clic, e i menu di persone e server hanno Visualizza avatar e Visualizza icona. |
-| **Protezione stream** | Nasconde i messaggi sul tuo schermo mentre sei in diretta, finché non ne mostri uno. |
+| **Protezione stream** | Mentre sei in diretta nasconde i messaggi sul tuo schermo finché non ne mostri uno, nasconde email e telefono, mostra sessioni, account collegati e link d'invito come puntini (Copia funziona) e trattiene avvisi e suoni dei messaggi; le chiamate squillano comunque. |
 | **Anteprime dei link a messaggi** | Mostra in una scheda sotto il messaggio i messaggi di Discord a cui rimanda: chi li ha scritti, dove e cosa dicono. |
 | **Riproduci i video nei messaggi** | I video di YouTube, TikTok e Instagram si riproducono dentro il messaggio, con il player del sito, come nell'app di Discord. |
 | **Avviso amicizie** | Ti avvisa quando un amico ti rimuove, una richiesta di amicizia finisce o vieni rimosso da un gruppo o da un server, e lo segna negli Avvisi amicizie della posta in arrivo. |
@@ -253,6 +255,10 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Verifica integrità all'avvio** | Tiene una copia del file delle impostazioni verificata con SHA-256 e all'avvio la rimette se il file manca, è vuoto o rovinato. |
 | **Tunnel VLESS** | Raggiunge Discord attraverso il tuo server VLESS dove il provider lo blocca: BACKCORD avvia Xray-core con il tuo link vless:// e passa da lì, dal prossimo avvio. |
 | **Guardia dei segreti** | Prima che un messaggio o una modifica parta, vi cerca token, chiavi API, chiavi private, numeri di carta e password, e chiede se inviarlo comunque. |
+| **Protezione avanzata** | Una sezione in fondo a Sicurezza: avvisi sugli allegati sospetti (programmi travestiti da documenti, doppie estensioni, macro, caratteri nascosti) ed embed mostrati solo dai siti consentiti. |
+| **Firewall delle richieste** | Blocca le richieste di rete verso gli indirizzi che scegli, con il registro dei blocchi e quello di tutte le richieste, aggiornato dal vivo mentre Sicurezza è aperta. |
+| **Fotocamera e microfono** | Permessi per fotocamera, microfono e condivisione schermo, anche solo per un po': spenti, BACKCORD non li apre, e il microfono può restare chiuso fuori dalle chiamate. Anche un limite di tempo al push to talk. |
+| **Link sicuri** | I link non sicuri vengono rifiutati, e quelli che apri vanno nel browser che scegli. |
 
 </details>
 
@@ -269,6 +275,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Formattazione del testo** | Pannello Aa: grassetto, corsivo, sottolineato, barrato, spoiler, codice, citazioni, elenchi e stili speciali (maiuscoletto, capovolto, leet, larghezza piena…). |
 | **Anteprima messaggio** | Sopra la casella vedi il messaggio già formattato come apparirà. |
 | **Messaggi vocali** | Registri, riascolti e invii dalla chat. |
+| **Messaggio vocale da un file** | Nel + della chat, Invia un file audio come messaggio vocale: un mp3, ogg, wav, flac o m4a diventa un messaggio vocale con la sua forma d'onda, da ascoltare prima di inviarlo. |
 | **Esporta chat** | Un canale, una DM o un gruppo in TXT, HTML o JSON, anche con tutti i file scaricati. |
 | **Traduzione** | Traduci i messaggi e traduci prima di inviare. |
 | **Controllo ortografico** | Segnala gli errori mentre scrivi. |
@@ -295,6 +302,8 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 |---|---|
 | **Chiamate vocali e video** | In server, DM e gruppi, con webcam e condivisione dello schermo. |
 | **Dirette sulla scheda video** | La condivisione schermo codifica sulla GPU (NVENC) e lascia libero il processore. |
+| **Audio di una sola app** | Nel menu della diretta, Audio da elenca le app che stanno suonando: scelta una, la diretta sente solo lei. La scelta resta per le dirette dopo e cambia subito anche durante una diretta. |
+| **Diretta di un file video** | Nella scheda Dispositivi di Vai in diretta, Un file video…: il file va in diretta al suo ritmo, in loop, con il suo audio. |
 | **Clip** | Salva gli ultimi secondi della chiamata, fino a 5 minuti, con la galleria delle clip. |
 | **Stage** | Pubblico, mano alzata, inviti a parlare e gestione da moderatore. |
 | **Soundboard** | Suoni, volume, suoni d'entrata ed emoji in chiamata. |
@@ -303,6 +312,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Finto muto e finte cuffie** | Gli altri ti vedono mutato, ma senti e parli lo stesso. |
 | **Scorciatoie globali** | Push to talk, silenzia e togli l'audio da qualsiasi app. |
 | **Overlay di gioco** | Chi è in chiamata e chi parla, sopra i giochi. |
+| **Mini finestra di chiamata** | Sbloccato, l'overlay diventa una piccola finestra della chiamata sempre sopra le altre, con Muto, Silenzia e Disconnetti nella sua barra. |
 | **Attività** | Le attività di Discord dentro la chiamata. |
 | **Spotify** | Mostra cosa ascolti e ascolta insieme agli amici. |
 | **Rilevamento giochi** | Mostra a cosa giochi, anche con giochi aggiunti a mano. |
@@ -456,9 +466,11 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Materiale della finestra** | Lascia vedere attraverso i fondi della finestra il materiale Mica, Acrilico o Tabbed di Windows 11, sfocato da ciò che c'è dietro. |
 | **Zoom per account** | Ogni account ha il suo zoom: cambiando account torna il livello che avevi impostato l'ultima volta con quello. |
 | **Disposizione libera** | Disponi la finestra (Impostazioni, Aspetto): lista server e lista canali a sinistra o a destra, insieme o separate, il pannello account in basso o in alto e il pannello vocale attaccato o staccato dalla parte opposta. Si vede subito, resta salvata e Ripristina torna alla disposizione di sempre. |
-| **Icone personalizzate** | Ogni icona di BACKCORD si può sostituire con un'immagine tua, PNG, JPG, WebP o GIF e PNG animati: ridimensionata e centrata da sola, animata se lo è l'immagine. Ripristina una icona o tutte. |
+| **Icone personalizzate** | Tutte le icone da un preset, Predefinito o 8 bit, e un'immagine tua al posto di qualsiasi icona: PNG, JPG, WebP o GIF e PNG animati, ridimensionata e centrata da sola, animata se lo è l'immagine. Ripristina una icona o tutte. |
+| **Icone 8 bit** | Il preset 8 bit veste tutta l'interfaccia di icone in pixel art da Pixelarticons (licenza MIT); quelle che mancano sono ridisegnate su una griglia di 16 pixel. La lista delle icone ha Mostra altro per vederle tutte. |
 | **Sfondo animato** | Pacchetti di shader GPU animati sotto tutta la finestra: onde di seta, aurora, bokeh, plasma o un campo stellare, con un limite di tempo per fotogramma. Con il rendering software, un'immagine ferma o lenta. |
 | **Skin Messenger** | Una skin in stile messenger: la lista dei messaggi diretti diventa una lista di contatti raggruppati per gruppi di amici e per stato, le conversazioni si aprono in piccole finestre a sé e il trillo fa tremare la finestra del tuo amico con un suono. |
+| **Negozio animato** | Nel Negozio effetti profilo, bundle, decorazioni e targhette si animano davvero, nelle schede e nel dettaglio: le prime animazioni vengono precaricate in background, così partono subito. |
 | **Discord retrò** | Discord com'era tra il 2015 e il 2018: i vecchi grigi e il blurple, icone rotonde, angoli più piccoli e il carattere più simile che BACKCORD ha, come tema da scegliere nei Temi. |
 
 </details>
@@ -819,6 +831,10 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Costruttore embed** | Crea un embed da titolo, testo, colore, immagini, autore e piè di pagina, e ne copia il JSON per un webhook o un bot. |
 | **Calendario** | Un calendario tuo nelle sue impostazioni: eventi con una nota, una volta o ogni giorno, settimana, mese o anno, e una notifica quando arrivano, o i minuti prima che scegli. |
 | **Esporta membri** | Salva la lista membri del canale aperto, per quanto è caricata, in un file JSON o CSV: ID, nomi, avatar, ruoli, stato, tag del server e potenziamenti; con Includi profili, anche bio e badge. |
+| **Backy Scanner** | Per i server che scegli, i membri già noti a BACKCORD con server o amici in comune con te, senza richieste proprie. Esporta e analizza esegue l'esportazione di Esporta membri con i profili e la analizza; Importa un'esportazione legge un file fatto prima. Spento di default. |
+| **Backy Presence Lab** | Segui le persone che scegli, per ID o dal loro menu: sessioni in vocale, cambi di stato e attività da ciò che Discord manda già, cadenza sui 14 giorni, cronologia e note. Resta cifrato su questo PC. Spento di default. |
+| **Backy Send Trail** | Registra ogni messaggio che invii, inoltri compresi, con cronologia filtrabile ed Elimina selezionati per cancellarne quanti vuoi; un orologio accanto a Posta in arrivo mostra gli strumenti in corso. Spento di default. |
+| **Stalking** | Avvisi e registri locali su stato, dispositivi, attività, vocale e messaggi delle persone che scegli, anche da Stalk nel loro menu. Solo per un uso autorizzato e responsabile: mai per stalking, molestie, doxxing o profilazione non autorizzata. Spento di default. |
 | **Tempo di caricamento messaggi** | Accanto al nome del canale, quanto ci hanno messo ad arrivare i messaggi quando l'hai aperto: quelli salvati su questo PC, poi quelli di Discord. |
 | **Statistiche messaggi** | Conta i messaggi che invii ogni giorno, da qualsiasi tuo dispositivo: oggi, questa settimana e questo mese, il giorno migliore, i giorni di fila e un tuo obiettivo giornaliero. |
 | **Benessere** | Un pannello privato nelle sue impostazioni: quanto BACKCORD è rimasto aperto e in primo piano oggi, i messaggi inviati e le pause, con un promemoria per farne una. |
@@ -833,6 +849,8 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Convertitore di unità** | Aggiunge Converti unità al menu di un messaggio con delle misure: da metrico a imperiale e viceversa (km, mi, kg, lb, °C, °F, cm, in, ft, m, l, gal). |
 | **Cerca selezione** | Con del testo selezionato in un messaggio, il menu offre di cercarlo sul web col motore scelto, su Wikipedia o nel dizionario. |
 | **Plugin preferiti** | Una stella sulla scheda di ogni plugin: i plugin con la stella compaiono per primi, sotto Preferiti. |
+| **Plug-in accesi di default** | 31 plug-in di uso quotidiano partono già accesi: anteprime PDF, ZIP e Office, immagini originali, controllo link, link truffa, file sospetti, guardia dei segreti, posizione di lettura e altri. Chi li ha spenti a mano li tiene spenti. |
+| **Plug-in nelle pagine giuste** | Le schede dei plug-in stanno nelle loro pagine delle impostazioni: Temi, Voce e video, Notifiche, Sicurezza e la nuova pagina Strumenti. Plugin tiene il resto, e la sua ricerca li trova tutti. |
 | **Scorciatoia plugin** | Aggiunge Plug-in al menu del tuo account (un clic sul tuo avatar in basso a sinistra): apre questa pagina. |
 | **Modalità provvisoria** | Riavvia con tutti i plugin spenti e trova quello che dà problemi spegnendone metà alla volta. |
 | **Ricerca anime e manga** | Cerca un anime, un manga o una light novel su Kitsu o MyAnimeList dalle sue impostazioni e ne mostra la scheda: escono solo le parole cercate, niente del tuo account. |
@@ -841,7 +859,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Statistiche del bot** | Nell'ingranaggio di questa scheda, un pannello per l'account con cui gira BACKCORD, pensato per i bot: da quanto è connesso il gateway, il suo ping, la memoria in uso, il numero di server e i messaggi del gateway man mano che arrivano. |
 | **Azioni da riga di comando** | Permette ad altre app e script di comandare il BACKCORD aperto dalla riga di comando: backcord --toggle-mic, --toggle-deafen, --toggle-vad, --disconnect o --run-shortcut con l'azione di qualsiasi scorciatoia. |
 | **Chiedi conferma prima** | Chiede conferma prima di aggiungere una reazione a un messaggio vecchio e prima di ogni chiamata, anche dopo Non chiedere più. |
-| **Stato di Discord** | com viene interrogato ogni 5 minuti, senza nulla del tuo account. |
+| **Stato di Discord** | Ti avvisa quando Discord stesso ha un'interruzione, e quando finisce: discordstatus.com viene interrogato ogni 5 minuti, senza nulla del tuo account. |
 | **Importa da altre mod** | Legge le impostazioni di Vencord, Equicord, Vesktop, Equibop o BetterDiscord su questo PC: attiva i plugin di BACKCORD con lo stesso nome e importa i colori dei loro temi. |
 | **Server MCP** | Un server MCP locale per un agente IA su questo PC: con il tuo token segreto elenca server, canali e DM, legge e cerca nella conversazione aperta, apre un canale e invia messaggi a tuo nome. |
 | **Tetto di memoria** | Controlla la memoria di BACKCORD e il suo picco rispetto a un tetto che scegli tu: oltre il tetto BACKCORD restituisce memoria al sistema, e su Windows un tetto rigido può tenerla lì. |
