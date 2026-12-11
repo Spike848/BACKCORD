@@ -1761,12 +1761,50 @@ The service's `Discord::delete_own_messages` does the work;
 `discord_text/delete_all.rs` runs it and keeps each run's stop, and the
 core's `application/delete_all.rs` the dialog and the counts.
 
-## Backy Scanner: Send Trail
+## Backy Scanner: Presence Lab, Mutual Scanner, Send Trail
 
 Settings › PLUGINS › **Backy Scanner** gathers the tools ported from
-Illegalcord's Kamidere that look only at this account's own messages. Send
-Trail is the one ported; Kamidere's Presence Lab and Mutual Scanner, which
-collect data about other people, are left out on purpose.
+Illegalcord's Kamidere, in this order on its page: Presence Lab, Mutual
+Scanner and Send Trail. Each is off unless turned on, works only from what
+Discord already sends this client in normal use, makes no request of its
+own (no profile fetch, no member list request, no loop over members) and
+keeps what it finds on this computer, sealed for the login; nothing is
+uploaded.
+
+**Presence Lab** (`backcord_core::presence_lab`, the page's
+`backy/lab.rs`) keeps a list of people this account chose to follow, added
+by user id among those BACKCORD already knows (`Application::known_user`:
+a member list, a message, a voice channel, or the names the gateway
+taught) or from a person's menu, **Add to Presence Lab**; each with their
+name, avatar, notes and an Active/Paused switch. While it's on and a
+person is active, `Application::show_snapshot` hands it each snapshot, and
+each stretch they're in a voice channel, as the snapshot's voice states
+(GUILD_CREATE's and VOICE_STATE_UPDATE's) say, is a session: server,
+channel, start and length; pausing, unfollowing or turning it off ends the
+one going on. With **Log presence changes** on, `live_watch::on_presence`
+hands it each PRESENCE_UPDATE, and each status a person changes to and each
+activity they start is one too. Sessions can be written in by hand (server
+and channel names, start, length, notes). The page shows each person's
+cadence strip, their sessions per day over the last 14 days, a searchable
+history, and **Clear local lab**. It lives in `discord-presence-lab.json`,
+at most 20,000 sessions. Kamidere's operators and its entry delay, jitter
+and dwell settings, for orchestrating several accounts, aren't ported.
+
+**Mutual Scanner** (`backcord_core::mutual_scanner`, `backy/mutual.rs`)
+lists, for the servers chosen, the members BACKCORD already holds
+(`Names::known_members`, as Mutual Server Members reads them) who share
+another server or a mutual friend with this account: the servers each is
+known in (`Names::servers_of`), the friends list, and the mutual servers
+and friends of each profile opened while it's on (`learn_mutuals` in
+`application/profiles.rs`, from the profile Discord already sent for the
+card). Each match shows name, avatar, servers in common, mutual friends
+with their names once their profile was opened, and Bot and Friend; bots
+are left out and friends kept unless the options say otherwise.
+**Refresh from cache** rebuilds the list at once from memory; each run
+(when, servers, matches) is kept, with what profiles said, in
+`discord-mutual-scanner.json`.
+
+### Send Trail
 
 With **Record what I send** on (off unless turned on), each MESSAGE_CREATE
 whose author is this account (forwards included, an app's ephemeral answer

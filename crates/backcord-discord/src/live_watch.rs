@@ -4,7 +4,8 @@
 //! memory on this PC. Nothing is asked of Discord for it.
 //!
 //! It also tells Message Statistics of each message this account sends,
-//! from any of its devices.
+//! from any of its devices, and Backy Scanner's Presence Lab of each
+//! PRESENCE_UPDATE, while it logs presence changes.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -52,6 +53,8 @@ static STATUS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 static TYPING: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
 static COUNTS_SENT: AtomicBool = AtomicBool::new(false);
 static ON_SENT: RwLock<Option<fn()>> = RwLock::new(None);
+/// Presence Lab's ear for PRESENCE_UPDATE, while it logs presence changes.
+static ON_PRESENCE: RwLock<Option<fn(&Value)>> = RwLock::new(None);
 /// The last messages counted, so one heard twice counts once.
 static COUNTED: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 
@@ -73,6 +76,11 @@ pub fn set(watch: Option<Watch>) {
 pub fn on_sent(hook: Option<fn()>) {
     COUNTS_SENT.store(hook.is_some(), Ordering::Relaxed);
     *ON_SENT.write().unwrap_or_else(|p| p.into_inner()) = hook;
+}
+
+/// What hears each PRESENCE_UPDATE as it came: none stops it.
+pub fn on_presence(hook: Option<fn(&Value)>) {
+    *ON_PRESENCE.write().unwrap_or_else(|p| p.into_inner()) = hook;
 }
 
 /// What was seen, newest first.
@@ -105,6 +113,11 @@ pub fn note(name: &str, data: &Value, me: &str) {
         && text(data, &["author", "id"]) == me
     {
         count_sent(text(data, &["id"]));
+    }
+    if name == "PRESENCE_UPDATE"
+        && let Some(hook) = *ON_PRESENCE.read().unwrap_or_else(|p| p.into_inner())
+    {
+        hook(data);
     }
     let watch = WATCH.read().unwrap_or_else(|p| p.into_inner()).clone();
     if let Some(watch) = watch

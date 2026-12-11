@@ -99,6 +99,8 @@ pub mod metadata_scan;
 pub mod meter;
 pub mod mic_gain;
 pub mod mp3_scope;
+#[cfg(feature = "discord")]
+pub mod mutual_scanner;
 pub mod network;
 pub mod new_tags;
 pub mod noise;
@@ -106,6 +108,8 @@ pub mod office;
 pub mod opsec;
 pub mod picture;
 pub mod picture_scale;
+#[cfg(feature = "discord")]
+pub mod presence_lab;
 pub mod security;
 #[cfg(feature = "discord")]
 pub mod send_trail;

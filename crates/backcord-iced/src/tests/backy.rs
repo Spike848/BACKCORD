@@ -1,4 +1,6 @@
-//! Backy Scanner: its page under PLUGINS, in order; Send Trail's history
+//! Backy Scanner: its page under PLUGINS, in order; Presence Lab following
+//! people BACKCORD knows and keeping their sessions; Mutual Scanner reading
+//! only the cache; Send Trail's history
 //! searched and filtered; Purge selected keeping what Settings protect and
 //! handing the rest to the core's deletion, its card counting and
 //! cancelling; and Backy activity's clock by the Inbox with its popout.
@@ -9,7 +11,9 @@ use backcord_core::{
     send_trail::Record,
 };
 
-use super::{change, preview, shows};
+use iced_test::Simulator;
+
+use super::{change, last, present, preview, shows};
 use crate::{
     app::{App, Message},
     backy::{Event, Popout, Setting},
@@ -21,7 +25,7 @@ const DAY: u64 = 24 * 60 * 60 * 1000;
 
 /// Settings on Backy Scanner, in a window tall enough for its page.
 fn open(app: &mut App) {
-    app.shell.frame.height = 2400.0;
+    app.shell.frame.height = 4000.0;
     window_bar::fit_window(app);
     let _ = app.update(Message::Settings(SettingsEvent::Open(
         Section::BackyScanner,
@@ -106,6 +110,12 @@ fn backy_scanner_is_listed_under_plugins_and_opens_in_order() {
     open(&mut app);
     for words in [
         "Backy Scanner",
+        "Presence Lab",
+        "Log sessions of the people I follow",
+        "Log presence changes",
+        "Mutual Scanner",
+        "Scan cached members",
+        "Refresh from cache",
         "Send Trail",
         "Record what I send",
         "Protect all DMs",
@@ -113,9 +123,24 @@ fn backy_scanner_is_listed_under_plugins_and_opens_in_order() {
         "Selective outbound purge",
         "Nothing recorded yet: turn on Record what I send, and what you send shows here.",
     ] {
-        assert!(shows(&app, words), "{words}");
+        assert!(present(&app, words), "{words}");
     }
-    assert!(!shows(&app, "Presence Lab") && !shows(&app, "Mutual Scanner"));
+    let tops: Vec<f32> = {
+        let mut ui = Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        ["Presence Lab", "Mutual Scanner", "Send Trail"]
+            .iter()
+            .map(|title| last(&mut ui, title).y)
+            .collect()
+    };
+    assert!(
+        tops[0] < tops[1] && tops[1] < tops[2],
+        "Presence Lab, Mutual Scanner, Send Trail: {tops:?}"
+    );
+    let prefs = &app.layout.prefs;
+    assert!(
+        !prefs.presence_lab.unwrap_or(false) && !prefs.mutual_scanner.unwrap_or(false),
+        "each off unless turned on"
+    );
     assert!(
         !app.layout.prefs.send_trail.unwrap_or(false),
         "off unless turned on"
@@ -290,4 +315,196 @@ fn the_activity_clock_sits_by_the_inbox_and_lists_the_tools() {
             .map(crate::settings::Settings::section),
         Some(Section::BackyScanner)
     );
+}
+
+/// A Discord account, Alice ("1"), with a server, Test, whose members
+/// BACKCORD knows: Cara ("3"), Dave ("4", her friend), Gus ("6"), Hal
+/// ("7") and Owen ("99").
+fn linked(app: &mut App) {
+    app.client.app = backcord_core::application::member_server(&["30"]);
+    app.client.app.state.preview = true;
+    app.client.app.state.discord_user = Some("1".into());
+    change(app, |_| {});
+}
+
+/// The Discord server of `member_server`, as the window names it.
+fn test_server(app: &App) -> String {
+    app.client
+        .state()
+        .servers
+        .iter()
+        .find(|server| server.name == "Test")
+        .map(|server| server.id.clone())
+        .expect("the test server")
+}
+
+fn lab(app: &mut App, event: crate::backy::LabEvent) {
+    backy(app, Event::Lab(event));
+}
+
+#[test]
+fn presence_lab_follows_people_known_and_keeps_their_sessions_here() {
+    use crate::backy::LabEvent as Lab;
+    use backcord_core::presence_lab::{self, Place};
+
+    let (mut app, _folder) = preview();
+    // Alice, "1", is this account; Cara, "3", and Gus, "6", members.
+    linked(&mut app);
+    open(&mut app);
+    assert!(
+        crate::backy::lab_rows(&app, "6").is_empty(),
+        "no menu row while it's off"
+    );
+    set(&mut app, Setting::Lab(true));
+    app.client.sent.clear();
+
+    lab(&mut app, Lab::Adding("12345".into()));
+    lab(&mut app, Lab::Add);
+    assert!(shows(
+        &app,
+        "BACKCORD doesn't know anyone with that ID yet: open their profile or a chat with them first."
+    ));
+    lab(&mut app, Lab::Adding("3".into()));
+    lab(&mut app, Lab::Add);
+    assert!(shows(&app, "Added Cara."));
+    assert!(shows(&app, "Cara"));
+    assert!(shows(&app, "Active"));
+
+    // Add to Presence Lab, from Gus's menu, but not for Cara, followed.
+    let rows = crate::backy::lab_rows(&app, "6");
+    assert_eq!(rows.len(), 1);
+    assert!(crate::backy::lab_rows(&app, "3").is_empty());
+    let _ = crate::backy::lab_menu_act(&mut app, "6", iced::Task::none());
+    let followed = |app: &App| -> Vec<String> {
+        app.win
+            .settings
+            .get()
+            .unwrap()
+            .backy
+            .lab
+            .people()
+            .iter()
+            .map(|person| person.id.clone())
+            .collect()
+    };
+    assert_eq!(followed(&app), ["3", "6"]);
+
+    // Cara, active, in voice is a session; Gus, paused, isn't.
+    lab(&mut app, Lab::Toggle("6".into()));
+    assert!(shows(&app, "Paused"));
+    let lounge = Place {
+        channel_id: "12".into(),
+        server: "Test".into(),
+        channel: "Lounge".into(),
+    };
+    let now = backcord_core::clock::now_ms();
+    assert!(presence_lab::change(|kept| kept.voice(
+        "3",
+        Some(&lounge),
+        now
+    )));
+    assert!(!presence_lab::change(|kept| kept.voice(
+        "6",
+        Some(&lounge),
+        now
+    )));
+    backy(&mut app, Event::Tick);
+    assert!(shows(&app, "Cara · Test › Lounge"));
+
+    // A session written in by hand.
+    lab(&mut app, Lab::ManualFor(0));
+    lab(&mut app, Lab::Server("Test".into()));
+    lab(&mut app, Lab::Channel("Den".into()));
+    lab(&mut app, Lab::Start("someday".into()));
+    lab(&mut app, Lab::AddSession);
+    assert!(shows(
+        &app,
+        "Write the start as dd/mm/yyyy hh:mm, or leave it empty for now."
+    ));
+    lab(&mut app, Lab::Start(String::new()));
+    lab(&mut app, Lab::Minutes("45".into()));
+    lab(&mut app, Lab::ManualNotes("practice".into()));
+    lab(&mut app, Lab::AddSession);
+    assert!(shows(&app, "Session added for Cara."));
+    assert!(shows(&app, "Cara · Test › Den"));
+    assert!(shows(&app, "2 sessions in 14 days"));
+    lab(&mut app, Lab::Query("practice".into()));
+    assert_eq!(app.win.settings.get().unwrap().backy.lab.found().len(), 1);
+    lab(&mut app, Lab::Query(String::new()));
+    assert!(app.client.sent.is_empty(), "Discord is asked nothing");
+
+    lab(&mut app, Lab::Clear);
+    lab(&mut app, Lab::ConfirmClear(true));
+    assert!(followed(&app).is_empty());
+    assert!(shows(&app, "No sessions yet."));
+}
+
+#[test]
+fn mutual_scanner_lists_cached_members_with_mutuals_and_asks_discord_nothing() {
+    use crate::backy::MutualEvent as Mutual;
+
+    let (mut app, _folder) = preview();
+    linked(&mut app);
+    open(&mut app);
+    assert!(shows(&app, "Test"), "the servers to choose");
+    let server = test_server(&app);
+    let scanner = |app: &App| -> Vec<String> {
+        app.win
+            .settings
+            .get()
+            .unwrap()
+            .backy
+            .mutual
+            .found
+            .iter()
+            .map(|found| found.name.clone())
+            .collect()
+    };
+    // Off, Refresh from cache does nothing.
+    backy(&mut app, Event::Mutual(Mutual::Refresh));
+    assert!(
+        app.win
+            .settings
+            .get()
+            .unwrap()
+            .backy
+            .mutual
+            .scanned
+            .is_none()
+    );
+
+    set(&mut app, Setting::Mutual(true));
+    set(&mut app, Setting::MutualServer(server.clone()));
+    assert_eq!(app.layout.prefs.mutual_scanner_servers, [server]);
+    // Cara's and Dave's profiles, opened: another server, a mutual friend.
+    backcord_core::mutual_scanner::learn(
+        "3",
+        vec![("77".into(), "Elsewhere".into())],
+        vec![("4".into(), "Dave".into())],
+    );
+    backcord_core::mutual_scanner::learn("4", Vec::new(), vec![("3".into(), "Cara".into())]);
+    app.client.sent.clear();
+    backy(&mut app, Event::Mutual(Mutual::Refresh));
+    assert!(app.client.sent.is_empty(), "no request: the cache alone");
+    assert_eq!(
+        scanner(&app),
+        ["Cara", "Dave"],
+        "Gus, Hal, Owen share nothing more"
+    );
+    assert!(shows(&app, "2 matches in Test"));
+    assert!(shows(&app, "Servers in common: Test, Elsewhere"));
+    assert!(shows(&app, "1 mutual friends: Dave"));
+    assert!(shows(&app, "Dave · Friend"));
+
+    set(&mut app, Setting::MutualSkipFriends(true));
+    backy(&mut app, Event::Mutual(Mutual::Refresh));
+    assert_eq!(scanner(&app), ["Cara"], "Dave is a friend already");
+    assert!(app.client.sent.is_empty());
+    let runs = app.win.settings.get().unwrap().backy.mutual.runs();
+    assert!(runs.len() >= 2);
+    assert_eq!(
+        (runs[0].servers.as_slice(), runs[0].matches),
+        (&["Test".to_owned()][..], 1)
+    );
+    assert!(shows(&app, "RUN HISTORY"));
 }

@@ -1,11 +1,13 @@
 //! Backy Scanner: Settings' page under PLUGINS that gathers the tools
-//! ported from Illegalcord's Kamidere which look only at this account's own
-//! data. Send Trail alone is ported: Presence Lab, which follows other
-//! people, and Mutual Scanner, which reads server members' profiles, collect
-//! data about others and are left out on purpose.
+//! ported from Illegalcord's Kamidere, each off unless turned on, each
+//! working only from what Discord already sends this client and keeping
+//! what it finds on this computer alone.
 //!
-//! The page goes in order: what it is, Send Trail's switch and settings,
-//! then its history (`backcord_core::send_trail`), searched, filtered by
+//! The page goes in order: what it is; Presence Lab (`backy/lab.rs`), the
+//! people followed and the sessions logged of them; Mutual Scanner
+//! (`backy/mutual.rs`), the cached members of the servers chosen who share
+//! more with this account; then Send Trail's switch and settings, and its
+//! history (`backcord_core::send_trail`), searched, filtered by
 //! destination, kind and period, grouped by where each message went, a page
 //! at a time. "Purge selected" deletes the messages picked from Discord
 //! through the core's Cancella tutto deletion, one at a time, its progress
@@ -15,6 +17,9 @@
 //! Backy activity: a clock on the title bar, by the Inbox, while Settings
 //! show it, opens a popout of the tools running or done, each with its
 //! progress and Open tool.
+
+mod lab;
+mod mutual;
 
 use std::{collections::BTreeSet, time::Duration};
 
@@ -80,11 +85,16 @@ pub struct Scanner {
     clearing: bool,
     /// What the last Purge selected left out.
     note: Option<String>,
+    /// Presence Lab's and Mutual Scanner's parts.
+    pub lab: lab::Lab,
+    pub mutual: mutual::Mutual,
 }
 
 impl Scanner {
-    /// Reads the trail again.
+    /// Reads the trail, the lab and the scanner's runs again.
     pub fn read(&mut self) {
+        self.lab.read();
+        self.mutual.read();
         if self.pinned {
             return;
         }
@@ -160,11 +170,26 @@ pub enum Setting {
     Users(String),
     /// Show the activity button.
     Button(bool),
+    /// Presence Lab, and its Log presence changes.
+    Lab(bool),
+    LabPresence(bool),
+    /// Mutual Scanner, a server chosen or let go (the window's server id),
+    /// Include bots and Skip existing friends.
+    Mutual(bool),
+    MutualServer(String),
+    MutualBots(bool),
+    MutualSkipFriends(bool),
 }
 
-/// What the core is to do, as `prefs` say: record or not.
+/// What the core is to do, as `prefs` say: record or not, log or not,
+/// learn from profiles or not.
 pub fn apply(prefs: &Prefs) {
     send_trail::set_recording(prefs.send_trail.unwrap_or(false));
+    backcord_core::presence_lab::set(
+        prefs.presence_lab.unwrap_or(false),
+        prefs.presence_lab_presence.unwrap_or(false),
+    );
+    backcord_core::mutual_scanner::set_on(prefs.mutual_scanner.unwrap_or(false));
 }
 
 /// Changes a setting, keeps it in `layout.json` and hands it to the core.
@@ -195,6 +220,36 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
         Setting::Button(on) => {
             prefs.backy_activity_button = Some(on);
             cx.keep("backy_activity_button", on);
+        }
+        Setting::Lab(on) => {
+            prefs.presence_lab = Some(on);
+            cx.keep("presence_lab", on);
+        }
+        Setting::LabPresence(on) => {
+            prefs.presence_lab_presence = Some(on);
+            cx.keep("presence_lab_presence", on);
+        }
+        Setting::Mutual(on) => {
+            prefs.mutual_scanner = Some(on);
+            cx.keep("mutual_scanner", on);
+        }
+        Setting::MutualServer(server) => {
+            let servers = &mut prefs.mutual_scanner_servers;
+            if let Some(at) = servers.iter().position(|each| *each == server) {
+                servers.remove(at);
+            } else {
+                servers.push(server);
+            }
+            let servers = servers.clone();
+            cx.keep("mutual_scanner_servers", servers);
+        }
+        Setting::MutualBots(on) => {
+            prefs.mutual_scanner_bots = Some(on);
+            cx.keep("mutual_scanner_bots", on);
+        }
+        Setting::MutualSkipFriends(on) => {
+            prefs.mutual_scanner_skip_friends = Some(on);
+            cx.keep("mutual_scanner_skip_friends", on);
         }
     }
     apply(&cx.layout.prefs);
@@ -236,6 +291,9 @@ pub enum Event {
     ConfirmClear(bool),
     /// Open a message in its channel, by its id.
     Jump(String),
+    /// Presence Lab's, and Mutual Scanner's.
+    Lab(lab::Event),
+    Mutual(mutual::Event),
 }
 
 fn message(event: Event) -> Message {
@@ -258,7 +316,12 @@ pub fn subscription(app: &App) -> Option<Subscription<Message>> {
 pub fn update(scanner: &mut Scanner, event: Event, cx: &mut Cx<'_>) -> Task<Message> {
     scanner.fresh();
     match event {
-        Event::Tick => {}
+        Event::Tick => {
+            scanner.lab.fresh();
+            scanner.mutual.fresh();
+        }
+        Event::Lab(event) => return lab::update(&mut scanner.lab, event, cx),
+        Event::Mutual(event) => return mutual::update(&mut scanner.mutual, event, cx),
         Event::Query(query) => {
             scanner.query = query;
             scanner.page = 0;
@@ -366,8 +429,8 @@ fn when(at: u64, twelve_hour: bool) -> String {
         .to_string()
 }
 
-/// The page, in order: what it is, Send Trail and its settings, then its
-/// history and purge.
+/// The page, in order: what it is, Presence Lab, Mutual Scanner, then
+/// Send Trail and its settings, its history and purge.
 pub fn page<'a>(scanner: &'a Scanner, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
     let theme = cx.look.theme;
     let look = cx.look;
@@ -376,11 +439,15 @@ pub fn page<'a>(scanner: &'a Scanner, cx: Ctx<'a>) -> Vec<Element<'a, Message>> 
     let protect_dms = prefs.send_trail_protect_dms.unwrap_or(false);
     let button = button_shown(prefs);
     let target = prefs.send_trail_target.unwrap_or(0);
-    let mut parts = vec![
-        form::note(
-            theme,
-            tr("Backy Scanner gathers the Kamidere tools that look only at your own messages. What they keep stays on this computer and is never uploaded."),
+    let mut parts = vec![form::note(
+        theme,
+        tr(
+            "Backy Scanner gathers the Kamidere tools, each off until you turn it on. They work only from what Discord already sends BACKCORD and ask it for nothing; what they keep stays on this computer and is never uploaded.",
         ),
+    )];
+    parts.extend(lab::page(&scanner.lab, cx));
+    parts.extend(mutual::page(&scanner.mutual, cx));
+    parts.extend([
         form::title(theme, tr("Send Trail")),
         switch(
             tr("Record what I send"),
@@ -404,7 +471,7 @@ pub fn page<'a>(scanner: &'a Scanner, cx: Ctx<'a>) -> Vec<Element<'a, Message>> 
         )
         .description(tr("No message sent in a DM is ever purged."))
         .view(look),
-    ];
+    ]);
     for (id, heading, written, make) in [
         (
             CHANNELS_FIELD,
@@ -804,6 +871,12 @@ fn purge_card<'a>(purge: &SentPurge, on_page: bool, cx: Ctx<'a>) -> Element<'a, 
     .style(move |_| crate::style::rounded(sunken, 8))
     .into()
 }
+
+#[cfg(test)]
+pub use lab::Event as LabEvent;
+pub use lab::{menu_act as lab_menu_act, person_rows as lab_rows};
+#[cfg(test)]
+pub use mutual::Event as MutualEvent;
 
 /// Whether Backy activity's clock shows on the title bar.
 pub fn button_shown(prefs: &Prefs) -> bool {

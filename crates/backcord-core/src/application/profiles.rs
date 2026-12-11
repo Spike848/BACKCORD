@@ -245,6 +245,8 @@ impl Application {
         if let Ok(profile) = &result {
             self.keep_own_profile(&user, profile);
             self.keep_theme(&user, profile);
+            #[cfg(feature = "discord")]
+            learn_mutuals(&user, profile);
         }
         for view in self.loading_profiles(&user) {
             view.loading = false;
@@ -265,6 +267,8 @@ impl Application {
     pub(super) fn show_kept_profile(&mut self, user: String, profile: Profile) -> Vec<Effect> {
         self.keep_own_profile(&user, &profile);
         self.keep_theme(&user, &profile);
+        #[cfg(feature = "discord")]
+        learn_mutuals(&user, &profile);
         for view in self.loading_profiles(&user) {
             fill_profile(view, &profile);
             view.kept = true;
@@ -700,4 +704,29 @@ impl AppState {
         }
         shown
     }
+}
+
+/// Mutual Scanner: what a profile opened says this account shares with
+/// them, while it's on.
+#[cfg(feature = "discord")]
+fn learn_mutuals(user: &str, profile: &Profile) {
+    if !crate::mutual_scanner::on() {
+        return;
+    }
+    crate::mutual_scanner::learn(
+        user,
+        profile
+            .servers
+            .iter()
+            .map(|server| {
+                let id = discord::parse_server(&server.id).unwrap_or(&server.id);
+                (id.to_owned(), server.name.clone())
+            })
+            .collect(),
+        profile
+            .friends
+            .iter()
+            .map(|friend| (friend.id.clone(), friend.name.clone()))
+            .collect(),
+    );
 }

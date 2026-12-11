@@ -709,6 +709,10 @@ impl Application {
     ) -> Vec<Effect> {
         // I Remember You: who and which servers it has now.
         crate::people_plus::remember(&snapshot);
+        // Presence Lab: where the people followed are in voice; Mutual
+        // Scanner: whose account it is.
+        crate::presence_lab::observe(&snapshot);
+        crate::mutual_scanner::observe(&snapshot);
         self.state.discord_online = snapshot.status == backcord_discord::service::Status::Online;
         if let Some(account) = &snapshot.account {
             self.state.account_username =

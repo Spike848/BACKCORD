@@ -21,6 +21,7 @@ mod activity_panel;
 mod announcements;
 mod arrange;
 mod aside;
+mod backy;
 mod badge_directory;
 mod bookmarks;
 mod browse;

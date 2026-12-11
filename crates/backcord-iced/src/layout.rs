@@ -1086,6 +1086,17 @@ pub struct Prefs {
     pub send_trail_protected_channels: Option<String>,
     pub send_trail_protected_users: Option<String>,
     pub backy_activity_button: Option<bool>,
+    /// Backy Scanner's Presence Lab and its Log presence changes; Mutual
+    /// Scanner, the servers it scans (the window's server ids), Include
+    /// bots and Skip existing friends: each off unless turned on
+    /// (`backy/`). The people followed and what's found stay in the core,
+    /// sealed for the login.
+    pub presence_lab: Option<bool>,
+    pub presence_lab_presence: Option<bool>,
+    pub mutual_scanner: Option<bool>,
+    pub mutual_scanner_servers: Vec<String>,
+    pub mutual_scanner_bots: Option<bool>,
+    pub mutual_scanner_skip_friends: Option<bool>,
     pub role_colors_everywhere: Option<bool>,
     /// Messages' Code block colours (on unless turned off) and Markdown
     /// Tables (off unless turned on).

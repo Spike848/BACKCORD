@@ -2458,6 +2458,26 @@ impl Names {
             .collect()
     }
 
+    /// Mutual Scanner: the servers each of `users` is known to be a member
+    /// of, by user id and then server id, in one pass over the members
+    /// known; one known nowhere isn't there.
+    pub fn servers_of(&self, users: &[String]) -> HashMap<String, Vec<String>> {
+        let wanted: HashSet<Id> = users.iter().filter_map(|user| id(user)).collect();
+        let mut servers: HashMap<String, Vec<String>> = HashMap::new();
+        for (guild, user) in &self.members {
+            if wanted.contains(user) {
+                servers
+                    .entry(user.to_string())
+                    .or_default()
+                    .push(guild.to_string());
+            }
+        }
+        for list in servers.values_mut() {
+            list.sort();
+        }
+        servers
+    }
+
     /// When a member joined their server, in Unix milliseconds, if Discord
     /// has said.
     pub fn joined_at(&self, guild: &str, user: &str) -> Option<u64> {

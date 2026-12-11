@@ -32,6 +32,12 @@
 //!   ones, when Settings keep them; see `backcord_core::message_log`.
 //! - `discord-send-trail.json`: Backy Scanner's Send Trail, the messages
 //!   this account sent while it recorded; see `backcord_core::send_trail`.
+//! - `discord-presence-lab.json` and `discord-mutual-scanner.json`: Backy
+//!   Scanner's Presence Lab (the people this account chose to follow, its
+//!   notes on them and the sessions logged from what the gateway already
+//!   sent) and Mutual Scanner (the mutual servers and friends of the
+//!   profiles opened, and its runs); see `backcord_core::presence_lab` and
+//!   `backcord_core::mutual_scanner`.
 //! - `discord-favorite-gifs.json`: the favourite GIFs, as Discord's settings
 //!   last gave them, so the picker shows them before Discord answers.
 //! - `discord-gifs/`: a thumbnail of each favourite GIF, by its picture's
@@ -545,6 +551,55 @@ pub fn keep_send_trail(trail: Option<&impl Serialize>) {
     };
     if let Err(error) = write_sealed(&file, trail) {
         tracing::warn!(%error, "could not keep the send trail");
+    }
+}
+
+fn presence_lab_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-presence-lab.json"))
+}
+
+/// Backy Scanner's Presence Lab for this login, as [`keep_presence_lab`]
+/// kept it. It reads the disk, so callers read it off the async threads.
+pub fn presence_lab<T: DeserializeOwned>() -> Option<T> {
+    read_sealed(&presence_lab_file()?, "the presence lab")
+}
+
+/// Keeps Presence Lab for this login, encrypted; none deletes it.
+pub fn keep_presence_lab(lab: Option<&impl Serialize>) {
+    let Some(file) = presence_lab_file() else {
+        return;
+    };
+    let Some(lab) = lab else {
+        let _ = std::fs::remove_file(&file);
+        return;
+    };
+    if let Err(error) = write_sealed(&file, lab) {
+        tracing::warn!(%error, "could not keep the presence lab");
+    }
+}
+
+fn mutual_scanner_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-mutual-scanner.json"))
+}
+
+/// Backy Scanner's Mutual Scanner for this login, as
+/// [`keep_mutual_scanner`] kept it. It reads the disk, so callers read it
+/// off the async threads.
+pub fn mutual_scanner<T: DeserializeOwned>() -> Option<T> {
+    read_sealed(&mutual_scanner_file()?, "the mutual scanner")
+}
+
+/// Keeps Mutual Scanner for this login, encrypted; none deletes it.
+pub fn keep_mutual_scanner(kept: Option<&impl Serialize>) {
+    let Some(file) = mutual_scanner_file() else {
+        return;
+    };
+    let Some(kept) = kept else {
+        let _ = std::fs::remove_file(&file);
+        return;
+    };
+    if let Err(error) = write_sealed(&file, kept) {
+        tracing::warn!(%error, "could not keep the mutual scanner");
     }
 }
 
@@ -1190,7 +1245,7 @@ fn set_aside_folder(login: &str) -> Option<PathBuf> {
 }
 
 /// The files that are one login's alone, beside the account's.
-fn login_files() -> [Option<PathBuf>; 9] {
+fn login_files() -> [Option<PathBuf>; 11] {
     [
         file(),
         favorite_gifs_file(),
@@ -1198,6 +1253,8 @@ fn login_files() -> [Option<PathBuf>; 9] {
         drafts_file(),
         message_log_file(),
         send_trail_file(),
+        presence_lab_file(),
+        mutual_scanner_file(),
         private_bookmarks_file(),
         secret_chats_file(),
         scheduled_messages_file(),
@@ -1349,6 +1406,8 @@ pub(crate) fn relogin(token: &str) {
         drafts_file(),
         message_log_file(),
         send_trail_file(),
+        presence_lab_file(),
+        mutual_scanner_file(),
     ]
     .into_iter()
     .flatten()
@@ -1837,6 +1896,8 @@ pub fn forget() {
         drafts_file(),
         message_log_file(),
         send_trail_file(),
+        presence_lab_file(),
+        mutual_scanner_file(),
         gif_home_answer_file(),
         sticker_packs_file(),
         profile_frames_file(),

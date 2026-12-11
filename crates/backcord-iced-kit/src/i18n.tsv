@@ -10240,3 +10240,61 @@ Line {} isn't an http, https, ws or wss address without ? # or *: it's ignored.	
 Its name has slashes, which could put it in another folder.	Il suo nome contiene barre, che potrebbero metterlo in un'altra cartella.
 A document that can run macros.	Un documento che può eseguire macro.
 Its name ends in dots or spaces, which hide its real type.	Il suo nome finisce con punti o spazi, che ne nascondono il vero tipo.
+Write a user ID.	Scrivi un ID utente.
+BACKCORD doesn't know anyone with that ID yet: open their profile or a chat with them first.	BACKCORD non conosce ancora nessuno con quell'ID: prima apri il suo profilo o una chat con lui.
+Follow someone first.	Prima segui qualcuno.
+Write the start as dd/mm/yyyy hh:mm, or leave it empty for now.	Scrivi l'inizio come gg/mm/aaaa hh:mm, o lascialo vuoto per adesso.
+Write the length in minutes.	Scrivi la durata in minuti.
+going on	in corso
+Somewhere unnamed	Da qualche parte senza nome
+Presence	Presenza
+Presence Lab	Presence Lab
+Log sessions of the people I follow	Registra le sessioni delle persone che seguo
+While someone you follow is active, BACKCORD logs each time it sees them in a voice channel, from the voice states Discord already sends it. Nothing is asked of Discord, and the lab stays on this computer.	Mentre una persona che segui è attiva, BACKCORD registra ogni volta che la vede in un canale vocale, dagli stati vocali che Discord gli manda già. A Discord non viene chiesto nulla, e il lab resta su questo computer.
+Log presence changes	Registra i cambi di presenza
+Also logs each status they change to and each activity they start, as the gateway already delivers them.	Registra anche ogni stato in cui passa e ogni attività che inizia, come il gateway li consegna già.
+User ID of someone BACKCORD knows	ID utente di qualcuno che BACKCORD conosce
+No one followed yet: add someone by ID, or from their menu with Add to Presence Lab.	Non segui ancora nessuno: aggiungi qualcuno per ID, o dal suo menu con Aggiungi a Presence Lab.
+Your notes	Le tue note
+ADD A SESSION	AGGIUNGI UNA SESSIONE
+Add session	Aggiungi sessione
+HISTORY	CRONOLOGIA
+Search sessions	Cerca sessioni
+No sessions yet.	Ancora nessuna sessione.
+No sessions match.	Nessuna sessione corrisponde.
+Clear the whole lab? The people followed, their notes and sessions leave this computer.	Svuotare tutto il lab? Le persone seguite, le loro note e sessioni lasciano questo computer.
+Clear local lab	Svuota il lab locale
+Add to Presence Lab	Aggiungi a Presence Lab
+Mutual Scanner	Mutual Scanner
+Scan cached members	Analizza i membri in cache
+Lists the members of the servers you choose who share mutual friends or other servers with you.	Elenca i membri dei server che scegli che hanno amici in comune o altri server in comune con te.
+It only uses people BACKCORD has already loaded: the member lists you opened, your friends and the profiles you opened. It asks Discord for nothing, and gets fuller as you open more profiles.	Usa solo le persone che BACKCORD ha già caricato: gli elenchi dei membri che hai aperto, i tuoi amici e i profili che hai aperto. Non chiede nulla a Discord, e si arricchisce man mano che apri altri profili.
+No Discord servers yet.	Ancora nessun server Discord.
+Include bots	Includi i bot
+Skip existing friends	Salta chi è già amico
+Refresh from cache	Aggiorna dalla cache
+Bot	Bot
+No mutual friends	Nessun amico in comune
+Mutual friends unknown until their profile is opened	Amici in comune sconosciuti finché non apri il suo profilo
+RUN HISTORY	CRONOLOGIA DELLE ANALISI
+No runs yet.	Ancora nessuna analisi.
+Forget the runs and what opened profiles said? Nothing changes on Discord.	Dimenticare le analisi e quanto detto dai profili aperti? Su Discord non cambia nulla.
+Clear scanner data	Svuota i dati dello scanner
+Backy Scanner gathers the Kamidere tools, each off until you turn it on. They work only from what Discord already sends BACKCORD and ask it for nothing; what they keep stays on this computer and is never uploaded.	Backy Scanner raccoglie gli strumenti di Kamidere, ognuno spento finché non lo accendi. Lavorano solo con ciò che Discord manda già a BACKCORD e non gli chiedono nulla; ciò che tengono resta su questo computer e non viene mai caricato.
+{} is already in the lab.	{} è già nel lab.
+Session added for {}.	Sessione aggiunta per {}.
+Started {}	Ha iniziato {}
+Now {}	Ora {}
+{} sessions in 14 days	{} sessioni in 14 giorni
+{} sessions logged	{} sessioni registrate
+{} more: search to narrow them.	Altre {}: cerca per restringerle.
+{} profiles opened so far	{} profili aperti finora
+{} matches in {}	{} corrispondenze in {}
+{} more not shown.	Altri {} non mostrati.
+{} mutual friends: {}	{} amici in comune: {}
+Servers in common: {}	Server in comune: {}
+{} · {} · {} matches	{} · {} · {} corrispondenze
+Server name	Nome del server
+Channel name	Nome del canale
+Length in minutes	Durata in minuti
+Start, dd/mm/yyyy hh:mm (empty for now)	Inizio, gg/mm/aaaa hh:mm (vuoto per adesso)
