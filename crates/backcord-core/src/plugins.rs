@@ -42,6 +42,11 @@ pub enum Permission {
     Gateway,
     /// Files, programs and the internet.
     FullAccess,
+    /// Reading and writing files in its own folder alone.
+    Files,
+    /// The internet, only to the sites its `plugin.toml` lists in
+    /// `domains`, never this computer or its local network.
+    Network,
 }
 
 impl Permission {
@@ -51,6 +56,8 @@ impl Permission {
             "send" => Self::Send,
             "gateway" => Self::Gateway,
             "full_access" => Self::FullAccess,
+            "files" => Self::Files,
+            "network" => Self::Network,
             _ => return None,
         })
     }
@@ -62,6 +69,8 @@ impl Permission {
             Self::Send => "Send messages and reactions",
             Self::Gateway => "See every Discord event",
             Self::FullAccess => "Full access: files, programs and the internet",
+            Self::Files => "Read and write files in its own folder",
+            Self::Network => "Internet, only to the sites it lists",
         }
     }
 }
@@ -81,6 +90,10 @@ pub struct Manifest {
     pub api: u32,
     #[serde(default)]
     pub permissions: Vec<String>,
+    /// With `network`: the sites it may reach, as `api.github.com` or
+    /// `*.example.com` for those under it.
+    #[serde(default)]
+    pub domains: Vec<String>,
 }
 
 /// A plug-in as the settings list it.
@@ -484,6 +497,8 @@ fn needs(permissions: &[Permission], permission: Permission) -> mlua::Result<()>
                 Permission::Send => "send",
                 Permission::Gateway => "gateway",
                 Permission::FullAccess => "full_access",
+                Permission::Files => "files",
+                Permission::Network => "network",
             }
         )))
     }
@@ -747,6 +762,12 @@ impl Vm {
             Self::full_access(lua, &api, deadline)?;
         } else {
             lua.globals().set("require", LuaValue::Nil)?;
+            if perms.contains(&Permission::Files) {
+                Self::own_files(lua, &api, &root.join(FOLDER).join(id), deadline)?;
+            }
+            if perms.contains(&Permission::Network) {
+                Self::listed_sites(lua, &api, &manifest.domains, deadline)?;
+            }
         }
         lua.globals().set("backcord", api)?;
         Ok(())
@@ -841,7 +862,7 @@ impl Vm {
                     .get::<Option<Table>>("headers")?
                     .map(|headers| headers.pairs::<String, String>().flatten().collect())
                     .unwrap_or_default();
-                let answer = paused(&clock, || http_request(&method, &url, &headers, body))
+                let answer = paused(&clock, || http_request(&method, &url, &headers, body, None))
                     .map_err(mlua::Error::runtime)?;
                 let table = lua.create_table()?;
                 table.set("status", answer.0)?;
@@ -853,13 +874,121 @@ impl Vm {
         http.set(
             "get",
             lua.create_function(move |_, url: String| {
-                Ok(paused(&clock, || http_request("GET", &url, &[], None))
-                    .ok()
-                    .map(|(_, body)| body))
+                Ok(
+                    paused(&clock, || http_request("GET", &url, &[], None, None))
+                        .ok()
+                        .map(|(_, body)| body),
+                )
             })?,
         )?;
         api.set("http", http)?;
         Ok(())
+    }
+
+    /// `backcord.fs` for a plug-in with Files: paths written relative to its
+    /// own folder, which nothing leaves (`inside`); its `plugin.toml` and
+    /// `main.lua` are read but never written, so it can't give itself
+    /// permissions or change the code that was installed.
+    fn own_files(
+        lua: &Lua,
+        api: &Table,
+        folder: &Path,
+        deadline: &Arc<Mutex<Option<Instant>>>,
+    ) -> mlua::Result<()> {
+        let fs = lua.create_table()?;
+        let (clock, home) = (deadline.clone(), folder.to_owned());
+        fs.set(
+            "read",
+            lua.create_function(move |_, path: String| {
+                let path = inside(&home, &path, false).map_err(mlua::Error::runtime)?;
+                Ok(paused(&clock, || std::fs::read_to_string(&path)).ok())
+            })?,
+        )?;
+        let (clock, home) = (deadline.clone(), folder.to_owned());
+        fs.set(
+            "write",
+            lua.create_function(move |_, (path, text): (String, String)| {
+                let path = inside(&home, &path, true).map_err(mlua::Error::runtime)?;
+                paused(&clock, || std::fs::write(&path, text)).map_err(mlua::Error::external)
+            })?,
+        )?;
+        let (clock, home) = (deadline.clone(), folder.to_owned());
+        fs.set(
+            "list",
+            lua.create_function(move |_, path: Option<String>| {
+                let path = inside(&home, path.as_deref().unwrap_or(""), false)
+                    .map_err(mlua::Error::runtime)?;
+                let names: Vec<String> = paused(&clock, || {
+                    std::fs::read_dir(&path)
+                        .map(|entries| {
+                            entries
+                                .flatten()
+                                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                });
+                Ok(names)
+            })?,
+        )?;
+        let home = folder.to_owned();
+        fs.set(
+            "exists",
+            lua.create_function(move |_, path: String| {
+                let path = inside(&home, &path, false).map_err(mlua::Error::runtime)?;
+                Ok(path.exists())
+            })?,
+        )?;
+        api.set("fs", fs)
+    }
+
+    /// `backcord.http` for a plug-in with Network: only to the sites it
+    /// lists (`Sites`).
+    fn listed_sites(
+        lua: &Lua,
+        api: &Table,
+        domains: &[String],
+        deadline: &Arc<Mutex<Option<Instant>>>,
+    ) -> mlua::Result<()> {
+        let sites = Sites(Arc::new(domains.to_vec()));
+        let http = lua.create_table()?;
+        let (clock, allowed) = (deadline.clone(), sites.clone());
+        http.set(
+            "request",
+            lua.create_function(move |lua, options: Table| {
+                let method = options
+                    .get::<Option<String>>("method")?
+                    .unwrap_or_else(|| "GET".into());
+                let url: String = options.get("url")?;
+                let body = options.get::<Option<String>>("body")?;
+                let headers: Vec<(String, String)> = options
+                    .get::<Option<Table>>("headers")?
+                    .map(|headers| headers.pairs::<String, String>().flatten().collect())
+                    .unwrap_or_default();
+                allowed.check(&url).map_err(mlua::Error::runtime)?;
+                let answer = paused(&clock, || {
+                    http_request(&method, &url, &headers, body, Some(&allowed))
+                })
+                .map_err(mlua::Error::runtime)?;
+                let table = lua.create_table()?;
+                table.set("status", answer.0)?;
+                table.set("body", answer.1)?;
+                Ok(table)
+            })?,
+        )?;
+        let (clock, allowed) = (deadline.clone(), sites);
+        http.set(
+            "get",
+            lua.create_function(move |_, url: String| {
+                allowed.check(&url).map_err(mlua::Error::runtime)?;
+                Ok(paused(&clock, || {
+                    http_request("GET", &url, &[], None, Some(&allowed))
+                })
+                .ok()
+                .map(|(_, body)| body))
+            })?,
+        )?;
+        api.set("http", http)
     }
 
     /// Runs `call` with the clock on; counts its error.
@@ -968,22 +1097,184 @@ impl Vm {
     }
 }
 
-/// An HTTP request for a plug-in with Full Access: status and body.
+/// Where a plug-in with Files may read and write: `written`, a path
+/// relative to its `folder` made of plain names (no `..`, root, drive or
+/// stream), with no link on the way, staying in the folder however its
+/// parts resolve. `writing` also refuses its `plugin.toml` and `main.lua`.
+fn inside(folder: &Path, written: &str, writing: bool) -> Result<PathBuf, String> {
+    use std::path::Component;
+    let outside = || format!("{written}: only paths inside the plug-in's own folder");
+    let mut parts = Vec::new();
+    for component in Path::new(written).components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(part) => {
+                let part = part.to_str().ok_or_else(outside)?;
+                if part.contains(':') {
+                    return Err(outside());
+                }
+                parts.push(part.to_owned());
+            }
+            _ => return Err(outside()),
+        }
+    }
+    if writing
+        && let [only] = parts.as_slice()
+        && ["plugin.toml", "main.lua"]
+            .iter()
+            .any(|kept| only.eq_ignore_ascii_case(kept))
+    {
+        return Err(format!("{written}: a plug-in can't change its own {only}"));
+    }
+    let home = folder
+        .canonicalize()
+        .map_err(|error| format!("the plug-in's folder: {error}"))?;
+    let mut path = home.clone();
+    for part in &parts {
+        path.push(part);
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_symlink() => return Err(outside()),
+            Ok(_) => {
+                // A junction or anything else that leads away.
+                let real = path.canonicalize().map_err(|_| outside())?;
+                if !real.starts_with(&home) {
+                    return Err(outside());
+                }
+            }
+            // The rest doesn't exist yet: it's made where it's named.
+            Err(_) => break,
+        }
+    }
+    Ok(home.join(parts.iter().collect::<PathBuf>()))
+}
+
+/// The sites a plug-in with Network may reach, as its `plugin.toml` lists
+/// them; never an address written as numbers, this computer or its local
+/// network, even through a name that leads there or a redirect.
+#[derive(Clone)]
+struct Sites(Arc<Vec<String>>);
+
+impl Sites {
+    /// Whether `host` is one of them, or under a `*.` one.
+    fn allows(&self, host: &str) -> bool {
+        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        if host.is_empty() || host.starts_with('[') || host.parse::<std::net::IpAddr>().is_ok() {
+            return false;
+        }
+        self.0.iter().any(|listed| {
+            let listed = listed.trim().trim_end_matches('.').to_ascii_lowercase();
+            match listed.strip_prefix("*.") {
+                Some(under) => !under.is_empty() && host.ends_with(&format!(".{under}")),
+                None => !listed.is_empty() && host == listed,
+            }
+        })
+    }
+
+    /// `url` if it may be asked, or why not.
+    fn check(&self, url: &str) -> Result<(), String> {
+        let parsed = reqwest::Url::parse(url).map_err(|error| format!("{url}: {error}"))?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(format!("{url}: only http and https"));
+        }
+        match parsed.host_str() {
+            Some(host) if self.allows(host) => Ok(()),
+            _ => Err(format!(
+                "{url}: not among the sites in the plug-in's plugin.toml (domains)"
+            )),
+        }
+    }
+}
+
+/// Whether `address` is out on the internet: not this computer, the local
+/// network, link-local, multicast, reserved or documentation ranges.
+fn public(address: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match address {
+        IpAddr::V4(v4) => {
+            let [a, b, c, _] = v4.octets();
+            !(v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || a == 0
+                || a >= 240
+                || (a == 100 && (64..128).contains(&b))
+                || (a == 192 && b == 0 && c == 0)
+                || (a == 198 && (18..20).contains(&b)))
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return public(IpAddr::V4(v4));
+            }
+            let first = v6.segments()[0];
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (first & 0xfe00) == 0xfc00
+                || (first & 0xffc0) == 0xfe80
+                || (first == 0x2001 && v6.segments()[1] == 0x0db8)
+                // NAT64, which carries an IPv4 address inside.
+                || (first == 0x0064 && v6.segments()[1] == 0xff9b))
+        }
+    }
+}
+
+/// Looks a listed site up, keeping only addresses on the internet, so a
+/// name that leads to this computer or the local network reaches nothing.
+impl reqwest::dns::Resolve for Sites {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_owned();
+        let allowed = self.allows(&host);
+        Box::pin(async move {
+            if !allowed {
+                return Err(format!("{host} isn't among the plug-in's sites").into());
+            }
+            let found: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
+                .await?
+                .filter(|address| public(address.ip()))
+                .collect();
+            if found.is_empty() {
+                return Err(format!("{host} leads nowhere a plug-in may go").into());
+            }
+            let addresses: reqwest::dns::Addrs = Box::new(found.into_iter());
+            Ok(addresses)
+        })
+    }
+}
+
+/// An HTTP request for a plug-in: status and body. With `sites`, only to
+/// them, through no proxy, following a redirect only to them too.
 fn http_request(
     method: &str,
     url: &str,
     headers: &[(String, String)],
     body: Option<String>,
+    sites: Option<&Sites>,
 ) -> Result<(u16, String), String> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|error| error.to_string())?;
     runtime.block_on(async {
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(15))
-            .build()
-            .map_err(|error| error.to_string())?;
+        let mut builder = reqwest::Client::builder().timeout(Duration::from_secs(15));
+        if let Some(sites) = sites {
+            let redirects = sites.clone();
+            builder = builder.no_proxy().dns_resolver(sites.clone()).redirect(
+                reqwest::redirect::Policy::custom(move |attempt| {
+                    if attempt.previous().len() >= 10 {
+                        attempt.error("too many redirects")
+                    } else if redirects.check(attempt.url().as_str()).is_ok() {
+                        attempt.follow()
+                    } else {
+                        attempt.error("a redirect away from the plug-in's sites")
+                    }
+                }),
+            );
+        }
+        let client = builder.build().map_err(|error| error.to_string())?;
         let method = reqwest::Method::from_bytes(method.to_ascii_uppercase().as_bytes())
             .map_err(|error| error.to_string())?;
         let mut request = client.request(method, url);
@@ -1380,5 +1671,112 @@ mod tests {
         assert!(error.contains("took too long"), "{error}");
         // No files without Full Access.
         assert!(plugin("assert(backcord.fs == nil)", &[]).is_ok());
+    }
+
+    /// Files: its own folder alone, read and written; nothing outside it,
+    /// by `..`, a full path or a link, and never its own plugin.toml or
+    /// main.lua.
+    #[test]
+    fn files_stay_in_the_plugins_own_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join(FOLDER).join("test");
+        std::fs::create_dir_all(folder.join("notes")).unwrap();
+        std::fs::write(root.path().join("secret.txt"), "nope").unwrap();
+        let code = r#"
+            backcord.fs.write("notes/a.txt", "ciao")
+            assert(backcord.fs.read("notes/a.txt") == "ciao")
+            assert(backcord.fs.read("./notes/a.txt") == "ciao")
+            assert(backcord.fs.exists("notes/a.txt"))
+            assert(backcord.fs.list("notes")[1] == "a.txt")
+            assert(backcord.fs.read("main.lua") ~= nil)
+            for _, bad in ipairs({"../../secret.txt", "notes/../../../secret.txt"}) do
+                assert(not pcall(backcord.fs.read, bad), bad)
+            end
+            assert(not pcall(backcord.fs.write, "plugin.toml", "permissions = ['full_access']"))
+            assert(not pcall(backcord.fs.write, "MAIN.LUA", ""))
+            assert(backcord.http == nil and backcord.run == nil)
+        "#;
+        std::fs::write(folder.join("main.lua"), code).unwrap();
+        let manifest = Manifest::default();
+        let started = Vm::start(root.path(), "test", &manifest, &[Permission::Files]);
+        assert!(started.is_ok(), "{:?}", started.err());
+        assert_eq!(
+            std::fs::read_to_string(folder.join("notes/a.txt")).unwrap(),
+            "ciao"
+        );
+        // A full path, even of a file inside, and a link out.
+        let full = root.path().join("secret.txt");
+        assert!(inside(&folder, full.to_str().unwrap(), false).is_err());
+        assert!(inside(&folder, "notes/a.txt", false).is_ok());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.path(), folder.join("out")).unwrap();
+            assert!(inside(&folder, "out/secret.txt", false).is_err());
+            assert!(inside(&folder, "out/new.txt", true).is_err());
+        }
+    }
+
+    /// Network: only the sites listed, and never this computer or the
+    /// local network, however written.
+    #[test]
+    fn the_network_reaches_only_the_listed_sites() {
+        let sites = Sites(Arc::new(vec![
+            "api.github.com".into(),
+            "*.example.com".into(),
+        ]));
+        assert!(sites.check("https://api.github.com/repos").is_ok());
+        assert!(sites.check("https://API.GitHub.com./x").is_ok());
+        assert!(sites.check("https://cdn.example.com/a").is_ok());
+        for refused in [
+            "https://github.com/",
+            "https://example.com/",
+            "https://api.github.com.evil.net/",
+            "https://evil.net/?u=api.github.com",
+            "https://api.github.com@evil.net/",
+            "http://127.0.0.1/",
+            "http://[::1]/",
+            "http://localhost/",
+            "http://192.168.1.1/",
+            "file:///etc/passwd",
+        ] {
+            assert!(sites.check(refused).is_err(), "{refused}");
+        }
+        for private in [
+            "127.0.0.1",
+            "10.0.0.1",
+            "192.168.1.1",
+            "172.16.0.1",
+            "169.254.1.1",
+            "100.64.0.1",
+            "0.0.0.0",
+            "::1",
+            "fe80::1",
+            "fd00::1",
+            "::ffff:10.0.0.1",
+        ] {
+            assert!(!public(private.parse().unwrap()), "{private}");
+        }
+        assert!(public("140.82.112.6".parse().unwrap()));
+        assert!(public("2606:4700::1111".parse().unwrap()));
+        // A listed name that leads to this computer reaches nothing.
+        let home = Sites(Arc::new(vec!["localhost".into()]));
+        let looked = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(reqwest::dns::Resolve::resolve(
+                &home,
+                "localhost".parse().unwrap(),
+            ));
+        assert!(looked.is_err());
+        // Without the permission there's no internet at all.
+        assert!(plugin("assert(backcord.http == nil)", &[Permission::Files]).is_ok());
+        let error = plugin(
+            r#"backcord.http.get("http://127.0.0.1/")"#,
+            &[Permission::Network],
+        )
+        .err()
+        .unwrap();
+        assert!(error.contains("not among the sites"), "{error}");
     }
 }

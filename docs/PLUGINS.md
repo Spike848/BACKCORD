@@ -46,6 +46,8 @@ copia la cartella in **Apri cartella plug-in** e premi **Guarda di nuovo**.
 | `read` | eventi `message`, `message_update`, `message_delete`, `reaction`, `typing`, `voice` |
 | `send` | `backcord.send`, `backcord.reply`, `backcord.react`, `ctx.reply` |
 | `gateway` | evento `gateway`: ogni evento di Discord, grezzo |
+| `files` | `backcord.fs` solo nella cartella del plug-in |
+| `network` | `backcord.http` solo verso i siti elencati in `domains` |
 | `full_access` | `backcord.fs`, `backcord.http`, `backcord.run`, `require` |
 
 Senza il permesso giusto la funzione dà errore. `full_access` dà al
@@ -99,6 +101,31 @@ vengono trattenuti, per non far bloccare l'account.
 `backcord.store.get(chiave)` e `backcord.store.set(chiave, valore)`:
 valori che restano tra un avvio e l'altro (testo, numeri, tabelle).
 `set(chiave, nil)` cancella.
+
+### File nella propria cartella (`files`)
+
+`backcord.fs.read`, `write`, `list` ed `exists` come sotto, ma con percorsi
+relativi alla cartella del plug-in (`"note/oggi.txt"`). Un percorso assoluto,
+con `..`, con un'unità o che passa da un collegamento dà errore. Il plug-in
+può leggere ma non riscrivere il suo `plugin.toml` e il suo `main.lua`, così
+non può darsi permessi da solo né cambiare il codice installato.
+`backcord.fs.list()` senza argomenti elenca la cartella stessa.
+
+### Internet verso siti dichiarati (`network`)
+
+In `plugin.toml`:
+
+```toml
+permissions = ["network"]
+domains = ["api.github.com", "*.example.com"]
+```
+
+`backcord.http.get` e `backcord.http.request` come sotto, ma solo verso quei
+siti (`*.example.com` vale per quelli sotto `example.com`, non per
+`example.com` stesso). La scheda del plug-in mostra i siti prima che tu lo
+accenda. Tutto il resto è bloccato: indirizzi scritti come numeri, questo
+computer (`localhost`) e la rete locale, anche quando un nome della lista
+porta lì o un rinvio (redirect) porta altrove. Non passa da proxy.
 
 ### Accesso completo (`full_access`)
 

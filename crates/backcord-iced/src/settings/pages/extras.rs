@@ -2838,6 +2838,15 @@ impl<'a> Page<'a> {
                     .size(13)
                     .color(colour),
             );
+            // The sites it may reach, to see before turning it on.
+            if *permission == Permission::Network {
+                let sites = if manifest.domains.is_empty() {
+                    tr("none listed").to_owned()
+                } else {
+                    manifest.domains.join(", ")
+                };
+                card = card.push(text(format!("   {sites}")).size(13).color(theme.secondary));
+            }
         }
         if !plugin.commands.is_empty() {
             let commands: Vec<String> = plugin
