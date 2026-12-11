@@ -3,8 +3,11 @@
 //! other servers with this account, from what it already has: the members
 //! the gateway and the member lists sent (`Names::known_members`, which
 //! Mutual Server Members reads too), the friends list, and the mutual
-//! servers and friends of each profile opened while it's on. It asks
-//! Discord for nothing, no profile and no member list; it gets fuller as
+//! servers and friends of each profile opened while it's on, and of the
+//! profiles BACKCORD kept on disk from before (`cache::kept_profiles`),
+//! read once as it starts. It asks Discord for nothing by itself, no
+//! profile and no member list; a match's Load profile opens that one
+//! person's profile as clicking their name does, and it gets fuller as
 //! more profiles are opened.
 //!
 //! What profiles said and each run (when, which servers, how many matched)
@@ -65,6 +68,9 @@ pub struct Options {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Member {
     pub id: String,
+    /// The first server scanned they're in, by id: the server their
+    /// profile opens for.
+    pub guild: String,
     pub name: String,
     pub avatar: Option<String>,
     pub bot: bool,
@@ -79,6 +85,8 @@ pub struct Member {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Match {
     pub id: String,
+    /// The first server scanned they're in, by id.
+    pub guild: String,
     pub name: String,
     pub avatar: Option<String>,
     /// The servers in common, by name.
@@ -121,6 +129,7 @@ pub fn scan(
                 servers: servers.into_iter().map(|(_, name)| name).collect(),
                 friends,
                 id: member.id,
+                guild: member.guild,
                 name: member.name,
                 avatar: member.avatar,
                 bot: member.bot,
@@ -222,6 +231,81 @@ pub fn profiles() -> usize {
     with(|kept| kept.learned.len())
 }
 
+/// What each profile said, by user id, the latest learned first: the
+/// page's profile cache.
+pub fn learned() -> Vec<(String, Learned)> {
+    let mut learned: Vec<(String, Learned)> = with(|kept| {
+        kept.learned
+            .iter()
+            .map(|(user, known)| (user.clone(), known.clone()))
+            .collect()
+    });
+    learned.sort_by(|a, b| b.1.at.cmp(&a.1.at).then_with(|| a.0.cmp(&b.0)));
+    learned
+}
+
+/// Keeps what profiles kept from before said, for those not learned
+/// already: a profile opened since says more. Past [`MOST_PROFILES`] the
+/// rest are left out. How many were taken.
+pub fn learn_kept(found: impl IntoIterator<Item = (String, Learned)>) -> usize {
+    let taken = with(|kept| {
+        let mut taken = 0;
+        for (user, learned) in found {
+            if kept.learned.len() >= MOST_PROFILES {
+                break;
+            }
+            if user.parse::<u64>().is_ok() && !kept.learned.contains_key(&user) {
+                kept.learned.insert(user, learned);
+                taken += 1;
+            }
+        }
+        taken
+    });
+    if taken > 0 {
+        changed();
+    }
+    taken
+}
+
+/// What the profiles kept on disk say this account shares with each, the
+/// servers by name as `servers` (id to name) has them: one per person,
+/// their profiles in servers and outside any together.
+fn kept_profiles(servers: &HashMap<String, String>) -> HashMap<String, Learned> {
+    let mut found: HashMap<String, Learned> = HashMap::new();
+    let at = crate::clock::now_ms();
+    cache::kept_profiles(|user, profile| {
+        let learned = found.entry(user.to_owned()).or_insert_with(|| Learned {
+            at,
+            ..Learned::default()
+        });
+        merge_profile(learned, &profile, servers);
+    });
+    found
+}
+
+/// Adds what `profile` says to `learned`: its mutual servers this account
+/// knows, and its mutual friends, each once.
+fn merge_profile(
+    learned: &mut Learned,
+    profile: &backcord_discord::profile::Profile,
+    servers: &HashMap<String, String>,
+) {
+    for mutual in &profile.mutual_servers {
+        if let Some(name) = servers.get(&mutual.id)
+            && !learned.servers.iter().any(|(id, _)| *id == mutual.id)
+        {
+            learned.servers.push((mutual.id.clone(), name.clone()));
+        }
+    }
+    for friend in &profile.mutual_friends {
+        if !learned.friends.iter().any(|(id, _)| *id == friend.id) {
+            learned
+                .friends
+                .push((friend.id.clone(), friend.name.clone()));
+        }
+    }
+}
+
 /// The runs, the newest first.
 pub fn runs() -> Vec<Run> {
     with(|kept| kept.runs.iter().rev().cloned().collect())
@@ -261,7 +345,16 @@ pub fn observe(snapshot: &Snapshot) {
     }
     *asked = Some(me.to_owned());
     let me = me.to_owned();
-    std::thread::spawn(move || load(&me));
+    let servers: HashMap<String, String> = snapshot
+        .servers
+        .iter()
+        .map(|marked| (marked.server.id.clone(), marked.server.name.clone()))
+        .collect();
+    std::thread::spawn(move || {
+        load(&me);
+        // The profiles opened before it was on, as BACKCORD kept them.
+        learn_kept(kept_profiles(&servers));
+    });
 }
 
 /// Reads what's kept for the account `me`, unless it was; what was learned
@@ -387,6 +480,42 @@ mod tests {
         );
         assert_eq!(found[0].servers, ["Server 10", "Server 20"]);
         assert!(found[2].friend);
+    }
+
+    #[test]
+    fn kept_profiles_say_their_mutuals_once_each() {
+        use backcord_discord::profile::{MutualFriend, MutualServer, Profile};
+        let servers = HashMap::from([("10".to_owned(), "Test".to_owned())]);
+        let main = Profile {
+            mutual_friends: vec![MutualFriend {
+                id: "9".into(),
+                name: "Nia".into(),
+                ..MutualFriend::default()
+            }],
+            ..Profile::default()
+        };
+        let in_test = Profile {
+            mutual_servers: vec![
+                MutualServer {
+                    id: "10".into(),
+                    nick: None,
+                },
+                MutualServer {
+                    id: "99".into(),
+                    nick: None,
+                },
+            ],
+            ..main.clone()
+        };
+        let mut learned = Learned::default();
+        merge_profile(&mut learned, &main, &servers);
+        merge_profile(&mut learned, &in_test, &servers);
+        assert_eq!(learned.friends, [("9".to_owned(), "Nia".to_owned())]);
+        assert_eq!(
+            learned.servers,
+            [("10".to_owned(), "Test".to_owned())],
+            "a server this account doesn't know is left out"
+        );
     }
 
     #[test]

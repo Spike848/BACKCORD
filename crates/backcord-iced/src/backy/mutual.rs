@@ -1,34 +1,82 @@
 //! Mutual Scanner's part of Backy Scanner's page
-//! (`backcord_core::mutual_scanner`): its switch, the servers chosen, its
-//! options, Refresh from cache, the matches with what each shares with this
-//! account, and the run history. It reads only what BACKCORD already holds:
-//! Refresh from cache asks Discord for nothing.
+//! (`backcord_core::mutual_scanner`), laid out as Kamidere's: its hero and
+//! metric tags; Server scope, the servers chosen, filtered; Live run, its
+//! switch and options, Refresh from cache and its badges; and three tabs:
+//! the live matches, each a card with what it shares with this account and
+//! Load profile; the run history, searched; and the profile cache, what
+//! each profile opened or kept said. It reads only what BACKCORD already
+//! holds: Refresh from cache asks Discord for nothing, and Load profile
+//! opens that one person's profile, one request, as clicking their name
+//! does; the mutual friends fill in once it comes.
 
-use backcord_core::mutual_scanner::{self, Match, Options, Run};
+use backcord_core::{
+    application::Action,
+    mutual_scanner::{self, Match, Options, Run},
+};
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{
     Alignment, Element, Length, Task,
-    widget::{button, column, container, row, text},
+    widget::{column, row, text},
 };
 
-use super::{Setting, setting, when};
+use super::{
+    Setting,
+    kit::{self, Tone},
+    setting, when,
+};
 use crate::{
     app::Message,
-    controls::{self, Kind, action},
+    controls::{Kind, action},
     ctx::{Ctx, Cx},
-    dialog::buttons,
     elide::elide,
     fonts::BOLD,
     form::{self, switch},
     layout::Prefs,
+    pictures::Icon,
     settings::Event as SettingsEvent,
 };
 
-/// The most matches the page shows.
+/// The most matches, and profiles kept, the page shows.
 pub const SHOWN: usize = 200;
+pub const CACHE_SHOWN: usize = 100;
+const SERVERS_FIELD: &str = "backy-mutual-servers";
+const RUNS_FIELD: &str = "backy-mutual-runs";
+const CACHE_FIELD: &str = "backy-mutual-cache";
+
+/// The tabs under Live run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Matches,
+    Runs,
+    Cache,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 3] = [Tab::Matches, Tab::Runs, Tab::Cache];
+
+    fn name(self) -> &'static str {
+        match self {
+            Tab::Matches => tr("Live matches"),
+            Tab::Runs => tr("Run history"),
+            Tab::Cache => tr("Profile cache"),
+        }
+    }
+}
+
+/// A profile whose mutuals are known, as the profile cache lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Cached {
+    pub id: String,
+    pub name: String,
+    pub avatar: Option<String>,
+    pub servers: usize,
+    pub friends: usize,
+    pub at: u64,
+}
 
 /// Mutual Scanner as the page shows it: the last refresh's matches, and
-/// what's kept, as last read.
+/// what's kept, as last read; the tab chosen and the searches.
 #[derive(Debug, Default)]
 pub struct Mutual {
     /// The matches of the last refresh, and the servers it scanned; none
@@ -39,6 +87,12 @@ pub struct Mutual {
     profiles: usize,
     version: Option<u64>,
     clearing: bool,
+    pub tab: Tab,
+    pub servers_query: String,
+    pub runs_query: String,
+    pub cache_query: String,
+    /// The profile cache, newest first, as last read.
+    cache: Vec<Cached>,
 }
 
 impl Mutual {
@@ -48,16 +102,71 @@ impl Mutual {
         self.profiles = mutual_scanner::profiles();
     }
 
-    pub fn fresh(&mut self) {
-        if self.version != Some(mutual_scanner::version()) {
+    /// Reads what's kept again if it changed: whether it did.
+    pub fn fresh(&mut self) -> bool {
+        let changed = self.version != Some(mutual_scanner::version());
+        if changed {
             self.read();
         }
+        changed
     }
 
     /// The runs, the newest first.
     #[cfg(test)]
     pub fn runs(&self) -> &[Run] {
         &self.runs
+    }
+
+    /// The pictures the page shows: the matches', and the cache's.
+    pub fn pictures(&self) -> impl Iterator<Item = &str> {
+        let cache = (self.tab == Tab::Cache).then_some(&self.cache);
+        self.found
+            .iter()
+            .take(SHOWN)
+            .filter_map(|found| found.avatar.as_deref())
+            .chain(
+                cache
+                    .into_iter()
+                    .flatten()
+                    .take(CACHE_SHOWN)
+                    .filter_map(|cached| cached.avatar.as_deref()),
+            )
+    }
+
+    /// The profile cache read again, the names as BACKCORD knows them.
+    fn read_cache(&mut self, app: &backcord_core::application::Application) {
+        let words = self.cache_query.trim().to_lowercase();
+        self.cache = mutual_scanner::learned()
+            .into_iter()
+            .filter_map(|(id, learned)| {
+                let (name, avatar) = app.known_user(&id).unwrap_or_else(|| (id.clone(), None));
+                (words.is_empty() || id.starts_with(&words) || name.to_lowercase().contains(&words))
+                    .then_some(Cached {
+                        servers: learned.servers.len(),
+                        friends: learned.friends.len(),
+                        at: learned.at,
+                        id,
+                        name,
+                        avatar,
+                    })
+            })
+            .take(CACHE_SHOWN)
+            .collect();
+    }
+
+    /// The runs the history's search keeps.
+    fn runs_found(&self) -> Vec<&Run> {
+        let words = self.runs_query.trim().to_lowercase();
+        self.runs
+            .iter()
+            .filter(|run| {
+                words.is_empty()
+                    || run
+                        .servers
+                        .iter()
+                        .any(|server| server.to_lowercase().contains(&words))
+            })
+            .collect()
     }
 }
 
@@ -68,6 +177,16 @@ pub enum Event {
     Refresh,
     Clear,
     ConfirmClear(bool),
+    /// A match's Load profile, or a click on them: in the server, by id,
+    /// the user's profile.
+    LoadProfile(String, String),
+    Tab(usize),
+    ServersQuery(String),
+    /// Every server the filter shows chosen, or none.
+    SelectVisible,
+    ClearServers,
+    RunsQuery(String),
+    CacheQuery(String),
 }
 
 fn message(event: Event) -> Message {
@@ -82,17 +201,43 @@ pub fn options(prefs: &Prefs) -> Options {
     }
 }
 
-pub fn update(mutual: &mut Mutual, event: Event, cx: &Cx<'_>) -> Task<Message> {
+/// The matches again from the cache, and the servers scanned; none while
+/// it's off or no server is chosen.
+fn scan(cx: &Cx<'_>) -> Option<(Vec<Match>, Vec<String>)> {
+    let prefs = &cx.layout.prefs;
+    if !prefs.mutual_scanner.unwrap_or(false) || prefs.mutual_scanner_servers.is_empty() {
+        return None;
+    }
+    Some(
+        cx.client
+            .app
+            .mutual_scan(&prefs.mutual_scanner_servers, options(prefs)),
+    )
+}
+
+/// The Discord servers the filter keeps, by the window's id.
+fn servers_shown<'a>(
+    servers: &'a [std::sync::Arc<backcord_core::chat::ChatServer>],
+    query: &str,
+) -> Vec<&'a std::sync::Arc<backcord_core::chat::ChatServer>> {
+    let words = query.trim().to_lowercase();
+    servers
+        .iter()
+        .filter(|server| server.discord)
+        .filter(|server| {
+            words.is_empty()
+                || server.name.to_lowercase().contains(&words)
+                || server.id.contains(&words)
+        })
+        .collect()
+}
+
+pub fn update(mutual: &mut Mutual, event: Event, cx: &mut Cx<'_>) -> Task<Message> {
     match event {
         Event::Refresh => {
-            let prefs = &cx.layout.prefs;
-            if !prefs.mutual_scanner.unwrap_or(false) || prefs.mutual_scanner_servers.is_empty() {
+            let Some((found, scanned)) = scan(cx) else {
                 return Task::none();
-            }
-            let (found, scanned) = cx
-                .client
-                .app
-                .mutual_scan(&prefs.mutual_scanner_servers, options(prefs));
+            };
             mutual_scanner::note_run(Run {
                 at: backcord_core::clock::now_ms(),
                 servers: scanned.clone(),
@@ -100,6 +245,7 @@ pub fn update(mutual: &mut Mutual, event: Event, cx: &Cx<'_>) -> Task<Message> {
             });
             mutual.found = found;
             mutual.scanned = Some(scanned);
+            mutual.tab = Tab::Matches;
         }
         Event::Clear => mutual.clearing = true,
         Event::ConfirmClear(clear) => {
@@ -110,187 +256,270 @@ pub fn update(mutual: &mut Mutual, event: Event, cx: &Cx<'_>) -> Task<Message> {
                 mutual.scanned = None;
             }
         }
+        Event::LoadProfile(guild, user) => {
+            cx.dispatch(Action::ShowScannedProfile {
+                guild: Some(guild).filter(|guild| !guild.is_empty()),
+                user,
+            });
+        }
+        Event::Tab(index) => {
+            mutual.tab = Tab::ALL.get(index).copied().unwrap_or_default();
+        }
+        Event::ServersQuery(query) => mutual.servers_query = query,
+        Event::SelectVisible | Event::ClearServers => {
+            let mut chosen = cx.layout.prefs.mutual_scanner_servers.clone();
+            if matches!(event, Event::SelectVisible) {
+                for server in servers_shown(&cx.state().servers, &mutual.servers_query) {
+                    if !chosen.contains(&server.id) {
+                        chosen.push(server.id.clone());
+                    }
+                }
+            } else {
+                chosen.clear();
+            }
+            super::set(Setting::MutualServers(chosen), cx);
+        }
+        Event::RunsQuery(query) => mutual.runs_query = query,
+        Event::CacheQuery(query) => mutual.cache_query = query,
     }
     mutual.fresh();
+    if mutual.tab == Tab::Cache {
+        mutual.read_cache(&cx.client.app);
+    }
     Task::none()
 }
 
-/// Mutual Scanner's part of the page, in order: its switch and note, the
-/// servers, the options, Refresh from cache, the matches and the runs.
+/// The page's look for changes: what's kept read again, and as a profile
+/// opened says more, the matches shown made again from the cache, with no
+/// run kept.
+pub fn tick(mutual: &mut Mutual, cx: &Cx<'_>) {
+    if !mutual.fresh() {
+        return;
+    }
+    if mutual.scanned.is_some()
+        && let Some((found, scanned)) = scan(cx)
+    {
+        mutual.found = found;
+        mutual.scanned = Some(scanned);
+    }
+    if mutual.tab == Tab::Cache {
+        mutual.read_cache(&cx.client.app);
+    }
+}
+
+/// Mutual Scanner's part of the page, as Kamidere's, in order: the hero,
+/// Server scope, and Live run with its tabs.
 pub fn page<'a>(mutual: &'a Mutual, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
+    let look = cx.look;
+    let prefs = &cx.layout.prefs;
+    vec![
+        kit::hero(
+            look,
+            tr("Mutual Scanner"),
+            tr("Cache-only sweep"),
+            tr(
+                "Lists the members of the servers you choose who share mutual friends or other servers with you.",
+            ),
+            vec![
+                kit::metric_tag(
+                    look,
+                    Icon::Link,
+                    tr("Match mode"),
+                    tr("Any mutual").to_owned(),
+                ),
+                kit::metric_tag(
+                    look,
+                    Icon::Folder,
+                    tr("Selected servers"),
+                    prefs.mutual_scanner_servers.len().to_string(),
+                ),
+                kit::metric_tag(
+                    look,
+                    Icon::Clock,
+                    tr("Saved runs"),
+                    mutual.runs.len().to_string(),
+                ),
+                kit::metric_tag(
+                    look,
+                    Icon::User,
+                    tr("Profiles known"),
+                    mutual.profiles.to_string(),
+                ),
+            ],
+        ),
+        kit::notice(
+            look,
+            tr(
+                "It only uses people BACKCORD has already loaded: the member lists you opened, your friends and the profiles you opened. It asks Discord for nothing, and gets fuller as you open more profiles.",
+            ),
+        ),
+        scope(mutual, cx),
+        live(mutual, cx),
+    ]
+}
+
+/// Server Scope: the servers, filtered, each chosen or not, with Select
+/// visible and Clear.
+fn scope<'a>(mutual: &'a Mutual, cx: Ctx<'a>) -> Element<'a, Message> {
+    let theme = cx.look.theme;
+    let chosen = &cx.layout.prefs.mutual_scanner_servers;
+    let shown = servers_shown(&cx.state.servers, &mutual.servers_query);
+    let mut body = column![
+        kit::head(
+            theme,
+            tr("Server scope"),
+            tr("Pick the servers whose cached members are checked for a mutual friend or another server in common."),
+            Some(
+                row![
+                    action(
+                        theme,
+                        tr("Select visible"),
+                        Kind::Ghost,
+                        (!shown.is_empty()).then(|| message(Event::SelectVisible)),
+                    )
+                    .small(),
+                    action(
+                        theme,
+                        tr("Clear"),
+                        Kind::Ghost,
+                        (!chosen.is_empty()).then(|| message(Event::ClearServers)),
+                    )
+                    .small(),
+                ]
+                .spacing(6)
+                .into()
+            ),
+        ),
+        kit::search(
+            cx.look,
+            SERVERS_FIELD,
+            tr("Filter servers by name or id"),
+            &mutual.servers_query,
+            |query| message(Event::ServersQuery(query)),
+        ),
+        row![
+            text(tr("Only the members BACKCORD already holds are read."))
+                .size(13)
+                .color(theme.muted)
+                .width(Length::Fill),
+            kit::chip(theme, t(format!("{} selected", chosen.len())), true),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+    ]
+    .spacing(kit::INSIDE);
+    if cx.state.servers.iter().all(|server| !server.discord) {
+        body = body.push(kit::empty(
+            cx.look,
+            Icon::Folder,
+            tr("No Discord servers yet."),
+            tr("Join or open a server and it shows here."),
+        ));
+    } else if shown.is_empty() {
+        body = body.push(kit::empty(
+            cx.look,
+            Icon::Folder,
+            tr("No servers match this filter."),
+            tr("Broaden the search."),
+        ));
+    }
+    let mut list = column![].spacing(4);
+    for server in shown {
+        let picked = chosen.contains(&server.id);
+        list = list.push(kit::pressable(
+            theme,
+            row![
+                cx.look.checkbox(picked, false),
+                cx.avatar(server.icon.as_deref(), &server.name, 28.0, 8.0, 1.0),
+                column![
+                    elide(server.name.as_str())
+                        .size(14)
+                        .font(BOLD)
+                        .color(theme.text),
+                    text(
+                        backcord_core::discord::parse_server(&server.id)
+                            .unwrap_or(&server.id)
+                            .to_owned()
+                    )
+                    .size(11)
+                    .color(theme.muted),
+                ]
+                .spacing(1)
+                .width(Length::Fill),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+            setting(Setting::MutualServer(server.id.clone())),
+        ));
+    }
+    kit::panel(theme, body.push(list))
+}
+
+/// Live Run: the switch and options, Refresh from cache and Clear, the
+/// last refresh's badges, and the tabs.
+fn live<'a>(mutual: &'a Mutual, cx: Ctx<'a>) -> Element<'a, Message> {
     let theme = cx.look.theme;
     let look = cx.look;
     let prefs = &cx.layout.prefs;
     let on = prefs.mutual_scanner.unwrap_or(false);
     let bots = prefs.mutual_scanner_bots.unwrap_or(false);
     let skip = prefs.mutual_scanner_skip_friends.unwrap_or(false);
-    let mut parts = vec![
-        form::title(theme, tr("Mutual Scanner")),
-        switch(tr("Scan cached members"), on, Some(setting(Setting::Mutual(!on))))
-            .description(tr("Lists the members of the servers you choose who share mutual friends or other servers with you."))
-            .view(look),
-        form::note(
+    let state = match &mutual.scanned {
+        Some(_) => t(format!("{} matches", mutual.found.len())),
+        None => tr("Idle").to_owned(),
+    };
+    let mut body = column![
+        kit::head(
             theme,
-            tr("It only uses people BACKCORD has already loaded: the member lists you opened, your friends and the profiles you opened. It asks Discord for nothing, and gets fuller as you open more profiles."),
+            tr("Live run"),
+            tr("Refresh from cache builds the list at once from memory; open a match's profile to learn its mutual friends."),
+            Some(kit::chip(theme, state, mutual.scanned.is_some())),
         ),
-        form::heading(theme, tr("SERVERS")),
-    ];
-    let servers: Vec<_> = cx
-        .state
-        .servers
-        .iter()
-        .filter(|server| server.discord)
-        .collect();
-    if servers.is_empty() {
-        parts.push(form::note(theme, tr("No Discord servers yet.")));
-    }
-    for server in servers {
-        let chosen = prefs.mutual_scanner_servers.contains(&server.id);
-        parts.push(
-            button(
-                row![
-                    cx.look.checkbox(chosen, false),
-                    cx.avatar(server.icon.as_deref(), &server.name, 20.0, 6.0, 1.0),
-                    elide(server.name.as_str()).size(14).color(theme.text),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
-            )
-            .padding([4, 6])
-            .width(Length::Fill)
-            .on_press(setting(Setting::MutualServer(server.id.clone())))
-            .style(controls::lit_style(None, theme.hover, 6.0))
-            .into(),
-        );
-    }
-    parts.push(
+        switch(tr("Scan cached members"), on, Some(setting(Setting::Mutual(!on))))
+            .description(tr("Also learns the mutuals of every profile opened while it's on, and of those BACKCORD kept from before."))
+            .view(look),
         switch(
             tr("Include bots"),
             bots,
             Some(setting(Setting::MutualBots(!bots))),
         )
+        .description(tr("Leave off if you only care about people."))
         .view(look),
-    );
-    parts.push(
         switch(
             tr("Skip existing friends"),
             skip,
             Some(setting(Setting::MutualSkipFriends(!skip))),
         )
+        .description(tr("Useful if you only want people who aren't your friends yet."))
         .view(look),
-    );
-    parts.push(buttons([action(
-        theme,
-        tr("Refresh from cache"),
-        Kind::Primary,
-        (on && !prefs.mutual_scanner_servers.is_empty()).then(|| message(Event::Refresh)),
-    )
-    .into()]));
-    parts.push(form::note(
-        theme,
-        t(format!("{} profiles opened so far", mutual.profiles)),
-    ));
-    if let Some(scanned) = &mutual.scanned {
-        parts.push(form::note_in(
-            t(format!(
-                "{} matches in {}",
-                mutual.found.len(),
-                scanned.join(", ")
-            )),
-            theme.secondary,
-        ));
-        for found in mutual.found.iter().take(SHOWN) {
-            parts.push(match_row(found, cx));
-        }
-        if mutual.found.len() > SHOWN {
-            parts.push(form::note(
-                theme,
-                t(format!("{} more not shown.", mutual.found.len() - SHOWN)),
-            ));
-        }
-    }
-    parts.extend(runs(mutual, cx));
-    parts
-}
-
-/// A match: avatar, name with Bot and Friend, the servers in common and
-/// the mutual friends.
-fn match_row<'a>(found: &'a Match, cx: Ctx<'a>) -> Element<'a, Message> {
-    let theme = cx.look.theme;
-    let tags = [(found.bot, tr("Bot")), (found.friend, tr("Friend"))];
-    let name = std::iter::once(found.name.as_str())
-        .chain(tags.iter().filter(|(on, _)| *on).map(|(_, tag)| *tag))
-        .collect::<Vec<_>>()
-        .join(" · ");
-    let friends = match &found.friends {
-        Some(friends) if !friends.is_empty() => t(format!(
-            "{} mutual friends: {}",
-            friends.len(),
-            friends.join(", ")
-        )),
-        Some(_) => tr("No mutual friends").to_owned(),
-        None => tr("Mutual friends unknown until their profile is opened").to_owned(),
-    };
-    let sunken = theme.sunken;
-    container(
+    ]
+    .spacing(kit::GAP);
+    let clear = (!mutual.runs.is_empty() || mutual.profiles > 0).then(|| message(Event::Clear));
+    body = body.push(
         row![
-            cx.avatar(found.avatar.as_deref(), &found.name, 32.0, 16.0, 1.0),
-            column![
-                elide(name).size(15).font(BOLD).color(theme.text),
-                text(t(format!(
-                    "Servers in common: {}",
-                    found.servers.join(", ")
-                )))
-                .size(12)
-                .color(theme.secondary),
-                text(friends).size(12).color(theme.muted),
-            ]
-            .spacing(2)
-            .width(Length::Fill),
+            kit::run(
+                tr("Refresh from cache"),
+                (on && !prefs.mutual_scanner_servers.is_empty()).then(|| message(Event::Refresh)),
+            ),
+            iced::widget::Space::new().width(Length::Fill),
+            action(theme, tr("Clear scanner data"), Kind::Danger, clear).small(),
         ]
         .spacing(10)
         .align_y(Alignment::Center),
-    )
-    .padding(8)
-    .width(Length::Fill)
-    .style(move |_| crate::style::rounded(sunken, 8))
-    .into()
-}
-
-/// The run history, the newest first, and its Clear.
-fn runs<'a>(mutual: &'a Mutual, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
-    let theme = cx.look.theme;
-    let twelve_hour = cx.layout.prefs.twelve_hour_clock;
-    let mut parts = vec![form::heading(theme, tr("RUN HISTORY"))];
-    if mutual.runs.is_empty() {
-        parts.push(form::note(theme, tr("No runs yet.")));
-    }
-    for run in &mutual.runs {
-        parts.push(
-            text(t(format!(
-                "{} · {} · {} matches",
-                when(run.at, twelve_hour),
-                run.servers.join(", "),
-                run.matches
-            )))
-            .size(13)
-            .color(theme.text)
-            .into(),
-        );
-    }
-    let clear = (!mutual.runs.is_empty() || mutual.profiles > 0).then(|| message(Event::Clear));
+    );
     if mutual.clearing {
-        parts.push(form::note_in(
+        body = body.push(form::note_in(
             tr("Forget the runs and what opened profiles said? Nothing changes on Discord."),
             theme.text,
         ));
-        parts.push(buttons([
+        body = body.push(form::buttons([
             action(
                 theme,
                 tr("Cancel"),
                 Kind::Plain,
                 Some(message(Event::ConfirmClear(false))),
             )
+            .small()
             .into(),
             action(
                 theme,
@@ -298,16 +527,290 @@ fn runs<'a>(mutual: &'a Mutual, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
                 Kind::Danger,
                 Some(message(Event::ConfirmClear(true))),
             )
+            .small()
             .into(),
         ]));
-    } else {
-        parts.push(buttons([action(
-            theme,
-            tr("Clear scanner data"),
-            Kind::Danger,
-            clear,
-        )
-        .into()]));
     }
-    parts
+    if let Some(scanned) = &mutual.scanned {
+        let unknown = mutual
+            .found
+            .iter()
+            .filter(|found| found.friends.is_none())
+            .count();
+        let mut badges = vec![
+            kit::badge(
+                theme,
+                t(format!("{} matches", mutual.found.len())),
+                Tone::Plain,
+            ),
+            kit::badge(theme, t(format!("{} servers", scanned.len())), Tone::Quiet),
+            kit::badge(
+                theme,
+                t(format!("{} profiles known", mutual.profiles)),
+                Tone::Quiet,
+            ),
+        ];
+        if unknown > 0 {
+            badges.push(kit::badge(
+                theme,
+                t(format!("{unknown} without a profile")),
+                Tone::Warn,
+            ));
+        }
+        body = body.push(kit::card(
+            theme,
+            column![
+                form::note_in(
+                    t(format!(
+                        "{} matches in {}",
+                        mutual.found.len(),
+                        scanned.join(", ")
+                    )),
+                    theme.secondary,
+                ),
+                row(badges).spacing(8).wrap(),
+            ]
+            .spacing(10),
+        ));
+    }
+    let tab = Tab::ALL
+        .iter()
+        .position(|each| *each == mutual.tab)
+        .unwrap_or(0);
+    body = body.push(kit::tabs(
+        theme,
+        Tab::ALL.iter().map(|tab| tab.name().to_owned()).collect(),
+        tab,
+        |index| message(Event::Tab(index)),
+    ));
+    body = body.push(match mutual.tab {
+        Tab::Matches => matches(mutual, cx),
+        Tab::Runs => runs(mutual, cx),
+        Tab::Cache => cache(mutual, cx),
+    });
+    kit::panel(theme, body)
+}
+
+/// The live matches, a card each, or what to do for some.
+fn matches<'a>(mutual: &'a Mutual, cx: Ctx<'a>) -> Element<'a, Message> {
+    let theme = cx.look.theme;
+    if mutual.found.is_empty() {
+        return kit::empty(
+            cx.look,
+            Icon::Search,
+            if mutual.scanned.is_some() {
+                tr("No one shares more with you here yet")
+            } else {
+                tr("Run a scan to populate live matches")
+            },
+            tr(
+                "Matches appear here once Refresh from cache finds members with a mutual friend or another server in common.",
+            ),
+        );
+    }
+    let mut list = column![].spacing(10);
+    for found in mutual.found.iter().take(SHOWN) {
+        list = list.push(match_card(found, cx));
+    }
+    if mutual.found.len() > SHOWN {
+        list = list.push(form::note(
+            theme,
+            t(format!("{} more not shown.", mutual.found.len() - SHOWN)),
+        ));
+    }
+    list.into()
+}
+
+/// A match, as Kamidere's: avatar and name (a click opens their profile),
+/// the badges, the servers in common and the mutual friends, and Load
+/// profile.
+fn match_card<'a>(found: &'a Match, cx: Ctx<'a>) -> Element<'a, Message> {
+    let theme = cx.look.theme;
+    let load = message(Event::LoadProfile(found.guild.clone(), found.id.clone()));
+    let mut badges = vec![match &found.friends {
+        Some(friends) => kit::badge(theme, t(format!("{} mutual", friends.len())), Tone::Plain),
+        None => kit::badge(theme, tr("Profile not loaded"), Tone::Warn),
+    }];
+    if found.friend {
+        badges.push(kit::badge(theme, tr("Already your friend"), Tone::Quiet));
+    }
+    if found.bot {
+        badges.push(kit::badge(theme, tr("Bot"), Tone::Quiet));
+    }
+    let friends = match &found.friends {
+        Some(friends) if !friends.is_empty() => t(format!("Mutuals: {}", friends.join(", "))),
+        Some(_) => tr("No mutual friends").to_owned(),
+        None => tr("Mutual friends unknown until their profile is opened").to_owned(),
+    };
+    let identity = kit::clickable(
+        row![
+            cx.avatar(found.avatar.as_deref(), &found.name, 40.0, 20.0, 1.0),
+            column![
+                elide(found.name.as_str())
+                    .size(15)
+                    .font(BOLD)
+                    .color(theme.text),
+                text(found.id.as_str()).size(12).color(theme.muted),
+            ]
+            .spacing(2),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+        load.clone(),
+    );
+    kit::card(
+        theme,
+        column![
+            row![
+                iced::widget::container(identity).width(Length::Fill),
+                row(badges).spacing(6),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+            text(t(format!(
+                "Servers in common: {}",
+                found.servers.join(", ")
+            )))
+            .size(13)
+            .color(theme.secondary),
+            row![
+                text(friends)
+                    .size(13)
+                    .color(theme.muted)
+                    .width(Length::Fill),
+                action(
+                    theme,
+                    if found.friends.is_some() {
+                        tr("Open profile")
+                    } else {
+                        tr("Load profile")
+                    },
+                    Kind::Plain,
+                    Some(load),
+                )
+                .small(),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(8),
+    )
+}
+
+/// The run history, searched, the newest first.
+fn runs<'a>(mutual: &'a Mutual, cx: Ctx<'a>) -> Element<'a, Message> {
+    let theme = cx.look.theme;
+    let twelve_hour = cx.layout.prefs.twelve_hour_clock;
+    let found = mutual.runs_found();
+    let mut list = column![
+        row![
+            text(tr("Saved on this computer, for this account."))
+                .size(13)
+                .color(theme.muted)
+                .width(Length::Fill),
+            kit::chip(theme, t(format!("{} runs", mutual.runs.len())), false),
+        ]
+        .align_y(Alignment::Center),
+        kit::search(
+            cx.look,
+            RUNS_FIELD,
+            tr("Search history by server"),
+            &mutual.runs_query,
+            |query| message(Event::RunsQuery(query)),
+        ),
+    ]
+    .spacing(10);
+    if found.is_empty() {
+        list = list.push(kit::empty(
+            cx.look,
+            Icon::History,
+            if mutual.runs.is_empty() {
+                tr("No runs yet.")
+            } else {
+                tr("No saved runs match this filter")
+            },
+            tr("Each Refresh from cache is kept here."),
+        ));
+    }
+    for run in found {
+        list = list.push(kit::card(
+            theme,
+            row![
+                column![
+                    text(when(run.at, twelve_hour))
+                        .size(14)
+                        .font(BOLD)
+                        .color(theme.text),
+                    elide(run.servers.join(", ")).size(13).color(theme.muted),
+                ]
+                .spacing(2)
+                .width(Length::Fill),
+                kit::badge(theme, t(format!("{} matches", run.matches)), Tone::Plain),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        ));
+    }
+    list.into()
+}
+
+/// The profile cache: what each profile opened, or kept from before,
+/// said, the newest first.
+fn cache<'a>(mutual: &'a Mutual, cx: Ctx<'a>) -> Element<'a, Message> {
+    let theme = cx.look.theme;
+    let twelve_hour = cx.layout.prefs.twelve_hour_clock;
+    let mut list = column![
+        row![
+            text(tr(
+                "The mutuals each profile opened, or kept from before, said."
+            ))
+            .size(13)
+            .color(theme.muted)
+            .width(Length::Fill),
+            kit::chip(theme, t(format!("{} cached", mutual.profiles)), false),
+        ]
+        .align_y(Alignment::Center),
+        kit::search(
+            cx.look,
+            CACHE_FIELD,
+            tr("Search by name or id"),
+            &mutual.cache_query,
+            |query| message(Event::CacheQuery(query)),
+        ),
+    ]
+    .spacing(10);
+    if mutual.cache.is_empty() {
+        list = list.push(kit::empty(
+            cx.look,
+            Icon::User,
+            tr("No profiles yet"),
+            tr("Open a profile, or press Load profile on a match: what it says shows here."),
+        ));
+    }
+    for cached in &mutual.cache {
+        list = list.push(kit::card(
+            theme,
+            row![
+                cx.avatar(cached.avatar.as_deref(), &cached.name, 32.0, 16.0, 1.0),
+                column![
+                    elide(cached.name.as_str())
+                        .size(14)
+                        .font(BOLD)
+                        .color(theme.text),
+                    text(t(format!(
+                        "{} servers · {} mutual friends",
+                        cached.servers, cached.friends
+                    )))
+                    .size(12)
+                    .color(theme.muted),
+                ]
+                .spacing(2)
+                .width(Length::Fill),
+                kit::chip(theme, when(cached.at, twelve_hour), false),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        ));
+    }
+    list.into()
 }

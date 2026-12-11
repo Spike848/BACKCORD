@@ -3557,6 +3557,14 @@ pub enum Action {
         user: String,
         large: bool,
     },
+    /// Backy Scanner's Mutual Scanner: a match's Load profile, or a click
+    /// on their name: their profile opens large and is fetched, as a click
+    /// on a name does, in the server scanned (`guild`, by id) or outside
+    /// any. One request, made by the click.
+    ShowScannedProfile {
+        guild: Option<String>,
+        user: String,
+    },
     /// Ask Discord what a server's card shows, for the card an emoji of it
     /// opens: how many of its members are online, and whether Discover lists
     /// it. Nothing is asked twice for the same server.
@@ -6448,6 +6456,7 @@ impl Application {
                 vec![]
             }
             Action::ShowProfile { user, large } => self.show_profile(user, large),
+            Action::ShowScannedProfile { guild, user } => self.show_scanned_profile(guild, user),
             Action::ShowDmProfile(id) => self.show_dm_profile(id),
             Action::PreviewServer(server) => self.preview_server(server),
             Action::OpenServerTag(server) => self.open_server_tag(server),

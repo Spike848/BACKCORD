@@ -1,6 +1,7 @@
 //! Backy Scanner: its page under PLUGINS, in order; Presence Lab following
-//! people BACKCORD knows and keeping their sessions; Mutual Scanner reading
-//! only the cache; Send Trail's history
+//! people BACKCORD knows, picked from those it offers, and keeping their
+//! sessions, one already in voice at once; Mutual Scanner reading only the
+//! cache, its Load profile the one request; Send Trail's history
 //! searched and filtered; Purge selected keeping what Settings protect and
 //! handing the rest to the core's deletion, its card counting and
 //! cancelling; and Backy activity's clock by the Inbox with its popout.
@@ -25,7 +26,7 @@ const DAY: u64 = 24 * 60 * 60 * 1000;
 
 /// Settings on Backy Scanner, in a window tall enough for its page.
 fn open(app: &mut App) {
-    app.shell.frame.height = 4000.0;
+    app.shell.frame.height = 16000.0;
     window_bar::fit_window(app);
     let _ = app.update(Message::Settings(SettingsEvent::Open(
         Section::BackyScanner,
@@ -206,7 +207,7 @@ fn purge_selected_keeps_what_is_protected_and_deletes_the_rest() {
     );
     set(&mut app, Setting::Users("31".into()));
     backy(&mut app, Event::PickShown(true));
-    assert!(shows(&app, "3 selected"));
+    assert!(shows(&app, "3 SELECTED"));
     app.client.sent.clear();
     backy(&mut app, Event::Purge);
     assert_eq!(
@@ -357,6 +358,7 @@ fn presence_lab_follows_people_known_and_keeps_their_sessions_here() {
     );
     set(&mut app, Setting::Lab(true));
     app.client.sent.clear();
+    lab(&mut app, Lab::Adding(String::new()));
 
     lab(&mut app, Lab::Adding("12345".into()));
     lab(&mut app, Lab::Add);
@@ -364,11 +366,18 @@ fn presence_lab_follows_people_known_and_keeps_their_sessions_here() {
         &app,
         "BACKCORD doesn't know anyone with that ID yet: open their profile or a chat with them first."
     ));
-    lab(&mut app, Lab::Adding("3".into()));
-    lab(&mut app, Lab::Add);
-    assert!(shows(&app, "Added Cara."));
+    lab(&mut app, Lab::Adding(String::new()));
+    // The picker offers Dave, a friend, before anything is typed, and
+    // Cara, a member BACKCORD knows, for her name's start.
+    assert!(shows(&app, "SUGGESTIONS"));
+    assert!(shows(&app, "Dave"));
+    lab(&mut app, Lab::Adding("Ca".into()));
+    assert!(shows(&app, "MATCHES"));
     assert!(shows(&app, "Cara"));
-    assert!(shows(&app, "Active"));
+    assert!(shows(&app, "Member"));
+    lab(&mut app, Lab::Pick("3".into()));
+    assert!(shows(&app, "Added Cara."));
+    assert!(shows(&app, "ACTIVE"));
 
     // Add to Presence Lab, from Gus's menu, but not for Cara, followed.
     let rows = crate::backy::lab_rows(&app, "6");
@@ -389,9 +398,21 @@ fn presence_lab_follows_people_known_and_keeps_their_sessions_here() {
     };
     assert_eq!(followed(&app), ["3", "6"]);
 
+    // Dave, in Lounge since the data came, has his session at once.
+    lab(&mut app, Lab::Adding("dav".into()));
+    lab(&mut app, Lab::Add);
+    assert!(shows(&app, "Added Dave."));
+    assert!(
+        presence_lab::sessions()
+            .iter()
+            .any(|session| session.user == "4" && session.ongoing()),
+        "already in voice: open at once"
+    );
+    assert_eq!(followed(&app), ["3", "6", "4"]);
+
     // Cara, active, in voice is a session; Gus, paused, isn't.
     lab(&mut app, Lab::Toggle("6".into()));
-    assert!(shows(&app, "Paused"));
+    assert!(shows(&app, "PAUSED"));
     let lounge = Place {
         channel_id: "12".into(),
         server: "Test".into(),
@@ -409,7 +430,9 @@ fn presence_lab_follows_people_known_and_keeps_their_sessions_here() {
         now
     )));
     backy(&mut app, Event::Tick);
-    assert!(shows(&app, "Cara · Test › Lounge"));
+    assert!(shows(&app, "Test › Lounge"));
+    assert!(shows(&app, "Activity history"));
+    assert!(shows(&app, "Live cadence"));
 
     // A session written in by hand.
     lab(&mut app, Lab::ManualFor(0));
@@ -426,12 +449,23 @@ fn presence_lab_follows_people_known_and_keeps_their_sessions_here() {
     lab(&mut app, Lab::ManualNotes("practice".into()));
     lab(&mut app, Lab::AddSession);
     assert!(shows(&app, "Session added for Cara."));
-    assert!(shows(&app, "Cara · Test › Den"));
+    assert!(shows(&app, "Test › Den"));
     assert!(shows(&app, "2 sessions in 14 days"));
     lab(&mut app, Lab::Query("practice".into()));
-    assert_eq!(app.win.settings.get().unwrap().backy.lab.found().len(), 1);
+    let found = &app.win.settings.get().unwrap().backy.lab.found();
+    assert_eq!(found.len(), 1);
+    let manual = found[0].id;
     lab(&mut app, Lab::Query(String::new()));
+    lab(&mut app, Lab::RemoveSession(manual));
+    assert!(shows(&app, "1 sessions in 14 days"), "its Remove");
     assert!(app.client.sent.is_empty(), "Discord is asked nothing");
+    // The avatars shown are asked for as the member lists' are.
+    let pictures = crate::backy::pictures(&app);
+    for person in app.win.settings.get().unwrap().backy.lab.people() {
+        if let Some(avatar) = &person.avatar {
+            assert!(pictures.contains(avatar), "{}'s avatar", person.name);
+        }
+    }
 
     lab(&mut app, Lab::Clear);
     lab(&mut app, Lab::ConfirmClear(true));
@@ -493,8 +527,9 @@ fn mutual_scanner_lists_cached_members_with_mutuals_and_asks_discord_nothing() {
     );
     assert!(shows(&app, "2 matches in Test"));
     assert!(shows(&app, "Servers in common: Test, Elsewhere"));
-    assert!(shows(&app, "1 mutual friends: Dave"));
-    assert!(shows(&app, "Dave · Friend"));
+    assert!(shows(&app, "Mutuals: Dave"));
+    assert!(shows(&app, "1 mutual"));
+    assert!(shows(&app, "Already your friend"));
 
     set(&mut app, Setting::MutualSkipFriends(true));
     backy(&mut app, Event::Mutual(Mutual::Refresh));
@@ -506,5 +541,70 @@ fn mutual_scanner_lists_cached_members_with_mutuals_and_asks_discord_nothing() {
         (runs[0].servers.as_slice(), runs[0].matches),
         (&["Test".to_owned()][..], 1)
     );
-    assert!(shows(&app, "RUN HISTORY"));
+    let ran = runs.len();
+    backy(&mut app, Event::Mutual(Mutual::Tab(1)));
+    assert!(shows(&app, "Run history"));
+    assert!(shows(&app, "1 matches"));
+
+    // A profile that comes, Gus's here, fills the matches in by itself,
+    // with no run kept and nothing more asked.
+    app.client.sent.clear();
+    set(&mut app, Setting::MutualSkipFriends(false));
+    backcord_core::mutual_scanner::learn("6", Vec::new(), vec![("4".into(), "Dave".into())]);
+    backy(&mut app, Event::Tick);
+    assert!(scanner(&app).contains(&"Gus".to_owned()));
+    assert_eq!(
+        app.win.settings.get().unwrap().backy.mutual.runs().len(),
+        ran
+    );
+    assert!(
+        app.client
+            .sent
+            .iter()
+            .all(|command| matches!(command, Command::Discord(DiscordCommand::Pictures(_)))),
+        "no request of its own"
+    );
+    backy(&mut app, Event::Mutual(Mutual::Tab(2)));
+    assert!(shows(&app, "Profile cache"));
+    assert!(shows(&app, "0 servers · 1 mutual friends"));
+
+    // Load profile: that one person's profile opens and is fetched, the
+    // only request, made by the click.
+    app.client.app.state.preview = false;
+    backy(
+        &mut app,
+        Event::Mutual(Mutual::LoadProfile("10".into(), "3".into())),
+    );
+    let asked: Vec<&Command> = app
+        .client
+        .sent
+        .iter()
+        .filter(|command| !matches!(command, Command::Discord(DiscordCommand::Pictures(_))))
+        .collect();
+    let profiles = asked
+        .iter()
+        .filter(|command| {
+            matches!(
+                command,
+                Command::Discord(DiscordCommand::Profile { room, user, .. })
+                    if room == "discord:10:0" && user == "3"
+            )
+        })
+        .count();
+    assert_eq!(profiles, 1, "one profile request, made by the click");
+    // Anything else is what the full profile opened asks of its own, as it
+    // does from a click on a name: Cara's activity tab, nobody else's.
+    assert!(asked.iter().all(|command| matches!(
+        command,
+        Command::Discord(DiscordCommand::Profile { user, .. })
+            | Command::Discord(DiscordCommand::ProfileRecent { user })
+            if user == "3"
+    )));
+    assert!(
+        app.client
+            .state()
+            .profile
+            .as_ref()
+            .is_some_and(|view| view.large)
+    );
 }

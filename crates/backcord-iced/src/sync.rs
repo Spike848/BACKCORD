@@ -1419,6 +1419,7 @@ impl App {
             .chain(crate::settings::voice::entrance_pictures(self))
             .chain(crate::settings::blocked_pictures(self))
             .chain(crate::settings::app_pictures(self))
+            .chain(crate::backy::pictures(self))
             .chain(
                 self.win
                     .settings

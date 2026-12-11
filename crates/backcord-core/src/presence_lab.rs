@@ -5,9 +5,14 @@
 //! they're seen in a voice channel (the voice states every snapshot holds,
 //! VOICE_STATE_UPDATE's) is a session with its server, channel, start and
 //! length; with "Log presence changes" on, each status they change to and
-//! each activity they start (the PRESENCE_UPDATE the gateway delivers) is
-//! one too. Sessions can also be written in by hand. Nothing is asked of
-//! Discord for it: no profile, no member list, no request of its own.
+//! each activity they start is one too: the presences the gateway delivers
+//! as a session starts (READY_SUPPLEMENTAL's, GUILD_CREATE's, a member
+//! list's) as well as each PRESENCE_UPDATE after, all heard through
+//! `backcord_discord::sightings::on_saw`. Someone already in voice when
+//! the data comes, or when they're followed or made active, has their
+//! session opened then ([`catch_up`]). Sessions can also be written in by
+//! hand. Nothing is asked of Discord for it: no profile, no member list,
+//! no request of its own.
 //!
 //! The lab lives in memory, up to [`MOST`] sessions, and on disk encrypted
 //! for the login (`backcord_discord::cache::presence_lab`); it is never
@@ -17,7 +22,7 @@
 use std::{
     collections::HashMap,
     sync::{
-        Mutex, PoisonError,
+        Arc, Mutex, PoisonError, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
@@ -303,6 +308,13 @@ impl Lab {
         logged
     }
 
+    /// Takes out the session `id`, as its Remove on the page does.
+    pub fn remove_session(&mut self, id: u64) -> bool {
+        let before = self.sessions.len();
+        self.sessions.retain(|session| session.id != id);
+        self.sessions.len() != before
+    }
+
     /// Adds a session written in by hand for `user`, followed: none for
     /// someone who isn't.
     pub fn add_manual(&mut self, user: &str, manual: Manual) -> Option<u64> {
@@ -317,6 +329,31 @@ impl Lab {
             notes: manual.notes.trim().to_owned(),
             ..Session::default()
         }))
+    }
+
+    /// Takes in where each active person followed is in voice at `at`, as
+    /// `snapshot` says, whenever its voice states came: someone there
+    /// already has their session opened; whether any was logged.
+    pub fn in_voice(&mut self, snapshot: &Snapshot, at: u64) -> bool {
+        if snapshot.status != backcord_discord::service::Status::Online {
+            return false;
+        }
+        let active: Vec<String> = self
+            .people
+            .iter()
+            .filter(|person| person.active)
+            .map(|person| person.id.clone())
+            .collect();
+        if active.is_empty() {
+            return false;
+        }
+        let places = places(snapshot, &active);
+        // Each is taken in, whether those before logged or not.
+        active
+            .iter()
+            .filter(|user| self.voice(user, places.get(*user), at))
+            .count()
+            > 0
     }
 
     /// [`cadence`] of `user`'s sessions.
@@ -432,6 +469,14 @@ pub fn places(snapshot: &Snapshot, users: &[String]) -> HashMap<String, Place> {
 /// first activity they're doing beyond a custom status.
 pub fn presence_of(data: &Value) -> Option<(&str, &str, Option<&str>)> {
     let user = data["user"]["id"].as_str().filter(|id| !id.is_empty())?;
+    let (status, activity) = presence_parts(data);
+    Some((user, status, activity))
+}
+
+/// What a presence says, whoever's it is: the status, and the first
+/// activity beyond a custom status. READY_SUPPLEMENTAL's name their user
+/// apart, as `user_id`.
+pub fn presence_parts(data: &Value) -> (&str, Option<&str>) {
     let status = data["status"].as_str().unwrap_or_default();
     let activity = data["activities"]
         .as_array()
@@ -439,7 +484,25 @@ pub fn presence_of(data: &Value) -> Option<(&str, &str, Option<&str>)> {
         .flatten()
         .find(|activity| activity["type"].as_u64() != Some(4))
         .and_then(|activity| activity["name"].as_str());
-    Some((user, status, activity))
+    (status, activity)
+}
+
+/// Someone BACKCORD already knows, as Presence Lab's picker offers them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Known {
+    pub id: String,
+    pub name: String,
+    pub avatar: Option<String>,
+    pub from: KnownFrom,
+}
+
+/// Where the picker knows someone from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KnownFrom {
+    Friend,
+    Dm,
+    #[default]
+    Member,
 }
 
 /// The lab, and whose it is: the account it was read from disk for.
@@ -457,6 +520,18 @@ static SAVING: AtomicBool = AtomicBool::new(false);
 static ON: AtomicBool = AtomicBool::new(false);
 /// The account whose lab was asked to be read.
 static ASKED: Mutex<Option<String>> = Mutex::new(None);
+/// The last snapshot taken in, while the core holds it: [`catch_up`]
+/// reads where people are in voice from it.
+static LAST: Mutex<Option<Weak<Snapshot>>> = Mutex::new(None);
+/// The presences heard before the lab was read from disk, the latest of
+/// each person, with when: they're taken in once it is.
+static EARLY: Mutex<Option<HashMap<String, Heard>>> = Mutex::new(None);
+/// The most people [`EARLY`] holds; past it, the rest wait for their
+/// next change.
+const EARLY_MOST: usize = 20_000;
+
+/// A presence heard: status, activity, when.
+type Heard = (String, Option<String>, u64);
 
 fn with<T>(act: impl FnOnce(&mut Lab) -> T) -> T {
     let mut store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
@@ -476,9 +551,12 @@ pub fn on() -> bool {
 /// switches do. Off, the voice sessions going on end.
 pub fn set(on: bool, presence: bool) {
     let was = ON.swap(on, Ordering::Relaxed);
-    backcord_discord::live_watch::on_presence((on && presence).then_some(heard as fn(&Value)));
+    backcord_discord::sightings::on_saw((on && presence).then_some(saw as fn(&str, &Value)));
     if was && !on && with(|lab| lab.end_voice(None, crate::clock::now_ms())) {
         changed();
+    }
+    if on && !was {
+        catch_up();
     }
 }
 
@@ -516,54 +594,95 @@ pub fn clear() {
 }
 
 /// Takes in a Discord snapshot: where each active person followed is in
-/// voice. It reads the voice states the snapshot already holds.
-pub fn observe(snapshot: &Snapshot) {
+/// voice. It reads the voice states the snapshot already holds, those of
+/// READY and GUILD_CREATE as well as the changes since.
+pub fn observe(snapshot: &Arc<Snapshot>) {
+    *LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::downgrade(snapshot));
     if !on() {
         return;
     }
     if let Some(me) = snapshot.user_id.as_deref() {
         read(me);
     }
-    if snapshot.status != backcord_discord::service::Status::Online {
+    in_voice(snapshot);
+}
+
+/// Opens the session of each active person followed already in voice, as
+/// the last snapshot says, and ends those of whoever left: as the lab is
+/// read from disk, turned on, or someone is followed or made active, with
+/// no need to wait for the next change.
+pub fn catch_up() {
+    if !on() {
         return;
     }
-    let active: Vec<String> = with(|lab| {
-        lab.people
-            .iter()
-            .filter(|person| person.active)
-            .map(|person| person.id.clone())
-            .collect()
-    });
-    if active.is_empty() {
-        return;
+    let last = LAST
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .and_then(Weak::upgrade);
+    if let Some(snapshot) = last {
+        in_voice(&snapshot);
     }
-    let places = places(snapshot, &active);
+}
+
+/// Takes in where each active person followed is in voice, as `snapshot`
+/// says: the core hands it the snapshot it holds as someone is followed
+/// or made active, so their session opens at once. The window asks only
+/// while its Settings have the lab on.
+pub fn take_in(snapshot: &Snapshot) {
+    in_voice(snapshot);
+}
+
+/// Where each active person followed is in voice, as `snapshot` says.
+fn in_voice(snapshot: &Snapshot) {
     let now = crate::clock::now_ms();
-    let logged = with(|lab| {
-        // Each is taken in, whether those before logged or not.
-        active
-            .iter()
-            .filter(|user| lab.voice(user, places.get(*user), now))
-            .count()
-            > 0
-    });
+    if with(|lab| lab.in_voice(snapshot, now)) {
+        changed();
+    }
+}
+
+/// A presence the gateway sent, of `user`, while presence changes are
+/// logged: one a session starts with, or a PRESENCE_UPDATE. Before the
+/// lab is read from disk, the latest of each person waits in [`EARLY`].
+fn saw(user: &str, data: &Value) {
+    if !on() || user.is_empty() {
+        return;
+    }
+    let (status, activity) = presence_parts(data);
+    let now = crate::clock::now_ms();
+    let logged = {
+        let mut store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+        let store = store.get_or_insert_with(|| Store {
+            lab: Lab::default(),
+            owner: None,
+        });
+        if store.owner.is_none() && cache::keeps_files() {
+            let mut early = EARLY.lock().unwrap_or_else(PoisonError::into_inner);
+            let early = early.get_or_insert_with(HashMap::new);
+            if early.len() < EARLY_MOST || early.contains_key(user) {
+                early.insert(
+                    user.to_owned(),
+                    (status.to_owned(), activity.map(str::to_owned), now),
+                );
+            }
+            false
+        } else {
+            store.lab.presence(user, status, activity, now)
+        }
+    };
     if logged {
         changed();
     }
 }
 
-/// A PRESENCE_UPDATE as the gateway sent it, while presence changes are
-/// logged.
-fn heard(data: &Value) {
-    if !on() {
-        return;
+/// Takes the presences heard before the lab was read into `lab`: only
+/// those of the active people followed are logged.
+fn take_early(lab: &mut Lab, early: HashMap<String, Heard>) -> bool {
+    let mut logged = false;
+    for (user, (status, activity, at)) in early {
+        logged |= lab.presence(&user, &status, activity.as_deref(), at);
     }
-    let Some((user, status, activity)) = presence_of(data) else {
-        return;
-    };
-    if with(|lab| lab.presence(user, status, activity, crate::clock::now_ms())) {
-        changed();
-    }
+    logged
 }
 
 /// Reads the lab kept for `me` once, off the window's thread.
@@ -600,8 +719,17 @@ fn load(me: &str) {
             }
         }
         store.owner = Some(me.to_owned());
+        let early = EARLY
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .unwrap_or_default();
+        if take_early(&mut store.lab, early) {
+            changed();
+        }
     }
     VERSION.fetch_add(1, Ordering::Relaxed);
+    catch_up();
 }
 
 fn changed() {
@@ -757,6 +885,10 @@ mod tests {
         assert_eq!(lab.found("met").len(), 1);
         assert_eq!(lab.found("person 1").len(), 1, "by their name");
         assert!(lab.found("nowhere").is_empty());
+        let id = lab.sessions[0].id;
+        assert!(lab.remove_session(id));
+        assert!(!lab.remove_session(id), "once");
+        assert!(lab.sessions.is_empty());
     }
 
     #[test]
@@ -789,14 +921,80 @@ mod tests {
     }
 
     #[test]
-    fn places_come_from_the_voice_states_a_snapshot_holds() {
+    fn presences_heard_before_the_lab_was_read_are_taken_in_for_the_active() {
+        let mut lab = Lab::default();
+        lab.follow(person("1", true));
+        lab.follow(person("2", false));
+        let early = HashMap::from([
+            (
+                "1".to_owned(),
+                ("idle".to_owned(), Some("Chess".to_owned()), 7),
+            ),
+            ("2".to_owned(), ("dnd".to_owned(), None, 7)),
+            ("3".to_owned(), ("online".to_owned(), None, 7)),
+        ]);
+        assert!(take_early(&mut lab, early));
+        let logged: Vec<(&str, &str, u64)> = lab
+            .sessions
+            .iter()
+            .map(|session| {
+                (
+                    session.user.as_str(),
+                    session.detail.as_str(),
+                    session.start,
+                )
+            })
+            .collect();
+        assert_eq!(logged, [("1", "idle", 7), ("1", "Chess", 7)]);
+        // READY_SUPPLEMENTAL's presences name their user apart.
+        let merged = json!({"user_id": "1", "status": "online", "activities": []});
+        assert_eq!(presence_parts(&merged), ("online", None));
+    }
+
+    #[test]
+    fn someone_already_in_voice_when_the_data_comes_has_a_session_at_once() {
         let server = backcord_discord::ready::server(&json!({
             "id": "10", "properties": {"name": "Test"},
             "channels": [{"id": "12", "type": 2, "name": "Lounge", "position": 0}],
         }))
         .unwrap();
-        let in_voice = |user: &str| VoiceMember {
-            user_id: user.into(),
+        // In voice already as READY came: the snapshot holds it.
+        let snapshot = Snapshot {
+            status: backcord_discord::service::Status::Online,
+            servers: vec![backcord_discord::marked::MarkedServer {
+                server: Arc::new(server),
+                marks: Arc::default(),
+            }],
+            voice: HashMap::from([(
+                "12".to_owned(),
+                vec![VoiceMember {
+                    user_id: "1".into(),
+                    ..voice_member()
+                }],
+            )]),
+            ..Default::default()
+        };
+        let mut lab = Lab::default();
+        assert!(!lab.in_voice(&snapshot, 1_000), "no one followed yet");
+        lab.follow(person("1", true));
+        assert!(lab.in_voice(&snapshot, 2_000), "followed: open at once");
+        assert!(!lab.in_voice(&snapshot, 3_000), "once");
+        let session = &lab.sessions[0];
+        assert_eq!(
+            (session.place(), session.start),
+            ("Test › Lounge".to_owned(), 2_000)
+        );
+        assert!(session.ongoing());
+        let offline = Snapshot {
+            status: backcord_discord::service::Status::Connecting,
+            ..Default::default()
+        };
+        assert!(!lab.in_voice(&offline, 4_000), "not before it's online");
+    }
+
+    fn voice_member() -> VoiceMember {
+        VoiceMember {
+            user_id: String::new(),
             name: String::new(),
             avatar: String::new(),
             muted: false,
@@ -811,6 +1009,19 @@ mod tests {
             tag: None,
             style: None,
             color: None,
+        }
+    }
+
+    #[test]
+    fn places_come_from_the_voice_states_a_snapshot_holds() {
+        let server = backcord_discord::ready::server(&json!({
+            "id": "10", "properties": {"name": "Test"},
+            "channels": [{"id": "12", "type": 2, "name": "Lounge", "position": 0}],
+        }))
+        .unwrap();
+        let in_voice = |user: &str| VoiceMember {
+            user_id: user.into(),
+            ..voice_member()
         };
         let snapshot = Snapshot {
             servers: vec![backcord_discord::marked::MarkedServer {

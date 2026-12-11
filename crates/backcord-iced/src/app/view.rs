@@ -464,7 +464,7 @@ impl App {
         if let Some(dialog) = crate::larpcord::view(&self.larpcord, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::LarpCord), dialog));
         }
-        if let Some(dialog) = crate::backy::popout_view(self.backy_activity, self.ctx()) {
+        if let Some(dialog) = crate::backy::popout_view(self) {
             layers = layers.push(self.popup(L(Layer::BackyActivity), dialog));
         }
         if let Some(dialog) = crate::mq8b::view(&self.mq8b, self.ctx()) {

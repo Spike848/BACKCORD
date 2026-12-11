@@ -701,6 +701,10 @@ impl Tracker {
                 for member in data["members"].as_array().into_iter().flatten() {
                     self.learn_member(&server.id, member);
                 }
+                // The presences it comes with, for whoever hears them all.
+                for presence in data["presences"].as_array().into_iter().flatten() {
+                    crate::sightings::saw(presence["user"]["id"].as_str(), presence);
+                }
                 let mut server = server;
                 if let Some(known) = self.servers.iter().find(|known| known.id == server.id) {
                     server.keep_names(known);

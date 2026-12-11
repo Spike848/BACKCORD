@@ -28,6 +28,21 @@ fn seen() -> std::sync::MutexGuard<'static, HashMap<String, Doing>> {
 /// whether they still are: Last Online's, kept while BACKCORD runs.
 static ONLINE: LazyLock<Mutex<HashMap<String, (bool, u64)>>> = LazyLock::new(Mutex::default);
 
+/// What else hears each presence seen, by user id, as it came: Backy
+/// Scanner's Presence Lab, while it logs presence changes. It hears those
+/// a session starts with (READY_SUPPLEMENTAL's, GUILD_CREATE's, a member
+/// list's) as well as each PRESENCE_UPDATE.
+/// What hears each presence seen, as `on_saw` set it.
+type Hears = fn(&str, &Value);
+static ON_SAW: std::sync::RwLock<Option<Hears>> = std::sync::RwLock::new(None);
+
+/// What hears each presence seen: none stops it.
+pub fn on_saw(hook: Option<fn(&str, &Value)>) {
+    *ON_SAW
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = hook;
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -80,6 +95,12 @@ pub(crate) fn saw(user: Option<&str>, presence: &Value) {
         return;
     };
     saw_status(user, presence["status"].as_str(), now_ms());
+    if let Some(hook) = *ON_SAW
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    {
+        hook(user, presence);
+    }
     let line = crate::member_list::activity(&presence["activities"]);
     let activities = crate::activity::activities(&presence["activities"]);
     let mut seen = seen();
@@ -117,6 +138,24 @@ mod tests {
         assert_eq!(activities.len(), 1);
         saw(Some("sightings-1"), &json!({"activities": []}));
         assert!(of("sightings-1").is_none());
+    }
+
+    #[test]
+    fn what_hears_presences_hears_each_one_seen() {
+        static HEARD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        fn hear(user: &str, presence: &Value) {
+            if user.starts_with("sightings-hook") {
+                HEARD.lock().unwrap().push(format!(
+                    "{user} {}",
+                    presence["status"].as_str().unwrap_or_default()
+                ));
+            }
+        }
+        on_saw(Some(hear));
+        saw(Some("sightings-hook-1"), &json!({"status": "idle"}));
+        on_saw(None);
+        saw(Some("sightings-hook-1"), &json!({"status": "dnd"}));
+        assert_eq!(*HEARD.lock().unwrap(), ["sightings-hook-1 idle"]);
     }
 
     #[test]

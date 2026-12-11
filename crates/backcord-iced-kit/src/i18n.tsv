@@ -10299,3 +10299,121 @@ Server name	Nome del server
 Channel name	Nome del canale
 Length in minutes	Durata in minuti
 Start, dd/mm/yyyy hh:mm (empty for now)	Inizio, gg/mm/aaaa hh:mm (vuoto per adesso)
+Kamidere tools	Strumenti Kamidere
+Outbound history	Cronologia in uscita
+Recording	Registrazione
+What is recorded, and what a purge never touches.	Cosa viene registrato e cosa un'eliminazione non tocca mai.
+Only this account's own messages, on this computer, sealed for the login.	Solo i messaggi di questo account, su questo computer, cifrati per il login.
+Purge target	Cosa eliminare
+Pick what you sent and delete it from Discord, one at a time; what Settings protect stays.	Scegli ciò che hai inviato ed eliminalo da Discord, uno alla volta; ciò che le Impostazioni proteggono resta.
+Search messages, channels, servers or media	Cerca messaggi, canali, server o media
+Type	Tipo
+Period	Periodo
+No saved sends yet	Ancora nessun invio salvato
+No results match this view	Nessun risultato per questa vista
+Running	In corso
+Failed	Non riuscito
+Cancelled	Annullato
+{} tracked	{} registrati
+{} visible	{} visibili
+{} DM threads known	{} conversazioni DM note
+{} entries	{} voci
+Local follow log	Registro locale di chi segui
+A dashboard of the people you follow and the voice time BACKCORD sees of them, from what Discord already sends it. The lab stays on this computer and is never uploaded.	Una dashboard delle persone che segui e del tempo in vocale che BACKCORD vede di loro, da ciò che Discord gli manda già. Il lab resta su questo computer e non viene mai caricato.
+Live cadence	Cadenza dal vivo
+Voice time logged today, against the busiest day of the last two weeks.	Il tempo in vocale registrato oggi, rispetto al giorno più intenso delle ultime due settimane.
+No sessions yet	Ancora nessuna sessione
+Observed time	Tempo osservato
+Weekly sessions	Sessioni della settimana
+Average length	Durata media
+Across the sessions with a length	Tra le sessioni con una durata
+People followed	Persone seguite
+Lab readiness	Prontezza del lab
+Setup score	Punteggio di configurazione
+Coverage	Copertura
+Active people seen this week	Persone attive viste questa settimana
+Session load	Carico di sessioni
+Against a 4 h weekly ceiling	Rispetto a un tetto settimanale di 4 h
+Weekly activity	Attività settimanale
+The last seven days of logged minutes.	Gli ultimi sette giorni di minuti registrati.
+Seen most	Visti di più
+This week's sessions, by person.	Le sessioni di questa settimana, per persona.
+No one seen this week	Nessuno visto questa settimana
+Sessions logged show here.	Le sessioni registrate compaiono qui.
+Yesterday	Ieri
+Activity history	Cronologia delle attività
+Search people, servers, channels or notes	Cerca persone, server, canali o note
+Follow someone and keep the lab on: their time in voice shows here.	Segui qualcuno e tieni acceso il lab: il suo tempo in vocale compare qui.
+Broaden the search.	Allarga la ricerca.
+No notes for this session.	Nessuna nota per questa sessione.
+Lab settings	Impostazioni del lab
+What the lab logs. Nothing is asked of Discord for it.	Cosa registra il lab. A Discord non viene chiesto nulla.
+Also logs each status they change to and each activity they start, as the gateway already delivers them, those it sends as you connect included.	Registra anche ogni stato in cui passa e ogni attività che inizia, come il gateway li consegna già, compresi quelli che manda alla connessione.
+No requests and no uploads: the lab is a local record of what this client already receives.	Nessuna richiesta e nessun caricamento: il lab è un registro locale di ciò che questo client riceve già.
+DM	DM
+Pick someone BACKCORD already knows: a friend, a DM, or anyone the member lists, messages and voice channels named.	Scegli qualcuno che BACKCORD conosce già: un amico, un DM, o chiunque sia comparso negli elenchi dei membri, nei messaggi e nei canali vocali.
+Name or user ID	Nome o ID utente
+Type a name or a user ID	Scrivi un nome o un ID utente
+Suggestions	Suggerimenti
+Matches	Corrispondenze
+No one followed yet	Non segui ancora nessuno
+Session logger	Registro delle sessioni
+Write in a session you saw yourself; it counts like the others.	Scrivi una sessione che hai visto tu; conta come le altre.
+Local timeline	Cronologia locale
+{} active	{} attive
+{} sessions	{} sessioni
+{} this week	{} questa settimana
+Last session {}	Ultima sessione {}
+{} people seen this week	{} persone viste questa settimana
+{} total	{} in totale
+{} stored	{} salvate
+Live matches	Corrispondenze dal vivo
+Run history	Cronologia delle analisi
+Profile cache	Cache dei profili
+Cache-only sweep	Analisi solo dalla cache
+Match mode	Modalità
+Any mutual	Qualsiasi in comune
+Selected servers	Server scelti
+Saved runs	Analisi salvate
+Profiles known	Profili noti
+Server scope	Server da analizzare
+Pick the servers whose cached members are checked for a mutual friend or another server in common.	Scegli i server i cui membri in cache vengono controllati per un amico o un altro server in comune.
+Select visible	Seleziona visibili
+Filter servers by name or id	Filtra i server per nome o ID
+Only the members BACKCORD already holds are read.	Vengono letti solo i membri che BACKCORD ha già.
+Join or open a server and it shows here.	Entra in un server o aprilo e compare qui.
+No servers match this filter.	Nessun server corrisponde a questo filtro.
+Live run	Analisi dal vivo
+Refresh from cache builds the list at once from memory; open a match's profile to learn its mutual friends.	Aggiorna dalla cache crea subito l'elenco dalla memoria; apri il profilo di una corrispondenza per conoscerne gli amici in comune.
+Also learns the mutuals of every profile opened while it's on, and of those BACKCORD kept from before.	Impara anche ciò che hai in comune da ogni profilo aperto mentre è acceso, e da quelli che BACKCORD aveva già conservato.
+Leave off if you only care about people.	Lascialo spento se ti interessano solo le persone.
+Useful if you only want people who aren't your friends yet.	Utile se vuoi solo persone che non sono ancora tuoi amici.
+No one shares more with you here yet	Qui nessuno ha ancora altro in comune con te
+Run a scan to populate live matches	Avvia un'analisi per riempire le corrispondenze
+Matches appear here once Refresh from cache finds members with a mutual friend or another server in common.	Le corrispondenze compaiono qui quando Aggiorna dalla cache trova membri con un amico o un altro server in comune.
+Profile not loaded	Profilo non caricato
+Already your friend	Già tuo amico
+Open profile	Apri profilo
+Load profile	Carica profilo
+Saved on this computer, for this account.	Salvate su questo computer, per questo account.
+Search history by server	Cerca nella cronologia per server
+No saved runs match this filter	Nessuna analisi salvata corrisponde a questo filtro
+Each Refresh from cache is kept here.	Ogni Aggiorna dalla cache viene conservato qui.
+The mutuals each profile opened, or kept from before, said.	Ciò che ogni profilo aperto, o conservato da prima, dice di avere in comune.
+Search by name or id	Cerca per nome o ID
+No profiles yet	Ancora nessun profilo
+Open a profile, or press Load profile on a match: what it says shows here.	Apri un profilo, o premi Carica profilo su una corrispondenza: ciò che dice compare qui.
+{} servers	{} server
+{} profiles known	{} profili noti
+{} without a profile	{} senza profilo
+{} mutual	{} in comune
+Mutuals: {}	In comune: {}
+{} runs	{} analisi
+{} cached	{} in cache
+{} servers · {} mutual friends	{} server · {} amici in comune
+Server label	Nome del server
+Voice channel	Canale vocale
+Started at	Inizio
+Duration (min)	Durata (min)
+Protected DM channels	Canali DM protetti
+Protected DM users	Utenti DM protetti

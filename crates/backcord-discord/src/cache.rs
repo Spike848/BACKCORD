@@ -1614,6 +1614,33 @@ pub(crate) fn profile(guild: &str, user: &str) -> Option<Profile> {
     Some(profile)
 }
 
+/// Each profile kept for this login, outside any server or in one, with
+/// the user it is of: what Mutual Scanner reads profiles opened before it
+/// was on from. It reads the disk, so it's called off the window's thread;
+/// reading doesn't make a profile kept longer.
+pub fn kept_profiles(mut each: impl FnMut(&str, Profile)) {
+    let Some(entries) = profiles_directory().and_then(|folder| std::fs::read_dir(folder).ok())
+    else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let Some(stem) = name.strip_suffix(".json") else {
+            continue;
+        };
+        let user = stem.split_once('-').map_or(stem, |(user, _)| user);
+        if user.is_empty() || !user.bytes().all(|byte| byte.is_ascii_digit()) {
+            continue;
+        }
+        if let Some(profile) = read_sealed::<Profile>(&path, "a saved Discord profile") {
+            each(user, profile);
+        }
+    }
+}
+
 /// Keeps a user's profile as [`profile`] reads it. It writes to disk, so the
 /// async side calls it off its threads.
 pub(crate) fn save_profile(guild: &str, user: &str, profile: &Profile) {
@@ -2175,6 +2202,14 @@ mod tests {
         assert_eq!(profile(crate::ready::PRIVATE, "2"), Some(bob("Bob")));
         assert_eq!(profile("11", "2"), None);
         assert_eq!(profile("10", "../2"), None);
+        let mut kept: Vec<(String, String)> = Vec::new();
+        kept_profiles(|user, profile| kept.push((user.to_owned(), profile.name)));
+        kept.sort();
+        assert_eq!(
+            kept,
+            [("2".into(), "Bob".into()), ("2".into(), "Bobby".into())],
+            "each kept profile, with whose it is"
+        );
 
         // The favourite GIFs.
         assert_eq!(favorite_gifs(), None);

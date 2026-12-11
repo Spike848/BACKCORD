@@ -1764,44 +1764,75 @@ core's `application/delete_all.rs` the dialog and the counts.
 ## Backy Scanner: Presence Lab, Mutual Scanner, Send Trail
 
 Settings › PLUGINS › **Backy Scanner** gathers the tools ported from
-Illegalcord's Kamidere, in this order on its page: Presence Lab, Mutual
-Scanner and Send Trail. Each is off unless turned on, works only from what
-Discord already sends this client in normal use, makes no request of its
-own (no profile fetch, no member list request, no loop over members) and
-keeps what it finds on this computer, sealed for the login; nothing is
-uploaded.
+Illegalcord's Kamidere, in this order on its page: its own hero, Presence
+Lab, Mutual Scanner and Send Trail. Each is off unless turned on, works
+only from what Discord already sends this client in normal use and keeps
+what it finds on this computer, sealed for the login; nothing is uploaded.
+None makes a request of its own: no member list request, no cache warmup,
+no loop over members' profiles. The one request on the page is Mutual
+Scanner's **Load profile**, one profile, made by the user's click.
+
+Each tool is laid out as Kamidere's dashboards (`backy/kit.rs`), in
+BACKCORD's theme colours where Kamidere uses Discord's: a hero card with
+the brand's mark, its title, subtitle, what it does and its tags; then
+panels (rounded 14, a faint edge) with a head and copy, stat tiles, bar
+gauges, chips in small capitals, badges by tone, cards per person, match
+or run, search boxes, tabs and a green run button. The avatars and server
+icons the page shows are asked for as the member lists' are
+(`backy::pictures`, in `App::pictures_shown`).
 
 **Presence Lab** (`backcord_core::presence_lab`, the page's
-`backy/lab.rs`) keeps a list of people this account chose to follow, added
-by user id among those BACKCORD already knows (`Application::known_user`:
-a member list, a message, a voice channel, or the names the gateway
-taught) or from a person's menu, **Add to Presence Lab**; each with their
-name, avatar, notes and an Active/Paused switch. While it's on and a
-person is active, `Application::show_snapshot` hands it each snapshot, and
-each stretch they're in a voice channel, as the snapshot's voice states
-(GUILD_CREATE's and VOICE_STATE_UPDATE's) say, is a session: server,
-channel, start and length; pausing, unfollowing or turning it off ends the
-one going on. With **Log presence changes** on, `live_watch::on_presence`
-hands it each PRESENCE_UPDATE, and each status a person changes to and each
-activity they start is one too. Sessions can be written in by hand (server
-and channel names, start, length, notes). The page shows each person's
-cadence strip, their sessions per day over the last 14 days, a searchable
-history, and **Clear local lab**. It lives in `discord-presence-lab.json`,
-at most 20,000 sessions. Kamidere's operators and its entry delay, jitter
-and dwell settings, for orchestrating several accounts, aren't ported.
+`backy/lab.rs`) keeps a list of people this account chose to follow, each
+with their name, avatar, notes and an Active/Paused switch. They're added
+from a picker of the people BACKCORD knows
+(`Application::known_people`: friends first, then DMs, then, as a name
+is typed, the members, messages and voice channels named), by a typed
+user id (`Application::known_user`), or from a person's menu, **Add to
+Presence Lab**. While it's on and a person is active,
+`Application::show_snapshot` hands it each snapshot, and each stretch
+they're in a voice channel, as the snapshot's voice states (READY's,
+GUILD_CREATE's, passive updates' and VOICE_STATE_UPDATE's) say, is a
+session: server, channel, start and length. Someone already in voice when
+the data comes, or when followed or made active, has their session opened
+at once (`presence_lab::catch_up`, `Application::presence_lab_catch_up`).
+Pausing, unfollowing or turning it off ends the one going on. With **Log
+presence changes** on, `backcord_discord::sightings::on_saw` hands it every
+presence the gateway delivers, those of READY_SUPPLEMENTAL and GUILD_CREATE
+at connect time included, and each status a person changes to and each
+activity they start is one too; those heard before the lab is read are
+kept and taken in once it is. Sessions can be written in by hand (server
+and channel names, start, length, notes) and removed. The page goes: hero
+(people, active, sessions, this week), the live cadence strip (today
+against the busiest day), four tiles (observed time, weekly sessions,
+average length, people followed), three gauges (readiness, coverage,
+session load), the week's strip beside who was seen most, the activity
+history searched and grouped by day, Lab settings with **Clear local
+lab**, the people followed with their 14-day strips, and the session
+logger. It lives in `discord-presence-lab.json`, at most 20,000 sessions.
+Kamidere's operators and its entry delay, jitter, dwell and neutral
+profile settings, for orchestrating several accounts, aren't ported.
 
 **Mutual Scanner** (`backcord_core::mutual_scanner`, `backy/mutual.rs`)
 lists, for the servers chosen, the members BACKCORD already holds
 (`Names::known_members`, as Mutual Server Members reads them) who share
 another server or a mutual friend with this account: the servers each is
 known in (`Names::servers_of`), the friends list, and the mutual servers
-and friends of each profile opened while it's on (`learn_mutuals` in
-`application/profiles.rs`, from the profile Discord already sent for the
-card). Each match shows name, avatar, servers in common, mutual friends
-with their names once their profile was opened, and Bot and Friend; bots
-are left out and friends kept unless the options say otherwise.
-**Refresh from cache** rebuilds the list at once from memory; each run
-(when, servers, matches) is kept, with what profiles said, in
+and friends of every profile fetched while it's on (`learn_mutuals` in
+`application/profiles.rs`) and of the profiles BACKCORD kept from before
+(`cache::kept_profiles`, read once as the account's data comes). Its page
+goes: hero (match mode, selected servers, saved runs, profiles known);
+**Server scope**, the servers filtered by name or id, each chosen or not,
+with Select visible and Clear; **Live run**, its switch, Include bots and
+Skip existing friends, **Refresh from cache** (rebuilds the list at once
+from memory), Clear scanner data and the last run's badges; then three
+tabs. **Live matches**: a card each, avatar and name, "N mutual" or
+Profile not loaded, Already your friend, Bot, the servers in common, the
+mutual friends, and **Load profile**, which, as a click on the name,
+opens that one profile large and fetches it
+(`Action::ShowScannedProfile`); its mutual friends fill in once it comes,
+the list made again with no run kept. **Run history**: each run (when,
+servers, matches), searched by server. **Profile cache**: what each
+profile said, searched by name or id. Runs and what profiles said live in
 `discord-mutual-scanner.json`.
 
 ### Send Trail
@@ -1817,18 +1848,25 @@ this computer, sealed for the login in `discord-send-trail.json`, at most
 20,000 records; nothing is uploaded. A MESSAGE_DELETE, or each id of a
 MESSAGE_DELETE_BULK, takes a record out, recording on or not.
 
-Its page lists the trail newest first, 50 to a page, grouped by where each
-went (`server › #channel` or the DM), searched by words and filtered by one
-destination, a kind (text, with media, forwarded, replies) and a period
-(today, 7 days, 30 days, all time). **Purge selected** hands the picked
-messages to the same deletion Cancella tutto uses (`Discord::delete_listed_messages`
-shares its `DELETE /channels/{id}/messages/{id}`, its waits on a 429 or a
-5xx and its skips), one at a time and 850 ms apart, with a live card and
-Cancel. What Settings protect never goes: the purge target (all, DMs only,
-servers only), Protect all DMs, and the DM channels and people listed by id.
+Its part of the page goes: a hero (tracked, visible, selected, DM threads
+known), the Recording panel (its switch, the purge target, Protect all
+DMs, the protected DM channels and people, the activity button), then
+**Selective outbound purge**: the trail newest first, 50 to a page,
+grouped on cards by where each went (`server › #channel` or the DM, its
+count), searched by words and filtered by one destination, a kind (text,
+with media, forwarded, replies) and a period (today, 7 days, 30 days, all
+time). **Purge selected** hands the picked messages to the same deletion
+Cancella tutto uses (`Discord::delete_listed_messages` shares its
+`DELETE /channels/{id}/messages/{id}`, its waits on a 429 or a 5xx and its
+skips), one at a time and 850 ms apart, with a live card and Cancel. What
+Settings protect never goes: the purge target (all, DMs only, servers
+only), Protect all DMs, and the DM channels and people listed by id.
 **Clear history** empties the trail on this computer alone. With **Show the
-activity button** on, a clock by the Inbox opens Backy activity, which lists
-the purge running or done, with its progress and Open tool.
+activity button** on, a clock by the Inbox opens Backy activity, as
+Kamidere's runtime activity: a 320-wide panel under the title bar at the
+window's right, its title, then the purge running or done over a line,
+its name, state, progress, bar and Open tool, or "No tools are running.";
+a click outside closes it.
 
 ## Message Logger and ghost pings
 
