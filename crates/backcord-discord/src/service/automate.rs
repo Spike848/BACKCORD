@@ -39,6 +39,21 @@ pub const HOP_COOLDOWN_MS: u64 = 30_000;
 pub const ROTATOR_MIN_MINUTES: u64 = 1;
 /// The most messages Purge Messages deletes at once.
 pub const PURGE_MOST: usize = 10_000;
+/// Auto Claim claims the same channel at most this often, in ms.
+pub const CLAIM_COOLDOWN_MS: u64 = 30_000;
+/// Recent Ban remembers at most this many who joined.
+const RECENT_MOST: usize = 200;
+/// Share Ban Permission counts a person's asks in this window, in ms, and
+/// takes at most this many in it.
+pub const SHARE_BAN_WINDOW_MS: u64 = 30_000;
+pub const SHARE_BAN_MOST: usize = 3;
+/// The longest timeout Discord gives, in ms.
+const TIMEOUT_MOST_MS: u64 = 28 * 86_400_000;
+/// How many lines of what Share Permissions did are kept.
+const SHARE_NOTES_KEPT: usize = 50;
+/// The permission overwrite a temporary voice channel's bot gives its
+/// owner: View Channel and Connect, nothing else.
+const OWNER_ALLOW: u64 = permission::VIEW_CHANNEL | permission::CONNECT;
 
 /// What reacts or answers to: someone, a channel, or words in a message.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -380,6 +395,179 @@ fn avatar_data(path: &str, bytes: &[u8]) -> anyhow::Result<String> {
     Ok(format!("data:{kind};base64,{data}"))
 }
 
+/// Auto Claim: the servers it claims in, and the voice bot's command.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Claim {
+    pub servers: Vec<String>,
+    pub command: String,
+}
+
+/// Recent Ban: the voice bot's ban and kick commands.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecentBan {
+    pub ban: String,
+    pub kick: String,
+}
+
+/// Share Ban Permission: those who may ask, the prefix they write, and the
+/// voice bot's ban command sent for them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShareBan {
+    pub people: Vec<String>,
+    pub prefix: String,
+    pub command: String,
+}
+
+/// A Share Permissions grant: whom, in which server (and channel, if one),
+/// until when in Unix ms, how many times each command (0 for no limit),
+/// and which commands (empty or `all` for every one).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Share {
+    pub user: String,
+    pub guild: String,
+    pub channel: Option<String>,
+    pub until_ms: Option<u64>,
+    pub uses: u32,
+    pub perms: Vec<String>,
+}
+
+/// Share Permissions' grants, one a line: `USER SERVER`, then any of
+/// `channel:ID`, `until:YYYY-MM-DD` (through that day, UTC), `uses:N`
+/// and `perms:kick,ban,...`.
+pub fn parse_shares(text: &str) -> Vec<Share> {
+    text.lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let user = words.next().and_then(written_id)?;
+            let guild = words.next().and_then(written_id)?;
+            let mut share = Share {
+                user,
+                guild,
+                channel: None,
+                until_ms: None,
+                uses: 0,
+                perms: Vec::new(),
+            };
+            for word in words {
+                let Some((name, value)) = word.split_once(':') else {
+                    continue;
+                };
+                match name.to_lowercase().as_str() {
+                    "channel" => share.channel = written_id(value),
+                    "until" => {
+                        share.until_ms = chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
+                            .ok()
+                            .and_then(|day| day.and_hms_opt(23, 59, 59))
+                            .map(|end| end.and_utc().timestamp_millis().max(0) as u64);
+                    }
+                    "uses" => share.uses = value.parse().unwrap_or(0),
+                    "perms" => {
+                        share.perms = value
+                            .split(',')
+                            .map(|perm| perm.trim().to_lowercase())
+                            .filter(|perm| !perm.is_empty())
+                            .collect();
+                    }
+                    _ => {}
+                }
+            }
+            Some(share)
+        })
+        .collect()
+}
+
+/// What Share Permissions did last, newest last, for its settings to show.
+static SHARE_NOTES: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+
+fn note_share(line: String) {
+    let mut notes = SHARE_NOTES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if notes.len() >= SHARE_NOTES_KEPT {
+        notes.pop_front();
+    }
+    notes.push_back(line);
+}
+
+/// What Share Permissions did, oldest first.
+pub fn share_notes() -> Vec<String> {
+    SHARE_NOTES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .cloned()
+        .collect()
+}
+
+/// Whether Recent Ban is on, for its keys.
+pub fn recent_ban_on() -> bool {
+    CONFIG
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .recent_ban
+        .is_some()
+}
+
+/// Why Recent Ban did nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotPunished {
+    Off,
+    NotInVoice,
+    NotOwner,
+    Nobody,
+}
+
+/// Recent Ban: whoever joined this account's voice channel last, while it
+/// owns the channel, has the voice bot's ban command (or kick) sent in the
+/// channel's chat; their id.
+pub fn punish_recent(kick: bool) -> Result<String, NotPunished> {
+    let recent = config().recent_ban.ok_or(NotPunished::Off)?;
+    let (act, user) = punish(
+        &mut STATE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        &recent,
+        kick,
+    )?;
+    enqueue(act);
+    Ok(user)
+}
+
+fn punish(state: &mut State, recent: &RecentBan, kick: bool) -> Result<(Act, String), NotPunished> {
+    let (guild, channel, owned) = state.mine.clone().ok_or(NotPunished::NotInVoice)?;
+    if !owned {
+        return Err(NotPunished::NotOwner);
+    }
+    let at = state
+        .recent
+        .iter()
+        .rposition(|(server, room, _)| *server == guild && *room == channel)
+        .ok_or(NotPunished::Nobody)?;
+    let (.., user) = state.recent.remove(at);
+    let command = if kick { &recent.kick } else { &recent.ban };
+    let act = Act::Reply {
+        guild: Some(guild),
+        channel,
+        message: None,
+        content: format!("{command} {user}"),
+    };
+    Ok((act, user))
+}
+
+/// Puts `act` in the spaced queue, and wakes it.
+fn enqueue(act: Act) {
+    let mut queue = QUEUE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if queue.len() >= QUEUE_MOST {
+        tracing::warn!("risky automations: too much to do; dropping the rest");
+        return;
+    }
+    queue.push_back(act);
+    drop(queue);
+    WAKE.notify_one();
+}
+
 /// Lines, or parts apart by |, each trimmed, empty ones left out.
 pub fn parse_list(text: &str) -> Vec<String> {
     text.split(['\n', '|'])
@@ -418,6 +606,14 @@ pub struct Config {
     /// Gift Auto Redeem: none while off, else the webhook told of each
     /// gift redeemed, empty for none.
     pub gifts: Option<String>,
+    /// Auto Claim, while on.
+    pub claim: Option<Claim>,
+    /// Recent Ban, while on.
+    pub recent_ban: Option<RecentBan>,
+    /// Share Ban Permission, while on.
+    pub share_ban: Option<ShareBan>,
+    /// Share Permissions' grants; none while off.
+    pub shares: Vec<Share>,
 }
 
 static CONFIG: RwLock<Config> = RwLock::new(Config {
@@ -435,6 +631,10 @@ static CONFIG: RwLock<Config> = RwLock::new(Config {
     hops: Vec::new(),
     rotator: Rotator::empty(),
     gifts: None,
+    claim: None,
+    recent_ban: None,
+    share_ban: None,
+    shares: Vec::new(),
 });
 static QUEUE: Mutex<VecDeque<Act>> = Mutex::new(VecDeque::new());
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| Mutex::new(State::new()));
@@ -570,6 +770,31 @@ pub(crate) enum Act {
         channel: String,
         message: String,
     },
+    /// Share Permissions: a member moderated as asked in `message` of
+    /// `channel`, which a reaction answers.
+    Moderate {
+        guild: String,
+        user: String,
+        what: Moderation,
+        channel: String,
+        message: String,
+    },
+}
+
+/// What Share Permissions does to a member.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Moderation {
+    /// Timed out until then, in Unix ms, or the timeout ended.
+    Timeout(Option<u64>),
+    Kick,
+    Ban,
+    Unban,
+    Nick(String),
+    AddRole(String),
+    Mute(bool),
+    Disconnect,
+    /// Moved to this voice channel.
+    Move(String),
 }
 
 impl Act {
@@ -584,6 +809,7 @@ impl Act {
                 | Act::Disconnect { .. }
                 | Act::ShutOut { .. }
                 | Act::RemoveMember { .. }
+                | Act::Moderate { .. }
         )
     }
 }
@@ -611,6 +837,18 @@ pub(crate) struct State {
     patterns: HashMap<String, Option<regex::Regex>>,
     /// The gift codes Gift Auto Redeem tried.
     gifts: HashSet<String>,
+    /// When Auto Claim last claimed each channel.
+    claimed: HashMap<String, u64>,
+    /// Recent Ban: who joined this account's voice channel, oldest first,
+    /// by server, channel and person.
+    recent: Vec<(String, String, String)>,
+    /// This account's voice channel, by server and channel, and whether it
+    /// owns it.
+    mine: Option<(String, String, bool)>,
+    /// Share Ban Permission's asks: who, whom, when.
+    share_bans: Vec<(String, String, u64)>,
+    /// Share Permissions' commands done, by person and command.
+    share_uses: HashMap<(String, String), u32>,
 }
 
 impl State {
@@ -626,6 +864,11 @@ impl State {
             hopped: HashMap::new(),
             patterns: HashMap::new(),
             gifts: HashSet::new(),
+            claimed: HashMap::new(),
+            recent: Vec::new(),
+            mine: None,
+            share_bans: Vec::new(),
+            share_uses: HashMap::new(),
         }
     }
 }
@@ -639,6 +882,14 @@ pub(crate) trait World {
     fn server_permissions(&self, guild: &str) -> u64;
     fn channel_permissions(&self, guild: &str, channel: &str) -> u64;
     fn group_owner(&self, channel: &str) -> Option<String>;
+    /// The voice channel someone is in, in `guild`.
+    fn voice_of(&self, guild: &str, user: &str) -> Option<String>;
+    fn channel_name(&self, guild: &str, channel: &str) -> Option<String>;
+    /// Who owns a temporary voice channel: the member its overwrites give
+    /// View Channel and Connect alone.
+    fn vc_owner(&self, guild: &str, channel: &str) -> Option<String>;
+    /// Whether `channel` is one of `guild`'s voice channels.
+    fn is_voice(&self, guild: &str, channel: &str) -> bool;
 }
 
 impl World for super::tracker::Tracker {
@@ -676,6 +927,41 @@ impl World for super::tracker::Tracker {
 
     fn group_owner(&self, channel: &str) -> Option<String> {
         self.owner_of_group(channel).map(str::to_owned)
+    }
+
+    fn voice_of(&self, guild: &str, user: &str) -> Option<String> {
+        self.voice_channel_of(guild, user).map(str::to_owned)
+    }
+
+    fn channel_name(&self, guild: &str, channel: &str) -> Option<String> {
+        self.servers
+            .iter()
+            .find(|server| server.id == guild)?
+            .channel(channel)
+            .map(|channel| channel.name.clone())
+    }
+
+    fn vc_owner(&self, guild: &str, channel: &str) -> Option<String> {
+        self.servers
+            .iter()
+            .find(|server| server.id == guild)?
+            .channel(channel)?
+            .overwrites
+            .iter()
+            .find(|overwrite| overwrite.member && overwrite.allow == OWNER_ALLOW)
+            .map(|overwrite| overwrite.id.clone())
+    }
+
+    fn is_voice(&self, guild: &str, channel: &str) -> bool {
+        self.servers
+            .iter()
+            .find(|server| server.id == guild)
+            .is_some_and(|server| {
+                server
+                    .voice_channels
+                    .iter()
+                    .any(|known| known.id == channel)
+            })
     }
 }
 
@@ -862,6 +1148,29 @@ fn on_message(
     if bot {
         return acts;
     }
+    // Share Ban Permission and Share Permissions: commands of those chosen.
+    if let (Some(share), Some(guild)) = (&config.share_ban, guild)
+        && let Some(act) = share_ban(world, state, share, author, guild, channel, content, now)
+    {
+        acts.push(act);
+        return acts;
+    }
+    if !config.shares.is_empty()
+        && let Some(act) = share_command(
+            world,
+            state,
+            &config.shares,
+            author,
+            guild,
+            channel,
+            id,
+            content,
+            now,
+        )
+    {
+        acts.push(act);
+        return acts;
+    }
     // Auto Language Block: someone outside this account's friends writing
     // in a DM in a script chosen.
     if guild.is_none()
@@ -928,20 +1237,49 @@ fn on_voice(
     let (Some(guild), Some(user)) = (data["guild_id"].as_str(), data["user_id"].as_str()) else {
         return Vec::new();
     };
+    let channel = data["channel_id"].as_str();
+    let mut acts = Vec::new();
     if user == world.me() {
-        return Vec::new();
+        // Recent Ban forgets who joined a channel this account left.
+        state
+            .recent
+            .retain(|(server, room, _)| server != guild || Some(room.as_str()) == channel);
+        note_mine(world, state, guild);
+        // Auto Claim, as this account joins a channel.
+        if let Some(channel) = channel {
+            acts.extend(claim(world, state, config, guild, channel, now));
+        }
+        return acts;
     }
     let key = (guild.to_owned(), user.to_owned());
-    let channel = data["channel_id"].as_str();
     let before = match channel {
         Some(channel) => state.channels.insert(key.clone(), channel.to_owned()),
         None => state.channels.remove(&key),
     };
+    note_mine(world, state, guild);
+    if let Some(mine) = world.my_voice(guild)
+        && channel != Some(mine.as_str())
+    {
+        // Auto Claim, as the owner, or anyone, leaves this account's channel.
+        let left = before.as_deref() == Some(mine.as_str());
+        if left || world.vc_owner(guild, &mine).as_deref() == Some(user) {
+            acts.extend(claim(world, state, config, guild, &mine, now));
+        }
+    }
     let Some(channel) = channel else {
-        return Vec::new();
+        return acts;
     };
     if before.as_deref() == Some(channel) || world.my_voice(guild).as_deref() != Some(channel) {
-        return Vec::new();
+        return acts;
+    }
+    // Recent Ban: who joined this account's channel, friends aside.
+    if config.recent_ban.is_some() && !world.friend(user) {
+        state
+            .recent
+            .push((guild.to_owned(), channel.to_owned(), user.to_owned()));
+        if state.recent.len() > RECENT_MOST {
+            state.recent.remove(0);
+        }
     }
     let banned = config.voice_banned.iter().any(|known| known == user);
     let rejoined = config.rejoins.is_some_and(|most| {
@@ -955,10 +1293,9 @@ fn on_voice(
         over
     });
     if !banned && !rejoined {
-        return Vec::new();
+        return acts;
     }
     let permissions = world.channel_permissions(guild, channel);
-    let mut acts = Vec::new();
     if permissions & permission::MANAGE_ROLES != 0 {
         acts.push(Act::ShutOut {
             channel: channel.to_owned(),
@@ -972,6 +1309,225 @@ fn on_voice(
         });
     }
     acts
+}
+
+/// Keeps where this account is in voice in `guild`, and whether it owns
+/// the channel, for Recent Ban.
+fn note_mine(world: &impl World, state: &mut State, guild: &str) {
+    match world.my_voice(guild) {
+        Some(channel) => {
+            let owned = world.vc_owner(guild, &channel).as_deref() == Some(world.me());
+            state.mine = Some((guild.to_owned(), channel, owned));
+        }
+        None => {
+            if state
+                .mine
+                .as_ref()
+                .is_some_and(|(server, ..)| server == guild)
+            {
+                state.mine = None;
+            }
+        }
+    }
+}
+
+/// Auto Claim: the voice bot's claim command, sent in `channel`'s chat, for
+/// a temporary voice channel of a server chosen whose owner isn't in it,
+/// unless this account owns it or claimed it in the last
+/// [`CLAIM_COOLDOWN_MS`].
+fn claim(
+    world: &impl World,
+    state: &mut State,
+    config: &Config,
+    guild: &str,
+    channel: &str,
+    now: u64,
+) -> Option<Act> {
+    let claim = config.claim.as_ref()?;
+    if !claim.servers.iter().any(|server| server == guild)
+        || !world
+            .channel_name(guild, channel)
+            .is_some_and(|name| is_custom_vc(&name))
+    {
+        return None;
+    }
+    let owner = world.vc_owner(guild, channel);
+    if owner.as_deref() == Some(world.me())
+        || owner
+            .as_deref()
+            .is_some_and(|owner| world.voice_of(guild, owner).as_deref() == Some(channel))
+    {
+        return None;
+    }
+    if state
+        .claimed
+        .get(channel)
+        .is_some_and(|at| now.saturating_sub(*at) < CLAIM_COOLDOWN_MS)
+    {
+        return None;
+    }
+    state.claimed.insert(channel.to_owned(), now);
+    Some(Act::Reply {
+        guild: Some(guild.to_owned()),
+        channel: channel.to_owned(),
+        message: None,
+        content: claim.command.clone(),
+    })
+}
+
+/// Whether a voice channel's name is a temporary one's: not as a server's
+/// own are named, `VC 1` and the like, after any ∞, | and spaces.
+pub fn is_custom_vc(name: &str) -> bool {
+    let name = name
+        .trim()
+        .trim_start_matches(|c: char| c == '∞' || c == '|' || c.is_whitespace());
+    let numbered = name.strip_prefix("VC").is_some_and(|rest| {
+        rest.starts_with(char::is_whitespace) && {
+            let number = rest.trim_start();
+            !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
+        }
+    });
+    !name.is_empty() && !numbered
+}
+
+/// A user id as written in a command: bare, or as a mention.
+fn written_id(word: &str) -> Option<String> {
+    let id = word.trim_matches(|c: char| matches!(c, '<' | '@' | '!' | '&' | '>'));
+    ((15..=21).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit())).then(|| id.to_owned())
+}
+
+/// A length as Share Permissions' commands write it: a number, and s, m,
+/// h, d or w (seconds without), in ms.
+fn length_ms(word: &str) -> Option<u64> {
+    let digits = word.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    let number: u64 = digits.parse().ok()?;
+    let unit = match &word[digits.len()..] {
+        "" | "s" => 1_000,
+        "m" => 60_000,
+        "h" => 3_600_000,
+        "d" => 86_400_000,
+        "w" => 604_800_000,
+        _ => return None,
+    };
+    Some(number.saturating_mul(unit))
+}
+
+/// Share Ban Permission: someone chosen writing the prefix and a user id in
+/// a voice channel's chat has its voice ban command sent there, at most
+/// [`SHARE_BAN_MOST`] a person every [`SHARE_BAN_WINDOW_MS`], never the
+/// same one twice in it.
+#[allow(clippy::too_many_arguments, reason = "the message's parts, read once")]
+fn share_ban(
+    world: &impl World,
+    state: &mut State,
+    share: &ShareBan,
+    author: &str,
+    guild: &str,
+    channel: &str,
+    content: &str,
+    now: u64,
+) -> Option<Act> {
+    if !share.people.iter().any(|id| id == author) || share.prefix.is_empty() {
+        return None;
+    }
+    let rest = content.trim().strip_prefix(share.prefix.as_str())?;
+    if !rest.starts_with(char::is_whitespace) || !world.is_voice(guild, channel) {
+        return None;
+    }
+    let target = written_id(rest.split_whitespace().next()?)?;
+    if target == world.me() {
+        return None;
+    }
+    state
+        .share_bans
+        .retain(|(.., at)| now.saturating_sub(*at) < SHARE_BAN_WINDOW_MS);
+    let theirs = || state.share_bans.iter().filter(|(who, ..)| who == author);
+    if theirs().count() >= SHARE_BAN_MOST || theirs().any(|(_, whom, _)| *whom == target) {
+        return None;
+    }
+    state
+        .share_bans
+        .push((author.to_owned(), target.clone(), now));
+    Some(Act::Reply {
+        guild: Some(guild.to_owned()),
+        channel: channel.to_owned(),
+        message: None,
+        content: format!("{} {target}", share.command),
+    })
+}
+
+/// Share Permissions: a command of someone granted, in a DM or in the
+/// server granted, done as this account; at most `uses` times each.
+#[allow(clippy::too_many_arguments, reason = "the message's parts, read once")]
+fn share_command(
+    world: &impl World,
+    state: &mut State,
+    shares: &[Share],
+    author: &str,
+    guild: Option<&str>,
+    channel: &str,
+    message: &str,
+    content: &str,
+    now: u64,
+) -> Option<Act> {
+    let mut words = content.trim().strip_prefix('+')?.split_whitespace();
+    let command = words.next()?.to_lowercase();
+    let perm = match command.as_str() {
+        "timeout" | "tempmute" | "untimeout" => "timeout",
+        "kick" => "kick",
+        "ban" | "unban" => "ban",
+        "rename" => "rename",
+        "addrole" => "addrole",
+        "mute" | "unmute" => "mute",
+        "disconnect" => "disconnect",
+        "move" => "move",
+        _ => return None,
+    };
+    let share = shares.iter().find(|share| {
+        share.user == author
+            && share.until_ms.is_none_or(|until| now <= until)
+            && guild.is_none_or(|guild| guild == share.guild)
+            && share.channel.as_deref().is_none_or(|only| only == channel)
+            && (share.perms.is_empty()
+                || share.perms.iter().any(|held| held == "all" || held == perm))
+    })?;
+    let target = written_id(words.next()?)?;
+    if target == world.me() {
+        return None;
+    }
+    let what = match command.as_str() {
+        "timeout" | "tempmute" => {
+            let length = words.next().map_or(Some(600_000), length_ms)?;
+            Moderation::Timeout(Some(now + length.min(TIMEOUT_MOST_MS)))
+        }
+        "untimeout" => Moderation::Timeout(None),
+        "kick" => Moderation::Kick,
+        "ban" => Moderation::Ban,
+        "unban" => Moderation::Unban,
+        "rename" => Moderation::Nick(words.collect::<Vec<_>>().join(" ")),
+        "addrole" => Moderation::AddRole(written_id(words.next()?)?),
+        "mute" => Moderation::Mute(true),
+        "unmute" => Moderation::Mute(false),
+        "disconnect" => Moderation::Disconnect,
+        _ => Moderation::Move(world.voice_of(&share.guild, author)?),
+    };
+    if share.uses > 0 {
+        let used = state
+            .share_uses
+            .entry((author.to_owned(), command))
+            .or_default();
+        if *used >= share.uses {
+            return None;
+        }
+        *used += 1;
+    }
+    Some(Act::Moderate {
+        guild: share.guild.clone(),
+        user: target,
+        what,
+        channel: channel.to_owned(),
+        message: message.to_owned(),
+    })
 }
 
 /// Takes in an event, as the session sees it.
@@ -1000,6 +1556,10 @@ pub(super) fn note(world: &impl World, event: &Event, data: &Value) {
         && config.anti_group.is_none()
         && config.hops.is_empty()
         && config.gifts.is_none()
+        && config.claim.is_none()
+        && config.recent_ban.is_none()
+        && config.share_ban.is_none()
+        && config.shares.is_empty()
     {
         return;
     }
@@ -1131,6 +1691,50 @@ async fn perform(api: &Api, act: &Act) -> anyhow::Result<()> {
         Act::Unfriend { user } => api.remove_relationship(user, "Friends").await,
         Act::LeaveServer { guild } => api.leave_guild(guild).await,
         Act::Delete { channel, message } => api.delete(channel, message).await,
+        Act::Moderate {
+            guild,
+            user,
+            what,
+            channel,
+            message,
+        } => {
+            const REASON: &str = "Shared permission";
+            let done = match what {
+                Moderation::Timeout(until) => {
+                    let until = until
+                        .and_then(|ms| chrono::DateTime::from_timestamp_millis(ms as i64))
+                        .map(|at| at.to_rfc3339());
+                    api.time_out(guild, user, until.as_deref(), REASON).await
+                }
+                Moderation::Kick => api.kick(guild, user, REASON).await,
+                Moderation::Ban => api.ban(guild, user, 0, REASON).await,
+                Moderation::Unban => api.unban(guild, user).await,
+                Moderation::Nick(nick) => api.set_member_nick(guild, Some(user), nick).await,
+                Moderation::AddRole(role) => api.member_role(guild, user, role, true).await,
+                Moderation::Mute(on) => {
+                    api.modify_member_voice(guild, user, &json!({"mute": on}))
+                        .await
+                }
+                Moderation::Disconnect => {
+                    api.modify_member_voice(guild, user, &json!({"channel_id": null}))
+                        .await
+                }
+                Moderation::Move(to) => {
+                    api.modify_member_voice(guild, user, &json!({"channel_id": to}))
+                        .await
+                }
+            };
+            let outcome = match &done {
+                Ok(()) => "done".to_owned(),
+                Err(error) => format!("refused: {error}"),
+            };
+            note_share(format!("{what:?} on {user} in {guild}: {outcome}"));
+            let answer = if done.is_ok() { "✅" } else { "❌" };
+            if let Err(error) = api.react(channel, message, answer, true).await {
+                tracing::warn!(%error, "Share Permissions: could not answer with a reaction");
+            }
+            done
+        }
         Act::KickAll { channel } => {
             let found = api.channel(channel).await?;
             let owner = found["owner_id"].as_str().unwrap_or_default().to_owned();
@@ -1422,6 +2026,11 @@ mod tests {
         voice: Option<String>,
         permissions: u64,
         owner: Option<String>,
+        /// Others in voice, and their channel.
+        others: Vec<(&'static str, &'static str)>,
+        /// The temporary voice channel's owner, and every channel's name.
+        vc_owner: Option<String>,
+        name: &'static str,
     }
 
     impl World for Fake {
@@ -1443,6 +2052,24 @@ mod tests {
         fn group_owner(&self, _: &str) -> Option<String> {
             self.owner.clone()
         }
+        fn voice_of(&self, _: &str, user: &str) -> Option<String> {
+            if user == ME {
+                return self.voice.clone();
+            }
+            self.others
+                .iter()
+                .find(|(who, _)| *who == user)
+                .map(|(_, channel)| (*channel).to_owned())
+        }
+        fn channel_name(&self, _: &str, _: &str) -> Option<String> {
+            Some(self.name.to_owned())
+        }
+        fn vc_owner(&self, _: &str, _: &str) -> Option<String> {
+            self.vc_owner.clone()
+        }
+        fn is_voice(&self, _: &str, channel: &str) -> bool {
+            channel.starts_with('v')
+        }
     }
 
     fn fake() -> Fake {
@@ -1450,6 +2077,9 @@ mod tests {
             voice: Some("v1".into()),
             permissions: permission::ALL,
             owner: Some(ME.into()),
+            others: Vec::new(),
+            vc_owner: None,
+            name: "Chill room",
         }
     }
 
@@ -1767,6 +2397,7 @@ mod tests {
             voice: None,
             permissions: 0,
             owner: None,
+            ..fake()
         };
         let message = json!({
             "id": "m1", "channel_id": "c1", "type": 0,
@@ -1817,6 +2448,274 @@ mod tests {
         stop_mass();
         assert!(!mass_progress().running);
         assert!(mass().is_empty());
+    }
+
+    const OWNER: &str = "100000000000000002";
+    const PAL: &str = "100000000000000003";
+    const BAD: &str = "100000000000000004";
+    const GUILD: &str = "200000000000000009";
+
+    fn claiming() -> Config {
+        Config {
+            claim: Some(Claim {
+                servers: vec!["g".into()],
+                command: "!voice-claim".into(),
+            }),
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn auto_claim_claims_a_temporary_channel_its_owner_isnt_in() {
+        let config = claiming();
+        let event = &Event::VoiceStateUpdate;
+        let joined = |guild: &str| json!({"guild_id": guild, "user_id": ME, "channel_id": "v1"});
+        let claimed = [Act::Reply {
+            guild: Some("g".into()),
+            channel: "v1".into(),
+            message: None,
+            content: "!voice-claim".into(),
+        }];
+        // Its owner is there: nothing.
+        let mut state = State::new();
+        let world = Fake {
+            vc_owner: Some(OWNER.into()),
+            others: vec![(OWNER, "v1")],
+            ..fake()
+        };
+        assert!(decide(&world, &mut state, &config, event, &joined("g"), 0).is_empty());
+        // The owner leaves: it's claimed, once a while.
+        let world = Fake {
+            vc_owner: Some(OWNER.into()),
+            ..fake()
+        };
+        let gone = json!({"guild_id": "g", "user_id": OWNER, "channel_id": null});
+        assert_eq!(
+            decide(&world, &mut state, &config, event, &gone, 1),
+            claimed
+        );
+        assert!(decide(&world, &mut state, &config, event, &gone, 2).is_empty());
+        assert_eq!(
+            decide(
+                &world,
+                &mut state,
+                &config,
+                event,
+                &gone,
+                CLAIM_COOLDOWN_MS + 1
+            ),
+            claimed
+        );
+        // Joining one with no owner claims it.
+        let mut state = State::new();
+        assert_eq!(
+            decide(&fake(), &mut state, &config, event, &joined("g"), 0),
+            claimed
+        );
+        // Not a server's own channel, one this account owns, another
+        // server, or while off.
+        for (world, guild, config) in [
+            (
+                Fake {
+                    name: "∞ | VC 2",
+                    ..fake()
+                },
+                "g",
+                claiming(),
+            ),
+            (
+                Fake {
+                    vc_owner: Some(ME.into()),
+                    ..fake()
+                },
+                "g",
+                claiming(),
+            ),
+            (fake(), "h", claiming()),
+            (fake(), "g", Config::default()),
+        ] {
+            let mut state = State::new();
+            assert!(decide(&world, &mut state, &config, event, &joined(guild), 0).is_empty());
+        }
+        assert!(is_custom_vc("Spike's lair") && is_custom_vc("VC party"));
+        assert!(!is_custom_vc("VC 12") && !is_custom_vc("∞|VC 3") && !is_custom_vc(" "));
+    }
+
+    #[test]
+    fn recent_ban_takes_the_last_who_joined_an_owned_channel_friends_aside() {
+        let recent = RecentBan {
+            ban: "!voice-ban".into(),
+            kick: "!voice-kick".into(),
+        };
+        let config = Config {
+            recent_ban: Some(recent.clone()),
+            ..Config::default()
+        };
+        let event = &Event::VoiceStateUpdate;
+        let joined = |user: &str| json!({"guild_id": "g", "user_id": user, "channel_id": "v1"});
+        let world = Fake {
+            vc_owner: Some(ME.into()),
+            ..fake()
+        };
+        let mut state = State::new();
+        for (at, user) in [BAD, "friend", PAL].into_iter().enumerate() {
+            decide(&world, &mut state, &config, event, &joined(user), at as u64);
+        }
+        let (act, user) = punish(&mut state, &recent, false).expect("banned");
+        assert_eq!(user, PAL);
+        assert!(matches!(act, Act::Reply { channel, content, .. }
+            if channel == "v1" && content == format!("!voice-ban {PAL}")));
+        let (act, user) = punish(&mut state, &recent, true).expect("kicked");
+        assert_eq!(user, BAD);
+        assert!(
+            matches!(act, Act::Reply { content, .. } if content == format!("!voice-kick {BAD}"))
+        );
+        assert_eq!(
+            punish(&mut state, &recent, false).map(|(_, user)| user),
+            Err(NotPunished::Nobody),
+            "the friend is spared"
+        );
+        // A channel someone else owns: nothing.
+        let mut state = State::new();
+        decide(&fake(), &mut state, &config, event, &joined(BAD), 0);
+        assert_eq!(
+            punish(&mut state, &recent, false).map(|(_, user)| user),
+            Err(NotPunished::NotOwner)
+        );
+    }
+
+    #[test]
+    fn share_ban_sends_the_ban_for_those_chosen_in_voice_chats_with_a_limit() {
+        let config = Config {
+            share_ban: Some(ShareBan {
+                people: vec![PAL.into()],
+                prefix: "!vb".into(),
+                command: "!voice-ban".into(),
+            }),
+            ..Config::default()
+        };
+        let mut state = State::new();
+        let event = &Event::MessageCreate;
+        let said = |author: &str, channel: &str, content: &str| {
+            json!({"id": "m1", "channel_id": channel, "guild_id": "g", "type": 0,
+                   "author": {"id": author}, "content": content, "mentions": []})
+        };
+        let target = |n: u8| format!("10000000000000010{n}");
+        let acts = on(
+            &config,
+            &mut state,
+            event,
+            &said(PAL, "v1", &format!("!vb <@{BAD}>")),
+            0,
+        );
+        assert_eq!(
+            acts,
+            [Act::Reply {
+                guild: Some("g".into()),
+                channel: "v1".into(),
+                message: None,
+                content: format!("!voice-ban {BAD}"),
+            }]
+        );
+        assert!(
+            on(
+                &config,
+                &mut state,
+                event,
+                &said(PAL, "v1", &format!("!vb {BAD}")),
+                1
+            )
+            .is_empty(),
+            "never the same twice"
+        );
+        for n in 1..=2 {
+            let asked = said(PAL, "v1", &format!("!vb {}", target(n)));
+            assert_eq!(on(&config, &mut state, event, &asked, 2).len(), 1);
+        }
+        let asked = said(PAL, "v1", &format!("!vb {}", target(3)));
+        assert!(
+            on(&config, &mut state, event, &asked, 3).is_empty(),
+            "3 at most"
+        );
+        assert_eq!(
+            on(&config, &mut state, event, &asked, SHARE_BAN_WINDOW_MS + 3).len(),
+            1,
+            "after the window"
+        );
+        let mut state = State::new();
+        for (author, channel, content) in [
+            (BAD, "v1", format!("!vb {PAL}")),
+            (PAL, "c1", format!("!vb {BAD}")),
+            (PAL, "v1", format!("!vbx {BAD}")),
+            (PAL, "v1", format!("!vb {ME}")),
+        ] {
+            assert!(
+                on(
+                    &config,
+                    &mut state,
+                    event,
+                    &said(author, channel, &content),
+                    0
+                )
+                .is_empty()
+            );
+        }
+    }
+
+    #[test]
+    fn share_permissions_do_what_was_granted_where_and_as_often() {
+        let shares = parse_shares(&format!(
+            "{PAL} {GUILD} uses:1 perms:kick,timeout\nnot a grant\n{BAD} {GUILD} until:2026-12-31 channel:{OWNER}"
+        ));
+        assert_eq!(shares.len(), 2);
+        assert_eq!(shares[0].perms, ["kick", "timeout"]);
+        assert_eq!(shares[1].until_ms, Some(1798761599000));
+        assert_eq!(shares[1].channel.as_deref(), Some(OWNER));
+        let config = Config {
+            shares,
+            ..Config::default()
+        };
+        let mut state = State::new();
+        let event = &Event::MessageCreate;
+        let kick = message(PAL, None, &format!("+kick <@{BAD}>"));
+        assert_eq!(
+            on(&config, &mut state, event, &kick, 0),
+            [Act::Moderate {
+                guild: GUILD.into(),
+                user: BAD.into(),
+                what: Moderation::Kick,
+                channel: "c1".into(),
+                message: "m1".into(),
+            }]
+        );
+        assert!(on(&config, &mut state, event, &kick, 1).is_empty(), "once");
+        let timeout = message(PAL, Some(GUILD), &format!("+timeout {BAD} 1h"));
+        assert!(matches!(
+            &on(&config, &mut state, event, &timeout, 10)[..],
+            [Act::Moderate {
+                what: Moderation::Timeout(Some(3_600_010)),
+                ..
+            }]
+        ));
+        for refused in [
+            message(PAL, Some(GUILD), &format!("+ban {BAD}")),
+            message(PAL, Some("300000000000000009"), &format!("+timeout {BAD}")),
+            message(BAD, None, &format!("+kick {PAL}")),
+        ] {
+            assert!(on(&config, &mut state, event, &refused, 20).is_empty());
+        }
+        assert!(
+            on(&Config::default(), &mut state, event, &timeout, 30).is_empty(),
+            "off"
+        );
+        let ban = Act::Moderate {
+            guild: GUILD.into(),
+            user: BAD.into(),
+            what: Moderation::Ban,
+            channel: "c1".into(),
+            message: "m1".into(),
+        };
+        assert!(!ban.direct(), "spaced as the other automations");
     }
 
     #[test]

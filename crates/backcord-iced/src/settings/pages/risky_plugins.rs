@@ -53,10 +53,14 @@ pub enum Risky {
     PurgeMessages,
     FollowMe,
     Anchor,
+    AutoClaim,
+    RecentBan,
+    ShareBan,
+    SharePerms,
 }
 
 impl Risky {
-    pub const ALL: [Risky; 33] = [
+    pub const ALL: [Risky; 37] = [
         Risky::AutoReact,
         Risky::AutoReply,
         Risky::DmAway,
@@ -90,6 +94,10 @@ impl Risky {
         Risky::PurgeMessages,
         Risky::FollowMe,
         Risky::Anchor,
+        Risky::AutoClaim,
+        Risky::RecentBan,
+        Risky::ShareBan,
+        Risky::SharePerms,
     ];
 
     /// The later automations, whose cards carry no ban warning.
@@ -98,6 +106,10 @@ impl Risky {
             .iter()
             .position(|risky| *risky == self)
             .is_some_and(|at| at >= 17)
+            && !matches!(
+                self,
+                Risky::AutoClaim | Risky::RecentBan | Risky::ShareBan | Risky::SharePerms
+            )
     }
 
     /// Its key in `risky_on`.
@@ -136,6 +148,10 @@ impl Risky {
             Risky::PurgeMessages => "purge_messages",
             Risky::FollowMe => "follow_me",
             Risky::Anchor => "voice_anchor",
+            Risky::AutoClaim => "auto_claim",
+            Risky::RecentBan => "recent_ban",
+            Risky::ShareBan => "share_ban_permission",
+            Risky::SharePerms => "share_permissions",
         }
     }
 
@@ -174,6 +190,10 @@ impl Risky {
             Risky::PurgeMessages => "Purge Messages",
             Risky::FollowMe => "Follow Me",
             Risky::Anchor => "Anchor",
+            Risky::AutoClaim => "Auto Claim",
+            Risky::RecentBan => "Recent Ban",
+            Risky::ShareBan => "Share Ban Permission",
+            Risky::SharePerms => "Share Permissions",
         }
     }
 
@@ -278,6 +298,18 @@ impl Risky {
             }
             Risky::Anchor => {
                 "Anchor in someone's menu: while you're both in voice, whenever you're in another channel than theirs (moved, or they changed), you go back to theirs."
+            }
+            Risky::AutoClaim => {
+                "In the servers you list, claims a temporary voice channel a voice bot made: as you join one whose owner isn't in it, or as its owner leaves while you're in it, the bot's claim command goes in the channel's chat. Channels named as a server's own (VC 1, VC 2...) are left alone. Ban risk: it automates your account."
+            }
+            Risky::RecentBan => {
+                "In a temporary voice channel you own, Alt+Z voice-bans whoever joined it last, and Alt+S kicks them, with the voice bot's commands sent in the channel's chat; friends are skipped. Ban risk: it automates your account."
+            }
+            Risky::ShareBan => {
+                "Share Ban Permission in someone's menu lets them voice-ban from your account: as they write the prefix and a user ID in a voice channel's chat, your account sends the voice bot's ban command there; 3 at most every 30 seconds each, never the same person twice. Ban risk: it automates your account."
+            }
+            Risky::SharePerms => {
+                "Lets the people you grant moderate as you: in a DM with you, or in the server granted, +timeout ID 10m, +untimeout, +kick, +ban, +unban, +rename ID name, +addrole ID role, +mute, +unmute, +disconnect and +move ID (to their voice channel) are done by your account, where you may; a ✅ or ❌ on their message answers. Ban risk: it automates your account."
             }
         }
     }
@@ -455,6 +487,52 @@ impl Risky {
                 "123456789012345678",
                 "The user ID you're anchored to; Anchor in someone's menu sets or clears it.",
             )],
+            Risky::AutoClaim => &[
+                (
+                    "auto_claim_servers",
+                    "123456789012345678, 987654321098765432",
+                    "Server IDs where it claims, separated by commas.",
+                ),
+                (
+                    "auto_claim_command",
+                    "!voice-claim",
+                    "The command the voice bot claims with.",
+                ),
+            ],
+            Risky::RecentBan => &[
+                (
+                    "recent_ban_command",
+                    "!voice-ban",
+                    "The voice bot's ban command, followed by the user ID.",
+                ),
+                (
+                    "recent_kick_command",
+                    "!voice-kick",
+                    "The voice bot's kick command, followed by the user ID.",
+                ),
+            ],
+            Risky::ShareBan => &[
+                (
+                    SHARE_BAN_PEOPLE,
+                    "123456789012345678, 987654321098765432",
+                    "User IDs who may ask, separated by commas; Share Ban Permission in someone's menu adds or removes them.",
+                ),
+                (
+                    "share_ban_prefix",
+                    "!vb",
+                    "What they write before the user ID.",
+                ),
+                (
+                    "share_ban_command",
+                    "!voice-ban",
+                    "The voice bot's ban command sent for them.",
+                ),
+            ],
+            Risky::SharePerms => &[(
+                "share_permissions_grants",
+                "123456789012345678 987654321098765432 until:2026-12-31 uses:5 perms:kick,timeout",
+                "One grant a line: the user ID, the server ID, then as you wish channel:ID (there only), until:YYYY-MM-DD, uses:N (each command; 0 for no limit) and perms: all, timeout, kick, ban, rename, addrole, mute, disconnect, move.",
+            )],
             Risky::GodMode
             | Risky::FreeWill
             | Risky::PauseForever
@@ -489,7 +567,11 @@ impl Risky {
             | Risky::FollowMajority
             | Risky::StatusInVoice
             | Risky::FollowMe
-            | Risky::Anchor => PluginGroup::Voice,
+            | Risky::Anchor
+            | Risky::AutoClaim
+            | Risky::RecentBan
+            | Risky::ShareBan => PluginGroup::Voice,
+            Risky::SharePerms => PluginGroup::Servers,
             Risky::AntiGroup
             | Risky::FriendsRemover
             | Risky::RelationshipPruner
@@ -503,6 +585,8 @@ impl Risky {
 /// Follow Me's people, and Anchor's person, in `risky_text`.
 pub const FOLLOW_ME_PEOPLE: &str = "follow_me_people";
 pub const ANCHOR_PERSON: &str = "anchor_person";
+/// Share Ban Permission's people, in `risky_text`.
+pub const SHARE_BAN_PEOPLE: &str = "share_ban_people";
 
 /// A risky plug-in's setting as written, for the menus that change it.
 pub fn risky_text<'p>(prefs: &'p Prefs, key: &str) -> &'p str {
@@ -739,6 +823,15 @@ impl<'a> Page<'a> {
             options.push(form::note(theme, tr(note)));
         }
         options.extend(super::risky_mass::buttons(&self.cx, risky));
+        if risky == Risky::SharePerms {
+            let notes = automate::share_notes();
+            if !notes.is_empty() {
+                options.push(form::heading(theme, tr("LAST COMMANDS")));
+                for note in notes.into_iter().rev().take(10) {
+                    options.push(form::note(theme, note));
+                }
+            }
+        }
         if risky == Risky::ImportTokens {
             let draft = text(prefs, TOKENS_DRAFT);
             options.push(

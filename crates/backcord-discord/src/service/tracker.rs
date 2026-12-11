@@ -1436,6 +1436,13 @@ impl Tracker {
             .and_then(|private| private.owner.as_deref())
     }
 
+    /// The voice channel `user` is in, in `guild`.
+    pub(super) fn voice_channel_of(&self, guild: &str, user: &str) -> Option<&str> {
+        self.voice
+            .get(&(guild.to_owned(), user.to_owned()))
+            .map(|entry| entry.channel.as_str())
+    }
+
     pub(super) fn voice_channel(&self, guild: &str) -> Option<&str> {
         self.voice
             .get(&(guild.to_owned(), self.me.clone()))

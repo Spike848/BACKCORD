@@ -65,6 +65,10 @@ later.
 | --- | --- | --- |
 | Follow Me: `crates/backcord-core/src/application/voice_automations.rs`, `crates/backcord-iced/src/vc_tools.rs` | `src/testcordplugins/followMe/` (FollowMe), `src/testcordplugins/laisse/` (Leash) | Nightcord; x2b |
 | Anchor: `crates/backcord-core/src/application/voice_automations.rs`, `crates/backcord-iced/src/vc_tools.rs` | `src/testcordplugins/accroche/` (Hook, its anchoring only) | Bash, x2b |
+| Auto Claim: `crates/backcord-discord/src/service/automate.rs` | `src/testcordplugins/autoClaim/` (AutoClaim) | dot |
+| Recent Ban: `crates/backcord-discord/src/service/automate.rs`, `crates/backcord-iced/src/vc_tools.rs` | `src/testcordplugins/recentBan/` (RecentBan) | dot |
+| Share Ban Permission: `crates/backcord-discord/src/service/automate.rs`, `crates/backcord-iced/src/vc_tools.rs` | `src/testcordplugins/shareVCBan/` (ShareBanPerm) | dot |
+| Share Permissions: `crates/backcord-discord/src/service/automate.rs` | `src/testcordplugins/sharePerms/` (SharePerms) | Nightcord |
 
 BACKCORD's code for these features is Rust written after what the
 plug-ins do.

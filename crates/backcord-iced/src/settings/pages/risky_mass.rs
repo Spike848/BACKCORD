@@ -33,6 +33,12 @@ fn ids(prefs: &Prefs, key: &str) -> Vec<String> {
     automate::parse_ids(text(prefs, key))
 }
 
+/// A setting as written, or `default` while it's empty.
+fn or(prefs: &Prefs, key: &str, default: &str) -> String {
+    let written = text(prefs, key).trim();
+    if written.is_empty() { default } else { written }.to_owned()
+}
+
 /// Says yes: yes, sì, true or 1.
 fn yes(text: &str) -> bool {
     matches!(
@@ -67,6 +73,24 @@ pub fn apply(prefs: &Prefs) {
             }
         } else {
             Rotator::default()
+        };
+        config.claim = on(Risky::AutoClaim).then(|| automate::Claim {
+            servers: ids(prefs, "auto_claim_servers"),
+            command: or(prefs, "auto_claim_command", "!voice-claim"),
+        });
+        config.recent_ban = on(Risky::RecentBan).then(|| automate::RecentBan {
+            ban: or(prefs, "recent_ban_command", "!voice-ban"),
+            kick: or(prefs, "recent_kick_command", "!voice-kick"),
+        });
+        config.share_ban = on(Risky::ShareBan).then(|| automate::ShareBan {
+            people: ids(prefs, super::risky_plugins::SHARE_BAN_PEOPLE),
+            prefix: or(prefs, "share_ban_prefix", "!vb"),
+            command: or(prefs, "share_ban_command", "!voice-ban"),
+        });
+        config.shares = if on(Risky::SharePerms) {
+            automate::parse_shares(text(prefs, "share_permissions_grants"))
+        } else {
+            Vec::new()
         };
     });
     let status = text(prefs, "status_in_voice").trim().to_lowercase();

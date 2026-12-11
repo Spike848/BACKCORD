@@ -10512,3 +10512,25 @@ Follow Me in someone's menu: whenever you join or change voice channel in a serv
 Anchor in someone's menu: while you're both in voice, whenever you're in another channel than theirs (moved, or they changed), you go back to theirs.	Ancora nel menu di qualcuno: mentre siete entrambi in vocale, ogni volta che sei in un canale diverso dal suo (perché spostato, o perché ha cambiato lui), torni nel suo.
 User IDs moved along, separated by commas; Follow Me in someone's menu adds or removes them.	ID utente spostati con te, separati da virgole; Seguimi nel menu di qualcuno li aggiunge o li toglie.
 The user ID you're anchored to; Anchor in someone's menu sets or clears it.	L'ID utente a cui sei ancorato; Ancora nel menu di qualcuno lo imposta o lo toglie.
+Auto Claim	Rivendicazione automatica
+Recent Ban	Ban recente
+Share Ban Permission	Condividi permesso di ban
+Share Permissions	Condividi permessi
+In the servers you list, claims a temporary voice channel a voice bot made: as you join one whose owner isn't in it, or as its owner leaves while you're in it, the bot's claim command goes in the channel's chat. Channels named as a server's own (VC 1, VC 2...) are left alone. Ban risk: it automates your account.	Nei server che elenchi, rivendica per te un canale vocale temporaneo creato da un bot vocale: quando entri in uno il cui proprietario non c'è, o quando il proprietario esce mentre ci sei, il comando di rivendicazione del bot va nella chat del canale. I canali con i nomi di quelli del server (VC 1, VC 2...) restano esclusi. Rischio ban: automatizza il tuo account.
+In a temporary voice channel you own, Alt+Z voice-bans whoever joined it last, and Alt+S kicks them, with the voice bot's commands sent in the channel's chat; friends are skipped. Ban risk: it automates your account.	In un canale vocale temporaneo di tua proprietà, Alt+Z banna dal vocale l'ultimo entrato e Alt+S lo espelle, con i comandi del bot vocale inviati nella chat del canale; gli amici vengono saltati. Rischio ban: automatizza il tuo account.
+Share Ban Permission in someone's menu lets them voice-ban from your account: as they write the prefix and a user ID in a voice channel's chat, your account sends the voice bot's ban command there; 3 at most every 30 seconds each, never the same person twice. Ban risk: it automates your account.	Condividi permesso di ban nel menu di qualcuno gli permette di bannare dal vocale tramite il tuo account: quando scrive il prefisso e un ID utente nella chat di un canale vocale, il tuo account vi invia il comando di ban del bot vocale; al massimo 3 ogni 30 secondi a persona, mai due volte la stessa persona. Rischio ban: automatizza il tuo account.
+Lets the people you grant moderate as you: in a DM with you, or in the server granted, +timeout ID 10m, +untimeout, +kick, +ban, +unban, +rename ID name, +addrole ID role, +mute, +unmute, +disconnect and +move ID (to their voice channel) are done by your account, where you may; a ✅ or ❌ on their message answers. Ban risk: it automates your account.	Permette alle persone a cui concedi l'accesso di moderare al posto tuo: in DM con te, o nel server concesso, +timeout ID 10m, +untimeout, +kick, +ban, +unban, +rename ID nome, +addrole ID ruolo, +mute, +unmute, +disconnect e +move ID (nel loro canale vocale) li esegue il tuo account, dove puoi; una ✅ o una ❌ sul loro messaggio risponde. Rischio ban: automatizza il tuo account.
+Server IDs where it claims, separated by commas.	ID dei server in cui rivendica, separati da virgole.
+The command the voice bot claims with.	Il comando con cui il bot vocale rivendica.
+The voice bot's ban command, followed by the user ID.	Il comando di ban del bot vocale, seguito dall'ID utente.
+The voice bot's kick command, followed by the user ID.	Il comando di espulsione del bot vocale, seguito dall'ID utente.
+User IDs who may ask, separated by commas; Share Ban Permission in someone's menu adds or removes them.	ID utente che possono chiedere, separati da virgole; Condividi permesso di ban nel menu di qualcuno li aggiunge o li toglie.
+What they write before the user ID.	Ciò che scrivono prima dell'ID utente.
+The voice bot's ban command sent for them.	Il comando di ban del bot vocale inviato per loro.
+One grant a line: the user ID, the server ID, then as you wish channel:ID (there only), until:YYYY-MM-DD, uses:N (each command; 0 for no limit) and perms: all, timeout, kick, ban, rename, addrole, mute, disconnect, move.	Una concessione per riga: l'ID utente, l'ID del server, poi a scelta channel:ID (solo lì), until:AAAA-MM-GG, uses:N (per comando; 0 senza limite) e perms: all, timeout, kick, ban, rename, addrole, mute, disconnect, move.
+LAST COMMANDS	ULTIMI COMANDI
+Voice kick sent for {}.	Espulsione dal vocale inviata per {}.
+Voice ban sent for {}.	Ban dal vocale inviato per {}.
+You're not in a voice channel.	Non sei in un canale vocale.
+You don't own this voice channel.	Questo canale vocale non è tuo.
+Nobody joined your voice channel since you came.	Nessuno è entrato nel tuo canale vocale da quando ci sei.

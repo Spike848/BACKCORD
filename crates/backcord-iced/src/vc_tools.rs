@@ -1,7 +1,8 @@
-//! The voice channel tools' rows in someone's menu: Follow Me, where this
-//! account may move members, and Anchor. Each ticks while that person is
-//! chosen, and the row's key, `follow:ID` or `anchor:ID`, says what
-//! [`menu_act`] changes in the risky plug-ins' settings.
+//! The voice channel tools: their rows in someone's menu, Follow Me where
+//! this account may move members, Anchor and Share Ban Permission, each
+//! ticked while that person is chosen, the row's key (`follow:ID`,
+//! `anchor:ID`, `shareban:ID`) saying what [`menu_act`] changes in the
+//! risky plug-ins' settings; and Recent Ban's keys.
 
 use backcord_core::application::{Application as Core, network_id};
 use backcord_core::chat::Permission;
@@ -12,7 +13,9 @@ use crate::app::{App, Message};
 use crate::controls::Check;
 use crate::menus::{MenuAct, MenuRow};
 use crate::pictures::Icon;
-use crate::settings::{ANCHOR_PERSON, FOLLOW_ME_PEOPLE, Risky, risky_on, risky_text};
+use crate::settings::{
+    ANCHOR_PERSON, FOLLOW_ME_PEOPLE, Risky, SHARE_BAN_PEOPLE, risky_on, risky_text,
+};
 
 /// Whether this account may move `user` in voice: Move Members in the
 /// server whose members show them, or in the voice channel they're in.
@@ -70,6 +73,13 @@ pub fn person_rows(app: &App, user: &str) -> Vec<MenuRow> {
                 .key(format!("anchor:{user}"))
         });
     }
+    if risky_on(prefs, Risky::ShareBan) {
+        rows.push(MenuRow {
+            check: Check::Box(listed(app, SHARE_BAN_PEOPLE, user)),
+            ..MenuRow::new(MenuAct::VcTools, tr("Share Ban Permission"), Icon::Gavel)
+                .key(format!("shareban:{user}"))
+        });
+    }
     if let Some(first) = rows.first_mut() {
         first.separated = true;
     }
@@ -85,6 +95,7 @@ pub fn menu_act(app: &mut App, key: &str, focus: Task<Message>) -> Task<Message>
     let (setting, many) = match what {
         "follow" => (FOLLOW_ME_PEOPLE, true),
         "anchor" => (ANCHOR_PERSON, false),
+        "shareban" => (SHARE_BAN_PEOPLE, true),
         _ => return focus,
     };
     let mut ids = ids(app, setting);
@@ -97,4 +108,19 @@ pub fn menu_act(app: &mut App, key: &str, focus: Task<Message>) -> Task<Message>
     }
     crate::settings::set_risky_text(app, setting, ids.join(", "));
     focus
+}
+
+/// Recent Ban's Alt+Z, or Alt+S to kick: the voice bot's command for whoever
+/// joined this account's voice channel last, and a notice of it.
+pub fn punish_recent(kick: bool) -> Task<Message> {
+    use backcord_core::backcord_discord::service::automate::{self, NotPunished};
+    let notice = match automate::punish_recent(kick) {
+        Ok(user) if kick => backcord_iced_kit::i18n::t(format!("Voice kick sent for {user}.")),
+        Ok(user) => backcord_iced_kit::i18n::t(format!("Voice ban sent for {user}.")),
+        Err(NotPunished::Off) => return Task::none(),
+        Err(NotPunished::NotInVoice) => tr("You're not in a voice channel.").into(),
+        Err(NotPunished::NotOwner) => tr("You don't own this voice channel.").into(),
+        Err(NotPunished::Nobody) => tr("Nobody joined your voice channel since you came.").into(),
+    };
+    Task::done(Message::RiskyNotice(notice))
 }

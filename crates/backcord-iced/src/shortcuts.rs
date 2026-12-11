@@ -82,6 +82,9 @@ pub enum Shortcut {
     /// Send Timestamps' key, while it's on: Alt+T turns the times written
     /// in the draft into timestamps (`quick_tools::convert_times`).
     ConvertTimes,
+    /// Recent Ban's keys, while it's on: Alt+Z voice-bans whoever joined
+    /// last, Alt+S (`true`) kicks them (`vc_tools::punish_recent`).
+    RecentBan(bool),
 }
 
 /// The shortcut `key` with `modifiers` is, as Discord binds them.
@@ -133,6 +136,11 @@ pub fn of(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
                 ("t", false, true, false) if backcord_core::quick_tools::convert_times() => {
                     Some(Shortcut::ConvertTimes)
                 }
+                (letter @ ("z" | "s"), false, true, false)
+                    if backcord_core::backcord_discord::service::automate::recent_ban_on() =>
+                {
+                    Some(Shortcut::RecentBan(letter == "s"))
+                }
                 _ => None,
             }
         }
@@ -163,6 +171,7 @@ impl App {
             Shortcut::QuickReply { down, edit } => crate::composing::quick_step(self, down, edit),
             Shortcut::QuickDelete => crate::quick_tools::quick_delete(self),
             Shortcut::ConvertTimes => crate::quick_tools::convert_times(self),
+            Shortcut::RecentBan(kick) => crate::vc_tools::punish_recent(kick),
             Shortcut::Unread(down) => self.step_marked(down, false),
             Shortcut::Mention(down) => self.step_marked(down, true),
             Shortcut::Server(down) => self.step_server(down),

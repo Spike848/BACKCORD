@@ -152,6 +152,12 @@ const VOICE: &[&str] = &[
     "Risky(On(FollowMe, ))",
     // Anchor
     "Risky(On(Anchor, ))",
+    // Auto Claim
+    "Risky(On(AutoClaim, ))",
+    // Recent Ban
+    "Risky(On(RecentBan, ))",
+    // Share Ban Permission
+    "Risky(On(ShareBan, ))",
 ];
 
 const NOTIFICATIONS: &[&str] = &[

@@ -5,7 +5,7 @@
 use backcord_core::application::{Action, Navigation, member_server};
 
 use crate::app::App;
-use crate::settings::{ANCHOR_PERSON, FOLLOW_ME_PEOPLE, Risky, risky_text};
+use crate::settings::{ANCHOR_PERSON, FOLLOW_ME_PEOPLE, Risky, SHARE_BAN_PEOPLE, risky_text};
 
 /// Alice, "1", in the server "discord:10" with `roles`; Dave, "4", in
 /// its Lounge.
@@ -79,4 +79,25 @@ fn anchor_is_one_person_chosen_from_their_menu() {
     assert_eq!(risky_text(&app.layout.prefs, ANCHOR_PERSON), "");
     turn(&mut app, Risky::Anchor, false);
     crate::settings::set_risky_text(&mut app, ANCHOR_PERSON, String::new());
+}
+
+#[test]
+fn share_ban_permission_is_ticked_from_their_menu() {
+    use crate::controls::Check;
+
+    let (mut app, _folder) = server(&["20"]);
+    turn(&mut app, Risky::ShareBan, true);
+    assert_eq!(
+        rows(&app, "4"),
+        [("Share Ban Permission".to_owned(), Check::Box(false))]
+    );
+    let _ = crate::vc_tools::menu_act(&mut app, "shareban:4", iced::Task::none());
+    let _ = crate::vc_tools::menu_act(&mut app, "shareban:6", iced::Task::none());
+    assert_eq!(risky_text(&app.layout.prefs, SHARE_BAN_PEOPLE), "4, 6");
+    assert_eq!(
+        rows(&app, "6"),
+        [("Share Ban Permission".to_owned(), Check::Box(true))]
+    );
+    turn(&mut app, Risky::ShareBan, false);
+    crate::settings::set_risky_text(&mut app, SHARE_BAN_PEOPLE, String::new());
 }
