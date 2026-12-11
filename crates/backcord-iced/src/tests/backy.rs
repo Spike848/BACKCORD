@@ -14,7 +14,7 @@ use backcord_core::{
 
 use iced_test::Simulator;
 
-use super::{change, last, present, preview, shows};
+use super::{change, present, preview, shows};
 use crate::{
     app::{App, Message},
     backy::{Event, Popout, Setting},
@@ -24,13 +24,11 @@ use crate::{
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
 
-/// Settings on Backy Scanner, in a window tall enough for its page.
-fn open(app: &mut App) {
+/// Settings on one of Backy's pages, in a window tall enough for it.
+fn open(app: &mut App, section: Section) {
     app.shell.frame.height = 16000.0;
     window_bar::fit_window(app);
-    let _ = app.update(Message::Settings(SettingsEvent::Open(
-        Section::BackyScanner,
-    )));
+    let _ = app.update(Message::Settings(SettingsEvent::Open(section)));
 }
 
 /// A message sent `ago` milliseconds back: in a server's #general, or in
@@ -96,7 +94,7 @@ fn purged(app: &App) -> Option<Vec<String>> {
 }
 
 #[test]
-fn backy_scanner_is_listed_under_plugins_and_opens_in_order() {
+fn backys_pages_are_listed_under_plugins_each_with_its_own_tool() {
     let (mut app, _folder) = preview();
     let pages: Vec<Section> = crate::settings::pages().map(|page| page.0).collect();
     let tools = pages
@@ -104,46 +102,77 @@ fn backy_scanner_is_listed_under_plugins_and_opens_in_order() {
         .position(|page| *page == Section::Tools)
         .expect("Tools");
     assert_eq!(
-        pages[tools - 1..=tools + 2],
+        pages[tools - 1..=tools + 4],
         [
             Section::Extras,
             Section::Tools,
             Section::BackyScanner,
+            Section::BackyPresenceLab,
+            Section::BackySendTrail,
             Section::Stalking
         ],
-        "next to Plugins and Tools, Stalking under Backy Scanner"
+        "next to Plugins and Tools, in this order"
     );
-    open(&mut app);
-    for words in [
-        "Backy Scanner",
-        "Presence Lab",
-        "Log sessions of the people I follow",
-        "Log presence changes",
-        "Mutual Scanner",
-        "Scan cached members",
-        "Refresh from cache",
-        "Send Trail",
-        "Record what I send",
-        "Protect all DMs",
-        "Show the activity button",
-        "Selective outbound purge",
-        "Nothing recorded yet: turn on Record what I send, and what you send shows here.",
+    // Each page its own tool, and none of the others'.
+    for (section, shown, apart) in [
+        (
+            Section::BackyScanner,
+            &["Backy Scanner", "Scan cached members", "Refresh from cache"][..],
+            &[
+                "Log presence changes",
+                "Record what I send",
+                "Stalking settings",
+            ][..],
+        ),
+        (
+            Section::BackyPresenceLab,
+            &[
+                "Backy Presence Lab",
+                "Log sessions of the people I follow",
+                "Log presence changes",
+            ],
+            &[
+                "Scan cached members",
+                "Record what I send",
+                "Stalking settings",
+            ],
+        ),
+        (
+            Section::BackySendTrail,
+            &[
+                "Backy Send Trail",
+                "Record what I send",
+                "Protect all DMs",
+                "Show the activity button",
+                "Selective outbound purge",
+                "Nothing recorded yet: turn on Record what I send, and what you send shows here.",
+            ],
+            &[
+                "Scan cached members",
+                "Log presence changes",
+                "Stalking settings",
+            ],
+        ),
     ] {
-        assert!(present(&app, words), "{words}");
+        open(&mut app, section);
+        for words in shown {
+            assert!(present(&app, words), "{section:?}: {words}");
+        }
+        for words in apart {
+            assert!(!present(&app, words), "{section:?} without {words}");
+        }
     }
-    // Stalking has its own page now.
-    assert!(!present(&app, "Stalking settings"));
-    let tops: Vec<f32> = {
-        let mut ui = Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
-        ["Presence Lab", "Mutual Scanner", "Send Trail"]
-            .iter()
-            .map(|title| last(&mut ui, title).y)
-            .collect()
-    };
-    assert!(
-        tops[0] < tops[1] && tops[1] < tops[2],
-        "Presence Lab, Mutual Scanner, Send Trail: {tops:?}"
-    );
+    // A search finds each by its tool's old name too.
+    for (words, page) in [
+        ("mutual scanner", "Backy Scanner"),
+        ("presence lab", "Backy Presence Lab"),
+        ("send trail", "Backy Send Trail"),
+        ("stalking log", "Stalking"),
+    ] {
+        let _ = app.update(Message::Settings(SettingsEvent::Search(words.into())));
+        assert!(present(&app, page), "{words} finds {page}");
+    }
+    let _ = app.update(Message::Settings(SettingsEvent::Search(String::new())));
     let prefs = &app.layout.prefs;
     assert!(
         !prefs.presence_lab.unwrap_or(false) && !prefs.mutual_scanner.unwrap_or(false),
@@ -163,7 +192,7 @@ fn backy_scanner_is_listed_under_plugins_and_opens_in_order() {
 #[test]
 fn search_and_filters_narrow_the_history() {
     let (mut app, _folder) = preview();
-    open(&mut app);
+    open(&mut app, Section::BackySendTrail);
     let mut photo = sent("1", 60_000, false);
     photo.media = vec!["https://cdn.discordapp.com/a.png".into()];
     let mut reply = sent("2", 3 * DAY, true);
@@ -203,7 +232,7 @@ fn search_and_filters_narrow_the_history() {
 #[test]
 fn purge_selected_keeps_what_is_protected_and_deletes_the_rest() {
     let (mut app, _folder) = preview();
-    open(&mut app);
+    open(&mut app, Section::BackySendTrail);
     let mut other_dm = sent("4", 1000, true);
     other_dm.channel = "22".into();
     other_dm.recipients = vec!["32".into()];
@@ -321,7 +350,8 @@ fn the_activity_clock_sits_by_the_inbox_and_lists_the_tools() {
             .settings
             .get()
             .map(crate::settings::Settings::section),
-        Some(Section::BackyScanner)
+        Some(Section::BackySendTrail),
+        "the purge's own page"
     );
 }
 
@@ -358,7 +388,7 @@ fn presence_lab_follows_people_known_and_keeps_their_sessions_here() {
     let (mut app, _folder) = preview();
     // Alice, "1", is this account; Cara, "3", and Gus, "6", members.
     linked(&mut app);
-    open(&mut app);
+    open(&mut app, Section::BackyPresenceLab);
     assert!(
         crate::backy::lab_rows(&app, "6").is_empty(),
         "no menu row while it's off"
@@ -486,7 +516,7 @@ fn mutual_scanner_lists_cached_members_with_mutuals_and_asks_discord_nothing() {
 
     let (mut app, _folder) = preview();
     linked(&mut app);
-    open(&mut app);
+    open(&mut app, Section::BackyScanner);
     assert!(shows(&app, "Test"), "the servers to choose");
     let server = test_server(&app);
     let scanner = |app: &App| -> Vec<String> {
@@ -624,9 +654,7 @@ fn stalking_asks_first_then_stalks_from_the_menu_and_tells_without_asking_discor
     let (mut app, _folder) = preview();
     // Alice, "1", is this account; Gus, "6", a member.
     linked(&mut app);
-    app.shell.frame.height = 16000.0;
-    window_bar::fit_window(&mut app);
-    let _ = app.update(Message::Settings(SettingsEvent::Open(Section::Stalking)));
+    open(&mut app, Section::Stalking);
     assert!(shows(&app, "Stalking settings"), "its own page");
     assert!(!present(&app, "Send Trail"), "apart from Backy Scanner's");
     // The warning heads the page, word for word.
@@ -749,6 +777,8 @@ fn the_backy_pages_draw_to_look_at() {
         )));
         for (section, name) in [
             (Section::BackyScanner, "backy-scanner"),
+            (Section::BackyPresenceLab, "backy-presence-lab"),
+            (Section::BackySendTrail, "backy-send-trail"),
             (Section::Stalking, "stalking"),
         ] {
             let _ = app.update(Message::Settings(SettingsEvent::Open(section)));

@@ -218,11 +218,14 @@ pub enum Section {
     Extras,
     /// Tools: the plugins that are tools of their own (`plugin_homes.rs`).
     Tools,
-    /// Backy Scanner: Presence Lab, Mutual Scanner, and Send Trail with
-    /// its history and purge (`backy.rs`).
+    /// Backy's pages under PLUGINS (`backy.rs`), in this order: Backy
+    /// Scanner, the scan of the servers chosen for who shares more with
+    /// this account (`backy/mutual.rs`); Backy Presence Lab, the people
+    /// followed and their sessions (`backy/lab.rs`); Backy Send Trail, what
+    /// was sent, its history and purge; and Stalking (`backy/stalking.rs`).
     BackyScanner,
-    /// Stalking, a page of its own under Backy Scanner's
-    /// (`backy/stalking.rs`).
+    BackyPresenceLab,
+    BackySendTrail,
     Stalking,
     /// The accounts on other services linked to the Discord account.
     Connections,
@@ -269,6 +272,8 @@ impl Section {
             Section::Extras => "plugins",
             Section::Tools => "tools",
             Section::BackyScanner => "backy-scanner",
+            Section::BackyPresenceLab => "backy-presence-lab",
+            Section::BackySendTrail => "backy-send-trail",
             Section::Stalking => "stalking",
             Section::Connections => "connections",
             Section::AuthorizedApps => "authorized-apps",
@@ -302,6 +307,8 @@ impl Section {
             Section::Extras => backcord_iced_kit::i18n::tr("Plugins"),
             Section::Tools => backcord_iced_kit::i18n::tr("Tools"),
             Section::BackyScanner => backcord_iced_kit::i18n::tr("Backy Scanner"),
+            Section::BackyPresenceLab => backcord_iced_kit::i18n::tr("Backy Presence Lab"),
+            Section::BackySendTrail => backcord_iced_kit::i18n::tr("Backy Send Trail"),
             Section::Stalking => backcord_iced_kit::i18n::tr("Stalking"),
             Section::Connections => backcord_iced_kit::i18n::tr("Connections"),
             Section::AuthorizedApps => backcord_iced_kit::i18n::tr("Authorized Apps"),
@@ -333,8 +340,10 @@ impl Section {
             Section::About => Icon::Refresh,
             Section::Extras => Icon::CirclePlus,
             Section::Tools => Icon::Gavel,
-            Section::BackyScanner => Icon::Backy,
-            Section::Stalking => Icon::Backy,
+            Section::BackyScanner
+            | Section::BackyPresenceLab
+            | Section::BackySendTrail
+            | Section::Stalking => Icon::Backy,
             Section::Connections => Icon::Globe,
             Section::AuthorizedApps => Icon::Verified,
             Section::ServerBoost => Icon::Gem,
@@ -390,11 +399,19 @@ impl Section {
                 "Open links in",
             ],
             Section::BackyScanner => &[
+                "Mutual Scanner",
+                "Scan cached members",
+                "Refresh from cache",
+            ],
+            Section::BackyPresenceLab => &[
+                "Presence Lab",
+                "Log sessions of the people I follow",
+                "People followed",
+            ],
+            Section::BackySendTrail => &[
                 "Send Trail",
                 "Record what I send",
                 "Selective outbound purge",
-                "Presence Lab",
-                "Mutual Scanner",
             ],
             Section::Stalking => &["Targets", "Stalking log", "Stalk in the user menu"],
             _ => &[],
@@ -476,6 +493,8 @@ const GROUPS: [(&str, &[Section]); 6] = [
             Section::Extras,
             Section::Tools,
             Section::BackyScanner,
+            Section::BackyPresenceLab,
+            Section::BackySendTrail,
             Section::Stalking,
         ],
     ),
@@ -954,11 +973,8 @@ impl Settings {
         if section == Section::Clips {
             self.clip_list = pages::clips_list(cx);
         }
-        if section == Section::BackyScanner {
-            self.backy.read();
-        }
-        if section == Section::Stalking {
-            self.backy.stalking.read();
+        if crate::backy::is_page(section) {
+            self.backy.read(section);
         }
         if section == Section::Security {
             self.hardening.open(&cx.layout.prefs);
@@ -1725,8 +1741,10 @@ impl<'a> Page<'a> {
             Section::About => self.about_page(),
             Section::Extras => self.extras_page(),
             Section::Tools => self.tools_page(),
-            Section::BackyScanner => self.backy_page(),
-            Section::Stalking => self.stalking_page(),
+            Section::BackyScanner
+            | Section::BackyPresenceLab
+            | Section::BackySendTrail
+            | Section::Stalking => self.backy_page(section),
             Section::Connections => self.connections_page(),
             Section::AuthorizedApps => self.authorized_apps_page(),
             Section::ServerBoost => self.server_boost_page(),

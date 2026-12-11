@@ -1761,34 +1761,38 @@ The service's `Discord::delete_own_messages` does the work;
 `discord_text/delete_all.rs` runs it and keeps each run's stop, and the
 core's `application/delete_all.rs` the dialog and the counts.
 
-## Backy Scanner: Presence Lab, Mutual Scanner, Stalking, Send Trail
+## Backy's pages: Backy Scanner, Backy Presence Lab, Backy Send Trail, Stalking
 
-Settings › PLUGINS › **Backy Scanner** gathers the tools ported from
-Illegalcord's Kamidere, in this order on its page: its own hero, Presence
-Lab, Mutual Scanner, Stalking and Send Trail. Each is off unless turned on, works
-only from what Discord already sends this client in normal use and keeps
-what it finds on this computer, sealed for the login; nothing is uploaded.
-None makes a request of its own: no member list request, no cache warmup,
-no loop over members' profiles. The one request on the page is Mutual
-Scanner's **Load profile**, one profile, made by the user's click.
+Backy's tools are four pages of Settings › PLUGINS, under Plugins and
+Tools, each with Backy, the capybara in his flames, as its icon: **Backy
+Scanner** (the mutual scan, `backy/mutual.rs`), **Backy Presence Lab**
+(`backy/lab.rs`), **Backy Send Trail** (`backy.rs`) and **Stalking**
+(`backy/stalking.rs`). A search finds each by its title and by its
+tool's own name (Mutual Scanner, Presence Lab, Send Trail). Each is off
+unless turned on, works only from what Discord already sends this client in
+normal use and keeps what it finds on this computer, sealed for the login;
+nothing is uploaded. None makes a request of its own: no member list
+request, no cache warmup, no loop over members' profiles. The one request
+on the pages is Backy Scanner's **Load profile**, one profile, made by the
+user's click.
 
-Each tool is laid out as Kamidere's dashboards (`backy/kit.rs`), in
-BACKCORD's theme colours where Kamidere uses Discord's: a hero card with
-the brand's mark, its title, subtitle, what it does and its tags; then
-panels (rounded 14, a faint edge) with a head and copy, stat tiles, bar
-gauges, chips in small capitals, badges by tone, cards per person, match
-or run, search boxes, tabs and a green run button. The avatars and server
-icons the page shows are asked for as the member lists' are
+Each page is a dashboard (`backy/kit.rs`) in the theme's colours alone: a
+hero card with Backy's mark (his 48-pixel drawing in the accent), its
+title, subtitle, what it does and its tags; then panels (rounded 14, a
+faint edge) with a head and copy, stat tiles, bar gauges, chips in small
+capitals, badges by tone, cards per person, match or run, search boxes,
+tabs and a run button. The avatars and server icons Backy Scanner and
+Backy Presence Lab show are asked for as the member lists' are
 (`backy::pictures`, in `App::pictures_shown`).
 
-**Presence Lab** (`backcord_core::presence_lab`, the page's
+**Backy Presence Lab** (`backcord_core::presence_lab`, its page
 `backy/lab.rs`) keeps a list of people this account chose to follow, each
 with their name, avatar, notes and an Active/Paused switch. They're added
 from a picker of the people BACKCORD knows
 (`Application::known_people`: friends first, then DMs, then, as a name
 is typed, the members, messages and voice channels named), by a typed
 user id (`Application::known_user`), or from a person's menu, **Add to
-Presence Lab**. While it's on and a person is active,
+Backy Presence Lab**. While it's on and a person is active,
 `Application::show_snapshot` hands it each snapshot, and each stretch
 they're in a voice channel, as the snapshot's voice states (READY's,
 GUILD_CREATE's, passive updates' and VOICE_STATE_UPDATE's) say, is a
@@ -1809,11 +1813,11 @@ session load), the week's strip beside who was seen most, the activity
 history searched and grouped by day, Lab settings with **Clear local
 lab**, the people followed with their 14-day strips, and the session
 logger. It lives in `discord-presence-lab.json`, at most 20,000 sessions.
-Kamidere's operators and its entry delay, jitter, dwell and neutral
-profile settings, for orchestrating several accounts, aren't ported.
+Operators and entry delay, jitter, dwell and neutral profile settings,
+for orchestrating several accounts, are left out.
 
-**Mutual Scanner** (`backcord_core::mutual_scanner`, `backy/mutual.rs`)
-lists, for the servers chosen, the members BACKCORD already holds
+**Backy Scanner**, the mutual scan (`backcord_core::mutual_scanner`,
+`backy/mutual.rs`), lists, for the servers chosen, the members BACKCORD already holds
 (`Names::known_members`, as Mutual Server Members reads them) who share
 another server or a mutual friend with this account: the servers each is
 known in (`Names::servers_of`), the friends list, and the mutual servers
@@ -1837,12 +1841,12 @@ profile said, searched by name or id. Runs and what profiles said live in
 
 ### Stalking
 
-**Stalking** (`backcord_core::stalking`, `backy/stalking.rs`) ports
-Illegalcord's Stalker plug-in; the name is ironic. Its section opens with
-Illegalcord's MonitoringLegalWarning, word for word, and the first time
-it's turned on (off unless turned on) the same warning asks first, with
-Illegalcord's activation dialog's API line, Cancel and Enable Stalking
-(`stalking_warned` in `layout.json`). Its settings are Stalker's, by
+**Stalking** (`backcord_core::stalking`, `backy/stalking.rs`), its own
+page under Backy Send Trail, is a port of a GPL-3.0 client mod's Stalker
+plug-in (credits in `THIRD_PARTY.md`); the name is ironic. Its page opens
+with a monitoring warning, and the first time it's turned on (off unless
+turned on) the same warning asks first, with a line on what it asks of the
+API, Cancel and Enable Stalking (`stalking_warned` in `layout.json`). Its settings are Stalker's, by
 Stalker's own names in `stalking_switches` and with its defaults:
 stalkContext, notifyCallJoin, notifyCallLeave, notifyOffline,
 notifyOnline, notifyDnd and notifyGoOnline on, notifyIdle off,
@@ -1876,7 +1880,7 @@ beside the account cache, appended in place; **Open Stalking Folder**
 opens it, and the section's **Stalking log** reads the newest 2,000
 entries back, newest first, searched by name, event, channel or server.
 
-### Send Trail
+### Backy Send Trail
 
 With **Record what I send** on (off unless turned on), each MESSAGE_CREATE
 whose author is this account (forwards included, an app's ephemeral answer
@@ -1889,7 +1893,7 @@ this computer, sealed for the login in `discord-send-trail.json`, at most
 20,000 records; nothing is uploaded. A MESSAGE_DELETE, or each id of a
 MESSAGE_DELETE_BULK, takes a record out, recording on or not.
 
-Its part of the page goes: a hero (tracked, visible, selected, DM threads
+Its page goes: a hero (tracked, visible, selected, DM threads
 known), the Recording panel (its switch, the purge target, Protect all
 DMs, the protected DM channels and people, the activity button), then
 **Selective outbound purge**: the trail newest first, 50 to a page,
@@ -1903,10 +1907,11 @@ skips), one at a time and 850 ms apart, with a live card and Cancel. What
 Settings protect never goes: the purge target (all, DMs only, servers
 only), Protect all DMs, and the DM channels and people listed by id.
 **Clear history** empties the trail on this computer alone. With **Show the
-activity button** on, a clock by the Inbox opens Backy activity, as
-Kamidere's runtime activity: a 320-wide panel under the title bar at the
+activity button** on, a clock by the Inbox opens Backy activity: a
+320-wide panel under the title bar at the
 window's right, its title, then the purge running or done over a line,
-its name, state, progress, bar and Open tool, or "No tools are running.";
+its name, state, progress, bar and Open tool (Backy Send Trail's page),
+or "No tools are running.";
 a click outside closes it.
 
 ## Message Logger and ghost pings

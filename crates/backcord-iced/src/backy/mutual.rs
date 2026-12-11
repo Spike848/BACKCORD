@@ -315,7 +315,7 @@ pub fn page<'a>(mutual: &'a Mutual, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
     vec![
         kit::hero(
             look,
-            tr("Mutual Scanner"),
+            tr("Backy Scanner"),
             tr("Cache-only sweep"),
             tr(
                 "Lists the members of the servers you choose who share mutual friends or other servers with you.",

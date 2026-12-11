@@ -10255,7 +10255,7 @@ While someone you follow is active, BACKCORD logs each time it sees them in a vo
 Log presence changes	Registra i cambi di presenza
 Also logs each status they change to and each activity they start, as the gateway already delivers them.	Registra anche ogni stato in cui passa e ogni attività che inizia, come il gateway li consegna già.
 User ID of someone BACKCORD knows	ID utente di qualcuno che BACKCORD conosce
-No one followed yet: add someone by ID, or from their menu with Add to Presence Lab.	Non segui ancora nessuno: aggiungi qualcuno per ID, o dal suo menu con Aggiungi a Presence Lab.
+No one followed yet: add someone by ID, or from their menu with Add to Backy Presence Lab.	Non segui ancora nessuno: aggiungi qualcuno per ID, o dal suo menu con Aggiungi a Backy Presence Lab.
 Your notes	Le tue note
 ADD A SESSION	AGGIUNGI UNA SESSIONE
 Add session	Aggiungi sessione
@@ -10265,7 +10265,9 @@ No sessions yet.	Ancora nessuna sessione.
 No sessions match.	Nessuna sessione corrisponde.
 Clear the whole lab? The people followed, their notes and sessions leave this computer.	Svuotare tutto il lab? Le persone seguite, le loro note e sessioni lasciano questo computer.
 Clear local lab	Svuota il lab locale
-Add to Presence Lab	Aggiungi a Presence Lab
+Add to Backy Presence Lab	Aggiungi a Backy Presence Lab
+Backy Presence Lab	Backy Presence Lab
+Backy Send Trail	Backy Send Trail
 Mutual Scanner	Mutual Scanner
 Scan cached members	Analizza i membri in cache
 Lists the members of the servers you choose who share mutual friends or other servers with you.	Elenca i membri dei server che scegli che hanno amici in comune o altri server in comune con te.

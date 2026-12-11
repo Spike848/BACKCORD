@@ -102,12 +102,19 @@ pub struct Scanner {
 }
 
 impl Scanner {
-    /// Reads the trail, the lab, the scanner's runs and Stalking's logs
-    /// again.
-    pub fn read(&mut self) {
-        self.lab.read();
-        self.mutual.read();
-        self.stalking.read();
+    /// Reads again what `section`, one of Backy's pages, shows: the
+    /// scanner's runs, the lab, the trail or Stalking's logs.
+    pub fn read(&mut self, section: Section) {
+        match section {
+            Section::BackyScanner => self.mutual.read(),
+            Section::BackyPresenceLab => self.lab.read(),
+            Section::Stalking => self.stalking.read(),
+            _ => self.read_trail(),
+        }
+    }
+
+    /// Reads the trail again.
+    fn read_trail(&mut self) {
         if self.pinned {
             return;
         }
@@ -120,7 +127,7 @@ impl Scanner {
     /// Reads the trail again if it changed.
     fn fresh(&mut self) {
         if self.version != Some(send_trail::version()) {
-            self.read();
+            self.read_trail();
         }
     }
 
@@ -348,12 +355,7 @@ pub fn subscription(app: &App) -> Option<Subscription<Message>> {
     app.win
         .settings
         .get()
-        .is_some_and(|settings| {
-            matches!(
-                settings.section(),
-                Section::BackyScanner | Section::Stalking
-            )
-        })
+        .is_some_and(|settings| is_page(settings.section()))
         .then(|| iced::time::every(EVERY).map(|_| message(Event::Tick)))
 }
 
@@ -415,7 +417,7 @@ pub fn update(scanner: &mut Scanner, event: Event, cx: &mut Cx<'_>) -> Task<Mess
             if clear {
                 send_trail::clear();
                 scanner.selected.clear();
-                scanner.read();
+                scanner.read_trail();
             }
         }
         Event::Jump(id) => {
@@ -477,58 +479,31 @@ fn when(at: u64, twelve_hour: bool) -> String {
         .to_string()
 }
 
-/// The page, in order: its hero, Presence Lab, Mutual Scanner, then Send
-/// Trail: its hero, its settings, its history and purge.
-pub fn page<'a>(scanner: &'a Scanner, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
-    let look = cx.look;
-    let prefs = &cx.layout.prefs;
-    let state = |on: Option<bool>| {
-        if on.unwrap_or(false) {
-            tr("On")
-        } else {
-            tr("Off")
-        }
-    };
-    let mut parts = vec![kit::hero(
-        look,
-        tr("Backy Scanner"),
-        tr("Kamidere tools"),
-        tr(
-            "Backy Scanner gathers the Kamidere tools, each off until you turn it on. They work only from what Discord already sends BACKCORD and ask it for nothing; what they keep stays on this computer and is never uploaded.",
-        ),
-        vec![
-            kit::metric_tag(
-                look,
-                Icon::Users,
-                tr("Presence Lab"),
-                state(prefs.presence_lab).to_owned(),
-            ),
-            kit::metric_tag(
-                look,
-                Icon::Search,
-                tr("Mutual Scanner"),
-                state(prefs.mutual_scanner).to_owned(),
-            ),
-            kit::metric_tag(
-                look,
-                Icon::Send,
-                tr("Send Trail"),
-                state(prefs.send_trail).to_owned(),
-            ),
-        ],
-    )];
-    parts.extend(lab::page(&scanner.lab, cx));
-    parts.extend(mutual::page(&scanner.mutual, cx));
-    parts.push(trail_hero(scanner, cx));
-    parts.push(trail_settings(cx));
-    parts.push(history(scanner, cx));
-    parts
+/// Whether `section` is one of Backy's pages.
+pub fn is_page(section: Section) -> bool {
+    matches!(
+        section,
+        Section::BackyScanner
+            | Section::BackyPresenceLab
+            | Section::BackySendTrail
+            | Section::Stalking
+    )
 }
 
-/// Stalking's own page, under Backy Scanner's in the column: its hero,
-/// warning, settings, targets and log (`backy/stalking.rs`).
-pub fn stalking_page<'a>(scanner: &'a Scanner, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
-    stalking::page(&scanner.stalking, cx)
+/// One of Backy's pages: Backy Scanner (`backy/mutual.rs`), Backy Presence
+/// Lab (`backy/lab.rs`), Backy Send Trail (its hero, its settings, its
+/// history and purge) or Stalking (`backy/stalking.rs`).
+pub fn page<'a>(scanner: &'a Scanner, section: Section, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
+    match section {
+        Section::BackyScanner => mutual::page(&scanner.mutual, cx),
+        Section::BackyPresenceLab => lab::page(&scanner.lab, cx),
+        Section::Stalking => stalking::page(&scanner.stalking, cx),
+        _ => vec![
+            trail_hero(scanner, cx),
+            trail_settings(cx),
+            history(scanner, cx),
+        ],
+    }
 }
 
 /// Send Trail's hero: what it is, and its counts as tags.
@@ -542,7 +517,7 @@ fn trail_hero<'a>(scanner: &'a Scanner, cx: Ctx<'a>) -> Element<'a, Message> {
         .collect();
     kit::hero(
         cx.look,
-        tr("Send Trail"),
+        tr("Backy Send Trail"),
         tr("Outbound history"),
         tr(
             "Keeps each message you send, forwards included: where it went, what it said, its files and a link to it. Deleted messages leave the trail.",
@@ -1067,7 +1042,8 @@ pub enum Popout {
     /// The clock: it opens, or closes.
     Toggle,
     Close,
-    /// A task's Open tool: Backy Scanner's page.
+    /// A task's Open tool: the page of the tool it's from, Backy Send
+    /// Trail's for its purge.
     OpenTool,
 }
 
@@ -1078,7 +1054,7 @@ pub fn popout(app: &mut App, event: Popout) -> Task<Message> {
         Popout::OpenTool => {
             app.backy_activity = false;
             return app.update(Message::Settings(SettingsEvent::Open(
-                Section::BackyScanner,
+                Section::BackySendTrail,
             )));
         }
     }
@@ -1136,12 +1112,12 @@ pub fn popout_view(app: &App) -> Option<Element<'_, Message>> {
 /// people followed and offered, the matches, the profile cache's, and the
 /// servers to choose; asked for in the batch the member lists' go in.
 pub fn pictures(app: &App) -> Vec<String> {
-    let Some(settings) = app
-        .win
-        .settings
-        .get()
-        .filter(|settings| settings.section() == Section::BackyScanner)
-    else {
+    let Some(settings) = app.win.settings.get().filter(|settings| {
+        matches!(
+            settings.section(),
+            Section::BackyScanner | Section::BackyPresenceLab
+        )
+    }) else {
         return Vec::new();
     };
     let backy = &settings.backy;

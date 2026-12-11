@@ -496,7 +496,7 @@ pub fn page<'a>(lab: &'a Lab, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
     let twelve_hour = prefs.twelve_hour_clock;
     let mut parts = vec![kit::hero(
         look,
-        tr("Presence Lab"),
+        tr("Backy Presence Lab"),
         tr("Local follow log"),
         tr(
             "A dashboard of the people you follow and the voice time BACKCORD sees of them, from what Discord already sends it. The lab stays on this computer and is never uploaded.",
@@ -975,7 +975,7 @@ fn people<'a>(lab: &'a Lab, cx: Ctx<'a>) -> Element<'a, Message> {
             cx.look,
             Icon::Clock,
             tr("No one followed yet"),
-            tr("No one followed yet: add someone by ID, or from their menu with Add to Presence Lab."),
+            tr("No one followed yet: add someone by ID, or from their menu with Add to Backy Presence Lab."),
         ));
     }
     for person in &lab.people {
@@ -1176,7 +1176,12 @@ pub fn person_rows(app: &App, user: &str) -> Vec<MenuRow> {
     }
     vec![MenuRow {
         separated: true,
-        ..MenuRow::new(MenuAct::PresenceLab, tr("Add to Presence Lab"), Icon::Eye).key(user)
+        ..MenuRow::new(
+            MenuAct::PresenceLab,
+            tr("Add to Backy Presence Lab"),
+            Icon::Eye,
+        )
+        .key(user)
     }]
 }
 

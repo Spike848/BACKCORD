@@ -1032,16 +1032,13 @@ impl<'a> Page<'a> {
         form::page(parts)
     }
 
-    /// Backy Scanner (`backy.rs`): what it is, Send Trail and its
-    /// settings, then its history and purge, in that order.
-    pub(in crate::settings) fn backy_page(self) -> Element<'a, Message> {
-        form::page(crate::backy::page(&self.s.backy, self.cx))
-    }
-
-    /// Stalking (`backy/stalking.rs`), its own page under Backy Scanner's:
-    /// its hero, warning, settings, targets and log.
-    pub(in crate::settings) fn stalking_page(self) -> Element<'a, Message> {
-        form::page(crate::backy::stalking_page(&self.s.backy, self.cx))
+    /// One of Backy's pages (`backy.rs`): Backy Scanner, Backy Presence
+    /// Lab, Backy Send Trail or Stalking.
+    pub(in crate::settings) fn backy_page(
+        self,
+        section: crate::settings::Section,
+    ) -> Element<'a, Message> {
+        form::page(crate::backy::page(&self.s.backy, section, self.cx))
     }
 
     /// The plugin cards at home on `section` (`plugin_homes.rs`), two to a
