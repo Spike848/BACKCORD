@@ -33,6 +33,25 @@ fn interval() -> Duration {
     }
 }
 
+/// Discord's list of the games it detects, read anew, with each that has
+/// a Windows executable, for BadgeFarmer.
+pub(crate) async fn windows_games(api: &Api) -> Result<Vec<crate::badge_farm::FarmGame>> {
+    let temp = tokio::task::spawn_blocking(tempfile::NamedTempFile::new).await??;
+    let answer = tokio::time::timeout(
+        Duration::from_secs(60),
+        api.detectable_games(temp.reopen()?, None),
+    )
+    .await??;
+    if !matches!(answer, crate::api::GameList::Written(_)) {
+        anyhow::bail!("Discord didn't send its game list.");
+    }
+    let games = tokio::task::spawn_blocking(move || catalog::windows_games(temp.path())).await??;
+    Ok(games
+        .into_iter()
+        .map(|(id, name, exe)| crate::badge_farm::FarmGame { id, name, exe })
+        .collect())
+}
+
 pub(crate) fn start(api: Arc<Api>) -> watch::Receiver<Option<Arc<Value>>> {
     let (shown, receiver) = watch::channel(None);
     tokio::spawn(async move {

@@ -184,6 +184,7 @@ pub mod plugin_url;
 #[cfg(feature = "discord")]
 pub mod plugins;
 pub mod push_to_talk;
+pub mod badge_farm;
 pub mod quests;
 pub mod quick_tools;
 #[cfg(feature = "discord")]

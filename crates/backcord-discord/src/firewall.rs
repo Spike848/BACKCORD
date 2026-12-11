@@ -406,7 +406,13 @@ pub fn check(method: Option<&str>, url: &url::Url, source: &'static str) -> bool
     if !rules.firewall && !rules.record_requests {
         return true;
     }
-    let verdict = rules.verdict(url.as_str());
+    // BadgeFarmer's `/science`, while it's on, as NoTrack's Allow Badge
+    // Tracking lets it through.
+    let verdict = if crate::badge_farm::tracking_allowed(url.as_str()) {
+        Verdict::Allowed
+    } else {
+        rules.verdict(url.as_str())
+    };
     let now = now_ms();
     let blocked = verdict != Verdict::Allowed;
     if let Verdict::Blocked(kind, rule) = &verdict {

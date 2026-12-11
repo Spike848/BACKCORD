@@ -108,6 +108,7 @@ pub use notify_plugins::{
 };
 mod privacy;
 pub use privacy::PrivacyEvent;
+mod badge_farm;
 mod questify;
 #[cfg(test)]
 pub use questify::QuestifyChange;
@@ -609,6 +610,9 @@ pub enum Pref {
     /// Questify on or off, and a change to its settings.
     Questify(bool),
     QuestifySet(questify::QuestifyChange),
+    /// BadgeFarmer on or off, and something done in its dialog.
+    BadgeFarmer(bool),
+    BadgeFarm(backcord_core::application::FarmInput),
     FakeNitro(bool),
     /// The size Fake Nitro's emoji links ask for, by its place in
     /// `backcord_core::fake_nitro::SIZES`.
@@ -2412,6 +2416,17 @@ impl Settings {
                 crate::questify::apply(cx.client, &cx.layout.prefs);
             }
             Pref::QuestifySet(change) => questify::apply(cx, change),
+            Pref::BadgeFarmer(on) => {
+                prefs.badge_farmer = Some(on);
+                cx.keep("badge_farmer", on);
+                cx.client.dispatch(backcord_core::application::Action::BadgeFarm(
+                    backcord_core::application::FarmInput::Enable(on),
+                ));
+            }
+            Pref::BadgeFarm(input) => {
+                cx.client
+                    .dispatch(backcord_core::application::Action::BadgeFarm(input));
+            }
             Pref::FakeNitro(on) => {
                 prefs.fake_nitro = Some(on);
                 crate::settings::fake_nitro(prefs);

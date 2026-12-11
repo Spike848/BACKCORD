@@ -2071,6 +2071,18 @@ impl Api {
 
     /// This account's badges, every one Discord has, as the profile editor
     /// fetches them: `{badges: [{badge_id, name, owned, hidden, ...}]}`.
+    /// This account with its analytics token, which `/science` takes.
+    pub(crate) async fn analytics_token(&self) -> Result<Value> {
+        self.json(self.request(Method::GET, "/users/@me?with_analytics_token=true"))
+            .await
+    }
+
+    /// The desktop client's telemetry, as BadgeFarmer sends it.
+    pub(crate) async fn science(&self, body: &Value) -> Result<()> {
+        self.empty(with_json(self.request(Method::POST, "/science"), body))
+            .await
+    }
+
     pub async fn my_badges(&self) -> Result<Value> {
         self.json(self.request(Method::GET, "/users/@me/badges"))
             .await

@@ -33,6 +33,7 @@ use crate::{
 };
 
 mod auto_delete;
+mod badge_farm;
 pub mod automate;
 mod botlogin_members;
 mod client_state;

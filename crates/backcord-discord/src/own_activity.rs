@@ -194,9 +194,10 @@ pub(crate) fn start(
                 let detected = crate::game_detection::start(api.clone());
                 let custom = crate::custom_activity::start(api.clone());
                 let embedded = EMBEDDED.subscribe();
+                let farmed = crate::badge_farm::shown();
                 tokio::select! {
                     () = combine(
-                        Sources { custom, embedded, rpc: rpc.clone(), detected, ignored: IGNORED.subscribe() },
+                        Sources { custom, embedded, rpc: rpc.clone(), detected, farmed, ignored: IGNORED.subscribe() },
                         activity.clone(),
                         &found,
                         &gaming,
@@ -234,6 +235,8 @@ struct Sources {
     embedded: watch::Receiver<Activity>,
     rpc: watch::Receiver<Activity>,
     detected: watch::Receiver<Activity>,
+    /// BadgeFarmer's game, shown as detection's would be.
+    farmed: watch::Receiver<Activity>,
     ignored: watch::Receiver<Ignored>,
 }
 
@@ -248,8 +251,10 @@ async fn combine(
         mut embedded,
         mut rpc,
         mut detected,
+        mut farmed,
         mut ignored,
     } = sources;
+    let mut farmed_open = true;
     let mut custom_open = true;
     let mut embedded_open = true;
     let mut rpc_open = true;
@@ -268,6 +273,7 @@ async fn combine(
             embedded_open.then(|| embedded.borrow().clone()).flatten(),
             rpc_open.then(|| rpc.borrow().clone()).flatten(),
             detection_open.then(|| detected.borrow().clone()).flatten(),
+            farmed_open.then(|| farmed.borrow().clone()).flatten(),
         ];
         for game in games.iter().flatten() {
             note_seen(game);
@@ -300,6 +306,7 @@ async fn combine(
             result = embedded.changed(), if embedded_open => embedded_open = result.is_ok(),
             result = rpc.changed(), if rpc_open => rpc_open = result.is_ok(),
             result = detected.changed(), if detection_open => detection_open = result.is_ok(),
+            result = farmed.changed(), if farmed_open => farmed_open = result.is_ok(),
             result = ignored.changed(), if ignored_open => ignored_open = result.is_ok(),
         }
     }
@@ -335,6 +342,7 @@ mod tests {
                     embedded: watch::channel(None).1,
                     rpc: rpc_rx,
                     detected: detected_rx,
+                    farmed: watch::channel(None).1,
                     ignored: watch::channel(Ignored::default()).1,
                 },
                 shown,
@@ -391,6 +399,7 @@ mod tests {
                     embedded: watch::channel(None).1,
                     rpc: rpc_rx,
                     detected: detected_rx,
+                    farmed: watch::channel(None).1,
                     ignored,
                 },
                 shown,

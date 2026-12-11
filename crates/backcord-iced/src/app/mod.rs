@@ -479,6 +479,11 @@ impl App {
         crate::backy::apply(&layout.prefs);
         crate::settings::relationship_notifier(&layout.prefs);
         crate::questify::start(&mut client, &layout.prefs);
+        if layout.prefs.badge_farmer == Some(true) {
+            client.dispatch(backcord_core::application::Action::BadgeFarm(
+                backcord_core::application::FarmInput::Enable(true),
+            ));
+        }
         crate::settings::notify_rules(&layout.prefs);
         crate::settings::fake_nitro(&layout.prefs);
         backcord_core::extras::set_keep_nickname(layout.prefs.keep_nickname.unwrap_or(false));

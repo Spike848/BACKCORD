@@ -68,6 +68,7 @@ mod oauth;
 mod permissions_viewer;
 mod picks;
 mod place_search;
+mod badge_farm;
 mod questify;
 mod questify_auto;
 mod quests;
@@ -187,6 +188,7 @@ pub use questify::{
     QuestGroup, Questify, REWARD_KINDS, Subsort, TASK_KINDS, TOLD_COMPLETED, TOLD_EXCLUDED,
     TOLD_NEW,
 };
+pub use badge_farm::{BadgeFarmState, FarmInput};
 pub use quests::{QuestBeat, QuestBusy, QuestFilter, QuestInput, QuestSort, QuestTab, QuestsPage};
 pub use reactions::{ReactionTip, ReactionsWindow, TIP_PEOPLE};
 pub use recovery::{
@@ -875,6 +877,8 @@ pub struct AppState {
     pub shop: Shop,
     /// The Quests page, from the rail, and the quests while it's shut.
     pub quests: QuestsPage,
+    /// BadgeFarmer, from Extra Features.
+    pub badge_farm: BadgeFarmState,
     /// The stage the call is on: its topic's dialog, and why the last
     /// change didn't happen.
     pub stage: StageState,
@@ -3183,6 +3187,8 @@ pub enum Action {
     Shop(ShopInput),
     /// Something done on the Quests page.
     Quests(QuestInput),
+    /// Something done in BadgeFarmer's dialog.
+    BadgeFarm(FarmInput),
     /// Something done on the Discord stage the call is on.
     StageChannel(StageInput),
     /// Change how the Discord account stands with someone, from `location`
@@ -5837,6 +5843,7 @@ impl Application {
             Action::Inventory(input) => self.inventory_input(input),
             Action::Shop(input) => self.shop_input(input),
             Action::Quests(input) => self.quest_input(input),
+            Action::BadgeFarm(input) => self.badge_farm_input(input),
             Action::StageChannel(input) => self.stage_input(input),
             Action::ChangeRelationship {
                 user,
@@ -7188,6 +7195,7 @@ impl Application {
             Event::Inventory(answer) => return self.inventory_answered(answer),
             Event::Shop(answer) => return self.shop_answered(answer),
             Event::Quests(answer) => return self.quest_answered(answer),
+            Event::BadgeFarm(answer) => return self.badge_farm_answered(answer),
             Event::StageChanged { change, result } => self.stage_changed(change, result),
             Event::ServerSettingsLoaded {
                 server,

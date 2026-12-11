@@ -10579,3 +10579,36 @@ Blur effects	Effetti di sfocatura
 Frosted glass under menus, profile cards and, over a background of your own, the window's panels. Each is blurred once as it opens; off, nothing is taken or blurred. Their sliders are in Themes.	Vetro smerigliato sotto menu, schede profilo e, con uno sfondo personalizzato, i pannelli della finestra. Ognuno viene sfocato una volta quando si apre; spento, non si cattura né si sfoca nulla. I relativi cursori sono in Temi.
 BACKCORD IN THE BACKGROUND	BACKCORD IN BACKGROUND
 Press Esc again to leave without saving the changes.	Premi di nuovo Esc per uscire senza salvare le modifiche.
+YOUR BADGES	I TUOI BADGE
+Reading your badges...	Lettura dei badge...
+No tier yet	Nessun livello
+every tier reached	tutti i livelli raggiunti
+Sync Profile	Sincronizza profilo
+Reset Local Cache	Azzera dati locali
+Discord updates the badges 24 to 48 hours after the time is counted. Keep "Share your detected activity" on in Activity Privacy, "Use data to personalize my Discord experience" on in Data & Privacy, and your status anything but Invisible.	Discord aggiorna i badge 24-48 ore dopo che il tempo è stato contato. Tieni attivi "Condividi l'attività rilevata" in Privacy attività e "Usa i dati per personalizzare la mia esperienza Discord" in Dati e privacy, e uno stato diverso da Invisibile.
+RUNNING	IN CORSO
+GAME TIME	TEMPO DI GIOCO
+Live idle: up to five Windows games show as played on your profile, with the heartbeats Discord's desktop client sends, one hour an hour. Discord counts overlapping games once, so more games don't add hours but each one counts for Game Variety. Without games chosen, unused ones are picked and changed every 12 hours.	Gioco in tempo reale: fino a cinque giochi Windows risultano in corso sul tuo profilo, con gli heartbeat che manda il client desktop di Discord, un'ora ogni ora. Discord conta una volta sola i giochi sovrapposti: più giochi non aggiungono ore, ma ognuno conta per la Varietà di giochi. Se non ne scegli, vengono presi giochi mai usati e cambiati ogni 12 ore.
+Games at once	Giochi insieme
+Search a game to show (optional)	Cerca un gioco da mostrare (facoltativo)
+No game by that name.	Nessun gioco con questo nome.
+Chosen games	Giochi scelti
+Start Game Time	Avvia Tempo di gioco
+GAME VARIETY	VARIETÀ DI GIOCHI
+Claims Windows games this account never played, a couple of minutes each, in a few seconds. Universalist is 100 games.	Registra in pochi secondi giochi Windows mai giocati da questo account, un paio di minuti ciascuno. Universalist è a 100 giochi.
+Minutes per game	Minuti per gioco
+Start Variety	Avvia Varietà
+STREAMING	STREAMING
+Discord counts Streaming only from a real Go Live that someone watches, against its media servers. Go Live in a voice channel of a server of yours, on a single window rather than your screen, and watch it from a second account; start Game Time too and the same hours count for both badges.	Discord conta lo Streaming solo da una vera diretta Go Live che qualcuno guarda, verificata sui suoi server. Vai in diretta in un canale vocale di un tuo server, condividendo una sola finestra e non lo schermo, e guardala da un secondo account; avvia anche il Tempo di gioco e le stesse ore contano per entrambi i badge.
+Press Sync Profile once Discord is connected.	Premi Sincronizza profilo quando Discord è connesso.
+Game Time	Tempo di gioco
+Game Variety	Varietà di giochi
+hours	ore
+games	giochi
+Discord's Game Time and Game Variety badges: shows games as played with the heartbeats Discord counts, claims unused games for Variety, and shows your progress on all three activity badges.	I badge Tempo di gioco e Varietà di giochi di Discord: mostra giochi in corso con gli heartbeat che Discord conta, registra giochi mai usati per la Varietà e mostra i progressi su tutti e tre i badge di attività.
+Game Time already reached that tier.	Il Tempo di gioco ha già raggiunto quel livello.
+Game Variety already reached that tier.	La Varietà di giochi ha già raggiunto quel livello.
+There's no game left to show.	Non resta nessun gioco da mostrare.
+There's no unused game left to claim.	Non resta nessun gioco mai usato da registrare.
+Game Time reached its target. Discord updates the badge in a day or two.	Il Tempo di gioco ha raggiunto l'obiettivo. Discord aggiorna il badge in un giorno o due.
+BadgeFarmer	BadgeFarmer

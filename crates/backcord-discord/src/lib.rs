@@ -6,6 +6,7 @@ pub mod activity_feed;
 pub mod anonli;
 pub mod api;
 pub mod auto_bump;
+pub mod badge_farm;
 pub mod badges;
 pub mod botlogin;
 pub mod cache;

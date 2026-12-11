@@ -588,6 +588,26 @@ pub fn keep_presence_lab(lab: Option<&impl Serialize>) {
     }
 }
 
+fn badge_farm_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-badge-farm.json"))
+}
+
+/// BadgeFarmer's ledger for this login, as [`keep_badge_farm`] kept it. It
+/// reads the disk, so callers read it off the async threads.
+pub fn badge_farm<T: DeserializeOwned>() -> Option<T> {
+    read_sealed(&badge_farm_file()?, "BadgeFarmer's ledger")
+}
+
+/// Keeps BadgeFarmer's ledger for this login, encrypted.
+pub fn keep_badge_farm(ledger: &impl Serialize) {
+    let Some(file) = badge_farm_file() else {
+        return;
+    };
+    if let Err(error) = write_sealed(&file, ledger) {
+        tracing::warn!(%error, "could not keep BadgeFarmer's ledger");
+    }
+}
+
 fn mutual_scanner_file() -> Option<PathBuf> {
     Some(file()?.with_file_name("discord-mutual-scanner.json"))
 }

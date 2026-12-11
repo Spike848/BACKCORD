@@ -125,6 +125,26 @@ fn name_hash(file: &str) -> u64 {
     hash.finish()
 }
 
+/// The games of a download of the list that have a Windows executable,
+/// each as its id, name and that executable's name, for BadgeFarmer.
+pub(super) fn windows_games(path: &Path) -> Result<Vec<(String, String, String)>> {
+    let mut games = Vec::new();
+    read_games(BufReader::new(open(path)?), |game| {
+        let exe = game
+            .executables
+            .iter()
+            .find(|exe| exe.os == "win32")
+            .map(|exe| exe.name.trim_start_matches('>').trim().to_owned());
+        if let (Some(id), Some(exe)) = (game.id, exe)
+            && !exe.is_empty()
+        {
+            games.push((id, game.name.trim().to_owned(), exe));
+        }
+        Ok(())
+    })?;
+    Ok(games)
+}
+
 fn read_games(reader: impl Read, visit: impl FnMut(Game) -> Result<()>) -> Result<usize> {
     // Filter each entry as it is read. Keeping all platforms/SKUs until the
     // complete 13+ MiB response is parsed needlessly doubles peak allocations.

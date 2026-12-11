@@ -5216,6 +5216,8 @@ pub enum DiscordCommand {
     Shop(ShopAsk),
     /// Something on the Quests page; [`Event::Quests`] follows.
     Quests(crate::quests::QuestAsk),
+    /// Something BadgeFarmer asks; [`Event::BadgeFarm`] follows.
+    BadgeFarm(crate::badge_farm::FarmAsk),
     /// A page of a Discord server's settings, by its server id, as it
     /// opens; [`Event::ServerSettingsLoaded`] follows.
     ServerSettings {
@@ -7891,6 +7893,8 @@ pub enum Event {
     /// What Discord answered a [`DiscordCommand::Quests`] with, or told of
     /// quests itself.
     Quests(crate::quests::QuestAnswer),
+    /// What came of a [`DiscordCommand::BadgeFarm`].
+    BadgeFarm(crate::badge_farm::FarmAnswer),
     /// A page of a Discord server's settings, by its server id, as
     /// [`DiscordCommand::ServerSettings`] asked, or why Discord didn't give
     /// it.

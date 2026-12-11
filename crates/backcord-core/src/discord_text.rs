@@ -69,6 +69,7 @@ mod own_profile;
 mod ownership;
 mod people;
 mod quests;
+mod badge_farm;
 mod reaction_notices;
 mod render;
 mod reporting;
@@ -242,6 +243,8 @@ pub(crate) struct Chat {
     _auto_bump: auto_bump::Task,
     /// The quests' heartbeats, once Discord connected.
     quests: quests::Quests,
+    /// BadgeFarmer's run, if one goes on.
+    badge_farm: badge_farm::BadgeFarm,
 }
 
 impl Drop for Chat {
@@ -292,6 +295,7 @@ impl Chat {
             voice_message: None,
             _auto_bump: auto_bump,
             quests: quests::Quests::default(),
+            badge_farm: badge_farm::BadgeFarm::default(),
         }))
     }
 
@@ -337,6 +341,10 @@ impl Chat {
             }
             Command::Discord(DiscordCommand::Quests(ask)) => {
                 self.quests.command(ask, &self.discord, events);
+                return;
+            }
+            Command::Discord(DiscordCommand::BadgeFarm(ask)) => {
+                self.badge_farm.command(ask, &self.discord, events);
                 return;
             }
             Command::Video(VideoCommand::Stop) => {

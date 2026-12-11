@@ -73,6 +73,7 @@ pub enum Extra {
     /// Custom plug-ins' console.
     PluginConsole,
     Questify,
+    BadgeFarmer,
     BulkActions,
     VoiceWatch,
     VirtualCamera,
@@ -940,6 +941,7 @@ impl PluginGroup {
             | Pref::VideoDownload(..)
             | Pref::PictureInPicture(..) => PluginGroup::Media,
             Pref::Questify(..)
+            | Pref::BadgeFarmer(..)
             | Pref::PlatformIndicators(..)
             | Pref::EmulatePlatforms(..)
             | Pref::CustomActivity(..)
@@ -1238,6 +1240,7 @@ impl<'a> Page<'a> {
         let new_user_indicator = prefs.new_user_indicator.unwrap_or(false);
         let mute_all_servers = prefs.mute_all_servers.unwrap_or(false);
         let questify = crate::questify::on(prefs);
+        let badge_farmer = prefs.badge_farmer.unwrap_or(false);
         let cards: Vec<Card<'a>> = [
             self.plugin(
                 tr("Questify"),
@@ -1245,6 +1248,13 @@ impl<'a> Page<'a> {
                 questify,
                 Pref::Questify(!questify),
                 Some(Extra::Questify),
+            ),
+            self.plugin(
+                tr("BadgeFarmer"),
+                tr("Discord's Game Time and Game Variety badges: shows games as played with the heartbeats Discord counts, claims unused games for Variety, and shows your progress on all three activity badges."),
+                badge_farmer,
+                Pref::BadgeFarmer(!badge_farmer),
+                Some(Extra::BadgeFarmer),
             ),
             self.plugin(
                 tr("Platform Indicators"),
@@ -5258,6 +5268,13 @@ impl<'a> Page<'a> {
                     options,
                 )
             }
+            Extra::BadgeFarmer => (
+                tr("BadgeFarmer"),
+                tr(
+                    "Discord's Game Time and Game Variety badges: shows games as played with the heartbeats Discord counts, claims unused games for Variety, and shows your progress on all three activity badges.",
+                ),
+                self.badge_farm_options(),
+            ),
             Extra::Questify => (
                 tr("Questify"),
                 tr(
