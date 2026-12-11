@@ -2705,11 +2705,12 @@ pub enum TcSwitch {
     FloorRelative,
     ImageLink,
     WhitelistedEmojis,
+    SilentEdit,
 }
 
 impl TcSwitch {
     /// Every one, in the order Plugins lists them.
-    pub const ALL: [TcSwitch; 23] = [
+    pub const ALL: [TcSwitch; 24] = [
         TcSwitch::NoEdited,
         TcSwitch::PinIcon,
         TcSwitch::WordCount,
@@ -2733,6 +2734,7 @@ impl TcSwitch {
         TcSwitch::FloorRelative,
         TcSwitch::ImageLink,
         TcSwitch::WhitelistedEmojis,
+        TcSwitch::SilentEdit,
     ];
 
     /// Its place in the preferences.
@@ -2761,6 +2763,7 @@ impl TcSwitch {
             TcSwitch::FloorRelative => &mut prefs.floor_relative,
             TcSwitch::ImageLink => &mut prefs.image_link,
             TcSwitch::WhitelistedEmojis => &mut prefs.emoji_whitelist_on,
+            TcSwitch::SilentEdit => &mut prefs.silent_edit,
         }
     }
 
@@ -2790,6 +2793,7 @@ impl TcSwitch {
             TcSwitch::FloorRelative => prefs.floor_relative,
             TcSwitch::ImageLink => prefs.image_link,
             TcSwitch::WhitelistedEmojis => prefs.emoji_whitelist_on,
+            TcSwitch::SilentEdit => prefs.silent_edit,
         }
         // Find Reply is on until turned off, as a plain menu row.
         .unwrap_or(self == TcSwitch::FindReply)
@@ -2821,6 +2825,7 @@ impl TcSwitch {
             TcSwitch::FloorRelative => "floor_relative",
             TcSwitch::ImageLink => "image_link",
             TcSwitch::WhitelistedEmojis => "emoji_whitelist_on",
+            TcSwitch::SilentEdit => "silent_edit",
         }
     }
 

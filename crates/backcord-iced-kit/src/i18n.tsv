@@ -10546,3 +10546,6 @@ Crucified {}	Hai crocifisso {}
 Skinned {} alive	Hai scuoiato vivo {}
 Doxxed {}	Hai doxxato {}
 Exterminated {}	Hai sterminato {}
+Silent Edit	Modifica silenziosa
+Adds Silent Edit to your own messages' menu: the new text is sent as a new message that notifies nobody, answering what the old one answered, and the old one is deleted, so no "(edited)" shows. Messages with files keep the plain edit.	Aggiunge Modifica silenziosa al menu dei tuoi messaggi: il nuovo testo viene inviato come un nuovo messaggio che non notifica nessuno, in risposta a ciò a cui rispondeva il vecchio, e il vecchio viene eliminato, così non compare "(modificato)". I messaggi con file mantengono la modifica normale.
+Silent Edit can't resend a message's files.	Modifica silenziosa non può reinviare i file di un messaggio.

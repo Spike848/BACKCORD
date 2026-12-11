@@ -1711,3 +1711,51 @@ fn free_layout_moves_the_windows_parts_and_keeps_them() {
     let _ = app.update(Message::FreeLayout(Event::Arrange(false)));
     assert!(!super::shows(&app, "Arrange the window"));
 }
+
+/// Silent Edit, in Plugins, puts its row under Edit Message in one's own
+/// message's menu, without files; chosen, it opens the edit as silent.
+#[test]
+fn silent_edit_opens_a_silent_edit_of_ones_own_message() {
+    use backcord_core::chat::ChatMessage;
+    use std::sync::Arc;
+    let (mut app, _folder) = preview();
+    super::change(&mut app, |state| {
+        state.messages = Arc::new(vec![Arc::new(ChatMessage {
+            item: "d:100".into(),
+            author: "Me".into(),
+            body: "tpyo".into(),
+            timestamp: 1,
+            own: true,
+            can_edit: true,
+            can_reply: true,
+            ..Default::default()
+        })]);
+    });
+    let open = |app: &mut App| {
+        let _ = crate::menus::open_menu(app, 0, Point::new(400.0, 300.0));
+        crate::menu_folds::unfold_all(app);
+    };
+    open(&mut app);
+    assert!(
+        !labels(&app).contains(&"Silent Edit".to_owned()),
+        "off by default"
+    );
+    app.layout.prefs.silent_edit = Some(true);
+    open(&mut app);
+    assert!(
+        labels(&app).contains(&"Silent Edit".to_owned()),
+        "{:?}",
+        labels(&app)
+    );
+    let _ = app.update(Message::Menu(crate::menus::Event::Light(index(
+        &app,
+        "Silent Edit",
+    ))));
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(index(
+        &app,
+        "Silent Edit",
+    ))));
+    let edit = app.client.state().edit().expect("an edit");
+    assert!(edit.silent);
+    assert_eq!(edit.item, "d:100");
+}

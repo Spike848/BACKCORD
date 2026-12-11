@@ -802,3 +802,39 @@ fn a_recording_plays_before_it_goes_and_stops_as_it_does() {
     );
     assert!(app.state.voice_message.is_none(), "it stopped as it went");
 }
+
+/// Silent Edit saves the new text as a quiet new message answering what the
+/// old one answered, and deletes the old one; one with files isn't taken.
+#[test]
+fn a_silent_edit_resends_quietly_and_deletes_the_old_one() {
+    let mut app = editing_app();
+    app.dispatch(Action::SilentEdit("e:$mine".into()));
+    assert!(app.state.edit().is_some_and(|edit| edit.silent));
+    app.dispatch(Action::SetEditText("Better words".into()));
+    let effects = app.dispatch(Action::SaveEdit);
+    match effects.as_slice() {
+        [
+            Effect::Backend(Command::Send {
+                body,
+                options,
+                reply: None,
+                files,
+                ..
+            }),
+            Effect::Backend(Command::Delete {
+                item, scrub: false, ..
+            }),
+        ] => {
+            assert_eq!(body, "Better words");
+            assert!(options.silent && options.quiet_reply);
+            assert!(files.is_empty());
+            assert_eq!(item, "e:$mine");
+        }
+        other => panic!("expected a send and a delete, got {} effects", other.len()),
+    }
+    // A plain edit stays an edit.
+    let mut app = editing_app();
+    app.dispatch(Action::Edit("e:$mine".into()));
+    app.dispatch(Action::SetEditText("Plain".into()));
+    assert_eq!(edit_command(app.dispatch(Action::SaveEdit)).1, "Plain");
+}

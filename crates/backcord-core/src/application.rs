@@ -682,6 +682,10 @@ pub struct Editing {
     pub removed: Vec<usize>,
     /// Add Attachments: files that go with the edit, after those it keeps.
     pub added: Vec<chat::Staged>,
+    /// Silent Edit: saved as a new message with the new text, quietly,
+    /// answering what the old one answered, and the old one deleted, so
+    /// nobody is notified and no "(edited)" shows.
+    pub silent: bool,
 }
 
 /// The inbox's messages: those of its Mentions tab, or of its Unreads.
@@ -2275,6 +2279,9 @@ pub enum Action {
     Reply(String),
     /// Open this message of this account's for editing in place.
     Edit(String),
+    /// Silent Edit: opens it the same way, to save it as a new message in
+    /// its place (`Editing::silent`).
+    SilentEdit(String),
     /// The text of the open edit's field changed.
     SetEditText(String),
     /// Takes one of the edited message's own files off, by its place among
@@ -5115,6 +5122,7 @@ impl Application {
             Action::Sendguard(act) => self.sendguard_act(act),
             Action::Reply(item) => self.reply(item),
             Action::Edit(item) => self.begin_edit(item),
+            Action::SilentEdit(item) => self.begin_silent_edit(item),
             Action::EditBody { item, text } => self.edit_body(item, &text),
             Action::SetEditText(text) => self.set_edit_text(text),
             Action::ToggleEditFile(at) => self.toggle_edit_file(at),

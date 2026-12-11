@@ -319,6 +319,8 @@ pub enum MenuAct {
     Mention,
     /// Export Message: the message saved to a file in Downloads.
     ExportMessage,
+    /// Silent Edit, in Plugins.
+    SilentEdit,
     /// Find Reply: the first loaded reply to the message jumped to.
     FindReply,
     /// Hide Messages: the message hidden here until BACKCORD closes.
@@ -648,6 +650,14 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
             backcord_iced_kit::i18n::tr("Edit message"),
             Icon::Pencil,
         ));
+        // Silent Edit, in Plugins: for one without files.
+        if app.layout.prefs.silent_edit.unwrap_or(false) && message.attachments.is_empty() {
+            rows.push(row(
+                MenuAct::SilentEdit,
+                backcord_iced_kit::i18n::tr("Silent Edit"),
+                Icon::Pencil,
+            ));
+        }
     }
     if message.can_reply && writes {
         rows.push(row(
@@ -1513,6 +1523,10 @@ pub fn act(
             Task::batch([app.sync(), operation::focus(crate::app::NOBODY)])
         }
         MenuAct::Edit => crate::edit::begin_edit(app, item),
+        MenuAct::SilentEdit => {
+            app.client.dispatch(Action::SilentEdit(item));
+            crate::edit::take_edit(app)
+        }
         MenuAct::Reply => {
             app.client.dispatch(Action::Reply(item));
             Task::batch([app.sync(), focus])

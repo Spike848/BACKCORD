@@ -908,6 +908,8 @@ pub struct Prefs {
     pub all_message_buttons: Option<bool>,
     pub quick_mention: Option<bool>,
     pub export_message: Option<bool>,
+    /// Silent Edit: its row in one's own messages' menu.
+    pub silent_edit: Option<bool>,
     pub find_reply: Option<bool>,
     pub hide_messages: Option<bool>,
     pub last_active: Option<bool>,

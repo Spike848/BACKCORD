@@ -2211,6 +2211,13 @@ impl<'a> Page<'a> {
                 None,
             ),
             self.plugin(
+                tr("Silent Edit"),
+                tr("Adds Silent Edit to your own messages' menu: the new text is sent as a new message that notifies nobody, answering what the old one answered, and the old one is deleted, so no \"(edited)\" shows. Messages with files keep the plain edit."),
+                TcSwitch::SilentEdit.on(prefs),
+                Pref::Tc(TcSwitch::SilentEdit, !TcSwitch::SilentEdit.on(prefs)),
+                None,
+            ),
+            self.plugin(
                 tr("Find Reply"),
                 tr("Adds Find Reply to a message's menu: it jumps to the first reply to it among the messages loaded."),
                 TcSwitch::FindReply.on(prefs),

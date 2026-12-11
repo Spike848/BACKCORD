@@ -142,8 +142,28 @@ impl Application {
             text,
             removed: Vec::new(),
             added: Vec::new(),
+            silent: false,
         });
         vec![]
+    }
+
+    /// Silent Edit: an edit of a message of this account's with no files,
+    /// saved as a new message in its place. One with files keeps the plain
+    /// edit, as resending would lose them.
+    pub(super) fn begin_silent_edit(&mut self, item: String) -> Vec<Effect> {
+        if self
+            .state
+            .message(&item)
+            .is_some_and(|message| !message.attachments.is_empty())
+        {
+            self.state.notice = Some("Silent Edit can't resend a message's files.".into());
+            return vec![];
+        }
+        let effects = self.begin_edit(item);
+        if let Some(edit) = &mut self.state.edit {
+            edit.silent = true;
+        }
+        effects
     }
 
     /// Takes a file off the edited message, or puts it back: only its own
@@ -227,7 +247,7 @@ impl Application {
             self.update_sample(&edit.room, &edit.item, |message| {
                 message.body.clone_from(&body);
                 message.formatted = has_markdown(&body);
-                message.edited = true;
+                message.edited = !edit.silent;
                 let own = message.own_files;
                 let mut at = 0;
                 message.attachments.retain(|_| {
@@ -267,6 +287,32 @@ impl Application {
         self.state.sending = Some(edit.room.clone());
         self.state.notice = None;
         self.state.mention_query = None;
+        if edit.silent {
+            // What the old one answered, the new one answers, quietly.
+            let reply = self
+                .state
+                .message(&edit.item)
+                .and_then(|message| message.reply.as_ref())
+                .and_then(|reply| reply.item.clone());
+            return vec![
+                Effect::Backend(Command::Send {
+                    room: edit.room.clone(),
+                    body,
+                    options: chat::SendOptions {
+                        quiet_reply: true,
+                        silent: true,
+                        ..Default::default()
+                    },
+                    reply,
+                    files: Vec::new(),
+                }),
+                Effect::Backend(Command::Delete {
+                    room: edit.room,
+                    item: edit.item,
+                    scrub: false,
+                }),
+            ];
+        }
         let added = edit.added.iter().map(outgoing_file).collect();
         vec![Effect::Backend(Command::Edit {
             room: edit.room,
