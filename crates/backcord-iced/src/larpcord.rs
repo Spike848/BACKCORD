@@ -13,6 +13,10 @@
 //! Stream Proof is on, all of it shows as it really is, except the email
 //! and phone number, whose stand-ins stay so the real ones never show on
 //! stream.
+//!
+//! Context Larp, its own plug-in, adds joke roleplay actions to the menus
+//! of people and messages ([`joke_rows`]): each only shows a made-up
+//! notice here, as if it happened; nothing is sent to anyone.
 
 use std::sync::Arc;
 
@@ -1069,6 +1073,71 @@ pub fn person_rows(app: &App, user: &str) -> Vec<MenuRow> {
     rows
 }
 
+/// Context Larp's actions: each's key, its row's label, the notice it
+/// shows with the person's name in place of {}, and its icon.
+pub const JOKES: [(&str, &str, &str, Icon); 5] = [
+    ("kill", "Kill User", "Killed {}", Icon::Gavel),
+    ("crucify", "Crucify User", "Crucified {}", Icon::Plus),
+    (
+        "skin",
+        "Skin User Alive",
+        "Skinned {} alive",
+        Icon::Scissors,
+    ),
+    ("doxx", "Doxx User", "Doxxed {}", Icon::FileDocument),
+    (
+        "exterminate",
+        "Exterminate User",
+        "Exterminated {}",
+        Icon::TriangleAlert,
+    ),
+];
+
+/// What a row's key starts with for one of [`JOKES`].
+const JOKE: &str = "joke:";
+
+/// Whether Context Larp is on.
+pub fn context_larp_on(prefs: &Prefs) -> bool {
+    prefs.context_larp.unwrap_or(false)
+}
+
+/// Context Larp's rows in the menu of `user`, or of a message of theirs,
+/// while it's on.
+pub fn joke_rows(app: &App, user: &str) -> Vec<MenuRow> {
+    if !context_larp_on(&app.layout.prefs)
+        || user.is_empty()
+        || !user.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return Vec::new();
+    }
+    JOKES
+        .iter()
+        .enumerate()
+        .map(|(at, (key, label, _, icon))| MenuRow {
+            separated: at == 0,
+            danger: true,
+            ..MenuRow::new(MenuAct::LarpCord, tr(label), *icon).key(format!("{JOKE}{key}|{user}"))
+        })
+        .collect()
+}
+
+/// One of Context Larp's actions on `user`: its made-up notice, and
+/// nothing else.
+fn joke(app: &mut App, key: &str, user: &str) -> Task<Message> {
+    let Some((_, _, done, _)) = JOKES.iter().find(|(known, ..)| *known == key) else {
+        return Task::none();
+    };
+    let state = app.client.state();
+    let name = state
+        .person(user)
+        .map(|person| person.name)
+        .or_else(|| known(state, user).map(|(_, name, _)| name))
+        .unwrap_or_else(|| format!("<@{user}>"));
+    let notice = t(done.replacen("{}", &name, 1));
+    app.client.dispatch(Action::Notice(notice));
+    app.sync()
+}
+
 /// A row of theirs chosen, by its key.
 pub fn menu_act(app: &mut App, key: &str, focus: Task<Message>) -> Task<Message> {
     let Some((act, user)) = key.split_once('|') else {
@@ -1078,6 +1147,7 @@ pub fn menu_act(app: &mut App, key: &str, focus: Task<Message>) -> Task<Message>
         "import" => import(app, user, false),
         "save" => import(app, user, true),
         "remove" => remove_import(app, user),
+        act if act.starts_with(JOKE) => joke(app, &act[JOKE.len()..], user),
         _ => Task::none(),
     };
     Task::batch([focus, task])

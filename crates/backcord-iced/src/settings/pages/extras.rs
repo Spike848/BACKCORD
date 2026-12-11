@@ -946,7 +946,8 @@ impl PluginGroup {
             Pref::FakeNitro(..)
             | Pref::BadgeSpoofer(..)
             | Pref::LocalDecoration(..)
-            | Pref::LarpCord(..) => PluginGroup::Profile,
+            | Pref::LarpCord(..)
+            | Pref::ContextLarp(..) => PluginGroup::Profile,
             Pref::AccountWindows(..)
             | Pref::ChatWin(..)
             | Pref::LinkCheck(..)
@@ -1111,6 +1112,7 @@ impl<'a> Page<'a> {
         let timed = prefs.timed_messages.unwrap_or(false);
         let local_decoration = prefs.local_decoration_on.unwrap_or(false);
         let larpcord = crate::larpcord::on(prefs);
+        let context_larp = crate::larpcord::context_larp_on(prefs);
         let role_colors = prefs.role_colors_everywhere.unwrap_or(false);
         let voice_narrator = prefs.voice_narrator.unwrap_or(false);
         let voice_stats = prefs.voice_stats.unwrap_or(false);
@@ -1710,6 +1712,13 @@ impl<'a> Page<'a> {
                 larpcord,
                 Pref::LarpCord(!larpcord),
                 Some(Extra::LarpCord),
+            ),
+            self.plugin(
+                tr("Context Larp"),
+                tr("Adds joke roleplay actions to the menus of people and messages: Kill, Crucify, Skin Alive, Doxx and Exterminate. Each only shows a made-up notice here, as if it happened; nothing is sent to anyone."),
+                context_larp,
+                Pref::ContextLarp(!context_larp),
+                None,
             ),
             self.plugin(
                 tr("Badge Spoofer"),

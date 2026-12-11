@@ -10534,3 +10534,15 @@ Voice ban sent for {}.	Ban dal vocale inviato per {}.
 You're not in a voice channel.	Non sei in un canale vocale.
 You don't own this voice channel.	Questo canale vocale non è tuo.
 Nobody joined your voice channel since you came.	Nessuno è entrato nel tuo canale vocale da quando ci sei.
+Context Larp	Context Larp
+Adds joke roleplay actions to the menus of people and messages: Kill, Crucify, Skin Alive, Doxx and Exterminate. Each only shows a made-up notice here, as if it happened; nothing is sent to anyone.	Aggiunge ai menu delle persone e dei messaggi azioni di gioco di ruolo per scherzo: Uccidi, Crocifiggi, Scuoia vivo, Doxxa e Stermina. Ognuna mostra solo qui un avviso inventato, come se fosse successo; non viene inviato nulla a nessuno.
+Kill User	Uccidi utente
+Crucify User	Crocifiggi utente
+Skin User Alive	Scuoia vivo utente
+Doxx User	Doxxa utente
+Exterminate User	Stermina utente
+Killed {}	Hai ucciso {}
+Crucified {}	Hai crocifisso {}
+Skinned {} alive	Hai scuoiato vivo {}
+Doxxed {}	Hai doxxato {}
+Exterminated {}	Hai sterminato {}

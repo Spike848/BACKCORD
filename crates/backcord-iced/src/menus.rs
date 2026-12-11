@@ -994,6 +994,13 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
     rows.extend(crate::mp2_actions::message_rows(app, &message));
     rows.extend(crate::mq3::message_rows(app, &message));
     rows.extend(crate::mq9::message_rows(app, &message));
+    // Context Larp: its joke actions on the author.
+    if message.notice.is_none() {
+        rows.extend(crate::larpcord::joke_rows(
+            app,
+            backcord_core::application::network_id(&message.sender),
+        ));
+    }
     if !state.preview {
         for (tool, label, icon) in crate::text_tools::rows(&message.body) {
             rows.push(row(

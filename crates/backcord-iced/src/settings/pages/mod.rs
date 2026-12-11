@@ -373,6 +373,8 @@ pub enum Pref {
     /// LarpCord, and its pencil on the title bar (`larpcord.rs`).
     LarpCord(bool),
     LarpCordButton(bool),
+    /// Context Larp (`larpcord::joke_rows`).
+    ContextLarp(bool),
     RoleColorsEverywhere(bool),
     /// Messages' Code block colours and Markdown Tables.
     CodeColours(bool),
@@ -1383,6 +1385,10 @@ impl Settings {
             Pref::LarpCordButton(on) => {
                 prefs.larpcord_button = Some(on);
                 cx.keep("larpcord_button", on);
+            }
+            Pref::ContextLarp(on) => {
+                prefs.context_larp = Some(on);
+                cx.keep("context_larp", on);
             }
             Pref::RoleColorsEverywhere(on) => {
                 prefs.role_colors_everywhere = Some(on);

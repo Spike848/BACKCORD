@@ -207,3 +207,34 @@ fn a_persons_menu_imports_their_name_and_bio() {
     let _ = larpcord::update(&mut app, Event::Saved(0));
     assert_eq!(app.larpcord.draft.bio, "sam's own bio");
 }
+
+#[test]
+fn context_larp_jokes_show_a_notice_and_send_nothing() {
+    let (mut app, _folder) = preview();
+    signed_in(&mut app);
+    assert!(larpcord::joke_rows(&app, THEM).is_empty(), "off by default");
+    app.layout.prefs.context_larp = Some(true);
+    let labels: Vec<String> = larpcord::joke_rows(&app, THEM)
+        .iter()
+        .map(|row| row.label.to_string())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "Kill User",
+            "Crucify User",
+            "Skin User Alive",
+            "Doxx User",
+            "Exterminate User"
+        ]
+    );
+    assert!(larpcord::joke_rows(&app, "").is_empty());
+    app.client.sent.clear();
+    let key = format!("joke:skin|{THEM}");
+    let _ = larpcord::menu_act(&mut app, &key, Task::none());
+    assert_eq!(
+        app.client.state().notice.as_deref(),
+        Some(format!("Skinned <@{THEM}> alive").as_str())
+    );
+    assert!(app.client.sent.is_empty(), "nothing goes to Discord");
+}

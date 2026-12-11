@@ -1072,6 +1072,8 @@ pub struct Prefs {
     /// (`larpcord.rs`).
     pub larpcord: Option<bool>,
     pub larpcord_button: Option<bool>,
+    /// Context Larp's joke actions in people's and messages' menus.
+    pub context_larp: Option<bool>,
     pub larpcord_profiles: std::collections::BTreeMap<String, crate::larpcord::Larp>,
     pub larpcord_saved: Vec<crate::larpcord::Saved>,
     /// Backy Scanner's Send Trail (`backy.rs`): Record what I send, off
