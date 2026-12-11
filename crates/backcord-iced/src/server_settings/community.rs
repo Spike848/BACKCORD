@@ -909,7 +909,7 @@ impl<'a> View<'a> {
         parts.extend([
             form::group([
                 form::heading(theme, tr("TEMPLATE TITLE")),
-                form::entry(theme, "template-title", "", &page.name)
+                form::entry(theme, "template-title", tr("Give your template a name"), &page.name)
                     .on_input_maybe(
                         ready.then_some(|text: String| {
                             community(CommunityInput::TemplateName(text))

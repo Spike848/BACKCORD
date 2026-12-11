@@ -151,7 +151,9 @@ impl RoleDraft {
             PictureEdit::New(picked) => Some(Some(picked.clone())),
         };
         let name = self.name.trim();
-        let same = name == role.name
+        // Discord may keep spaces at a name's ends that the draft trims:
+        // they aren't a change until the name is.
+        let same = name == role.name.trim()
             && self.color == role.color
             && self.secondary_color == role.secondary_color
             && self.tertiary_color == role.tertiary_color
@@ -563,6 +565,20 @@ mod tests {
         assert_eq!(positions, [("1".to_owned(), 2), ("2".to_owned(), 1)]);
         let role = role.unwrap();
         assert_eq!((role.id.as_str(), role.permissions), ("2", 8));
+        page.undo();
+        assert!(page.change().is_none());
+    }
+
+    #[test]
+    fn spaces_discord_keeps_around_a_name_are_no_change() {
+        let mut spaced = role("2", 2);
+        spaced.name = " Mods ".into();
+        let mut page = RolesPage::new(ServerRoles {
+            roles: vec![spaced, role("0", 0)],
+            ..Default::default()
+        });
+        page.open = Some(RoleDraft::new(page.role("2").unwrap(), RoleTab::Display));
+        assert!(page.change().is_none(), "opening a role changes nothing");
         page.undo();
         assert!(page.change().is_none());
     }

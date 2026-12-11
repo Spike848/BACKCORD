@@ -1089,10 +1089,13 @@ impl<'a> Page<'a> {
             parts.extend(self.homed_plugins(crate::settings::Section::Appearance));
             return form::page(parts);
         }
-        form::page([
+        let mut parts = vec![
             form::title(theme, backcord_iced_kit::i18n::tr("Performance")),
             self.title_bar_switch(),
-            column![
+        ];
+        parts.extend(self.performance_tweaks());
+        parts.push(form::rule(theme));
+        parts.push(column![
                 form::heading(theme, backcord_iced_kit::i18n::tr("PROFILES")),
                 profile(
                     backcord_iced_kit::i18n::tr("Play profile effects"),
@@ -1138,8 +1141,8 @@ impl<'a> Page<'a> {
                 ),
             ]
             .spacing(12)
-            .into(),
-        ])
+            .into());
+        form::page(parts)
     }
 
     /// One of Themes' sections, on its card: its title and what it's for,

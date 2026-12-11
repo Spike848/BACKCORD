@@ -95,16 +95,20 @@ pub fn conversation(app: &App) -> Element<'_, Message> {
             .push(crate::composer::view(app.ctx()))
     };
     let mut body = row![chat];
-    if let Some(search) = crate::search::view(&app.searching, app.ctx()) {
-        body = body.push(search);
+    // The panel beside the chat, frosted over the background as the lists.
+    let side = if let Some(search) = crate::search::view(&app.searching, app.ctx()) {
+        Some(search)
     } else if let Some(aside) = crate::thread::aside_view(app.ctx()) {
-        body = body.push(aside);
+        Some(aside)
     } else if crate::header::members_shown(app) {
-        body = body.push(crate::members::view(&app.roster, app.ctx()));
-    } else if crate::profile::panel_shown(app)
-        && let Some(panel) = crate::profile::profile_panel_view(app.ctx())
-    {
-        body = body.push(panel);
+        Some(crate::members::view(&app.roster, app.ctx()))
+    } else if crate::profile::panel_shown(app) {
+        crate::profile::profile_panel_view(app.ctx())
+    } else {
+        None
+    };
+    if let Some(side) = side {
+        body = body.push(crate::backdrop::panel_frost(app, side));
     }
     column![
         crate::header::view(app.ctx()),

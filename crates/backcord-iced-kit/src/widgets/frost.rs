@@ -5,12 +5,12 @@
 //! shows the picture as it draws.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     sync::{Arc, Mutex},
 };
 
 use iced::{
-    Element, Length, Rectangle, Size, Theme, Vector,
+    Color, Element, Length, Point, Rectangle, Size, Theme, Vector,
     advanced::{
         Clipboard, Layout, Shell, Widget,
         image::Handle,
@@ -40,6 +40,38 @@ thread_local! {
     /// the thread that makes the window's view and draws it, so each
     /// test's window has its own.
     static PROFILE_GLASS: RefCell<Option<Shown>> = const { RefCell::new(None) };
+    /// The window's own panels' glass: the background blurred more than
+    /// the window shows it, the point it's cut round (0 to 1 across and
+    /// down) and the veil over it, as the window's.
+    static PANEL_GLASS: RefCell<Option<(Arc<Glass>, (f32, f32), Color)>> =
+        const { RefCell::new(None) };
+    /// Where the window drew its background last ([`Frost::area`]).
+    static AREA: Cell<Option<Rectangle>> = const { Cell::new(None) };
+}
+
+/// The glass the window's panels show over its background, or none (no
+/// background, or no panel blur): the copy, its point, the veil over it.
+pub fn set_panel_glass(glass: Option<(Arc<Glass>, (f32, f32), Color)>) {
+    PANEL_GLASS.set(glass);
+}
+
+/// The part of `width` by `height` that fills a box of `size`, cut round
+/// `focus`, as the window's background is.
+fn cut(width: u32, height: u32, size: Size, focus: (f32, f32)) -> Rectangle {
+    let (w, h) = (width as f32, height as f32);
+    let shape = (size.width / size.height.max(1.0)).max(0.01);
+    let (cut_w, cut_h) = if w / h > shape {
+        (h * shape, h)
+    } else {
+        (w, w / shape)
+    };
+    Rectangle::new(
+        Point::new(
+            (w - cut_w) * focus.0.clamp(0.0, 1.0),
+            (h - cut_h) * focus.1.clamp(0.0, 1.0),
+        ),
+        Size::new(cut_w.max(1.0), cut_h.max(1.0)),
+    )
 }
 
 /// The glass frosted panels show, or none (no background, or no blur).
@@ -54,19 +86,43 @@ pub fn set_profile_glass(glass: Option<(Arc<Glass>, Rectangle, Size)>) {
     PROFILE_GLASS.set(glass);
 }
 
-fn shown(profile: bool) -> Option<Shown> {
-    if profile {
-        return PROFILE_GLASS.with_borrow(Clone::clone);
+/// What a kind of glass shows: the copy, the part of it the window shows,
+/// the box that part fills in the window, and the veil over it.
+fn shown(kind: Kind) -> Option<(Arc<Glass>, Rectangle, Rectangle, Option<Color>)> {
+    let whole = |(glass, crop, window): Shown| {
+        (glass, crop, Rectangle::new(Point::ORIGIN, window), None)
+    };
+    match kind {
+        Kind::Menu => GLASS.lock().ok()?.clone().map(whole),
+        Kind::Profile => PROFILE_GLASS.with_borrow(Clone::clone).map(whole),
+        Kind::Panel => {
+            let area = AREA.get()?;
+            PANEL_GLASS.with_borrow(|shown| {
+                let (glass, focus, veil) = shown.clone()?;
+                let crop = cut(glass.width, glass.height, area.size(), focus);
+                Some((glass, crop, area, Some(veil)))
+            })
+        }
+        Kind::Area => None,
     }
-    GLASS.lock().ok()?.clone()
+}
+
+/// Whose glass a [`Frost`] shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Menu,
+    Profile,
+    /// The window's own panels, over its background.
+    Panel,
+    /// No glass: the background itself, kept where it's drawn.
+    Area,
 }
 
 /// A panel with the glass under it, filling it, its corners cut round as
 /// `radius`: it takes the panel's size and passes everything else to it.
 pub struct Frost<'a, M> {
     radius: [f32; 4],
-    /// The profile cards' glass rather than the menus'.
-    profile: bool,
+    kind: Kind,
     content: Element<'a, M, Theme, Renderer>,
 }
 
@@ -74,7 +130,7 @@ impl<'a, M> Frost<'a, M> {
     pub fn new(radius: [f32; 4], content: impl Into<Element<'a, M, Theme, Renderer>>) -> Self {
         Self {
             radius,
-            profile: false,
+            kind: Kind::Menu,
             content: content.into(),
         }
     }
@@ -82,8 +138,26 @@ impl<'a, M> Frost<'a, M> {
     /// A profile card with its own glass under it ([`set_profile_glass`]).
     pub fn profile(radius: [f32; 4], content: impl Into<Element<'a, M, Theme, Renderer>>) -> Self {
         Self {
-            profile: true,
+            kind: Kind::Profile,
             ..Self::new(radius, content)
+        }
+    }
+
+    /// One of the window's own panels with the background blurred under
+    /// it ([`set_panel_glass`]), the window's veil over that.
+    pub fn panel(content: impl Into<Element<'a, M, Theme, Renderer>>) -> Self {
+        Self {
+            kind: Kind::Panel,
+            ..Self::new([0.0; 4], content)
+        }
+    }
+
+    /// The window's background as it's drawn: where, kept for its panels'
+    /// glass. It draws no glass of its own.
+    pub fn area(content: impl Into<Element<'a, M, Theme, Renderer>>) -> Self {
+        Self {
+            kind: Kind::Area,
+            ..Self::new([0.0; 4], content)
         }
     }
 }
@@ -222,9 +296,26 @@ impl<M> Widget<M, Theme, Renderer> for Frost<'_, M> {
         // Each in a layer of its own, the glass first: in one layer the
         // renderer draws pictures over every quad, the content's switches
         // and grounds too.
+        if self.kind == Kind::Area {
+            AREA.set(Some(layout.bounds()));
+        }
+        let mut veil = None;
         iced::advanced::Renderer::with_layer(renderer, layout.bounds(), |renderer| {
-            self.draw_glass(tree, renderer, layout);
+            veil = self.draw_glass(tree, renderer, layout);
         });
+        // The veil over the glass, in a layer of its own for the same reason.
+        if let Some(veil) = veil.filter(|veil| veil.a > 0.0) {
+            iced::advanced::Renderer::with_layer(renderer, layout.bounds(), |renderer| {
+                iced::advanced::Renderer::fill_quad(
+                    renderer,
+                    renderer::Quad {
+                        bounds: layout.bounds(),
+                        ..renderer::Quad::default()
+                    },
+                    veil,
+                );
+            });
+        }
         if let Some(inner) = layout.children().next() {
             iced::advanced::Renderer::with_layer(renderer, *viewport, |renderer| {
                 self.content.as_widget().draw(
@@ -242,11 +333,16 @@ impl<M> Widget<M, Theme, Renderer> for Frost<'_, M> {
 }
 
 impl<M> Frost<'_, M> {
-    fn draw_glass(&self, tree: &Tree, renderer: &mut Renderer, layout: Layout<'_>) {
-        let Some((glass, crop, window)) = shown(self.profile) else {
-            return;
-        };
+    /// Draws the glass under the panel; the veil to draw over it, if any.
+    fn draw_glass(&self, tree: &Tree, renderer: &mut Renderer, layout: Layout<'_>) -> Option<Color> {
+        let (glass, crop, area, veil) = shown(self.kind)?;
+        let window = area.size();
         let bounds = layout.bounds();
+        // Where the panel is over the background's box.
+        let within = Rectangle::new(
+            Point::new(bounds.x - area.x, bounds.y - area.y),
+            bounds.size(),
+        );
         if window.width <= 0.0
             || window.height <= 0.0
             || bounds.width < 1.0
@@ -254,15 +350,15 @@ impl<M> Frost<'_, M> {
             || glass.width == 0
             || glass.height == 0
         {
-            return;
+            return None;
         }
         let (across, down) = (crop.width / window.width, crop.height / window.height);
-        let left = (crop.x + bounds.x * across).clamp(0.0, glass.width as f32 - 1.0);
-        let top = (crop.y + bounds.y * down).clamp(0.0, glass.height as f32 - 1.0);
+        let left = (crop.x + within.x * across).clamp(0.0, glass.width as f32 - 1.0);
+        let top = (crop.y + within.y * down).clamp(0.0, glass.height as f32 - 1.0);
         let right =
-            (crop.x + (bounds.x + bounds.width) * across).clamp(left + 1.0, glass.width as f32);
+            (crop.x + (within.x + within.width) * across).clamp(left + 1.0, glass.width as f32);
         let bottom =
-            (crop.y + (bounds.y + bounds.height) * down).clamp(top + 1.0, glass.height as f32);
+            (crop.y + (within.y + within.height) * down).clamp(top + 1.0, glass.height as f32);
         let key = [
             left as u32,
             top as u32,
@@ -300,6 +396,7 @@ impl<M> Frost<'_, M> {
             let radius = self.radius.map(|radius| radius.clamp(0.0, most.max(0.0)));
             draw_picture(renderer, handle, bounds, radius, 1.0);
         }
+        veil
     }
 }
 

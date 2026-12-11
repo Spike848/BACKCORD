@@ -1,6 +1,7 @@
-//! Advanced: starting at sign-in, the tray, more windows,
-//! the GPU for drawing and for streams, Developer Mode, the pictures
-//! kept on disk, the folders and the settings' backup.
+//! Advanced: starting at sign-in, the tray, more windows, Developer Mode,
+//! the pictures kept on disk, the folders and the settings' backup; and
+//! Performance's tweaks: the GPU for drawing and for streams, Game Mode,
+//! memory, moving pictures, effects and glass.
 
 use iced::{Element, widget::text};
 
@@ -9,7 +10,7 @@ use crate::settings::{Event, Page};
 use crate::{
     app::Message,
     controls::{Kind, action},
-    form::{self},
+    form::{self, switch},
     pictures::Icon,
 };
 
@@ -51,39 +52,8 @@ impl<'a> Page<'a> {
                 prefs.discord_pages.unwrap_or(true),
                 Pref::DiscordPages,
             ),
-            self.flip(
-                backcord_iced_kit::i18n::tr("Enable Game Mode"),
-                backcord_iced_kit::i18n::tr("Reduce BACKCORD's CPU and GPU usage while a game is running: while BACKCORD isn't in front, animations hold still and the window redraws less often."),
-                prefs.game_mode.unwrap_or(true),
-                Pref::GameMode,
-            ),
-            self.flip(
-                backcord_iced_kit::i18n::tr("Render with the GPU"),
-                backcord_iced_kit::i18n::tr("Hardware acceleration. Off, BACKCORD draws on the processor, which uses about half the memory."),
-                prefs.gpu_rendering.unwrap_or(true),
-                Pref::GpuRendering,
-            ),
-            self.flip(
-                backcord_iced_kit::i18n::tr("Prefer the power-saving GPU"),
-                backcord_iced_kit::i18n::tr("On a computer with two graphics cards, BACKCORD draws on the integrated one, which uses less power, from its next start. Off, it takes the fastest."),
-                prefs.gpu_low_power.unwrap_or(false),
-                Pref::GpuLowPower,
-            ),
-            self.flip(
-                backcord_iced_kit::i18n::tr("Trim memory when away"),
-                backcord_iced_kit::i18n::tr("After five minutes nobody uses BACKCORD, it hands the memory it isn't using back to the system. Coming back may take a moment longer."),
-                prefs.trim_memory.unwrap_or(false),
-                Pref::TrimMemory,
-            ),
         ]);
-        parts.extend(self.restart_row());
         parts.extend([
-            self.flip(
-                backcord_iced_kit::i18n::tr("Encode streams with the GPU"),
-                backcord_iced_kit::i18n::tr("Screen sharing uses the graphics card's video encoder, which takes almost no processor time and looks better at low bitrates. Off, or without one, BACKCORD encodes on the processor."),
-                self.cx.layout.voice.gpu_encoding.unwrap_or(true),
-                Pref::GpuEncoding,
-            ),
             self.flip(
                 backcord_iced_kit::i18n::tr("Detailed logs"),
                 backcord_iced_kit::i18n::tr("BACKCORD's log file also keeps its debug lines, which help find a problem. Other libraries' stay out, as they can hold tokens or messages."),
@@ -277,6 +247,110 @@ impl<'a> Page<'a> {
     /// While the GPU setting differs from what draws now: when it takes
     /// effect, and Restart BACKCORD. The renderer is chosen once as BACKCORD
     /// starts (`graphics::plan`).
+    /// Settings' Performance: the GPU, BACKCORD in the background, moving
+    /// pictures, effects and glass, each on or off where they cost.
+    pub(in crate::settings) fn performance_tweaks(self) -> Vec<Element<'a, Message>> {
+        let theme = self.cx.look.theme;
+        let prefs = &self.cx.layout.prefs;
+        let tr = backcord_iced_kit::i18n::tr;
+        let animate = super::ANIMATES
+            .iter()
+            .position(|kind| *kind == prefs.animate)
+            .unwrap_or(0);
+        let mut parts = vec![form::heading(theme, tr("GRAPHICS"))];
+        parts.extend([
+                self.flip(
+                    backcord_iced_kit::i18n::tr("Render with the GPU"),
+                    backcord_iced_kit::i18n::tr("Hardware acceleration. Off, BACKCORD draws on the processor, which uses about half the memory."),
+                    prefs.gpu_rendering.unwrap_or(true),
+                    Pref::GpuRendering,
+                ),
+                self.flip(
+                    backcord_iced_kit::i18n::tr("Prefer the power-saving GPU"),
+                    backcord_iced_kit::i18n::tr("On a computer with two graphics cards, BACKCORD draws on the integrated one, which uses less power, from its next start. Off, it takes the fastest."),
+                    prefs.gpu_low_power.unwrap_or(false),
+                    Pref::GpuLowPower,
+                ),
+        ]);
+        parts.extend(self.restart_row());
+        parts.extend([
+                self.flip(
+                    backcord_iced_kit::i18n::tr("Encode streams with the GPU"),
+                    backcord_iced_kit::i18n::tr("Screen sharing uses the graphics card's video encoder, which takes almost no processor time and looks better at low bitrates. Off, or without one, BACKCORD encodes on the processor."),
+                    self.cx.layout.voice.gpu_encoding.unwrap_or(true),
+                    Pref::GpuEncoding,
+                ),
+            form::rule(theme),
+            form::heading(theme, tr("BACKCORD IN THE BACKGROUND")),
+            self.flip(
+                backcord_iced_kit::i18n::tr("Enable Game Mode"),
+                backcord_iced_kit::i18n::tr("Reduce BACKCORD's CPU and GPU usage while a game is running: while BACKCORD isn't in front, animations hold still and the window redraws less often."),
+                prefs.game_mode.unwrap_or(true),
+                Pref::GameMode,
+            ),
+            self.flip(
+                backcord_iced_kit::i18n::tr("Trim memory when away"),
+                backcord_iced_kit::i18n::tr("After five minutes nobody uses BACKCORD, it hands the memory it isn't using back to the system. Coming back may take a moment longer."),
+                prefs.trim_memory.unwrap_or(false),
+                Pref::TrimMemory,
+            ),
+            form::rule(theme),
+            form::heading(theme, tr("MOVING PICTURES AND EFFECTS")),
+            crate::controls::choices(
+                theme,
+                &[
+                    tr("While BACKCORD is focused"),
+                    tr("Always"),
+                    tr("Never"),
+                    tr("Only the message under the pointer"),
+                ],
+                animate,
+                |index| super::pref(Pref::Animate(index)),
+            ),
+            form::note(theme, tr("When GIFs, animated emoji and stickers play: Never or Only the message under the pointer draw the least.")),
+            self.flip(
+                tr("Reduce motion"),
+                tr("Popups, Settings, panels and scrolling show at once, with no animation. It goes before Phoenix animations."),
+                prefs.reduce_motion == Some(true),
+                Pref::ReduceMotion,
+            ),
+            self.flip(
+                tr("Show link previews"),
+                tr("Cards for links, videos and bots under messages. Linked pictures still show."),
+                prefs.link_previews.unwrap_or(true),
+                Pref::LinkPreviews,
+            ),
+            self.flip(
+                tr("Flaming buttons"),
+                tr("The buttons of the call and of your account burn in pixel-art flames, drawn again every frame while they play."),
+                prefs.flaming_buttons.unwrap_or(false),
+                Pref::FlamingButtons,
+            ),
+            self.flip(
+                tr("Snowfall"),
+                tr("Snow falls over the window, drawn again every frame."),
+                prefs.snowfall.unwrap_or(false),
+                Pref::Snowfall,
+            ),
+            self.flip(
+                tr("Cursor Buddy"),
+                tr("A little friend that follows the pointer, drawn again as it moves."),
+                prefs.cursor_buddy.unwrap_or(false),
+                Pref::CursorBuddy,
+            ),
+            form::rule(theme),
+            form::heading(theme, tr("GLASS AND BLUR")),
+            switch(
+                tr("Blur effects"),
+                crate::backdrop::blur_on(prefs),
+                Some(crate::backdrop::blur_effects(!crate::backdrop::blur_on(prefs))),
+            )
+            .description(tr("Frosted glass under menus, profile cards and, over a background of your own, the window's panels. Each is blurred once as it opens; off, nothing is taken or blurred. Their sliders are in Themes."))
+            .view(self.cx.look),
+        ]);
+        parts
+    }
+
     fn restart_row(self) -> Option<Element<'a, Message>> {
         let gpu = self.cx.layout.prefs.gpu_rendering.unwrap_or(true);
         if gpu == crate::renderer::gpu() {

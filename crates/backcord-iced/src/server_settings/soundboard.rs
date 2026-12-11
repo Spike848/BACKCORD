@@ -91,10 +91,18 @@ impl<'a> View<'a> {
         if let Some(user) = &known.user {
             words = words.push(text(user.clone()).size(12).color(theme.secondary));
         }
+        // A Unicode emoji shows as itself; a custom one, which Discord names
+        // without its picture here, as :name:, as Discord writes it, rather
+        // than as a bare word that reads like part of the sound's name.
+        let emoji = known.emoji.clone().unwrap_or_default();
+        let custom = emoji.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !emoji.is_empty();
+        let badge = if custom {
+            text(format!(":{emoji}:")).size(12).color(theme.secondary)
+        } else {
+            text(emoji).size(20)
+        };
         let line = row![
-            text(known.emoji.clone().unwrap_or_default())
-                .size(20)
-                .width(28),
+            container(badge).width(44).center_x(44),
             words.width(Length::Fill),
         ]
         .spacing(8)

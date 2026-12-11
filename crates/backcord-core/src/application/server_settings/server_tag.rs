@@ -158,10 +158,16 @@ impl TagPage {
             return old.tag.is_some().then_some(ServerSettingsChange::Tag(None));
         }
         let tag = self.tag.trim();
-        let same = old.tag.as_deref() == Some(tag)
+        // A tag saved without colours shows the first palette, as the draft
+        // does, and colours compare without their letters' case: neither is
+        // a change until the draft picks other colours.
+        let colour = |kept: Option<&str>, fallback: &str, drafted: &str| {
+            kept.unwrap_or(fallback).eq_ignore_ascii_case(drafted)
+        };
+        let same = old.tag.as_deref().map(str::trim) == Some(tag)
             && old.badge == self.badge
-            && old.primary.as_deref() == Some(self.primary.as_str())
-            && old.secondary.as_deref() == Some(self.secondary.as_str());
+            && colour(old.primary.as_deref(), TAG_PALETTES[0].0, &self.primary)
+            && colour(old.secondary.as_deref(), TAG_PALETTES[0].1, &self.secondary);
         (!same).then(|| {
             ServerSettingsChange::Tag(Some(TagChange {
                 tag: tag.to_owned(),
@@ -205,6 +211,28 @@ mod tests {
             badge_url: None,
             packs: vec![PETS.into()],
         })
+    }
+
+    #[test]
+    fn a_tag_without_colours_or_in_capitals_is_no_change() {
+        let bare = TagPage::new(TagSettings {
+            tag: Some("BUG".into()),
+            badge: 6,
+            primary: None,
+            secondary: None,
+            badge_url: None,
+            packs: vec![],
+        });
+        assert!(bare.change().is_none(), "the first palette stands in");
+        let capitals = TagPage::new(TagSettings {
+            tag: Some("BUG".into()),
+            badge: 6,
+            primary: Some("#32A070".into()),
+            secondary: Some("#57B59E".into()),
+            badge_url: None,
+            packs: vec![],
+        });
+        assert!(capitals.change().is_none());
     }
 
     #[test]

@@ -63,12 +63,12 @@ const SECURITY: f32 = 480.0;
 /// Members' columns' shares, as Discord's grow: name, member since, joined
 /// Discord, join method, roles, signals.
 const MEMBER_COLUMNS: [(&str, u16); 6] = [
-    ("NAME", 8),
+    ("NAME", 6),
     ("MEMBER SINCE", 4),
     ("JOINED DISCORD", 4),
     ("JOIN METHOD", 4),
     ("ROLES", 4),
-    ("SIGNALS", 3),
+    ("SIGNALS", 2),
 ];
 const JOIN_COLUMN: usize = 3;
 /// Invites' columns' shares, as Discord's grow 4, 3, 1, 2 and 2.
@@ -387,19 +387,18 @@ impl<'a> View<'a> {
         .view(self.cx.look);
         // Discord's prune takes Kick Members and Manage Server.
         let prunes = app.may(&core.server, Permission::Kick) && join_method;
+        // The list's name on its own line, as Discord's client has it: beside
+        // the search, sort and buttons it ran into them at ordinary widths.
+        let caption = text(if page.searched() {
+            backcord_iced_kit::i18n::tr("Search Results")
+        } else {
+            backcord_iced_kit::i18n::tr("Recent Members")
+        })
+        .size(16)
+        .font(BOLD)
+        .color(theme.text);
         let mut head = row![
-            container(
-                text(if page.searched() {
-                    backcord_iced_kit::i18n::tr("Search Results")
-                } else {
-                    backcord_iced_kit::i18n::tr("Recent Members")
-                })
-                .size(16)
-                .font(BOLD)
-                .color(theme.text)
-            )
-            .width(Length::Fill),
-            search,
+            search.width(Length::Fill),
             sort,
             action(
                 theme,
@@ -435,6 +434,7 @@ impl<'a> View<'a> {
         let headings = columns(cells, Space::new().width(BUTTON).into());
         let mut parts = column![
             form::title(theme, backcord_iced_kit::i18n::tr("Server Members")),
+            caption,
             head,
             self.member_filters(core, page),
         ]

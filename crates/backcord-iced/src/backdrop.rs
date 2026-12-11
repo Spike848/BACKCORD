@@ -52,6 +52,11 @@ pub struct Backdrop {
     glass: Option<Arc<Glass>>,
     /// The copy profile cards show, blurred as their own slider says.
     profile_glass: Option<Arc<Glass>>,
+    /// The background blurred for the window's own panels, with the file
+    /// and blur it was made for.
+    panel_glass: Option<(String, u8, Arc<Glass>)>,
+    /// The window was taken anew: profile cards' glass is made from it too.
+    retaken: bool,
     made_glass: u64,
     /// The window's size the glass was taken at, in the window's units.
     glass_window: Size,
@@ -98,6 +103,10 @@ pub enum Event {
     /// blur, its size and pixels.
     ProfileBlur(u32, bool),
     ProfileGlassed(u8, Option<(u32, u32, Vec<u8>)>),
+    /// The panels' blur, and whether let go of; the background made for a
+    /// file and that blur, its size and pixels.
+    PanelBlur(u32, bool),
+    PanelMade(String, u8, Option<(u32, u32, Vec<u8>)>),
     /// The window as drawn without what's over it, for the glass.
     Shot(iced::window::Screenshot),
     /// The DM home's picture: Choose image, the file copied in, Reset.
@@ -106,6 +115,8 @@ pub enum Event {
     ResetIcon,
     /// An imported look's background point, after its picture.
     Focus(Option<u8>, Option<u8>),
+    /// Performance's "Blur effects": every blur off, or each on again.
+    BlurEffects(bool),
     /// Back on a built-in theme: no background, the menus' glass and the
     /// DM home's picture as they first were.
     ResetLook,
@@ -149,9 +160,84 @@ fn chosen(prefs: &crate::layout::Prefs) -> Option<Chosen<'_>> {
 /// The picture chosen, made as BACKCORD starts.
 pub fn load(app: &App) -> Task<Message> {
     match chosen(&app.layout.prefs) {
-        Some(chosen) => make(chosen.file.to_owned(), chosen.blur),
+        Some(chosen) => Task::batch([
+            make(chosen.file.to_owned(), chosen.blur),
+            make_panel(app),
+        ]),
         None => Task::none(),
     }
+}
+
+/// Performance's "Blur effects" turned on: each blur, and the menus'
+/// opacity when they were solid.
+const EFFECTS_BLUR: u8 = 40;
+const EFFECTS_OPACITY: u8 = 80;
+
+/// Whether any blur is on, for Performance's "Blur effects".
+pub fn blur_on(prefs: &crate::layout::Prefs) -> bool {
+    menu_blur(prefs) > 0 || profile_blur(prefs) > 0 || panel_blur(prefs) > 0
+}
+
+/// What Performance's "Blur effects" sends.
+pub fn blur_effects(on: bool) -> Message {
+    message(Event::BlurEffects(on))
+}
+
+/// The panels' blur, 0 for none.
+fn panel_blur(prefs: &crate::layout::Prefs) -> u8 {
+    prefs.panel_blur.unwrap_or(0).min(100)
+}
+
+/// The background blurred for the panels, off the UI thread, unless it's
+/// made already or there's no panel blur.
+fn make_panel(app: &App) -> Task<Message> {
+    let prefs = &app.layout.prefs;
+    let blur = panel_blur(prefs);
+    let Some(file) = chosen(prefs).map(|chosen| chosen.file.to_owned()) else {
+        return Task::none();
+    };
+    if blur == 0
+        || app
+            .backdrop
+            .panel_glass
+            .as_ref()
+            .is_some_and(|(made, at, _)| *made == file && *at == blur)
+    {
+        return Task::none();
+    }
+    Task::perform(
+        async move {
+            let path = PathBuf::from(&file);
+            let made = tokio::task::spawn_blocking(move || picture(&path, blur))
+                .await
+                .ok()
+                .flatten();
+            (file, made)
+        },
+        move |(file, made)| message(Event::PanelMade(file, blur, made)),
+    )
+}
+
+/// One of the window's own panels, with the background blurred under it
+/// while Themes' panel blur is on; as it is otherwise.
+pub fn panel_frost<'a>(app: &App, panel: Element<'a, Message>) -> Element<'a, Message> {
+    let prefs = &app.layout.prefs;
+    if panel_blur(prefs) > 0 && chosen(prefs).is_some() {
+        backcord_iced_kit::widgets::frost::Frost::panel(panel).into()
+    } else {
+        panel
+    }
+}
+
+/// The window taken again for the menus' glass while something's open
+/// over it, after what's under that changed (the background, its veil, the
+/// panels' blur): so the glass shows the window as it is now.
+fn retake(app: &mut App) -> Task<Message> {
+    let prefs = &app.layout.prefs;
+    if app.backdrop.covered && (frosted(prefs) || profile_frosted(prefs)) {
+        return capture(app);
+    }
+    Task::none()
 }
 
 /// The menus' blur, 0 for none.
@@ -267,13 +353,20 @@ fn reblur(app: &App, blur: u8) -> Task<Message> {
     )
 }
 
+/// How long the window is given to draw itself without what's over it
+/// before it's taken: a frame and a little.
+const CAPTURE_AFTER: std::time::Duration = std::time::Duration::from_millis(24);
+
 /// Takes the window without what's over it: one frame drawn without it.
 fn capture(app: &mut App) -> Task<Message> {
     if app.backdrop.capturing {
         return Task::none();
     }
     app.backdrop.capturing = true;
-    iced::window::latest()
+    // A frame later: the window drawn again without what's over it, or
+    // something already open over it (Settings) would be taken in it.
+    Task::perform(async { tokio::time::sleep(CAPTURE_AFTER).await }, |()| ())
+        .then(|()| iced::window::latest())
         .and_then(iced::window::screenshot)
         .map(|shot| message(Event::Shot(shot)))
 }
@@ -516,18 +609,31 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
                 (glass, all, app.backdrop.glass_window)
             }),
     );
-    let chosen = chosen(&app.layout.prefs)?;
-    let shown = app
-        .backdrop
-        .shown
-        .as_ref()
-        .filter(|shown| shown.file == chosen.file)?;
+    let chosen = chosen(&app.layout.prefs);
+    let shown = chosen.as_ref().and_then(|chosen| {
+        app.backdrop
+            .shown
+            .as_ref()
+            .filter(|shown| shown.file == chosen.file)
+    });
     // One veil of the theme's chat ground over all of it, as the opacity
     // says: the chat itself has no ground of its own to dim it.
     let mut veil = app.theme_solid.chat;
-    veil.a = 1.0 - f32::from(chosen.opacity.min(100)) / 100.0;
+    veil.a = 1.0 - f32::from(chosen.as_ref().map_or(100, |chosen| chosen.opacity).min(100)) / 100.0;
+    // The panels' glass: the same picture, blurred more, the same veil.
+    backcord_iced_kit::widgets::frost::set_panel_glass(
+        chosen
+            .as_ref()
+            .filter(|_| shown.is_some() && panel_blur(&app.layout.prefs) > 0)
+            .and_then(|chosen| {
+                let (file, blur, glass) = app.backdrop.panel_glass.as_ref()?;
+                (file == chosen.file && *blur == panel_blur(&app.layout.prefs))
+                    .then(|| (glass.clone(), chosen.focus, veil))
+            }),
+    );
+    let (chosen, shown) = (chosen?, shown?);
     Some(
-        iced::widget::stack![
+        backcord_iced_kit::widgets::frost::Frost::area(iced::widget::stack![
             drawn(shown, chosen.focus, 1.0),
             iced::widget::container(iced::widget::Space::new())
                 .width(Length::Fill)
@@ -536,7 +642,7 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
                     background: Some(veil.into()),
                     ..Default::default()
                 })
-        ]
+        ])
         .into(),
     )
 }
@@ -640,6 +746,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Shot(shot) => {
             app.backdrop.capturing = false;
+            app.backdrop.retaken = true;
             if app.backdrop.covered {
                 return glass(shot, menu_blur(prefs));
             }
@@ -652,7 +759,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.backdrop.sample = Some((width, height, sample));
             app.backdrop.glass_window = window;
             // Profile cards' own, from the same sample, once it's new.
-            let profile = if app.backdrop.profile_glass.is_none() {
+            let retaken = std::mem::take(&mut app.backdrop.retaken);
+            let profile = if app.backdrop.profile_glass.is_none() || retaken {
                 profile_reblur(app)
             } else {
                 Task::none()
@@ -697,6 +805,64 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 height,
                 generation: app.backdrop.made_glass,
             }));
+        }
+        Event::BlurEffects(on) => {
+            // On again, each at a soft blur; the menus see-through enough
+            // to show theirs.
+            let blur = if on { EFFECTS_BLUR } else { 0 };
+            if on && prefs.menu_opacity.unwrap_or(100) >= 100 {
+                prefs.menu_opacity = Some(EFFECTS_OPACITY);
+                crate::layout::store(&root, "menu_opacity", EFFECTS_OPACITY);
+            }
+            for (slot, key) in [
+                (&mut prefs.menu_blur, "menu_blur"),
+                (&mut prefs.profile_blur, "profile_blur"),
+                (&mut prefs.panel_blur, "panel_blur"),
+            ] {
+                *slot = Some(blur);
+                crate::layout::store(&root, key, blur);
+            }
+            refresh(app);
+            if !on {
+                app.backdrop.glass = None;
+                app.backdrop.profile_glass = None;
+                app.backdrop.panel_glass = None;
+                return Task::none();
+            }
+            return Task::batch([make_panel(app), retake(app)]);
+        }
+        Event::PanelBlur(value, done) => {
+            let blur = value.min(100) as u8;
+            prefs.panel_blur = Some(blur);
+            if done {
+                crate::layout::store(&root, "panel_blur", blur);
+                if blur == 0 {
+                    app.backdrop.panel_glass = None;
+                    return retake(app);
+                }
+                return make_panel(app);
+            }
+        }
+        Event::PanelMade(file, blur, made) => {
+            if prefs.backdrop.as_deref() != Some(file.as_str()) || panel_blur(prefs) != blur {
+                return Task::none();
+            }
+            let Some((width, height, pixels)) = made else {
+                tracing::warn!("could not blur the background for the panels");
+                return Task::none();
+            };
+            app.backdrop.made_glass += 1;
+            app.backdrop.panel_glass = Some((
+                file,
+                blur,
+                Arc::new(Glass {
+                    pixels: Arc::new(pixels),
+                    width,
+                    height,
+                    generation: app.backdrop.made_glass,
+                }),
+            ));
+            return retake(app);
         }
         Event::PickIcon => {
             return Task::perform(
@@ -757,8 +923,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             crate::layout::store(&root, "backdrop_y", None::<u8>);
             // The old picture goes: the new one has the same name.
             app.backdrop.shown = None;
+            app.backdrop.panel_glass = None;
             let blur = prefs.backdrop_blur.unwrap_or(BLUR);
-            return make(file, blur);
+            return Task::batch([make(file, blur), make_panel(app)]);
         }
         Event::Remove => {
             if let Some(file) = prefs.backdrop.take()
@@ -768,7 +935,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             crate::layout::store(&root, "backdrop", None::<String>);
             app.backdrop.shown = None;
+            app.backdrop.panel_glass = None;
             refresh(app);
+            return retake(app);
         }
         Event::ResetLook => {
             for file in [prefs.backdrop.take(), prefs.home_icon.take()]
@@ -786,6 +955,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 (&mut prefs.backdrop_y, "backdrop_y"),
                 (&mut prefs.backdrop_blur, "backdrop_blur"),
                 (&mut prefs.backdrop_opacity, "backdrop_opacity"),
+                (&mut prefs.panel_blur, "panel_blur"),
                 (&mut prefs.menu_opacity, "menu_opacity"),
                 (&mut prefs.menu_blur, "menu_blur"),
                 (&mut prefs.profile_blur, "profile_blur"),
@@ -794,6 +964,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 crate::layout::store(&root, key, None::<u8>);
             }
             app.backdrop.shown = None;
+            app.backdrop.panel_glass = None;
             crate::rail::forget_home_icon();
             refresh(app);
         }
@@ -814,10 +985,12 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 (&mut prefs.backdrop_y, "backdrop_y"),
                 (&mut prefs.backdrop_blur, "backdrop_blur"),
                 (&mut prefs.backdrop_opacity, "backdrop_opacity"),
+                (&mut prefs.panel_blur, "panel_blur"),
             ] {
                 *slot = None;
                 crate::layout::store(&root, key, None::<u8>);
             }
+            app.backdrop.panel_glass = None;
             let remake = prefs.backdrop.clone().filter(|_| {
                 app.backdrop
                     .shown
@@ -825,9 +998,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                     .is_some_and(|shown| shown.blur != BLUR)
             });
             refresh(app);
+            let retaken = retake(app);
             if let Some(file) = remake {
-                return make(file, BLUR);
+                return Task::batch([make(file, BLUR), retaken]);
             }
+            return retaken;
         }
         Event::Made(file, blur, made) => {
             if prefs.backdrop.as_deref() == Some(file.as_str())
@@ -838,6 +1013,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 }
                 app.backdrop.shown = made;
                 refresh(app);
+                return retake(app);
             }
         }
         Event::Blur(value, done) => {
@@ -861,6 +1037,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             prefs.backdrop_opacity = Some(opacity);
             if done {
                 crate::layout::store(&root, "backdrop_opacity", opacity);
+                refresh(app);
+                return retake(app);
             }
             refresh(app);
         }
@@ -987,6 +1165,7 @@ pub fn look_export(prefs: &crate::layout::Prefs) -> serde_json::Value {
         "backdrop_opacity": prefs.backdrop_opacity,
         "backdrop_x": prefs.backdrop_x,
         "backdrop_y": prefs.backdrop_y,
+        "panel_blur": prefs.panel_blur,
         "menu_opacity": prefs.menu_opacity,
         "menu_blur": prefs.menu_blur,
         "profile_blur": prefs.profile_blur,
@@ -1037,6 +1216,7 @@ pub fn look_import(root: &Path, look: &serde_json::Value) -> Task<Message> {
     for (key, event) in [
         ("backdrop_opacity", Event::Opacity as fn(u32, bool) -> Event),
         ("backdrop_blur", Event::Blur),
+        ("panel_blur", Event::PanelBlur),
         ("menu_opacity", Event::MenuOpacity),
         ("menu_blur", Event::MenuBlur),
         ("profile_blur", Event::ProfileBlur),
@@ -1191,6 +1371,7 @@ pub fn background_unset(prefs: &crate::layout::Prefs) -> bool {
         && prefs.backdrop_y.is_none()
         && prefs.backdrop_blur.is_none()
         && prefs.backdrop_opacity.is_none()
+        && prefs.panel_blur.is_none()
 }
 
 /// The custom background as Themes' preview draws it under its grounds:
@@ -1369,6 +1550,7 @@ pub fn background_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Mess
         .on_exit(message(Event::Release));
     let blur = u32::from(chosen.blur);
     let opacity_value = u32::from(chosen.opacity);
+    let panels = u32::from(panel_blur(prefs));
     group.extend([
         column![
             preview,
@@ -1412,6 +1594,25 @@ pub fn background_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Mess
             form::note(
                 theme,
                 backcord_iced_kit::i18n::tr("How much of the picture shows through the window."),
+            ),
+        ]
+        .spacing(6)
+        .into(),
+        column![
+            crate::controls::slider(
+                backcord_iced_kit::i18n::tr("Panel blur (0 off)"),
+                panels,
+                100,
+                |value| message(Event::PanelBlur(value, false)),
+            )
+            .on_release(message(Event::PanelBlur(panels, true)))
+            .typed(|value| message(Event::PanelBlur(value, true)))
+            .view(theme),
+            form::note(
+                theme,
+                backcord_iced_kit::i18n::tr(
+                    "Frosted glass under the server list, the channel list and the member list, while the chat shows the picture as above. Made again when you let go of the slider.",
+                ),
             ),
         ]
         .spacing(6)

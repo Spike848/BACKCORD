@@ -89,10 +89,14 @@ impl App {
             column![lists].extend(card.map(Element::from))
         };
         let column_width = crate::free_layout::card_column(layout);
-        let navigation = container(navigation_column)
-            .width(column_width)
-            .height(Length::Fill)
-            .style(move |_| crate::style::fill(rail));
+        let navigation = crate::backdrop::panel_frost(
+            self,
+            container(navigation_column)
+                .width(column_width)
+                .height(Length::Fill)
+                .style(move |_| crate::style::fill(rail))
+                .into(),
+        );
         // The sidebar's edge drags it wider or narrower: the edge toward
         // the chat, which drags the other way at the window's right.
         let splitter = if sidebar_right {
@@ -125,10 +129,13 @@ impl App {
                 })
         ];
         let rail_apart: Option<Element<'_, Message>> = rail_apart.map(|rail_view| {
-            container(rail_view)
-                .height(Length::Fill)
-                .style(move |_| crate::style::fill(rail))
-                .into()
+            crate::backdrop::panel_frost(
+                self,
+                container(rail_view)
+                    .height(Length::Fill)
+                    .style(move |_| crate::style::fill(rail))
+                    .into(),
+            )
         });
         let navigation: Element<'_, Message> = navigation.into();
         // Collapsible UI may hide the channel list in Focus View.

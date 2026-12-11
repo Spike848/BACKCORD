@@ -455,6 +455,10 @@ pub struct Prefs {
     pub backdrop_y: Option<u8>,
     pub backdrop_blur: Option<u8>,
     pub backdrop_opacity: Option<u8>,
+    /// The background blurred under the window's own panels (the server
+    /// and channel lists, the member list) while the chat shows it as it
+    /// is: 0, the default, off.
+    pub panel_blur: Option<u8>,
     /// The DM home's own picture, in the data folder, in place of the
     /// theme's (`rail::home_face`).
     pub home_icon: Option<String>,

@@ -95,9 +95,11 @@ impl ProfilePage {
 
     /// What saving would change; none when nothing does.
     pub fn change(&self) -> Option<ServerSettingsChange> {
+        // Discord may keep spaces or a newline at the ends that the draft
+        // trims: they aren't a change until the text is.
         let text = |written: &str, kept: &str| {
             let written = written.trim();
-            (written != kept).then(|| written.to_owned())
+            (written != kept.trim()).then(|| written.to_owned())
         };
         let name = text(&self.name, &self.original.name);
         let description = text(&self.description, &self.original.description);
@@ -149,6 +151,16 @@ mod tests {
         page.undo();
         assert!(page.change().is_none());
         assert_eq!(page.description, "");
+    }
+
+    #[test]
+    fn spaces_discord_keeps_at_the_ends_are_no_change() {
+        let page = ProfilePage::new(ServerProfile {
+            name: "Crew ".into(),
+            description: "Hi there\n".into(),
+            icon: None,
+        });
+        assert!(page.change().is_none());
     }
 
     #[test]
