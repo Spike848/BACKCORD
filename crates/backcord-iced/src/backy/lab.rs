@@ -30,7 +30,6 @@ use crate::{
     menus::{MenuAct, MenuRow},
     pictures::Icon,
     settings::Event as SettingsEvent,
-    style::hex,
 };
 
 /// The most sessions the history shows.
@@ -564,7 +563,7 @@ pub fn page<'a>(lab: &'a Lab, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
                 tr("Lab readiness"),
                 ready,
                 tr("Setup score"),
-                hex(0xe8bc78),
+                theme.accent,
             ),
             kit::gauge(
                 theme,
@@ -575,14 +574,14 @@ pub fn page<'a>(lab: &'a Lab, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
                     sum.seen as f32 / sum.active as f32
                 },
                 tr("Active people seen this week"),
-                hex(0x8cb1ff),
+                theme.link,
             ),
             kit::gauge(
                 theme,
                 tr("Session load"),
                 sum.week as f32 / CEILING as f32,
                 tr("Against a 4 h weekly ceiling"),
-                hex(0x63d2a8),
+                theme.live,
             ),
         ],
         3,
@@ -990,7 +989,7 @@ fn person_card<'a>(person: &'a Person, days: [u32; DAYS], cx: Ctx<'a>) -> Elemen
     let theme = cx.look.theme;
     let total: u32 = days.iter().sum();
     let most = days.iter().copied().max().unwrap_or(0).max(1);
-    let accent = hex(kit::AMBER);
+    let accent = theme.accent;
     let track = theme.wash(0.08);
     let strip = row(days.iter().map(|count| {
         let tall = if *count == 0 {

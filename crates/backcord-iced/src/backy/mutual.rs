@@ -497,6 +497,7 @@ fn live<'a>(mutual: &'a Mutual, cx: Ctx<'a>) -> Element<'a, Message> {
     body = body.push(
         row![
             kit::run(
+                theme,
                 tr("Refresh from cache"),
                 (on && !prefs.mutual_scanner_servers.is_empty()).then(|| message(Event::Refresh)),
             ),

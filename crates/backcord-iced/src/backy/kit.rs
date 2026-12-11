@@ -1,8 +1,10 @@
 //! The look of Backy's pages: each tool a dashboard of panels on a darker
 //! ground in a faint outline, a hero card with Backy's mark and its tags,
 //! stat tiles with their label in small capitals, chips and badges, a
-//! search box with its glass, tabs, and the warm amber that marks what's
-//! live. Where a colour comes from the theme, it's the theme's.
+//! search box with its glass, and tabs. Every colour is the theme's: its
+//! grounds, inks and accent (what's live, lit or chosen), its live and
+//! danger colours for badges and warnings, so the pages follow a change of
+//! theme, dark or light.
 
 use backcord_iced_kit::i18n::tr;
 use iced::{
@@ -16,32 +18,24 @@ use crate::{
     fonts::{BOLD, SEMIBOLD},
     look::Look,
     pictures::Icon,
-    style::{blend, faded, hex, outlined},
+    style::{blend, faded, outlined},
     theme::Theme,
 };
 
-/// The amber, its paler ink, the blue of its activity bars and the
-/// green of its run button.
-pub const AMBER: u32 = 0xf4bd6a;
-const AMBER_INK: u32 = 0xf2d39b;
-const BLUE: u32 = 0x8cb1ff;
-const GREEN: u32 = 0x25553a;
-const GREEN_INK: u32 = 0xeffcf1;
-const GREEN_EDGE: u32 = 0x53c978;
 /// The mark's side: Backy's own grid, so each of his pixels is one.
 const MARK: u32 = 48;
 /// Between a dashboard's parts, and inside its panels.
 pub const GAP: f32 = 18.0;
 pub const INSIDE: f32 = 14.0;
 
-/// Amber at `alpha`.
-pub fn amber(alpha: f32) -> Color {
-    faded(hex(AMBER), alpha)
+/// The theme's accent at `alpha`: what marks what's live, lit or chosen.
+pub fn accent(theme: &Theme, alpha: f32) -> Color {
+    faded(theme.accent, alpha)
 }
 
-/// A panel's ground: the sidebar's, a shade darker.
+/// A panel's ground: the sidebar's.
 fn ground(theme: &Theme) -> Color {
-    blend(theme.sidebar, Color::from_rgba(0.0, 0.0, 0.0, 0.08))
+    theme.sidebar
 }
 
 /// A panel: 20 px in, 14 px round, in a faint outline with a soft shadow.
@@ -50,13 +44,7 @@ pub fn panel<'a>(theme: &Theme, body: impl Into<Element<'a, Message>>) -> Elemen
     container(body)
         .padding(20)
         .width(Length::Fill)
-        .style(move |_| {
-            outlined(ground, edge, 14.0).shadow(Shadow {
-                color: Color::from_rgba(0.0, 0.0, 0.0, 0.22),
-                offset: Vector::new(0.0, 8.0),
-                blur_radius: 24.0,
-            })
-        })
+        .style(move |_| outlined(ground, edge, 14.0).shadow(crate::style::raised_shadow()))
         .into()
 }
 
@@ -94,14 +82,8 @@ pub fn hero<'a>(
 ) -> Element<'a, Message> {
     let theme = look.theme;
     let (top, edge) = (
-        blend(
-            ground(theme),
-            Color {
-                a: 0.07,
-                ..hex(AMBER)
-            },
-        ),
-        amber(0.16),
+        blend(ground(theme), accent(theme, 0.07)),
+        accent(theme, 0.16),
     );
     let mut body = column![
         row![
@@ -111,7 +93,7 @@ pub fn hero<'a>(
                 text(subtitle.to_uppercase())
                     .size(11)
                     .font(BOLD)
-                    .color(hex(AMBER_INK)),
+                    .color(theme.accent),
             ]
             .spacing(4),
         ]
@@ -126,21 +108,20 @@ pub fn hero<'a>(
     container(body)
         .padding(20)
         .width(Length::Fill)
-        .style(move |_| {
-            outlined(top, edge, 14.0).shadow(Shadow {
-                color: Color::from_rgba(0.0, 0.0, 0.0, 0.28),
-                offset: Vector::new(0.0, 12.0),
-                blur_radius: 32.0,
-            })
-        })
+        .style(move |_| outlined(top, edge, 14.0).shadow(crate::style::raised_shadow()))
         .into()
 }
 
 /// A chip in small capitals: the hero's tags, a section's count, a
-/// session's time. `accent` paints it amber, as the hero's.
+/// session's time. `accent` paints it in the theme's accent, as the
+/// hero's.
 pub fn chip<'a>(theme: &Theme, words: impl AsRef<str>, accent: bool) -> Element<'a, Message> {
     let (ink, ground, edge) = if accent {
-        (hex(AMBER_INK), amber(0.08), amber(0.22))
+        (
+            theme.accent,
+            faded(theme.accent, 0.08),
+            faded(theme.accent, 0.22),
+        )
     } else {
         (theme.muted, theme.wash(0.035), theme.wash(0.08))
     };
@@ -212,14 +193,15 @@ pub fn notice<'a>(look: Look<'a>, words: impl Into<String>) -> Element<'a, Messa
 }
 
 /// A warning notice: the
-/// warning's icon, its title in bold and its paragraphs, on amber.
+/// warning's icon, its title in bold and its paragraphs, on the theme's
+/// danger colour.
 pub fn warning<'a>(
     look: Look<'a>,
     title: &'a str,
     paragraphs: Vec<&'a str>,
 ) -> Element<'a, Message> {
     let theme = look.theme;
-    let (ground, edge) = (amber(0.1), amber(0.34));
+    let (ground, edge) = (faded(theme.danger, 0.08), faded(theme.danger, 0.3));
     let mut words = column![text(title).size(14).font(BOLD).color(theme.text)]
         .spacing(8)
         .width(Length::Fill);
@@ -228,7 +210,8 @@ pub fn warning<'a>(
     }
     container(
         row![
-            look.glyph(Icon::TriangleAlert, 16, hex(AMBER)).boxed(16.0),
+            look.glyph(Icon::TriangleAlert, 16, theme.danger_text)
+                .boxed(16.0),
             words,
         ]
         .spacing(10)
@@ -255,16 +238,16 @@ pub fn badge<'a>(theme: &Theme, words: impl Into<String>, tone: Tone) -> Element
     let (ink, ground, edge) = match tone {
         Tone::Plain => (theme.text, theme.wash(0.06), theme.wash(0.1)),
         Tone::Quiet => (theme.muted, theme.wash(0.05), theme.wash(0.08)),
-        Tone::Warn => (theme.text, amber(0.14), amber(0.26)),
-        Tone::Success => (
-            hex(0xc8f1d1),
-            Color::from_rgba8(59, 165, 92, 0.16),
-            Color::from_rgba8(59, 165, 92, 0.24),
+        Tone::Warn => (
+            theme.text,
+            faded(theme.danger, 0.1),
+            faded(theme.danger, 0.22),
         ),
+        Tone::Success => (theme.text, faded(theme.live, 0.16), faded(theme.live, 0.3)),
         Tone::Danger => (
-            hex(0xffcbcf),
-            Color::from_rgba8(237, 66, 69, 0.14),
-            Color::from_rgba8(237, 66, 69, 0.24),
+            theme.danger_text,
+            faded(theme.danger, 0.14),
+            faded(theme.danger, 0.24),
         ),
     };
     container(
@@ -394,7 +377,7 @@ pub fn cadence<'a>(
     let theme = look.theme;
     let icon = |icon: Icon, lit: bool| -> Element<'a, Message> {
         let (ink, ground, edge) = if lit {
-            (theme.text, amber(0.14), amber(0.26))
+            (theme.text, accent(theme, 0.14), accent(theme, 0.26))
         } else {
             (theme.muted, theme.wash(0.03), theme.wash(0.08))
         };
@@ -404,7 +387,7 @@ pub fn cadence<'a>(
             .into()
     };
     let filled = (share.clamp(0.0, 1.0) * 1000.0).round() as u16;
-    let (fill, track) = (hex(0xf0ba62), theme.wash(0.12));
+    let (fill, track) = (theme.accent, theme.wash(0.12));
     let thumb = container(Space::new())
         .width(16)
         .height(16)
@@ -468,7 +451,7 @@ pub fn cadence<'a>(
 pub fn strip<'a>(theme: &Theme, days: &[(String, u64, String)]) -> Element<'a, Message> {
     const TALL: f32 = 96.0;
     let most = days.iter().map(|day| day.1).max().unwrap_or(0).max(1);
-    let (fill, track) = (hex(BLUE), theme.wash(0.03));
+    let (fill, track) = (theme.accent, theme.wash(0.03));
     row(days.iter().map(|(value, amount, name)| {
         let tall = (TALL * *amount as f32 / most as f32).max(8.0);
         column![
@@ -518,7 +501,7 @@ pub fn grid<'a>(items: Vec<Element<'a, Message>>, columns: usize) -> Element<'a,
 }
 
 /// A search box: the glass, then a field with no face of
-/// its own, in an outline that warms to amber with the keys.
+/// its own, in a faint outline.
 pub fn search<'a>(
     look: Look<'a>,
     id: &'static str,
@@ -565,7 +548,7 @@ pub fn tabs<'a>(
     chosen: usize,
     on_choose: impl Fn(usize) -> Message,
 ) -> Element<'a, Message> {
-    let accent = hex(AMBER);
+    let accent = theme.accent;
     let wash = theme.wash(0.06);
     let line = theme.line;
     let tabs = row(names.into_iter().enumerate().map(|(index, name)| {
@@ -587,27 +570,24 @@ pub fn tabs<'a>(
     column![tabs, controls::bar(line, Length::Fill, 1)].into()
 }
 
-/// The run button: green, bold, a shade lighter under
-/// the pointer.
-pub fn run<'a>(label: &'a str, message: Option<Message>) -> Element<'a, Message> {
+/// The run button: the theme's accent, bold, its hover shade under the
+/// pointer.
+pub fn run<'a>(theme: &Theme, label: &'a str, message: Option<Message>) -> Element<'a, Message> {
     let enabled = message.is_some();
+    let (ink, ground, lit_ground) = (theme.on_accent, theme.accent, theme.accent_hover);
     let face = button(
         text(label)
             .size(14)
             .font(BOLD)
-            .color(faded(hex(GREEN_INK), if enabled { 1.0 } else { 0.5 })),
+            .color(faded(ink, if enabled { 1.0 } else { 0.5 })),
     )
     .padding([8, 16])
     .style(move |_, status| {
         let lit = controls::lights(status) && enabled;
-        let ground = if lit {
-            blend(hex(GREEN), Color::from_rgba(1.0, 1.0, 1.0, 0.08))
-        } else {
-            hex(GREEN)
-        };
+        let ground = if lit { lit_ground } else { ground };
         button::Style {
             background: Some(faded(ground, if enabled { 1.0 } else { 0.5 }).into()),
-            border: crate::style::edge(faded(hex(GREEN_EDGE), 0.32), 8.0),
+            border: crate::style::edge(Color::TRANSPARENT, 8.0),
             ..button::Style::default()
         }
     });
@@ -617,8 +597,8 @@ pub fn run<'a>(label: &'a str, message: Option<Message>) -> Element<'a, Message>
     }
 }
 
-/// What a list says while it has nothing: its
-/// icon in amber, a title and what to do.
+/// What a list says while it has nothing: its icon in the theme's accent,
+/// a title and what to do.
 pub fn empty<'a>(
     look: Look<'a>,
     icon: Icon,
@@ -629,7 +609,7 @@ pub fn empty<'a>(
     let (ground, edge) = (theme.wash(0.015), theme.wash(0.1));
     container(
         column![
-            look.glyph(icon, 28, hex(AMBER)).boxed(32.0),
+            look.glyph(icon, 28, theme.accent).boxed(32.0),
             text(title.into()).size(15).font(BOLD).color(theme.text),
             text(about.into())
                 .size(13)

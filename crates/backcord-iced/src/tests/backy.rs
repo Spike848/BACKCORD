@@ -757,9 +757,39 @@ fn the_backy_pages_draw_to_look_at() {
         linked(&mut app);
         app.shell.frame = iced::Size::new(1280.0, 2600.0);
         window_bar::fit_window(&mut app);
-        // Light: BACKDOOR turned light, as a theme of one's own.
+        // Light: BACKDOOR with light grounds and dark inks, as a theme of
+        // one's own.
+        use backcord_core::theme::Colour;
         let mut light = backcord_core::theme::BACKDOOR;
         backcord_core::theme::set_dark(&mut light, false);
+        for (slot, rgb) in [
+            (&mut light.rail, 0xe3e5e8),
+            (&mut light.sidebar, 0xf2f3f5),
+            (&mut light.panel, 0xf2f3f5),
+            (&mut light.chat, 0xffffff),
+            (&mut light.stage, 0xffffff),
+            (&mut light.raised, 0xffffff),
+            (&mut light.field, 0xebedef),
+            (&mut light.sunken, 0xe3e5e8),
+            (&mut light.hover, 0xe0e1e5),
+            (&mut light.active, 0xd4d7dc),
+            (&mut light.row_hover, 0xebedef),
+            (&mut light.line, 0xd8dadd),
+            (&mut light.edge, 0xd0d3d8),
+            (&mut light.outline, 0xc4c9ce),
+            (&mut light.outline_chat, 0xc4c9ce),
+            (&mut light.outline_field, 0xc4c9ce),
+            (&mut light.text, 0x060607),
+            (&mut light.secondary, 0x4e5058),
+            (&mut light.muted, 0x5c5e66),
+            (&mut light.faint, 0x80848e),
+            (&mut light.accent_soft, 0xfde8e8),
+            (&mut light.overlay, 0x000000),
+            (&mut light.button_default, 0xd4d7dc),
+            (&mut light.button_default_hover, 0xc4c9ce),
+        ] {
+            *slot = Colour::rgb(rgb);
+        }
         app.themes.custom.push(backcord_core::theme::Custom {
             id: "custom:1".into(),
             name: "Light".into(),
