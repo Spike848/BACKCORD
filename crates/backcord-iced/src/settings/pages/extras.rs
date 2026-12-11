@@ -798,6 +798,7 @@ impl PluginGroup {
             | Pref::Sendguard(..)
             | Pref::QuickTools(..)
             | Pref::SplitLongMessages(..)
+            | Pref::WordSuggestions(..)
             | Pref::SendQueue(..)
             | Pref::LongAsFile(..)
             | Pref::TimedMessages(..)
@@ -1390,6 +1391,13 @@ impl<'a> Page<'a> {
                 tr("Sends a message longer than Discord allows (2,000 characters, 4,000 with Nitro) as several, cut at line ends and spaces, keeping code blocks whole."),
                 split_long,
                 Pref::SplitLongMessages(!split_long),
+                None,
+            ),
+            self.plugin(
+                tr("Word Suggestions"),
+                tr("As a phone's keyboard does, shows up to three words over the message box, under the preview, that finish the word you're typing or come next; a click puts one in. They're learned on this computer from your own messages; nothing is sent anywhere."),
+                crate::predict::on(prefs),
+                Pref::WordSuggestions(!crate::predict::on(prefs)),
                 None,
             ),
             self.plugin(

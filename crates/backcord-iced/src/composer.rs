@@ -79,6 +79,8 @@ pub struct Composer {
     pub preview: Option<(String, crate::markdown::Body)>,
     /// Timed Messages' clock is lit: what's sent goes after its time.
     pub timed: bool,
+    /// Word Suggestions' words (`predict.rs`).
+    pub predict: crate::predict::Predict,
 }
 
 /// Message Preview: lays out the draft again when it changed, and lets go
@@ -259,6 +261,8 @@ pub enum Event {
     PlusMenu,
     /// Chat Buttons: a Custom Command's button, by its name.
     ChatButton(String),
+    /// Word Suggestions: a word chosen over the composer.
+    Predict(String),
     /// The edit's hint: cancel or save; its emoji button.
     CancelEdit,
     SaveEdit,
@@ -479,6 +483,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             plus(app)
         }
         Event::PlusMenu => plus(app),
+        Event::Predict(word) => crate::predict::choose(app, &word),
         Event::ChatButton(name) => {
             if let Some(room) = app.client.state().selected.clone() {
                 app.client.dispatch(Action::ReplyFromNotification {
@@ -1302,6 +1307,7 @@ pub(crate) fn keep_text(app: &mut App, which: Writing, text: String) {
                 app.composer.draft.reset(&app.composer.draft_known);
             }
             refresh_preview(app);
+            crate::predict::follow(app);
         }
         Writing::Draft => {}
         Writing::Aside => {
@@ -1516,6 +1522,13 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         }
         if let Some(preview) = preview_bar(ctx) {
             compose = compose.push(preview);
+        }
+        // Word Suggestions: under the preview, over the field.
+        if look.enabled
+            && ctx.composer.editing.is_none()
+            && let Some(words) = crate::predict::bar(ctx)
+        {
+            compose = compose.push(words);
         }
         // A moderator writes in a locked thread under Discord's notice; the
         // rest see it in the locked bar.

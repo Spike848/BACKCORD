@@ -633,6 +633,7 @@ mod permissions;
 mod pickers;
 mod plugin_audit;
 mod polls;
+mod predict;
 mod profile_plugins;
 mod quick_tools;
 mod reporting;

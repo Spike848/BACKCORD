@@ -1,0 +1,470 @@
+//! Word Suggestions, in Plugins: as a phone's keyboard does, up to three
+//! words over the composer, under Message Preview's box, that finish the
+//! word being typed or follow the last one. A click puts the word in, with
+//! a space after it. They're learned on this computer from what this
+//! account writes, its own messages as the chats show them, over a few
+//! common Italian and English words and phrases; nothing is sent anywhere.
+
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    path::Path,
+};
+
+use iced::{
+    Alignment, Element, Length, Padding, Task,
+    widget::{button, container, row, text},
+};
+
+use crate::{
+    app::{App, Message},
+    composer::{self, COMPOSER, Event, Writing},
+    controls::lit_style,
+};
+
+/// How many words show at once.
+pub const SHOWN: usize = 3;
+/// The file the learned words are kept in, in BACKCORD's folder.
+const FILE: &str = "word_suggestions.json";
+/// The most words, and pairs of words, kept; the least used go first.
+const MOST_WORDS: usize = 4000;
+const MOST_PAIRS: usize = 12_000;
+/// How many messages are remembered as learned, so none is learned twice.
+const MOST_LEARNED: usize = 3000;
+/// A word written counts this much more than one it starts with.
+const WRITTEN: u32 = 2;
+/// A word that followed the last one weighs this much more than one that
+/// is only common.
+const FOLLOWS: u32 = 6;
+
+/// What it starts with: common words, then common phrases, whose words
+/// also teach which follows which.
+const WORDS: &str = "il lo la i gli le un una uno di a da in con su per tra fra e o ma \
+    che chi non si no sì ci ne mi ti vi se come dove quando perché anche ancora \
+    già sempre mai poi ora adesso oggi domani ieri stasera dopo prima molto poco \
+    tanto tutto tutti bene male meglio grazie prego ciao buongiorno buonasera \
+    buonanotte sono sei è siamo siete hanno ho hai ha abbiamo avete fare faccio \
+    fai fa facciamo andiamo vado vai va vieni vengo stai sto sta dire detto \
+    visto sapere so sai capito vero proprio niente qualcosa cosa casa lavoro \
+    gioco giocare partita server canale messaggio scusa scusate aspetta \
+    arrivo comunque allora quindi però infatti forse certo esatto davvero \
+    the a an and or but of to in on at for with from by is are was were be \
+    been have has had do does did not no yes you your i me my we our they \
+    them he she it this that what when where why how who can could would \
+    should will just like know think good great thanks thank please sorry \
+    hello hi hey okay sure maybe really right now today tomorrow tonight \
+    later game play server channel message something nothing everything";
+const PHRASES: &[&str] = &[
+    "come stai",
+    "tutto bene",
+    "tutto bene grazie",
+    "va bene",
+    "a dopo",
+    "ci vediamo",
+    "ci vediamo dopo",
+    "ci sentiamo",
+    "grazie mille",
+    "non lo so",
+    "non ti preoccupare",
+    "ho capito",
+    "che fai",
+    "dove sei",
+    "sto arrivando",
+    "buona notte",
+    "buona giornata",
+    "buona serata",
+    "a domani",
+    "di niente",
+    "per favore",
+    "how are you",
+    "see you later",
+    "see you tomorrow",
+    "thank you",
+    "thank you so much",
+    "i don't know",
+    "good night",
+    "good morning",
+    "what are you doing",
+    "on my way",
+    "no problem",
+    "let me know",
+];
+
+/// The words learned, how often each came, and which followed which.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Kept {
+    words: Vec<(String, u32)>,
+    pairs: Vec<(String, String, u32)>,
+    learned: Vec<String>,
+}
+
+/// Word Suggestions' words, read from its file the first time they're
+/// needed.
+#[derive(Default)]
+pub struct Predict {
+    loaded: bool,
+    words: HashMap<String, u32>,
+    pairs: HashMap<String, HashMap<String, u32>>,
+    /// The messages learned, the newest last.
+    learned: VecDeque<String>,
+    learned_set: HashSet<String>,
+}
+
+/// Whether Word Suggestions is on.
+pub fn on(prefs: &crate::layout::Prefs) -> bool {
+    prefs.word_suggestions.unwrap_or(false)
+}
+
+/// A word as it's learned and matched: lower case, letters and apostrophes
+/// alone; none for anything else (links, mentions, emoji, numbers, code).
+fn word(chunk: &str) -> Option<String> {
+    if chunk.contains("://") || chunk.starts_with(['<', ':', '@', '#', '`', '/', '!']) {
+        return None;
+    }
+    let trimmed = chunk.trim_matches(|c: char| !c.is_alphabetic() && c != '\'');
+    let trimmed = trimmed.trim_matches('\'');
+    (!trimmed.is_empty() && trimmed.chars().all(|c| c.is_alphabetic() || c == '\''))
+        .then(|| trimmed.to_lowercase())
+}
+
+/// Whether a chunk ends a sentence, so the next word doesn't follow it.
+fn ends_sentence(chunk: &str) -> bool {
+    chunk.ends_with(['.', '!', '?', ';', ':'])
+}
+
+impl Predict {
+    /// Ready to use: what it starts with and what's kept in `root`.
+    pub fn load(&mut self, root: &Path) {
+        if self.loaded {
+            return;
+        }
+        self.loaded = true;
+        for each in WORDS.split_whitespace() {
+            self.learn_text(each, 1);
+        }
+        for phrase in PHRASES {
+            self.learn_text(phrase, 1);
+        }
+        let kept: Kept = std::fs::read(root.join(FILE))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        for (word, count) in kept.words {
+            *self.words.entry(word).or_default() += count;
+        }
+        for (first, then, count) in kept.pairs {
+            *self
+                .pairs
+                .entry(first)
+                .or_default()
+                .entry(then)
+                .or_default() += count;
+        }
+        for item in kept.learned {
+            self.note_learned(item);
+        }
+    }
+
+    /// Learns the words of `body`, each counting `weight`.
+    fn learn_text(&mut self, body: &str, weight: u32) {
+        let mut last: Option<String> = None;
+        for chunk in body.split_whitespace() {
+            let Some(word) = word(chunk) else {
+                last = None;
+                continue;
+            };
+            *self.words.entry(word.clone()).or_default() += weight;
+            if let Some(last) = &last {
+                *self
+                    .pairs
+                    .entry(last.clone())
+                    .or_default()
+                    .entry(word.clone())
+                    .or_default() += weight;
+            }
+            last = (!ends_sentence(chunk)).then_some(word);
+        }
+    }
+
+    fn note_learned(&mut self, item: String) {
+        if self.learned_set.insert(item.clone()) {
+            self.learned.push_back(item);
+        }
+        while self.learned.len() > MOST_LEARNED {
+            if let Some(old) = self.learned.pop_front() {
+                self.learned_set.remove(&old);
+            }
+        }
+    }
+
+    /// Learns the messages of this account's not learned yet, by item and
+    /// text; whether any was.
+    pub fn learn<'a>(&mut self, own: impl IntoIterator<Item = (&'a str, &'a str)>) -> bool {
+        let mut any = false;
+        for (item, body) in own {
+            if self.learned_set.contains(item) || body.trim().is_empty() {
+                continue;
+            }
+            self.note_learned(item.to_owned());
+            self.learn_text(body, WRITTEN);
+            any = true;
+        }
+        if any {
+            self.trim();
+        }
+        any
+    }
+
+    /// Keeps the most used words and pairs, past the most kept.
+    fn trim(&mut self) {
+        if self.words.len() > MOST_WORDS {
+            let mut counts: Vec<u32> = self.words.values().copied().collect();
+            counts.sort_unstable_by(|a, b| b.cmp(a));
+            let least = counts[MOST_WORDS - 1];
+            self.words.retain(|_, count| *count > least);
+        }
+        let pairs: usize = self.pairs.values().map(HashMap::len).sum();
+        if pairs > MOST_PAIRS {
+            for then in self.pairs.values_mut() {
+                then.retain(|_, count| *count > 1);
+            }
+            self.pairs.retain(|_, then| !then.is_empty());
+        }
+    }
+
+    /// Writes what's learned to its file in `root`, off the window's thread.
+    pub fn save(&self, root: &Path) {
+        let kept = Kept {
+            words: self.words.iter().map(|(w, c)| (w.clone(), *c)).collect(),
+            pairs: self
+                .pairs
+                .iter()
+                .flat_map(|(first, then)| {
+                    then.iter()
+                        .map(move |(word, count)| (first.clone(), word.clone(), *count))
+                })
+                .collect(),
+            learned: self.learned.iter().cloned().collect(),
+        };
+        let path = root.join(FILE);
+        std::thread::spawn(move || {
+            if let Ok(bytes) = serde_json::to_vec(&kept)
+                && let Err(error) = std::fs::write(&path, bytes)
+            {
+                tracing::debug!(%error, "Word Suggestions couldn't keep its words");
+            }
+        });
+    }
+
+    /// The words for `before`, the text before the caret: those finishing
+    /// the word being typed, or, after a space, those that followed the
+    /// last word; the likeliest first, each written as the typing is.
+    pub fn suggest(&self, before: &str) -> Vec<String> {
+        if before.trim().is_empty() {
+            return Vec::new();
+        }
+        let typing = !before.ends_with(char::is_whitespace);
+        let mut chunks = before.split_whitespace().rev();
+        let partial = if typing { chunks.next() } else { None };
+        let previous = chunks.next();
+        let last = previous
+            .filter(|chunk| !ends_sentence(chunk))
+            .and_then(word);
+        let follows = last.as_ref().and_then(|last| self.pairs.get(last));
+        let score = |candidate: &str, count: u32| {
+            count
+                + FOLLOWS
+                    * follows
+                        .and_then(|then| then.get(candidate))
+                        .copied()
+                        .unwrap_or(0)
+        };
+        let mut found: Vec<(u32, &str)> = match partial {
+            Some(partial) => {
+                let Some(prefix) = word(partial)
+                    .filter(|_| partial.chars().all(|c| c.is_alphabetic() || c == '\''))
+                else {
+                    return Vec::new();
+                };
+                self.words
+                    .iter()
+                    .filter(|(candidate, _)| {
+                        candidate.len() > prefix.len() && candidate.starts_with(&prefix)
+                    })
+                    .map(|(candidate, count)| (score(candidate, *count), candidate.as_str()))
+                    .collect()
+            }
+            None => follows
+                .map(|then| {
+                    then.iter()
+                        .map(|(candidate, count)| {
+                            (score(candidate, *count) + count, candidate.as_str())
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+        };
+        found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
+        // Written as typed: a capital first letter, or a sentence's start.
+        let capital = match partial {
+            Some(partial) => partial.chars().next().is_some_and(char::is_uppercase),
+            None => previous.is_some_and(ends_sentence),
+        };
+        found
+            .into_iter()
+            .take(SHOWN)
+            .map(|(_, candidate)| {
+                if capital {
+                    let mut letters = candidate.chars();
+                    letters.next().map_or_else(String::new, |first| {
+                        first.to_uppercase().chain(letters).collect()
+                    })
+                } else {
+                    candidate.to_owned()
+                }
+            })
+            .collect()
+    }
+}
+
+/// As the draft changes: learns this account's messages the chat shows
+/// that it hasn't yet, and keeps them.
+pub fn follow(app: &mut App) {
+    if !on(&app.layout.prefs) {
+        return;
+    }
+    let root = app.client.root().to_owned();
+    let predict = &mut app.composer.predict;
+    predict.load(&root);
+    let learned = predict.learn(
+        app.timeline
+            .messages
+            .iter()
+            .filter(|message| message.own && message.notice.is_none())
+            .map(|message| (message.item.as_str(), message.body.as_str())),
+    );
+    if learned {
+        predict.save(&root);
+    }
+}
+
+/// The text before the composer's caret.
+fn before_caret(app_draft: &crate::field::Draft) -> String {
+    let text = app_draft.text();
+    let caret = app_draft.caret().min(text.len());
+    let mut at = caret;
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    text[..at].to_owned()
+}
+
+/// The words to show over the composer now; none while it's off or
+/// another suggestion list is open.
+pub fn shown(ctx: crate::ctx::Ctx<'_>) -> Vec<String> {
+    if !on(&ctx.layout.prefs) || crate::suggest::any_shown(ctx) {
+        return Vec::new();
+    }
+    let draft = composer::writing(ctx, Writing::Draft);
+    ctx.composer.predict.suggest(&before_caret(draft))
+}
+
+/// The strip of words, the likeliest in the middle as a phone shows them.
+pub fn bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
+    let mut words = shown(ctx);
+    if words.is_empty() {
+        return None;
+    }
+    if words.len() == SHOWN {
+        words.swap(0, 1);
+    }
+    let theme = ctx.look.theme;
+    let ground = theme.sidebar;
+    let buttons = words.into_iter().map(|word| {
+        button(container(text(word.clone()).size(14).color(theme.text)).center_x(Length::Fill))
+            .width(Length::FillPortion(1))
+            .padding(Padding::from([5, 10]))
+            .on_press(Message::Write(Event::Predict(word)))
+            .style(lit_style(Some(ground), theme.wash(0.12), 6.0))
+            .into()
+    });
+    Some(
+        row(buttons)
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .width(Length::Fill)
+            .into(),
+    )
+}
+
+/// A word chosen: it takes the place of the word being typed, or goes
+/// after the last one, with a space after it.
+pub fn choose(app: &mut App, chosen: &str) -> Task<Message> {
+    let draft = composer::writing(app.ctx(), Writing::Draft);
+    let text = draft.text();
+    let before = before_caret(draft);
+    let caret = before.len();
+    let start = if before.ends_with(char::is_whitespace) {
+        caret
+    } else {
+        before.rfind(char::is_whitespace).map_or(0, |at| {
+            at + before[at..].chars().next().map_or(1, char::len_utf8)
+        })
+    };
+    let mut changed = text;
+    let inserted = format!("{chosen} ");
+    changed.replace_range(start..caret, &inserted);
+    composer::replace_text(app, Writing::Draft, changed, start + inserted.len());
+    Task::batch([app.sync(), iced::widget::operation::focus(COMPOSER)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ready() -> Predict {
+        let mut predict = Predict {
+            loaded: true,
+            ..Predict::default()
+        };
+        for phrase in PHRASES {
+            predict.learn_text(phrase, 1);
+        }
+        predict
+    }
+
+    #[test]
+    fn it_finishes_a_word_and_offers_the_next() {
+        let mut predict = ready();
+        assert!(predict.learn([("d:1", "stasera giochiamo a Valorant, ci state?")]));
+        assert!(!predict.learn([("d:1", "stasera giochiamo a Valorant, ci state?")]));
+        assert_eq!(predict.suggest("gioc"), ["giochiamo"]);
+        assert_eq!(predict.suggest("Gioc"), ["Giochiamo"], "written as typed");
+        // After a space: what followed the word.
+        assert_eq!(predict.suggest("come ")[0], "stai");
+        let after = predict.suggest("ci ");
+        assert!(after.iter().any(|word| word == "vediamo"), "{after:?}");
+        assert!(after.len() <= SHOWN);
+        // Nothing for empty text, a mention, a link or an emoji.
+        assert!(predict.suggest("").is_empty());
+        assert!(predict.suggest("@gi").is_empty());
+        assert!(predict.suggest(":gioc").is_empty());
+        // What follows a word weighs more than a common word alone.
+        predict.learn([
+            ("d:2", "tutto bene"),
+            ("d:3", "tutto tranquillo"),
+            ("d:4", "tranquillo tranquillo"),
+        ]);
+        assert_eq!(predict.suggest("tutto tr")[0], "tranquillo");
+    }
+
+    #[test]
+    fn a_sentences_start_is_written_with_a_capital() {
+        let predict = ready();
+        assert!(
+            predict.suggest("ok. ").is_empty(),
+            "a new sentence follows nothing"
+        );
+        assert_eq!(predict.suggest("Grazie mi")[0], "mille");
+        assert_eq!(predict.suggest("Ok. Gra")[0], "Grazie");
+    }
+}

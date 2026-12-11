@@ -1074,6 +1074,8 @@ pub struct Prefs {
     /// (`larpcord.rs`).
     pub larpcord: Option<bool>,
     pub larpcord_button: Option<bool>,
+    /// Word Suggestions over the composer (`predict.rs`).
+    pub word_suggestions: Option<bool>,
     /// Context Larp's joke actions in people's and messages' menus.
     pub context_larp: Option<bool>,
     pub larpcord_profiles: std::collections::BTreeMap<String, crate::larpcord::Larp>,

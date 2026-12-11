@@ -102,6 +102,7 @@ mod mr3_play;
 mod mr3_retro;
 mod mr4;
 mod mr5;
+mod predict;
 mod slot;
 mod sysplus_awake;
 mod sysplus_safe;

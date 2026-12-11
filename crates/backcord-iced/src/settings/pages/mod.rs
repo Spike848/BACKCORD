@@ -307,6 +307,8 @@ pub enum Pref {
     NoPushToTalk(bool),
     MessageLogger(bool),
     SplitLongMessages(bool),
+    /// Word Suggestions (`predict.rs`).
+    WordSuggestions(bool),
     /// Security's Invisible Characters.
     InvisibleChars(bool),
     /// Security's Suspicious Files.
@@ -1314,6 +1316,10 @@ impl Settings {
                 prefs.invisible_chars = Some(on);
                 backcord_core::security::set_strip_invisible(on);
                 cx.keep("invisible_chars", on);
+            }
+            Pref::WordSuggestions(on) => {
+                prefs.word_suggestions = Some(on);
+                cx.keep("word_suggestions", on);
             }
             Pref::SplitLongMessages(on) => {
                 prefs.split_long_messages = Some(on);
