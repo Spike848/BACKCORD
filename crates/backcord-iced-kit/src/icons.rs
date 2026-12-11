@@ -38,6 +38,17 @@ enum Drawn {
     Halo(Icon, u32, u32, u8),
 }
 
+impl Drawn {
+    fn icon(self) -> Icon {
+        match self {
+            Drawn::Coloured(icon, ..)
+            | Drawn::Frame(icon, ..)
+            | Drawn::Own(icon, ..)
+            | Drawn::Halo(icon, ..) => icon,
+        }
+    }
+}
+
 impl Icons {
     /// `icon` at `size` in `rgb`, drawn once.
     pub fn coloured(&self, icon: Icon, size: u32, rgb: u32) -> Handle {
@@ -95,15 +106,15 @@ impl Icons {
         if let Some(handle) = self.drawn.borrow().get(&drawn) {
             return handle.clone();
         }
+        // The 8-bit pack's, and Backy's pixel art in every pack: still, its
+        // pixels too few to turn.
+        let sharp = pack == Pack::Pixel || drawn.icon().grid().is_some();
         let canvas = match drawn {
-            // The 8-bit pack's: still, its pixels too few to turn.
-            Drawn::Coloured(icon, size, rgb) | Drawn::Frame(icon, size, rgb, _)
-                if pack == Pack::Pixel =>
-            {
+            Drawn::Coloured(icon, size, rgb) | Drawn::Frame(icon, size, rgb, _) if sharp => {
                 pixelated(icon, size, Some(rgb))
             }
-            Drawn::Own(icon, size) if pack == Pack::Pixel => pixelated(icon, size, None),
-            Drawn::Halo(icon, size, rgb, level) if pack == Pack::Pixel => {
+            Drawn::Own(icon, size) if sharp => pixelated(icon, size, None),
+            Drawn::Halo(icon, size, rgb, level) if sharp => {
                 halo_around(pixelated(icon, size, Some(rgb)), size, rgb, level)
             }
             Drawn::Coloured(icon, size, rgb) => canvas::svg_icon(icon.drawing(), size, rgb),
@@ -194,6 +205,11 @@ pub enum Icon {
     Video,
     Trophy,
     Logo,
+    /// Backy, BACKCORD's mascot: a capybara in his flames, pixel art on its
+    /// own 20-pixel grid for rows, and on its 48-pixel one (`BackyLarge`)
+    /// for a page's mark; each drawn sharp at every size ([`Icon::grid`]).
+    Backy,
+    BackyLarge,
     TriangleAlert,
     Check,
     /// A checkbox's tick: [`Icon::Check`] drawn bolder, so it still
@@ -541,6 +557,8 @@ impl Icon {
             Icon::Video => icon!("video.svg"),
             Icon::Trophy => icon!("trophy.svg"),
             Icon::Logo => icon!("logo.svg"),
+            Icon::Backy => icon!("backy-capybara-small.svg"),
+            Icon::BackyLarge => icon!("backy-capybara.svg"),
             Icon::TriangleAlert => icon!("triangle-alert.svg"),
             Icon::Check => icon!("check.svg"),
             Icon::Tick => {
@@ -919,7 +937,7 @@ fn blur(values: &mut [f32], side: usize, radius: usize) {
 impl Icon {
     /// Every icon but the linked services' logos, as Themes' Icons lists
     /// them to put a picture of one's own in place of.
-    pub const ALL: [Self; 189] = [
+    pub const ALL: [Self; 191] = [
         Self::Heart,
         Self::HeartFilled,
         Self::SkipBack,
@@ -1109,6 +1127,8 @@ impl Icon {
         Self::FileSpreadsheet,
         Self::FileUnknown,
         Self::FileVideo,
+        Self::Backy,
+        Self::BackyLarge,
     ];
 }
 
@@ -1318,6 +1338,17 @@ const MADE_GRID: u32 = 16;
 const PIXEL_SOLID: u8 = 110;
 
 impl Icon {
+    /// The grid of an icon that is pixel art of its own, Backy: drawn on
+    /// it and blown up nearest-neighbour at every size and in every pack,
+    /// so its pixels stay whole.
+    pub fn grid(self) -> Option<u32> {
+        match self {
+            Icon::Backy => Some(20),
+            Icon::BackyLarge => Some(48),
+            _ => None,
+        }
+    }
+
     /// Its Pixelarticons drawing in the 8-bit pack, if one matches it.
     fn pixel_art(self) -> Option<&'static str> {
         macro_rules! pixel {
@@ -1458,9 +1489,10 @@ impl Icon {
 /// colours: drawn on its small grid, each pixel either solid or clear, then
 /// blown up nearest-neighbour so its edges stay sharp.
 fn pixelated(icon: Icon, size: u32, rgb: Option<u32>) -> canvas::Canvas {
-    let (svg, grid) = match icon.pixel_art() {
-        Some(svg) => (svg, PIXEL_GRID),
-        None => (icon.drawing(), MADE_GRID),
+    let (svg, grid) = match (icon.grid(), icon.pixel_art()) {
+        (Some(grid), _) => (icon.drawing(), grid),
+        (None, Some(svg)) => (svg, PIXEL_GRID),
+        (None, None) => (icon.drawing(), MADE_GRID),
     };
     let mut small = match rgb {
         Some(rgb) => canvas::svg_icon(svg, grid, rgb),
@@ -1518,6 +1550,16 @@ mod pack_tests {
             );
         }
         assert!(Icon::Heart.pixel_art().is_some());
+        // Backy keeps his own pixels: at his grid, each of them, solid.
+        let backy = pixelated(Icon::Backy, 20, Some(rgb));
+        let ink = backy.pixels.chunks_exact(4).filter(|p| p[3] != 0).count();
+        let path = Icon::Backy.svg().split("d=\"").nth(1).expect("its path");
+        let squares: usize = path
+            .split('h')
+            .skip(1)
+            .filter_map(|run| run.split('v').next()?.parse::<usize>().ok())
+            .sum();
+        assert_eq!(ink, squares, "a pixel a square");
         assert!(
             Icon::Gavel.pixel_art().is_none(),
             "made from its own drawing"

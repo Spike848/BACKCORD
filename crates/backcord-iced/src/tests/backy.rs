@@ -715,3 +715,55 @@ fn stalking_asks_first_then_stalks_from_the_menu_and_tells_without_asking_discor
     assert!(shows(&app, "Logging is off."));
     assert!(app.client.sent.is_empty(), "nothing asked of Discord");
 }
+
+/// Backy Scanner's and Stalking's pages drawn in the dark theme and the
+/// light one, to the folder `BACKCORD_FREE_LAYOUT_SNAPS` names, to look at;
+/// nothing without it.
+#[test]
+fn the_backy_pages_draw_to_look_at() {
+    let Ok(snaps) = std::env::var("BACKCORD_FREE_LAYOUT_SNAPS") else {
+        return;
+    };
+    for theme in ["dark", "light"] {
+        let (mut app, _folder) = preview();
+        linked(&mut app);
+        app.shell.frame = iced::Size::new(1280.0, 2600.0);
+        window_bar::fit_window(&mut app);
+        // Light: BACKDOOR turned light, as a theme of one's own.
+        let mut light = backcord_core::theme::BACKDOOR;
+        backcord_core::theme::set_dark(&mut light, false);
+        app.themes.custom.push(backcord_core::theme::Custom {
+            id: "custom:1".into(),
+            name: "Light".into(),
+            base: "backdoor",
+            theme: light,
+        });
+        let id = if theme == "light" {
+            "custom:1"
+        } else {
+            "backdoor"
+        };
+        let _ = app.update(Message::Settings(SettingsEvent::Open(Section::Appearance)));
+        let _ = app.update(Message::Settings(SettingsEvent::Theme(
+            crate::settings::appearance::Event::Choose(id.into()),
+        )));
+        for (section, name) in [
+            (Section::BackyScanner, "backy-scanner"),
+            (Section::Stalking, "stalking"),
+        ] {
+            let _ = app.update(Message::Settings(SettingsEvent::Open(section)));
+            // The settings alone, as the window draws them once they're open.
+            let settings = app.win.settings.get().expect("Settings open");
+            let mut ui = Simulator::with_size(
+                iced::Settings::default(),
+                app.shell.frame,
+                crate::settings::view(settings, app.ctx()),
+            );
+            let (width, height, rgba) = super::drawn(&mut ui);
+            image::RgbaImage::from_raw(width, height, rgba)
+                .expect("the picture")
+                .save(format!("{snaps}/{name}-{theme}.png"))
+                .expect("saved");
+        }
+    }
+}

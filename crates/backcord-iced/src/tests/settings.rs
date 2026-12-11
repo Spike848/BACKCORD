@@ -3333,7 +3333,7 @@ fn themes_icons_take_a_preset_and_list_more_on_demand() {
         (
             found("Heart"),
             found("FileVideo"),
-            found("Show more (165)"),
+            found("Show more (167)"),
             found("Show less"),
             found("8-bit"),
         )

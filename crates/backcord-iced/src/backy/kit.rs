@@ -29,10 +29,8 @@ const BLUE: u32 = 0x8cb1ff;
 const GREEN: u32 = 0x25553a;
 const GREEN_INK: u32 = 0xeffcf1;
 const GREEN_EDGE: u32 = 0x53c978;
-/// The brand's mark: its ground and its ring, as Illegalcord's `branding.ts`
-/// draws its own.
-const MARK_GROUND: u32 = 0x1f2230;
-const MARK_RING: u32 = 0x5865f2;
+/// The mark's side: Backy's own grid, so each of his pixels is one.
+const MARK: u32 = 48;
 /// Between a dashboard's parts, and inside its panels.
 pub const GAP: f32 = 18.0;
 pub const INSIDE: f32 = 14.0;
@@ -75,20 +73,16 @@ pub fn card<'a>(theme: &Theme, body: impl Into<Element<'a, Message>>) -> Element
         .into()
 }
 
-/// The brand's mark: a "B" on a dark tile in a blurple ring.
-pub fn mark<'a>(size: f32) -> Element<'a, Message> {
-    let ring = size * 0.78;
-    container(
-        container(text("B").size(size * 0.42).font(BOLD).color(hex(0xf1f4ff)))
-            .center(ring)
-            .style(move |_| {
-                container::Style::default()
-                    .border(crate::style::edge(hex(MARK_RING), ring / 2.0).width(3.0))
-            }),
-    )
-    .center(size)
-    .style(move |_| crate::style::rounded(hex(MARK_GROUND), size * 0.22))
-    .into()
+/// The page's mark: Backy, the capybara in his flames, on his 48-pixel grid
+/// a pixel to a pixel, so whole, in the theme's accent on a tile of its
+/// soft accent, so he shows on a dark theme and a light one alike.
+pub fn mark<'a>(look: Look<'a>) -> Element<'a, Message> {
+    let theme = look.theme;
+    let (ground, edge) = (theme.accent_soft, faded(theme.accent, 0.35));
+    container(look.glyph(Icon::BackyLarge, MARK, theme.accent))
+        .center(MARK as f32 + 16.0)
+        .style(move |_| outlined(ground, edge, 14.0))
+        .into()
 }
 
 /// A tool's hero card, as Kamidere's SpecialCard: the mark, the title, a
@@ -113,7 +107,7 @@ pub fn hero<'a>(
     );
     let mut body = column![
         row![
-            mark(56.0),
+            mark(look),
             column![
                 text(title).size(22).font(BOLD).color(theme.text),
                 text(subtitle.to_uppercase())

@@ -107,6 +107,15 @@ the accompanying LICENSE (ISC) as the rest drawn for BACKCORD.
   -document, -image, -pdf, -spreadsheet, -unknown and -video (a page with its
   corner folded and a mark of the kind, in their own colours).
 
+`backy-capybara.svg` and `backy-capybara-small.svg` are Backy, BACKCORD's
+mascot: a capybara in his flames, pixel art drawn for BACKCORD. The first is
+the original picture (`source/backy-capybara-original.png`, black on white)
+traced a square to a pixel on its 48-pixel grid (`source/backy-capybara-grid.txt`),
+its white left out so the theme tints it; the second is the same drawing on
+a 20-pixel grid for the 20 px rows (pooled to 24, four rows and columns let
+go, the snout redrawn). Both are drawn sharp, nearest-neighbour from their
+grid, at every size (`Icon::Backy`, `Icon::BackyLarge`).
+
 `discord/` holds Discord's own button icons, taken from Discord Phoenix's
 executable, which every theme draws in place of the ones above. They are
 Discord's artwork, not under the LICENSE here; see `discord/README.md`.
