@@ -38,6 +38,9 @@
 //!   sent) and Mutual Scanner (the mutual servers and friends of the
 //!   profiles opened, and its runs); see `backcord_core::presence_lab` and
 //!   `backcord_core::mutual_scanner`.
+//! - `Stalking/`: Backy Scanner's Stalking's logs, a folder for each
+//!   account and in it one for each person stalked, plain JSON a day, as
+//!   Illegalcord's Stalker writes them; see `backcord_core::stalking`.
 //! - `discord-favorite-gifs.json`: the favourite GIFs, as Discord's settings
 //!   last gave them, so the picker shows them before Discord answers.
 //! - `discord-gifs/`: a thumbnail of each favourite GIF, by its picture's
@@ -497,6 +500,13 @@ pub fn keep_secret_chats(chats: &std::collections::HashMap<String, crate::secret
 
 fn message_log_file() -> Option<PathBuf> {
     Some(file()?.with_file_name("discord-message-log.json"))
+}
+
+/// Backy Scanner's Stalking's logs, beside the account cache: a folder
+/// for each account, plain JSON as Illegalcord's Stalker writes them; see
+/// `backcord_core::stalking`.
+pub fn stalking_folder() -> Option<PathBuf> {
+    Some(file()?.with_file_name("Stalking"))
 }
 
 fn message_log_folder() -> Option<PathBuf> {

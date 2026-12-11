@@ -876,6 +876,7 @@ impl App {
             Message::Mp2(event) => crate::mp2_actions::update(self, event),
             Message::StatusCycler(event) => crate::status_cycler::update(self, event),
             Message::RiskyTick => crate::risky_tick::tick(self),
+            Message::StalkingTick => crate::backy::stalking_tell(self),
             Message::Composing(event) => crate::composing::update(self, event),
             Message::QuickTools(event) => crate::quick_tools::update(self, event),
             Message::StreamProof(event) => self.stream_proof_event(event),

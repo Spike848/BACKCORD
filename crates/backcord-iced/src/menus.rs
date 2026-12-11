@@ -397,6 +397,9 @@ pub enum MenuAct {
     /// Add to Presence Lab in a person's menu, by the row's `key`, their
     /// user id (`backy::lab_menu_act`).
     PresenceLab,
+    /// Stalking's Stalk or Unstalk in a person's menu, by the row's
+    /// `key`, their user id (`backy::stalk_menu_act`).
+    Stalk,
 }
 
 #[derive(Clone)]
@@ -1288,6 +1291,7 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
         MenuAct::Mq8b => crate::mq8b::menu_act(app, &row.key, focus),
         MenuAct::LarpCord => crate::larpcord::menu_act(app, &row.key, focus),
         MenuAct::PresenceLab => crate::backy::lab_menu_act(app, &row.key, focus),
+        MenuAct::Stalk => crate::backy::stalk_menu_act(app, &row.key, focus),
         MenuAct::TogglePinTab | MenuAct::CloseTab => {
             let index = row.key.parse().unwrap_or(usize::MAX);
             let event = if row.act == MenuAct::CloseTab {
@@ -1805,6 +1809,7 @@ pub fn act(
         | MenuAct::Mq8b
         | MenuAct::LarpCord
         | MenuAct::PresenceLab
+        | MenuAct::Stalk
         | MenuAct::RemoveReactions
         | MenuAct::Remind
         // A section's header, which `choose` unfolds.

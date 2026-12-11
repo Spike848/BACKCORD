@@ -608,3 +608,99 @@ fn mutual_scanner_lists_cached_members_with_mutuals_and_asks_discord_nothing() {
             .is_some_and(|view| view.large)
     );
 }
+
+#[test]
+fn stalking_asks_first_then_stalks_from_the_menu_and_tells_without_asking_discord() {
+    use crate::backy::StalkingEvent as Stalk;
+    use backcord_core::stalking::{self, Notice, Switch};
+
+    let (mut app, _folder) = preview();
+    // Alice, "1", is this account; Gus, "6", a member.
+    linked(&mut app);
+    open(&mut app);
+    // Illegalcord's warning heads the section, word for word.
+    assert!(shows(&app, "Authorized and responsible use only."));
+    for paragraph in crate::backy::STALKING_WARNING {
+        assert!(shows(&app, paragraph));
+    }
+    assert!(
+        crate::backy::stalk_rows(&app, "6").is_empty(),
+        "no menu row while it's off"
+    );
+    app.client.sent.clear();
+
+    // Turned on the first time, it asks first; Cancel leaves it off.
+    let stalk = |app: &mut App, event: Stalk| backy(app, Event::Stalking(event));
+    stalk(&mut app, Stalk::Turn(true));
+    assert!(shows(&app, "Enable Stalking?"));
+    assert!(shows(&app, "API abuse risk:"));
+    assert_eq!(app.layout.prefs.stalking, None, "not before the answer");
+    stalk(&mut app, Stalk::Confirm(false));
+    assert!(!shows(&app, "Enable Stalking?"));
+    assert_eq!(app.layout.prefs.stalking, None);
+    stalk(&mut app, Stalk::Turn(true));
+    stalk(&mut app, Stalk::Confirm(true));
+    assert_eq!(app.layout.prefs.stalking, Some(true));
+    assert_eq!(app.layout.prefs.stalking_warned, Some(true));
+    // Off and on again: it asked once.
+    stalk(&mut app, Stalk::Turn(false));
+    assert_eq!(app.layout.prefs.stalking, Some(false));
+    stalk(&mut app, Stalk::Turn(true));
+    assert!(!shows(&app, "Enable Stalking?"));
+    assert_eq!(app.layout.prefs.stalking, Some(true));
+
+    // Stalk and Unstalk, from Gus's menu; none for this account.
+    assert!(crate::backy::stalk_rows(&app, "1").is_empty());
+    let label = |app: &App| -> Vec<String> {
+        crate::backy::stalk_rows(app, "6")
+            .iter()
+            .map(|row| row.label.to_string())
+            .collect()
+    };
+    assert_eq!(label(&app), ["Stalk"]);
+    let _ = crate::backy::stalk_menu_act(&mut app, "6", iced::Task::none());
+    assert_eq!(app.layout.prefs.stalking_targets.as_deref(), Some("6"));
+    assert_eq!(label(&app), ["Unstalk"]);
+    assert!(shows(&app, "Gus"), "the target's card");
+    assert_eq!(
+        crate::backy::stalking_settings(&app.layout.prefs).map(|settings| settings.targets),
+        Some(vec!["6".to_owned()]),
+        "what the core is handed stalks Gus"
+    );
+    let _ = crate::backy::stalk_menu_act(&mut app, "6", iced::Task::none());
+    assert_eq!(app.layout.prefs.stalking_targets.as_deref(), Some(""));
+    assert_eq!(label(&app), ["Stalk"]);
+    let _ = crate::backy::stalk_menu_act(&mut app, "6", iced::Task::none());
+    // Unstalk on the page too.
+    stalk(&mut app, Stalk::Unstalk("6".into()));
+    assert_eq!(app.layout.prefs.stalking_targets.as_deref(), Some(""));
+    set(&mut app, Setting::StalkingTargets("6, 7".into()));
+    assert_eq!(
+        crate::backy::stalking_targets(&app.layout.prefs),
+        ["6", "7"]
+    );
+    // Its menu item turned off: no row.
+    set(
+        &mut app,
+        Setting::StalkingSwitch(Switch::StalkContext, false),
+    );
+    assert!(crate::backy::stalk_rows(&app, "6").is_empty());
+
+    // What it tells of goes to the notifications, titled Stalking.
+    stalking::push_notice(Notice {
+        user: "6".into(),
+        name: "gus".into(),
+        words: "gus is now online".into(),
+        room: None,
+    });
+    let _ = app.update(Message::StalkingTick);
+    let alerts = app.client.take_alerts();
+    assert!(
+        alerts
+            .iter()
+            .any(|alert| alert.title == "Stalking" && alert.body == "gus is now online")
+    );
+    // Logging is off by default, and the viewer says so.
+    assert!(shows(&app, "Logging is off."));
+    assert!(app.client.sent.is_empty(), "nothing asked of Discord");
+}

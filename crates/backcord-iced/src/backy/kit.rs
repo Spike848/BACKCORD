@@ -219,6 +219,35 @@ pub fn notice<'a>(look: Look<'a>, words: impl Into<String>) -> Element<'a, Messa
     .into()
 }
 
+/// Kamidere's warning notice, as Illegalcord's `Notice.Warning`: the
+/// warning's icon, its title in bold and its paragraphs, on amber.
+pub fn warning<'a>(
+    look: Look<'a>,
+    title: &'a str,
+    paragraphs: Vec<&'a str>,
+) -> Element<'a, Message> {
+    let theme = look.theme;
+    let (ground, edge) = (amber(0.1), amber(0.34));
+    let mut words = column![text(title).size(14).font(BOLD).color(theme.text)]
+        .spacing(8)
+        .width(Length::Fill);
+    for paragraph in paragraphs {
+        words = words.push(text(paragraph).size(13).color(theme.secondary));
+    }
+    container(
+        row![
+            look.glyph(Icon::TriangleAlert, 16, hex(AMBER)).boxed(16.0),
+            words,
+        ]
+        .spacing(10)
+        .align_y(Alignment::Start),
+    )
+    .padding([12, 14])
+    .width(Length::Fill)
+    .style(move |_| outlined(ground, edge, 8.0))
+    .into()
+}
+
 /// What a badge says by its colour.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tone {

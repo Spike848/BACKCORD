@@ -1761,11 +1761,11 @@ The service's `Discord::delete_own_messages` does the work;
 `discord_text/delete_all.rs` runs it and keeps each run's stop, and the
 core's `application/delete_all.rs` the dialog and the counts.
 
-## Backy Scanner: Presence Lab, Mutual Scanner, Send Trail
+## Backy Scanner: Presence Lab, Mutual Scanner, Stalking, Send Trail
 
 Settings › PLUGINS › **Backy Scanner** gathers the tools ported from
 Illegalcord's Kamidere, in this order on its page: its own hero, Presence
-Lab, Mutual Scanner and Send Trail. Each is off unless turned on, works
+Lab, Mutual Scanner, Stalking and Send Trail. Each is off unless turned on, works
 only from what Discord already sends this client in normal use and keeps
 what it finds on this computer, sealed for the login; nothing is uploaded.
 None makes a request of its own: no member list request, no cache warmup,
@@ -1834,6 +1834,47 @@ the list made again with no run kept. **Run history**: each run (when,
 servers, matches), searched by server. **Profile cache**: what each
 profile said, searched by name or id. Runs and what profiles said live in
 `discord-mutual-scanner.json`.
+
+### Stalking
+
+**Stalking** (`backcord_core::stalking`, `backy/stalking.rs`) ports
+Illegalcord's Stalker plug-in; the name is ironic. Its section opens with
+Illegalcord's MonitoringLegalWarning, word for word, and the first time
+it's turned on (off unless turned on) the same warning asks first, with
+Illegalcord's activation dialog's API line, Cancel and Enable Stalking
+(`stalking_warned` in `layout.json`). Its settings are Stalker's, by
+Stalker's own names in `stalking_switches` and with its defaults:
+stalkContext, notifyCallJoin, notifyCallLeave, notifyOffline,
+notifyOnline, notifyDnd and notifyGoOnline on, notifyIdle off,
+enableLogging off, logMessages off, logMessagePreview, logActivities on,
+notifyActivities off, logCustomStatus, logClientStatus and
+logVoiceStateChanges on; the targets are user ids written apart by commas
+(`stalking_targets`), or added and taken away from a person's menu with
+**Stalk** and **Unstalk** while stalkContext is on.
+
+It makes no request. While someone is stalked it hears every presence
+through `sightings::hear` (READY_SUPPLEMENTAL's, GUILD_CREATE's, member
+lists' and PRESENCE_UPDATE): status changes notify as Stalker's
+`status.ts` does (notifyGoOnline from offline whatever the four others
+say), and log; activities started, changed and stopped, the custom status
+and the devices (`client_status`) log, and an activity started notifies
+with notifyActivities. The first presence of someone, while Discord
+settles (15 s after it connects), or of someone already known online as
+they're chosen, only notes it; after that someone never heard from was
+offline. Voice comes from each snapshot's voice states
+(`Application::show_snapshot` hands them over): joining or moving
+notifies (a click opens the channel) and leaving notifies, as
+notifyCallJoin and notifyCallLeave say; with logging, those log with who
+else is there, and mute, deafen, server mute and deafen, camera, stream
+and stage changes log with logVoiceStateChanges. A target's MESSAGE_CREATE,
+heard from Surveillance's feed (`live_watch::on_event`), logs with
+logMessages, its first 100 characters with logMessagePreview. Notices go
+to BACKCORD's notifications titled Stalking (none in Do Not Disturb). The
+logs are Stalker's: a JSON array a day per target,
+`Stalking/<account id>/@username_userid/stalker-log-YYYY-MM-DD.json`
+beside the account cache, appended in place; **Open Stalking Folder**
+opens it, and the section's **Stalking log** reads the newest 2,000
+entries back, newest first, searched by name, event, channel or server.
 
 ### Send Trail
 

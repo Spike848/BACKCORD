@@ -216,6 +216,8 @@ pub fn open_person_menu(
     rows.extend(crate::larpcord::person_rows(app, user));
     // Presence Lab: Add to Presence Lab.
     rows.extend(crate::backy::lab_rows(app, user));
+    // Stalking: Stalk or Unstalk.
+    rows.extend(crate::backy::stalk_rows(app, user));
     if rows.is_empty() {
         return Task::none();
     }

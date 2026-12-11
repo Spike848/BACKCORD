@@ -231,6 +231,8 @@ pub enum Message {
     StatusCycler(crate::status_cycler::Event),
     /// The risky plug-ins' tick; see `crate::risky_tick`.
     RiskyTick,
+    /// Stalking's notices told (`backy/stalking.rs`).
+    StalkingTick,
     /// The plug-ins for writing and messages (`composing.rs`).
     Composing(crate::composing::Event),
     /// Send Timestamps' dialog and Game Activity Toggle's button

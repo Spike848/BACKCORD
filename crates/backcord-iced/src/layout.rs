@@ -1097,6 +1097,14 @@ pub struct Prefs {
     pub mutual_scanner_servers: Vec<String>,
     pub mutual_scanner_bots: Option<bool>,
     pub mutual_scanner_skip_friends: Option<bool>,
+    /// Backy Scanner's Stalking (`backy/stalking.rs`): on (off unless
+    /// turned on), its monitoring warning answered once, Stalker's
+    /// switches by their own names (each its default until changed), and
+    /// the targets, user ids written apart by commas.
+    pub stalking: Option<bool>,
+    pub stalking_warned: Option<bool>,
+    pub stalking_switches: BTreeMap<String, bool>,
+    pub stalking_targets: Option<String>,
     pub role_colors_everywhere: Option<bool>,
     /// Messages' Code block colours (on unless turned off) and Markdown
     /// Tables (off unless turned on).

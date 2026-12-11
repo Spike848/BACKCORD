@@ -9,7 +9,8 @@
 //! The page goes in order: its own hero; Presence Lab (`backy/lab.rs`),
 //! the people followed and the sessions logged of them; Mutual Scanner
 //! (`backy/mutual.rs`), the cached members of the servers chosen who share
-//! more with this account; then Send Trail's hero, its settings, and its
+//! more with this account; Stalking (`backy/stalking.rs`), Illegalcord's
+//! Stalker: its warning, settings, targets and log; then Send Trail's hero, its settings, and its
 //! history (`backcord_core::send_trail`), searched, filtered by
 //! destination, kind and period, grouped by where each message went, a page
 //! at a time. "Purge selected" deletes the messages picked from Discord
@@ -26,6 +27,7 @@
 mod kit;
 mod lab;
 mod mutual;
+mod stalking;
 
 use std::{collections::BTreeSet, time::Duration};
 
@@ -91,16 +93,19 @@ pub struct Scanner {
     clearing: bool,
     /// What the last Purge selected left out.
     note: Option<String>,
-    /// Presence Lab's and Mutual Scanner's parts.
+    /// Presence Lab's, Mutual Scanner's and Stalking's parts.
     pub lab: lab::Lab,
     pub mutual: mutual::Mutual,
+    pub stalking: stalking::Stalking,
 }
 
 impl Scanner {
-    /// Reads the trail, the lab and the scanner's runs again.
+    /// Reads the trail, the lab, the scanner's runs and Stalking's logs
+    /// again.
     pub fn read(&mut self) {
         self.lab.read();
         self.mutual.read();
+        self.stalking.read();
         if self.pinned {
             return;
         }
@@ -187,6 +192,11 @@ pub enum Setting {
     MutualServers(Vec<String>),
     MutualBots(bool),
     MutualSkipFriends(bool),
+    /// Stalking, on or off (its page asks first, the first time); one of
+    /// Stalker's switches; and the targets as written.
+    Stalking(bool),
+    StalkingSwitch(backcord_core::stalking::Switch, bool),
+    StalkingTargets(String),
 }
 
 /// What the core is to do, as `prefs` say: record or not, log or not,
@@ -198,6 +208,7 @@ pub fn apply(prefs: &Prefs) {
         prefs.presence_lab_presence.unwrap_or(false),
     );
     backcord_core::mutual_scanner::set_on(prefs.mutual_scanner.unwrap_or(false));
+    backcord_core::stalking::set(stalking::settings(prefs));
 }
 
 /// Changes a setting, keeps it in `layout.json` and hands it to the core.
@@ -263,6 +274,19 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
             prefs.mutual_scanner_skip_friends = Some(on);
             cx.keep("mutual_scanner_skip_friends", on);
         }
+        Setting::Stalking(on) => {
+            prefs.stalking = Some(on);
+            cx.keep("stalking", on);
+        }
+        Setting::StalkingSwitch(switch, on) => {
+            prefs.stalking_switches.insert(switch.key().to_owned(), on);
+            let switches = prefs.stalking_switches.clone();
+            cx.keep("stalking_switches", switches);
+        }
+        Setting::StalkingTargets(written) => {
+            prefs.stalking_targets = Some(written.clone());
+            cx.keep("stalking_targets", written);
+        }
     }
     apply(&cx.layout.prefs);
 }
@@ -303,9 +327,10 @@ pub enum Event {
     ConfirmClear(bool),
     /// Open a message in its channel, by its id.
     Jump(String),
-    /// Presence Lab's, and Mutual Scanner's.
+    /// Presence Lab's, Mutual Scanner's and Stalking's.
     Lab(lab::Event),
     Mutual(mutual::Event),
+    Stalking(stalking::Event),
 }
 
 fn message(event: Event) -> Message {
@@ -333,9 +358,11 @@ pub fn update(scanner: &mut Scanner, event: Event, cx: &mut Cx<'_>) -> Task<Mess
         Event::Tick => {
             lab::tick(&mut scanner.lab, cx);
             mutual::tick(&mut scanner.mutual, cx);
+            stalking::tick(&mut scanner.stalking);
         }
         Event::Lab(event) => return lab::update(&mut scanner.lab, event, cx),
         Event::Mutual(event) => return mutual::update(&mut scanner.mutual, event, cx),
+        Event::Stalking(event) => return stalking::update(&mut scanner.stalking, event, cx),
         Event::Query(query) => {
             scanner.query = query;
             scanner.page = 0;
@@ -443,8 +470,8 @@ fn when(at: u64, twelve_hour: bool) -> String {
         .to_string()
 }
 
-/// The page, in order: its hero, Presence Lab, Mutual Scanner, then Send
-/// Trail: its hero, its settings, its history and purge.
+/// The page, in order: its hero, Presence Lab, Mutual Scanner, Stalking,
+/// then Send Trail: its hero, its settings, its history and purge.
 pub fn page<'a>(scanner: &'a Scanner, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
     let look = cx.look;
     let prefs = &cx.layout.prefs;
@@ -477,6 +504,12 @@ pub fn page<'a>(scanner: &'a Scanner, cx: Ctx<'a>) -> Vec<Element<'a, Message>> 
             ),
             kit::metric_tag(
                 look,
+                Icon::Eye,
+                tr("Stalking"),
+                state(prefs.stalking).to_owned(),
+            ),
+            kit::metric_tag(
+                look,
                 Icon::Send,
                 tr("Send Trail"),
                 state(prefs.send_trail).to_owned(),
@@ -485,6 +518,7 @@ pub fn page<'a>(scanner: &'a Scanner, cx: Ctx<'a>) -> Vec<Element<'a, Message>> 
     )];
     parts.extend(lab::page(&scanner.lab, cx));
     parts.extend(mutual::page(&scanner.mutual, cx));
+    parts.extend(stalking::page(&scanner.stalking, cx));
     parts.push(trail_hero(scanner, cx));
     parts.push(trail_settings(cx));
     parts.push(history(scanner, cx));
@@ -1007,6 +1041,14 @@ pub use lab::Event as LabEvent;
 pub use lab::{menu_act as lab_menu_act, person_rows as lab_rows};
 #[cfg(test)]
 pub use mutual::Event as MutualEvent;
+#[cfg(test)]
+pub use stalking::{Event as StalkingEvent, WARNING as STALKING_WARNING};
+pub use stalking::{
+    dialog as stalking_dialog, menu_act as stalk_menu_act, person_rows as stalk_rows,
+    subscription as stalking_subscription, tell as stalking_tell,
+};
+#[cfg(test)]
+pub use stalking::{settings as stalking_settings, targets as stalking_targets};
 
 /// Whether Backy activity's clock shows on the title bar.
 pub fn button_shown(prefs: &Prefs) -> bool {

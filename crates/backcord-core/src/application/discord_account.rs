@@ -713,6 +713,8 @@ impl Application {
         // Scanner: whose account it is.
         crate::presence_lab::observe(&snapshot);
         crate::mutual_scanner::observe(&snapshot);
+        // Stalking: where the people stalked are in voice.
+        crate::stalking::observe(&snapshot);
         self.state.discord_online = snapshot.status == backcord_discord::service::Status::Online;
         if let Some(account) = &snapshot.account {
             self.state.account_username =

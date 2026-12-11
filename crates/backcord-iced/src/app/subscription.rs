@@ -71,6 +71,8 @@ impl App {
         subscriptions.extend(crate::message_log::subscription(self));
         // Backy Scanner's history, read again as it changes while it shows.
         subscriptions.extend(crate::backy::subscription(self));
+        // Stalking's notices, told while someone is stalked.
+        subscriptions.extend(crate::backy::stalking_subscription(self));
         // Hardening's log, its permissions' countdowns and refused links.
         subscriptions.extend(crate::hardening::subscription(self));
         // A server held on the rail follows the pointer anywhere.

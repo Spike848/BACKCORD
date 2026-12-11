@@ -29,18 +29,29 @@ fn seen() -> std::sync::MutexGuard<'static, HashMap<String, Doing>> {
 static ONLINE: LazyLock<Mutex<HashMap<String, (bool, u64)>>> = LazyLock::new(Mutex::default);
 
 /// What else hears each presence seen, by user id, as it came: Backy
-/// Scanner's Presence Lab, while it logs presence changes. It hears those
-/// a session starts with (READY_SUPPLEMENTAL's, GUILD_CREATE's, a member
-/// list's) as well as each PRESENCE_UPDATE.
-/// What hears each presence seen, as `on_saw` set it.
+/// Scanner's Presence Lab, while it logs presence changes, and its
+/// Stalking, while it stalks someone. They hear those a session starts
+/// with (READY_SUPPLEMENTAL's, GUILD_CREATE's, a member list's) as well as
+/// each PRESENCE_UPDATE.
 type Hears = fn(&str, &Value);
-static ON_SAW: std::sync::RwLock<Option<Hears>> = std::sync::RwLock::new(None);
+/// Each ear, by the name it was set with, as `hear` set them.
+static ON_SAW: std::sync::RwLock<Vec<(&'static str, Hears)>> = std::sync::RwLock::new(Vec::new());
 
-/// What hears each presence seen: none stops it.
+/// What hears each presence seen for Presence Lab: none stops it.
 pub fn on_saw(hook: Option<fn(&str, &Value)>) {
-    *ON_SAW
+    hear("presence_lab", hook);
+}
+
+/// What hears each presence seen for `name`, in place of what did: none
+/// stops it.
+pub fn hear(name: &'static str, hook: Option<Hears>) {
+    let mut ears = ON_SAW
         .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = hook;
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    ears.retain(|(each, _)| *each != name);
+    if let Some(hook) = hook {
+        ears.push((name, hook));
+    }
 }
 
 fn now_ms() -> u64 {
@@ -79,6 +90,16 @@ fn saw_status(user: &str, status: Option<&str>, at: u64) {
     }
 }
 
+/// Whether `user` is online, as the presences seen since BACKCORD started
+/// say; none for someone never seen online.
+pub fn online(user: &str) -> Option<bool> {
+    ONLINE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(user)
+        .map(|(online, _)| *online)
+}
+
 /// When `user` was last seen online, in Unix milliseconds, while they're
 /// offline; none while online, or never seen online since BACKCORD started.
 pub fn last_online(user: &str) -> Option<u64> {
@@ -95,9 +116,10 @@ pub(crate) fn saw(user: Option<&str>, presence: &Value) {
         return;
     };
     saw_status(user, presence["status"].as_str(), now_ms());
-    if let Some(hook) = *ON_SAW
+    for (_, hook) in ON_SAW
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
     {
         hook(user, presence);
     }
@@ -151,11 +173,29 @@ mod tests {
                 ));
             }
         }
+        fn hear_too(user: &str, _: &Value) {
+            if user.starts_with("sightings-hook") {
+                HEARD.lock().unwrap().push(format!("{user} too"));
+            }
+        }
         on_saw(Some(hear));
+        super::hear("sightings-test", Some(hear_too));
         saw(Some("sightings-hook-1"), &json!({"status": "idle"}));
         on_saw(None);
         saw(Some("sightings-hook-1"), &json!({"status": "dnd"}));
-        assert_eq!(*HEARD.lock().unwrap(), ["sightings-hook-1 idle"]);
+        super::hear("sightings-test", None);
+        saw(Some("sightings-hook-1"), &json!({"status": "online"}));
+        assert_eq!(
+            *HEARD.lock().unwrap(),
+            [
+                "sightings-hook-1 idle",
+                "sightings-hook-1 too",
+                "sightings-hook-1 too"
+            ],
+            "each ear hears it, until it's stopped"
+        );
+        assert_eq!(online("sightings-hook-1"), Some(true));
+        assert_eq!(online("sightings-never"), None);
     }
 
     #[test]

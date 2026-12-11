@@ -4,8 +4,9 @@
 //! memory on this PC. Nothing is asked of Discord for it.
 //!
 //! It also tells Message Statistics of each message this account sends,
-//! from any of its devices, and Backy Scanner's Presence Lab of each
-//! PRESENCE_UPDATE, while it logs presence changes.
+//! from any of its devices, Backy Scanner's Presence Lab of each
+//! PRESENCE_UPDATE, while it logs presence changes, and Backy Scanner's
+//! Stalking of each event, while it stalks someone.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -55,6 +56,10 @@ static COUNTS_SENT: AtomicBool = AtomicBool::new(false);
 static ON_SENT: RwLock<Option<fn()>> = RwLock::new(None);
 /// Presence Lab's ear for PRESENCE_UPDATE, while it logs presence changes.
 static ON_PRESENCE: RwLock<Option<fn(&Value)>> = RwLock::new(None);
+/// Stalking's ear for every event, while it stalks someone.
+static ON_EVENT: RwLock<Option<Hears>> = RwLock::new(None);
+/// What hears an event: its name, and what came.
+type Hears = fn(&str, &Value);
 /// The last messages counted, so one heard twice counts once.
 static COUNTED: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 
@@ -81,6 +86,11 @@ pub fn on_sent(hook: Option<fn()>) {
 /// What hears each PRESENCE_UPDATE as it came: none stops it.
 pub fn on_presence(hook: Option<fn(&Value)>) {
     *ON_PRESENCE.write().unwrap_or_else(|p| p.into_inner()) = hook;
+}
+
+/// What hears every event as it came, by its name: none stops it.
+pub fn on_event(hook: Option<Hears>) {
+    *ON_EVENT.write().unwrap_or_else(|p| p.into_inner()) = hook;
 }
 
 /// What was seen, newest first.
@@ -118,6 +128,9 @@ pub fn note(name: &str, data: &Value, me: &str) {
         && let Some(hook) = *ON_PRESENCE.read().unwrap_or_else(|p| p.into_inner())
     {
         hook(data);
+    }
+    if let Some(hook) = *ON_EVENT.read().unwrap_or_else(|p| p.into_inner()) {
+        hook(name, data);
     }
     let watch = WATCH.read().unwrap_or_else(|p| p.into_inner()).clone();
     if let Some(watch) = watch

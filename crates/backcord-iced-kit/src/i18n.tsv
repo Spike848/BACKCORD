@@ -10417,3 +10417,88 @@ Started at	Inizio
 Duration (min)	Durata (min)
 Protected DM channels	Canali DM protetti
 Protected DM users	Utenti DM protetti
+Stalk in the user menu	Stalk nel menu utente
+Notify on voice join	Notifica l'ingresso in vocale
+Notify on voice leave	Notifica l'uscita dalla vocale
+Notify when offline	Notifica quando va offline
+Notify when online	Notifica quando va online
+Notify on Do Not Disturb	Notifica quando passa a Non disturbare
+Notify when idle	Notifica quando è inattivo
+Notify on logging on	Notifica quando accede
+Enable logging	Attiva la registrazione
+Log messages	Registra i messaggi
+Log message previews	Registra le anteprime dei messaggi
+Log activities	Registra le attività
+Notify activities	Notifica le attività
+Log custom status	Registra lo stato personalizzato
+Log client status	Registra lo stato del client
+Log voice state changes	Registra i cambi di stato in vocale
+Stalking	Stalking
+Illegalcord's Stalker	Stalker di Illegalcord
+Notifies you whenever a person you choose does something: comes online, changes status, starts an activity, joins or leaves voice. It only hears what Discord already sends BACKCORD and asks it for nothing; its logs stay on this computer.	Ti avvisa ogni volta che una persona scelta fa qualcosa: va online, cambia stato, avvia un'attività, entra o esce da una vocale. Ascolta solo ciò che Discord invia già a BACKCORD e non gli chiede nulla; i suoi registri restano su questo computer.
+Logging on	Registrazione attiva
+Logging off	Registrazione disattivata
+Stalking settings	Impostazioni di Stalking
+What it tells of and logs. Nothing is asked of Discord for it.	Cosa notifica e registra. Non si chiede nulla a Discord.
+Stalk the people chosen	Fai stalking delle persone scelte
+Tells of what the targets do as the gateway already tells BACKCORD: presences, voice states and messages. The first time, it asks first.	Notifica cosa fanno gli obiettivi come il gateway lo dice già a BACKCORD: presenze, stati vocali e messaggi. La prima volta chiede conferma.
+Open the Stalking data folder.	Apri la cartella dei dati di Stalking.
+Open Stalking Folder	Apri cartella Stalking
+Targets	Obiettivi
+List of user IDs to stalk, separate with a comma.	Elenco degli ID utente da seguire, separati da una virgola.
+User IDs	ID utente
+No one stalked yet	Ancora nessun obiettivo
+Write their user IDs above, or choose Stalk in their menu.	Scrivi i loro ID utente qui sopra, o scegli Stalk nel loro menu.
+Unstalk	Smetti di seguire
+Activity started	Attività avviata
+Activity stopped	Attività terminata
+Activity changed	Attività cambiata
+Client status	Stato del client
+Custom status	Stato personalizzato
+Voice join	Ingresso in vocale
+Voice leave	Uscita dalla vocale
+Voice update	Cambio in vocale
+Stalking log	Registro di Stalking
+What was logged, the newest first, from the files in the Stalking folder.	Ciò che è stato registrato, dal più recente, dai file nella cartella Stalking.
+Search names, events, channels or servers	Cerca nomi, eventi, canali o server
+No entries match.	Nessuna voce corrisponde.
+Nothing logged yet.	Ancora nulla di registrato.
+What the targets do shows here once it's logged.	Ciò che fanno gli obiettivi compare qui una volta registrato.
+Logging is off.	La registrazione è disattivata.
+Turn on Enable logging to keep what they do in local files.	Attiva "Attiva la registrazione" per conservare ciò che fanno in file locali.
+Enable Stalking?	Attivare Stalking?
+API abuse risk:	Rischio di abuso delle API:
+Enable Stalking	Attiva Stalking
+Stalk	Stalk
+{} targets	{} obiettivi
+{} stalked	{} seguiti
+Adds an option on the user context menu that enables stalking for users.	Aggiunge al menu contestuale dell'utente un'opzione che attiva lo stalking per quell'utente.
+Send a notification when a user joins a voice channel.	Invia una notifica quando un utente entra in un canale vocale.
+Send a notification when a user leaves a voice channel.	Invia una notifica quando un utente esce da un canale vocale.
+Send a notification when a user goes offline.	Invia una notifica quando un utente va offline.
+Send a notification when a user goes online.	Invia una notifica quando un utente va online.
+Send a notification when a user goes on Do Not Disturb.	Invia una notifica quando un utente passa a Non disturbare.
+Send a notification when a user goes idle.	Invia una notifica quando un utente diventa inattivo.
+Send a notification when a user logs onto Discord or leaves invisible, regardless of the 4 above options.	Invia una notifica quando un utente accede a Discord o esce dall'invisibile, a prescindere dalle 4 opzioni sopra.
+Enable logging of stalker events to a local file.	Attiva la registrazione degli eventi dello stalker in un file locale.
+Log when a user sends a message in any channel.	Registra quando un utente invia un messaggio in qualsiasi canale.
+Include message previews in local message logs.	Includi le anteprime dei messaggi nei registri locali dei messaggi.
+Log when a user starts, stops, or changes an activity.	Registra quando un utente avvia, interrompe o cambia un'attività.
+Send a notification when a user starts an activity.	Invia una notifica quando un utente avvia un'attività.
+Log custom status changes.	Registra i cambi di stato personalizzato.
+Log whether a user is online from desktop, mobile, or web.	Registra se un utente è online da desktop, mobile o web.
+Log voice state changes like mute, deaf, video, and streaming.	Registra i cambi di stato in vocale come muto, silenziato, video e streaming.
+Authorized and responsible use only.	Solo per un uso autorizzato e responsabile.
+Use this plugin only with your own account and data or in an expressly authorized moderation, research, or security context. You are responsible for having any required lawful basis, consent or notice, minimizing what is collected, restricting access, and deleting local logs when they are no longer needed.	Usa questo plugin solo con il tuo account e i tuoi dati o in un contesto di moderazione, ricerca o sicurezza espressamente autorizzato. Sei responsabile di disporre di ogni base giuridica, consenso o informativa richiesti, di ridurre al minimo ciò che viene raccolto, di limitarne l'accesso e di eliminare i registri locali quando non servono più.
+Do not use it for stalking, harassment, intimidation, doxxing, unauthorized profiling, or monitoring communications you are not entitled to access. Local storage does not make unauthorized monitoring lawful. Nothing in this notice excludes liability that cannot be excluded under applicable law.	Non usarlo per stalking, molestie, intimidazioni, doxxing, profilazione non autorizzata o per monitorare comunicazioni a cui non hai diritto di accedere. La conservazione locale non rende lecito un monitoraggio non autorizzato. Nulla in questo avviso esclude responsabilità che non possono essere escluse dalla legge applicabile.
+This plugin is not flagged for bulk Discord API automation. The safety warning above still applies.	Questo plugin non è segnalato per l'automazione massiva delle API di Discord. L'avviso di sicurezza qui sopra resta valido.
+{} is now in dnd	{} ora è su Non disturbare
+{} is now offline	{} ora è offline
+{} joined VC: {}	{} è entrato in vocale: {}
+{} left VC: {}	{} è uscito dalla vocale: {}
+{} started playing {}	{} ha iniziato a giocare a {}
+{} started streaming {}	{} ha iniziato a trasmettere {}
+{} started listening to {}	{} ha iniziato ad ascoltare {}
+{} started watching {}	{} ha iniziato a guardare {}
+{} started competing in {}	{} ha iniziato a gareggiare in {}
+{} started hanging out in {}	{} ha iniziato a passare il tempo in {}

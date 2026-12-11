@@ -1799,6 +1799,9 @@ impl<'a> Page<'a> {
             self.unlink_dialog()
         } else if section == Section::ServerBoost {
             self.boost_dialog()
+        } else if section == Section::BackyScanner {
+            // Stalking's warning, the first time it's turned on.
+            crate::backy::stalking_dialog(&settings.backy.stalking, self.cx)
         } else {
             None
         };

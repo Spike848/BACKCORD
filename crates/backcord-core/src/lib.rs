@@ -115,6 +115,8 @@ pub mod security;
 pub mod send_trail;
 pub mod sendguard_secrets;
 pub mod shared;
+#[cfg(feature = "discord")]
+pub mod stalking;
 pub mod tweaks;
 pub mod video_download;
 pub mod wellbeing;
