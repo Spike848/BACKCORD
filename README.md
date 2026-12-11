@@ -68,7 +68,7 @@ Discord non vuole che tu faccia, e si accendono con un clic da **Impostazioni �
   camera virtuale, bitrate a piacere, scrittura finta e invisibile, azioni di massa…
 - **Plug-in tuoi**: carica plug-in in Luau scritti da te o da altri.
 
-## 🧰 Tutte le funzioni (598)
+## 🧰 Tutte le funzioni (609)
 
 Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 
@@ -132,6 +132,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Attivazione vocale libera** | Nei canali vocali che richiedono il push-to-talk puoi usare comunque l'attivazione vocale: è il client di Discord a imporlo. |
 | **Soundboard ovunque** | I suoni della soundboard di tutti i server compaiono in ogni chiamata, anche senza Nitro o senza il permesso Usa soundboard. Quelli che Discord non ti fa usare passano dal microfono, anche a microfono mutato; se Discord rifiuta un suono, quello e i successivi della chiamata vanno subito dal microfono. |
 | **Registro messaggi** | Registra i messaggi eliminati e modificati, ovunque fossero, in un registro in cui puoi cercare. |
+| **Anti Antilog** | Il Registro messaggi conserva anche cosa diceva un messaggio modificato poco prima di essere eliminato (entro 30 secondi) o svuotato con un punto, segnato come "Nascosto da una modifica". |
 | **Scrittura silenziosa** | Nasconde agli altri che stai scrivendo. |
 | **Scrittura finta** | Finché è attiva, risulti mentre scrivi nel canale o DM di Discord che hai aperto, per tutto il tempo che la lasci accesa. |
 | **Flag nascosti** | Aggiunge "Flag account" ai profili: tutti i flag che Discord manda per l'account, anche quelli che il suo client non mostra, come Probabile spammer o Account provvisorio. |
@@ -163,6 +164,8 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Permessi senza limiti** | Toglie i limiti dell'ordine dei ruoli su ruoli e membri nelle impostazioni e nei menu dei server, solo qui: puoi provare a modificare ruoli e persone sopra di te. |
 | **Temi profilo finti** | Temi del profilo senza Nitro: i due colori che scegli vanno nella bio come codice 3y3 invisibile, e i profili con quel codice mostrano qui il loro tema. |
 | **LarpCord** | Una matita accanto a Posta in arrivo apre un pannello per come appare il tuo account su questo PC: nome, avatar, banner, bio, colori, Nitro, badge, decorazione, collegamenti, email e telefono, per ogni account. Il menu di una persona ne importa il profilo. Niente viene inviato a Discord. |
+| **Context Larp** | Azioni per scherzo nei menu di persone e messaggi: cliccandone una compare solo un avviso finto su questo PC, non viene inviato nulla. Spento di default. |
+| **Modifica silenziosa** | Nel menu dei tuoi messaggi: il testo nuovo parte come messaggio silenzioso, con la stessa risposta dell'originale, e il vecchio viene eliminato, così non compare "(modificato)" e non arriva nessuna notifica. I messaggi con file usano la modifica normale. |
 | **Niente onboarding** | Un server in cui entri che fa solo le sue domande di onboarding non ti ferma: le domande obbligatorie prendono la prima scelta, inviata subito. |
 | **Fake Camera** | Gli altri in vocale vedono la tua camera accesa mentre non viene ripreso nulla. Per giochi e stream finti nell'attività, vedi Custom Activity. |
 | **Connessioni finte** | Aggiunge al tuo profilo account collegati inventati (Steam, Spotify, GitHub e gli altri). Li vedi solo tu, in BACKCORD su questo computer. |
@@ -332,6 +335,10 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Esporta stato vocale** | Scrive chi è nella tua chiamata e chi sta parlando in un file JSON su questo PC a ogni cambiamento, per overlay di terze parti, come una sorgente browser in OBS. |
 | **Parla con Loquendo** | Ctrl+Shift+L apre un pannello: quello che scrivi lo dice Roberto di Loquendo nel microfono, in chiamata. |
 | **Scorciatoie per finestra e account** | Scorciatoie globali anche per mostrare la finestra di BACKCORD e cambiare account da qualsiasi app. |
+| **Seguimi** | Le persone che scegli dal loro menu vengono spostate con te quando cambi canale vocale, e una volta subito quando le scegli. Serve il permesso Sposta membri. Spento di default. |
+| **Ancora** | Torni da solo nel canale vocale della persona che scegli quando cambia canale, al massimo ogni 3 secondi. Spento di default. |
+| **Rivendicazione automatica** | Quando il proprietario del tuo canale vocale personale se ne va, invia da solo il comando per rivendicarlo. Spento di default. |
+| **Ban recente** | Alt+Z banna e Alt+S espelle l'ultima persona entrata nel canale vocale di cui sei proprietario. Spento di default. |
 
 </details>
 
@@ -414,6 +421,8 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Eliminazione rapida canali** | Mette un cestino sulla riga del canale sotto il puntatore, dove puoi eliminarlo: un clic chiede conferma, poi lo elimina. |
 | **Strumenti canale vocale** | Aggiunge Disconnetti tutti, Silenzia tutti nel server, Riattiva tutti nel server e Sposta tutti nel mio canale al menu di un canale vocale, secondo i tuoi permessi: ognuno agisce su tutti gli altri presenti quando lo clicchi. |
 | **Rilevatore staff** | Segna proprietario, amministratori e moderatori di un server nei suoi canali vocali, e ti avvisa con un messaggio e un rintocco quando uno entra nel canale vocale in cui sei. |
+| **Condividi permesso di ban** | Le persone che scegli possono usare il tuo comando di ban scrivendolo in chat, poche volte ogni 30 secondi. Spento di default. |
+| **Condividi permessi** | Le persone che scegli possono usare dalla chat i comandi di moderazione che elenchi nelle impostazioni; l'esito compare come reazione ✅ o ❌ e la scheda mostra gli ultimi comandi. Spento di default. |
 
 </details>
 
@@ -527,6 +536,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Dettagli degli invii** | Mentre i file di un messaggio vengono inviati, la riga sotto dice anche la velocità e il tempo residuo, e il titolo della finestra mostra la percentuale inviata, che si vede anche nella barra delle applicazioni. |
 | **Embed da account utente** | /embed titolo \| descrizione \| colore \| link invia un link nascosto che Discord mostra come embed, creato da un generatore web, da un account utente. |
 | **Controllo canale sbagliato** | Chiede prima di inviare un messaggio subito dopo aver cambiato chat, dicendo dove andrebbe. |
+| **Suggerimenti di parole** | Come la tastiera del telefono: tre parole sopra la casella del messaggio completano quella che stai scrivendo o propongono la successiva, con un clic. Parte da frasi comuni in italiano e inglese e impara dai tuoi messaggi, solo su questo PC. Spento di default. |
 
 </details>
 
@@ -919,6 +929,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 |---|---|
 | **Plug-in in Luau** | Carica plug-in scritti da te o da altri: una cartella con plugin.toml e main.lua, o uno ZIP. Con console. |
 | **Plugin da URL** | Installa un plugin personalizzato da un indirizzo web (il suo ZIP o il suo main.lua): prima ne mostra tutto il codice, e lo salva solo se confermi, spento finché non lo accendi. |
+| **Permessi stretti dei plug-in** | Senza Full Access, un plug-in può chiedere files (leggere e scrivere solo nella sua cartella, senza toccare il proprio plugin.toml e main.lua) e network (internet solo verso i siti elencati in domains, mai questo PC o la rete di casa). I siti si vedono nella scheda prima di accenderlo. |
 
 </details>
 
