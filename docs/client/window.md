@@ -7,7 +7,7 @@ both its renderers, tiny-skia on the CPU and wgpu on the GPU.
 
 ```sh
 nix develop path:./nix --command cargo build --profile fast
-target/fast/backcord --preview
+target/fast/BACKCORD --preview
 ```
 
 With `--features matrix` it carries Matrix too, and signs in with Matrix

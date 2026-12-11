@@ -311,7 +311,7 @@ On Linux the window's app ID is `io.github.spike848.BACKCORD` (`src/icon.rs`).
 Wayland desktops show a window's icon only through the desktop entry of that
 name, `packaging/linux/io.github.spike848.BACKCORD.desktop`;
 `scripts/install-desktop-entry [EXECUTABLE]` installs it and the icon for
-this user, running `target/release/backcord` unless told otherwise. The
+this user, running `target/release/BACKCORD` unless told otherwise. The
 AppImage installs nothing, so BACKCORD run from one writes the entry and the
 icon to `~/.local/share` itself before it opens its window
 (`src/desktop_entry.rs`), with Exec and TryExec naming the AppImage. It

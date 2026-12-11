@@ -77,6 +77,8 @@ pkgs.runCommand "backcord-appdir-${backcord.version}" {
   cp -r "$share" "$appdir/usr/share"
   chmod -R u+w "$appdir/usr/share"
   ln -s usr/bin/BACKCORD "$appdir/AppRun"
+  # The lower-case name the desktop entry and the docs run it by.
+  ln -s BACKCORD "$appdir/usr/bin/backcord"
   ln -s usr/share/applications/${id}.desktop "$appdir/${id}.desktop"
   ln -s usr/share/icons/hicolor/scalable/apps/${id}.svg "$appdir/${id}.svg"
   # File managers show .DirIcon as the AppImage's thumbnail, and want a PNG.

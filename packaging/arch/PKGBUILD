@@ -95,7 +95,9 @@ build() {
 
 package() {
   cd "$pkgname"
-  install -Dm755 target/release/backcord -t "$pkgdir/usr/bin"
+  install -Dm755 target/release/BACKCORD -t "$pkgdir/usr/bin"
+  # The lower-case name the desktop entry and the docs run it by.
+  ln -s BACKCORD "$pkgdir/usr/bin/backcord"
   install -Dm644 packaging/icon.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/$_id.svg"
   install -Dm644 "packaging/linux/$_id.desktop" -t "$pkgdir/usr/share/applications"
   install -Dm644 "packaging/linux/$_id.metainfo.xml" -t "$pkgdir/usr/share/metainfo"

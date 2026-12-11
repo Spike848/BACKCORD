@@ -68,6 +68,8 @@ rustPlatform.buildRustPackage {
     wrapProgram "$out/bin/BACKCORD" \
       --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath native.runtimeLibraries} \
       --suffix LD_LIBRARY_PATH : /run/opengl-driver/lib
+    # The lower-case name the desktop entry and the docs run it by.
+    ln -s BACKCORD "$out/bin/backcord"
   '';
   meta = {
     description = "Native Discord client that stays light on memory";

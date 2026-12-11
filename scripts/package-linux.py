@@ -56,7 +56,7 @@ def main():
         shutil.copytree(parts / "AppDir", appdir, symlinks=True)
         for directory in [appdir, *(path for path in appdir.rglob("*") if path.is_dir() and not path.is_symlink())]:
             directory.chmod(0o755)
-        executable = appdir / "usr/bin/backcord"
+        executable = appdir / "usr/bin/BACKCORD"
         contents = executable.read_bytes()
         if names_home(contents):
             raise SystemExit(f"{executable} names {Path.home()}; it should come from the Nix build")
