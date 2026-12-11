@@ -1,5 +1,5 @@
-//! Backy Scanner's Stalking, off unless turned on: a port of Illegalcord's
-//! Stalker plug-in, whose name it wears ironically. It tells of what the
+//! Stalking, off unless turned on: a port of a client mod's Stalker
+//! plug-in (credits in THIRD_PARTY.md), whose name it wears ironically. It tells of what the
 //! people chosen (its targets, by user id) do, and can log it, from what
 //! the gateway already sends this client: their status, the devices they
 //! are on (desktop, mobile, web), their custom status and activities from

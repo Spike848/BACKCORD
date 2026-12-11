@@ -10099,7 +10099,6 @@ All time	Sempre
 DMs only	Solo DM
 Servers only	Solo server
 {} protected messages were left out.	{} messaggi protetti sono stati esclusi.
-Backy Scanner gathers the Kamidere tools that look only at your own messages. What they keep stays on this computer and is never uploaded.	Backy Scanner riunisce gli strumenti di Kamidere che guardano solo i tuoi messaggi. Ciò che conservano resta su questo computer e non viene mai caricato.
 Keeps each message you send, forwards included: where it went, what it said, its files and a link to it. Deleted messages leave the trail.	Conserva ogni messaggio che invii, inoltri compresi: dove è andato, cosa diceva, i suoi file e un link. I messaggi eliminati escono dalla traccia.
 PURGE TARGET	COSA ELIMINARE
 Protect all DMs	Proteggi tutti i DM
@@ -10135,7 +10134,6 @@ A permission for a while ended: what it opened was stopped.	Un permesso temporan
 Hardening	Protezione avanzata
 Advanced protection	Protezione avanzata
 ADVANCED PROTECTION	PROTEZIONE AVANZATA
-Protections from Illegalcord's DiscordHardened that apply to BACKCORD. BACKCORD has no browser inside, so the browser fingerprint protections aren't needed, and Security's Use a proxy is its proxy.	Le protezioni di DiscordHardened di Illegalcord che valgono per BACKCORD. BACKCORD non contiene un browser, quindi le protezioni contro l'impronta del browser non servono, e il suo proxy è Usa un proxy di Sicurezza.
 ATTACHMENTS AND EMBEDS	ALLEGATI E EMBED
 Warn about suspicious attachments	Avvisa degli allegati sospetti
 Security's Suspicious Files: a warning on attachments whose names are programs, hide one behind a document's name, carry macros, or hide characters, slashes or trailing dots. Only names are checked, never what's inside.	File sospetti di Sicurezza: un avviso sugli allegati il cui nome è un programma, lo nasconde dietro il nome di un documento, contiene macro, o nasconde caratteri, barre o punti finali. Si controllano solo i nomi, mai il contenuto.
@@ -10283,7 +10281,6 @@ RUN HISTORY	CRONOLOGIA DELLE ANALISI
 No runs yet.	Ancora nessuna analisi.
 Forget the runs and what opened profiles said? Nothing changes on Discord.	Dimenticare le analisi e quanto detto dai profili aperti? Su Discord non cambia nulla.
 Clear scanner data	Svuota i dati dello scanner
-Backy Scanner gathers the Kamidere tools, each off until you turn it on. They work only from what Discord already sends BACKCORD and ask it for nothing; what they keep stays on this computer and is never uploaded.	Backy Scanner raccoglie gli strumenti di Kamidere, ognuno spento finché non lo accendi. Lavorano solo con ciò che Discord manda già a BACKCORD e non gli chiedono nulla; ciò che tengono resta su questo computer e non viene mai caricato.
 {} is already in the lab.	{} è già nel lab.
 Session added for {}.	Sessione aggiunta per {}.
 Started {}	Ha iniziato {}
@@ -10301,7 +10298,6 @@ Server name	Nome del server
 Channel name	Nome del canale
 Length in minutes	Durata in minuti
 Start, dd/mm/yyyy hh:mm (empty for now)	Inizio, gg/mm/aaaa hh:mm (vuoto per adesso)
-Kamidere tools	Strumenti Kamidere
 Outbound history	Cronologia in uscita
 Recording	Registrazione
 What is recorded, and what a purge never touches.	Cosa viene registrato e cosa un'eliminazione non tocca mai.
@@ -10436,7 +10432,6 @@ Log custom status	Registra lo stato personalizzato
 Log client status	Registra lo stato del client
 Log voice state changes	Registra i cambi di stato in vocale
 Stalking	Stalking
-Illegalcord's Stalker	Stalker di Illegalcord
 Notifies you whenever a person you choose does something: comes online, changes status, starts an activity, joins or leaves voice. It only hears what Discord already sends BACKCORD and asks it for nothing; its logs stay on this computer.	Ti avvisa ogni volta che una persona scelta fa qualcosa: va online, cambia stato, avvia un'attività, entra o esce da una vocale. Ascolta solo ciò che Discord invia già a BACKCORD e non gli chiede nulla; i suoi registri restano su questo computer.
 Logging on	Registrazione attiva
 Logging off	Registrazione disattivata
@@ -10504,3 +10499,5 @@ This plugin is not flagged for bulk Discord API automation. The safety warning a
 {} started watching {}	{} ha iniziato a guardare {}
 {} started competing in {}	{} ha iniziato a gareggiare in {}
 {} started hanging out in {}	{} ha iniziato a passare il tempo in {}
+Presence alerts	Avvisi di presenza
+Protections that apply to BACKCORD. BACKCORD has no browser inside, so browser fingerprint protections aren't needed, and Security's Use a proxy is its proxy.	Le protezioni che valgono per BACKCORD. BACKCORD non contiene un browser, quindi le protezioni contro l'impronta del browser non servono, e il suo proxy è Usa un proxy di Sicurezza.

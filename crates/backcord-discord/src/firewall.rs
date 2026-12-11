@@ -26,8 +26,8 @@ use std::{
 use regex::Regex;
 
 /// The wildcard blocklist unless changed: Discord's telemetry, marketing
-/// and error reports, and YouTube's tracking. Illegalcord also blocks
-/// `https://*/api/v*/applications/detectable`, which is left out: BACKCORD's
+/// and error reports, and YouTube's tracking. The plug-in it ports also
+/// blocks `https://*/api/v*/applications/detectable`, which is left out: BACKCORD's
 /// game detection reads that list.
 pub const WILDCARDS: [&str; 8] = [
     "https://*/api/v*/science",

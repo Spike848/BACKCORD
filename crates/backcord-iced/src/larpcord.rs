@@ -1,4 +1,4 @@
-//! LarpCord, after Illegalcord's plugin of the name: one panel, opened by
+//! LarpCord (credits in THIRD_PARTY.md): one panel, opened by
 //! the pencil on the title bar by the Inbox, that edits how this computer
 //! shows your own account, for each account signed in or kept: its name,
 //! username, avatar and decoration, banner, bio, pronouns, profile colours,
@@ -112,7 +112,7 @@ pub struct Saved {
     pub larp: Larp,
 }
 
-/// The badges by public flag, as Illegalcord lists them, and where Badge
+/// The badges by public flag, and where Badge
 /// Spoofer has each one's picture.
 pub const BADGES: [(&str, u64, Art); 12] = [
     ("Staff", 1, Art::Badge(0)),

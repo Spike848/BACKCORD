@@ -1,5 +1,6 @@
-//! Security's Hardening, as the core does it (Illegalcord's DiscordHardened,
-//! ported where it means something in a native client): embeds from sites
+//! Security's Hardening, as the core does it (a client mod's hardening
+//! plug-in, ported where it means something in a native client; credits in
+//! THIRD_PARTY.md): embeds from sites
 //! not on an allowlist hidden, the camera, microphone and screen sharing
 //! each allowed or refused (with permissions for a few minutes), and links
 //! BACKCORD won't hand to the system. Each is set by the window as its

@@ -1,6 +1,5 @@
-//! Mutual Scanner's part of Backy Scanner's page
-//! (`backcord_core::mutual_scanner`), laid out as Kamidere's: its hero and
-//! metric tags; Server scope, the servers chosen, filtered; Live run, its
+//! Backy Scanner's page, the mutual scan (`backcord_core::mutual_scanner`):
+//! its hero and metric tags; Server scope, the servers chosen, filtered; Live run, its
 //! switch and options, Refresh from cache and its badges; and three tabs:
 //! the live matches, each a card with what it shares with this account and
 //! Load profile; the run history, searched; and the profile cache, what
@@ -307,7 +306,7 @@ pub fn tick(mutual: &mut Mutual, cx: &Cx<'_>) {
     }
 }
 
-/// Mutual Scanner's part of the page, as Kamidere's, in order: the hero,
+/// Backy Scanner's page, in order: the hero,
 /// Server scope, and Live run with its tabs.
 pub fn page<'a>(mutual: &'a Mutual, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
     let look = cx.look;
@@ -621,7 +620,7 @@ fn matches<'a>(mutual: &'a Mutual, cx: Ctx<'a>) -> Element<'a, Message> {
     list.into()
 }
 
-/// A match, as Kamidere's: avatar and name (a click opens their profile),
+/// A match: avatar and name (a click opens their profile),
 /// the badges, the servers in common and the mutual friends, and Load
 /// profile.
 fn match_card<'a>(found: &'a Match, cx: Ctx<'a>) -> Element<'a, Message> {

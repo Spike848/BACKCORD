@@ -1,4 +1,4 @@
-//! Backy Scanner's Send Trail, ported from Kamidere's: while it records,
+//! Backy Send Trail (credits in THIRD_PARTY.md): while it records,
 //! each message this account sends (its own MESSAGE_CREATE, forwards
 //! included) is kept with where it went, what it said, its files and a
 //! link to it, so the window can search them, group them by where they

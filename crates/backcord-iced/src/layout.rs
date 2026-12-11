@@ -1387,7 +1387,7 @@ pub struct Prefs {
     pub block_embeds: Option<bool>,
     pub embed_domains: Option<String>,
     /// The request firewall (off unless set), its exact lists (empty unless
-    /// written), its wildcard blocklist and patterns (Illegalcord's unless
+    /// written), its wildcard blocklist and patterns (the defaults unless
     /// written), and Record blocked events (on unless set).
     pub firewall: Option<bool>,
     pub firewall_blocked_urls: Option<String>,

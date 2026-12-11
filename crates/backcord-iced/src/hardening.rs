@@ -1,6 +1,6 @@
 //! Security's Advanced protection, at the foot of its page in Settings:
-//! Illegalcord's DiscordHardened as
-//! it means something in a native client. BACKCORD has no browser inside,
+//! a client mod's hardening plug-in (credits in THIRD_PARTY.md) as it
+//! means something in a native client. BACKCORD has no browser inside,
 //! so what DiscordHardened does against browser fingerprinting (the user
 //! agent, Chrome and Windows spoofs, WebGL and WebGPU, client hints, WebUSB,
 //! HID, serial and Bluetooth, Electron's navigation, webviews and IPC, the
@@ -934,7 +934,7 @@ pub fn page<'a>(page: &'a Page, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
     let mut parts = vec![form::note(
         theme,
         tr(
-            "Protections from Illegalcord's DiscordHardened that apply to BACKCORD. BACKCORD has no browser inside, so the browser fingerprint protections aren't needed, and Security's Use a proxy is its proxy.",
+            "Protections that apply to BACKCORD. BACKCORD has no browser inside, so browser fingerprint protections aren't needed, and Security's Use a proxy is its proxy.",
         ),
     )];
     parts.extend(embeds_part(page, cx));

@@ -1,9 +1,8 @@
-//! Backy Scanner's look, after Illegalcord's Kamidere tools: each tool a
-//! dashboard of panels on a darker ground in a faint outline, a hero card
-//! with the brand's mark and its tags, stat tiles with their label in
-//! small capitals, chips and badges, a search box with its glass, tabs,
-//! and the warm amber Kamidere marks what's live with. Where Kamidere
-//! takes Discord's colours, these take the theme's.
+//! The look of Backy's pages: each tool a dashboard of panels on a darker
+//! ground in a faint outline, a hero card with Backy's mark and its tags,
+//! stat tiles with their label in small capitals, chips and badges, a
+//! search box with its glass, tabs, and the warm amber that marks what's
+//! live. Where a colour comes from the theme, it's the theme's.
 
 use backcord_iced_kit::i18n::tr;
 use iced::{
@@ -21,7 +20,7 @@ use crate::{
     theme::Theme,
 };
 
-/// Kamidere's amber, its paler ink, the blue of its activity bars and the
+/// The amber, its paler ink, the blue of its activity bars and the
 /// green of its run button.
 pub const AMBER: u32 = 0xf4bd6a;
 const AMBER_INK: u32 = 0xf2d39b;
@@ -40,8 +39,7 @@ pub fn amber(alpha: f32) -> Color {
     faded(hex(AMBER), alpha)
 }
 
-/// A panel's ground: the sidebar's, a shade darker, as Kamidere's cards sit
-/// on Discord's secondary ground with black in it.
+/// A panel's ground: the sidebar's, a shade darker.
 fn ground(theme: &Theme) -> Color {
     blend(theme.sidebar, Color::from_rgba(0.0, 0.0, 0.0, 0.08))
 }
@@ -85,7 +83,7 @@ pub fn mark<'a>(look: Look<'a>) -> Element<'a, Message> {
         .into()
 }
 
-/// A tool's hero card, as Kamidere's SpecialCard: the mark, the title, a
+/// A tool's hero card: the mark, the title, a
 /// subtitle in amber, what it does, and its tags under them.
 pub fn hero<'a>(
     look: Look<'a>,
@@ -190,7 +188,7 @@ pub fn metric_tag<'a>(
     .into()
 }
 
-/// Kamidere's info notice: its icon and what to know, on the accent's
+/// An info notice: its icon and what to know, on the accent's
 /// soft ground.
 pub fn notice<'a>(look: Look<'a>, words: impl Into<String>) -> Element<'a, Message> {
     let theme = look.theme;
@@ -213,7 +211,7 @@ pub fn notice<'a>(look: Look<'a>, words: impl Into<String>) -> Element<'a, Messa
     .into()
 }
 
-/// Kamidere's warning notice, as Illegalcord's `Notice.Warning`: the
+/// A warning notice: the
 /// warning's icon, its title in bold and its paragraphs, on amber.
 pub fn warning<'a>(
     look: Look<'a>,
@@ -329,7 +327,7 @@ pub fn tile<'a>(
     )
 }
 
-/// A gauge, as Kamidere's ring: its share in large figures over a bar in
+/// A gauge: its share in large figures over a bar in
 /// its `accent`, its name and what it measures.
 pub fn gauge<'a>(
     theme: &Theme,
@@ -382,7 +380,7 @@ pub fn meter<'a>(share: f32, fill: Color, track: Color, tall: f32) -> Element<'a
         .into()
 }
 
-/// Kamidere's cadence strip: its icons (the middle one lit), its title and
+/// A cadence strip: its icons (the middle one lit), its title and
 /// what it shows, a badge, and a track filled `share` of the way between
 /// two labels, with a thumb where the fill ends.
 pub fn cadence<'a>(
@@ -465,7 +463,7 @@ pub fn cadence<'a>(
     )
 }
 
-/// Bars standing per day, as Kamidere's Weekly Activity: each day's value
+/// Bars standing per day: each day's value
 /// over its bar and its name under it, the tallest full.
 pub fn strip<'a>(theme: &Theme, days: &[(String, u64, String)]) -> Element<'a, Message> {
     const TALL: f32 = 96.0;
@@ -519,7 +517,7 @@ pub fn grid<'a>(items: Vec<Element<'a, Message>>, columns: usize) -> Element<'a,
     rows.into()
 }
 
-/// A search box, as Kamidere's: the glass, then a field with no face of
+/// A search box: the glass, then a field with no face of
 /// its own, in an outline that warms to amber with the keys.
 pub fn search<'a>(
     look: Look<'a>,
@@ -589,7 +587,7 @@ pub fn tabs<'a>(
     column![tabs, controls::bar(line, Length::Fill, 1)].into()
 }
 
-/// The run button, as Kamidere's Start: green, bold, a shade lighter under
+/// The run button: green, bold, a shade lighter under
 /// the pointer.
 pub fn run<'a>(label: &'a str, message: Option<Message>) -> Element<'a, Message> {
     let enabled = message.is_some();
@@ -619,7 +617,7 @@ pub fn run<'a>(label: &'a str, message: Option<Message>) -> Element<'a, Message>
     }
 }
 
-/// What a list says while it has nothing, as Kamidere's empty card: its
+/// What a list says while it has nothing: its
 /// icon in amber, a title and what to do.
 pub fn empty<'a>(
     look: Look<'a>,

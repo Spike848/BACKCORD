@@ -1,10 +1,9 @@
-//! Backy Scanner: Settings' page under PLUGINS that gathers the tools
-//! ported from Illegalcord's Kamidere, each off unless turned on, each
-//! working only from what Discord already sends this client and keeping
-//! what it finds on this computer alone. Each tool is laid out as
-//! Kamidere's dashboards are (`backy/kit.rs`): a hero card with the
-//! brand's mark and its tags, then panels of stat tiles, chips, cards,
-//! search boxes and tabs.
+//! Backy's pages under Settings' PLUGINS (credits in THIRD_PARTY.md), each
+//! tool off unless turned on, each working only from what Discord already
+//! sends this client and keeping what it finds on this computer alone.
+//! Each page is a dashboard (`backy/kit.rs`): a hero card with Backy's
+//! mark and its tags, then panels of stat tiles, chips, cards, search
+//! boxes and tabs, in the theme's colours.
 //!
 //! The page goes in order: its own hero; Presence Lab (`backy/lab.rs`),
 //! the people followed and the sessions logged of them; Mutual Scanner
@@ -23,8 +22,7 @@
 //! the column ([`stalking_page`]): its warning, settings, targets and log.
 //!
 //! Backy activity: a clock on the title bar, by the Inbox, while Settings
-//! show it, opens a popout under it, as Kamidere's runtime activity: the
-//! tools running or done, each with its state, progress and Open tool.
+//! show it, opens a popout under it: the tools running or done, each with its state, progress and Open tool.
 
 mod kit;
 mod lab;
@@ -70,7 +68,7 @@ const CHOICES_WIDTH: f32 = 600.0;
 const KINDS: [&str; 5] = ["All", "Text", "With media", "Forwarded", "Replies"];
 const PERIODS: [&str; 4] = ["Today", "7 days", "30 days", "All time"];
 const TARGETS: [&str; 3] = ["All", "DMs only", "Servers only"];
-/// The popout's width, as Kamidere's runtime panel.
+/// The popout's width.
 const POPOUT_WIDTH: f32 = 320.0;
 
 /// Send Trail's history as the page shows it: the trail as last read, and
@@ -939,7 +937,7 @@ fn purge_status(purge: &SentPurge) -> String {
     }
 }
 
-/// A purge as Kamidere's runtime task: its name in bold, its state, how
+/// A purge as a running task: its name in bold, its state, how
 /// far it is and its bar, and Cancel on the page or Open tool in the
 /// popout.
 fn purge_task<'a>(purge: &SentPurge, on_page: bool, cx: Ctx<'a>) -> Element<'a, Message> {
@@ -1062,7 +1060,7 @@ pub fn popout(app: &mut App, event: Popout) -> Task<Message> {
 }
 
 /// The popout under the title bar's clock, at the window's right, while
-/// it's open, as Kamidere's runtime activity: its title, then each tool
+/// it's open: its title, then each tool
 /// running or done over a line, or that none is. A click outside closes
 /// it.
 pub fn popout_view(app: &App) -> Option<Element<'_, Message>> {

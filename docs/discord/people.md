@@ -1046,7 +1046,7 @@ profile editor's preview, made again when the settings change.
 
 ## LarpCord
 
-LarpCord, after Illegalcord's plugin, edits how this computer shows the
+LarpCord (credits in `THIRD_PARTY.md`) edits how this computer shows the
 account's own profile, for each Discord account signed in or kept, in one
 panel opened by the pencil on the title bar, by the Inbox. Nothing of it
 reaches Discord: it's kept in `layout.json` (`larpcord_profiles`, by user

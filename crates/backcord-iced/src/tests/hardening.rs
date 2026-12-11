@@ -100,7 +100,7 @@ fn advanced_protection_is_on_security_and_shows_its_groups() {
     for words in ["User agent", "WebGL", "WebUSB", "Content Security Policy"] {
         assert!(!shows(&app, words), "{words}");
     }
-    // The firewall's lists show once it's on, with Illegalcord's defaults.
+    // The firewall's lists show once it's on, with their defaults.
     assert!(!shows(&app, "WILDCARD BLOCKLIST"));
     set(&mut app, Setting::Firewall(true));
     assert_eq!(app.layout.prefs.firewall, Some(true));

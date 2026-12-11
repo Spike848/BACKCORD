@@ -401,8 +401,8 @@ recording. Each change is kept at once in
 - Advanced protection (`hardening.rs`), at the foot of Security's page
   under its ADVANCED PROTECTION heading, which folds it all (no page of its
   own; a search for its settings, or for Hardening, finds Security):
-  Illegalcord's DiscordHardened where a native client has something to
-  protect; the browser-identity spoofs, Electron's and the CSP have nothing
+  a client mod's hardening plug-in (credits in `THIRD_PARTY.md`) where a
+  native client has something to protect; the browser-identity spoofs, Electron's and the CSP have nothing
   to act on here and are left out, and its proxy is Security's. Its logs
   are read again each second while Security shows. In groups:
   - ATTACHMENTS AND EMBEDS: Warn about suspicious attachments is

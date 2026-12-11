@@ -1,10 +1,10 @@
-//! Presence Lab's part of Backy Scanner's page (`backcord_core::presence_lab`),
-//! laid out as Kamidere's dashboard: its hero and tags; the cadence strip
+//! Backy Presence Lab's page (`backcord_core::presence_lab`), a dashboard:
+//! its hero and tags; the cadence strip
 //! of today's voice time; stat tiles, gauges, the week's activity and the
 //! people seen most; the history, searched and grouped by day; the lab's
 //! switches and Clear local lab; the people followed (added from a picker
-//! of those BACKCORD knows, by id, or from a person's menu, Add to Presence
-//! Lab), each with their avatar, Active/Paused, notes and a cadence strip
+//! of those BACKCORD knows, by id, or from a person's menu, Add to Backy
+//! Presence Lab), each with their avatar, Active/Paused, notes and a cadence strip
 //! of their sessions per day over the last two weeks; and a session
 //! written in by hand.
 
@@ -50,7 +50,7 @@ const STRIP: f32 = 24.0;
 const DAY: u64 = 24 * 60 * 60 * 1000;
 const WEEK: u64 = 7 * DAY;
 /// The weekly time the Session load gauge measures against, in minutes, as
-/// Kamidere's 4 h ceiling.
+/// a 4 h ceiling.
 const CEILING: u64 = 4 * 60;
 /// The choices' width inside a panel.
 const CHOICES_WIDTH: f32 = 560.0;
@@ -481,7 +481,7 @@ fn overview(lab: &Lab, now: u64) -> Overview {
     }
 }
 
-/// Presence Lab's part of the page, as Kamidere's dashboard, in order: the
+/// Backy Presence Lab's page, in order: the
 /// hero, the cadence strip, the tiles and gauges, the week and the people
 /// seen most, the history, the lab's settings, the people, and a session
 /// written in.
@@ -597,7 +597,7 @@ pub fn page<'a>(lab: &'a Lab, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
     parts
 }
 
-/// Kamidere's Weekly Activity: each of the last seven days' minutes.
+/// Weekly activity: each of the last seven days' minutes.
 fn week<'a>(_lab: &'a Lab, sum: &Overview, now: u64, cx: Ctx<'a>) -> Element<'a, Message> {
     let theme = cx.look.theme;
     let days: Vec<(String, u64, String)> = sum
@@ -816,7 +816,7 @@ fn entry<'a>(
     )
 }
 
-/// The lab's settings, as Kamidere's runtime card: its switches, what it
+/// The lab's settings: its switches, what it
 /// keeps, and Clear local lab.
 fn settings<'a>(lab: &'a Lab, cx: Ctx<'a>) -> Element<'a, Message> {
     let theme = cx.look.theme;
@@ -909,7 +909,7 @@ fn known_from(from: KnownFrom) -> &'static str {
     }
 }
 
-/// The people followed, as Kamidere's Targets: the field and its picker,
+/// The people followed: the field and its picker,
 /// what the last Add said, and a card each.
 fn people<'a>(lab: &'a Lab, cx: Ctx<'a>) -> Element<'a, Message> {
     let theme = cx.look.theme;
@@ -1066,7 +1066,7 @@ fn person_card<'a>(person: &'a Person, days: [u32; DAYS], cx: Ctx<'a>) -> Elemen
     )
 }
 
-/// Kamidere's Session Logger: a session written in by hand, for whom,
+/// The session logger: a session written in by hand, for whom,
 /// where, when, how long, notes.
 fn manual<'a>(lab: &'a Lab, cx: Ctx<'a>) -> Element<'a, Message> {
     let theme = cx.look.theme;

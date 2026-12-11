@@ -1,11 +1,10 @@
-//! Stalking's part of Backy Scanner's page (`backcord_core::stalking`), a
-//! port of Illegalcord's Stalker, laid out as Kamidere's dashboards: its
-//! hero and tags; Illegalcord's monitoring warning; Stalker's settings,
+//! Stalking's page (`backcord_core::stalking`), a port of a client mod's
+//! Stalker plug-in (credits in THIRD_PARTY.md), laid out as Backy's other
+//! pages: its hero and tags; the monitoring warning; Stalker's settings,
 //! each with its own words and default, and Open Stalking Folder; the
 //! targets, written as user ids apart by commas or chosen from a person's
 //! menu (Stalk and Unstalk); and the log viewer, its entries searched.
-//! Turning it on the first time asks first, with the same warning, as
-//! Illegalcord's activation warnings do.
+//! Turning it on the first time asks first, with the same warning.
 
 use backcord_core::{
     chat,
@@ -42,14 +41,14 @@ const EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 const TARGETS_FIELD: &str = "backy-stalking-targets";
 const SEARCH_FIELD: &str = "backy-stalking-search";
 
-/// Illegalcord's MonitoringLegalWarning, word for word: its title, and
-/// its two paragraphs.
+/// The monitoring warning, word for word as the plug-in it ports gives it
+/// (credits in THIRD_PARTY.md): its title, and its two paragraphs.
 pub const WARNING_TITLE: &str = "Authorized and responsible use only.";
 pub const WARNING: [&str; 2] = [
     "Use this plugin only with your own account and data or in an expressly authorized moderation, research, or security context. You are responsible for having any required lawful basis, consent or notice, minimizing what is collected, restricting access, and deleting local logs when they are no longer needed.",
     "Do not use it for stalking, harassment, intimidation, doxxing, unauthorized profiling, or monitoring communications you are not entitled to access. Local storage does not make unauthorized monitoring lawful. Nothing in this notice excludes liability that cannot be excluded under applicable law.",
 ];
-/// What Illegalcord's activation warning says of the API for Stalker.
+/// What the activation warning says of the API for Stalker.
 const API_RISK: &str = "This plugin is not flagged for bulk Discord API automation. The safety warning above still applies.";
 
 /// Stalking as the page shows it: the log as last read, its search, and
@@ -238,7 +237,7 @@ pub fn tell(app: &mut App) -> Task<Message> {
     Task::none()
 }
 
-/// Illegalcord's monitoring warning, as Kamidere's warning notice.
+/// The monitoring warning, as a warning notice.
 pub fn warning<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
     kit::warning(
         cx.look,
@@ -258,7 +257,7 @@ pub fn page<'a>(stalking: &'a Stalking, cx: Ctx<'a>) -> Vec<Element<'a, Message>
         kit::hero(
             cx.look,
             tr("Stalking"),
-            tr("Illegalcord's Stalker"),
+            tr("Presence alerts"),
             tr(
                 "Notifies you whenever a person you choose does something: comes online, changes status, starts an activity, joins or leaves voice. It only hears what Discord already sends BACKCORD and asks it for nothing; its logs stay on this computer.",
             ),
@@ -527,8 +526,7 @@ fn log<'a>(stalking: &'a Stalking, logging: bool, cx: Ctx<'a>) -> Element<'a, Me
     kit::panel(theme, body)
 }
 
-/// Asks before Stalking turns on the first time, as Illegalcord's
-/// activation warning: the monitoring warning, what it says of the API,
+/// Asks before Stalking turns on the first time: the monitoring warning, what it says of the API,
 /// Cancel and Enable.
 pub fn dialog<'a>(stalking: &'a Stalking, cx: Ctx<'a>) -> Option<Element<'a, Message>> {
     if !stalking.asking {
