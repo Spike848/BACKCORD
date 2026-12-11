@@ -225,6 +225,9 @@ fn context_larp_jokes_show_a_notice_and_send_nothing() {
             "Crucify User",
             "Skin User Alive",
             "Doxx User",
+            "Rape User",
+            "Impregnate User",
+            "Fuck User",
             "Exterminate User"
         ]
     );

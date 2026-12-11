@@ -69,7 +69,7 @@ later.
 | Recent Ban: `crates/backcord-discord/src/service/automate.rs`, `crates/backcord-iced/src/vc_tools.rs` | `src/testcordplugins/recentBan/` (RecentBan) | dot |
 | Share Ban Permission: `crates/backcord-discord/src/service/automate.rs`, `crates/backcord-iced/src/vc_tools.rs` | `src/testcordplugins/shareVCBan/` (ShareBanPerm) | dot |
 | Share Permissions: `crates/backcord-discord/src/service/automate.rs` | `src/testcordplugins/sharePerms/` (SharePerms) | Nightcord |
-| Context Larp: `crates/backcord-iced/src/larpcord.rs` (`joke_rows`) | `src/testcordplugins/contextlarp/` (ContextLarp), its non-sexual actions only | x2b |
+| Context Larp: `crates/backcord-iced/src/larpcord.rs` (`joke_rows`) | `src/testcordplugins/contextlarp/` (ContextLarp) | x2b |
 | Silent Edit: `crates/backcord-core/src/application/compose.rs` (`begin_silent_edit`) | `src/testcordplugins/silentEdit/` (SilentEdit) | Aurick, soriita (nnenaza), x2b |
 | Anti Antilog: `crates/backcord-core/src/discord_text/logger.rs` (`unscrubbed`) | `src/testcordplugins/antiAntilog/` (AntiAntilog) | x2b |
 

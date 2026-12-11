@@ -10535,7 +10535,7 @@ You're not in a voice channel.	Non sei in un canale vocale.
 You don't own this voice channel.	Questo canale vocale non è tuo.
 Nobody joined your voice channel since you came.	Nessuno è entrato nel tuo canale vocale da quando ci sei.
 Context Larp	Context Larp
-Adds joke roleplay actions to the menus of people and messages: Kill, Crucify, Skin Alive, Doxx and Exterminate. Each only shows a made-up notice here, as if it happened; nothing is sent to anyone.	Aggiunge ai menu delle persone e dei messaggi azioni di gioco di ruolo per scherzo: Uccidi, Crocifiggi, Scuoia vivo, Doxxa e Stermina. Ognuna mostra solo qui un avviso inventato, come se fosse successo; non viene inviato nulla a nessuno.
+Adds joke roleplay actions to the menus of people and messages: Kill, Crucify, Skin Alive, Doxx, Rape, Impregnate, Fuck and Exterminate. Each only shows a made-up notice here, as if it happened; nothing is sent to anyone.	Aggiunge ai menu delle persone e dei messaggi azioni di gioco di ruolo per scherzo: Uccidi, Crocifiggi, Scuoia vivo, Doxxa, Stupra, Ingravida, Scopa e Stermina. Ognuna mostra solo qui un avviso inventato, come se fosse successo; non viene inviato nulla a nessuno.
 Kill User	Uccidi utente
 Crucify User	Crocifiggi utente
 Skin User Alive	Scuoia vivo utente
@@ -10552,3 +10552,9 @@ Silent Edit can't resend a message's files.	Modifica silenziosa non può reinvia
 Anti Antilog	Anti Antilog
 With Message Logger: a message edited to hide what it said just before it's deleted, or emptied to a dot, is logged with what it said before, marked Hidden by an edit.	Con Message Logger: un messaggio modificato per nasconderne il contenuto appena prima di essere eliminato, o svuotato a un punto, viene registrato con ciò che diceva prima, segnato come Nascosto da una modifica.
 Hidden by an edit	Nascosto da una modifica
+Rape User	Stupra utente
+Impregnate User	Ingravida utente
+Fuck User	Scopa utente
+Raped {}	Hai stuprato {}
+Impregnated {}	Hai ingravidato {}
+Fucked {}	Hai scopato {}

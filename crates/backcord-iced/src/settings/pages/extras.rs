@@ -1723,7 +1723,7 @@ impl<'a> Page<'a> {
             ),
             self.plugin(
                 tr("Context Larp"),
-                tr("Adds joke roleplay actions to the menus of people and messages: Kill, Crucify, Skin Alive, Doxx and Exterminate. Each only shows a made-up notice here, as if it happened; nothing is sent to anyone."),
+                tr("Adds joke roleplay actions to the menus of people and messages: Kill, Crucify, Skin Alive, Doxx, Rape, Impregnate, Fuck and Exterminate. Each only shows a made-up notice here, as if it happened; nothing is sent to anyone."),
                 context_larp,
                 Pref::ContextLarp(!context_larp),
                 None,
