@@ -655,7 +655,14 @@ pub(crate) fn plate_picture<'a>(
         })
         .flatten();
     Some(match moving {
-        Some(moving) => moving.radius(radius).opacity(strength).into(),
+        // Looped, with its still until the first frame, which a plate's
+        // size has a thread of its own make: the plate never blinks out.
+        Some(moving) => moving
+            .forever()
+            .still(ctx.fit(picture, size.width as u32, size.height as u32, false))
+            .radius(radius)
+            .opacity(strength)
+            .into(),
         None => Element::from(
             Pic::new(
                 ctx.fit(picture, size.width as u32, size.height as u32, false)?,

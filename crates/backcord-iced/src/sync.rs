@@ -1448,7 +1448,23 @@ impl App {
         let urls = self.wanted();
         self.client.want_pictures(urls);
         self.icons_ahead();
+        self.effects_ahead();
         self.sync()
+    }
+
+    /// The layers of the profile effects the cards shown wear, to the disk
+    /// cache ahead, each once a session ([`crate::profile::Profiles::effect_layers_ahead`]).
+    fn effects_ahead(&mut self) {
+        let ahead: Vec<String> = self
+            .profiles
+            .effect_layers_ahead(self.client.state())
+            .into_iter()
+            .filter(|url| self.icons_ahead.insert(url.clone()))
+            .collect();
+        if !ahead.is_empty() {
+            self.client
+                .dispatch(backcord_core::application::Action::PrefetchPictures(ahead));
+        }
     }
 
     /// View Icons: the large avatar and banner of each profile shown,

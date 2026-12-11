@@ -725,6 +725,9 @@ pub(super) fn collectible(item: backcord_discord::wardrobe::Item) -> crate::chat
         name: item.name,
         picture: item.picture,
         frame: item.frame.iter().map(Into::into).collect(),
+        effect: item.effect.as_ref().map(|effect| {
+            crate::chat::ProfileEffect::marked(effect, crate::chat::PREVIEW_EFFECT_PICTURE)
+        }),
     }
 }
 

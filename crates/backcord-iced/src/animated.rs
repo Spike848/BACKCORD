@@ -219,6 +219,12 @@ impl Players {
         self.playing.borrow().is_empty()
     }
 
+    /// The moving pictures, by picture and size, the last view showed.
+    #[cfg(test)]
+    pub fn shown(&self) -> Vec<PlayKey> {
+        self.shown.borrow().iter().copied().collect()
+    }
+
     /// The pictures and sizes playing.
     #[cfg(test)]
     pub fn keys(&self) -> Vec<PlayKey> {
@@ -519,6 +525,91 @@ mod tests {
              after {after_redraws:.1} redraws/s, {after_cpu:.2}% of a core"
         );
         assert!(after_redraws <= 31.0);
+    }
+
+    /// An APNG as large as a Discord profile effect's layer, 450 by 880,
+    /// of `frames` frames at 12 a second, each its own, decoded to fit
+    /// `width` by `height`.
+    fn effect_layer(frames: u8, width: u32, height: u32) -> Arc<CorePicture> {
+        let (w, h) = (450u32, 880u32);
+        let mut data = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut data, w, h);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_animated(u32::from(frames), 0).unwrap();
+            let mut writer = encoder.write_header().unwrap();
+            for frame in 0..frames {
+                writer.set_frame_delay(83, 1000).unwrap();
+                let pixels: Vec<u8> = (0..w * h)
+                    .flat_map(|at| {
+                        let x = (at % w) as u8;
+                        [x.wrapping_add(frame * 4), (at / w) as u8, frame, 200]
+                    })
+                    .collect();
+                writer.write_image_data(&pixels).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        Arc::new(backcord_core::chat::decode_picture(&data, width, height).expect("decoded"))
+    }
+
+    /// Measures a profile effect's preview in the Shop's details (two
+    /// layers, 102 by 200) for `seconds`: as a profile card plays an
+    /// effect (decoded at 340 by 680, every frame decoded each pass) and as
+    /// the Shop does (decoded at 230 by 450, thrifty, later passes from the
+    /// reel); redraws a second and the CPU taken, decoding threads and all.
+    /// `cargo test -p backcord-iced --lib measure_shop_effect_preview -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measurement, which takes 20 seconds"]
+    fn measure_shop_effect_preview() {
+        let viewport = Rectangle::new(Point::ORIGIN, Size::new(1000.0, 1000.0));
+        let seconds = 10;
+        let run = |decoded: (u32, u32), thrifty: bool| {
+            let layers = [
+                effect_layer(60, decoded.0, decoded.1),
+                effect_layer(49, decoded.0, decoded.1),
+            ];
+            let players = Players::default();
+            let size = Size::new(102.0, 200.0);
+            players.begin();
+            let shown: Vec<Animated<'_>> = {
+                let _thrift = thrifty.then(|| players.thrifty(Duration::from_millis(33)));
+                layers
+                    .iter()
+                    .map(|layer| {
+                        players
+                            .animated(layer, size, Rectangle::with_size(size), false)
+                            .forever()
+                    })
+                    .collect()
+            };
+            players.end();
+            let cpu = cpu_ms();
+            let start = Instant::now();
+            let mut redraws = 0u32;
+            while start.elapsed() < Duration::from_secs(seconds) {
+                let now = Instant::now();
+                redraws += 1;
+                let next = shown
+                    .iter()
+                    .filter_map(|animated| animated.step(Point::ORIGIN, &viewport, now))
+                    .min()
+                    .unwrap_or(now + Duration::from_millis(100));
+                std::thread::sleep(next.saturating_duration_since(Instant::now()));
+            }
+            (
+                f64::from(redraws) / seconds as f64,
+                (cpu_ms() - cpu) as f64 / seconds as f64 / 10.0,
+            )
+        };
+        let (card_redraws, card_cpu) = run((340, 680), false);
+        let (shop_redraws, shop_cpu) = run((230, 450), true);
+        println!(
+            "effect preview: as a profile card plays it {card_redraws:.1} redraws/s, \
+             {card_cpu:.2}% of a core; as the Shop does {shop_redraws:.1} redraws/s, \
+             {shop_cpu:.2}% of a core"
+        );
+        assert!(shop_redraws <= 13.0, "12 frames a second, the two together");
     }
 
     /// In the Shop (a view that asks for thrift), a card's preview that

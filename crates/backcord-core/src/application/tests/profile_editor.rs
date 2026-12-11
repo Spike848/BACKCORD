@@ -855,6 +855,7 @@ fn a_collectible_worn_shows_in_the_editor_and_whats_written_stays() {
             name: "Wisp".into(),
             picture: Some("wisp.png".into()),
             frame: Vec::new(),
+            effect: None,
         }],
         shop: Vec::new(),
     }));

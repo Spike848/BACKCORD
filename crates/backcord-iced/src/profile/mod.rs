@@ -12,6 +12,7 @@
 pub(crate) mod activity;
 pub mod body;
 mod cosmetic;
+pub(crate) use cosmetic::{cycle_time, layer_shown, next_change};
 pub mod editor;
 mod full;
 pub mod look;

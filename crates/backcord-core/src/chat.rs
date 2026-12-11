@@ -1236,6 +1236,11 @@ pub fn moving_banner(url: &str) -> Option<String> {
 /// card's size rather than an avatar's.
 pub const EFFECT_PICTURE: &str = "#effect";
 
+/// Marks the address of a profile effect's picture as the Shop previews
+/// it, at most a couple of hundred pixels tall: it decodes at half the
+/// size Discord makes it, rather than a profile card's or a collectible's.
+pub const PREVIEW_EFFECT_PICTURE: &str = "#effect-preview";
+
 /// Marks the address of a picture View Icons shows large, which decodes at
 /// its own size rather than an avatar's.
 pub const VIEW_PICTURE: &str = "#view";
@@ -1243,7 +1248,16 @@ pub const VIEW_PICTURE: &str = "#view";
 #[cfg(feature = "discord")]
 impl From<&backcord_discord::profile_effect::Effect> for ProfileEffect {
     fn from(effect: &backcord_discord::profile_effect::Effect) -> Self {
-        let marked = |src: &str| format!("{src}{EFFECT_PICTURE}");
+        Self::marked(effect, EFFECT_PICTURE)
+    }
+}
+
+#[cfg(feature = "discord")]
+impl ProfileEffect {
+    /// `effect`, its pictures' addresses marked with `mark`, which says
+    /// the size they decode at.
+    pub(crate) fn marked(effect: &backcord_discord::profile_effect::Effect, mark: &str) -> Self {
+        let marked = |src: &str| format!("{src}{mark}");
         Self {
             sku: effect.sku.clone(),
             still: effect.still.as_deref().map(marked),
@@ -1438,6 +1452,10 @@ pub struct Collectible {
     pub picture: Option<String>,
     /// A frame's layers, which draw it whole.
     pub frame: Vec<ProfileFrameLayer>,
+    /// A profile effect's layers, which play it as the Shop previews it,
+    /// their pictures marked [`PREVIEW_EFFECT_PICTURE`]: its picture is a
+    /// still.
+    pub effect: Option<ProfileEffect>,
 }
 
 /// One of this account's badges, or one it could earn, as the profile
@@ -9862,5 +9880,85 @@ mod split_tests {
             "more than ten parts"
         );
         let _ = std::fs::remove_dir_all(&folder);
+    }
+}
+
+/// The moving pictures Discord's Shop plays decode as animations, with
+/// their frames' times and how often they play: a decoration's or a
+/// nameplate's APNG, a profile effect's layer that plays once, and a
+/// bundle's WebM, its alpha kept.
+#[cfg(test)]
+mod shop_picture_tests {
+    use super::*;
+
+    /// An APNG `width` by `height` of `frames` frames, each `delay` ms,
+    /// played `plays` times (none: for ever), each frame a shade of its own.
+    fn apng(width: u32, height: u32, frames: u8, delay: u16, plays: u32) -> Vec<u8> {
+        let mut data = Vec::new();
+        let mut encoder = png::Encoder::new(&mut data, width, height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_animated(u32::from(frames), plays).unwrap();
+        let mut writer = encoder.write_header().unwrap();
+        for frame in 0..frames {
+            writer.set_frame_delay(delay, 1000).unwrap();
+            let shade = [frame * 40, 0, 0, 255];
+            let pixels: Vec<u8> = shade
+                .iter()
+                .copied()
+                .cycle()
+                .take(width as usize * height as usize * 4)
+                .collect();
+            writer.write_image_data(&pixels).unwrap();
+        }
+        writer.finish().unwrap();
+        data
+    }
+
+    #[test]
+    fn a_nameplates_apng_plays_its_frames_at_their_times_for_ever() {
+        // As Discord's: 448 by 84, 24 frames a second, looping.
+        let data = apng(448, 84, 4, 42, 0);
+        let picture = decode_picture(&data, 448, 160).expect("decoded");
+        assert_eq!((picture.width, picture.height), (448, 84));
+        let animation = picture.animation.as_ref().expect("it moves");
+        assert_eq!(animation.delays, [42, 42, 42, 42]);
+        assert_eq!(animation.plays, 0, "for ever");
+        let frames: Vec<Vec<u8>> = picture.frames().collect();
+        assert_eq!(frames.len(), 4);
+        assert_eq!(frames[3][0], 120, "each frame its own");
+        // A second pass decodes the same frames again.
+        assert_eq!(picture.frames().collect::<Vec<_>>(), frames);
+    }
+
+    #[test]
+    fn an_effects_layer_that_plays_once_says_so_and_shrinks_to_its_room() {
+        // As Discord's: 450 by 880, 12 frames a second, played once.
+        let data = apng(450, 880, 3, 83, 1);
+        let picture = decode_picture(&data, 230, 450).expect("decoded");
+        assert_eq!((picture.width, picture.height), (230, 450));
+        let animation = picture.animation.as_ref().expect("it moves");
+        assert_eq!(animation.delays, [83, 83, 83]);
+        assert_eq!(animation.plays, 1);
+        assert!(
+            picture.frames().all(|frame| frame.len() == 230 * 450 * 4),
+            "each frame at the picture's size"
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "discord")]
+    fn a_bundles_webm_moves_and_keeps_its_alpha() {
+        let data = include_bytes!("../../../testing/fixtures/gif-vp9-alpha.webm");
+        let picture = decode_picture(data, 448, 160).expect("decoded");
+        let animation = picture.animation.as_ref().expect("it moves");
+        assert_eq!(animation.format, AnimationFormat::Video);
+        assert!(animation.delays.len() > 1 && animation.delays.iter().all(|delay| *delay > 0));
+        let width = picture.width as usize;
+        let alpha = |x: usize| picture.rgba[(9 * width + x) * 4 + 3];
+        assert!(
+            alpha(4) < 8 && alpha(width - 4) > 247,
+            "transparent where it is"
+        );
+        assert!(picture.frames().count() > 1);
     }
 }
