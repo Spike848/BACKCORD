@@ -306,6 +306,86 @@ fn merge_profile(
     }
 }
 
+/// What an export read in gave: its members, as [`scan`] takes them, and
+/// how many had a profile whose mutuals were kept.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Imported {
+    pub members: Vec<Member>,
+    pub profiles: usize,
+}
+
+/// Reads a Member Export file's JSON, as Member Export writes it
+/// (`tool_plugins.rs`): each member's id, names, avatar, bot and server,
+/// and, when Include profiles fetched their profile, the servers (`mutual_servers`,
+/// by id) and friends (`mutual_friends`) they share with this account,
+/// which are kept as a profile opened's are. `servers` names the servers
+/// this account knows, by id; `friends` are its friends. It asks Discord
+/// for nothing.
+pub fn import(
+    text: &str,
+    servers: &HashMap<String, String>,
+    friends: &std::collections::HashSet<String>,
+) -> Result<Imported, String> {
+    let list: Vec<serde_json::Value> =
+        serde_json::from_str(text).map_err(|error| format!("not a Member Export file: {error}"))?;
+    let named = |id: &str| -> (String, String) {
+        let name = servers.get(id).cloned().unwrap_or_else(|| id.to_owned());
+        (id.to_owned(), name)
+    };
+    let mut imported = Imported::default();
+    for entry in &list {
+        let Some(id) = entry["id"].as_str().filter(|id| id.parse::<u64>().is_ok()) else {
+            continue;
+        };
+        let guild = entry["server_id"].as_str().unwrap_or_default().to_owned();
+        // A server this account doesn't know is left out, as a kept
+        // profile's is.
+        let mutual_servers: Vec<(String, String)> = entry["mutual_servers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|server| server.as_str())
+            .filter(|server| servers.contains_key(*server))
+            .map(named)
+            .collect();
+        let mutual_friends: Vec<(String, String)> = entry["mutual_friends"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|friend| {
+                let id = friend["id"].as_str()?;
+                Some((
+                    id.to_owned(),
+                    friend["name"].as_str().unwrap_or(id).to_owned(),
+                ))
+            })
+            .collect();
+        // A member whose profile didn't come has neither: nothing known.
+        if entry["mutual_servers"].is_array() || entry["mutual_friends"].is_array() {
+            learn(id, mutual_servers, mutual_friends);
+            imported.profiles += 1;
+        }
+        let name = entry["display_name"]
+            .as_str()
+            .or_else(|| entry["username"].as_str())
+            .unwrap_or(id)
+            .to_owned();
+        imported.members.push(Member {
+            id: id.to_owned(),
+            servers: (!guild.is_empty())
+                .then(|| named(&guild))
+                .into_iter()
+                .collect(),
+            guild,
+            name,
+            avatar: entry["avatar"].as_str().map(str::to_owned),
+            bot: entry["bot"].as_bool().unwrap_or(false),
+            friend: friends.contains(id),
+        });
+    }
+    Ok(imported)
+}
+
 /// The runs, the newest first.
 pub fn runs() -> Vec<Run> {
     with(|kept| kept.runs.iter().rev().cloned().collect())
@@ -516,6 +596,56 @@ mod tests {
             [("10".to_owned(), "Test".to_owned())],
             "a server this account doesn't know is left out"
         );
+    }
+
+    /// A Member Export file read in: its members join a scan, and what
+    /// their profiles said is kept as an opened profile's is.
+    #[test]
+    fn an_export_read_in_feeds_the_scan() {
+        let servers = HashMap::from([
+            ("710".to_owned(), "Test".to_owned()),
+            ("720".to_owned(), "Other".to_owned()),
+        ]);
+        let friends = std::collections::HashSet::from(["7003".to_owned()]);
+        let export = serde_json::json!([
+            { "id": "7001", "username": "ann", "display_name": "Ann", "bot": false,
+              "avatar": "https://cdn.discordapp.com/a.png", "server_id": "710",
+              "mutual_servers": ["710", "720", "999"], "mutual_friends": [] },
+            { "id": "7002", "username": "bo", "display_name": null, "bot": false,
+              "server_id": "710", "mutual_servers": ["710"],
+              "mutual_friends": [{ "id": "9", "name": "Nia" }] },
+            { "id": "7003", "username": "cy", "bot": false, "server_id": "710" },
+            { "id": "not a user" }
+        ])
+        .to_string();
+        let imported = import(&export, &servers, &friends).expect("read");
+        assert_eq!(imported.profiles, 2);
+        let ids: Vec<&str> = imported
+            .members
+            .iter()
+            .map(|member| member.id.as_str())
+            .collect();
+        assert_eq!(ids, ["7001", "7002", "7003"]);
+        assert_eq!(
+            imported.members[1].name, "bo",
+            "the username without a name"
+        );
+        assert!(imported.members[2].friend);
+        let found =
+            with_learned(|learned| scan(imported.members.clone(), learned, Options::default()));
+        let ann = found.iter().find(|found| found.id == "7001").expect("Ann");
+        assert_eq!(
+            ann.servers,
+            ["Test", "Other"],
+            "the unknown server left out"
+        );
+        let bo = found.iter().find(|found| found.id == "7002").expect("Bo");
+        assert_eq!(bo.friends.as_deref(), Some(&["Nia".to_owned()][..]));
+        assert!(
+            found.iter().all(|found| found.id != "7003"),
+            "nothing shared"
+        );
+        assert!(import("not json", &servers, &friends).is_err());
     }
 
     #[test]

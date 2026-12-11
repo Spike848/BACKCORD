@@ -1,8 +1,10 @@
-//! Backy Scanner's Presence Lab and Mutual Scanner, from what the core
-//! already holds: someone's name and avatar by id, the people the lab's
-//! picker offers, and the members of the servers chosen with what they
-//! share with this account. Neither asks Discord for anything by itself;
-//! a match's Load profile opens that one profile, as clicking a name does.
+//! Backy Presence Lab and Backy Scanner, from what the core already holds:
+//! someone's name and avatar by id, the people the lab's picker offers,
+//! and the members of the servers chosen with what they share with this
+//! account, or those of a Member Export file read in. Neither asks Discord
+//! for anything by itself; a match's Load profile opens that one profile,
+//! as clicking a name does, and Export and analyse runs Member Export's own
+//! profile requests, started by the user's click.
 
 use super::*;
 
@@ -159,7 +161,7 @@ impl Application {
         )
     }
 
-    /// Mutual Scanner: the members BACKCORD holds of `servers` (the
+    /// Backy Scanner: the members BACKCORD holds of `servers` (the
     /// window's server ids) who share more with this account, as
     /// [`crate::mutual_scanner::scan`] picks them, and the servers'
     /// names. It reads the cache alone.
@@ -169,7 +171,22 @@ impl Application {
         servers: &[String],
         options: crate::mutual_scanner::Options,
     ) -> (Vec<crate::mutual_scanner::Match>, Vec<String>) {
-        use crate::mutual_scanner::{self, Member};
+        use crate::mutual_scanner;
+        let (members, scanned) = self.mutual_members(servers);
+        let found =
+            mutual_scanner::with_learned(|learned| mutual_scanner::scan(members, learned, options));
+        (found, scanned)
+    }
+
+    /// The members BACKCORD holds of `servers` (the window's server ids),
+    /// each once, as a scan takes them, and the servers' names. It reads
+    /// the cache alone.
+    #[cfg(feature = "discord")]
+    pub fn mutual_members(
+        &self,
+        servers: &[String],
+    ) -> (Vec<crate::mutual_scanner::Member>, Vec<String>) {
+        use crate::mutual_scanner::Member;
         let Some(snapshot) = self.discord.as_ref() else {
             return Default::default();
         };
@@ -228,14 +245,84 @@ impl Application {
                 })
                 .collect()
         };
-        let found =
-            mutual_scanner::with_learned(|learned| mutual_scanner::scan(members, learned, options));
         let scanned = guilds
             .iter()
             .filter_map(|guild| named.get(guild))
             .map(|name| (*name).to_owned())
             .collect();
-        (found, scanned)
+        (members, scanned)
+    }
+
+    /// Backy Scanner's Export and analyse: the members BACKCORD holds of
+    /// `server` (the window's id) as Member Export lists a member list's,
+    /// its Discord id and its name; none for a server it doesn't know.
+    #[cfg(feature = "discord")]
+    pub fn mutual_export(&self, server: &str) -> Option<(String, String, Vec<ChatMember>)> {
+        let guild = discord::parse_server(server)?.to_owned();
+        let (members, names) = self.mutual_members(&[server.to_owned()]);
+        let place = names.into_iter().next()?;
+        let members = members
+            .into_iter()
+            .map(|member| ChatMember {
+                bot: member.bot,
+                id: member.id,
+                name: member.name,
+                username: None,
+                role: crate::chat::Role::Member,
+                avatar: member.avatar,
+                decoration: None,
+                nameplate: None,
+                style: None,
+                group: None,
+                presence: None,
+                color: None,
+                activity: None,
+                activities: Default::default(),
+                roles: Default::default(),
+                timed_out_until: None,
+                tag: None,
+                group_icon: None,
+                role_icon: None,
+                boosting_since: None,
+            })
+            .collect();
+        Some((guild, place, members))
+    }
+
+    /// Backy Scanner reads in a Member Export file (`text`, its JSON):
+    /// its members and what their profiles said, as
+    /// [`crate::mutual_scanner::import`] does, and the matches among them
+    /// as [`crate::mutual_scanner::scan`] picks them. It asks Discord for
+    /// nothing.
+    #[cfg(feature = "discord")]
+    pub fn mutual_import(
+        &self,
+        text: &str,
+        options: crate::mutual_scanner::Options,
+    ) -> Result<
+        (
+            crate::mutual_scanner::Imported,
+            Vec<crate::mutual_scanner::Match>,
+        ),
+        String,
+    > {
+        use crate::mutual_scanner;
+        let (servers, friends) = match self.discord.as_ref() {
+            Some(snapshot) => (
+                snapshot
+                    .servers
+                    .iter()
+                    .map(|marked| (marked.server.id.clone(), marked.server.name.clone()))
+                    .collect(),
+                snapshot.friends.iter().cloned().collect(),
+            ),
+            None => Default::default(),
+        };
+        let imported = mutual_scanner::import(text, &servers, &friends)?;
+        let found = mutual_scanner::with_learned(|learned| {
+            mutual_scanner::scan(imported.members.clone(), learned, options)
+        });
+        Ok((imported, found))
     }
 }
 

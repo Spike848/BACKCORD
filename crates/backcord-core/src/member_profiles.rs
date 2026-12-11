@@ -1,7 +1,9 @@
 //! Member Export's Include profiles: each exported member's profile asked
 //! of Discord, one after another, through the account's API (which waits
-//! out Discord's rate limits), for their bio and badges; with how far it
-//! got, and Stop.
+//! out Discord's rate limits), for their bio and badges, and the servers
+//! and friends they share with this account that the same answer gives;
+//! with how far it got, and Stop. Backy Scanner's Export and analyse runs
+//! the same export.
 
 use std::{
     collections::HashMap,
@@ -15,11 +17,15 @@ use serde_json::Value;
 
 use crate::activity_host::{api, on_runtime};
 
-/// A member's bio and badges, by the badges' descriptions.
+/// A member's bio and badges, by the badges' descriptions; and what they
+/// share with this account, as the same answer says: the servers, by id,
+/// and the friends, by id and name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Profile {
     pub bio: String,
     pub badges: Vec<String>,
+    pub mutual_servers: Vec<String>,
+    pub mutual_friends: Vec<(String, String)>,
 }
 
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -57,7 +63,29 @@ pub fn read(profile: &Value) -> Profile {
                 .collect()
         })
         .unwrap_or_default();
-    Profile { bio, badges }
+    let list = |key: &str| profile[key].as_array().cloned().unwrap_or_default();
+    let mutual_servers = list("mutual_guilds")
+        .iter()
+        .filter_map(|guild| guild["id"].as_str())
+        .map(str::to_owned)
+        .collect();
+    let mutual_friends = list("mutual_friends")
+        .iter()
+        .filter_map(|friend| {
+            let id = friend["id"].as_str()?;
+            let name = friend["global_name"]
+                .as_str()
+                .or_else(|| friend["username"].as_str())
+                .unwrap_or(id);
+            Some((id.to_owned(), name.to_owned()))
+        })
+        .collect();
+    Profile {
+        bio,
+        badges,
+        mutual_servers,
+        mutual_friends,
+    }
 }
 
 /// The profiles of `users`, in `guild` when there's one, until done or
@@ -101,6 +129,11 @@ mod tests {
             "badges": [
                 { "id": "hypesquad_house_1", "description": "HypeSquad Bravery" },
                 { "id": "premium" }
+            ],
+            "mutual_guilds": [{ "id": "10", "nick": null }, { "id": "20" }],
+            "mutual_friends": [
+                { "id": "5", "username": "eve", "global_name": "Eve" },
+                { "id": "6", "username": "gus" }
             ]
         });
         assert_eq!(
@@ -108,6 +141,8 @@ mod tests {
             Profile {
                 bio: "hello".into(),
                 badges: vec!["HypeSquad Bravery".into(), "premium".into()],
+                mutual_servers: vec!["10".into(), "20".into()],
+                mutual_friends: vec![("5".into(), "Eve".into()), ("6".into(), "gus".into())],
             }
         );
         assert_eq!(read(&json!({})), Profile::default());

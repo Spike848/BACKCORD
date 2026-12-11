@@ -10269,7 +10269,7 @@ Backy Send Trail	Backy Send Trail
 Mutual Scanner	Mutual Scanner
 Scan cached members	Analizza i membri in cache
 Lists the members of the servers you choose who share mutual friends or other servers with you.	Elenca i membri dei server che scegli che hanno amici in comune o altri server in comune con te.
-It only uses people BACKCORD has already loaded: the member lists you opened, your friends and the profiles you opened. It asks Discord for nothing, and gets fuller as you open more profiles.	Usa solo le persone che BACKCORD ha già caricato: gli elenchi dei membri che hai aperto, i tuoi amici e i profili che hai aperto. Non chiede nulla a Discord, e si arricchisce man mano che apri altri profili.
+Refresh from cache only uses people BACKCORD has already loaded: the member lists you opened, your friends and the profiles you opened, and asks Discord for nothing. Export and analyse runs Member Export on a chosen server: it asks for each member's profile, one after another, then reads the file in. Import an export reads in one made before.	Aggiorna dalla cache usa solo le persone che BACKCORD ha già caricato: le liste dei membri che hai aperto, i tuoi amici e i profili che hai aperto, e non chiede nulla a Discord. Esporta e analizza esegue Member Export su un server scelto: chiede il profilo di ogni membro, uno dopo l'altro, poi legge il file. Importa un'esportazione legge una fatta in precedenza.
 No Discord servers yet.	Ancora nessun server Discord.
 Include bots	Includi i bot
 Skip existing friends	Salta chi è già amico
@@ -10501,3 +10501,8 @@ This plugin is not flagged for bulk Discord API automation. The safety warning a
 {} started hanging out in {}	{} ha iniziato a passare il tempo in {}
 Presence alerts	Avvisi di presenza
 Protections that apply to BACKCORD. BACKCORD has no browser inside, so browser fingerprint protections aren't needed, and Security's Use a proxy is its proxy.	Le protezioni che valgono per BACKCORD. BACKCORD non contiene un browser, quindi le protezioni contro l'impronta del browser non servono, e il suo proxy è Usa un proxy di Sicurezza.
+Export and analyse	Esporta e analizza
+Import an export…	Importa un'esportazione…
+Import an export	Importa un'esportazione
+Read {} members, {} with their profiles.	Letti {} membri, {} con il loro profilo.
+Couldn't read the export: {}	Impossibile leggere l'esportazione: {}

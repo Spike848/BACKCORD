@@ -1772,9 +1772,10 @@ tool's own name (Mutual Scanner, Presence Lab, Send Trail). Each is off
 unless turned on, works only from what Discord already sends this client in
 normal use and keeps what it finds on this computer, sealed for the login;
 nothing is uploaded. None makes a request of its own: no member list
-request, no cache warmup, no loop over members' profiles. The one request
-on the pages is Backy Scanner's **Load profile**, one profile, made by the
-user's click.
+request, no cache warmup. The requests on the pages are Backy Scanner's,
+each made by the user's click: **Load profile**, one profile, and
+**Export and analyse**, Member Export's own profile requests for a chosen
+server.
 
 Each page is a dashboard (`backy/kit.rs`) in the theme's colours alone: a
 hero card with Backy's mark (his 48-pixel drawing in the accent), its
@@ -1838,6 +1839,24 @@ the list made again with no run kept. **Run history**: each run (when,
 servers, matches), searched by server. **Profile cache**: what each
 profile said, searched by name or id. Runs and what profiles said live in
 `discord-mutual-scanner.json`.
+
+Backy Scanner also drives Member Export (`settings/pages/tool_plugins.rs`).
+A chosen server's **Export and analyse** takes the members BACKCORD holds
+of it (`Application::mutual_export`, the scan's own list) and runs Member
+Export's Include profiles on them: `member_profiles::fetch`, one profile
+after another through the account's API, which waits out Discord's limits,
+with its progress ("Profiles: N of M") and Stop on the page. The same
+answer's `mutual_guilds` and `mutual_friends` are kept with each profile,
+and Member Export's JSON gains `server_id`, `mutual_servers` (ids) and
+`mutual_friends` (id and name; null for a member whose profile didn't
+come); its CSV gains `server_id` and `mutual_servers`. Once the profiles
+are in, the export's JSON is read back in (`mutual_scanner::import`, through
+`Application::mutual_import`): what each profile said is kept as an opened
+profile's is, the members are scanned, a run is kept under the server's
+name, and the file is then saved as Member Export saves it. **Import an
+export…** reads in a Member Export JSON file made before the same way, its
+run kept under the file's name. The matches of an export read in are made
+again as profiles say more, until the next Refresh from cache.
 
 ### Stalking
 

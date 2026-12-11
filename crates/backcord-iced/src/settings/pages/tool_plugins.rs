@@ -650,28 +650,33 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
                 .map(|room| room.name.clone())
                 .unwrap_or_default();
             let members = members.to_vec();
+            let guild = backcord_core::discord::parse_room(&room)
+                .map(|(guild, _)| guild.to_owned())
+                .filter(|guild| guild.bytes().all(|b| b.is_ascii_digit()));
             if !with_profiles {
                 return Task::done(Message::ToolJob(Job::SaveMembers(Box::new(MembersOut {
                     members,
                     place,
                     profiles: None,
+                    guild,
                 }))));
             }
-            let guild = backcord_core::discord::parse_room(&room)
-                .map(|(guild, _)| guild.to_owned())
-                .filter(|guild| guild.bytes().all(|b| b.is_ascii_digit()));
             let users: Vec<String> = members
                 .iter()
                 .filter(|member| !member.bot)
                 .map(|member| member.id.clone())
                 .collect();
-            Task::perform(member_profiles::fetch(users, guild), move |profiles| {
-                Message::ToolJob(Job::SaveMembers(Box::new(MembersOut {
-                    members,
-                    place,
-                    profiles: Some(profiles),
-                })))
-            })
+            Task::perform(
+                member_profiles::fetch(users, guild.clone()),
+                move |profiles| {
+                    Message::ToolJob(Job::SaveMembers(Box::new(MembersOut {
+                        members,
+                        place,
+                        profiles: Some(profiles),
+                        guild,
+                    })))
+                },
+            )
         }
         Job::StopProfiles => {
             member_profiles::stop();
@@ -679,13 +684,9 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
         }
         Job::Progress => Task::none(),
         Job::SaveMembers(out) => {
-            let MembersOut {
-                members,
-                place,
-                profiles,
-            } = *out;
-            let json = members_json(&members, profiles.as_ref());
-            let csv = members_csv(&members, profiles.as_ref());
+            let json = out.json();
+            let csv = members_csv(&out.members, out.profiles.as_ref(), out.guild.as_deref());
+            let MembersOut { members, place, .. } = *out;
             let count = members.len();
             Task::perform(
                 async move {
@@ -903,22 +904,55 @@ fn file_safe(name: &str) -> String {
 }
 
 /// Member Export's members, with their profiles when Include profiles
-/// asked for them, to save.
+/// asked for them, and their server's id, to save.
 #[derive(Clone, Debug)]
 pub struct MembersOut {
     members: Vec<backcord_core::chat::ChatMember>,
     place: String,
     profiles: Option<HashMap<String, member_profiles::Profile>>,
+    guild: Option<String>,
 }
 
-/// What Member Export saves of each member: with `profiles`, their bio
-/// and badges too.
+impl MembersOut {
+    /// `members` of `place`, the server `guild`, with their `profiles`, as
+    /// Backy Scanner's Export and analyse hands them over.
+    pub fn new(
+        members: Vec<backcord_core::chat::ChatMember>,
+        place: String,
+        profiles: Option<HashMap<String, member_profiles::Profile>>,
+        guild: Option<String>,
+    ) -> Self {
+        Self {
+            members,
+            place,
+            profiles,
+            guild,
+        }
+    }
+
+    /// Where they're from: the channel's or server's name.
+    pub fn place(&self) -> &str {
+        &self.place
+    }
+
+    /// The JSON file Member Export saves of them, which Backy Scanner reads
+    /// back in.
+    pub fn json(&self) -> String {
+        members_json(&self.members, self.profiles.as_ref(), self.guild.as_deref())
+    }
+}
+
+/// What Member Export saves of each member, with its server's id: with
+/// `profiles`, their bio and badges too, and the servers (by id) and
+/// friends (id and name) they share with this account.
 fn member_fields(
     member: &backcord_core::chat::ChatMember,
     profiles: Option<&HashMap<String, member_profiles::Profile>>,
+    guild: Option<&str>,
 ) -> serde_json::Value {
     let mut fields = serde_json::json!({
         "id": member.id,
+        "server_id": guild,
         "username": member.username,
         "display_name": member.name,
         "bot": member.bot,
@@ -940,6 +974,17 @@ fn member_fields(
                 .map(|profile| profile.badges.clone())
                 .unwrap_or_default()
         );
+        // Null for a member whose profile didn't come: nothing known, not
+        // nothing shared.
+        fields["mutual_servers"] =
+            serde_json::json!(profile.map(|profile| &profile.mutual_servers));
+        fields["mutual_friends"] = serde_json::json!(profile.map(|profile| {
+            profile
+                .mutual_friends
+                .iter()
+                .map(|(id, name)| serde_json::json!({ "id": id, "name": name }))
+                .collect::<Vec<_>>()
+        }));
     }
     fields
 }
@@ -947,10 +992,11 @@ fn member_fields(
 fn members_json(
     members: &[backcord_core::chat::ChatMember],
     profiles: Option<&HashMap<String, member_profiles::Profile>>,
+    guild: Option<&str>,
 ) -> String {
     let list: Vec<serde_json::Value> = members
         .iter()
-        .map(|member| member_fields(member, profiles))
+        .map(|member| member_fields(member, profiles, guild))
         .collect();
     serde_json::to_string_pretty(&list).unwrap_or_default()
 }
@@ -958,9 +1004,11 @@ fn members_json(
 fn members_csv(
     members: &[backcord_core::chat::ChatMember],
     profiles: Option<&HashMap<String, member_profiles::Profile>>,
+    guild: Option<&str>,
 ) -> String {
     let mut columns = vec![
         "id",
+        "server_id",
         "username",
         "display_name",
         "bot",
@@ -972,12 +1020,12 @@ fn members_csv(
         "boosting_since",
     ];
     if profiles.is_some() {
-        columns.extend(["bio", "badges"]);
+        columns.extend(["bio", "badges", "mutual_servers"]);
     }
     let mut csv = columns.join(",");
     csv.push('\n');
     for member in members {
-        let fields = member_fields(member, profiles);
+        let fields = member_fields(member, profiles, guild);
         let line: Vec<String> = columns
             .iter()
             .map(|column| csv_cell(&fields[*column]))
@@ -1702,11 +1750,11 @@ mod tests {
         assert_eq!(csv_cell(&serde_json::json!(["1", "2"])), "1 2");
         assert_eq!(csv_cell(&serde_json::Value::Null), "");
         assert_eq!(csv_cell(&serde_json::json!(false)), "false");
-        assert!(members_csv(&[], None).starts_with("id,username,display_name"));
+        assert!(members_csv(&[], None, None).starts_with("id,server_id,username,display_name"));
         assert!(
-            members_csv(&[], Some(&HashMap::new()))
+            members_csv(&[], Some(&HashMap::new()), None)
                 .trim_end()
-                .ends_with("bio,badges")
+                .ends_with("bio,badges,mutual_servers")
         );
         assert_eq!(file_safe("général chat!"), "général-chat");
     }

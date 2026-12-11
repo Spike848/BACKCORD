@@ -10,6 +10,7 @@
 
 use backcord_core::{
     application::Action,
+    member_profiles,
     mutual_scanner::{self, Match, Options, Run},
 };
 use backcord_iced_kit::i18n::{t, tr};
@@ -32,7 +33,7 @@ use crate::{
     form::{self, switch},
     layout::Prefs,
     pictures::Icon,
-    settings::Event as SettingsEvent,
+    settings::{Event as SettingsEvent, ToolJob as Job, tool_plugins::MembersOut},
 };
 
 /// The most matches, and profiles kept, the page shows.
@@ -92,6 +93,12 @@ pub struct Mutual {
     pub cache_query: String,
     /// The profile cache, newest first, as last read.
     cache: Vec<Cached>,
+    /// The members of the last export read in, which the matches are
+    /// made again from as profiles say more; none after a refresh from
+    /// the cache.
+    imported: Vec<mutual_scanner::Member>,
+    /// What the last export read in, or Export and analyse, said.
+    pub note: Option<String>,
 }
 
 impl Mutual {
@@ -186,6 +193,17 @@ pub enum Event {
     ClearServers,
     RunsQuery(String),
     CacheQuery(String),
+    /// A chosen server's Export and analyse, by the window's id: Member
+    /// Export's export of its members with their profiles, then read in.
+    ExportAnalyse(String),
+    /// The export done: read in, then saved as Member Export saves it.
+    Exported(Box<MembersOut>),
+    /// Stop, while the export asks for profiles.
+    StopExport,
+    /// Import an export…: a Member Export file to pick, and what was in
+    /// it (none when none was picked).
+    Import,
+    Imported(Option<(String, String)>),
 }
 
 fn message(event: Event) -> Message {
@@ -237,6 +255,8 @@ pub fn update(mutual: &mut Mutual, event: Event, cx: &mut Cx<'_>) -> Task<Messag
             let Some((found, scanned)) = scan(cx) else {
                 return Task::none();
             };
+            mutual.imported.clear();
+            mutual.note = None;
             mutual_scanner::note_run(Run {
                 at: backcord_core::clock::now_ms(),
                 servers: scanned.clone(),
@@ -280,6 +300,59 @@ pub fn update(mutual: &mut Mutual, event: Event, cx: &mut Cx<'_>) -> Task<Messag
         }
         Event::RunsQuery(query) => mutual.runs_query = query,
         Event::CacheQuery(query) => mutual.cache_query = query,
+        Event::ExportAnalyse(server) => {
+            if !cx.layout.prefs.mutual_scanner.unwrap_or(false)
+                || member_profiles::progress().is_some()
+            {
+                return Task::none();
+            }
+            let Some((guild, place, members)) = cx.client.app.mutual_export(&server) else {
+                return Task::none();
+            };
+            // Member Export's own profile requests: one after another,
+            // waiting out Discord's limits, with its progress and Stop.
+            let users: Vec<String> = members
+                .iter()
+                .filter(|member| !member.bot)
+                .map(|member| member.id.clone())
+                .collect();
+            mutual.note = None;
+            return Task::perform(
+                member_profiles::fetch(users, Some(guild.clone())),
+                move |profiles| {
+                    message(Event::Exported(Box::new(MembersOut::new(
+                        members,
+                        place,
+                        Some(profiles),
+                        Some(guild),
+                    ))))
+                },
+            );
+        }
+        Event::Exported(out) => {
+            let label = out.place().to_owned();
+            analyse(mutual, &out.json(), label, cx);
+            mutual.fresh();
+            // Saved as Member Export saves it, the file chosen.
+            return Task::done(Message::ToolJob(Job::SaveMembers(out)));
+        }
+        Event::StopExport => member_profiles::stop(),
+        Event::Import => {
+            return Task::perform(
+                async {
+                    let file = rfd::AsyncFileDialog::new()
+                        .set_title(tr("Import an export"))
+                        .add_filter("JSON", &["json"])
+                        .pick_file()
+                        .await?;
+                    let text = String::from_utf8_lossy(&file.read().await).into_owned();
+                    Some((file.file_name(), text))
+                },
+                |picked| message(Event::Imported(picked)),
+            );
+        }
+        Event::Imported(Some((name, text))) => analyse(mutual, &text, name, cx),
+        Event::Imported(None) => {}
     }
     mutual.fresh();
     if mutual.tab == Tab::Cache {
@@ -288,14 +361,45 @@ pub fn update(mutual: &mut Mutual, event: Event, cx: &mut Cx<'_>) -> Task<Messag
     Task::none()
 }
 
+/// Reads in a Member Export file's JSON: its members and what their
+/// profiles said join the scanner, the matches among them show, and a run
+/// is kept under `label` (the server exported, or the file); or what was
+/// wrong with it.
+fn analyse(mutual: &mut Mutual, text: &str, label: String, cx: &Cx<'_>) {
+    match cx.client.app.mutual_import(text, options(&cx.layout.prefs)) {
+        Ok((imported, found)) => {
+            mutual_scanner::note_run(Run {
+                at: backcord_core::clock::now_ms(),
+                servers: vec![label.clone()],
+                matches: found.len(),
+            });
+            mutual.note = Some(t(format!(
+                "Read {} members, {} with their profiles.",
+                imported.members.len(),
+                imported.profiles
+            )));
+            mutual.imported = imported.members;
+            mutual.found = found;
+            mutual.scanned = Some(vec![label]);
+            mutual.tab = Tab::Matches;
+        }
+        Err(why) => mutual.note = Some(t(format!("Couldn't read the export: {why}"))),
+    }
+}
+
 /// The page's look for changes: what's kept read again, and as a profile
-/// opened says more, the matches shown made again from the cache, with no
-/// run kept.
+/// opened says more, the matches shown made again from the cache, or from
+/// the export read in, with no run kept.
 pub fn tick(mutual: &mut Mutual, cx: &Cx<'_>) {
     if !mutual.fresh() {
         return;
     }
-    if mutual.scanned.is_some()
+    if !mutual.imported.is_empty() {
+        let options = options(&cx.layout.prefs);
+        mutual.found = mutual_scanner::with_learned(|learned| {
+            mutual_scanner::scan(mutual.imported.clone(), learned, options)
+        });
+    } else if mutual.scanned.is_some()
         && let Some((found, scanned)) = scan(cx)
     {
         mutual.found = found;
@@ -349,7 +453,7 @@ pub fn page<'a>(mutual: &'a Mutual, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
         kit::notice(
             look,
             tr(
-                "It only uses people BACKCORD has already loaded: the member lists you opened, your friends and the profiles you opened. It asks Discord for nothing, and gets fuller as you open more profiles.",
+                "Refresh from cache only uses people BACKCORD has already loaded: the member lists you opened, your friends and the profiles you opened, and asks Discord for nothing. Export and analyse runs Member Export on a chosen server: it asks for each member's profile, one after another, then reads the file in. Import an export reads in one made before.",
             ),
         ),
         scope(mutual, cx),
@@ -422,10 +526,43 @@ fn scope<'a>(mutual: &'a Mutual, cx: Ctx<'a>) -> Element<'a, Message> {
             tr("Broaden the search."),
         ));
     }
+    let on = cx.layout.prefs.mutual_scanner.unwrap_or(false);
+    let exporting = member_profiles::progress();
+    if let Some((done, total)) = exporting {
+        body = body.push(
+            row![
+                text(t(format!("Profiles: {done} of {total}")))
+                    .size(13)
+                    .color(theme.secondary)
+                    .width(Length::Fill),
+                action(
+                    theme,
+                    tr("Stop"),
+                    Kind::Danger,
+                    Some(message(Event::StopExport))
+                )
+                .small(),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        );
+    }
     let mut list = column![].spacing(4);
     for server in shown {
         let picked = chosen.contains(&server.id);
-        list = list.push(kit::pressable(
+        // A chosen server's Export and analyse, while it's on and no
+        // export runs.
+        let export = picked.then(|| {
+            action(
+                theme,
+                tr("Export and analyse"),
+                Kind::Plain,
+                (on && exporting.is_none())
+                    .then(|| message(Event::ExportAnalyse(server.id.clone()))),
+            )
+            .small()
+        });
+        let pick = kit::pressable(
             theme,
             row![
                 cx.look.checkbox(picked, false),
@@ -449,7 +586,14 @@ fn scope<'a>(mutual: &'a Mutual, cx: Ctx<'a>) -> Element<'a, Message> {
             .spacing(10)
             .align_y(Alignment::Center),
             setting(Setting::MutualServer(server.id.clone())),
-        ));
+        );
+        list = list.push(match export {
+            Some(export) => row![pick, export]
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .into(),
+            None => pick,
+        });
     }
     kit::panel(theme, body.push(list))
 }
@@ -501,12 +645,22 @@ fn live<'a>(mutual: &'a Mutual, cx: Ctx<'a>) -> Element<'a, Message> {
                 tr("Refresh from cache"),
                 (on && !prefs.mutual_scanner_servers.is_empty()).then(|| message(Event::Refresh)),
             ),
+            action(
+                theme,
+                tr("Import an export…"),
+                Kind::Plain,
+                Some(message(Event::Import)),
+            )
+            .small(),
             iced::widget::Space::new().width(Length::Fill),
             action(theme, tr("Clear scanner data"), Kind::Danger, clear).small(),
         ]
         .spacing(10)
         .align_y(Alignment::Center),
     );
+    if let Some(note) = &mutual.note {
+        body = body.push(form::note(theme, note.clone()));
+    }
     if mutual.clearing {
         body = body.push(form::note_in(
             tr("Forget the runs and what opened profiles said? Nothing changes on Discord."),

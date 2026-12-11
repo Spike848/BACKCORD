@@ -744,6 +744,131 @@ fn stalking_asks_first_then_stalks_from_the_menu_and_tells_without_asking_discor
     assert!(app.client.sent.is_empty(), "nothing asked of Discord");
 }
 
+/// Backy Scanner's Export and analyse runs Member Export's export of a
+/// chosen server (its profile requests, then its file) and reads the
+/// export back in; Import an export reads in one made before. Both feed
+/// the scanner, and the matches made again as profiles say more.
+#[test]
+fn backy_scanner_reads_member_exports_in() {
+    use crate::backy::MutualEvent as Mutual;
+    use backcord_core::member_profiles::Profile;
+    use std::collections::HashMap;
+
+    let (mut app, _folder) = preview();
+    linked(&mut app);
+    open(&mut app, Section::BackyScanner);
+    let server = test_server(&app);
+    let mutual = |app: &App| {
+        let backy = &app.win.settings.get().expect("Settings open").backy;
+        (
+            backy
+                .mutual
+                .found
+                .iter()
+                .map(|found| found.name.clone())
+                .collect::<Vec<_>>(),
+            backy.mutual.note.clone(),
+        )
+    };
+    // Off, or the server not chosen, there's no Export and analyse.
+    assert!(!shows(&app, "Export and analyse"));
+    set(&mut app, Setting::Mutual(true));
+    set(&mut app, Setting::MutualServer(server.clone()));
+    assert!(shows(&app, "Export and analyse"));
+    app.client.sent.clear();
+    backy(
+        &mut app,
+        Event::Mutual(Mutual::ExportAnalyse(server.clone())),
+    );
+    assert!(
+        app.client.sent.is_empty(),
+        "the export's own requests, none of the window's"
+    );
+
+    // What the export's profile requests brought: Ivo, a member too here,
+    // shares a friend.
+    let (guild, place, mut members) = app.client.app.mutual_export(&server).expect("Test");
+    assert_eq!((guild.as_str(), place.as_str()), ("10", "Test"));
+    assert!(
+        members.iter().any(|member| member.name == "Hal"),
+        "the members held"
+    );
+    let mut ivo = members[0].clone();
+    (ivo.id, ivo.name) = ("8803".into(), "Ivo".into());
+    members.push(ivo);
+    let ivos = Profile {
+        mutual_friends: vec![("4".into(), "Dave".into())],
+        ..Profile::default()
+    };
+    let out = crate::settings::tool_plugins::MembersOut::new(
+        members,
+        place,
+        Some(HashMap::from([("8803".to_owned(), ivos)])),
+        Some(guild),
+    );
+    let written: serde_json::Value =
+        serde_json::from_str(&out.json()).expect("Member Export's JSON");
+    let find = |id: &str| {
+        written
+            .as_array()
+            .and_then(|list| list.iter().find(|member| member["id"] == id))
+            .cloned()
+            .expect("in the file")
+    };
+    assert_eq!(find("8803")["server_id"], "10");
+    assert_eq!(find("8803")["mutual_friends"][0]["name"], "Dave");
+    assert!(
+        find("7")["mutual_friends"].is_null(),
+        "Hal's profile didn't come"
+    );
+    backy(&mut app, Event::Mutual(Mutual::Exported(Box::new(out))));
+    let (found, note) = mutual(&app);
+    assert!(found.contains(&"Ivo".to_owned()), "{found:?}");
+    assert!(note.is_some_and(|note| note.contains("with their profiles")));
+    let runs = app.win.settings.get().unwrap().backy.mutual.runs();
+    assert_eq!(runs[0].servers, ["Test"]);
+
+    // An export made before, picked: its members join the scan.
+    let before = serde_json::json!([
+        { "id": "8801", "display_name": "Ivy", "bot": false, "server_id": "10",
+          "mutual_servers": [], "mutual_friends": [{ "id": "4", "name": "Dave" }] },
+        { "id": "8802", "display_name": "Jo", "bot": false, "server_id": "10",
+          "mutual_servers": [], "mutual_friends": [] }
+    ])
+    .to_string();
+    backy(
+        &mut app,
+        Event::Mutual(Mutual::Imported(Some(("members-test.json".into(), before)))),
+    );
+    let (found, _) = mutual(&app);
+    assert_eq!(found, ["Ivy"], "Jo shares nothing");
+    let runs = app.win.settings.get().unwrap().backy.mutual.runs();
+    assert_eq!(runs[0].servers, ["members-test.json"]);
+    // Jo's profile, opened later, says more: the matches are made again.
+    backcord_core::mutual_scanner::learn("8802", Vec::new(), vec![("3".into(), "Cara".into())]);
+    backy(&mut app, Event::Tick);
+    assert_eq!(mutual(&app).0, ["Ivy", "Jo"]);
+    // A file that isn't an export says so.
+    backy(
+        &mut app,
+        Event::Mutual(Mutual::Imported(Some((
+            "notes.json".into(),
+            "hello".into(),
+        )))),
+    );
+    assert!(
+        mutual(&app)
+            .1
+            .is_some_and(|note| note.starts_with("Couldn't read the export"))
+    );
+    assert!(
+        app.client
+            .sent
+            .iter()
+            .all(|command| matches!(command, Command::Discord(DiscordCommand::Pictures(_))))
+    );
+}
+
 /// Backy Scanner's and Stalking's pages drawn in the dark theme and the
 /// light one, to the folder `BACKCORD_FREE_LAYOUT_SNAPS` names, to look at;
 /// nothing without it.
