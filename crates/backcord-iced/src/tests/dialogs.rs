@@ -356,7 +356,7 @@ fn the_account_popover_shows_the_accounts_own_card_while_open() {
             id: "42".into(),
             name: "Alice".into(),
             tag: Some(ServerTag {
-                text: "YAP".into(),
+                text: "BKC".into(),
                 badge: None,
                 guild: None,
             }),
@@ -371,7 +371,7 @@ fn the_account_popover_shows_the_accounts_own_card_while_open() {
     let _ = app.update(Message::Status(StatusEvent::Toggle));
     assert!(app.profiles.account.is_some());
     // The server tag beside the name, and the game played, as Discord's.
-    assert!(shows(&app, "YAP"));
+    assert!(shows(&app, "BKC"));
     assert!(shows(&app, "Playing") && shows(&app, "Factorio"));
     assert!(shows(&app, "2 hr 5 min") || shows(&app, "2 hr 4 min"));
     assert!(

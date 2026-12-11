@@ -676,7 +676,7 @@ mod tests {
     fn the_install_decides_who_updates() {
         let manager = |exe| classify(exe, false, false).manager();
         assert_eq!(
-            classify("/tmp/.mount_Yap/usr/bin/backcord", true, false),
+            classify("/tmp/.mount_Bkc/usr/bin/backcord", true, false),
             Source::AppImage
         );
         assert_eq!(

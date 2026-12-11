@@ -1,7 +1,7 @@
 # The tray
 
 Closing the window leaves BACKCORD running in the system tray: the session, a call, notifications, ringing and sounds go on. The
-tray icon is BACKCORD's logo in Yap's marigold, with a red dot cut into its
+tray icon is BACKCORD's logo in marigold, with a red dot cut into its
 corner while a mention or a DM waits unread, as Discord counts them. Like
 Discord's own tray icons, it shows a red disc with Discord's headphones
 struck through instead while deafened, or its microphone struck through

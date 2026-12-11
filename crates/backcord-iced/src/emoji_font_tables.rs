@@ -444,7 +444,7 @@ fn os2(advance: i16, glyphs: &[(char, Vec<u8>)]) -> Vec<u8> {
     put32(&mut out, 1 << (60 - 32));
     put32(&mut out, 1 << (90 - 64));
     put32(&mut out, 0);
-    out.extend_from_slice(b"YAPF");
+    out.extend_from_slice(b"BKCD");
     // Regular, and the typographic metrics are the ones to use.
     put16(&mut out, 0x0040 | 0x0080);
     let first = glyphs
