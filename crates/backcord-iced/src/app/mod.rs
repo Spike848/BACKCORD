@@ -51,6 +51,9 @@ pub struct Pointed {
     pub clip: Option<String>,
     /// A product's card in the Shop, by SKU, which plays its preview.
     pub shop: Option<String>,
+    /// When the Shop's profile effect previews began to play, the card's
+    /// pointed at and the open details'.
+    pub shop_effect: crate::shop::EffectClock,
 }
 
 /// Nothing has this id: focusing it takes the keys from every field, as a
@@ -977,12 +980,45 @@ impl App {
                 crate::report::update(event, &mut cx)
             }
             Message::Shop(crate::shop::Event::Point(sku, entered)) => {
-                point(&mut self.pointed.shop, sku, entered);
-                self.ask()
+                point(&mut self.pointed.shop, sku.clone(), entered);
+                // The core keeps the moving pictures of the card pointed at
+                // while it plays.
+                self.client
+                    .dispatch(backcord_core::application::Action::Shop(
+                        backcord_core::application::ShopInput::Point(self.pointed.shop.clone()),
+                    ));
+                self.dirty = true;
+                let plays = crate::pictures::plays(self);
+                let tick = crate::shop::point_effect(
+                    &mut self.pointed.shop_effect,
+                    self.client.state(),
+                    &sku,
+                    entered,
+                    plays,
+                );
+                Task::batch([self.ask(), tick])
+            }
+            Message::Shop(crate::shop::Event::EffectTick(generation)) => {
+                let plays = crate::pictures::plays(self);
+                crate::shop::effect_tick(
+                    &mut self.pointed.shop_effect,
+                    self.client.state(),
+                    plays,
+                    generation,
+                )
             }
             Message::Shop(event) => {
-                let mut cx = crate::ctx::cx!(self);
-                crate::shop::update(event, &mut cx)
+                let task = {
+                    let mut cx = crate::ctx::cx!(self);
+                    crate::shop::update(event, &mut cx)
+                };
+                let plays = crate::pictures::plays(self);
+                let tick = crate::shop::sync_dialog(
+                    &mut self.pointed.shop_effect,
+                    self.client.state(),
+                    plays,
+                );
+                Task::batch([task, tick])
             }
             Message::Frames(clip_time) => crate::call::stage::frames_found(self, clip_time),
             Message::Call(event) => crate::call::update(self, event),

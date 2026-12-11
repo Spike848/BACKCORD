@@ -304,3 +304,212 @@ fn the_checkouts_italian_stays_inside_it_as_narrow_as_it_goes() {
     let spilt = spilling(&mut ui, area);
     assert!(spilt.is_empty(), "{spilt:#?}");
 }
+
+/// A moving picture: hello.gif, decoded `width` by `height` at most.
+fn moving_picture(width: u32, height: u32) -> Arc<Picture> {
+    let gif = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../testing/fixtures/gifs/hello.gif"
+    );
+    Arc::new(
+        backcord_core::chat::decode_picture_at(std::path::Path::new(gif), width, height)
+            .expect("decoded"),
+    )
+}
+
+/// Whether the last view showed `picture` playing.
+fn playing(app: &App, picture: &Arc<Picture>) -> bool {
+    let at = Arc::as_ptr(picture) as usize;
+    app.win
+        .pictures
+        .players
+        .shown()
+        .iter()
+        .any(|key| key.0 == at)
+}
+
+/// A profile effect's thumbnail is a still: its preview plays the effect's
+/// layers instead, each from its start for its duration, while its card is
+/// pointed at, with a tick only when a layer shows or goes; none plays and
+/// no tick is asked once the Shop closes.
+#[test]
+fn a_profile_effects_preview_plays_its_layers_while_pointed_at() {
+    use backcord_core::chat::{EffectLayer, ProfileEffect};
+    const THUMB: &str = "https://cdn.discordapp.com/media/v1/collectibles-shop/thumb";
+    const INTRO: &str =
+        "https://cdn.discordapp.com/media/v1/collectibles-shop/intro#effect-preview";
+    const LOOP: &str = "https://cdn.discordapp.com/media/v1/collectibles-shop/loop#effect-preview";
+    let (mut app, _folder) = shop();
+    let layer = |src: &str, start, looped| EffectLayer {
+        src: src.into(),
+        x: 0,
+        y: 0,
+        start,
+        duration: 1000,
+        looped,
+        loop_delay: 500,
+    };
+    change(&mut app, |state| {
+        let catalog = state.shop.catalog.value.as_mut().expect("the preview's");
+        let glitter = catalog
+            .categories
+            .iter_mut()
+            .flat_map(|category| category.products.iter_mut())
+            .find(|product| product.sku == "21")
+            .expect("Glitter");
+        glitter.items[0].picture = Some(THUMB.into());
+        glitter.items[0].effect = Some(ProfileEffect {
+            sku: "21".into(),
+            still: None,
+            layers: vec![layer(INTRO, 0, false), layer(LOOP, 1500, true)],
+        });
+    });
+    let intro = moving_picture(90, 176);
+    for (url, picture) in [
+        (
+            THUMB,
+            Arc::new(Picture {
+                width: 90,
+                height: 176,
+                rgba: Pixels::new(90, 176, vec![90; 90 * 176 * 4]),
+                ..Default::default()
+            }),
+        ),
+        (INTRO, intro.clone()),
+        (LOOP, moving_picture(90, 176)),
+    ] {
+        app.client.apply(Event::Picture {
+            url: url.into(),
+            picture,
+        });
+    }
+    let _ = app.sync();
+    // At rest, its still: nothing plays, no clock runs.
+    let _ = shows(&app, "Glitter");
+    assert!(!playing(&app, &intro));
+    assert!(!app.pointed.shop_effect.running());
+    // Pointed at: its layers are asked for and kept while it plays, its
+    // first plays, and a tick falls due as it goes, at 1001 ms.
+    let _ = app.update(Message::Shop(crate::shop::Event::Point("21".into(), true)));
+    assert!(
+        crate::shop::pictures(app.ctx())
+            .iter()
+            .any(|url| url == LOOP)
+    );
+    assert!(
+        app.client
+            .state()
+            .shop
+            .pictures(true)
+            .any(|url| url == LOOP)
+    );
+    let _ = shows(&app, "Glitter");
+    assert!(playing(&app, &intro), "its first layer plays");
+    let generation = app.pointed.shop_effect.generation();
+    let wait = crate::shop::next_tick(
+        &mut app.pointed.shop_effect,
+        app.client.state(),
+        true,
+        generation,
+        std::time::Instant::now(),
+    )
+    .expect("a tick as its first layer goes");
+    assert!(
+        wait <= std::time::Duration::from_millis(1001) && wait.as_millis() > 800,
+        "{wait:?}"
+    );
+    assert_eq!(
+        crate::shop::next_tick(
+            &mut app.pointed.shop_effect,
+            app.client.state(),
+            true,
+            generation - 1,
+            std::time::Instant::now(),
+        ),
+        None,
+        "an older tick does nothing"
+    );
+    assert_eq!(
+        crate::shop::next_tick(
+            &mut app.pointed.shop_effect,
+            app.client.state(),
+            false,
+            generation,
+            std::time::Instant::now(),
+        ),
+        None,
+        "no tick while pictures don't play"
+    );
+    // The Shop closes with the card still pointed at: its clock stops, no
+    // tick is asked, nothing plays.
+    app.client.dispatch(Action::OpenDmScreen(DmScreen::Friends));
+    let _ = app.sync();
+    assert_eq!(
+        crate::shop::next_tick(
+            &mut app.pointed.shop_effect,
+            app.client.state(),
+            true,
+            generation,
+            std::time::Instant::now(),
+        ),
+        None
+    );
+    assert!(!app.pointed.shop_effect.running());
+    let _ = shows(&app, "Friends");
+    assert!(!playing(&app, &intro));
+}
+
+/// The details of a profile effect play it as soon as they open, and stop
+/// with them.
+#[test]
+fn an_effects_details_play_it_until_they_close() {
+    use backcord_core::chat::{EffectLayer, ProfileEffect};
+    const LAYER: &str = "https://cdn.discordapp.com/media/v1/collectibles-shop/l#effect-preview";
+    let (mut app, _folder) = shop();
+    change(&mut app, |state| {
+        let catalog = state.shop.catalog.value.as_mut().expect("the preview's");
+        let glitter = catalog.categories[1]
+            .products
+            .iter_mut()
+            .find(|product| product.sku == "21")
+            .expect("Glitter");
+        glitter.items[0].picture =
+            Some("https://cdn.discordapp.com/media/v1/collectibles-shop/t".into());
+        glitter.items[0].effect = Some(ProfileEffect {
+            sku: "21".into(),
+            still: None,
+            layers: vec![EffectLayer {
+                src: LAYER.into(),
+                x: 0,
+                y: 0,
+                start: 0,
+                duration: 2000,
+                looped: true,
+                loop_delay: 1000,
+            }],
+        });
+    });
+    let layer = moving_picture(90, 176);
+    for (url, picture) in [
+        (
+            "https://cdn.discordapp.com/media/v1/collectibles-shop/t",
+            moving_picture(90, 176),
+        ),
+        (LAYER, layer.clone()),
+    ] {
+        app.client.apply(Event::Picture {
+            url: url.into(),
+            picture,
+        });
+    }
+    let _ = app.update(Message::Shop(crate::shop::Event::Input(
+        ShopInput::Details(Some("21".into())),
+    )));
+    assert!(app.pointed.shop_effect.running(), "its clock runs");
+    let _ = shows(&app, "Glitter");
+    assert!(playing(&app, &layer), "its layer plays");
+    let _ = app.update(Message::Shop(crate::shop::Event::Input(
+        ShopInput::Details(None),
+    )));
+    assert!(!app.pointed.shop_effect.running(), "and stops");
+}

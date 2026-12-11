@@ -39,6 +39,7 @@ fn product(sku: &str, kind: ShopKind, name: &str, euros: u64, orbs: Option<u64>)
                 name: name.into(),
                 picture: None,
                 frame: Vec::new(),
+                effect: None,
             })
             .into_iter()
             .collect(),
@@ -538,6 +539,7 @@ fn a_product_plays_the_moving_version_of_its_preview() {
             name: "Thing".into(),
             picture: Some(picture.into()),
             frame: Vec::new(),
+            effect: None,
         }];
         found
     };
@@ -561,31 +563,63 @@ fn a_product_plays_the_moving_version_of_its_preview() {
             "https://cdn.discordapp.com/avatar-decoration-presets/a_1.png?size=256&passthrough=true"
         )
     );
-    let effect = with_item(
+    // An effect's thumbnail is a still (Discord's are PNGs of one frame):
+    // its layers play it.
+    let mut effect = with_item(
         ShopKind::Effect,
         CollectibleKind::Effect,
         "https://x/thumb.png",
     );
+    assert_eq!(effect.moving_picture(), None);
+    assert_eq!(effect.effect(), None, "none without layers");
+    let layer = |src: &str| crate::chat::EffectLayer {
+        src: src.into(),
+        x: 0,
+        y: 0,
+        start: 0,
+        duration: 5000,
+        looped: false,
+        loop_delay: 0,
+    };
+    effect.items[0].effect = Some(crate::chat::ProfileEffect {
+        sku: "1".into(),
+        still: None,
+        layers: vec![
+            layer("https://x/a#effect-preview"),
+            layer("https://x/b#effect-preview"),
+        ],
+    });
     assert_eq!(
-        effect.moving_picture().as_deref(),
-        Some("https://x/thumb.png"),
-        "an effect's thumbnail is an APNG"
+        effect.moving_pictures(),
+        ["https://x/a#effect-preview", "https://x/b#effect-preview"]
     );
+    assert_eq!(effect.effect().unwrap().layers.len(), 2);
     let frame = with_item(
         ShopKind::Frame,
         CollectibleKind::Frame,
         &format!("{cdn}/1/9/static"),
     );
     assert_eq!(frame.moving_picture(), None, "a frame's layers are stills");
-    let mut bundle = product("2", ShopKind::Bundle, "Pack", 99, None);
-    bundle.picture = Some("https://x/b.png".into());
-    bundle.animated = Some("https://x/b-moving.png".into());
-    assert_eq!(
-        bundle.moving_picture().as_deref(),
-        Some("https://x/b-moving.png")
+    // A bundle shows its own art, as Discord's Shop does, and plays its
+    // video (a WebM, which decodes as a moving picture), rather than its
+    // first item's.
+    let mut bundle = with_item(
+        ShopKind::Bundle,
+        CollectibleKind::Decoration,
+        &format!("{cdn}/1/static"),
     );
+    bundle.picture = Some("https://x/b.png".into());
+    bundle.animated = Some("https://x/b.webm".into());
+    assert_eq!(bundle.preview_picture(), Some("https://x/b.png"));
+    assert_eq!(bundle.moving_pictures(), ["https://x/b.webm"]);
     bundle.animated = None;
     assert_eq!(bundle.moving_picture(), None);
+    bundle.picture = None;
+    assert_eq!(
+        bundle.moving_picture(),
+        Some(format!("{cdn}/1/animated")),
+        "without art of its own, its first item's"
+    );
 }
 
 /// Every product's picture stays while the Shop shows, past the trim of
@@ -604,6 +638,7 @@ fn the_shops_pictures_stay_while_it_shows_and_go_as_it_closes() {
         name: "Gold".into(),
         picture: Some(frame.into()),
         frame: Vec::new(),
+        effect: None,
     }];
     catalog.categories[1].products.push(framed);
     let mut app = connected();
@@ -633,4 +668,114 @@ fn the_shops_pictures_stay_while_it_shows_and_go_as_it_closes() {
         assert!(!app.state.pictures.contains_key(url), "{url} goes");
         assert!(!app.picture_requested(url), "{url} is asked for again");
     }
+}
+
+/// A catalog whose products' previews move, `count` decorations after the
+/// preview's.
+fn moving_catalog(count: usize) -> ShopCatalog {
+    let mut found = catalog();
+    found.categories[1].products.extend(
+        (0..count)
+            .map(|index| product(&format!("9{index}"), ShopKind::Decoration, "More", 99, None)),
+    );
+    for product in found
+        .categories
+        .iter_mut()
+        .flat_map(|category| &mut category.products)
+    {
+        let sku = product.sku.clone();
+        if let Some(item) = product.items.first_mut() {
+            item.picture = Some(format!(
+                "https://cdn.discordapp.com/media/v1/collectibles-shop/{sku}/static"
+            ));
+        }
+    }
+    found
+}
+
+/// As the Shop shows, the moving pictures of its first cards, in its order,
+/// go to the disk cache ahead, behind what's shown and not into memory,
+/// each once a session; so a card pointed at plays at once. Not while it
+/// doesn't show.
+#[test]
+fn the_first_cards_moving_pictures_go_to_the_disk_cache_ahead_once() {
+    use crate::application::shop::PRECACHED_MOVING;
+    let mut app = connected();
+    app.dispatch(Action::OpenDmScreen(DmScreen::Shop));
+    let effects = app.apply(Event::Shop(ShopAnswer::Loaded(Ok(moving_catalog(40)))));
+    let urls = prefetched(&effects).expect("moving pictures fetched ahead");
+    assert_eq!(
+        urls.len(),
+        PRECACHED_MOVING - 1,
+        "the first screen's, but the bundle's, which has no moving art"
+    );
+    assert!(urls[0].ends_with("/11/animated"), "{}", urls[0]);
+    assert!(urls.iter().all(|url| url.ends_with("/animated")));
+    assert!(!app.picture_requested(&urls[0]), "not into memory");
+    // Asked again, nothing new: each goes once.
+    assert_eq!(
+        prefetched(&input(&mut app, ShopInput::Search(String::new()))),
+        None
+    );
+    // Another order shows other cards first: theirs go.
+    let effects = input(&mut app, ShopInput::Sort(ShopSort::PriceHigh));
+    let more = prefetched(&effects)
+        .map(<[String]>::to_vec)
+        .unwrap_or_default();
+    assert!(more.iter().all(|url| !urls.contains(url)));
+    // Closed, it sends nothing ahead.
+    app.dispatch(Action::OpenDmScreen(DmScreen::Friends));
+    assert_eq!(
+        prefetched(&input(&mut app, ShopInput::Sort(ShopSort::PriceLow))),
+        None
+    );
+}
+
+/// The moving picture of a card pointed at, or of the open details, stays
+/// past the trim of pictures off screen while it plays, so it doesn't stop
+/// to be fetched again; it's an ordinary picture once it doesn't.
+#[test]
+fn a_playing_previews_moving_picture_stays_while_it_plays() {
+    let mut app = connected();
+    app.dispatch(Action::OpenDmScreen(DmScreen::Shop));
+    app.apply(Event::Shop(ShopAnswer::Loaded(Ok(moving_catalog(0)))));
+    let moving = "https://cdn.discordapp.com/media/v1/collectibles-shop/22/animated";
+    assert!(!app.state.shop.pictures(true).any(|url| url == moving));
+    input(&mut app, ShopInput::Point(Some("22".into())));
+    assert!(
+        app.state.shop.pictures(true).any(|url| url == moving),
+        "pointed at"
+    );
+    for url in std::iter::once(moving.to_owned())
+        .chain((0..=KEPT_PICTURES).map(|index| format!("{index}.png")))
+    {
+        app.requested_pictures.insert(url.clone());
+        app.apply(Event::Picture {
+            url,
+            picture: Arc::new(Picture::default()),
+        });
+    }
+    assert!(
+        app.state.pictures.contains_key(moving),
+        "kept through the trim"
+    );
+    assert!(!app.state.pictures.contains_key("0.png"), "the trim ran");
+    input(&mut app, ShopInput::Point(None));
+    assert!(!app.state.shop.pictures(true).any(|url| url == moving));
+    // The details play it too.
+    input(&mut app, ShopInput::Details(Some("22".into())));
+    assert!(
+        app.state.shop.pictures(true).any(|url| url == moving),
+        "in the details"
+    );
+    assert!(!app.state.shop.pictures(false).any(|url| url == moving));
+}
+
+/// The preview's Shop sends nothing ahead: it has no Discord.
+#[test]
+fn the_previews_shop_sends_no_moving_pictures_ahead() {
+    let mut app = connected();
+    app.state.preview = true;
+    let effects = app.dispatch(Action::OpenDmScreen(DmScreen::Shop));
+    assert_eq!(prefetched(&effects), None);
 }

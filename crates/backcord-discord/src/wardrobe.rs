@@ -62,6 +62,8 @@ pub struct Item {
     pub picture: Option<String>,
     /// A frame's layers, the back ones first, which draw it whole.
     pub frame: Vec<crate::profile::FrameLayer>,
+    /// A profile effect's layers, which play it: its thumbnail is a still.
+    pub effect: Option<crate::profile_effect::Effect>,
 }
 
 /// The items of the products in an answer from
@@ -144,11 +146,30 @@ fn walk(product: &Value, found: &mut Vec<Item>) {
                 .as_array()
                 .map(|layers| crate::profile::layers_of(sku, layers))
                 .unwrap_or_default(),
+            effect: (kind == Kind::Effect)
+                .then(|| effect_of(sku, item))
+                .flatten(),
         });
     }
     for variant in product["variants"].as_array().into_iter().flatten() {
         walk(variant, found);
     }
+}
+
+/// An effect item's layers, as Discord's client plays it over a profile,
+/// each layer's first picture where it has several to pick from; none for
+/// one without layers.
+fn effect_of(sku: &str, item: &Value) -> Option<crate::profile_effect::Effect> {
+    let effects = item["effects"]
+        .as_array()
+        .filter(|effects| !effects.is_empty())?;
+    let still = crate::profile_effect::still_of(
+        item["staticFrameSrc"].as_str(),
+        item["reducedMotionSrc"].as_str(),
+        item["thumbnailPreviewSrc"].as_str(),
+    );
+    let effect = crate::profile_effect::Kept::read(effects, still).effect(sku, 0);
+    (!effect.layers.is_empty()).then_some(effect)
 }
 
 /// Each SKU once, the first found.
@@ -200,6 +221,53 @@ mod tests {
         assert_eq!(items[1].picture.as_deref(), Some("https://x/s.png"));
         assert_eq!(items[3].product, "5");
         assert_eq!(items[3].frame.len(), 1, "a frame keeps its layers");
+        assert_eq!(items[1].effect, None, "an effect without layers");
+    }
+
+    /// A profile effect's thumbnail is a still: what plays it are its
+    /// layers, each from its start for its duration, looping after its
+    /// delay, as the catalog gives them.
+    #[test]
+    fn an_effect_keeps_the_layers_that_play_it() {
+        let answer = json!([{"sku_id": "7", "name": "Snowed In", "items": [{
+            "type": 1, "sku_id": "7",
+            "thumbnailPreviewSrc": "https://x/thumb",
+            "reducedMotionSrc": "https://x/reduced",
+            "effects": [
+                {"src": "https://x/loop", "loop": true, "duration": 4083, "start": 6000,
+                 "loopDelay": 3500, "zIndex": 101, "randomizedSources": []},
+                {"src": "https://x/intro", "loop": false, "duration": 5000, "start": 0,
+                 "loopDelay": 0, "zIndex": 100, "randomizedSources": []},
+            ]}]},
+            {"sku_id": "8", "name": "Plate", "items": [{"type": 2, "sku_id": "8",
+                "effects": [{"src": "https://x/no"}]}]},
+        ]);
+        let items = owned(&answer);
+        let effect = items[0].effect.as_ref().expect("its layers");
+        let layers: Vec<_> = effect
+            .layers
+            .iter()
+            .map(|layer| {
+                (
+                    layer.src.as_str(),
+                    layer.start,
+                    layer.duration,
+                    layer.looped,
+                    layer.loop_delay,
+                )
+            })
+            .collect();
+        assert_eq!(
+            layers,
+            [
+                ("https://x/intro", 0, 5000, false, 0),
+                ("https://x/loop", 6000, 4083, true, 3500),
+            ],
+            "the lowest first"
+        );
+        assert_eq!(effect.still.as_deref(), Some("https://x/reduced"));
+        assert_eq!(items[0].picture.as_deref(), Some("https://x/thumb"));
+        assert_eq!(items[1].effect, None, "only an effect plays layers");
     }
 
     #[test]

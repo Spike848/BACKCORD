@@ -1408,7 +1408,11 @@ impl<'a> crate::ctx::Ctx<'a> {
                 .then(|| self.moving(&looks::animated_url(decoration), square, at, false))
                 .flatten();
             if let Some(moving) = moving {
-                layers = layers.push(moving.opacity(opacity));
+                // Looped, as Discord's client loops a decoration, with its
+                // still until the first frame: a large one's comes from a
+                // thread of its own, and the decoration would blink out.
+                let still = self.picture(decoration, side as u32, side as u32, false);
+                layers = layers.push(moving.forever().still(still).opacity(opacity));
             } else if let Some(still) = self.picture(decoration, side as u32, side as u32, false) {
                 layers = layers.push(Pic::new(still, square).at(at).opacity(opacity));
             }

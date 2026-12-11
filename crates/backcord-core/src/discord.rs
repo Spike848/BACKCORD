@@ -175,6 +175,12 @@ const PICTURE_SIZE: u32 = 128;
 /// 448x84 or 672x126, is shrunk to the smaller, twice a row's height.
 #[cfg(feature = "discord")]
 const COLLECTIBLE_SIZE: (u32, u32) = (448, 160);
+/// The most a profile effect's layer is decoded at as the Shop previews
+/// it ([`chat::PREVIEW_EFFECT_PICTURE`]): half Discord's 450 by 880, as
+/// sharp as the details' 200 pixels tall need, and a quarter of a card's
+/// [`EFFECT_SIZE`] to decode and keep.
+#[cfg(feature = "discord")]
+const PREVIEW_EFFECT_SIZE: (u32, u32) = (230, 450);
 /// A layer of a profile frame, about as wide as a card draws it past its
 /// sides; a rail runs the card's height. Shrinking one twice as wide when
 /// it's drawn leaves its edges jagged.
@@ -1987,6 +1993,8 @@ impl PictureLoads {
             BANNER_SIZE
         } else if pending.url.ends_with(chat::EFFECT_PICTURE) {
             EFFECT_SIZE
+        } else if pending.url.ends_with(chat::PREVIEW_EFFECT_PICTURE) {
+            PREVIEW_EFFECT_SIZE
         } else if is_frame_layer(&pending.url) {
             FRAME_SIZE
         } else if pending.url.contains("/collectibles-shop/") {

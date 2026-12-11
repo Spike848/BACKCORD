@@ -219,6 +219,12 @@ impl Players {
         self.playing.borrow().is_empty()
     }
 
+    /// The moving pictures, by picture and size, the last view showed.
+    #[cfg(test)]
+    pub fn shown(&self) -> Vec<PlayKey> {
+        self.shown.borrow().iter().copied().collect()
+    }
+
     /// The pictures and sizes playing.
     #[cfg(test)]
     pub fn keys(&self) -> Vec<PlayKey> {

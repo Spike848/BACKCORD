@@ -46,7 +46,7 @@ pub struct EffectClock {
 }
 
 /// Whether a layer shows `time` milliseconds after the effect began.
-fn layer_shown(layer: &EffectLayer, time: u64) -> bool {
+pub(crate) fn layer_shown(layer: &EffectLayer, time: u64) -> bool {
     let Some(since) = time.checked_sub(u64::from(layer.start)) else {
         return false;
     };
@@ -77,7 +77,7 @@ fn finished(effect: &ProfileEffect, time: u64) -> bool {
 /// Where in the effect it is `time` milliseconds after it began: one
 /// that has no looping layer starts again from its beginning once played
 /// out, so it plays for as long as the card is pointed at.
-fn cycle_time(effect: &ProfileEffect, time: u64) -> u64 {
+pub(crate) fn cycle_time(effect: &ProfileEffect, time: u64) -> u64 {
     let (last, loops) = end(effect);
     if loops {
         time
@@ -88,7 +88,7 @@ fn cycle_time(effect: &ProfileEffect, time: u64) -> u64 {
 
 /// The next time after `time` that a layer shows or goes, or the effect
 /// ends; none when nothing more changes.
-fn next_change(effect: &ProfileEffect, time: u64) -> Option<u64> {
+pub(crate) fn next_change(effect: &ProfileEffect, time: u64) -> Option<u64> {
     let mut times = Vec::new();
     for layer in &effect.layers {
         let start = u64::from(layer.start);
@@ -177,6 +177,24 @@ impl Profiles {
         self.effect.generation += 1;
         let generation = self.effect.generation;
         self.effect_tick(generation, state)
+    }
+
+    /// The layers of the effects the cards shown wear (the card, the one
+    /// beside a DM, the account's own), which play once the pointer comes
+    /// onto them: fetched to the disk cache ahead, behind every picture
+    /// shown and not into memory, so an effect plays at once rather than
+    /// after its pictures download.
+    pub(crate) fn effect_layers_ahead(&self, state: &AppState) -> Vec<String> {
+        [
+            self.shown.as_ref(),
+            self.panel.as_ref(),
+            self.account.as_ref().map(|(_, shown)| shown),
+        ]
+        .into_iter()
+        .flatten()
+        .filter_map(|shown| worn_effect(state, shown))
+        .flat_map(|effect| effect.layers.iter().map(|layer| layer.src.clone()))
+        .collect()
     }
 
     /// A card opened or grew to the full profile: nothing points at it

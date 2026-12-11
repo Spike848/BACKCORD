@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use super::{Collectible, CollectibleKind};
+use super::{Collectible, CollectibleKind, ProfileEffect};
 
 /// The currency Discord prices Orbs in.
 pub const ORBS: &str = "discord_orb";
@@ -84,21 +84,26 @@ impl ShopProduct {
         }
     }
 
-    /// The picture its card and dialogs preview it by: its first item's
-    /// still, else a bundle's own picture.
+    /// The picture its card and dialogs preview it by: a bundle's own
+    /// art, as Discord's Shop shows a bundle, else its first item's still.
     pub fn preview_picture(&self) -> Option<&str> {
+        let own = self.picture.as_deref();
+        if self.kind == ShopKind::Bundle && own.is_some() {
+            return own;
+        }
         self.items
             .first()
             .and_then(|item| item.picture.as_deref())
-            .or(self.picture.as_deref())
+            .or(own)
     }
 
     /// The moving version of [`Self::preview_picture`], which plays while
     /// its card is pointed at and in its details, as in Discord's Shop: a
     /// decoration's or nameplate's `/animated` for its `/static` (or a
-    /// decoration preset's `passthrough=true`), a profile effect's
-    /// thumbnail itself, an APNG, and a bundle's own moving picture. None
-    /// for a frame, whose layers are stills.
+    /// decoration preset's `passthrough=true`), an APNG, and a bundle's
+    /// own moving art (its WebM). None for a frame, whose layers are
+    /// stills, nor for a profile effect, whose thumbnail is a still too:
+    /// its layers play it ([`Self::effect`]).
     pub fn moving_picture(&self) -> Option<String> {
         let still = self.preview_picture()?;
         let Some(item) = self
@@ -110,9 +115,31 @@ impl ShopProduct {
         };
         match item.kind {
             CollectibleKind::Decoration | CollectibleKind::Nameplate => moving_collectible(still),
-            CollectibleKind::Effect => Some(still.to_owned()),
-            CollectibleKind::Frame => None,
+            CollectibleKind::Effect | CollectibleKind::Frame => None,
         }
+    }
+
+    /// The layers that play a profile effect's preview over its still, as
+    /// Discord's Shop plays one; none for anything else.
+    pub fn effect(&self) -> Option<&ProfileEffect> {
+        if self.kind != ShopKind::Effect {
+            return None;
+        }
+        self.items
+            .first()
+            .filter(|item| item.kind == CollectibleKind::Effect)
+            .and_then(|item| item.effect.as_ref())
+            .filter(|effect| !effect.layers.is_empty())
+    }
+
+    /// Every moving picture its preview plays: [`Self::moving_picture`],
+    /// or an effect's layers.
+    pub fn moving_pictures(&self) -> Vec<String> {
+        let mut urls: Vec<String> = self.moving_picture().into_iter().collect();
+        if let Some(effect) = self.effect() {
+            urls.extend(effect.layers.iter().map(|layer| layer.src.clone()));
+        }
+        urls
     }
 }
 

@@ -8,14 +8,16 @@
 //! Buy. What it shows is the core's (`AppState::shop`); see
 //! docs/discord/shop.md, docs/client/navigation.md and docs/client/dialogs.md.
 
+use std::time::{Duration, Instant};
+
 use backcord_core::{
-    application::{Checkout, CheckoutStage, ShopFilter, ShopInput, ShopPay, ShopSort},
-    chat::{ORBS, PaymentMethod, ShopCatalog, ShopKind, ShopProduct},
+    application::{AppState, Checkout, CheckoutStage, ShopFilter, ShopInput, ShopPay, ShopSort},
+    chat::{ORBS, PaymentMethod, ProfileEffect, ShopCatalog, ShopKind, ShopProduct},
 };
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{
-    Alignment, Element, Length, Padding, Size, Task,
-    widget::{Space, button, column, container, row, text},
+    Alignment, Element, Length, Padding, Point, Rectangle, Size, Task,
+    widget::{Space, button, column, container, row, stack, text},
 };
 
 use crate::{
@@ -49,7 +51,10 @@ const THUMB_AVATAR: f32 = 52.0;
 const GIFT_LINK: &str = "https://discord.gift/";
 /// The least time between the frames of the Shop's moving previews: at
 /// most 30 a second, each at its own pace ([`crate::animated::Players::thrifty`]).
-pub const FRAME_GAP: std::time::Duration = std::time::Duration::from_millis(33);
+pub const FRAME_GAP: Duration = Duration::from_millis(33);
+/// The width Discord makes a profile effect's layers for, in whose pixels
+/// a layer's place is given.
+const EFFECT_WIDTH: f32 = 450.0;
 
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -61,6 +66,147 @@ pub enum Event {
     /// The pointer came onto a product's card, by SKU, or left it: its
     /// preview plays while it's there.
     Point(String, bool),
+    /// A layer of a profile effect's preview shows or goes now, by the
+    /// generation of the [`EffectClock`] it was asked in.
+    EffectTick(u64),
+}
+
+/// When the Shop's profile effect previews began to play: the card pointed
+/// at's and the open details' or checkout's, each by its product. As on a
+/// profile, a tick falls due only when one of their layers shows or goes,
+/// carrying the generation it was asked in, so one asked before a change
+/// does nothing; there is none while no effect plays, nor once the Shop
+/// doesn't show, whose clocks stop then. The layers' own frames are their
+/// pictures' ([`crate::animated::Animated`]).
+#[derive(Debug, Default)]
+pub struct EffectClock {
+    card: Option<(String, Instant)>,
+    dialog: Option<(String, Instant)>,
+    generation: u64,
+}
+
+impl EffectClock {
+    /// When the preview of the product `sku` in `slot` began to play.
+    fn since(&self, sku: &str, slot: Slot) -> Option<Instant> {
+        let clock = match slot {
+            Slot::Card => &self.card,
+            Slot::Details | Slot::Checkout => &self.dialog,
+        };
+        clock
+            .as_ref()
+            .filter(|(playing, _)| playing == sku)
+            .map(|(_, since)| *since)
+    }
+
+    /// Whether an effect's preview is playing.
+    #[cfg(test)]
+    pub fn running(&self) -> bool {
+        self.card.is_some() || self.dialog.is_some()
+    }
+
+    #[cfg(test)]
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+}
+
+/// The layers of the product `sku`, when it's a profile effect.
+fn effect_of<'a>(state: &'a AppState, sku: &str) -> Option<&'a ProfileEffect> {
+    state.shop.catalog.value.as_ref()?.product(sku)?.1.effect()
+}
+
+/// The product the open checkout, else the open details, shows.
+fn dialog_sku(state: &AppState) -> Option<&str> {
+    let shop = &state.shop;
+    shop.checkout
+        .as_ref()
+        .map(|checkout| checkout.sku.as_str())
+        .or(shop.details.as_deref())
+}
+
+/// The pointer came onto a card, by its product, or left it: an effect's
+/// preview plays from its beginning, or stops.
+pub fn point_effect(
+    clock: &mut EffectClock,
+    state: &AppState,
+    sku: &str,
+    entered: bool,
+    plays: bool,
+) -> Task<Message> {
+    let playing = clock.card.as_ref().is_some_and(|(on, _)| on == sku);
+    if entered == playing {
+        return Task::none();
+    }
+    clock.card = entered
+        .then(|| effect_of(state, sku))
+        .flatten()
+        .map(|_| (sku.to_owned(), Instant::now()));
+    clock.generation += 1;
+    effect_tick(clock, state, plays, clock.generation)
+}
+
+/// The details or the checkout opened, closed or shows another product: an
+/// effect's preview there plays from its beginning, or stops.
+pub fn sync_dialog(clock: &mut EffectClock, state: &AppState, plays: bool) -> Task<Message> {
+    let open = dialog_sku(state).filter(|sku| effect_of(state, sku).is_some());
+    if open == clock.dialog.as_ref().map(|(sku, _)| sku.as_str()) {
+        return Task::none();
+    }
+    clock.dialog = open.map(|sku| (sku.to_owned(), Instant::now()));
+    clock.generation += 1;
+    effect_tick(clock, state, plays, clock.generation)
+}
+
+/// A tick of the generation `generation` fell due: the view takes the
+/// layers that show now, and the next time one shows or goes is asked for.
+pub fn effect_tick(
+    clock: &mut EffectClock,
+    state: &AppState,
+    plays: bool,
+    generation: u64,
+) -> Task<Message> {
+    match next_tick(clock, state, plays, generation, Instant::now()) {
+        Some(wait) => crate::after(wait, Message::Shop(Event::EffectTick(generation))),
+        None => Task::none(),
+    }
+}
+
+/// How long after `now` a layer of a playing preview shows or goes. None
+/// for a tick of an older generation, while pictures don't play, when
+/// nothing more changes, and once the Shop doesn't show or the card or
+/// dialog playing went: their clocks stop then.
+pub(crate) fn next_tick(
+    clock: &mut EffectClock,
+    state: &AppState,
+    plays: bool,
+    generation: u64,
+    now: Instant,
+) -> Option<Duration> {
+    if generation != clock.generation {
+        return None;
+    }
+    let shown = state.shop_shown();
+    if !shown || clock.card.as_ref().map(|(sku, _)| sku) != state.shop.pointed.as_ref() {
+        clock.card = None;
+    }
+    if !shown || clock.dialog.as_ref().map(|(sku, _)| sku.as_str()) != dialog_sku(state) {
+        clock.dialog = None;
+    }
+    if !plays {
+        return None;
+    }
+    [&clock.card, &clock.dialog]
+        .into_iter()
+        .flatten()
+        .filter_map(|(sku, since)| {
+            let effect = effect_of(state, sku)?;
+            let time = crate::profile::cycle_time(
+                effect,
+                now.saturating_duration_since(*since).as_millis() as u64,
+            );
+            crate::profile::next_change(effect, time).map(|at| Duration::from_millis(at - time))
+        })
+        .min()
 }
 
 fn input(input: ShopInput) -> Message {
@@ -74,8 +220,9 @@ pub fn update(event: Event, cx: &mut Cx<'_>) -> Task<Message> {
             Task::none()
         }
         Event::Copy(text) => iced::clipboard::write(text),
-        // The window keeps what's pointed at (`app/mod.rs`).
-        Event::Point(..) => Task::none(),
+        // The window keeps what's pointed at, and the effects' clocks
+        // (`app/mod.rs`).
+        Event::Point(..) | Event::EffectTick(_) => Task::none(),
         Event::WearLocally(sku) => {
             let prefs = &mut cx.layout.prefs;
             prefs.local_decoration.clone_from(&sku);
@@ -251,7 +398,7 @@ pub fn pictures(ctx: Ctx<'_>) -> Vec<String> {
         .and_then(|sku| catalog.product(sku));
     if let Some((_, product)) = open {
         urls.extend(product.preview_picture().map(str::to_owned));
-        urls.extend(product.moving_picture());
+        urls.extend(product.moving_pictures());
     }
     // The card pointed at plays its preview's moving version, asked for
     // only then: a catalog's would be hundreds of large pictures.
@@ -261,7 +408,7 @@ pub fn pictures(ctx: Ctx<'_>) -> Vec<String> {
         .as_deref()
         .and_then(|sku| catalog.product(sku))
     {
-        urls.extend(product.moving_picture());
+        urls.extend(product.moving_pictures());
     }
     for section in shop.sections(nitro(ctx)) {
         urls.extend(
@@ -376,6 +523,15 @@ fn preview<'a>(
     let name = state.account_name.as_deref().unwrap_or_default();
     let avatar = state.account_avatar.as_deref();
     let side = slot.side();
+    let glyph = || -> Element<'a, Message> {
+        ctx.look
+            .glyph(
+                Icon::Shop,
+                if slot == Slot::Details { 48 } else { 32 },
+                theme.faint,
+            )
+            .into()
+    };
     let shown: Element<'a, Message> = match (product.kind, product.preview_picture()) {
         (ShopKind::Decoration, Some(decoration)) => ctx.face(Face {
             decoration: Some(decoration),
@@ -404,6 +560,15 @@ fn preview<'a>(
                 .clip(true)
                 .into()
         }
+        (ShopKind::Effect, Some(url)) => match still(ctx, url, slot) {
+            Some((handle, size)) => {
+                let since = play
+                    .then(|| ctx.pointed.shop_effect.since(&product.sku, slot))
+                    .flatten();
+                effect_preview(ctx, product, handle, size, since)
+            }
+            None => glyph(),
+        },
         (_, Some(url)) => match still(ctx, url, slot) {
             Some((handle, size)) => {
                 let moving = play
@@ -417,23 +582,9 @@ fn preview<'a>(
                     None => Pic::new(handle, size).into(),
                 }
             }
-            None => ctx
-                .look
-                .glyph(
-                    Icon::Shop,
-                    if slot == Slot::Details { 48 } else { 32 },
-                    theme.faint,
-                )
-                .into(),
+            None => glyph(),
         },
-        (_, None) => ctx
-            .look
-            .glyph(
-                Icon::Shop,
-                if slot == Slot::Details { 48 } else { 32 },
-                theme.faint,
-            )
-            .into(),
+        (_, None) => glyph(),
     };
     // The room is the slot's whatever shows in it.
     let width = if product.kind == ShopKind::Nameplate {
@@ -444,6 +595,67 @@ fn preview<'a>(
     container(shown)
         .center_x(width)
         .center_y(side)
+        .clip(true)
+        .into()
+}
+
+/// A profile effect's preview `size` big, over a profile card's ground:
+/// its still at rest, and while it plays (`since` then, while pictures
+/// play) its layers instead, each from its start for its duration and again
+/// after its delay, as on a profile, each layer's frames its picture's. Its
+/// still shows until a layer's picture has come, so it never goes bare.
+fn effect_preview<'a>(
+    ctx: Ctx<'a>,
+    product: &'a ShopProduct,
+    still: iced::advanced::image::Handle,
+    size: Size,
+    since: Option<Instant>,
+) -> Element<'a, Message> {
+    let ground = ctx.look.theme.wash(0.06);
+    let card = || {
+        container(Space::new())
+            .width(size.width)
+            .height(size.height)
+            .style(move |_| rounded(ground, 6))
+    };
+    let pictures = &ctx.state.pictures;
+    let playing = since.zip(product.effect()).filter(|(_, effect)| {
+        ctx.plays
+            && effect
+                .layers
+                .iter()
+                .any(|layer| pictures.contains_key(&layer.src))
+    });
+    let Some((since, effect)) = playing else {
+        return stack![card(), Pic::new(still, size)].into();
+    };
+    let time = crate::profile::cycle_time(effect, since.elapsed().as_millis() as u64);
+    let scale = size.width / EFFECT_WIDTH;
+    let mut layers = stack![card()];
+    // The layer that begins it shows the still until its first frame, so
+    // the preview doesn't go bare as it starts.
+    let mut placeholder = Some(still);
+    for layer in effect
+        .layers
+        .iter()
+        .filter(|layer| crate::profile::layer_shown(layer, time))
+    {
+        let Some(picture) = pictures.get(&layer.src).filter(|picture| picture.width > 0) else {
+            continue;
+        };
+        let height = (size.width * picture.height as f32 / picture.width as f32).round();
+        let at = Rectangle::new(
+            Point::new(layer.x as f32 * scale, layer.y as f32 * scale),
+            Size::new(size.width, height),
+        );
+        if let Some(moving) = ctx.moving(&layer.src, size, at, false) {
+            let still = placeholder.take().filter(|_| layer.start == 0);
+            layers = layers.push(moving.forever().still(still));
+        }
+    }
+    container(layers)
+        .width(size.width)
+        .height(size.height)
         .clip(true)
         .into()
 }

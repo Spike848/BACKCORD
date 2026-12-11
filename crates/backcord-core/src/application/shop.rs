@@ -25,6 +25,11 @@ const FRESH_MS: u64 = 5 * 60_000;
 /// screen's first), are fetched to the disk cache ahead of the Shop's
 /// opening: about two screens of cards.
 pub const PRECACHED_PICTURES: usize = 48;
+/// How many of the products shown, in the Shop's order, have the moving
+/// pictures their previews play fetched to the disk cache while it shows,
+/// behind every picture shown: about the first screen of cards, so one
+/// pointed at plays at once, without waiting for the network.
+pub const PRECACHED_MOVING: usize = 24;
 
 /// Which products the Shop shows, as its filters choose.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -173,6 +178,13 @@ pub struct Shop {
     /// The catalog was asked to be read ahead this session
     /// ([`ShopAsk::Precache`]).
     pub precached: bool,
+    /// The product whose card the pointer is on, whose preview plays.
+    pub pointed: Option<String>,
+    /// The moving pictures of the previews playing (the card pointed at's,
+    /// the details' and the checkout's), kept while they play.
+    playing: Vec<String>,
+    /// The moving pictures sent to the disk cache ahead this session.
+    moving_ahead: std::collections::HashSet<String>,
 }
 
 /// A run of products the Shop shows under a heading: a category's, or with
@@ -192,6 +204,26 @@ impl Shop {
             .iter()
             .filter(move |_| shown)
             .flat_map(ShopCatalog::pictures)
+            .chain(
+                self.playing
+                    .iter()
+                    .filter(move |_| shown)
+                    .map(String::as_str),
+            )
+    }
+
+    /// The products whose previews play: the details' or the checkout's,
+    /// and the card pointed at.
+    fn playing_products(&self) -> impl Iterator<Item = &ShopProduct> {
+        let catalog = self.catalog.value.as_ref();
+        [
+            self.details.as_deref(),
+            self.checkout.as_ref().map(|checkout| checkout.sku.as_str()),
+            self.pointed.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .filter_map(move |sku| catalog?.product(sku).map(|(_, product)| product))
     }
 
     /// The products shown: those the search and the filter take, by
@@ -282,6 +314,9 @@ impl AppState {
 pub enum ShopInput {
     /// Read the catalog, unless one under way or fresh.
     Load,
+    /// The pointer came onto a product's card, by SKU, or left them all:
+    /// its preview plays, and its moving pictures stay while it does.
+    Point(Option<String>),
     /// Read it again.
     Reload,
     Search(String),
@@ -350,7 +385,52 @@ fn kind_of(product: &ShopProduct) -> Option<CollectibleKind> {
 
 impl Application {
     pub(super) fn shop_input(&mut self, input: ShopInput) -> Vec<Effect> {
+        let mut effects = self.shop_input_now(input);
+        effects.extend(self.shop_moved());
+        effects
+    }
+
+    /// What the Shop plays may have changed: the moving pictures of the
+    /// previews playing are kept while they play, and those of the first
+    /// cards shown go to the disk cache ahead, each once a session, so a
+    /// card pointed at plays at once. Nothing while the Shop doesn't show,
+    /// nor in the preview.
+    pub(super) fn shop_moved(&mut self) -> Vec<Effect> {
+        let shown = self.state.shop_shown();
+        let nitro = self.discord_nitro();
+        let shop = &self.state.shop;
+        let playing: Vec<String> = shop
+            .playing_products()
+            .flat_map(ShopProduct::moving_pictures)
+            .collect();
+        let ahead: Vec<String> = if shown && !self.state.preview {
+            shop.sections(nitro)
+                .iter()
+                .flat_map(|section| section.products.iter())
+                .take(PRECACHED_MOVING)
+                .flat_map(|product| product.moving_pictures())
+                .filter(|url| !shop.moving_ahead.contains(url))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let shop = &mut self.state.shop;
+        shop.playing = playing;
+        if ahead.is_empty() {
+            return vec![];
+        }
+        shop.moving_ahead.extend(ahead.iter().cloned());
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::PrefetchPictures(ahead),
+        ))]
+    }
+
+    fn shop_input_now(&mut self, input: ShopInput) -> Vec<Effect> {
         match input {
+            ShopInput::Point(sku) => {
+                self.state.shop.pointed = sku;
+                vec![]
+            }
             ShopInput::Load | ShopInput::Reload => {
                 let fresh = matches!(input, ShopInput::Load)
                     && self.state.shop.catalog.value.is_some()
@@ -660,7 +740,11 @@ impl Application {
 
     pub(super) fn shop_answered(&mut self, answer: ShopAnswer) -> Vec<Effect> {
         match answer {
-            ShopAnswer::Kept(catalog) => self.shop_kept(catalog),
+            ShopAnswer::Kept(catalog) => {
+                let mut effects = self.shop_kept(catalog);
+                effects.extend(self.shop_moved());
+                effects
+            }
             ShopAnswer::Loaded(result) => {
                 let ok = result.is_ok();
                 let shop = &mut self.state.shop;
@@ -668,7 +752,7 @@ impl Application {
                 if ok {
                     shop.loaded_at = crate::clock::now_ms();
                 }
-                vec![]
+                self.shop_moved()
             }
             ShopAnswer::Previewed {
                 load_id,
@@ -771,6 +855,7 @@ fn preview_catalog() -> ShopCatalog {
                         name: name.into(),
                         picture: None,
                         frame: Vec::new(),
+                        effect: None,
                     })
                     .into_iter()
                     .collect(),
