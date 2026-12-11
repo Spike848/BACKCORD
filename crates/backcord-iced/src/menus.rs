@@ -400,6 +400,9 @@ pub enum MenuAct {
     /// Stalking's Stalk or Unstalk in a person's menu, by the row's
     /// `key`, their user id (`backy::stalk_menu_act`).
     Stalk,
+    /// Follow Me or Anchor in a person's menu, by the row's `key`
+    /// (`vc_tools::menu_act`).
+    VcTools,
 }
 
 #[derive(Clone)]
@@ -1292,6 +1295,7 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
         MenuAct::LarpCord => crate::larpcord::menu_act(app, &row.key, focus),
         MenuAct::PresenceLab => crate::backy::lab_menu_act(app, &row.key, focus),
         MenuAct::Stalk => crate::backy::stalk_menu_act(app, &row.key, focus),
+        MenuAct::VcTools => crate::vc_tools::menu_act(app, &row.key, focus),
         MenuAct::TogglePinTab | MenuAct::CloseTab => {
             let index = row.key.parse().unwrap_or(usize::MAX);
             let event = if row.act == MenuAct::CloseTab {
@@ -1810,6 +1814,7 @@ pub fn act(
         | MenuAct::LarpCord
         | MenuAct::PresenceLab
         | MenuAct::Stalk
+        | MenuAct::VcTools
         | MenuAct::RemoveReactions
         | MenuAct::Remind
         // A section's header, which `choose` unfolds.

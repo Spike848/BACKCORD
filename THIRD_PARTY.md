@@ -45,3 +45,26 @@ Stalker, are theirs, under the licence above.
 Backy's icon (`crates/backcord-iced-kit/icons/backy-capybara*.svg`) is
 BACKCORD's own, traced from `icons/source/backy-capybara-original.png`; it
 takes nothing from these projects.
+
+## Testcord plug-ins (voice channel tools, chat and Spotify)
+
+Source: Testcord, a client mod built on Equicord and Vencord
+(https://git.testcord.dev/testcord-devs/testcord). Every file the ports
+below follow carries this header:
+
+```
+Vencord, a Discord client mod
+Copyright (c) 2022-2026 Vendicated and contributors
+SPDX-License-Identifier: GPL-3.0-or-later
+```
+
+The project is licensed under the GNU General Public License, version 3 or
+later.
+
+| BACKCORD | Ported from | Plug-in authors |
+| --- | --- | --- |
+| Follow Me: `crates/backcord-core/src/application/voice_automations.rs`, `crates/backcord-iced/src/vc_tools.rs` | `src/testcordplugins/followMe/` (FollowMe), `src/testcordplugins/laisse/` (Leash) | Nightcord; x2b |
+| Anchor: `crates/backcord-core/src/application/voice_automations.rs`, `crates/backcord-iced/src/vc_tools.rs` | `src/testcordplugins/accroche/` (Hook, its anchoring only) | Bash, x2b |
+
+BACKCORD's code for these features is Rust written after what the
+plug-ins do.

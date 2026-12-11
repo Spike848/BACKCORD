@@ -96,6 +96,15 @@ pub fn apply(prefs: &Prefs) {
                 "dnd".to_owned()
             }
         }),
+        follow_me: if on(Risky::FollowMe) {
+            ids(prefs, super::risky_plugins::FOLLOW_ME_PEOPLE)
+        } else {
+            Vec::new()
+        },
+        anchor: ids(prefs, super::risky_plugins::ANCHOR_PERSON)
+            .into_iter()
+            .next()
+            .filter(|_| on(Risky::Anchor)),
     });
     backcord_core::backcord_discord::client::set_fake_video(on(Risky::FakeCamera));
 }

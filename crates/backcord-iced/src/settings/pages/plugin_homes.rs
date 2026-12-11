@@ -148,6 +148,10 @@ const VOICE: &[&str] = &[
     "Mr2(On(HideEyes, ))",
     // Share to a Browser
     "Mr2(On(BrowserShare, ))",
+    // Follow Me
+    "Risky(On(FollowMe, ))",
+    // Anchor
+    "Risky(On(Anchor, ))",
 ];
 
 const NOTIFICATIONS: &[&str] = &[

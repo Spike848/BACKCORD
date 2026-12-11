@@ -10506,3 +10506,9 @@ Import an export…	Importa un'esportazione…
 Import an export	Importa un'esportazione
 Read {} members, {} with their profiles.	Letti {} membri, {} con il loro profilo.
 Couldn't read the export: {}	Impossibile leggere l'esportazione: {}
+Follow Me	Seguimi
+Anchor	Ancora
+Follow Me in someone's menu: whenever you join or change voice channel in a server, they're moved along into yours. Only where you may move members; the menu item shows only there.	Seguimi nel menu di qualcuno: ogni volta che entri o cambi canale vocale in un server, viene spostato con te nel tuo. Solo dove puoi spostare i membri; la voce del menu compare solo lì.
+Anchor in someone's menu: while you're both in voice, whenever you're in another channel than theirs (moved, or they changed), you go back to theirs.	Ancora nel menu di qualcuno: mentre siete entrambi in vocale, ogni volta che sei in un canale diverso dal suo (perché spostato, o perché ha cambiato lui), torni nel suo.
+User IDs moved along, separated by commas; Follow Me in someone's menu adds or removes them.	ID utente spostati con te, separati da virgole; Seguimi nel menu di qualcuno li aggiunge o li toglie.
+The user ID you're anchored to; Anchor in someone's menu sets or clears it.	L'ID utente a cui sei ancorato; Ancora nel menu di qualcuno lo imposta o lo toglie.

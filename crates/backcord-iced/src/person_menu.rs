@@ -218,6 +218,8 @@ pub fn open_person_menu(
     rows.extend(crate::backy::lab_rows(app, user));
     // Stalking: Stalk or Unstalk.
     rows.extend(crate::backy::stalk_rows(app, user));
+    // Follow Me and Anchor.
+    rows.extend(crate::vc_tools::person_rows(app, user));
     if rows.is_empty() {
         return Task::none();
     }

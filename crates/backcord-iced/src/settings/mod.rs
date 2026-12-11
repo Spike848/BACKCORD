@@ -85,7 +85,8 @@ pub use pages::plugin_homes;
 pub use pages::presence_plugins;
 pub use pages::profile_plugins;
 pub use pages::risky_plugins::{
-    Job as RiskyJob, Risky, is_on as risky_on, run_job as run_risky_job,
+    ANCHOR_PERSON, FOLLOW_ME_PEOPLE, Job as RiskyJob, Risky, is_on as risky_on, risky_text,
+    run_job as run_risky_job, set_text as set_risky_text,
 };
 pub use pages::sendguard_settings;
 pub use pages::timed_messages;

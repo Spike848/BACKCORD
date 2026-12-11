@@ -247,6 +247,7 @@ mod timeline;
 mod typing;
 mod updates;
 mod uploads;
+mod vc_tools;
 mod video;
 mod voice_note;
 mod web_video;

@@ -51,10 +51,12 @@ pub enum Risky {
     RelationshipPruner,
     GroupKicker,
     PurgeMessages,
+    FollowMe,
+    Anchor,
 }
 
 impl Risky {
-    pub const ALL: [Risky; 31] = [
+    pub const ALL: [Risky; 33] = [
         Risky::AutoReact,
         Risky::AutoReply,
         Risky::DmAway,
@@ -86,6 +88,8 @@ impl Risky {
         Risky::RelationshipPruner,
         Risky::GroupKicker,
         Risky::PurgeMessages,
+        Risky::FollowMe,
+        Risky::Anchor,
     ];
 
     /// The later automations, whose cards carry no ban warning.
@@ -130,6 +134,8 @@ impl Risky {
             Risky::RelationshipPruner => "relationship_pruner",
             Risky::GroupKicker => "group_kicker",
             Risky::PurgeMessages => "purge_messages",
+            Risky::FollowMe => "follow_me",
+            Risky::Anchor => "voice_anchor",
         }
     }
 
@@ -166,6 +172,8 @@ impl Risky {
             Risky::RelationshipPruner => "Relationship Pruner",
             Risky::GroupKicker => "Group Kicker",
             Risky::PurgeMessages => "Purge Messages",
+            Risky::FollowMe => "Follow Me",
+            Risky::Anchor => "Anchor",
         }
     }
 
@@ -264,6 +272,12 @@ impl Risky {
             }
             Risky::PurgeMessages => {
                 "A button in its settings deletes a channel's latest messages: anyone's where you may manage messages, else yours."
+            }
+            Risky::FollowMe => {
+                "Follow Me in someone's menu: whenever you join or change voice channel in a server, they're moved along into yours. Only where you may move members; the menu item shows only there."
+            }
+            Risky::Anchor => {
+                "Anchor in someone's menu: while you're both in voice, whenever you're in another channel than theirs (moved, or they changed), you go back to theirs."
             }
         }
     }
@@ -431,6 +445,16 @@ impl Risky {
                 ("purge_channel", "123456789012345678", "The channel's ID."),
                 ("purge_count", "100", "How many of its latest messages."),
             ],
+            Risky::FollowMe => &[(
+                FOLLOW_ME_PEOPLE,
+                "123456789012345678, 987654321098765432",
+                "User IDs moved along, separated by commas; Follow Me in someone's menu adds or removes them.",
+            )],
+            Risky::Anchor => &[(
+                ANCHOR_PERSON,
+                "123456789012345678",
+                "The user ID you're anchored to; Anchor in someone's menu sets or clears it.",
+            )],
             Risky::GodMode
             | Risky::FreeWill
             | Risky::PauseForever
@@ -463,7 +487,9 @@ impl Risky {
             | Risky::ExitSounds
             | Risky::FakeCamera
             | Risky::FollowMajority
-            | Risky::StatusInVoice => PluginGroup::Voice,
+            | Risky::StatusInVoice
+            | Risky::FollowMe
+            | Risky::Anchor => PluginGroup::Voice,
             Risky::AntiGroup
             | Risky::FriendsRemover
             | Risky::RelationshipPruner
@@ -472,6 +498,25 @@ impl Risky {
             Risky::Rotator => PluginGroup::Profile,
         }
     }
+}
+
+/// Follow Me's people, and Anchor's person, in `risky_text`.
+pub const FOLLOW_ME_PEOPLE: &str = "follow_me_people";
+pub const ANCHOR_PERSON: &str = "anchor_person";
+
+/// A risky plug-in's setting as written, for the menus that change it.
+pub fn risky_text<'p>(prefs: &'p Prefs, key: &str) -> &'p str {
+    text(prefs, key)
+}
+
+/// Changes a risky plug-in's setting from outside its card, as typing it
+/// there does.
+pub fn set_text(app: &mut crate::app::App, key: &'static str, written: String) {
+    app.layout.prefs.risky_text.insert(key.to_owned(), written);
+    let mut kept = app.layout.prefs.risky_text.clone();
+    kept.remove(TOKENS_DRAFT);
+    crate::layout::store(app.client.root(), "risky_text", kept);
+    apply(&app.layout.prefs);
 }
 
 /// Whether `risky` is on.

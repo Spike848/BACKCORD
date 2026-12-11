@@ -6,6 +6,9 @@
 //! silence, or as someone outside its friends joins; Exit Sounds plays a
 //! soundboard sound before leaving; Follow Majority moves where most of
 //! the channel went; Status While Active wears a status while in voice.
+//! Follow Me moves the people chosen along into each voice channel this
+//! account joins, where it may move members; Anchor takes this account
+//! back to the voice channel of the person chosen whenever it's elsewhere.
 
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,6 +20,9 @@ pub const EXIT_WAIT_MS: u64 = 1_500;
 /// Follow Majority waits this long after a move before another, in ms, so
 /// people coming and going don't bounce it between channels.
 const MOVE_GAP_MS: u64 = 10_000;
+/// Anchor waits this long after going to its person's channel before going
+/// again, in ms, while the join is still on its way.
+pub const ANCHOR_GAP_MS: u64 = 3_000;
 
 /// What the voice automations are set to; each off, empty or none unless
 /// turned on.
@@ -41,6 +47,12 @@ pub struct VoiceAutomations {
     /// Status While Active: the status worn while in voice: dnd, idle or
     /// invisible.
     pub status_in_voice: Option<String>,
+    /// Follow Me: the people, by Discord user id, moved along into each
+    /// voice channel this account joins, where it may move members.
+    pub follow_me: Vec<String>,
+    /// Anchor: the person, by Discord user id, whose voice channel this
+    /// account goes back to whenever it's in another one.
+    pub anchor: Option<String>,
 }
 
 impl VoiceAutomations {
@@ -58,6 +70,8 @@ static CONFIG: RwLock<VoiceAutomations> = RwLock::new(VoiceAutomations {
     exit_sound: None,
     follow_majority: false,
     status_in_voice: None,
+    follow_me: Vec::new(),
+    anchor: None,
 });
 /// Exit Sounds played its sound and waits to leave.
 static LEAVING: AtomicBool = AtomicBool::new(false);
@@ -102,6 +116,11 @@ pub(super) struct VoiceAutoState {
     leaving_since: Option<u64>,
     /// Status While Active: the status worn before, while it wears its own.
     status_before: Option<String>,
+    /// Follow Me: those already moved along, or looked for, in this
+    /// channel; someone added to the list is looked for once.
+    followed: HashSet<String>,
+    /// When Anchor last went to its person's channel, in ms.
+    anchored_at: Option<u64>,
 }
 
 impl Application {
@@ -164,7 +183,10 @@ impl Application {
             self.voice_auto.companions.clone_from(&others);
             self.voice_auto.spoke_at = now;
             self.voice_auto.server_muted = false;
+            self.voice_auto.followed.clear();
         }
+        // Follow Me, before anything that may leave.
+        effects.extend(self.follow_me(&room, &config.follow_me));
         let arrived: Vec<String> = others
             .iter()
             .filter(|id| !self.voice_auto.seen.contains(*id))
@@ -232,6 +254,90 @@ impl Application {
         if config.follow_majority {
             effects.extend(self.follow_majority(&room, &others, now));
         }
+        if let Some(anchor) = &config.anchor {
+            effects.extend(self.anchor(&room, anchor, now));
+        }
+        effects
+    }
+
+    /// The voice channel of a Discord server, or of any for none, someone
+    /// is in, as the channel lists show it.
+    fn voice_room_of(&self, user: &str, guild: Option<&str>) -> Option<String> {
+        self.state
+            .rooms
+            .iter()
+            .filter(|known| known.voice && known.network == Network::Discord)
+            .filter(|known| {
+                guild.is_none_or(|guild| {
+                    crate::discord::parse_room(&known.id).is_some_and(|(server, _)| server == guild)
+                })
+            })
+            .find(|known| {
+                known
+                    .people
+                    .iter()
+                    .any(|person| super::rooms::network_id(&person.id) == user)
+            })
+            .map(|known| known.id.clone())
+    }
+
+    /// Follow Me: each person chosen, in another voice channel of this
+    /// one's server, is moved here once, as this account joins or as
+    /// they're chosen; a move it may not make isn't asked for.
+    fn follow_me(&mut self, room: &str, people: &[String]) -> Vec<Effect> {
+        self.voice_auto
+            .followed
+            .retain(|id| people.iter().any(|chosen| chosen == id));
+        let Some((guild, _)) = crate::discord::parse_room(room) else {
+            return vec![];
+        };
+        let guild = guild.to_owned();
+        let mut effects = Vec::new();
+        for user in people {
+            if !self.voice_auto.followed.insert(user.clone()) {
+                continue;
+            }
+            let Some(there) = self
+                .voice_room_of(user, Some(&guild))
+                .filter(|there| there != room)
+            else {
+                continue;
+            };
+            tracing::info!("Follow Me: moving someone along into this account's channel");
+            effects.extend(self.change_member(
+                there,
+                user.clone(),
+                chat::MemberChange::Move(Some(room.to_owned())),
+            ));
+        }
+        effects
+    }
+
+    /// Anchor: while its person is in another voice channel this account
+    /// may join, it goes there, at most once every [`ANCHOR_GAP_MS`].
+    fn anchor(&mut self, room: &str, anchor: &str, now: u64) -> Vec<Effect> {
+        if self.state.preview {
+            return vec![];
+        }
+        let Some(there) = self
+            .voice_room_of(anchor, None)
+            .filter(|there| there != room)
+        else {
+            return vec![];
+        };
+        if self
+            .voice_auto
+            .anchored_at
+            .is_some_and(|at| now.saturating_sub(at) < ANCHOR_GAP_MS)
+            || !self.state.can_join_voice(&there)
+            || self.state.voice_full(&there)
+        {
+            return vec![];
+        }
+        self.voice_auto.anchored_at = Some(now);
+        tracing::info!("Anchor: going back to the anchored person's channel");
+        let mut effects = self.voice_command_quietly(voice::Command::Leave);
+        effects.extend(self.voice_command(voice::Command::Join(there)));
         effects
     }
 
@@ -384,6 +490,17 @@ impl Application {
                 return self.voice_command_quietly(voice::Command::Leave);
             }
             return vec![];
+        }
+        // Anchor, between the lists' changes too.
+        if let Some(anchor) = &config.anchor
+            && self.state.voice.active()
+            && let Some(room) = self.state.voice.room.clone()
+            && Network::of(&room) == Network::Discord
+        {
+            let effects = self.anchor(&room, anchor, now);
+            if !effects.is_empty() {
+                return effects;
+            }
         }
         let voice = &self.state.voice;
         if config.mute_after == 0 || voice.phase != Phase::Connected {
@@ -591,6 +708,78 @@ mod tests {
             matches!(&commands[..], [voice::Command::Leave, voice::Command::Join(room)] if room == OTHER),
             "it moves to the other channel"
         );
+    }
+
+    /// Alice, who may move members as Staff, in Den; Dave in the Lounge.
+    fn alice_in_den(roles: &[&str]) -> Application {
+        let mut app = super::super::member_server(roles);
+        app.state.voice = voice::State {
+            phase: Phase::Connected,
+            room: Some("discord:10:13".into()),
+            ..Default::default()
+        };
+        app
+    }
+
+    #[test]
+    fn follow_me_moves_the_chosen_along_where_it_may() {
+        let config = VoiceAutomations {
+            follow_me: vec!["4".into()],
+            ..Default::default()
+        };
+        assert!(config.any());
+        let mut app = alice_in_den(&["30"]);
+        let effects = app.run_voice_automations(&config, 0);
+        assert!(
+            matches!(
+                &effects[..],
+                [Effect::Backend(Command::Discord(DiscordCommand::Member {
+                    user,
+                    change: chat::MemberChange::Move(Some(to)),
+                    ..
+                }))] if user == "4" && to == "discord:10:13"
+            ),
+            "Dave is moved into Den"
+        );
+        assert!(
+            app.run_voice_automations(&config, 1).is_empty(),
+            "once in this channel"
+        );
+        // Taken off the list and chosen again, he's looked for again.
+        app.run_voice_automations(&VoiceAutomations::default(), 2);
+        assert_eq!(app.run_voice_automations(&config, 3).len(), 1);
+        // Without Move Members, nothing is asked.
+        let mut app = alice_in_den(&["20"]);
+        assert!(app.run_voice_automations(&config, 0).is_empty());
+    }
+
+    #[test]
+    fn anchor_goes_back_to_its_persons_channel() {
+        let config = VoiceAutomations {
+            anchor: Some("4".into()),
+            ..Default::default()
+        };
+        let mut app = alice_in_den(&[]);
+        let effects = app.run_voice_automations(&config, 0);
+        assert!(
+            matches!(
+                &voice_commands(&effects)[..],
+                [voice::Command::Leave, voice::Command::Join(room)] if room == "discord:10:12"
+            ),
+            "to the Lounge, where Dave is"
+        );
+        assert!(
+            app.tick_voice_automations(&config, ANCHOR_GAP_MS - 1)
+                .is_empty(),
+            "not again while the join is on its way"
+        );
+        // Someone not in voice anchors nowhere.
+        let config = VoiceAutomations {
+            anchor: Some("3".into()),
+            ..Default::default()
+        };
+        let mut app = alice_in_den(&[]);
+        assert!(app.run_voice_automations(&config, 0).is_empty());
     }
 
     #[test]
