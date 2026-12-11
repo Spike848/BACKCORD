@@ -7379,7 +7379,7 @@ Click again to leave {} servers	Clicca di nuovo per lasciare {} server
 Bulk Actions: {} done	Azioni di massa: {} fatte
 Bulk Actions: {} done, {} failed	Azioni di massa: {} fatte, {} non riuscite
 Soundboard Everywhere	Soundboard ovunque
-Every server's soundboard sounds show in any call, even without Nitro or Use Soundboard. Those Discord wouldn't play for you go through your microphone, as SoundPad does, so nothing goes while you're muted.	I suoni della soundboard di tutti i server compaiono in ogni chiamata, anche senza Nitro o senza il permesso Usa soundboard. Quelli che Discord non ti farebbe usare passano dal microfono, come con SoundPad, quindi non si sente nulla mentre sei mutato.
+Every server's soundboard sounds show in any call, even without Nitro or Use Soundboard. Those Discord wouldn't play for you, or refuses, go through your microphone, as SoundPad does, even while you're muted.	I suoni della soundboard di tutti i server compaiono in ogni chiamata, anche senza Nitro o senza il permesso Usa soundboard. Quelli che Discord non ti farebbe usare passano dal microfono, come con SoundPad, anche mentre sei mutato; se Discord rifiuta un suono, passa subito dal microfono.
 Copy Emoji & Stickers	Copia emoji e sticker
 ADD TO	AGGIUNGI A
 You can't add emoji or stickers to any of your servers.	Non puoi aggiungere emoji o sticker a nessuno dei tuoi server.

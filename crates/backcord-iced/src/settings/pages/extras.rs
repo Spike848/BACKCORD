@@ -1741,7 +1741,7 @@ impl<'a> Page<'a> {
             ),
             self.plugin(
                 tr("Soundboard Everywhere"),
-                tr("Every server's soundboard sounds show in any call, even without Nitro or Use Soundboard. Those Discord wouldn't play for you go through your microphone, as SoundPad does, so nothing goes while you're muted."),
+                tr("Every server's soundboard sounds show in any call, even without Nitro or Use Soundboard. Those Discord wouldn't play for you, or refuses, go through your microphone, as SoundPad does, even while you're muted."),
                 soundboard_everywhere,
                 Pref::SoundboardEverywhere(!soundboard_everywhere),
                 None,
