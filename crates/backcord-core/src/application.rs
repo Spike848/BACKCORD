@@ -241,7 +241,7 @@ pub use server_settings::{
     CommunityInput, CommunityPage, EnableForm, EnableTick, LOCALES, NEW_CHANNEL, OnboardingPage,
     PromptFlag, TEMPLATE_DESCRIPTION_LIMIT, TEMPLATE_NAME_LIMIT, TemplatePage, WelcomePage,
 };
-pub use server_settings::{TAG_PALETTES, TagPage};
+pub use server_settings::{LEAVE_TRIES, TAG_PALETTES, TagPage};
 pub use shop::{
     BILLING_PAGE, Checkout, CheckoutStage, Shop, ShopFilter, ShopInput, ShopPay, ShopSection,
     ShopSort,

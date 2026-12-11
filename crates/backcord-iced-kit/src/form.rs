@@ -878,6 +878,9 @@ pub struct Unsaved<M> {
     pub shake: Shake,
     pub undo: M,
     pub save: M,
+    /// What the bar says instead of its warning, such as how to leave
+    /// without the changes.
+    pub hint: Option<&'static str>,
 }
 
 impl<M: Clone> Unsaved<M> {
@@ -894,6 +897,7 @@ impl<M: Clone> Unsaved<M> {
             shake,
             undo,
             save,
+            hint,
         } = self;
         let red = shake.red;
         let (raised, edge, danger) = (theme.raised, theme.edge, theme.danger);
@@ -902,7 +906,7 @@ impl<M: Clone> Unsaved<M> {
         // than two, as in a narrow editor.
         let bar = row![
             iced::widget::Space::new().height(36),
-            text(crate::i18n::tr("Careful — you have unsaved changes!"))
+            text(hint.unwrap_or(crate::i18n::tr("Careful — you have unsaved changes!")))
                 .size(14)
                 .font(SEMIBOLD)
                 .color(if red { theme.on_danger } else { theme.text })

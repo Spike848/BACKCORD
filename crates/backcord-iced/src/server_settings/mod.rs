@@ -592,6 +592,12 @@ impl<'a> View<'a> {
                 shake: screen.shake,
                 undo: message(Event::Undo),
                 save: message(Event::Save),
+                // The next try leaves without the changes.
+                hint: (core.refused >= backcord_core::application::LEAVE_TRIES).then(|| {
+                    backcord_iced_kit::i18n::tr(
+                        "Press Esc again to leave without saving the changes.",
+                    )
+                }),
             }
             .view(theme)
         });
@@ -731,7 +737,7 @@ fn section_look(section: SettingsSection) -> (&'static str, Icon) {
         SettingsSection::Profile => (backcord_iced_kit::i18n::tr("Server Profile"), Icon::Pencil),
         SettingsSection::ServerTag => (backcord_iced_kit::i18n::tr("Server Tag"), Icon::Crown),
         SettingsSection::Engagement => (backcord_iced_kit::i18n::tr("Engagement"), Icon::Bell),
-        SettingsSection::BoostPerks => (backcord_iced_kit::i18n::tr("Boost Perks"), Icon::Pin),
+        SettingsSection::BoostPerks => (backcord_iced_kit::i18n::tr("Boost Perks"), Icon::Gem),
         SettingsSection::Members => (backcord_iced_kit::i18n::tr("Members"), Icon::Users),
         SettingsSection::Roles => (backcord_iced_kit::i18n::tr("Roles"), Icon::Shield),
         SettingsSection::Invites => (backcord_iced_kit::i18n::tr("Invites"), Icon::Chain),
@@ -748,9 +754,9 @@ fn section_look(section: SettingsSection) -> (&'static str, Icon) {
         ),
         SettingsSection::Official => (
             backcord_iced_kit::i18n::tr("Official Messages"),
-            Icon::Crown,
+            Icon::Verified,
         ),
-        SettingsSection::Webhooks => (backcord_iced_kit::i18n::tr("Integrations"), Icon::Chain),
+        SettingsSection::Webhooks => (backcord_iced_kit::i18n::tr("Integrations"), Icon::Slash),
         SettingsSection::Community => (
             backcord_iced_kit::i18n::tr("Community Overview"),
             Icon::Community,
@@ -820,11 +826,17 @@ fn picture_box<'a>(
             .radius(radius)
             .into(),
         None => {
-            let sunken = app.look.theme.sunken;
+            // Drawn solid with an outline, so the box shows over a
+            // see-through or blurred background too.
+            let theme = app.look.theme;
+            let (sunken, edge) = (theme.sunken, theme.edge);
             iced::widget::container(empty)
                 .center_x(width)
                 .center_y(height)
-                .style(move |_| crate::style::rounded(sunken, radius))
+                .style(move |_| iced::widget::container::Style {
+                    border: crate::style::edge(edge, radius),
+                    ..crate::style::rounded(iced::Color { a: 1.0, ..sunken }, radius)
+                })
                 .into()
         }
     }

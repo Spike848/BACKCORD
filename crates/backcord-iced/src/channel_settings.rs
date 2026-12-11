@@ -381,6 +381,7 @@ impl<'a> View<'a> {
                 shake: screen.shake,
                 undo: input(ChannelInput::Undo),
                 save: input(ChannelInput::Save),
+                hint: None,
             }
             .view(theme)
         });

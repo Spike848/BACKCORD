@@ -145,6 +145,7 @@ pub(super) fn editor_middle<'a>(
             shake: form::Shake::default(),
             undo: message(Event::Undo),
             save: message(Event::Save),
+            hint: None,
         }
         .view(theme);
         middle = middle.push(container(bar).padding(if main { 8 } else { 0 }));

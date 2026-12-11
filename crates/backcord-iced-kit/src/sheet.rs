@@ -36,7 +36,7 @@ pub const DIM: Color = Color {
     a: 0.7,
 };
 /// The pages' column and a page's row in it, as a channel's row.
-const NAV: f32 = 232.0;
+const NAV: f32 = 252.0;
 const NAV_TOP: f32 = 56.0;
 pub const ROW: f32 = 32.0;
 /// The page: at most this wide, so far in from the card's edges.

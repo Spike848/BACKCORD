@@ -221,6 +221,33 @@ fn server_profile_saves_what_changed_and_waits_for_reset_or_save_to_leave() {
 }
 
 #[test]
+fn leaving_with_changes_shakes_twice_then_closes_without_them() {
+    let mut app = managing();
+    app.state.discord_online = true;
+    app.dispatch(Action::OpenServerSettings("discord:10".into()));
+    loaded(&mut app, "Test");
+    app.dispatch(Action::WriteServerSetting {
+        field: SettingsText::Description,
+        text: "Draft".into(),
+    });
+    app.dispatch(Action::CloseServerSettings);
+    app.dispatch(Action::CloseServerSettings);
+    let settings = app.state.server_settings.as_ref().unwrap();
+    assert_eq!((settings.nudge, settings.refused), (2, 2));
+    // Reset starts the count again.
+    app.dispatch(Action::UndoServerSettings);
+    app.dispatch(Action::WriteServerSetting {
+        field: SettingsText::Description,
+        text: "Draft".into(),
+    });
+    app.dispatch(Action::CloseServerSettings);
+    assert!(app.state.server_settings.is_some());
+    app.dispatch(Action::CloseServerSettings);
+    app.dispatch(Action::CloseServerSettings);
+    assert!(app.state.server_settings.is_none(), "the third try closes");
+}
+
+#[test]
 fn server_profile_follows_a_rename_elsewhere_unless_its_draft_renamed_it() {
     let mut app = managing();
     app.state.discord_online = true;

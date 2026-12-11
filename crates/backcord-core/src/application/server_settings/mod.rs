@@ -103,9 +103,17 @@ pub struct ServerSettings {
     /// How many times leaving was refused for unsaved changes: the bar
     /// shakes each time, as Discord's does.
     pub nudge: u32,
+    /// Leaving refused in a row for unsaved changes. Past [`LEAVE_TRIES`]
+    /// the settings close anyway, dropping the draft, so a draft that can't
+    /// be saved or reset never keeps them open.
+    pub refused: u8,
     /// Delete Server's or Transfer Ownership's dialog, while open.
     pub ownership: Option<Ownership>,
 }
+
+/// How many times in a row leaving with unsaved changes shakes the bar
+/// before the settings close anyway, without them.
+pub const LEAVE_TRIES: u8 = 2;
 
 /// A page of the settings, holding what Discord has and the draft.
 #[derive(Clone, Debug)]
@@ -365,6 +373,7 @@ impl Application {
             saving: false,
             error: None,
             nudge: 0,
+            refused: 0,
             ownership: None,
         });
         load(server, section)
@@ -402,12 +411,14 @@ impl Application {
         load(server, section)
     }
 
-    /// Closes the settings, unless the draft has changes.
+    /// Closes the settings, unless the draft has changes: those shake the
+    /// bar, and past [`LEAVE_TRIES`] the settings close without them.
     pub(super) fn close_server_settings(&mut self) {
         let Some(settings) = self.state.server_settings.as_mut() else {
             return;
         };
-        if settings.changed() || settings.saving {
+        if (settings.changed() || settings.saving) && settings.refused < LEAVE_TRIES {
+            settings.refused += 1;
             settings.nudge = settings.nudge.wrapping_add(1);
             return;
         }
@@ -1038,6 +1049,7 @@ impl Application {
         };
         settings.error = None;
         settings.reading = None;
+        settings.refused = 0;
         match &mut settings.page {
             Some(Page::Profile(page)) => page.undo(),
             Some(Page::ServerTag(page)) => *page = TagPage::new(page.original.clone()),
@@ -1081,6 +1093,7 @@ impl Application {
         };
         settings.saving = true;
         settings.error = None;
+        settings.refused = 0;
         vec![Effect::Backend(Command::Discord(
             DiscordCommand::SaveServerSettings {
                 server: settings.server.clone(),
