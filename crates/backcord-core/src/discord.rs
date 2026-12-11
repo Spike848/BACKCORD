@@ -181,6 +181,11 @@ const COLLECTIBLE_SIZE: (u32, u32) = (448, 160);
 /// [`EFFECT_SIZE`] to decode and keep.
 #[cfg(feature = "discord")]
 const PREVIEW_EFFECT_SIZE: (u32, u32) = (230, 450);
+/// A bundle's art and its video, 1024 by 512 as Discord makes them: as
+/// large as the Shop's details draw them, a little over, and no larger,
+/// as the Shop keeps every product's picture while it's open.
+#[cfg(feature = "discord")]
+const BUNDLE_SIZE: (u32, u32) = (256, 128);
 /// A layer of a profile frame, about as wide as a card draws it past its
 /// sides; a rail runs the card's height. Shrinking one twice as wide when
 /// it's drawn leaves its edges jagged.
@@ -1997,6 +2002,8 @@ impl PictureLoads {
             PREVIEW_EFFECT_SIZE
         } else if is_frame_layer(&pending.url) {
             FRAME_SIZE
+        } else if pending.url.contains("/collectibles-shop/bundle-") {
+            BUNDLE_SIZE
         } else if pending.url.contains("/collectibles-shop/") {
             COLLECTIBLE_SIZE
         } else if pending.url.contains("/badge-icons/") {
