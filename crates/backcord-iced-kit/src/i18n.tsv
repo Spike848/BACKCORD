@@ -10535,7 +10535,7 @@ You're not in a voice channel.	Non sei in un canale vocale.
 You don't own this voice channel.	Questo canale vocale non è tuo.
 Nobody joined your voice channel since you came.	Nessuno è entrato nel tuo canale vocale da quando ci sei.
 Context Larp	Context Larp
-Adds joke roleplay actions to the menus of people and messages: Kill, Crucify, Skin Alive, Doxx, Rape, Impregnate, Fuck and Exterminate. Each only shows a made-up notice here, as if it happened; nothing is sent to anyone.	Aggiunge ai menu delle persone e dei messaggi azioni di gioco di ruolo per scherzo: Uccidi, Crocifiggi, Scuoia vivo, Doxxa, Stupra, Ingravida, Scopa e Stermina. Ognuna mostra solo qui un avviso inventato, come se fosse successo; non viene inviato nulla a nessuno.
+Adds joke roleplay actions to the menus of people and messages: Kill, Crucify, Skin Alive, Doxx, Rape, Impregnate, Fuck, Inform Israel and Exterminate. Each only shows a made-up notice here, as if it happened; nothing is sent to anyone.	Aggiunge ai menu delle persone e dei messaggi azioni di gioco di ruolo per scherzo: Uccidi, Crocifiggi, Scuoia vivo, Doxxa, Stupra, Ingravida, Scopa, Informa Israele e Stermina. Ognuna mostra solo qui un avviso inventato, come se fosse successo; non viene inviato nulla a nessuno.
 Kill User	Uccidi utente
 Crucify User	Crocifiggi utente
 Skin User Alive	Scuoia vivo utente
@@ -10558,3 +10558,5 @@ Fuck User	Scopa utente
 Raped {}	Hai stuprato {}
 Impregnated {}	Hai ingravidato {}
 Fucked {}	Hai scopato {}
+Inform Israel of User	Informa Israele dell'utente
+Informed Israel of {}	Hai informato Israele di {}

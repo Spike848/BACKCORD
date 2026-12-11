@@ -228,6 +228,7 @@ fn context_larp_jokes_show_a_notice_and_send_nothing() {
             "Rape User",
             "Impregnate User",
             "Fuck User",
+            "Inform Israel of User",
             "Exterminate User"
         ]
     );

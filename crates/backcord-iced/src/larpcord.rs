@@ -1075,7 +1075,7 @@ pub fn person_rows(app: &App, user: &str) -> Vec<MenuRow> {
 
 /// Context Larp's actions: each's key, its row's label, the notice it
 /// shows with the person's name in place of {}, and its icon.
-pub const JOKES: [(&str, &str, &str, Icon); 8] = [
+pub const JOKES: [(&str, &str, &str, Icon); 9] = [
     ("kill", "Kill User", "Killed {}", Icon::Gavel),
     ("crucify", "Crucify User", "Crucified {}", Icon::Plus),
     (
@@ -1093,6 +1093,12 @@ pub const JOKES: [(&str, &str, &str, Icon); 8] = [
         Icon::Users,
     ),
     ("fuck", "Fuck User", "Fucked {}", Icon::Heart),
+    (
+        "israel",
+        "Inform Israel of User",
+        "Informed Israel of {}",
+        Icon::Id,
+    ),
     (
         "exterminate",
         "Exterminate User",
