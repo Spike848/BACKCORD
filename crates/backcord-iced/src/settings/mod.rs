@@ -197,9 +197,6 @@ pub enum Section {
     Discord,
     Advanced,
     Security,
-    /// Hardening, under Security: Illegalcord's DiscordHardened as it
-    /// applies here (`hardening.rs`).
-    Hardening,
     /// Themes: the themes, colours, corners, background and menus.
     Appearance,
     /// What costs drawing: the title bar and profiles' extras.
@@ -255,7 +252,6 @@ impl Section {
             Section::Discord => "blocked",
             Section::Advanced => "advanced",
             Section::Security => "security",
-            Section::Hardening => "hardening",
             Section::Appearance => "themes",
             Section::Performance => "performance",
             Section::Games => "games",
@@ -288,7 +284,6 @@ impl Section {
             Section::Discord => backcord_iced_kit::i18n::tr("Blocked accounts"),
             Section::Advanced => backcord_iced_kit::i18n::tr("Advanced"),
             Section::Security => backcord_iced_kit::i18n::tr("Security"),
-            Section::Hardening => backcord_iced_kit::i18n::tr("Hardening"),
             Section::Appearance => backcord_iced_kit::i18n::tr("Themes"),
             Section::Performance => backcord_iced_kit::i18n::tr("Performance"),
             Section::Games => backcord_iced_kit::i18n::tr("Game Activity"),
@@ -320,7 +315,6 @@ impl Section {
             Section::Discord => Icon::Ban,
             Section::Advanced => Icon::Settings,
             Section::Security => Icon::Lock,
-            Section::Hardening => Icon::Shield,
             Section::Appearance => Icon::Palette,
             Section::Performance => Icon::Settings,
             Section::Games => Icon::Play,
@@ -369,8 +363,10 @@ impl Section {
             Section::Overlay => &["Enable Overlay", "Overlay"],
             Section::ServerBoost => &["Transfer Boost", "Active Boosts"],
             Section::GiftInventory => &["Redeem Codes", "Gifts I Purchased"],
-            Section::Security => &["Hardening"],
-            Section::Hardening => &[
+            // Its Advanced protection (`hardening.rs`), at its foot.
+            Section::Security => &[
+                "Hardening",
+                "Advanced protection",
                 "Warn about suspicious attachments",
                 "Block embeds from unknown sites",
                 "Allowed embed domains",
@@ -461,7 +457,6 @@ const GROUPS: [(&str, &[Section]); 6] = [
             Section::Language,
             Section::Advanced,
             Section::Security,
-            Section::Hardening,
             Section::About,
         ],
     ),
@@ -583,7 +578,7 @@ pub struct Settings {
     pub redeem_invalid: bool,
     /// Backy Scanner's history: its search, filters, page and picks.
     pub backy: crate::backy::Scanner,
-    /// Hardening's page while it shows.
+    /// Security's Advanced protection (`hardening.rs`) while it shows.
     pub hardening: crate::hardening::Page,
 }
 
@@ -947,7 +942,7 @@ impl Settings {
         if section == Section::BackyScanner {
             self.backy.read();
         }
-        if section == Section::Hardening {
+        if section == Section::Security {
             self.hardening.open(&cx.layout.prefs);
         }
         if ACCOUNT_PAGES.contains(&section) {
@@ -1713,7 +1708,6 @@ impl<'a> Page<'a> {
             Section::Extras => self.extras_page(),
             Section::Tools => self.tools_page(),
             Section::BackyScanner => self.backy_page(),
-            Section::Hardening => self.hardening_page(),
             Section::Connections => self.connections_page(),
             Section::AuthorizedApps => self.authorized_apps_page(),
             Section::ServerBoost => self.server_boost_page(),

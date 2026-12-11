@@ -398,11 +398,13 @@ recording. Each change is kept at once in
     link, with the key after its `#`, goes into the draft
     (`backcord-discord/src/anonli.rs`). Settings Backup leaves the key out.
 
-- Hardening (`hardening.rs`), under Security in the list and reached from
-  its page: Illegalcord's DiscordHardened where a native client has
-  something to protect; the browser-identity spoofs, Electron's and the
-  CSP have nothing to act on here and are left out, and its proxy is
-  Security's. In groups:
+- Advanced protection (`hardening.rs`), at the foot of Security's page
+  under its ADVANCED PROTECTION heading, which folds it all (no page of its
+  own; a search for its settings, or for Hardening, finds Security):
+  Illegalcord's DiscordHardened where a native client has something to
+  protect; the browser-identity spoofs, Electron's and the CSP have nothing
+  to act on here and are left out, and its proxy is Security's. Its logs
+  are read again each second while Security shows. In groups:
   - ATTACHMENTS AND EMBEDS: Warn about suspicious attachments is
     Suspicious Files; Block embeds from unknown sites (`block_embeds`,
     `embed_domains`) hides an embed unless every address it names

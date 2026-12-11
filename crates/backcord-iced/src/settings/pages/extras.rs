@@ -1038,13 +1038,6 @@ impl<'a> Page<'a> {
         form::page(crate::backy::page(&self.s.backy, self.cx))
     }
 
-    /// Hardening, under Security (`hardening.rs`): attachments and
-    /// embeds, network protection, the request log, the microphone and
-    /// media, and links.
-    pub(in crate::settings) fn hardening_page(self) -> Element<'a, Message> {
-        form::page(crate::hardening::page(&self.s.hardening, self.cx))
-    }
-
     /// The plugin cards at home on `section` (`plugin_homes.rs`), two to a
     /// row under a Plugins heading; none for a page without any.
     pub(in crate::settings) fn homed_plugins(

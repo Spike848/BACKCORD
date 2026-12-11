@@ -1,4 +1,5 @@
-//! Security's Hardening: its page under Security, found by its settings;
+//! Security's Advanced protection: on Security's page, which a search for
+//! its settings finds;
 //! embeds from sites off the allowlist hidden until clicked; a camera,
 //! microphone or screen sharing turned off refused with a notice, and
 //! allowed for a while; unsafe links refused with a notice; and the
@@ -20,11 +21,12 @@ use crate::{
     window_bar,
 };
 
-/// Settings on Hardening, in a window tall enough for its page.
+/// Settings on Security, in a window tall enough for its page and its
+/// Advanced protection.
 fn open(app: &mut App) {
-    app.shell.frame.height = 4000.0;
+    app.shell.frame.height = 8000.0;
     window_bar::fit_window(app);
-    let _ = app.update(Message::Settings(SettingsEvent::Open(Section::Hardening)));
+    let _ = app.update(Message::Settings(SettingsEvent::Open(Section::Security)));
 }
 
 fn set(app: &mut App, setting: Setting) {
@@ -45,21 +47,30 @@ fn notice(app: &App) -> Option<String> {
 }
 
 #[test]
-fn hardening_is_under_security_and_shows_its_groups() {
+fn advanced_protection_is_on_security_and_shows_its_groups() {
     let (mut app, _folder) = preview();
-    let pages: Vec<Section> = crate::settings::pages().map(|page| page.0).collect();
-    let security = pages
-        .iter()
-        .position(|page| *page == Section::Security)
-        .expect("Security");
-    assert_eq!(
-        pages[security + 1],
-        Section::Hardening,
-        "right under Security"
+    let pages: Vec<&str> = crate::settings::pages().map(|page| page.1).collect();
+    assert!(
+        !pages.iter().any(|page| page.contains("Hardening")),
+        "no page of its own"
     );
+    // A search for its settings lands on Security.
+    let security = crate::settings::pages()
+        .find(|page| page.0 == Section::Security)
+        .expect("Security")
+        .1;
+    let _ = app.update(Message::Settings(SettingsEvent::Open(Section::Account)));
+    for query in ["firewall", "attachments", "camera", "hardening"] {
+        let _ = app.update(Message::Settings(SettingsEvent::Search(query.into())));
+        assert!(shows(&app, security), "{query}");
+    }
+    let _ = app.update(Message::Settings(SettingsEvent::Search("zzqx".into())));
+    assert!(!shows(&app, security), "a search that finds nothing");
+    let _ = app.update(Message::Settings(SettingsEvent::Search(String::new())));
     open(&mut app);
     for words in [
-        "Hardening",
+        "Use a proxy",
+        "ADVANCED PROTECTION",
         "ATTACHMENTS AND EMBEDS",
         "Warn about suspicious attachments",
         "Block embeds from unknown sites",

@@ -187,9 +187,9 @@ impl Device {
     /// Why BACKCORD doesn't open it, in English.
     pub fn refused(self) -> &'static str {
         match self {
-            Device::Camera => "The camera is turned off in Security › Hardening.",
-            Device::Microphone => "The microphone is turned off in Security › Hardening.",
-            Device::Screen => "Screen sharing is turned off in Security › Hardening.",
+            Device::Camera => "The camera is turned off in Security › Advanced protection.",
+            Device::Microphone => "The microphone is turned off in Security › Advanced protection.",
+            Device::Screen => "Screen sharing is turned off in Security › Advanced protection.",
         }
     }
 }
@@ -230,7 +230,7 @@ impl Permissions {
             return Some(Device::Microphone.refused());
         }
         (self.mic_outside_calls && !in_call)
-            .then_some("The microphone is blocked outside calls in Security › Hardening.")
+            .then_some("The microphone is blocked outside calls in Security › Advanced protection.")
     }
 
     /// The permissions for a while that ran out by `now`, forgotten.

@@ -61,7 +61,7 @@ pub fn open(page: &str) {
         && !path.is_file()
     {
         return refuse(backcord_iced_kit::i18n::t(format!(
-            "{name} isn't installed any more, so the link wasn't opened. Choose another browser in Security › Hardening."
+            "{name} isn't installed any more, so the link wasn't opened. Choose another browser in Security › Advanced protection."
         )));
     }
     if cfg!(test) || std::env::var("BACKCORD_FRAMEWORK_ISOLATED_DISPLAY").as_deref() == Ok("1") {

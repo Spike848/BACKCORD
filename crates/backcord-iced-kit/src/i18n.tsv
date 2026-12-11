@@ -10133,6 +10133,8 @@ No tools are running.	Nessuno strumento è in esecuzione.
 Export filtered logs	Esporta i log filtrati
 A permission for a while ended: what it opened was stopped.	Un permesso temporaneo è scaduto: ciò che aveva aperto è stato fermato.
 Hardening	Protezione avanzata
+Advanced protection	Protezione avanzata
+ADVANCED PROTECTION	PROTEZIONE AVANZATA
 Protections from Illegalcord's DiscordHardened that apply to BACKCORD. BACKCORD has no browser inside, so the browser fingerprint protections aren't needed, and Security's Use a proxy is its proxy.	Le protezioni di DiscordHardened di Illegalcord che valgono per BACKCORD. BACKCORD non contiene un browser, quindi le protezioni contro l'impronta del browser non servono, e il suo proxy è Usa un proxy di Sicurezza.
 ATTACHMENTS AND EMBEDS	ALLEGATI E EMBED
 Warn about suspicious attachments	Avvisa degli allegati sospetti
@@ -10195,10 +10197,9 @@ Not a site's name, so ignored: {}	Non è il nome di un sito, quindi ignorato: {}
 Invalid, so ignored: {}	Non valido, quindi ignorato: {}
 Allowed for {} more.	Consentito per altri {}.
 {} isn't installed any more: links stay blocked until you choose another browser.	{} non è più installato: i link restano bloccati finché non scegli un altro browser.
-{} isn't installed any more, so the link wasn't opened. Choose another browser in Security › Hardening.	{} non è più installato, quindi il link non è stato aperto. Scegli un altro browser in Sicurezza › Protezione avanzata.
+{} isn't installed any more, so the link wasn't opened. Choose another browser in Security › Advanced protection.	{} non è più installato, quindi il link non è stato aperto. Scegli un altro browser in Sicurezza › Protezione avanzata.
 {} couldn't open the link: {}	{} non è riuscito ad aprire il link: {}
 Embed from {} hidden	Embed da {} nascosto
-Hardening: suspicious attachments, embeds, a request firewall and log, the camera and microphone, and links.	Protezione avanzata: allegati sospetti, embed, firewall e registro delle richieste, fotocamera e microfono, e link.
 5 min	5 min
 1 h	1 h
 6 h	6 h
@@ -10224,10 +10225,10 @@ Allowed embed domains	Domini embed consentiti
 Request log	Registro delle richieste
 Push-to-talk time limit	Limite di tempo del push to talk
 Open links in	Apri i link in
-The camera is turned off in Security › Hardening.	La fotocamera è disattivata in Sicurezza › Protezione avanzata.
-The microphone is turned off in Security › Hardening.	Il microfono è disattivato in Sicurezza › Protezione avanzata.
-Screen sharing is turned off in Security › Hardening.	La condivisione schermo è disattivata in Sicurezza › Protezione avanzata.
-The microphone is blocked outside calls in Security › Hardening.	Il microfono è bloccato fuori dalle chiamate in Sicurezza › Protezione avanzata.
+The camera is turned off in Security › Advanced protection.	La fotocamera è disattivata in Sicurezza › Protezione avanzata.
+The microphone is turned off in Security › Advanced protection.	Il microfono è disattivato in Sicurezza › Protezione avanzata.
+Screen sharing is turned off in Security › Advanced protection.	La condivisione schermo è disattivata in Sicurezza › Protezione avanzata.
+The microphone is blocked outside calls in Security › Advanced protection.	Il microfono è bloccato fuori dalle chiamate in Sicurezza › Protezione avanzata.
 The link hides characters, so BACKCORD didn't open it.	Il link nasconde dei caratteri, quindi BACKCORD non lo ha aperto.
 BACKCORD only opens web, mail and Discord links.	BACKCORD apre solo link web, email e Discord.
 BACKCORD doesn't open links to files or scripts.	BACKCORD non apre link a file o script.

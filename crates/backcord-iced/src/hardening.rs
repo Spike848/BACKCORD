@@ -1,4 +1,5 @@
-//! Settings › Hardening, under Security: Illegalcord's DiscordHardened as
+//! Security's Advanced protection, at the foot of its page in Settings:
+//! Illegalcord's DiscordHardened as
 //! it means something in a native client. BACKCORD has no browser inside,
 //! so what DiscordHardened does against browser fingerprinting (the user
 //! agent, Chrome and Windows spoofs, WebGL and WebGPU, client hints, WebUSB,
@@ -6,7 +7,7 @@
 //! content security policy) has nothing to act on here and is left out, as
 //! is its proxy: Security's own "Use a proxy" is that.
 //!
-//! The page goes in order: attachments and embeds, the request firewall and
+//! The block goes in order: attachments and embeds, the request firewall and
 //! its security log, the request log, the microphone and media, and links.
 //! Switches that overlap BACKCORD's own settings are those settings:
 //! Suspicious Files, Messages' GIF playing and Silent Typing.
@@ -633,14 +634,14 @@ fn export(page: &Page) -> Task<Message> {
     )
 }
 
-/// Looks for changes to the logs while the page shows.
+/// Looks for changes to the logs while Security's page shows.
 pub fn subscription(app: &App) -> Vec<Subscription<Message>> {
     let mut subscriptions = Vec::new();
     if app
         .win
         .settings
         .get()
-        .is_some_and(|settings| settings.section() == Section::Hardening)
+        .is_some_and(|settings| settings.section() == Section::Security)
     {
         subscriptions.push(iced::time::every(Duration::from_secs(1)).map(|_| message(Event::Tick)));
     }
@@ -924,20 +925,18 @@ fn flip<'a>(
         .view(cx.look)
 }
 
-/// The page, in order: attachments and embeds, network protection, the
-/// request log, the microphone and media, and links.
+/// Advanced protection's block on Security's page, in order: what it is,
+/// attachments and embeds, network protection, the request log, the
+/// microphone and media, and links.
 pub fn page<'a>(page: &'a Page, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
     let theme = cx.look.theme;
     let prefs = &cx.layout.prefs;
-    let mut parts = vec![
-        form::title(theme, tr("Hardening")),
-        form::note(
-            theme,
-            tr(
-                "Protections from Illegalcord's DiscordHardened that apply to BACKCORD. BACKCORD has no browser inside, so the browser fingerprint protections aren't needed, and Security's Use a proxy is its proxy.",
-            ),
+    let mut parts = vec![form::note(
+        theme,
+        tr(
+            "Protections from Illegalcord's DiscordHardened that apply to BACKCORD. BACKCORD has no browser inside, so the browser fingerprint protections aren't needed, and Security's Use a proxy is its proxy.",
         ),
-    ];
+    )];
     parts.extend(embeds_part(page, cx));
     parts.extend(network_part(page, cx));
     parts.extend(request_log_part(page, cx));

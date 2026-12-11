@@ -1,6 +1,7 @@
 //! Security: a proxy every connection to Discord goes through, and encrypted
 //! DNS (DNS over HTTPS) for looking its servers up, which take effect when
-//! BACKCORD starts; and the protections that act at once (`backcord_core::security`).
+//! BACKCORD starts; the protections that act at once (`backcord_core::security`);
+//! and, at its foot, Advanced protection (`hardening.rs`).
 
 use iced::{Element, widget::text};
 
@@ -64,18 +65,6 @@ impl<'a> Page<'a> {
         let ink = crate::theme::rgb(theme.text);
         let mut parts = vec![
             form::title(theme, tr("Security")),
-            form::beside(
-                text(tr("Hardening: suspicious attachments, embeds, a request firewall and log, the camera and microphone, and links."))
-                    .size(14)
-                    .color(theme.text),
-                action(
-                    theme,
-                    tr("Hardening"),
-                    Kind::Plain,
-                    Some(Message::Settings(Event::Open(crate::settings::Section::Hardening))),
-                )
-                .icon(self.cx.look.icon(Icon::Shield, 18, ink)),
-            ),
             self.flip(
                 tr("Use a proxy"),
                 tr("Messages, pictures and the connection to Discord go through it. A call's sound and video go straight to Discord's voice servers: proxies don't carry them."),
@@ -326,6 +315,13 @@ impl<'a> Page<'a> {
                 restart,
             ));
         }
+        // Advanced protection (`hardening.rs`): its own groups, folding
+        // apart from Security's, under one heading that folds them all.
+        parts.push(form::heading(theme, tr("ADVANCED PROTECTION")));
+        parts.push(form::page(crate::hardening::page(
+            &self.s.hardening,
+            self.cx,
+        )));
         parts.extend(self.homed_plugins(crate::settings::Section::Security));
         form::page(parts)
     }
