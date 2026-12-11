@@ -82,13 +82,30 @@ shows in the same room, so nothing round it moves.
 
 As in Discord's Shop, a card's preview plays while the pointer is on it,
 and the open details' and checkout's play: a decoration's
-`/collectibles-shop/{sku}/animated` round the avatar (and the account's
-own moving avatar), a nameplate's behind the name, a profile effect's
-thumbnail (an APNG), a bundle's `fg_animated` (else `bg_animated`; a
-video is left out) where its own picture shows
-(`ShopProduct::moving_picture`). Frames are stills. Only those moving
-pictures are asked for, as they play: a catalog's would be hundreds of
-large pictures. They play only while pictures play at all
+`/collectibles-shop/{sku}/animated` (an APNG) round the avatar (and the
+account's own moving avatar), a nameplate's behind the name, both looped
+as Discord loops them; a bundle's own art and its `fg_animated`, else
+`fg_video` (a WebM with alpha, which `native/video.c` decodes as a
+moving picture; Discord's bundles have only that), else the
+background's (`ShopProduct::moving_picture`). A profile effect's
+`thumbnailPreviewSrc` is a still (a PNG of one frame): its preview plays
+the effect's layers (`ShopProduct::effect`, the item's `effects`: APNGs
+of 450 by 880 decoded at half that, `#effect-preview`) over a profile
+card's ground, each from its `start` for its `duration` and again after
+its `loopDelay` when it loops, as on a profile; one without a looping
+layer starts again once played out. Its clock (`shop::EffectClock`)
+asks for a tick only when a layer shows or goes, none while pictures
+don't play, and stops as the card is left, the details close or the Shop
+doesn't show. Frames are stills: Discord serves only their `/static`
+layers. Each moving preview shows its still until its first frame, so
+nothing blinks out as it starts. Only the moving pictures of what plays
+are decoded into memory, and they stay past the trim of pictures off
+screen while it plays (`ShopInput::Point`, `Shop::pictures`); a
+catalog's would be hundreds of large pictures. As the Shop shows, those
+of its first 24 cards in its order (`PRECACHED_MOVING`) go to the disk
+cache ahead, through the background prefetch's few workers, behind every
+picture shown and each once a session, so a card pointed at plays at
+once rather than after a download. They play only while pictures play at all
 (`pictures::plays`: not while the window is in the background or
 minimized, per Appearance's animation setting), only in view, and each
 asks for a redraw only when its next frame is due, none once nothing
@@ -193,8 +210,6 @@ previews at `/_control/shop-previews`.
   bought here.
 - The variants of a variants group past the first, and the Shop's
   marketing banners (`hero_banner_asset`, `wide_banner_asset`).
-- A profile effect's full layers over a profile in the details: the
-  details play its thumbnail.
 - Verifying the purchase token by email, which Discord's message
   explains.
 - Checked against the fake Discord only; real Discord's purchase answers
