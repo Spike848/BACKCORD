@@ -373,6 +373,8 @@ pub enum Pref {
     /// LarpCord, and its pencil on the title bar (`larpcord.rs`).
     LarpCord(bool),
     LarpCordButton(bool),
+    /// Anti Antilog, with Message Logger.
+    AntiAntilog(bool),
     /// Context Larp (`larpcord::joke_rows`).
     ContextLarp(bool),
     RoleColorsEverywhere(bool),
@@ -1531,6 +1533,11 @@ impl Settings {
                 prefs.message_logger = Some(on);
                 backcord_core::extras::set_message_logger(on);
                 cx.keep("message_logger", on);
+            }
+            Pref::AntiAntilog(on) => {
+                prefs.anti_antilog = Some(on);
+                backcord_core::extras::set_anti_antilog(on);
+                cx.keep("anti_antilog", on);
             }
             Pref::MessageLoggerOwn(on) => {
                 prefs.message_logger_own = Some(on);

@@ -64,6 +64,10 @@ pub struct Entry {
     /// Deleted after it mentioned this account.
     #[serde(default)]
     pub ghost_ping: bool,
+    /// Anti Antilog: what it was edited to just before it was deleted, to
+    /// hide what it said from loggers; `content` is what it said before.
+    #[serde(default)]
+    pub antilog: Option<String>,
 }
 
 /// A deleted message's file: on Discord, and kept on disk once saved.
@@ -466,6 +470,7 @@ mod tests {
                 saved: None,
             }],
             ghost_ping: false,
+            antilog: None,
         }
     }
 

@@ -14,6 +14,9 @@ static SPLIT_LONG: Shared<bool> = Shared::<bool>::new(false);
 static SEND_QUEUE: Shared<bool> = Shared::<bool>::new(false);
 /// Message Logger keeps this account's own messages too.
 static LOG_OWN: Shared<bool> = Shared::<bool>::new(false);
+/// Anti Antilog: a message edited just before it's deleted is logged
+/// with what it said before the edit.
+static ANTI_ANTILOG: Shared<bool> = Shared::<bool>::new(false);
 /// This account's Discord user id, as the channels last said.
 static ME: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
 
@@ -758,6 +761,15 @@ pub fn save_all_attachments() -> bool {
 /// edited ones keep what they said before.
 pub fn set_message_logger(on: bool) {
     MESSAGE_LOGGER.store(on);
+}
+
+/// Anti Antilog, with Message Logger (`discord_text::logger`).
+pub fn set_anti_antilog(on: bool) {
+    ANTI_ANTILOG.store(on);
+}
+
+pub fn anti_antilog() -> bool {
+    ANTI_ANTILOG.load()
 }
 
 pub fn message_logger() -> bool {

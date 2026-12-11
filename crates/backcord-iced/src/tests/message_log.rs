@@ -26,6 +26,7 @@ fn logged(id: &str, kind: Kind, author: (&str, &str), content: &str) -> Entry {
         edited: None,
         files: vec![],
         ghost_ping: false,
+        antilog: None,
     }
 }
 
@@ -38,6 +39,7 @@ fn the_message_log_finds_ignores_jumps_and_clears() {
     let (mut app, _folder) = discord_server(0, |_, _| {});
     let ghost = Entry {
         ghost_ping: true,
+        antilog: None,
         files: vec![LoggedFile {
             name: "plan.png".into(),
             size: Some(2048),

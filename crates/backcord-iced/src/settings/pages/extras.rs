@@ -813,6 +813,7 @@ impl PluginGroup {
             | Pref::KeyboardVolume(..)
             | Pref::AutoDelete(..) => PluginGroup::Writing,
             Pref::MessageLogger(..)
+            | Pref::AntiAntilog(..)
             | Pref::RevealLinks(..)
             | Pref::MessageLinkPreviews(..)
             | Pref::ShowMeYourName(..)
@@ -1376,6 +1377,13 @@ impl<'a> Page<'a> {
                 logger,
                 Pref::MessageLogger(!logger),
                 Some(Extra::MessageLogger),
+            ),
+            self.plugin(
+                tr("Anti Antilog"),
+                tr("With Message Logger: a message edited to hide what it said just before it's deleted, or emptied to a dot, is logged with what it said before, marked Hidden by an edit."),
+                prefs.anti_antilog.unwrap_or(false),
+                Pref::AntiAntilog(!prefs.anti_antilog.unwrap_or(false)),
+                None,
             ),
             self.plugin(
                 tr("Split Long Messages"),

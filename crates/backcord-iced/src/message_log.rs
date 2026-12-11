@@ -470,6 +470,9 @@ fn entry_view<'a>(entry: &'a Entry, twelve_hour: bool, ctx: Ctx<'a>) -> Element<
     if entry.ghost_ping {
         tags.push(tr("Ghost ping"));
     }
+    if entry.antilog.is_some() {
+        tags.push(tr("Hidden by an edit"));
+    }
     let ink = if entry.kind == Logged::Deleted {
         theme.danger
     } else {

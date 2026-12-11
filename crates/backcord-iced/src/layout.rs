@@ -1139,6 +1139,8 @@ pub struct Prefs {
     pub file_host_link: Option<String>,
     /// Message Logger keeps one's own messages too.
     pub message_logger_own: Option<bool>,
+    /// Anti Antilog, with Message Logger.
+    pub anti_antilog: Option<bool>,
     /// Message Logger's log: kept after a restart, deleted messages' files
     /// kept (both on unless turned off) in so many MB, bots and the people,
     /// channels and servers written by id left out, and ghost pings told

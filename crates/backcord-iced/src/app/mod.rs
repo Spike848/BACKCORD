@@ -474,6 +474,7 @@ impl App {
                 .unwrap_or(backcord_core::extras::AUTO_ZIP_DEFAULT),
         );
         backcord_core::extras::set_log_own(layout.prefs.message_logger_own.unwrap_or(true));
+        backcord_core::extras::set_anti_antilog(layout.prefs.anti_antilog.unwrap_or(false));
         crate::message_log::apply(&layout.prefs);
         crate::backy::apply(&layout.prefs);
         crate::settings::relationship_notifier(&layout.prefs);

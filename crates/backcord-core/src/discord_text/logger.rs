@@ -26,6 +26,11 @@ use crate::{
 
 /// How many messages that came live are remembered.
 const SEEN: usize = 1000;
+/// Anti Antilog: an edit this soon before its message is deleted is taken
+/// as one made to hide what it said from loggers.
+const ANTILOG_MS: u64 = 30_000;
+/// How many such edits are remembered.
+const EDITS_KEPT: usize = 200;
 
 /// A message as the log keeps it.
 #[derive(Clone, Debug)]
@@ -43,6 +48,10 @@ struct Seen {
 
 /// The messages that came live, the newest last.
 static SEEN_MESSAGES: Mutex<VecDeque<Seen>> = Mutex::new(VecDeque::new());
+/// Anti Antilog: the messages edited lately, each with what it said
+/// before its first edit of a run and when it was last edited, the newest
+/// last.
+static EDITS: Mutex<VecDeque<(String, String, u64)>> = Mutex::new(VecDeque::new());
 /// The account whose log was asked to be read.
 static ASKED: Mutex<Option<String>> = Mutex::new(None);
 
@@ -209,6 +218,7 @@ fn entry(kind: Kind, gone: Seen, snapshot: &Snapshot, discord: &Discord) -> Entr
         edited: None,
         files: gone.files,
         ghost_ping: false,
+        antilog: None,
     }
 }
 
@@ -226,6 +236,12 @@ fn ignored(entry: &Entry) -> bool {
 fn edited(message: &Message, discord: &Discord, snapshot: &Snapshot, channels: &Channels) {
     let me = snapshot.user_id.as_deref();
     let before = find(channels, &message.channel_id, &message.id, me, false);
+    if crate::extras::anti_antilog()
+        && let Some(before) = &before
+        && before.content != message.content
+    {
+        note_edit(&message.id, &before.content, crate::clock::now_ms());
+    }
     if let Some(seen) = lock(&SEEN_MESSAGES)
         .iter_mut()
         .rfind(|seen| seen.id == message.id)
@@ -266,6 +282,11 @@ fn deleted(
     if ignored(&entry) {
         return;
     }
+    if crate::extras::anti_antilog()
+        && let Some(said) = unscrubbed(&entry.id, &entry.content, crate::clock::now_ms())
+    {
+        entry.antilog = Some(std::mem::replace(&mut entry.content, said));
+    }
     entry.ghost_ping = pinged;
     if pinged && message_log::ghost_pings() {
         ghost_ping(&entry, discord, snapshot, events);
@@ -279,6 +300,35 @@ fn deleted(
     if let Some((id, at, files)) = files {
         save_files(discord, id, at, files);
     }
+}
+
+/// Anti Antilog: notes that message `id` said `before` until an edit
+/// at `now`; a run of edits keeps what it said before the first.
+fn note_edit(id: &str, before: &str, now: u64) {
+    let mut edits = lock(&EDITS);
+    if let Some(known) = edits.iter_mut().find(|(known, ..)| known == id) {
+        if now.saturating_sub(known.2) > ANTILOG_MS {
+            before.clone_into(&mut known.1);
+        }
+        known.2 = now;
+        return;
+    }
+    edits.push_back((id.to_owned(), before.to_owned(), now));
+    if edits.len() > EDITS_KEPT {
+        edits.pop_front();
+    }
+}
+
+/// Anti Antilog: what message `id`, deleted at `now` saying `now_says`,
+/// said before it was edited to hide it: when the edit came just before,
+/// or left almost nothing (a dot, a blank); none otherwise. It's forgotten.
+fn unscrubbed(id: &str, now_says: &str, now: u64) -> Option<String> {
+    let mut edits = lock(&EDITS);
+    let at = edits.iter().position(|(known, ..)| known == id)?;
+    let (_, before, edited) = edits.remove(at)?;
+    let scrub = now_says.chars().filter(|c| c.is_alphanumeric()).count() <= 1;
+    let soon = now.saturating_sub(edited) <= ANTILOG_MS;
+    (!before.trim().is_empty() && before != now_says && (soon || scrub)).then_some(before)
 }
 
 /// Tells of a ghost ping, as a message mentioning this account does.
@@ -344,4 +394,31 @@ fn save_files(discord: &Discord, id: String, at: u64, files: Vec<LoggedFile>) {
         }
         let _ = tokio::task::spawn_blocking(message_log::tidy_files).await;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_edit_just_before_a_delete_gives_back_what_it_said() {
+        note_edit("a1", "the secret", 1_000);
+        note_edit("a1", "something else", 2_000);
+        assert_eq!(
+            unscrubbed("a1", ".", 3_000).as_deref(),
+            Some("the secret"),
+            "a run of edits keeps what it said first"
+        );
+        assert!(unscrubbed("a1", ".", 3_000).is_none(), "it's forgotten");
+        // Long after a real edit, the edit stands.
+        note_edit("a2", "typo", 0);
+        assert!(unscrubbed("a2", "fixed the typo", ANTILOG_MS + 10).is_none());
+        // Emptied, it's taken as hiding whenever it came.
+        note_edit("a3", "hidden", 0);
+        assert_eq!(
+            unscrubbed("a3", " . ", ANTILOG_MS * 10).as_deref(),
+            Some("hidden")
+        );
+        assert!(unscrubbed("never-edited", ".", 0).is_none());
+    }
 }
