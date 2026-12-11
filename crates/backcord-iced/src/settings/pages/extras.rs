@@ -1038,6 +1038,12 @@ impl<'a> Page<'a> {
         form::page(crate::backy::page(&self.s.backy, self.cx))
     }
 
+    /// Stalking (`backy/stalking.rs`), its own page under Backy Scanner's:
+    /// its hero, warning, settings, targets and log.
+    pub(in crate::settings) fn stalking_page(self) -> Element<'a, Message> {
+        form::page(crate::backy::stalking_page(&self.s.backy, self.cx))
+    }
+
     /// The plugin cards at home on `section` (`plugin_homes.rs`), two to a
     /// row under a Plugins heading; none for a page without any.
     pub(in crate::settings) fn homed_plugins(

@@ -218,8 +218,12 @@ pub enum Section {
     Extras,
     /// Tools: the plugins that are tools of their own (`plugin_homes.rs`).
     Tools,
-    /// Backy Scanner: Send Trail, its history and purge (`backy.rs`).
+    /// Backy Scanner: Presence Lab, Mutual Scanner, and Send Trail with
+    /// its history and purge (`backy.rs`).
     BackyScanner,
+    /// Stalking, a page of its own under Backy Scanner's
+    /// (`backy/stalking.rs`).
+    Stalking,
     /// The accounts on other services linked to the Discord account.
     Connections,
     /// The applications the Discord account authorized.
@@ -265,6 +269,7 @@ impl Section {
             Section::Extras => "plugins",
             Section::Tools => "tools",
             Section::BackyScanner => "backy-scanner",
+            Section::Stalking => "stalking",
             Section::Connections => "connections",
             Section::AuthorizedApps => "authorized-apps",
             Section::ServerBoost => "server-boost",
@@ -297,6 +302,7 @@ impl Section {
             Section::Extras => backcord_iced_kit::i18n::tr("Plugins"),
             Section::Tools => backcord_iced_kit::i18n::tr("Tools"),
             Section::BackyScanner => backcord_iced_kit::i18n::tr("Backy Scanner"),
+            Section::Stalking => backcord_iced_kit::i18n::tr("Stalking"),
             Section::Connections => backcord_iced_kit::i18n::tr("Connections"),
             Section::AuthorizedApps => backcord_iced_kit::i18n::tr("Authorized Apps"),
             Section::ServerBoost => backcord_iced_kit::i18n::tr("Server Boost"),
@@ -328,6 +334,7 @@ impl Section {
             Section::Extras => Icon::CirclePlus,
             Section::Tools => Icon::Gavel,
             Section::BackyScanner => Icon::History,
+            Section::Stalking => Icon::Eye,
             Section::Connections => Icon::Globe,
             Section::AuthorizedApps => Icon::Verified,
             Section::ServerBoost => Icon::Gem,
@@ -386,7 +393,10 @@ impl Section {
                 "Send Trail",
                 "Record what I send",
                 "Selective outbound purge",
+                "Presence Lab",
+                "Mutual Scanner",
             ],
+            Section::Stalking => &["Targets", "Stalking log", "Stalk in the user menu"],
             _ => &[],
         }
     }
@@ -462,7 +472,12 @@ const GROUPS: [(&str, &[Section]); 6] = [
     ),
     (
         "PLUGINS",
-        &[Section::Extras, Section::Tools, Section::BackyScanner],
+        &[
+            Section::Extras,
+            Section::Tools,
+            Section::BackyScanner,
+            Section::Stalking,
+        ],
     ),
     (LINKED, &LINKED_PAGES),
 ];
@@ -941,6 +956,9 @@ impl Settings {
         }
         if section == Section::BackyScanner {
             self.backy.read();
+        }
+        if section == Section::Stalking {
+            self.backy.stalking.read();
         }
         if section == Section::Security {
             self.hardening.open(&cx.layout.prefs);
@@ -1708,6 +1726,7 @@ impl<'a> Page<'a> {
             Section::Extras => self.extras_page(),
             Section::Tools => self.tools_page(),
             Section::BackyScanner => self.backy_page(),
+            Section::Stalking => self.stalking_page(),
             Section::Connections => self.connections_page(),
             Section::AuthorizedApps => self.authorized_apps_page(),
             Section::ServerBoost => self.server_boost_page(),
@@ -1799,7 +1818,7 @@ impl<'a> Page<'a> {
             self.unlink_dialog()
         } else if section == Section::ServerBoost {
             self.boost_dialog()
-        } else if section == Section::BackyScanner {
+        } else if section == Section::Stalking {
             // Stalking's warning, the first time it's turned on.
             crate::backy::stalking_dialog(&settings.backy.stalking, self.cx)
         } else {

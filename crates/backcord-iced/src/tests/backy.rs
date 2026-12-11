@@ -104,9 +104,14 @@ fn backy_scanner_is_listed_under_plugins_and_opens_in_order() {
         .position(|page| *page == Section::Tools)
         .expect("Tools");
     assert_eq!(
-        pages[tools - 1..=tools + 1],
-        [Section::Extras, Section::Tools, Section::BackyScanner],
-        "next to Plugins and Tools"
+        pages[tools - 1..=tools + 2],
+        [
+            Section::Extras,
+            Section::Tools,
+            Section::BackyScanner,
+            Section::Stalking
+        ],
+        "next to Plugins and Tools, Stalking under Backy Scanner"
     );
     open(&mut app);
     for words in [
@@ -126,6 +131,8 @@ fn backy_scanner_is_listed_under_plugins_and_opens_in_order() {
     ] {
         assert!(present(&app, words), "{words}");
     }
+    // Stalking has its own page now.
+    assert!(!present(&app, "Stalking settings"));
     let tops: Vec<f32> = {
         let mut ui = Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
         ["Presence Lab", "Mutual Scanner", "Send Trail"]
@@ -617,8 +624,12 @@ fn stalking_asks_first_then_stalks_from_the_menu_and_tells_without_asking_discor
     let (mut app, _folder) = preview();
     // Alice, "1", is this account; Gus, "6", a member.
     linked(&mut app);
-    open(&mut app);
-    // Illegalcord's warning heads the section, word for word.
+    app.shell.frame.height = 16000.0;
+    window_bar::fit_window(&mut app);
+    let _ = app.update(Message::Settings(SettingsEvent::Open(Section::Stalking)));
+    assert!(shows(&app, "Stalking settings"), "its own page");
+    assert!(!present(&app, "Send Trail"), "apart from Backy Scanner's");
+    // The warning heads the page, word for word.
     assert!(shows(&app, "Authorized and responsible use only."));
     for paragraph in crate::backy::STALKING_WARNING {
         assert!(shows(&app, paragraph));

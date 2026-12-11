@@ -9,8 +9,7 @@
 //! The page goes in order: its own hero; Presence Lab (`backy/lab.rs`),
 //! the people followed and the sessions logged of them; Mutual Scanner
 //! (`backy/mutual.rs`), the cached members of the servers chosen who share
-//! more with this account; Stalking (`backy/stalking.rs`), Illegalcord's
-//! Stalker: its warning, settings, targets and log; then Send Trail's hero, its settings, and its
+//! more with this account; then Send Trail's hero, its settings, and its
 //! history (`backcord_core::send_trail`), searched, filtered by
 //! destination, kind and period, grouped by where each message went, a page
 //! at a time. "Purge selected" deletes the messages picked from Discord
@@ -19,6 +18,9 @@
 //! Clear history empties the trail on this computer alone. The avatars and
 //! icons the page shows are asked for as the member lists' are
 //! ([`pictures`]).
+//!
+//! Stalking (`backy/stalking.rs`) has a page of its own, under this one in
+//! the column ([`stalking_page`]): its warning, settings, targets and log.
 //!
 //! Backy activity: a clock on the title bar, by the Inbox, while Settings
 //! show it, opens a popout under it, as Kamidere's runtime activity: the
@@ -346,7 +348,12 @@ pub fn subscription(app: &App) -> Option<Subscription<Message>> {
     app.win
         .settings
         .get()
-        .is_some_and(|settings| settings.section() == Section::BackyScanner)
+        .is_some_and(|settings| {
+            matches!(
+                settings.section(),
+                Section::BackyScanner | Section::Stalking
+            )
+        })
         .then(|| iced::time::every(EVERY).map(|_| message(Event::Tick)))
 }
 
@@ -470,8 +477,8 @@ fn when(at: u64, twelve_hour: bool) -> String {
         .to_string()
 }
 
-/// The page, in order: its hero, Presence Lab, Mutual Scanner, Stalking,
-/// then Send Trail: its hero, its settings, its history and purge.
+/// The page, in order: its hero, Presence Lab, Mutual Scanner, then Send
+/// Trail: its hero, its settings, its history and purge.
 pub fn page<'a>(scanner: &'a Scanner, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
     let look = cx.look;
     let prefs = &cx.layout.prefs;
@@ -504,12 +511,6 @@ pub fn page<'a>(scanner: &'a Scanner, cx: Ctx<'a>) -> Vec<Element<'a, Message>> 
             ),
             kit::metric_tag(
                 look,
-                Icon::Eye,
-                tr("Stalking"),
-                state(prefs.stalking).to_owned(),
-            ),
-            kit::metric_tag(
-                look,
                 Icon::Send,
                 tr("Send Trail"),
                 state(prefs.send_trail).to_owned(),
@@ -518,11 +519,16 @@ pub fn page<'a>(scanner: &'a Scanner, cx: Ctx<'a>) -> Vec<Element<'a, Message>> 
     )];
     parts.extend(lab::page(&scanner.lab, cx));
     parts.extend(mutual::page(&scanner.mutual, cx));
-    parts.extend(stalking::page(&scanner.stalking, cx));
     parts.push(trail_hero(scanner, cx));
     parts.push(trail_settings(cx));
     parts.push(history(scanner, cx));
     parts
+}
+
+/// Stalking's own page, under Backy Scanner's in the column: its hero,
+/// warning, settings, targets and log (`backy/stalking.rs`).
+pub fn stalking_page<'a>(scanner: &'a Scanner, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
+    stalking::page(&scanner.stalking, cx)
 }
 
 /// Send Trail's hero: what it is, and its counts as tags.
