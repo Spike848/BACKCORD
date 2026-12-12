@@ -288,8 +288,8 @@ pub enum Pref {
     NeonGlow(u32, bool),
     /// Black Glass's glass opacity, 5 to 95 %, and whether let go of.
     GlassOpacity(u32, bool),
-    /// Black Glass's "Blur what's behind".
-    GlassBlur(bool),
+    /// Black Glass's blur, 0 to 100, and whether let go of.
+    GlassBlur(u32, bool),
     /// The corners' roundness slider, 0 to 200, and whether let go of.
     Corners(u32, bool),
     /// Circles' and pills' roundness, 0 to 100, and whether let go of.
@@ -1122,9 +1122,12 @@ impl Settings {
                 }
                 cx.request(Request::Changed(Shown::Theme));
             }
-            Pref::GlassBlur(on) => {
-                prefs.glass_blur = Some(on);
-                cx.keep("glass_blur", on);
+            Pref::GlassBlur(value, done) => {
+                let level = value.min(100) as u8;
+                prefs.glass_blur = Some(level);
+                if done {
+                    cx.keep("glass_blur", level);
+                }
                 cx.request(Request::Changed(Shown::Glass));
             }
             Pref::Corners(value, done) => {

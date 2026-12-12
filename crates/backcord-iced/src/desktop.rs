@@ -330,6 +330,10 @@ pub trait Desktop: Send + Sync {
     /// `material` (1 none, 2 Mica, 3 Acrylic, 4 Tabbed), dark or light,
     /// behind a window made see-through (`mq10.rs`).
     fn window_material(&self, _window: &dyn iced::window::Window, _material: u8, _dark: bool) {}
+    /// Black Glass's blur: Windows' window accent `accent` (0 none, 3
+    /// blur behind, 4 Acrylic blur behind) and its colour `0xAABBGGRR`,
+    /// on a window made see-through with no system backdrop (`mq10.rs`).
+    fn window_frost(&self, _window: &dyn iced::window::Window, _accent: u32, _gradient: u32) {}
     /// Asks where the pointer is over `window`, whose physical pixels are
     /// `scale` of its logical ones; none where the platform says itself
     /// (Wayland) or won't.

@@ -252,6 +252,15 @@ impl backcord_iced::Desktop for Shell {
         let _ = (window, material, dark);
     }
 
+    fn window_frost(&self, window: &dyn backcord_iced::Window, accent: u32, gradient: u32) {
+        #[cfg(windows)]
+        if let Some(window) = win32(window) {
+            crate::mq10_material::accent(window, accent, gradient);
+        }
+        #[cfg(not(windows))]
+        let _ = (window, accent, gradient);
+    }
+
     fn round_window(
         &self,
         window: &dyn backcord_iced::Window,

@@ -2000,14 +2000,18 @@ impl<'a> Page<'a> {
         .into()
     }
 
-    /// Black Glass's "Glass opacity" slider and "Blur what's behind" switch:
-    /// how solid its grounds are over the desktop, and whether the desktop
-    /// is blurred under them (Acrylic) or seen sharp.
+    /// Black Glass's "Glass opacity" and "Blur" sliders: how dark its glass
+    /// is over the desktop, and how the desktop is blurred under it.
     fn glass_controls(self) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let prefs = &self.cx.layout.prefs;
         let value = u32::from(crate::mq10::glass_opacity(prefs));
-        let blur = crate::mq10::glass_blur(prefs);
+        let blur = u32::from(crate::mq10::glass_blur(prefs));
+        let blur_pref = |value, done| {
+            Message::Settings(SettingsEvent::Pref(super::pages::Pref::GlassBlur(
+                value, done,
+            )))
+        };
         let pref = |value, done| {
             Message::Settings(SettingsEvent::Pref(super::pages::Pref::GlassOpacity(
                 value, done,
@@ -2029,17 +2033,21 @@ impl<'a> Page<'a> {
                     "How solid Black Glass's grounds are over your desktop. Menus and dialogs stay solid.",
                 ),
             ),
-            switch(
-                backcord_iced_kit::i18n::tr("Blur what's behind"),
+            crate::controls::slider(
+                backcord_iced_kit::i18n::tr("Glass blur"),
                 blur,
-                Some(Message::Settings(SettingsEvent::Pref(
-                    super::pages::Pref::GlassBlur(!blur),
-                ))),
+                100,
+                move |value| blur_pref(value, false),
             )
-            .description(backcord_iced_kit::i18n::tr(
-                "On, the desktop is frosted under the glass; off, it shows sharp.",
-            ))
-            .view(self.cx.look),
+            .on_release(blur_pref(blur, true))
+            .typed(move |value| blur_pref(value, true))
+            .view(theme),
+            form::note(
+                theme,
+                backcord_iced_kit::i18n::tr(
+                    "What's behind the window blurred. Windows blurs at two strengths: up to 49 a light blur, from 50 Acrylic's stronger frost; within each, a darker tint. 0 shows it sharp.",
+                ),
+            ),
         ]
         .spacing(8)
         .into()

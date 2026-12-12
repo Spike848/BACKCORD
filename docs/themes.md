@@ -558,36 +558,51 @@ are neon white, at the strongest glow (100).
 On Windows 11, drawn with the GPU, its window is glass over the desktop,
 through Window Material's path (`crates/backcord-iced/src/mq10.rs`):
 with the theme chosen as BACKCORD starts, the window is made see-through
-and, as under DarkMatter, the desktop shows sharp through it, with no
-system backdrop. There is no veil: the grounds are DarkMatter's black
-glass (`#07080a`, black a little toward `#0c0e12`), seen at the default
-glass opacity (45%) the chat 55% solid, the member list and side panels
-60%, the channel list and a call's stage 65%, the server rail 75%. The
-chat's ground is the window's own clear colour, and every other ground
-lies on it, as solid as makes the two seen as said; the rail's ground
-lies under the rail alone, not under the lists. The title bar, the header
-and the composer's bar lie on their grounds. Its washes are see-through
-too: a pointed message darkened (black at 25%), a pointed item and the
-chosen channel lit (white at 5% and 7%), the composer's field white at
-4%. Text stays solid. Menus, popups, tooltips, dialogs, cards (the
-account's card among them) stay solid.
+with no system backdrop and, as under DarkMatter, the desktop shows
+through it strongly dimmed. The whole window is one tinted glass: a single
+dark veil (`#030405`), the window's own clear colour, as solid as the
+glass opacity (73% unless set), and every ground on it a tint of the same
+black: the rail (and the title bar on it), the channel and DM lists, the
+side panels (member list, profile) and the conversation's header 26%,
+seen 80% solid with the veil; cards (the account's card, the voice panel
+among them), a call's stage and its tiles without a picture 10%, wells
+15%; the chat and the composer's bar none, the veil alone. A call tile in
+someone's avatar or profile colour is that colour darkened and 45%
+solid; video stays solid. Tints laid on one another (a card on the list)
+stay short of solid. The theme shown as BACKCORD starts is worked out
+before the window is made, so it's shown again once the window is open
+(`reshow_glass`). Washes, buttons and fields are see-through too: a
+pointed message darkened (black at 25%), a pointed item and the chosen
+channel lit (white at 5% and 7%), fields and the composer white at 4%,
+buttons at 6%. Text stays solid. Settings, a server's or a channel's
+settings and a call over the whole window are glass too: while one is
+open the window under it is hidden (its state kept) and the screen drawn
+in the glass theme. Menus, popups, tooltips and dialogs over the window
+stay solid. A profile in its owner's own colours keeps them.
 
-Appearance, while Black Glass or a copy of it is the theme, has
-**Glass opacity** (5–95%, 45% unless set, which gives the grounds as
-above; it scales every ground's solidity alike, `glass_opacity` in
-`layout.json`) and **Blur what's behind** (off unless set,
-`glass_blur`): off, clear glass, no system backdrop (`DWMSBT_NONE`, the
-frame not stretched over the window); on, Acrylic, the desktop blurred, in
-dark mode. Both apply at once. At 45%, clear glass keeps text at WCAG AA
-over a grey or black desktop (over a white one about 3.4:1 on the chat,
-4.9:1 on the lists); over Acrylic text keeps AA, and secondary text
-3:1, over any (`glass_text_reads_over_any_desktop` prints every ratio).
+Appearance, while Black Glass or a copy of it is the theme, has **Glass
+opacity** (5–95%, 73% unless set; it sets the veil and scales the tints
+alike, `glass_opacity` in `layout.json`) and **Glass blur** (0–100, 0
+unless set, `glass_blur`; an older layout's switch reads as 100 on, 0
+off). Windows blurs what's behind a window at two fixed strengths only,
+set as the window's accent (`SetWindowCompositionAttribute`, undocumented
+but what its own shell uses; `src/mq10_material.rs`), so the slider
+steps between them and grades a black tint within each (`mq10::frost`):
+0 no blur, the desktop sharp; 1–49 the plain blur behind
+(`ACCENT_ENABLE_BLURBEHIND`, a light Gaussian), its tint from none to 30%;
+50–100 Acrylic's blur behind (`ACCENT_ENABLE_ACRYLICBLURBEHIND`, a
+stronger blur with Acrylic's grain), its tint from 5% to 50%. The veil
+gives back what the tint dims, so the desktop is dimmed as the glass
+opacity says at any blur. Both sliders apply at once. At 73%, text keeps
+WCAG AA on every ground over a white, grey or black desktop, blurred or
+not (`glass_text_reads_over_any_desktop` prints every ratio; about 7:1
+on the chat over white, sharp).
 
 As the window is made, BACKCORD logs (`backcord.log`) a line `Black
 Glass: making the window` with whether it's see-through, the renderer and
 the backdrop, and once it's open `Black Glass: window clear=…, backdrop=…,
-renderer=wgpu, alpha mode=…` with the surface's backend, format and alpha
-mode (`iced_wgpu::PRESENTS`). The see-through window needs DX12's
+blur=…, renderer=…, alpha mode=…` with the blur's level and accent, the
+surface's backend, format and alpha mode (`iced_wgpu::PRESENTS`). The see-through window needs DX12's
 DirectComposition swap chain with premultiplied alpha
 (`vendor/iced_wgpu/src/window/compositor.rs`); the clear colour is
 premultiplied as the shaders' output is. Drawn on the processor

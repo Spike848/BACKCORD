@@ -188,6 +188,15 @@ impl App {
             .extend(crate::mp3_confetti::overlay(self))
             .width(Length::Fill)
             .height(Length::Fill);
+        // Black Glass: a screen over the whole window (Settings, a server's or
+        // a channel's, a call over the whole window) is glass too, so the window under it is hidden, its
+        // state kept, and the screen drawn in the window's glass theme.
+        let screen_glass = glass
+            && (self.win.settings.get().is_some()
+                || self.server_screen.get().is_some()
+                || self.channel_screen.get().is_some()
+                || crate::call::stage::theatre_shown(self));
+        let under = backcord_iced_kit::widgets::hide::Hide::new(under, screen_glass);
         self.solid_look.set(true);
         // What opens over the window, in a stack of its own, as large as
         // the window, so the window can be taken without it for the menus'
@@ -281,6 +290,7 @@ impl App {
                 .push(self.popup(L(Layer::CallPopup), popup));
         }
         // Open, or closed and drawn going, as the tag's card below.
+        self.solid_look.set(!screen_glass);
         if let Some(settings) = self.win.settings.get().or(self.win.settings.leaving()) {
             layers = layers.push(self.popup(
                 L(Layer::Settings),
@@ -301,6 +311,7 @@ impl App {
         {
             layers = layers.push(self.popup(L(Layer::ChannelSettings), settings));
         }
+        self.solid_look.set(true);
         // Over the settings, as a member's from Members.
         if let Some(full) = crate::profile::full_profile_view(self.ctx()) {
             layers = layers.push(self.popup(Popup::FullProfile, full));

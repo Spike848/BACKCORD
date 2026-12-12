@@ -695,6 +695,9 @@ impl App {
         }
         backcord_core::backcord_discord::startup::window_opened();
         self.focus_changed(true);
+        // Made see-through for Black Glass: its grounds glass from now.
+        crate::mq10::reshow_glass(self);
+        crate::mq10::glass_log(self);
         let tell = self.shell.tell.clone();
         let decorate = window::run(id, move |window| {
             if let Some(tell) = tell {

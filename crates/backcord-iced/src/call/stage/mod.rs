@@ -1011,7 +1011,10 @@ fn stage_tile(
                 });
                 theme_colours = profile_theme(app, &person.person).map(|[top, bottom]| {
                     let (top, foot) = backcord_core::dominant_colour::tile_theme(top, bottom);
-                    (hex(top), hex(foot))
+                    (
+                        crate::mq10::glass_tile(hex(top)),
+                        crate::mq10::glass_tile(hex(foot)),
+                    )
                 });
                 (
                     content.into(),
@@ -1415,7 +1418,7 @@ pub fn profile_theme(app: &App, user: &str) -> Option<[u32; 2]> {
 /// their profile's own colour when it has one, else their avatar's. A
 /// profile theme's two colours run down the tile instead (`profile_theme`).
 pub fn tile_ground(app: &App, user: &str, avatar: Option<&str>) -> Color {
-    super::lights::ground(app.ctx(), user, avatar)
+    crate::mq10::glass_tile(super::lights::ground(app.ctx(), user, avatar))
 }
 
 /// What a watched stream's tile says until its first picture.

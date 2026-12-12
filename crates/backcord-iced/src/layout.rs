@@ -275,6 +275,27 @@ impl ProfileSet {
     }
 }
 
+/// Black Glass's blur as kept: a level, or the older switch's on or off.
+fn blur_level<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<Option<u8>, D::Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Kept {
+        Level(u8),
+        Switch(bool),
+    }
+    let kept: Option<Kept> = serde::Deserialize::deserialize(reader)?;
+    Ok(kept.map(|kept| match kept {
+        Kept::Level(level) => level.min(100),
+        Kept::Switch(on) => {
+            if on {
+                100
+            } else {
+                0
+            }
+        }
+    }))
+}
+
 #[derive(Default, serde::Deserialize)]
 #[serde(default)]
 pub struct Prefs {
@@ -425,9 +446,10 @@ pub struct Prefs {
     /// over the desktop (`mq10.rs`); [`crate::mq10::GLASS_OPACITY`]
     /// unless set.
     pub glass_opacity: Option<u8>,
-    /// Black Glass's "Blur what's behind": Acrylic under the glass, or
-    /// clear glass with no backdrop while false; on unless set.
-    pub glass_blur: Option<bool>,
+    /// Black Glass's blur, 0 to 100 (`mq10::frost`); none unless set. An
+    /// older layout's switch reads as 100 on, 0 off.
+    #[serde(deserialize_with = "blur_level")]
+    pub glass_blur: Option<u8>,
     /// Themes' Speaking lights in profile colours: the ring and glow of
     /// those speaking in voice channels and calls in each one's profile
     /// colours rather than green (`call::lights`); off unless set. Kept

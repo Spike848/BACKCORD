@@ -4,7 +4,10 @@
 //! all of it so the backdrop fills the client area too. Black Glass asks
 //! for Acrylic the same way, or for no backdrop (1) as clear glass: the
 //! frame is then left as it is, so the desktop shows sharp through the
-//! window. Before Windows 11 22H2 the attribute isn't there and the
+//! window. Black Glass's blur is the window's accent instead
+//! (`SetWindowCompositionAttribute`, undocumented but what Windows' own
+//! shell uses): none, blur behind, or Acrylic blur behind, with a tint.
+//! Before Windows 11 22H2 the backdrop attribute isn't there and the
 //! window stays as it was.
 
 use std::ffi::c_void;
@@ -66,5 +69,51 @@ pub fn set(window: HWND, kind: u8, dark: bool) {
     };
     if result != 0 {
         tracing::debug!(result, "Windows did not take the window's material");
+    }
+}
+
+/// `WCA_ACCENT_POLICY`, and the accent it sets: its state, its flags
+/// (2: draw its colour), its colour `0xAABBGGRR`.
+const ACCENT_POLICY: u32 = 19;
+
+#[repr(C)]
+struct AccentPolicy {
+    state: u32,
+    flags: u32,
+    gradient: u32,
+    animation: u32,
+}
+
+#[repr(C)]
+struct CompositionData {
+    attribute: u32,
+    data: *mut c_void,
+    size: usize,
+}
+
+#[link(name = "user32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn SetWindowCompositionAttribute(window: *mut c_void, data: *mut CompositionData) -> i32;
+}
+
+/// Gives `window` the accent `state` (0 none, 3 blur behind, 4 Acrylic
+/// blur behind) in the colour `gradient`, `0xAABBGGRR`.
+pub fn accent(window: HWND, state: u32, gradient: u32) {
+    let mut policy = AccentPolicy {
+        state,
+        flags: 2,
+        gradient,
+        animation: 0,
+    };
+    let mut data = CompositionData {
+        attribute: ACCENT_POLICY,
+        data: (&raw mut policy).cast(),
+        size: std::mem::size_of::<AccentPolicy>(),
+    };
+    // SAFETY: the handle is the window's, alive while iced runs this; the
+    // data points at the policy, of the size given, both alive for the call.
+    let done = unsafe { SetWindowCompositionAttribute(window as *mut c_void, &raw mut data) };
+    if done == 0 {
+        tracing::debug!(state, "Windows did not take the window's accent");
     }
 }

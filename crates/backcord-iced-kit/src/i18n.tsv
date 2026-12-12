@@ -10694,6 +10694,6 @@ DarkMatter's dark glass: your desktop shows through, with a blue accent.	Il vetr
 Black Glass lets your desktop show through once BACKCORD restarts; until then it's drawn solid.	Black Glass lascia vedere il desktop dopo il riavvio di BACKCORD; fino ad allora è disegnato opaco.
 Glass opacity	Opacità del vetro
 How solid Black Glass's grounds are over your desktop. Menus and dialogs stay solid.	Quanto sono pieni gli sfondi di Black Glass sul desktop. Menu e finestre di dialogo restano opachi.
-Blur what's behind	Sfoca ciò che c'è dietro
-On, the desktop is frosted under the glass; off, it shows sharp.	Attivo, il desktop è smerigliato sotto il vetro; disattivo, si vede nitido.
 Black Glass shows your desktop only while BACKCORD renders with the GPU (Advanced); on the processor it's drawn solid.	Black Glass mostra il desktop solo se BACKCORD disegna con la GPU (Avanzate); con il processore è disegnato opaco.
+Glass blur	Sfocatura
+What's behind the window blurred. Windows blurs at two strengths: up to 49 a light blur, from 50 Acrylic's stronger frost; within each, a darker tint. 0 shows it sharp.	Ciò che c'è dietro la finestra, sfocato. Windows sfoca con due intensità: fino a 49 una sfocatura leggera, da 50 quella più forte di Acrylic; dentro ciascuna, una tinta più scura. 0 lo mostra nitido.
