@@ -421,6 +421,13 @@ pub struct Prefs {
     /// Appearance's neon glow around speaking rings and tiles, 0 to 100;
     /// [`backcord_iced_kit::style::DEFAULT_GLOW`] unless set.
     pub neon_glow: Option<u8>,
+    /// Black Glass's glass opacity, 5 to 95 %: how solid its grounds are
+    /// over the desktop (`mq10.rs`); [`crate::mq10::GLASS_OPACITY`]
+    /// unless set.
+    pub glass_opacity: Option<u8>,
+    /// Black Glass's "Blur what's behind": Acrylic under the glass, or
+    /// clear glass with no backdrop while false; on unless set.
+    pub glass_blur: Option<bool>,
     /// Themes' Speaking lights in profile colours: the ring and glow of
     /// those speaking in voice channels and calls in each one's profile
     /// colours rather than green (`call::lights`); off unless set. Kept

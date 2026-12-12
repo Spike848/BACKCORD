@@ -183,6 +183,14 @@ impl Compositor {
         log::info!(
             "Selected format: {format:?} with alpha mode: {alpha_mode:?}"
         );
+        // BACKCORD port: kept for the window's log, which hears none of
+        // wgpu's own.
+        *crate::PRESENTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = format!(
+            "{:?} {format:?} {alpha_mode:?}",
+            adapter.get_info().backend
+        );
 
         #[cfg(target_arch = "wasm32")]
         let limits = [wgpu::Limits::downlevel_webgl2_defaults()

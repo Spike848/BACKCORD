@@ -220,6 +220,9 @@ pub enum Pref {
     /// Noise suppression chosen: the call's switch puts back the last one
     /// that wasn't off.
     Noise,
+    /// Black Glass's blur turned on or off: the theme shown again, and
+    /// the desktop asked for its backdrop again.
+    Glass,
     /// The rail's and the sidebar's rows look otherwise: servers hidden
     /// or pinned, unread counts, DMs' latest messages: they're made again.
     Lists,

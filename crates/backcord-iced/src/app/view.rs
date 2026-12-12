@@ -60,14 +60,30 @@ impl App {
                 .height(Length::Fill)
                 .style(move |_| crate::style::fill(sidebar_ground))
         };
-        let rail_room = Space::new().width(crate::rail::shown(layout));
+        // Black Glass's glass: the rail's ground under the rail alone, so
+        // the lists' isn't laid over it too and seen more solid than it.
+        let glass = crate::mq10::glass_shown(self, &self.theme.id);
+        let (column_ground, rail_ground) = if glass {
+            (iced::Color::TRANSPARENT, rail)
+        } else {
+            (rail, iced::Color::TRANSPARENT)
+        };
+        let rail_room = container(Space::new())
+            .width(crate::rail::shown(layout))
+            .height(Length::Fill)
+            .style(move |_| crate::style::fill(rail_ground));
         let grounds = match (together, rail_right) {
             (true, false) => row![rail_room, sidebar_fill()],
             (true, true) => row![sidebar_fill(), rail_room],
             (false, _) => row![sidebar_fill()],
         };
         // Focus Mode hides the rail: only the server you're in.
-        let rail_view = (!layout.focus_view).then(|| crate::rail::view(&self.rail, self.ctx()));
+        let rail_view = (!layout.focus_view).then(|| -> Element<'_, Message> {
+            container(crate::rail::view(&self.rail, self.ctx()))
+                .height(Length::Fill)
+                .style(move |_| crate::style::fill(rail_ground))
+                .into()
+        });
         let sidebar_view = crate::sidebar::view(&self.sidebar, self.ctx());
         let (mut lists, rail_apart) = if together {
             let lists = if rail_right {
@@ -94,7 +110,7 @@ impl App {
             container(navigation_column)
                 .width(column_width)
                 .height(Length::Fill)
-                .style(move |_| crate::style::fill(rail))
+                .style(move |_| crate::style::fill(column_ground))
                 .into(),
         );
         // The sidebar's edge drags it wider or narrower: the edge toward
@@ -133,7 +149,7 @@ impl App {
                 self,
                 container(rail_view)
                     .height(Length::Fill)
-                    .style(move |_| crate::style::fill(rail))
+                    .style(move |_| crate::style::fill(column_ground))
                     .into(),
             )
         });
@@ -656,8 +672,8 @@ impl App {
                 text_color: self.theme.text,
             };
         }
-        // Window Material's or Black Glass's backdrop shows where nothing
-        // is drawn, through Black Glass's veil.
+        // Window Material's backdrop shows where nothing is drawn; Black
+        // Glass's through its chat's glass ground.
         if let Some(ground) = crate::mq10::clear_ground(self) {
             return iced::theme::Style {
                 background_color: ground,

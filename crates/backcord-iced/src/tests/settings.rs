@@ -141,6 +141,33 @@ fn black_glass_in_a_solid_window_is_opaque() {
     ));
 }
 
+/// While Black Glass is the theme, Appearance has its glass opacity,
+/// held to 5-95 %, and its blur, both kept; another theme hasn't them.
+#[test]
+fn black_glass_has_its_opacity_and_blur_in_appearance() {
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Appearance);
+    assert!(!shows(&app, "Glass opacity"));
+    assert!(app.choose_theme("black-glass"));
+    assert!(shows(&app, "Glass opacity"));
+    assert!(shows(&app, "Blur what's behind"));
+    let pref = |pref| Message::Settings(Event::Pref(pref));
+    let _ = app.update(pref(crate::settings::Pref::GlassOpacity(100, true)));
+    assert_eq!(app.layout.prefs.glass_opacity, Some(95));
+    let _ = app.update(pref(crate::settings::Pref::GlassOpacity(0, false)));
+    assert_eq!(app.layout.prefs.glass_opacity, Some(5), "as it's dragged");
+    let _ = app.update(pref(crate::settings::Pref::GlassOpacity(60, true)));
+    let _ = app.update(pref(crate::settings::Pref::GlassBlur(false)));
+    crate::layout::flush(folder.path());
+    let kept = crate::layout::Layout::read(folder.path()).prefs;
+    assert_eq!(
+        (kept.glass_opacity, kept.glass_blur),
+        (Some(60), Some(false))
+    );
+    assert!(app.choose_theme("backdoor"));
+    assert!(!shows(&app, "Glass opacity"));
+}
+
 #[test]
 fn a_built_in_theme_brings_the_rest_of_themes_back() {
     let _corners = super::CORNERS_LOCK

@@ -1,8 +1,11 @@
 //! Window Material on Windows 11: the system backdrop (Mica, Acrylic or
 //! Tabbed) behind the window, which BACKCORD made see-through as it
 //! started (`backcord-iced/src/mq10.rs`), with the frame stretched over
-//! all of it so the backdrop fills the client area too. Before Windows 11
-//! 22H2 the attribute isn't there and the window stays as it was.
+//! all of it so the backdrop fills the client area too. Black Glass asks
+//! for Acrylic the same way, or for no backdrop (1) as clear glass: the
+//! frame is then left as it is, so the desktop shows sharp through the
+//! window. Before Windows 11 22H2 the attribute isn't there and the
+//! window stays as it was.
 
 use std::ffi::c_void;
 
@@ -26,16 +29,22 @@ unsafe extern "system" {
     fn DwmExtendFrameIntoClientArea(window: *mut c_void, margins: *const Margins) -> i32;
 }
 
-/// Gives `window` the backdrop `kind` (2 Mica, 3 Acrylic, 4 Tabbed), in
-/// its dark or light version.
+/// `DWMSBT_NONE`: no system backdrop.
+const NONE: u8 = 1;
+
+/// Gives `window` the backdrop `kind` (1 none, 2 Mica, 3 Acrylic, 4
+/// Tabbed), in its dark or light version. A backdrop fills the frame
+/// stretched over the whole window; none takes the stretch back, so a
+/// window going from Acrylic to none shows the desktop itself.
 pub fn set(window: HWND, kind: u8, dark: bool) {
+    let over = if kind == NONE { 0 } else { -1 };
     let kind = i32::from(kind);
     let dark = i32::from(dark);
     let margins = Margins {
-        left: -1,
-        right: -1,
-        top: -1,
-        bottom: -1,
+        left: over,
+        right: over,
+        top: over,
+        bottom: over,
     };
     // SAFETY: the handle is the window's, alive while iced runs this; each
     // attribute is read from the i32 passed, of its size, and the margins

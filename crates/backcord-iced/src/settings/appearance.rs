@@ -1015,6 +1015,16 @@ impl<'a> Page<'a> {
             let mut chooser = vec![theme_buttons.into(), tiles];
             // Black Glass chosen in a window made solid: drawn solid until
             // a restart makes the window see-through (`mq10.rs`).
+            // Black Glass's own glass, while it's the theme (or a copy).
+            if crate::mq10::glass_theme(self.cx.themes, self.cx.themes.chosen_id()) {
+                chooser.push(self.glass_controls());
+            }
+            if crate::mq10::glass_needs_gpu(self.cx.themes) {
+                chooser.push(form::note(
+                    theme,
+                    tr("Black Glass shows your desktop only while BACKCORD renders with the GPU (Advanced); on the processor it's drawn solid."),
+                ));
+            }
             if crate::mq10::glass_needs_restart(self.cx.themes) {
                 chooser.push(form::note(
                     theme,
@@ -1985,6 +1995,51 @@ impl<'a> Page<'a> {
                     )
                 },
             ),
+        ]
+        .spacing(8)
+        .into()
+    }
+
+    /// Black Glass's "Glass opacity" slider and "Blur what's behind" switch:
+    /// how solid its grounds are over the desktop, and whether the desktop
+    /// is blurred under them (Acrylic) or seen sharp.
+    fn glass_controls(self) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let prefs = &self.cx.layout.prefs;
+        let value = u32::from(crate::mq10::glass_opacity(prefs));
+        let blur = crate::mq10::glass_blur(prefs);
+        let pref = |value, done| {
+            Message::Settings(SettingsEvent::Pref(super::pages::Pref::GlassOpacity(
+                value, done,
+            )))
+        };
+        column![
+            crate::controls::slider(
+                backcord_iced_kit::i18n::tr("Glass opacity"),
+                value,
+                u32::from(crate::mq10::GLASS_MOST),
+                move |value| pref(value, false),
+            )
+            .on_release(pref(value, true))
+            .typed(move |value| pref(value, true))
+            .view(theme),
+            form::note(
+                theme,
+                backcord_iced_kit::i18n::tr(
+                    "How solid Black Glass's grounds are over your desktop. Menus and dialogs stay solid.",
+                ),
+            ),
+            switch(
+                backcord_iced_kit::i18n::tr("Blur what's behind"),
+                blur,
+                Some(Message::Settings(SettingsEvent::Pref(
+                    super::pages::Pref::GlassBlur(!blur),
+                ))),
+            )
+            .description(backcord_iced_kit::i18n::tr(
+                "On, the desktop is frosted under the glass; off, it shows sharp.",
+            ))
+            .view(self.cx.look),
         ]
         .spacing(8)
         .into()

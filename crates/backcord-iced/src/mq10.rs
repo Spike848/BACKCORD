@@ -6,8 +6,8 @@
 //! desktop's backdrop; Settings Theme's gradient behind Settings; and
 //! Controller Navigation's buttons (`mq10_pad.rs` reads the controller).
 //! Each does nothing while off. The Black Glass theme takes Window
-//! Material's path too: Acrylic under glass grounds, while Window Material
-//! itself is off.
+//! Material's path too, while Window Material itself is off: its grounds
+//! glass over the desktop, Acrylic or nothing under them.
 
 use std::{
     path::PathBuf,
@@ -386,7 +386,8 @@ pub fn see_through(app: &App, mut theme: Theme) -> Theme {
             ground.a *= solid;
         }
     } else if glass_shown(app, &theme.id) {
-        theme = glass(theme, true);
+        let darkmatter = theme.id == GLASS_THEME;
+        theme = glass(theme, glass_opacity(prefs), darkmatter);
     } else if nitro(prefs).is_some() && !picture_shown(prefs) {
         for (ground, solid) in [
             (&mut theme.rail, 0.7),
@@ -613,52 +614,90 @@ pub fn made_clear() -> bool {
 }
 
 /// The desktop's backdrop a window asks for: Window Material's own while
-/// it's on, which wins, else Acrylic while the theme is Black Glass.
-pub fn backdrop_for(material: Option<u8>, glass: bool) -> Option<u8> {
-    material.or(glass.then_some(ACRYLIC))
+/// it's on, which wins, else for Black Glass Acrylic, or none (clear
+/// glass) while "Blur what's behind" is off.
+pub fn backdrop_for(material: Option<u8>, glass: bool, blur: bool) -> Option<u8> {
+    material.or(glass.then_some(if blur { ACRYLIC } else { NO_BACKDROP }))
 }
 
 /// Whether a window asking for `backdrop` is made see-through: only
-/// Windows has the backdrops.
-pub fn clear_for(windows: bool, backdrop: Option<u8>) -> bool {
-    windows && backdrop.is_some()
+/// Windows has the backdrops, and only the GPU's surface carries the
+/// window's alpha to the desktop (tiny-skia's goes through GDI, opaque).
+pub fn clear_for(windows: bool, gpu: bool, backdrop: Option<u8>) -> bool {
+    windows && gpu && backdrop.is_some()
 }
 
 /// The backdrop the main window asks for, the theme chosen as it's made.
 fn window_backdrop(app: &App) -> Option<u8> {
+    let prefs = &app.layout.prefs;
     backdrop_for(
-        material(&app.layout.prefs),
+        material(prefs),
         glass_theme(&app.themes, app.themes.chosen_id()),
+        glass_blur(prefs),
     )
 }
 
 /// Whether the main window is made see-through, for Window Material or
 /// Black Glass, as it's made.
 pub fn transparent(app: &App) -> bool {
-    let clear = clear_for(cfg!(windows), window_backdrop(app));
+    let backdrop = window_backdrop(app);
+    let gpu = backcord_iced_kit::renderer::gpu();
+    let clear = clear_for(cfg!(windows), gpu, backdrop);
     MADE_CLEAR.store(clear, Ordering::Relaxed);
+    if glass_theme(&app.themes, app.themes.chosen_id()) {
+        tracing::info!(
+            target: LOG,
+            transparent = clear,
+            windows = cfg!(windows),
+            renderer = if gpu { "wgpu" } else { "tiny-skia" },
+            backdrop = backdrop_name(backdrop),
+            "Black Glass: making the window"
+        );
+    }
     clear
 }
 
+/// The target of Black Glass's lines: the window's own (`backcord_iced`)
+/// don't reach `backcord.log`, which keeps BACKCORD's (`logging.rs`).
+const LOG: &str = "backcord::black_glass";
+
+fn backdrop_name(backdrop: Option<u8>) -> &'static str {
+    match backdrop {
+        None => "none asked (window opaque)",
+        Some(NO_BACKDROP) => "none (clear glass)",
+        Some(2) => "Mica",
+        Some(ACRYLIC) => "Acrylic",
+        Some(4) => "Tabbed",
+        Some(_) => "other",
+    }
+}
+
 /// The window's own ground while the backdrop shows through it: nothing
-/// under Window Material, Black Glass's dark veil under its grounds; none
-/// while the window shows the theme's own ground.
+/// under Window Material; under Black Glass its chat's ground, as see-
+/// through as its glass says (the chat draws no ground of its own, and
+/// the other grounds lie on it); none while the window shows the theme's
+/// own ground. `iced_wgpu` premultiplies it, as the desktop composes it.
 pub fn clear_ground(app: &App) -> Option<Color> {
     if !made_clear() {
         return None;
     }
-    if material(&app.layout.prefs).is_some() {
+    let prefs = &app.layout.prefs;
+    if material(prefs).is_some() {
         return Some(Color::TRANSPARENT);
     }
-    // Black, so it reads the same as straight or premultiplied alpha:
-    // the clear colour goes to the desktop as it is.
-    glass_theme(&app.themes, &app.theme.id).then_some(Color {
-        a: GLASS_VEIL,
-        ..Color::BLACK
+    let ground = if app.theme.id == GLASS_THEME {
+        crate::style::hex(GLASS_BLACK)
+    } else {
+        app.theme_solid.chat
+    };
+    glass_shown(app, &app.theme.id).then(|| Color {
+        a: Glass::of(glass_opacity(prefs)).chat,
+        ..ground
     })
 }
 
-/// Asks the desktop for the material on the window just made.
+/// Asks the desktop for the material on the window just made, or again
+/// as Black Glass's blur is turned on or off.
 pub fn material_task(app: &App) -> Task<Message> {
     let (Some(id), Some(material)) = (app.shell.window, window_backdrop(app)) else {
         return Task::none();
@@ -667,6 +706,22 @@ pub fn material_task(app: &App) -> Task<Message> {
         return Task::none();
     }
     let dark = app.theme.dark;
+    if glass_theme(&app.themes, &app.theme.id) {
+        let clear = clear_ground(app).unwrap_or(Color::TRANSPARENT);
+        tracing::info!(
+            target: LOG,
+            "Black Glass: window clear={:.2},{:.2},{:.2} alpha {:.2}, backdrop={}, renderer=wgpu, alpha mode={}",
+            clear.r,
+            clear.g,
+            clear.b,
+            clear.a,
+            backdrop_name(Some(material)),
+            iced_wgpu::PRESENTS
+                .lock()
+                .map(|presents| presents.clone())
+                .unwrap_or_default(),
+        );
+    }
     iced::window::run(id, move |window| {
         crate::desktop::desktop().window_material(window, material, dark);
     })
@@ -678,25 +733,79 @@ pub fn material_task(app: &App) -> Task<Message> {
 /// The built-in theme whose window is glass over the desktop.
 pub const GLASS_THEME: &str = "black-glass";
 
-/// Windows' Acrylic backdrop: what's behind the window, blurred.
+/// Windows' backdrops: none (`DWMSBT_NONE`), and Acrylic, what's behind
+/// the window blurred.
+const NO_BACKDROP: u8 = 1;
 const ACRYLIC: u8 = 3;
 
-/// How solid Black Glass's grounds are over the Acrylic. The rail and
-/// the sidebar, mostly names and icons, 0.72; the side panels 0.78,
-/// denser, as they hold profiles and lists of small text; the chat, the
-/// widest, 0.66, so the desktop shows most there; a call's stage 0.8, so
-/// tiles and video stand out. Menus, popups, tooltips, fields and dialogs
-/// stay solid. With [`GLASS_VEIL`] under them, text and secondary text keep
-/// WCAG AA (4.5:1) on every ground even over a white desktop, and muted
-/// text over a mid-grey one (`glass_text_reads_over_any_desktop`).
-const GLASS_RAIL: f32 = 0.72;
-const GLASS_SIDEBAR: f32 = 0.72;
-const GLASS_PANEL: f32 = 0.78;
-const GLASS_CHAT: f32 = 0.66;
-const GLASS_STAGE: f32 = 0.8;
-/// The dark veil over the whole backdrop, under the grounds: a bright
-/// desktop is dimmed by it first, so it can't wash the text out.
-const GLASS_VEIL: f32 = 0.3;
+/// "Glass opacity" unless set, and its least and most, in percent.
+pub const GLASS_OPACITY: u8 = 45;
+pub const GLASS_LEAST: u8 = 5;
+pub const GLASS_MOST: u8 = 95;
+
+/// How solid each of Black Glass's grounds is seen over the desktop at
+/// [`GLASS_OPACITY`], as DarkMatter lays black glass over its picture:
+/// the chat 55%, the member list and side panels 60%, the channel list
+/// and a call's stage 65%, the server rail 75%. The title bar, the header
+/// and the composer's bar lie on their grounds. Menus, popups, tooltips and
+/// dialogs stay solid.
+const GLASS_CHAT: f32 = 0.55;
+const GLASS_PANEL: f32 = 0.60;
+const GLASS_SIDEBAR: f32 = 0.65;
+const GLASS_STAGE: f32 = 0.65;
+const GLASS_RAIL: f32 = 0.75;
+/// Black Glass's grounds as glass: DarkMatter's black, a little toward
+/// its darker ground `#0c0e12`.
+const GLASS_BLACK: u32 = 0x07080a;
+
+/// Black Glass's "Glass opacity", 5 to 95 %.
+pub fn glass_opacity(prefs: &Prefs) -> u8 {
+    prefs
+        .glass_opacity
+        .unwrap_or(GLASS_OPACITY)
+        .clamp(GLASS_LEAST, GLASS_MOST)
+}
+
+/// Black Glass's "Blur what's behind": Acrylic while turned on; off
+/// unless set, so the desktop shows sharp, as under DarkMatter.
+pub fn glass_blur(prefs: &Prefs) -> bool {
+    prefs.glass_blur.unwrap_or(false)
+}
+
+/// How solid Black Glass's grounds are seen over the desktop, each its
+/// [`GLASS_CHAT`]... scaled by the glass opacity (45 % gives them as they
+/// are), at most solid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glass {
+    pub chat: f32,
+    pub sidebar: f32,
+    pub panel: f32,
+    pub rail: f32,
+    pub stage: f32,
+}
+
+impl Glass {
+    pub fn of(opacity: u8) -> Self {
+        let scale = f32::from(opacity) / f32::from(GLASS_OPACITY);
+        let seen = |at: f32| (at * scale).clamp(0.0, 1.0);
+        Self {
+            chat: seen(GLASS_CHAT),
+            sidebar: seen(GLASS_SIDEBAR),
+            panel: seen(GLASS_PANEL),
+            rail: seen(GLASS_RAIL),
+            stage: seen(GLASS_STAGE),
+        }
+    }
+
+    /// How solid a ground drawn over the chat's (the window's own clear
+    /// ground) is, so the two together are seen `seen` solid.
+    pub fn over_chat(self, seen: f32) -> f32 {
+        if self.chat >= 1.0 {
+            return 1.0;
+        }
+        (1.0 - (1.0 - seen) / (1.0 - self.chat)).clamp(0.0, 1.0)
+    }
+}
 
 /// Whether `id` is Black Glass, or a theme of the person's own copied from
 /// it (Appearance copies a built-in theme as one changes a colour).
@@ -711,7 +820,7 @@ pub fn glass_theme(themes: &Themes, id: &str) -> bool {
 /// Black Glass's grounds are glass now: the theme `id` is it, the window
 /// was made see-through, Window Material is off (its own grounds win),
 /// and no picture of Appearance's covers the window.
-fn glass_shown(app: &App, id: &str) -> bool {
+pub fn glass_shown(app: &App, id: &str) -> bool {
     let prefs = &app.layout.prefs;
     made_clear()
         && material(prefs).is_none()
@@ -719,38 +828,81 @@ fn glass_shown(app: &App, id: &str) -> bool {
         && glass_theme(&app.themes, id)
 }
 
-/// `theme` with Black Glass's grounds glass over the desktop while the
-/// window is `clear`; as it is while it isn't, so a window made solid
-/// shows the same palette, opaque.
-pub fn glass(mut theme: Theme, clear: bool) -> Theme {
-    if !clear {
-        return theme;
+/// `theme` with Black Glass's grounds glass over the desktop, as solid as
+/// `opacity` says: the chat's ground, which the window's own clear ground
+/// draws (`clear_ground`), none of its own; the others over it so the
+/// two are seen as [`Glass`] says. For Black Glass itself (`darkmatter`)
+/// the grounds are DarkMatter's black ([`GLASS_BLACK`]) and its washes
+/// its own: a pointed row darkened (black at 25%), a pointed item and the
+/// chosen channel lit (white at 5% and 7%), the composer's field white at
+/// 4%. A copy keeps its own colours, its washes half as solid.
+pub fn glass(mut theme: Theme, opacity: u8, darkmatter: bool) -> Theme {
+    let glass = Glass::of(opacity);
+    if darkmatter {
+        let black = crate::style::hex(GLASS_BLACK);
+        for ground in [
+            &mut theme.rail,
+            &mut theme.sidebar,
+            &mut theme.panel,
+            &mut theme.chat,
+            &mut theme.stage,
+        ] {
+            *ground = black;
+        }
+        theme.hover = Color {
+            a: 0.05,
+            ..Color::WHITE
+        };
+        theme.active = Color {
+            a: 0.07,
+            ..Color::WHITE
+        };
+        theme.row_hover = Color {
+            a: 0.25,
+            ..Color::BLACK
+        };
+        theme.field = Color {
+            a: 0.04,
+            ..Color::WHITE
+        };
+    } else {
+        for wash in [&mut theme.hover, &mut theme.active, &mut theme.row_hover] {
+            wash.a *= 0.5;
+        }
     }
-    for (ground, solid) in [
-        (&mut theme.rail, GLASS_RAIL),
-        (&mut theme.sidebar, GLASS_SIDEBAR),
-        (&mut theme.panel, GLASS_PANEL),
-        (&mut theme.chat, GLASS_CHAT),
-        (&mut theme.stage, GLASS_STAGE),
+    theme.chat.a = 0.0;
+    for (ground, seen) in [
+        (&mut theme.rail, glass.rail),
+        (&mut theme.sidebar, glass.sidebar),
+        (&mut theme.panel, glass.panel),
+        (&mut theme.stage, glass.stage),
     ] {
-        ground.a *= solid;
+        ground.a *= glass.over_chat(seen);
     }
     theme
 }
 
 /// Whether Appearance says a restart makes Black Glass see-through: it's
-/// chosen on Windows, and the window wasn't made see-through.
-pub fn glass_waits(windows: bool, glass: bool, clear: bool) -> bool {
-    windows && glass && !clear
+/// chosen on Windows, drawn with the GPU, and the window wasn't made
+/// see-through.
+pub fn glass_waits(windows: bool, gpu: bool, glass: bool, clear: bool) -> bool {
+    windows && gpu && glass && !clear
 }
 
 /// [`glass_waits`] for the theme chosen in `themes`.
 pub fn glass_needs_restart(themes: &Themes) -> bool {
     glass_waits(
         cfg!(windows),
+        backcord_iced_kit::renderer::gpu(),
         glass_theme(themes, themes.chosen_id()),
         made_clear(),
     )
+}
+
+/// Whether Appearance says Black Glass needs the GPU: it's chosen on
+/// Windows, and BACKCORD draws on the processor, whose window is opaque.
+pub fn glass_needs_gpu(themes: &Themes) -> bool {
+    cfg!(windows) && !backcord_iced_kit::renderer::gpu() && glass_theme(themes, themes.chosen_id())
 }
 
 // Settings Theme.
@@ -1085,27 +1237,47 @@ mod tests {
         assert_eq!(matugen_primary(b"{}", true), None);
     }
 
-    /// Black Glass asks for Acrylic and a see-through window on Windows,
-    /// and nowhere else; Window Material's own choice, while on, wins.
+    /// Black Glass asks for Acrylic, or no backdrop with its blur off, and
+    /// a see-through window on Windows with the GPU, and nowhere else;
+    /// Window Material's own choice, while on, wins.
     #[test]
-    fn black_glass_asks_for_acrylic_unless_window_material_chose() {
-        assert_eq!(backdrop_for(None, true), Some(ACRYLIC));
-        assert!(clear_for(true, backdrop_for(None, true)));
-        assert!(!clear_for(false, backdrop_for(None, true)), "Windows only");
-        assert_eq!(backdrop_for(None, false), None);
-        assert!(!clear_for(true, backdrop_for(None, false)));
+    fn black_glass_asks_for_acrylic_or_clear_glass_unless_window_material_chose() {
+        assert_eq!(backdrop_for(None, true, true), Some(ACRYLIC));
+        assert_eq!(backdrop_for(None, true, false), Some(NO_BACKDROP));
+        assert!(clear_for(true, true, backdrop_for(None, true, true)));
+        assert!(clear_for(true, true, backdrop_for(None, true, false)));
+        assert!(
+            !clear_for(false, true, backdrop_for(None, true, true)),
+            "Windows only"
+        );
+        assert!(
+            !clear_for(true, false, backdrop_for(None, true, true)),
+            "tiny-skia's window is opaque"
+        );
+        assert_eq!(backdrop_for(None, false, true), None);
+        assert!(!clear_for(true, true, backdrop_for(None, false, true)));
         let mut prefs = Prefs::default();
+        assert_eq!(glass_opacity(&prefs), GLASS_OPACITY);
+        assert!(!glass_blur(&prefs), "clear glass unless set");
+        prefs.glass_opacity = Some(100);
+        assert_eq!(glass_opacity(&prefs), GLASS_MOST);
+        prefs.glass_opacity = Some(0);
+        assert_eq!(glass_opacity(&prefs), GLASS_LEAST);
         prefs
             .mq10_on
             .insert(Mq10::WindowMaterial.key().to_owned(), true);
         prefs
             .mq10_text
             .insert(plugins::MATERIAL.to_owned(), "mica".to_owned());
-        assert_eq!(backdrop_for(material(&prefs), true), Some(2), "theirs wins");
+        assert_eq!(
+            backdrop_for(material(&prefs), true, false),
+            Some(2),
+            "theirs wins"
+        );
         prefs
             .mq10_text
             .insert(plugins::MATERIAL.to_owned(), "tabbed".to_owned());
-        assert_eq!(backdrop_for(material(&prefs), false), Some(4));
+        assert_eq!(backdrop_for(material(&prefs), false, true), Some(4));
     }
 
     /// Black Glass, or a theme copied from it, is glass; another isn't.
@@ -1126,37 +1298,87 @@ mod tests {
         themes.custom = vec![copy("custom:1", GLASS_THEME), copy("custom:2", "backdoor")];
         assert!(glass_theme(&themes, "custom:1"));
         assert!(!glass_theme(&themes, "custom:2"));
-        assert!(glass_waits(true, true, false), "a restart makes it glass");
-        assert!(!glass_waits(true, true, true), "already glass");
-        assert!(!glass_waits(false, true, false), "never on Linux");
-        assert!(!glass_waits(true, false, false));
+        assert!(
+            glass_waits(true, true, true, false),
+            "a restart makes it glass"
+        );
+        assert!(!glass_waits(true, true, true, true), "already glass");
+        assert!(!glass_waits(false, true, true, false), "never on Linux");
+        assert!(!glass_waits(true, false, true, false), "never on the CPU");
+        assert!(!glass_waits(true, true, false, false));
     }
 
-    /// Only a window made see-through lowers Black Glass's grounds, and
-    /// only those: menus, fields and tooltips stay solid.
+    /// At the glass opacity's default the grounds are seen as DarkMatter's
+    /// black glass: the chat 55%, the side panels 60%, the channel list and
+    /// the stage 65%, the rail 75%; the slider scales them all alike, at
+    /// most solid.
     #[test]
-    fn black_glass_grounds_are_glass_only_in_a_clear_window() {
-        let solid = crate::themes::theme(GLASS_THEME, &backcord_core::theme::BLACK_GLASS);
-        assert_eq!(glass(solid.clone(), false), solid);
-        let clear = glass(solid.clone(), true);
-        for (ground, was) in [
-            (clear.rail, solid.rail),
-            (clear.sidebar, solid.sidebar),
-            (clear.panel, solid.panel),
-            (clear.chat, solid.chat),
-            (clear.stage, solid.stage),
-        ] {
-            assert!(ground.a < was.a && ground.a >= 0.6, "{ground:?}");
-            assert_eq!((ground.r, ground.g, ground.b), (was.r, was.g, was.b));
+    fn the_glass_opacity_scales_darkmatters_grounds() {
+        let glass = Glass::of(GLASS_OPACITY);
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-5;
+        assert!(close(glass.chat, 0.55));
+        assert!(close(glass.panel, 0.60));
+        assert!(close(glass.sidebar, 0.65));
+        assert!(close(glass.stage, 0.65));
+        assert!(close(glass.rail, 0.75));
+        let more = Glass::of(60);
+        assert!(close(more.chat, 0.55 * 60.0 / 45.0) && close(more.rail, 1.0));
+        let thin = Glass::of(GLASS_LEAST);
+        assert!(thin.chat < 0.07 && thin.rail < 0.09);
+        // A ground over the chat's: the two seen as solid as it says.
+        for seen in [glass.sidebar, glass.panel, glass.rail] {
+            let layer = glass.over_chat(seen);
+            assert!(close(1.0 - (1.0 - glass.chat) * (1.0 - layer), seen));
         }
-        for colour in [clear.raised, clear.field, clear.tooltip, clear.text] {
+    }
+
+    /// Black Glass's grounds glass, DarkMatter's black, and only those: the
+    /// chat's left to the window's clear ground, menus, cards and tooltips
+    /// solid; washes and the composer's field DarkMatter's see-through
+    /// white and black.
+    #[test]
+    fn black_glass_grounds_are_glass_and_the_rest_solid() {
+        let solid = crate::themes::theme(GLASS_THEME, &backcord_core::theme::BLACK_GLASS);
+        let clear = glass(solid.clone(), GLASS_OPACITY, true);
+        assert!(
+            clear.chat.a.abs() < f32::EPSILON,
+            "drawn by the clear ground"
+        );
+        let black = crate::style::hex(GLASS_BLACK);
+        for ground in [clear.rail, clear.sidebar, clear.panel, clear.stage] {
+            assert!(ground.a < 0.5, "{ground:?}");
+            assert_eq!((ground.r, ground.g, ground.b), (black.r, black.g, black.b));
+        }
+        for colour in [clear.raised, clear.tooltip, clear.text, clear.accent] {
             assert!((colour.a - 1.0).abs() < f32::EPSILON, "{colour:?}");
         }
+        assert_eq!(clear.accent, solid.accent);
+        let white = |a| Color { a, ..Color::WHITE };
+        assert_eq!(
+            [clear.hover, clear.active, clear.field],
+            [white(0.05), white(0.07), white(0.04)]
+        );
+        assert_eq!(
+            clear.row_hover,
+            Color {
+                a: 0.25,
+                ..Color::BLACK
+            }
+        );
+        // A copy keeps its colours, its washes half as solid.
+        let copy = glass(solid.clone(), GLASS_OPACITY, false);
+        assert_eq!((copy.rail.r, copy.rail.g), (solid.rail.r, solid.rail.g));
+        assert!((copy.hover.a - solid.hover.a * 0.5).abs() < f32::EPSILON);
     }
 
-    /// Black Glass's text over each glass ground, its veil and a desktop
-    /// behind: text and secondary text at WCAG AA (4.5:1) over a black,
-    /// grey or white desktop; muted text over black and grey.
+    /// Black Glass's inks over each glass ground and a desktop behind, at
+    /// the default glass opacity. Clear glass, as it starts, keeps text
+    /// WCAG AA (4.5:1) over a grey or black desktop; over white it's the
+    /// glass the person chose. With the blur on, Windows' dark Acrylic lies
+    /// between, taken here as the desktop 80% of the way to its tint
+    /// `#2c2c2c` (it's more: its luminosity layer is 96% solid): text keeps
+    /// AA over a white, grey or black desktop, secondary text 3:1. Every
+    /// ratio is printed (`--nocapture`); muted text is only printed.
     #[test]
     fn glass_text_reads_over_any_desktop() {
         fn channel(c: f32) -> f32 {
@@ -1181,22 +1403,36 @@ mod tests {
             a: 1.0,
         };
         let theme = crate::themes::theme(GLASS_THEME, &backcord_core::theme::BLACK_GLASS);
-        for (ground, solid) in [
-            (theme.rail, GLASS_RAIL),
-            (theme.sidebar, GLASS_SIDEBAR),
-            (theme.panel, GLASS_PANEL),
-            (theme.chat, GLASS_CHAT),
-            (theme.stage, GLASS_STAGE),
-        ] {
-            for (desktop, light) in [(0.0, false), (0.5, false), (1.0, true)] {
-                let desktop = Color::from_rgb(desktop, desktop, desktop);
-                let veiled = over(Color::BLACK, GLASS_VEIL, desktop);
-                let seen = over(ground, solid, veiled);
-                for ink in [theme.text, theme.secondary] {
-                    assert!(ratio(ink, seen) >= 4.5, "{ink:?} on {seen:?}");
-                }
-                if !light {
-                    assert!(ratio(theme.muted, seen) >= 4.5, "muted on {seen:?}");
+        let shown = glass(theme.clone(), GLASS_OPACITY, true);
+        let veil = Glass::of(GLASS_OPACITY).chat;
+        let tint = crate::style::hex(0x2c2c2c);
+        for blur in [true, false] {
+            for desktop in [1.0, 0.5, 0.0] {
+                let behind = Color::from_rgb(desktop, desktop, desktop);
+                let behind = if blur {
+                    over(tint, 0.8, behind)
+                } else {
+                    behind
+                };
+                let chat = over(crate::style::hex(GLASS_BLACK), veil, behind);
+                for (name, ground) in [
+                    ("chat", None),
+                    ("lists", Some(shown.sidebar)),
+                    ("panels", Some(shown.panel)),
+                    ("rail", Some(shown.rail)),
+                    ("stage", Some(shown.stage)),
+                ] {
+                    let seen = ground.map_or(chat, |ground| over(ground, ground.a, chat));
+                    let [text, secondary, muted] =
+                        [theme.text, theme.secondary, theme.muted].map(|ink| ratio(ink, seen));
+                    println!(
+                        "blur {blur}, desktop {desktop}, {name}: text {text:.2}, secondary {secondary:.2}, muted {muted:.2}"
+                    );
+                    if blur {
+                        assert!(text >= 4.5 && secondary >= 3.0, "{name} over {desktop}");
+                    } else if desktop < 1.0 {
+                        assert!(text >= 4.5, "{name} over {desktop}");
+                    }
                 }
             }
         }

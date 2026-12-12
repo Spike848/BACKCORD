@@ -26,6 +26,11 @@
 /// GPU rather than the fastest, set before the first window opens.
 pub static LOW_POWER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// BACKCORD port: how the last window's surface presents (the backend,
+/// the format and the alpha mode), for the window's own log; empty until
+/// a surface is made.
+pub static PRESENTS: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
 pub mod layer;
 pub mod primitive;
 pub mod settings;
@@ -451,10 +456,15 @@ impl Renderer {
                                     graphics::color::pack(background_color)
                                         .components();
 
+                                // BACKCORD port: premultiplied, as every
+                                // shader writes the frame (and the
+                                // desktop composes a see-through window):
+                                // a straight see-through clear would add
+                                // its colour over the desktop, too bright.
                                 wgpu::Color {
-                                    r: f64::from(r),
-                                    g: f64::from(g),
-                                    b: f64::from(b),
+                                    r: f64::from(r * a),
+                                    g: f64::from(g * a),
+                                    b: f64::from(b * a),
                                     a: f64::from(a),
                                 }
                             }),

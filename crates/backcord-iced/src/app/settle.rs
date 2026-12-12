@@ -367,6 +367,17 @@ impl App {
                     .unwrap_or_else(|| self.themes.shown());
                 self.show_theme(shown);
             }
+            Pref::Glass => {
+                let shown = self
+                    .win
+                    .settings
+                    .get()
+                    .and_then(Settings::preview)
+                    .cloned()
+                    .unwrap_or_else(|| self.themes.shown());
+                self.show_theme(shown);
+                task = crate::mq10::material_task(self);
+            }
             Pref::Noise => {
                 let suppressor = self.layout.voice.noise_suppression;
                 if suppressor != backcord_core::noise::Suppressor::Off {

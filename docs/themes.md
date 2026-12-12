@@ -32,7 +32,7 @@ for any it doesn't name, its base now `backdoor`. The window-control command
 | Premium Gold | `premium-gold` | satin gold | gold `#f2c14e`, amber `#e8902a` | 30 |
 | Frost Blue | `frost-blue` | ice blue | icy cyan `#4fd8ff`, pale ice `#9ee8ff` | 45 |
 | Terminal | `terminal` | light grey `#eeeeee` (dark text) | green `#00ff00`, orange `#ff8700` | 0 |
-| Black Glass | `black-glass` | icy blue `#7fc6ee` | icy cyan `#63d9f5`, pale ice `#bfeeff` | 40 |
+| Black Glass | `black-glass` | DarkMatter blue `#25ace8` | neon white `#ffffff`, white `#ffffff` | 100 |
 
 Terminal follows endcord's default theme (its xterm-256 colours) and is the
 one built-in theme with square corners and avatars (`Look` 0) and the
@@ -542,29 +542,63 @@ OFL.
 
 ## Black Glass
 
-Black Glass (`black-glass`, `theme::BLACK_GLASS`) is cold and dark in
-the spirit of frosted-glass Discord themes: near-black grounds with a blue
-undertone (rail `#05070c`, channel list `#0a0e15`, side panels
-`#0d121a`, chat `#080b11`), near-white text `#edf3fa`, blue-grey
-secondary `#b4c2d3` and muted `#8494a8` text, and an icy blue accent
-`#7fc6ee`. Its palette is its own.
+Black Glass (`black-glass`, `theme::BLACK_GLASS`) takes the colours of
+[DarkMatter](https://github.com/DiscordStyles/DarkMatter), DiscordStyles'
+Discord theme under the MIT licence: the server rail on its darker ground
+`#0c0e12`, the channel list and side panels on its dark `#101218`, the
+chat, cards, menus, tooltips and dialogs on its solid `#161921`; text
+`#e0e0e0`, secondary text `#a2a3a6` (its white at 60%), muted `#8a8e94`,
+faint `#5c5e64` (its channels' white at 30%); its blue accent `#25ace8`
+for links, mentions, focus and buttons, `#1d6586` as they're pointed at.
+Its washes are DarkMatter's: white at 7.5% for a pointed item, 5% for a
+pointed row, the accent at 25% for a chosen one, solid over `#161921` in
+an opaque window. The rings and glow of those speaking (`live`, `loud`)
+are neon white, at the strongest glow (100).
 
-On Windows 11 its window is glass over the desktop, through Window
-Material's path (`crates/backcord-iced/src/mq10.rs`): with the theme
-chosen as BACKCORD starts, the window is made see-through and asks for
-Acrylic, the blur of what's behind it, in dark mode. A black veil at 30%
-lies over the backdrop, so a bright desktop can't wash the text out, and
-the grounds over it are glass: rail and channel list 72% solid, side
-panels 78%, chat 66%, a call's stage 80%. Menus, popups, tooltips, fields
-and dialogs stay solid. Over the veil, text and secondary text keep
-WCAG AA (4.5:1) on every ground over a white desktop, and muted text over
-a mid-grey one; a test checks it. While Window Material is on, its own
-material and grounds win. A custom theme copied from Black Glass (its
-`base`) is glass too.
+On Windows 11, drawn with the GPU, its window is glass over the desktop,
+through Window Material's path (`crates/backcord-iced/src/mq10.rs`):
+with the theme chosen as BACKCORD starts, the window is made see-through
+and, as under DarkMatter, the desktop shows sharp through it, with no
+system backdrop. There is no veil: the grounds are DarkMatter's black
+glass (`#07080a`, black a little toward `#0c0e12`), seen at the default
+glass opacity (45%) the chat 55% solid, the member list and side panels
+60%, the channel list and a call's stage 65%, the server rail 75%. The
+chat's ground is the window's own clear colour, and every other ground
+lies on it, as solid as makes the two seen as said; the rail's ground
+lies under the rail alone, not under the lists. The title bar, the header
+and the composer's bar lie on their grounds. Its washes are see-through
+too: a pointed message darkened (black at 25%), a pointed item and the
+chosen channel lit (white at 5% and 7%), the composer's field white at
+4%. Text stays solid. Menus, popups, tooltips, dialogs, cards (the
+account's card among them) stay solid.
 
-The window is made see-through only as it's made, so Black Glass chosen
-in a window made solid shows its palette opaque, and Appearance says that
-a restart makes it see-through, with Restart BACKCORD under the themes. On
-other systems, and in a window made solid, it's always opaque. A
-background picture chosen in Appearance covers the desktop: the grounds
-are then glass over the picture, as in any theme.
+Appearance, while Black Glass or a copy of it is the theme, has
+**Glass opacity** (5–95%, 45% unless set, which gives the grounds as
+above; it scales every ground's solidity alike, `glass_opacity` in
+`layout.json`) and **Blur what's behind** (off unless set,
+`glass_blur`): off, clear glass, no system backdrop (`DWMSBT_NONE`, the
+frame not stretched over the window); on, Acrylic, the desktop blurred, in
+dark mode. Both apply at once. At 45%, clear glass keeps text at WCAG AA
+over a grey or black desktop (over a white one about 3.4:1 on the chat,
+4.9:1 on the lists); over Acrylic text keeps AA, and secondary text
+3:1, over any (`glass_text_reads_over_any_desktop` prints every ratio).
+
+As the window is made, BACKCORD logs (`backcord.log`) a line `Black
+Glass: making the window` with whether it's see-through, the renderer and
+the backdrop, and once it's open `Black Glass: window clear=…, backdrop=…,
+renderer=wgpu, alpha mode=…` with the surface's backend, format and alpha
+mode (`iced_wgpu::PRESENTS`). The see-through window needs DX12's
+DirectComposition swap chain with premultiplied alpha
+(`vendor/iced_wgpu/src/window/compositor.rs`); the clear colour is
+premultiplied as the shaders' output is. Drawn on the processor
+(tiny-skia, whose frames go through GDI without alpha), the window stays
+opaque and Appearance says Black Glass needs the GPU.
+
+While Window Material is on, its own material and grounds win. A custom
+theme copied from Black Glass (its `base`) is glass too, its washes its
+own at half their solidity. The window is made see-through only as it's
+made, so Black Glass chosen in a window made solid shows its palette
+opaque, and Appearance says that a restart makes it see-through, with
+Restart BACKCORD under the themes. On other systems it's always opaque. A
+background picture chosen in Appearance, or Animated Background, covers
+the desktop: the grounds are then glass over it, as in any theme.

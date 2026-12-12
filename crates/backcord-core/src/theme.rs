@@ -456,50 +456,56 @@ pub const FROST_BLUE: Theme = Theme {
     ..DARK_ADDED
 };
 
-/// Black Glass: near-black grounds with a cold blue undertone, frosted
-/// over the desktop on Windows (`mq10.rs` makes the window see-through
-/// for it), pale steel text and an icy blue accent. Its inks are bright
-/// enough to read on its grounds made glass over a light desktop.
+/// Black Glass: DarkMatter's colours (DiscordStyles/DarkMatter, MIT
+/// licence, (c) its authors: https://github.com/DiscordStyles/DarkMatter),
+/// cold blue-black grounds, `#e0e0e0` text and its blue accent `#25ace8`.
+/// The rail is its darker ground `#0c0e12`, the lists and side panels its
+/// dark one `#101218`, the chat, cards, menus, tooltips and dialogs its
+/// solid `#161921`. Its washes are DarkMatter's white at 7.5% (hover) and
+/// 5% (a row pointed at), and its accent at 25% (selected), here solid over
+/// `#161921`; `mq10.rs` makes them see-through again, with the grounds,
+/// while the window is glass over the desktop on Windows. The rings and
+/// glow of those speaking are neon white.
 pub const BLACK_GLASS: Theme = Theme {
     dark: true,
-    rail: rgb(0x05070c),
-    sidebar: rgb(0x0a0e15),
-    panel: rgb(0x0d121a),
-    chat: rgb(0x080b11),
-    stage: rgb(0x070a10),
-    raised: rgb(0x141a24),
-    field: rgb(0x0e131b),
-    sunken: rgb(0x030509),
-    hover: rgb(0x18202c),
-    active: rgb(0x1c2a3c),
-    row_hover: rgb(0x121924),
-    line: rgb(0x1c2430),
-    edge: rgb(0x151c26),
-    outline: rgb(0x2b3a4d),
-    outline_chat: rgb(0x1c2430),
-    outline_field: rgb(0x2b3a4d),
-    text: rgb(0xedf3fa),
-    secondary: rgb(0xb4c2d3),
-    muted: rgb(0x8494a8),
-    faint: rgb(0x5a687a),
-    accent: rgb(0x7fc6ee),
-    accent_hover: rgb(0xa8dbf7),
-    on_accent: rgb(0x061420),
-    accent_soft: rgba(0x7fc6ee26),
-    danger: rgb(0xef5466),
-    danger_hover: rgb(0xff7a88),
+    rail: rgb(0x0c0e12),
+    sidebar: rgb(0x101218),
+    panel: rgb(0x101218),
+    chat: rgb(0x161921),
+    stage: rgb(0x0c0e12),
+    raised: rgb(0x161921),
+    field: rgb(0x101218),
+    sunken: rgb(0x0c0e12),
+    hover: rgb(0x282a32),
+    active: rgb(0x1a3e53),
+    row_hover: rgb(0x22252c),
+    line: rgb(0x24272e),
+    edge: rgb(0x0c0e12),
+    outline: rgb(0x2d3037),
+    outline_chat: rgb(0x24272e),
+    outline_field: rgb(0x2d3037),
+    text: rgb(0xe0e0e0),
+    secondary: rgb(0xa2a3a6),
+    muted: rgb(0x8a8e94),
+    faint: rgb(0x5c5e64),
+    accent: rgb(0x25ace8),
+    accent_hover: rgb(0x1d6586),
+    on_accent: rgb(0xffffff),
+    accent_soft: rgba(0x25ace840),
+    danger: rgb(0xf23f43),
+    danger_hover: rgb(0xff5c5f),
     on_danger: rgb(0xffffff),
-    live: rgb(0x63d9f5),
-    loud: rgb(0xbfeeff),
-    link: rgb(0x8fd0ff),
-    button_default: rgb(0x0e131b),
-    button_default_hover: rgb(0x1d2836),
+    live: rgb(0xffffff),
+    loud: rgb(0xffffff),
+    link: rgb(0x25ace8),
+    button_default: rgb(0x2d3037),
+    button_default_hover: rgb(0x393c42),
     overlay: rgb(0xffffff),
     shimmer: rgba(0xffffff10),
-    reply_spine: rgb(0x5a687a),
-    tooltip: rgb(0x0b0f16),
-    avatar: rgb(0x18202c),
-    mention: rgb(0x8fd0ff),
+    reply_spine: rgb(0x5c5e64),
+    tooltip: rgb(0x161921),
+    avatar: rgb(0x24272e),
+    mention: rgb(0x25ace8),
     ..DARK_ADDED
 };
 
@@ -1045,9 +1051,9 @@ pub const BUILT_IN: [BuiltIn; 12] = [
     BuiltIn {
         id: "black-glass",
         name: "Black Glass",
-        description: "Near-black frosted glass over your desktop, with an icy blue accent.",
+        description: "DarkMatter's dark glass: your desktop shows through, with a blue accent.",
         theme: BLACK_GLASS,
-        look: glowing(40),
+        look: glowing(100),
     },
 ];
 
@@ -1569,10 +1575,11 @@ mod tests {
         })
     }
 
-    /// Black Glass is built in and chosen by its id: dark, its grounds
-    /// near-black with a cold blue undertone, its accent icy.
+    /// Black Glass is built in and chosen by its id, in DarkMatter's
+    /// colours: its grounds, text and accent; its rings neon white, at the
+    /// strongest glow.
     #[test]
-    fn black_glass_is_a_cold_near_black() {
+    fn black_glass_takes_darkmatters_colours() {
         let built_in = find("black-glass").expect("built in");
         assert_eq!(built_in.name, "Black Glass");
         assert_eq!(
@@ -1580,18 +1587,28 @@ mod tests {
             ("black-glass", BLACK_GLASS)
         );
         assert!(built_in.theme.dark);
-        for ground in [
-            BLACK_GLASS.rail,
-            BLACK_GLASS.sidebar,
-            BLACK_GLASS.panel,
-            BLACK_GLASS.chat,
-            BLACK_GLASS.stage,
-        ] {
-            let (r, b) = (ground.red(), ground.blue());
-            assert!(b < 0x20 && b > r, "{} is a cold near-black", hex(ground));
-        }
-        let accent = BLACK_GLASS.accent;
-        assert!(accent.blue() > accent.red() + 60, "{} is icy", hex(accent));
+        assert_eq!(
+            [
+                BLACK_GLASS.rail,
+                BLACK_GLASS.sidebar,
+                BLACK_GLASS.chat,
+                BLACK_GLASS.raised,
+                BLACK_GLASS.tooltip,
+            ],
+            [
+                Colour::rgb(0x0c0e12),
+                Colour::rgb(0x101218),
+                Colour::rgb(0x161921),
+                Colour::rgb(0x161921),
+                Colour::rgb(0x161921),
+            ]
+        );
+        assert_eq!(BLACK_GLASS.text, Colour::rgb(0xe0e0e0));
+        assert_eq!(BLACK_GLASS.muted, Colour::rgb(0x8a8e94));
+        assert_eq!(BLACK_GLASS.accent, Colour::rgb(0x25ace8));
+        assert_eq!(BLACK_GLASS.link, BLACK_GLASS.accent);
+        assert_eq!(BLACK_GLASS.live, Colour::rgb(0xffffff), "neon white rings");
+        assert_eq!(built_in.look.neon_glow, Some(100));
     }
 
     /// Every built-in theme has round corners and avatars, BACKCORD's 100:

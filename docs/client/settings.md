@@ -267,7 +267,9 @@ recording. Each change is kept at once in
   (`theme_preview.rs`) shows over its row for about 1.5 s. Tab and
   Shift+Tab go from field to field. The Theme section has each theme as a
   small window in its own colours, as many 150 px or wider across as fit;
-  a click shows one and keeps it. New theme opens the editor on a copy of
+  a click shows one and keeps it. While Black Glass (or a copy of it) is
+  the theme, Glass opacity and Blur what's behind follow the themes (see
+  [Black Glass](../themes.md#black-glass)). New theme opens the editor on a copy of
   the theme shown (Start from takes another, and its name unless it was
   renamed); each custom theme's pencil edits it. The editor groups the colours by the
   part of the window they paint, each with a label and a line saying where
@@ -960,10 +962,12 @@ Window Material (Plugins, `pages/mq10_plugins.rs`, the window's part in
 desktop for Mica, Acrylic or Tabbed under it, its grounds as solid as
 GROUNDS says. The window is made see-through as BACKCORD starts, so
 turning it on or off or changing the material takes a restart; the
-grounds follow at once. The Black Glass theme takes the same path with
-Acrylic while Window Material is off (see
-[Black Glass](../themes.md#black-glass)); while it's on, its own choice
-wins.
+grounds follow at once. The Black Glass theme takes the same path while
+Window Material is off, with Acrylic, or no backdrop as clear glass, and
+its own Glass opacity and Blur what's behind in Appearance, which apply at
+once (see [Black Glass](../themes.md#black-glass)); while Window Material
+is on, its own choice wins. Either needs the GPU: drawn on the processor,
+the window stays opaque.
 
 ### The "mr3" plugins
 

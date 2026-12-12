@@ -286,6 +286,10 @@ pub enum Pref {
     Translation(Translation),
     /// The neon glow's slider, 0 to 100, and whether it's let go of.
     NeonGlow(u32, bool),
+    /// Black Glass's glass opacity, 5 to 95 %, and whether let go of.
+    GlassOpacity(u32, bool),
+    /// Black Glass's "Blur what's behind".
+    GlassBlur(bool),
     /// The corners' roundness slider, 0 to 200, and whether let go of.
     Corners(u32, bool),
     /// Circles' and pills' roundness, 0 to 100, and whether let go of.
@@ -1108,6 +1112,20 @@ impl Settings {
                 if done {
                     cx.keep("neon_glow", percent);
                 }
+            }
+            Pref::GlassOpacity(value, done) => {
+                let percent =
+                    (value.min(100) as u8).clamp(crate::mq10::GLASS_LEAST, crate::mq10::GLASS_MOST);
+                prefs.glass_opacity = Some(percent);
+                if done {
+                    cx.keep("glass_opacity", percent);
+                }
+                cx.request(Request::Changed(Shown::Theme));
+            }
+            Pref::GlassBlur(on) => {
+                prefs.glass_blur = Some(on);
+                cx.keep("glass_blur", on);
+                cx.request(Request::Changed(Shown::Glass));
             }
             Pref::Corners(value, done) => {
                 let percent = value.min(200) as u8;
