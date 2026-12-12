@@ -1271,6 +1271,8 @@ pub struct Prefs {
     pub questify: Option<bool>,
     /// BadgeFarmer (off unless turned on).
     pub badge_farmer: Option<bool>,
+    /// Summon Henchmen's button in calls (off unless turned on).
+    pub summon_henchmen: Option<bool>,
     pub questify_settings: crate::questify::Settings,
     /// Security: the proxy, whether it's used, and the encrypted DNS
     /// (`pages::security::DNS` by index after the system's, then one's own).

@@ -576,6 +576,7 @@ pub enum Pref {
     SoundPadAdd(Vec<std::path::PathBuf>),
     SoundPadRemove(usize),
     RoomMode(bool),
+    SummonHenchmen(bool),
     AutoDelete(bool),
     /// How long after sending Auto Delete deletes, by its place in its
     /// dialog's times.
@@ -1599,6 +1600,22 @@ impl Settings {
                 prefs.room_mode = Some(on);
                 backcord_core::room::set_on(on);
                 cx.keep("room_mode", on);
+            }
+            Pref::SummonHenchmen(on) => {
+                prefs.summon_henchmen = Some(on);
+                let toggle = backcord_core::application::HenchInput::Toggle {
+                    skip: prefs.henchmen_skip.clone(),
+                    stay: prefs.henchmen_stay,
+                    camera: prefs.henchmen_camera,
+                    live: prefs.henchmen_live,
+                    voice_status: prefs.henchmen_voice_status,
+                };
+                cx.keep("summon_henchmen", on);
+                // Turned off, those summoned go: its button is gone.
+                if !on && cx.client.state().henchmen.on {
+                    cx.client
+                        .dispatch(backcord_core::application::Action::Henchmen(toggle));
+                }
             }
             Pref::ScreenShareAlert(on) => {
                 prefs.screen_share_alert = Some(on);

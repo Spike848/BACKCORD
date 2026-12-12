@@ -519,7 +519,7 @@ switch; a section the search leaves empty isn't shown, and a test fails
 for a card no section names. A click on a section's heading, which shows
 how many cards it has, folds it shut or opens it again; the folded ones
 are kept (`folded_plugin_groups`), and a search opens them all. All of
-them but Anti-Disconnect, Auto Unmute, Auto Voice Status, Custom Activity, Music Rich Presence, Anti Nickname Change, Anti Group Call, Room mode, Auto Delete, Auto-bump, Fake Nitro, Badge Spoofer, Show Me Your Name, Show Roles in Chat, Staff Tags and the ones listed
+them but Anti-Disconnect, Auto Unmute, Auto Voice Status, Custom Activity, Music Rich Presence, Anti Nickname Change, Anti Group Call, Room mode, Summon Henchmen, Auto Delete, Auto-bump, Fake Nitro, Badge Spoofer, Show Me Your Name, Show Roles in Chat, Staff Tags and the ones listed
 last, from Screen Share Alert on, start on, Message Logger with Log my own
 messages, Silent Typing (not sharing this account's typing) and No Push To
 Talk included, and Stream Proof's button sits in the header bar, with
@@ -545,6 +545,9 @@ Local Blur and Auto Stream Proof on:
   `room_places`, and a Reverb slider (`room_reverb`). `backcord_core::room`
   pans each voice with the far ear a little later, muffles and quietens the
   back and the distance, and adds a Freeverb-like room over the call.
+  Summon Henchmen (`summon_henchmen`, off by default) shows its button
+  beside the soundboard in Discord calls; turned off, those summoned are
+  dismissed (`backcord_core::henchmen`).
   Auto Delete (`auto_delete`, off by default, and `auto_delete_after`, the
   place of its dialog's time, 5 minutes unless chosen): see
   [messages](../discord/messages.md#auto-delete).

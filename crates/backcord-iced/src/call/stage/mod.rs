@@ -1670,10 +1670,11 @@ fn controls_bar<'a>(app: &'a App, side: Option<Element<'a, Message>>) -> Element
     let room = app.layout.prefs.room_mode.unwrap_or(false);
     // The received quality's limit, beside the soundboard.
     let limit_offered = voice.can_film || !voice.participants.is_empty();
-    // Summon Henchmen's, in a Discord call.
-    let henchmen_offered = voice.room.as_deref().is_some_and(|room| {
-        backcord_core::network::Network::of(room) == backcord_core::network::Network::Discord
-    });
+    // Summon Henchmen's, in a Discord call, once its plug-in is on.
+    let henchmen_offered = app.layout.prefs.summon_henchmen.unwrap_or(false)
+        && voice.room.as_deref().is_some_and(|room| {
+            backcord_core::network::Network::of(room) == backcord_core::network::Network::Discord
+        });
     let rounds = usize::from(limit_offered)
         + usize::from(henchmen_offered)
         + usize::from(room)

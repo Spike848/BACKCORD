@@ -883,6 +883,7 @@ impl PluginGroup {
             | Pref::AutoVoiceStatus(..)
             | Pref::AntiGroupCall(..)
             | Pref::RoomMode(..)
+            | Pref::SummonHenchmen(..)
             | Pref::NoPushToTalk(..)
             | Pref::VoiceNarrator(..)
             | Pref::VoiceStats(..)
@@ -1143,6 +1144,7 @@ impl<'a> Page<'a> {
         let keep_nickname = prefs.keep_nickname.unwrap_or(false);
         let anti_group_call = prefs.anti_group_call.unwrap_or(false);
         let room_mode = prefs.room_mode.unwrap_or(false);
+        let summon_henchmen = prefs.summon_henchmen.unwrap_or(false);
         let auto_delete = prefs.auto_delete.unwrap_or(false);
         let auto_bump = prefs.auto_bump.unwrap_or(false);
         let message_links = prefs.message_link_previews.unwrap_or(true);
@@ -1338,6 +1340,13 @@ impl<'a> Page<'a> {
                 tr("Hear the people in a call from where you put them around you: a button in the call opens a square where you drag their faces left, right, ahead or behind, with a room's reverb under it. Works best with headphones."),
                 room_mode,
                 Pref::RoomMode(!room_mode),
+                None,
+            ),
+            self.plugin(
+                tr("Summon Henchmen"),
+                tr("A button in Discord calls, beside the soundboard: your other saved accounts join your voice channel to keep you company, and a press again dismisses them. A right click chooses who comes, and whether they stay, show a camera or go live."),
+                summon_henchmen,
+                Pref::SummonHenchmen(!summon_henchmen),
                 None,
             ),
             self.plugin(
