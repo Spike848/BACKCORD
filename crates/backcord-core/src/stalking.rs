@@ -551,6 +551,14 @@ impl Engine {
         self.presences.contains_key(user)
     }
 
+    /// Notes where targets just added already are in voice, so the next
+    /// snapshot doesn't tell of them joining.
+    pub fn already_in_voice(&mut self, now: HashMap<String, Voice>) {
+        if let Some(voice) = &mut self.voice {
+            voice.extend(now);
+        }
+    }
+
     /// Forgets whoever isn't among `targets`.
     pub fn keep_only(&mut self, targets: &[String]) {
         self.presences.retain(|user, _| targets.contains(user));
@@ -1151,13 +1159,27 @@ pub fn set(settings: Option<Settings>) {
     let listens = settings
         .as_ref()
         .is_some_and(|settings| !settings.targets.is_empty());
+    let last = lock(&LAST).as_ref().and_then(Weak::upgrade);
     {
+        let stalked = self::settings();
         let mut engine = lock(&ENGINE);
         match &settings {
             None => *engine = None,
             Some(settings) => {
                 let engine = engine.get_or_insert_with(Engine::default);
                 engine.keep_only(&settings.targets);
+                // Someone added while already in voice didn't just join.
+                let added: Vec<String> = settings
+                    .targets
+                    .iter()
+                    .filter(|target| !stalked.as_ref().is_some_and(|was| was.stalks(target)))
+                    .cloned()
+                    .collect();
+                if let Some(snapshot) = &last
+                    && !added.is_empty()
+                {
+                    engine.already_in_voice(voices(snapshot, &added));
+                }
                 for target in &settings.targets {
                     if !engine.knows(target)
                         && backcord_discord::sightings::online(target) == Some(true)
@@ -1171,7 +1193,6 @@ pub fn set(settings: Option<Settings>) {
     *SETTINGS.write().unwrap_or_else(PoisonError::into_inner) = settings.map(Arc::new);
     backcord_discord::sightings::hear("stalking", listens.then_some(saw as fn(&str, &Value)));
     backcord_discord::live_watch::on_event(listens.then_some(heard as fn(&str, &Value)));
-    let last = lock(&LAST).as_ref().and_then(Weak::upgrade);
     if let Some(snapshot) = last {
         take_in(&snapshot);
     }

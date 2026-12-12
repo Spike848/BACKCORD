@@ -325,6 +325,16 @@ pub struct Look {
     pub queued: Option<(usize, std::time::SystemTime)>,
 }
 
+impl Look {
+    /// Whether the line under the box shows (`HINT` tall), or the gutter.
+    fn has_foot(&self) -> bool {
+        !self.hint.is_empty()
+            || self.count.is_some()
+            || self.slow.is_some()
+            || self.queued.is_some()
+    }
+}
+
 /// The composer's character counter, as Discord's: shown from
 /// [`COUNT_FROM`] characters before the limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -386,11 +396,10 @@ pub fn composer_buttons_top(app: &App) -> f32 {
 
 /// The room under the composer's box: its hint, or the gutter.
 fn composer_foot(app: &App) -> f32 {
-    let look = composer_look(app.ctx());
-    if look.hint.is_empty() && look.count.is_none() && look.slow.is_none() {
-        GUTTER
-    } else {
+    if composer_look(app.ctx()).has_foot() {
         HINT
+    } else {
+        GUTTER
     }
 }
 
@@ -1125,6 +1134,8 @@ pub(crate) fn send(app: &mut App) -> Task<Message> {
         // Sent From My Uname's signature, under what goes.
         if discord {
             crate::fun::sign(app, &mut text);
+            // Animated Messages: its message as it goes.
+            crate::mp1::going(app, &text);
         }
         // Keyboard Sounds: Enter's.
         crate::fun::pressed(app, backcord_core::fun_sounds::Key::Enter);
@@ -1551,11 +1562,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             composer_box(ctx, &look)
         });
     }
-    let foot: Element<'a, Message> = if look.hint.is_empty()
-        && look.count.is_none()
-        && look.slow.is_none()
-        && look.queued.is_none()
-    {
+    let foot: Element<'a, Message> = if !look.has_foot() {
         Space::new().height(GUTTER).into()
     } else {
         let muted = ctx.look.theme.muted;
@@ -1646,9 +1653,15 @@ pub fn queued_in(
 
 /// How long until `until`, as minutes and seconds: "0:41".
 pub fn time_left(until: std::time::SystemTime) -> String {
-    let left = until
-        .duration_since(std::time::SystemTime::now())
-        .unwrap_or_default();
+    mm_ss(
+        until
+            .duration_since(std::time::SystemTime::now())
+            .unwrap_or_default(),
+    )
+}
+
+/// `left` as minutes and seconds, a part of a second as a whole one.
+fn mm_ss(left: std::time::Duration) -> String {
     let secs = left.as_secs() + u64::from(left.subsec_nanos() > 0);
     format!("{}:{:02}", secs / 60, secs % 60)
 }
@@ -1703,8 +1716,7 @@ fn slowmode<'a>(
     let queue = left.is_some() && backcord_core::extras::send_queue();
     let words = match left {
         Some(left) => {
-            let secs = left.as_secs() + u64::from(left.subsec_nanos() > 0);
-            let time = format!("{}:{:02}", secs / 60, secs % 60);
+            let time = mm_ss(left);
             if queue {
                 backcord_iced_kit::i18n::t(format!("Enter queues it · {time}"))
             } else {

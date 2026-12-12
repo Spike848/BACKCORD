@@ -1,12 +1,12 @@
 //! Name History: the names and usernames BACKCORD has seen each person go
 //! by, oldest first, with when each was first seen. Only kept while it's
 //! on; written beside the cache, in `name-history.json`, at most once a
-//! minute.
+//! minute and once more as BACKCORD ends.
 
 use std::{
     collections::HashMap,
     sync::{
-        Mutex, PoisonError,
+        LazyLock, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -19,17 +19,25 @@ static ON: AtomicBool = AtomicBool::new(false);
 
 struct Book {
     loaded: bool,
-    names: Option<HashMap<u64, Vec<Seen>>>,
+    names: HashMap<u64, Vec<Seen>>,
     dirty: bool,
     written: Option<Instant>,
+    /// Counts the copies taken to write, so an older one never lands last.
+    copies: u64,
 }
 
-static BOOK: Mutex<Book> = Mutex::new(Book {
-    loaded: false,
-    names: None,
-    dirty: false,
-    written: None,
+static BOOK: LazyLock<Mutex<Book>> = LazyLock::new(|| {
+    Mutex::new(Book {
+        loaded: false,
+        names: HashMap::new(),
+        dirty: false,
+        written: None,
+        copies: 0,
+    })
 });
+
+/// The copy written last, held while one is written.
+static WRITTEN: Mutex<u64> = Mutex::new(0);
 
 /// How often the file is written at most.
 const EVERY: Duration = Duration::from_secs(60);
@@ -55,16 +63,13 @@ fn load(book: &mut Book) {
         return;
     }
     book.loaded = true;
-    book.names.get_or_insert_with(HashMap::new);
     let read: HashMap<String, Vec<Seen>> = file()
         .and_then(|file| std::fs::read(file).ok())
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
     for (user, seen) in read {
         if let Ok(user) = user.parse() {
-            book.names
-                .get_or_insert_with(HashMap::new)
-                .insert(user, seen);
+            book.names.insert(user, seen);
         }
     }
 }
@@ -76,10 +81,7 @@ pub fn of(user: &str) -> Vec<Seen> {
     };
     let mut book = BOOK.lock().unwrap_or_else(PoisonError::into_inner);
     load(&mut book);
-    book.names
-        .as_ref()
-        .and_then(|names| names.get(&user).cloned())
-        .unwrap_or_default()
+    book.names.get(&user).cloned().unwrap_or_default()
 }
 
 /// `user` was seen going by `name` and `username`.
@@ -89,11 +91,7 @@ pub(crate) fn saw(user: u64, name: Option<&str>, username: Option<&str>) {
     }
     let mut book = BOOK.lock().unwrap_or_else(PoisonError::into_inner);
     load(&mut book);
-    let seen = book
-        .names
-        .get_or_insert_with(HashMap::new)
-        .entry(user)
-        .or_default();
+    let seen = book.names.entry(user).or_default();
     let last = seen.last().cloned();
     // A partial user object may leave one out: the last one stands.
     let name = name
@@ -119,22 +117,48 @@ pub(crate) fn saw(user: u64, name: Option<&str>, username: Option<&str>) {
     }
     book.dirty = true;
     if book.written.is_none_or(|at| at.elapsed() >= EVERY) {
-        book.written = Some(Instant::now());
-        book.dirty = false;
-        let kept: HashMap<String, Vec<Seen>> = book
-            .names
-            .iter()
-            .flatten()
-            .map(|(user, seen)| (user.to_string(), seen.clone()))
-            .collect();
+        let (copy, kept) = take_dirty(&mut book);
         drop(book);
-        std::thread::spawn(move || {
-            if let Some(file) = file()
-                && let Ok(json) = serde_json::to_vec(&kept)
-                && let Err(error) = crate::cache::write_bytes(&file, &json)
-            {
-                tracing::warn!(%error, "could not keep the name history");
-            }
-        });
+        std::thread::spawn(move || write(copy, &kept));
+    }
+}
+
+/// Writes the names seen since the last write, as BACKCORD ends: those
+/// within [`EVERY`] of it were only marked.
+pub fn flush() {
+    let mut book = BOOK.lock().unwrap_or_else(PoisonError::into_inner);
+    if !book.dirty {
+        return;
+    }
+    let (copy, kept) = take_dirty(&mut book);
+    drop(book);
+    write(copy, &kept);
+}
+
+/// What's to write, and which copy it is, marking it written now.
+fn take_dirty(book: &mut Book) -> (u64, HashMap<String, Vec<Seen>>) {
+    book.written = Some(Instant::now());
+    book.dirty = false;
+    book.copies += 1;
+    let kept = book
+        .names
+        .iter()
+        .map(|(user, seen)| (user.to_string(), seen.clone()))
+        .collect();
+    (book.copies, kept)
+}
+
+/// Writes `kept`, unless a newer copy was written already.
+fn write(copy: u64, kept: &HashMap<String, Vec<Seen>>) {
+    let mut written = WRITTEN.lock().unwrap_or_else(PoisonError::into_inner);
+    if copy <= *written {
+        return;
+    }
+    *written = copy;
+    if let Some(file) = file()
+        && let Ok(json) = serde_json::to_vec(kept)
+        && let Err(error) = crate::cache::write_bytes(&file, &json)
+    {
+        tracing::warn!(%error, "could not keep the name history");
     }
 }

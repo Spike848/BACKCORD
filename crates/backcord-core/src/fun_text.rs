@@ -38,7 +38,7 @@ pub fn asked(text: &str, seed: u64) -> Option<String> {
     if name == "vibe" {
         return Some(vibe(seed));
     }
-    if after.is_empty() || !COMMANDS.iter().any(|(known, _)| *known == name) {
+    if after.is_empty() {
         return None;
     }
     Some(match name.as_str() {

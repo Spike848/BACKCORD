@@ -836,7 +836,7 @@ pub fn nonce() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64;
-    ((now.saturating_sub(DISCORD_EPOCH_MS)) << 22).to_string()
+    snowflake_at(now).to_string()
 }
 
 /// How long a call lasted, as Discord says it.
@@ -2804,6 +2804,9 @@ impl Names {
                 MentionTarget::Everyone
             } else if let Some(id) = tag.strip_prefix("@&") {
                 MentionTarget::Role(id.to_owned())
+            } else if tag.starts_with("@$") {
+                // A game's profile, which opens nothing here.
+                return;
             } else if let Some(id) = tag.strip_prefix("@!").or_else(|| tag.strip_prefix('@')) {
                 MentionTarget::User(id.to_owned())
             } else if let Some(time) = tag.strip_prefix("t:") {
@@ -4537,6 +4540,11 @@ mod tests {
                     mention("#general", MentionTarget::Channel("11".into()), &[26])
                 ]
             )
+        );
+        // A game's profile shows as `@game` and is no user's mention.
+        assert_eq!(
+            names.render_mentions(Some(&server), "<@$1234>"),
+            ("@game".to_owned(), vec![])
         );
         // A channel the server doesn't list isn't a mention of anything.
         assert_eq!(

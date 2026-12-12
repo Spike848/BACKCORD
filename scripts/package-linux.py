@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import tempfile
 
-from release_package import ROOT, dependency_notices, digest, names_home, source_snapshot
+from release_package import RENDERING, ROOT, dependency_notices, digest, names_home, source_snapshot
 
 TARGET = "x86_64-unknown-linux-gnu"
 # The release's Cargo features, as nix/package.nix builds them, and the
@@ -81,9 +81,7 @@ def main():
             "cargo_features": " ".join(FEATURES),
             "built_by": f"nix build {APPDIR}",
             "nixpkgs_revision": lock["rev"],
-            "ui_framework": "iced 0.14, with the patches in vendor/iced_wgpu and vendor/iced_tiny_skia",
-            "renderer_default": "tiny-skia",
-            "renderers": "tiny-skia, wgpu (Settings: Render with the GPU)",
+            **RENDERING,
             "cargo_lock_sha256": digest(ROOT / "Cargo.lock"),
             "executable_sha256": digest(executable),
             "source_archive_sha256": digest(source_path),

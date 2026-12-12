@@ -6,5 +6,6 @@ a call popup closed, the call's dock gone as the call is left), the overlay
 was drawn with another overlay's layout and a container in it panicked on
 `layout.children().next().unwrap()` (iced_widget container.rs:363).
 
-Both now lay the overlay out again before using it. Search for `BACKCORD:`
+Both now lay the overlay out again before using it, and the overlay
+layout the last update kept is gone, as nothing reads it. Search for `BACKCORD:`
 in `src/user_interface.rs`.

@@ -603,6 +603,7 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
                 requested: None,
                 previewed: None,
                 window: None,
+                media_only: false,
                 blur: false,
                 cursor,
                 recapture: false,
@@ -709,6 +710,9 @@ struct Sink {
     /// The window shared, whose application alone the stream's sound is
     /// of; none for a screen.
     window: Option<u64>,
+    /// A video file is shared: the stream's sound is BACKCORD's own media
+    /// alone, no other application's.
+    media_only: bool,
     /// Frames go out blurred whole ([`Control::Blur`]).
     blur: bool,
     /// The pointer drawn into the frames captured.
@@ -835,20 +839,14 @@ impl Sink {
         if let Some(server) = self.server.take() {
             let (offers, encoder) = self.offers(width, height)?;
             let sender = StreamSender::start(server, width, height, self.fps, offers)?;
-            let sound = if self.sound && crate::volume::share_stream_sound() {
-                stream_audio::Capture::start(
-                    sender.sound(),
-                    self.window,
-                    self.media.clone(),
-                    Some(self.clips.clone()),
-                )
-                .inspect_err(|error| {
-                    tracing::warn!(error = format!("{error:#}"), "sharing without sound");
-                })
-                .ok()
-            } else {
-                None
-            };
+            // A stream moved to another server: the old sound stops before
+            // the new one starts, which would otherwise lose BACKCORD's media.
+            if let Some(old) = self.video.as_mut() {
+                old._sound = None;
+            }
+            let sound = (self.sound && crate::volume::share_stream_sound())
+                .then(|| self.start_sound(sender.sound()))
+                .flatten();
             self.video = Some(Video {
                 sender,
                 encoder,
@@ -859,7 +857,7 @@ impl Sink {
         }
         // The sound shared or not, as asked while the stream goes on. One
         // that couldn't start isn't tried again every frame.
-        if let Some(video) = self.video.as_mut() {
+        let restart = self.video.as_mut().and_then(|video| {
             let wanted = self.sound && crate::volume::share_stream_sound();
             // Another application chosen: heard anew.
             let turn = crate::volume::stream_app_turn();
@@ -867,19 +865,15 @@ impl Sink {
             video.sound_turn = turn;
             if wanted != video._sound.is_some() || rechosen {
                 video._sound = None;
-                if wanted {
-                    video._sound = stream_audio::Capture::start(
-                        video.sender.sound(),
-                        self.window,
-                        self.media.clone(),
-                        Some(self.clips.clone()),
-                    )
-                    .inspect_err(|error| {
-                        tracing::warn!(error = format!("{error:#}"), "sharing without sound");
-                    })
-                    .ok();
-                    self.sound = video._sound.is_some();
-                }
+                return wanted.then(|| video.sender.sound());
+            }
+            None
+        });
+        if let Some(sound) = restart {
+            let started = self.start_sound(sound);
+            self.sound = started.is_some();
+            if let Some(video) = self.video.as_mut() {
+                video._sound = started;
             }
         }
         let Some(video) = self.video.as_ref() else {
@@ -1018,32 +1012,49 @@ impl Sink {
     }
 
     /// What's shared is now `source`: a window's sound is its application's
-    /// alone, a screen's every application's, heard again when that changes.
+    /// alone, a video file's BACKCORD's own media alone, a screen's every
+    /// application's, heard again when that changes.
     fn sound_of(&mut self, source: &Source) {
         let window = match source {
             Source::Window(id) => Some(*id),
             _ => None,
         };
-        if window == self.window {
+        let media_only = matches!(source, Source::File(_));
+        if (window, media_only) == (self.window, self.media_only) {
             return;
         }
-        self.window = window;
-        if let Some(video) = self.video.as_mut()
-            && video._sound.is_some()
-        {
-            // The old capture stops before the new one starts.
-            video._sound = None;
-            video._sound = stream_audio::Capture::start(
-                video.sender.sound(),
-                window,
-                self.media.clone(),
-                Some(self.clips.clone()),
-            )
-            .inspect_err(|error| {
-                tracing::warn!(error = format!("{error:#}"), "sharing without sound");
-            })
-            .ok();
+        (self.window, self.media_only) = (window, media_only);
+        // The old capture stops before the new one starts.
+        let restart = self
+            .video
+            .as_mut()
+            .filter(|video| video._sound.is_some())
+            .map(|video| {
+                video._sound = None;
+                video.sender.sound()
+            });
+        if let Some(sound) = restart {
+            let started = self.start_sound(sound);
+            if let Some(video) = self.video.as_mut() {
+                video._sound = started;
+            }
         }
+    }
+
+    /// Starts sharing the sound of what's shared into `sound`; none if it
+    /// can't start.
+    fn start_sound(&self, sound: stream_connection::SoundSender) -> Option<stream_audio::Capture> {
+        stream_audio::Capture::start(
+            sound,
+            self.window,
+            self.media_only,
+            self.media.clone(),
+            Some(self.clips.clone()),
+        )
+        .inspect_err(|error| {
+            tracing::warn!(error = format!("{error:#}"), "sharing without sound");
+        })
+        .ok()
     }
 
     /// [`Sink::check`] for [`Source::Blank`]: its rate (one frame a second),
@@ -1880,7 +1891,6 @@ impl Capture {
             (width & !1, height & !1)
         };
         anyhow::ensure!(width > 0 && height > 0, "the video has no picture");
-        stream_audio::set_media_only(true);
         let media = sink
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -2942,6 +2952,7 @@ mod tests {
             requested: None,
             previewed: None,
             window: None,
+            media_only: false,
             blur: false,
             cursor: true,
             recapture: false,
@@ -2987,6 +2998,7 @@ mod tests {
             requested: None,
             previewed: None,
             window: None,
+            media_only: false,
             blur: false,
             cursor: true,
             recapture: false,
@@ -3027,6 +3039,7 @@ mod tests {
             requested: None,
             previewed: None,
             window: None,
+            media_only: false,
             blur: false,
             cursor: true,
             recapture: false,
@@ -3069,6 +3082,7 @@ mod tests {
             requested: None,
             previewed: None,
             window: None,
+            media_only: false,
             blur: false,
             cursor: true,
             recapture: false,
@@ -3115,6 +3129,7 @@ mod tests {
             requested: None,
             previewed: None,
             window: None,
+            media_only: false,
             blur: false,
             cursor: true,
             recapture: false,
@@ -3126,6 +3141,43 @@ mod tests {
         controls.send(Control::Switch(Source::Window(2))).unwrap();
         assert_eq!(sink.check(&mut report).unwrap(), Some(Source::Window(2)));
         assert_eq!(sink.check(&mut report).unwrap(), None);
+    }
+
+    #[test]
+    fn a_video_file_shares_only_backcords_media_until_a_screen_follows() {
+        let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT).unwrap();
+        let (_controls, received) = channel::channel();
+        let mut sink = Sink {
+            clips: crate::clips::Recorder::new(0),
+            writer: Writer::open(&frames.path().unwrap()).unwrap(),
+            controls: received,
+            server: None,
+            sound: true,
+            video: None,
+            fps: 30,
+            effort: Effort::Light,
+            hardware: false,
+            started: Instant::now(),
+            streaming: false,
+            preview_due: None,
+            thumbnail: None,
+            lost: None,
+            reopen: false,
+            requested: None,
+            previewed: None,
+            window: None,
+            media_only: false,
+            blur: false,
+            cursor: true,
+            recapture: false,
+            media: None,
+        };
+        sink.sound_of(&Source::File(PathBuf::from("/videos/trailer.mp4")));
+        assert!(sink.media_only);
+        sink.sound_of(&Source::Display(1));
+        assert!(!sink.media_only, "a screen's applications are heard again");
+        sink.sound_of(&Source::Window(2));
+        assert_eq!((sink.window, sink.media_only), (Some(2), false));
     }
 
     #[test]
@@ -3151,6 +3203,7 @@ mod tests {
             requested: None,
             previewed: None,
             window: None,
+            media_only: false,
             blur: false,
             cursor: true,
             recapture: false,

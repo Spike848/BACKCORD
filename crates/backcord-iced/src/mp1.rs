@@ -93,6 +93,9 @@ struct Animation {
     next: usize,
     /// The message, once Discord has it.
     item: Option<String>,
+    /// What went as its first frame, as the other plug-ins left it (a
+    /// signature under it, a translation): none until it goes.
+    sent: Option<String>,
     started: Instant,
 }
 
@@ -796,21 +799,6 @@ fn command(text: &str) -> Option<(String, &str)> {
     Some((name.to_ascii_lowercase(), after))
 }
 
-fn encoded(text: &str) -> String {
-    let mut encoded = String::with_capacity(text.len() * 3);
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_.`".contains(&byte) {
-            encoded.push(char::from(byte));
-        } else {
-            const HEX: &[u8; 16] = b"0123456789ABCDEF";
-            encoded.push('%');
-            encoded.push(char::from(HEX[usize::from(byte >> 4)]));
-            encoded.push(char::from(HEX[usize::from(byte & 15)]));
-        }
-    }
-    encoded
-}
-
 /// The message that shows as an embed from a user account: the generator
 /// at `host`'s link for what `/embed` was given (`title | description |
 /// colour | link`), behind the empty spoilers after which Discord's client
@@ -837,12 +825,12 @@ pub fn embed_message(host: &str, asked: &str) -> Option<String> {
     }
     let mut url = format!(
         "{host}?title={}&description={}&color={colour}",
-        encoded(title),
-        encoded(&description)
+        crate::browser::url_part(title),
+        crate::browser::url_part(&description)
     );
     if !link.is_empty() {
         url.push_str("&url=");
-        url.push_str(&encoded(link));
+        url.push_str(&crate::browser::url_part(link));
     }
     // As many empty spoilers as leave the link its room, 200 at most.
     const HIDE: &str = "||\u{200b}||";
@@ -938,8 +926,20 @@ pub fn rewrite(app: &mut App, text: &mut String) {
             frames,
             next: 1,
             item: None,
+            sent: None,
             started: Instant::now(),
         });
+    }
+}
+
+/// What Enter sends, once every plug-in has rewritten it: an animation
+/// just begun looks for its message by this, not by its first frame.
+pub fn going(app: &mut App, text: &str) {
+    if let Some(animation) = &mut app.mp1.animation
+        && animation.item.is_none()
+        && animation.sent.is_none()
+    {
+        animation.sent = Some(text.to_owned());
     }
 }
 
@@ -959,7 +959,8 @@ fn step(app: &mut App) -> bool {
     }
     if animation.item.is_none() {
         // The message Discord has by now: this account's newest saying
-        // the first frame.
+        // what went as the first frame.
+        let first = animation.sent.as_deref().unwrap_or(&animation.frames[0]);
         animation.item = state
             .messages
             .iter()
@@ -968,7 +969,7 @@ fn step(app: &mut App) -> bool {
                 message.own
                     && !message.deleted
                     && message.delivery == chat::Delivery::default()
-                    && message.body == animation.frames[0]
+                    && message.body == first
             })
             .map(|message| message.item.clone());
     }
@@ -1055,6 +1056,10 @@ mod tests {
             "https://example.test/api/embed?title=Hello%20there&description=A%20description%20%26%20more&color=FF8800&url=https%3A%2F%2Fexample.com%2Fa%3Fb%3Dc"
         );
         assert!(message.chars().count() <= MESSAGE_MOST);
+        // A backtick, which would end the message's code, is escaped; a
+        // tilde, which an address may hold, isn't.
+        let ticked = embed_message("https://example.test/e", "`x` ~y").expect("a title");
+        assert!(ticked.contains("?title=%60x%60%20~y&"), "{ticked}");
         assert_eq!(embed_message("https://example.test/e", " | no title"), None);
         assert_eq!(
             embed_message("http://example.test/e", "Title"),

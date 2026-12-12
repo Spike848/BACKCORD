@@ -659,18 +659,7 @@ fn jump_to(app: &mut App, day: NaiveDate) -> Task<Message> {
 /// The conversation's menu's Jump to Date: it opens, unless it's open, and
 /// the box takes the keys with the calendar under it.
 pub fn jump_to_date(app: &mut App, room: String) -> Task<Message> {
-    let state = app.client.state();
-    if state.selected.as_deref() != Some(room.as_str()) || !state.shows_text() {
-        let voice = state
-            .rooms
-            .iter()
-            .any(|known| known.id == room && known.voice);
-        app.client.dispatch(if voice {
-            Action::OpenChat(room.clone())
-        } else {
-            Action::Open(room.clone())
-        });
-    }
+    open_chat(app, &room);
     let sync = app.sync();
     let state = app.client.state();
     if state.selected.as_deref() != Some(room.as_str()) || !state.may_jump_to_date(&room) {
@@ -688,23 +677,28 @@ pub fn jump_to_date(app: &mut App, room: String) -> Task<Message> {
 pub fn jump_to_first(app: &mut App, room: String) -> Task<Message> {
     /// When Discord's snowflakes start, in Unix seconds.
     const DISCORD_EPOCH: u64 = 1_420_070_400;
-    let state = app.client.state();
-    if state.selected.as_deref() != Some(room.as_str()) || !state.shows_text() {
-        let voice = state
-            .rooms
-            .iter()
-            .any(|known| known.id == room && known.voice);
-        app.client.dispatch(if voice {
-            Action::OpenChat(room.clone())
-        } else {
-            Action::Open(room.clone())
-        });
-    }
+    open_chat(app, &room);
     let state = app.client.state();
     if state.selected.as_deref() == Some(room.as_str()) && state.may_jump_to_date(&room) {
         app.client.dispatch(Action::JumpToDate(DISCORD_EPOCH));
     }
     app.sync()
+}
+
+/// Opens `room`'s chat unless it's on screen: a voice channel's beside it.
+fn open_chat(app: &mut App, room: &str) {
+    let state = app.client.state();
+    if state.selected.as_deref() != Some(room) || !state.shows_text() {
+        let voice = state
+            .rooms
+            .iter()
+            .any(|known| known.id == room && known.voice);
+        app.client.dispatch(if voice {
+            Action::OpenChat(room.to_owned())
+        } else {
+            Action::Open(room.to_owned())
+        });
+    }
 }
 
 fn this_month() -> (i32, u32) {

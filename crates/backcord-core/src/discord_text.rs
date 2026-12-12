@@ -254,15 +254,8 @@ pub(crate) struct Chat {
 impl Drop for Chat {
     /// What changed since the last save goes to disk before BACKCORD closes.
     fn drop(&mut self) {
-        for channel in self
-            .channels
-            .open
-            .iter_mut()
-            .chain(&mut self.channels.recent)
-        {
-            if let Some((id, messages)) = channel.take_changes() {
-                backcord_discord::cache::save_messages(&id, messages);
-            }
+        for (id, messages) in self.channels.take_changes() {
+            backcord_discord::cache::save_messages(&id, messages);
         }
     }
 }

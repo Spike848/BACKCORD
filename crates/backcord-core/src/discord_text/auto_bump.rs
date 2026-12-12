@@ -4,10 +4,7 @@
 //! DISBOARD's answer is `backcord_discord::auto_bump`'s; when is this.
 //! See docs/discord/messages.md, "Auto-bump".
 
-use std::{
-    sync::LazyLock,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::{sync::LazyLock, time::Duration};
 
 use backcord_discord::{
     auto_bump::{self, Outcome},
@@ -16,7 +13,7 @@ use backcord_discord::{
 use tokio::sync::{mpsc::UnboundedSender, watch};
 
 use super::Done;
-use crate::chat::AutoBumpStatus;
+use crate::{chat::AutoBumpStatus, clock::now_ms};
 
 /// What the person set: the channel, by id, and when it was last bumped,
 /// in Unix milliseconds, as the window keeps it.
@@ -48,12 +45,6 @@ pub fn set(wanted: Option<AutoBump>) {
 
 fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, millis)
 }
 
 fn jitter() -> u64 {

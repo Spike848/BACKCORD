@@ -13,7 +13,7 @@ import struct
 import subprocess
 import tempfile
 
-from release_package import ROOT, dependency_notices, digest, names_home, source_snapshot, zip_directory
+from release_package import RENDERING, ROOT, dependency_notices, digest, names_home, source_snapshot, zip_directory
 
 TARGET = "x86_64-pc-windows-msvc"
 # Inno Setup's compiler, run under Wine; installed once into its own prefix.
@@ -21,6 +21,8 @@ INNO_SETUP_VERSION = "7.1.0"
 INNO_SETUP_URL = ("https://github.com/jrsoftware/issrc/releases/download/is-7_1_0/"
                   f"innosetup-{INNO_SETUP_VERSION}-x64.exe")
 INNO_SETUP_SHA256 = "0362a383ed217d4c4239b5933866dd96d3eb2102737da92f80f6057a4b40df2f"
+# LiveKit's libwebrtc release, as webrtc-sys-build pins it.
+WEBRTC_TAG = "webrtc-51ef663"
 # Cargo features, the suffix of file names and release tag, and the name the
 # installer shows, for each flavour scripts/build-windows builds.
 FLAVOURS = {
@@ -37,6 +39,23 @@ def wine_environment(prefix):
     return environment
 
 
+def webrtc_directory():
+    """LiveKit's libwebrtc for Windows, whose license the package carries:
+    LK_CUSTOM_WEBRTC's, as nix develop path:./nix#windows sets it, or else
+    the archive webrtc-sys-build downloaded into its scratch folder in the
+    target directory."""
+    custom = os.environ.get("LK_CUSTOM_WEBRTC")
+    if custom:
+        return Path(custom)
+    target = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
+    pattern = f"*/build/scratch-*/out/livekit_webrtc/livekit/win-x64-release-{WEBRTC_TAG}/win-x64-release"
+    for directory in sorted(target.glob(pattern)):
+        if (directory / "LICENSE.md").is_file():
+            return directory
+    raise SystemExit(f"No libwebrtc {WEBRTC_TAG} for Windows in {target}; set LK_CUSTOM_WEBRTC, "
+                     "as nix develop path:./nix#windows does")
+
+
 def inno_setup():
     """The Wine prefix holding Inno Setup, installed there on first use."""
     prefix = ROOT / ".local/windows/inno-setup" / INNO_SETUP_VERSION
@@ -51,8 +70,8 @@ def inno_setup():
             installer.unlink()
             raise SystemExit(f"{INNO_SETUP_URL} doesn't match its pinned SHA-256")
     # Its installer opens windows even when silent, so it gets a private X server.
-    environment = dict(os.environ, WINEPREFIX=str(prefix), WINEDEBUG="-all")
-    environment.pop("WAYLAND_DISPLAY", None)
+    # xvfb-run sets DISPLAY to its own server.
+    environment = wine_environment(prefix)
     subprocess.run(["xvfb-run", "--auto-servernum", "sh", "-c",
                     'wine "$0" /VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /NORESTART '
                     '"/DIR=C:\\InnoSetup" /NOICONS && wineserver -w', str(installer)],
@@ -97,10 +116,12 @@ def main():
     flavour = FLAVOURS[args.flavour]
     output = args.output or ROOT / "target/dist" / args.flavour
     executable = args.exe.resolve()
+    # Before the checks below: a build without libwebrtc's license fails here.
+    webrtc = webrtc_directory()
     newest_input = max(path.stat().st_mtime for path in
                        [ROOT / "Cargo.toml", ROOT / "Cargo.lock", ROOT / "build.rs",
                         *list((ROOT / "src").rglob("*.rs")), *list((ROOT / "crates").rglob("*")),
-                        *list((ROOT / "packaging").rglob("*"))]
+                        *list((ROOT / "vendor").rglob("*")), *list((ROOT / "packaging").rglob("*"))]
                        # The installer's script doesn't go into the executable.
                        if path.is_file() and path.suffix != ".iss")
     if executable.stat().st_mtime < newest_input:
@@ -203,21 +224,18 @@ def main():
             'if errorlevel 1 (\n  echo BACKCORD exited with an error.\n  pause\n)\n',
             encoding="utf-8", newline="\r\n",
         )
-        dependencies = dependency_notices(metadata, package, package / "licenses",
-                                          Path(os.environ["LK_CUSTOM_WEBRTC"]))
+        dependencies = dependency_notices(metadata, package, package / "licenses", webrtc)
         (package / "THIRD-PARTY.json").write_text(json.dumps(dependencies, indent=2) + "\n", encoding="utf-8")
         build = {
             "version": version, "flavour": args.flavour, "target": TARGET,
             "cargo_features": " ".join(flavour["features"]) or "default",
             "rustc": subprocess.check_output(["rustc", "--version"], text=True, timeout=10).strip(),
             "cargo_xwin": subprocess.check_output(["cargo", "xwin", "--version"], text=True, timeout=10).strip(),
-            "ui_framework": "iced 0.14, with the patches in vendor/iced_wgpu and vendor/iced_tiny_skia",
-            "renderer_default": "tiny-skia",
-            "renderers": "tiny-skia, wgpu (Settings: Render with the GPU)",
+            **RENDERING,
             "cargo_lock_sha256": digest(ROOT / "Cargo.lock"),
             "executable_sha256": digest(executable),
             "source_archive_sha256": digest(source_path),
-            "webrtc_tag": "webrtc-51ef663",
+            "webrtc_tag": WEBRTC_TAG,
             "webrtc_archive_sha256": "0a56a5c91b3b7b4222082b8a09388d16a802cde22d67295beb24c55700755b30",
         }
         if rtc:

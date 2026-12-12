@@ -150,14 +150,17 @@ fn linked_playing(app: &App) -> bool {
 /// The local Spotify's cover as a picture, 64 pixels square as the linked
 /// one's, made once for each cover.
 fn cover_handle(bytes: &std::sync::Arc<Vec<u8>>) -> Option<iced::widget::image::Handle> {
+    // By a weak hold on the cover's bytes, not their address: the bytes
+    // are let go with the song, but their place isn't taken by the next
+    // cover's while this holds it.
+    type Kept = Option<(std::sync::Weak<Vec<u8>>, iced::widget::image::Handle)>;
     thread_local! {
-        static KEPT: std::cell::RefCell<Option<(usize, iced::widget::image::Handle)>> =
-            const { std::cell::RefCell::new(None) };
+        static KEPT: std::cell::RefCell<Kept> = const { std::cell::RefCell::new(None) };
     }
-    let key = std::sync::Arc::as_ptr(bytes) as usize;
+    let key = std::sync::Arc::downgrade(bytes);
     KEPT.with_borrow_mut(|kept| {
         if let Some((known, handle)) = kept.as_ref()
-            && *known == key
+            && known.ptr_eq(&key)
         {
             return Some(handle.clone());
         }

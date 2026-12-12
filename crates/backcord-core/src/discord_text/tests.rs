@@ -640,6 +640,78 @@ fn messages_render_again_once_what_they_show_changes() {
     );
 }
 
+fn attachment(url: &str, shown: Shown) -> backcord_discord::message::Attachment {
+    backcord_discord::message::Attachment {
+        name: "a.png".into(),
+        size: None,
+        url: url.into(),
+        image: true,
+        dimensions: None,
+        preview_url: Some(url.into()),
+        view_url: None,
+        still_url: None,
+        video_url: None,
+        shown,
+        link_url: None,
+        animated: false,
+        spoiler: false,
+        description: None,
+    }
+}
+
+#[test]
+fn the_inbox_counts_only_attached_files() {
+    let (picture, more) = super::account::inbox_files(&[
+        attachment("embed", Shown::Embed(0)),
+        attachment("sticker", Shown::Sticker),
+        attachment("file", Shown::Message),
+    ]);
+    assert_eq!(picture.map(|(url, ..)| url).as_deref(), Some("file"));
+    assert_eq!(more, 0, "a link's preview and a sticker aren't files");
+}
+
+#[test]
+fn found_messages_preview_the_pictures_fake_nitro_left() {
+    crate::extras::test_fake_nitro(crate::extras::FakeNitro {
+        on: true,
+        ..crate::extras::FakeNitro::OFF
+    });
+    let link = "https://cdn.discordapp.com/emojis/5.webp?size=48&name=talk";
+    let emoji = "https://media.discordapp.net/emojis/5.webp?size=48&name=talk";
+    let file = "https://cdn.discordapp.com/attachments/1/2/cat.png";
+    let sent = Message {
+        content: format!("look {link}"),
+        attachments: vec![
+            attachment(emoji, Shown::Message),
+            attachment(file, Shown::Message),
+        ],
+        ..message("1", None)
+    };
+    // As `found` shows it: the cat alone.
+    let shown = ChatMessage {
+        attachments: vec![chat::Attachment {
+            name: "cat.png".into(),
+            size: None,
+            image: true,
+            dimensions: None,
+            preview: None,
+            preview_failed: false,
+            placement: chat::Placement::Message,
+            spoiler: false,
+            video: false,
+            gif: None,
+            url: None,
+            description: None,
+        }],
+        ..Default::default()
+    };
+    assert_eq!(
+        wanted_previews(&[sent], &[shown]),
+        [(0, 0, file.to_owned())]
+    );
+    crate::extras::test_fake_nitro(crate::extras::FakeNitro::OFF);
+}
+
 #[test]
 fn channels_go_to_disk_once_they_change() {
     let mut open = OpenChannel::new("discord:10:11").unwrap();
@@ -663,6 +735,17 @@ fn channels_go_to_disk_once_they_change() {
             .collect::<Vec<_>>(),
         ["1", "3"]
     );
+}
+
+#[test]
+fn the_thread_beside_the_channel_goes_to_disk_too() {
+    let mut channels = super::channels::Channels::default();
+    let mut aside = OpenChannel::new("discord:10:12").unwrap();
+    aside.loaded(Load::Latest, shown(page(1..=2)));
+    channels.aside = Some(aside);
+    let changed = channels.take_changes();
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0].0, "12");
 }
 
 #[test]
@@ -2344,7 +2427,7 @@ async fn forwards_with_the_message_added_and_refuses_what_cant_go() {
     forward(
         format!("d:{}", original.id),
         &room,
-        Some("a".repeat(MAX_CHARS + 1)),
+        Some("a".repeat(MAX_CHARS_NITRO + 1)),
     );
     assert!(matches!(answer().await, Err(ForwardFailure::Forward(_))));
     forward(format!("d:{}", original.id), "!room:example.org", None);
@@ -2543,6 +2626,37 @@ fn message_logger_keeps_deleted_messages_and_what_edited_ones_said() {
         id: "5".into()
     }));
     assert!(!open.shown.messages.contains_key(&5));
+}
+
+#[test]
+fn message_logger_keeps_what_it_marked_through_the_latest_page() {
+    crate::extras::test_message_logger(true);
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    open.loaded(Load::Latest, shown(page(1..=4)));
+    open.live(&Live::Deleted {
+        channel: "11".into(),
+        id: "2".into(),
+    });
+    open.live(&Live::Updated(Message {
+        content: "edited".into(),
+        ..message("3", None)
+    }));
+    // Reconnected: Discord's latest page lacks the deleted one and the
+    // edited one's earlier words.
+    open.loaded(
+        Load::Latest,
+        shown(vec![
+            message("1", None),
+            Message {
+                content: "edited".into(),
+                ..message("3", None)
+            },
+            message("4", None),
+        ]),
+    );
+    assert!(open.shown.messages[&2].deleted);
+    assert_eq!(open.shown.messages[&3].history, ["3"]);
+    crate::extras::test_message_logger(false);
 }
 
 #[test]

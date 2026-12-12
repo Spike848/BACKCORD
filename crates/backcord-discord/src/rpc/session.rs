@@ -372,12 +372,13 @@ impl Session {
                 return Ok(None);
             }
             let pictures = &args["activity"]["assets"];
-            let (addresses, keys): (Vec<&str>, Vec<&str>) = ["large_image", "small_image"]
+            let (shown, keys): (Vec<&str>, Vec<&str>) = ["large_image", "small_image"]
                 .iter()
                 .filter_map(|key| pictures[key].as_str())
                 .partition(|image| web_address(image, 512));
-            let addresses: Vec<&str> = addresses
-                .into_iter()
+            let addresses: Vec<&str> = shown
+                .iter()
+                .copied()
                 .filter(|address| !self.images.contains_key(*address))
                 .collect();
             if self.assets.is_none() && !keys.is_empty() {
@@ -392,8 +393,11 @@ impl Session {
                     self.context.api.rpc_external_assets(&client, &addresses),
                 )
                 .await??;
+                // Full, the others go: those this activity shows, already
+                // kept and so not asked again, stay.
                 if self.images.len() + addresses.len() > KEPT_IMAGES {
-                    self.images.clear();
+                    self.images
+                        .retain(|address, _| shown.contains(&address.as_str()));
                 }
                 self.images.extend(external_lookup(&response)?);
             }

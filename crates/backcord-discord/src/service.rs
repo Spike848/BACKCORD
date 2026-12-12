@@ -3644,15 +3644,28 @@ impl Discord {
                     .await?;
             }
             if wanted {
-                // DMs can't pause for ever: a day.
+                // DMs can't pause for ever: a day. Not through pause_server
+                // again, which with invites off would take the pause off.
                 let (_, dms_until) = if dms {
-                    Box::pin(self.pause_server(guild, false, true, 24)).await?
+                    self.pause_incidents(guild, false, true, 24).await?
                 } else {
                     (None, None)
                 };
                 return Ok((Some(u64::MAX), dms_until));
             }
         }
+        self.pause_incidents(guild, invites, dms, hours).await
+    }
+
+    /// Pauses invites and DMs for `hours` with Discord's incident actions,
+    /// or resumes them; gives back when each pause ends, in Unix seconds.
+    async fn pause_incidents(
+        &self,
+        guild: &str,
+        invites: bool,
+        dms: bool,
+        hours: u8,
+    ) -> Result<(Option<u64>, Option<u64>)> {
         let until = (invites || dms).then(|| {
             let end = std::time::SystemTime::now()
                 + std::time::Duration::from_secs(u64::from(hours) * 3600);
@@ -6464,9 +6477,7 @@ impl Discord {
         if self.snapshots.borrow().user_id.as_deref() == Some(user) {
             return Ok(crate::ListenAlong::Yourself);
         }
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |since| since.as_millis() as u64);
+        let now = now_ms();
         let song = crate::sightings::of(user).and_then(|(_, activities)| {
             activities
                 .iter()

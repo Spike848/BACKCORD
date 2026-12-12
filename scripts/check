@@ -42,8 +42,12 @@ run() {
   if [[ $rc -ne 0 ]]; then
     # Rust's own diagnostics, without the C compilers' warnings around them,
     # or the end of the output when there are none.
-    report+=$'\n'$(grep -E -A12 '^(error|warning)(\[|:)|^test .* FAILED|panicked at' "$logs/$name.log" | head -80 ||
-      tail -20 "$logs/$name.log")
+    # Not `grep | head || tail`: when head stops reading, pipefail takes
+    # grep's SIGPIPE for a failure, and the tail came after the diagnostics.
+    local diagnostics
+    diagnostics=$(grep -E -A12 '^(error|warning)(\[|:)|^test .* FAILED|panicked at' "$logs/$name.log" | head -80)
+    [[ -n $diagnostics ]] || diagnostics=$(tail -20 "$logs/$name.log")
+    report+=$'\n'$diagnostics
     report+=$'\n'"(full output: $logs/$name.log)"
   fi
   printf '%s\n' "$report"

@@ -1141,6 +1141,11 @@ async fn worker(
                 state.camera_quality = quality;
                 Chosen::write(remembered.as_deref(), &state);
             }
+            // Kept for the next stream, out of a call too.
+            Command::StreamQuality(quality) => {
+                state.quality = quality;
+                Chosen::write(remembered.as_deref(), &state);
+            }
             #[cfg(feature = "matrix")]
             Command::LeaveStale => crate::matrix_voice::leave_stale(&calls.session).await,
             _ => {}

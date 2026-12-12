@@ -47,9 +47,12 @@ pub fn saw_leave(guild: &str, user: &str) {
     let Some(key) = ids(guild, user) else {
         return;
     };
-    let mut departed = lock(&DEPARTED);
-    let departed = departed.get_or_insert_with(HashSet::new);
-    if departed.len() >= KEPT {
+    keep_leave(lock(&DEPARTED).get_or_insert_with(HashSet::new), key);
+}
+
+/// Adds `key` to `departed`, emptied first when full and `key` is new.
+fn keep_leave(departed: &mut HashSet<(u64, u64)>, key: (u64, u64)) {
+    if departed.len() >= KEPT && !departed.contains(&key) {
         departed.clear();
     }
     departed.insert(key);
@@ -168,6 +171,15 @@ mod tests {
         saw_member("901", "902");
         assert!(!left("901", "902"));
         saw_leave("not an id", "902");
+    }
+
+    #[test]
+    fn one_seen_leaving_again_keeps_the_others() {
+        let mut departed: HashSet<(u64, u64)> = (0..KEPT as u64).map(|user| (1, user)).collect();
+        keep_leave(&mut departed, (1, 0));
+        assert_eq!(departed.len(), KEPT, "the others stay");
+        keep_leave(&mut departed, (2, 0));
+        assert_eq!(departed.len(), 1, "a new one past the most empties it");
     }
 
     #[test]

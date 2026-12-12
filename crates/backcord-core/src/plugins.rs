@@ -319,6 +319,13 @@ fn id_from(name: &str) -> String {
 /// off until turned on. Its id.
 pub fn install(path: &Path) -> Result<String, String> {
     let plugins = folder().ok_or("The plug-in host hasn't started.")?;
+    let id = install_into(&plugins, path)?;
+    ask(Input::Reload(id.clone()));
+    Ok(id)
+}
+
+/// Puts a plug-in's folder into `plugins`, for `install`. Its id.
+fn install_into(plugins: &Path, path: &Path) -> Result<String, String> {
     let staging = tempfile::tempdir().map_err(|error| error.to_string())?;
     let source = if path
         .extension()
@@ -354,28 +361,41 @@ pub fn install(path: &Path) -> Result<String, String> {
         return Err("The plug-in has no name.".into());
     }
     let target = plugins.join(&id);
+    // A plugin.toml chosen inside its own installed folder is already in
+    // place: removing the target would delete the source.
+    if target.exists() && std::fs::canonicalize(&source).ok() == std::fs::canonicalize(&target).ok()
+    {
+        return Ok(id);
+    }
     if target.exists() {
         std::fs::remove_dir_all(&target).map_err(|error| error.to_string())?;
     }
     copy_folder(&source, &target).map_err(|error| error.to_string())?;
-    ask(Input::Reload(id.clone()));
-    ask(Input::Rescan);
     Ok(id)
 }
 
 /// Deletes a plug-in's folder.
 pub fn remove(id: &str) -> Result<(), String> {
     let plugins = folder().ok_or("The plug-in host hasn't started.")?;
-    if id.is_empty() || id_from(id) != id {
-        return Err("Not a plug-in.".into());
-    }
+    let target = plugin_folder(&plugins, id).ok_or("Not a plug-in.")?;
     ask(Input::Enable(id.to_owned(), false));
-    let target = plugins.join(id);
     // Its sandbox stops first.
     std::thread::sleep(Duration::from_millis(100));
     std::fs::remove_dir_all(&target).map_err(|error| error.to_string())?;
     ask(Input::Rescan);
     Ok(())
+}
+
+/// The folder of the plug-in `id`, a folder right inside `plugins` whatever
+/// its name is written like (the id is the folder's name, which a plug-in
+/// copied in by hand needn't have from `id_from`); none for a path that
+/// leads anywhere else.
+fn plugin_folder(plugins: &Path, id: &str) -> Option<PathBuf> {
+    let mut parts = Path::new(id).components();
+    let only =
+        matches!(parts.next(), Some(std::path::Component::Normal(_))) && parts.next().is_none();
+    let target = plugins.join(id);
+    (only && target.is_dir()).then_some(target)
 }
 
 fn find_manifest(folder: &Path) -> Option<PathBuf> {
@@ -848,40 +868,7 @@ impl Vm {
             })?,
         )?;
 
-        let http = lua.create_table()?;
-        let clock = deadline.clone();
-        http.set(
-            "request",
-            lua.create_function(move |lua, options: Table| {
-                let method = options
-                    .get::<Option<String>>("method")?
-                    .unwrap_or_else(|| "GET".into());
-                let url: String = options.get("url")?;
-                let body = options.get::<Option<String>>("body")?;
-                let headers: Vec<(String, String)> = options
-                    .get::<Option<Table>>("headers")?
-                    .map(|headers| headers.pairs::<String, String>().flatten().collect())
-                    .unwrap_or_default();
-                let answer = paused(&clock, || http_request(&method, &url, &headers, body, None))
-                    .map_err(mlua::Error::runtime)?;
-                let table = lua.create_table()?;
-                table.set("status", answer.0)?;
-                table.set("body", answer.1)?;
-                Ok(table)
-            })?,
-        )?;
-        let clock = deadline.clone();
-        http.set(
-            "get",
-            lua.create_function(move |_, url: String| {
-                Ok(
-                    paused(&clock, || http_request("GET", &url, &[], None, None))
-                        .ok()
-                        .map(|(_, body)| body),
-                )
-            })?,
-        )?;
-        api.set("http", http)?;
+        api.set("http", Self::http(lua, deadline, None)?)?;
         Ok(())
     }
 
@@ -951,6 +938,20 @@ impl Vm {
         deadline: &Arc<Mutex<Option<Instant>>>,
     ) -> mlua::Result<()> {
         let sites = Sites(Arc::new(domains.to_vec()));
+        api.set("http", Self::http(lua, deadline, Some(sites))?)
+    }
+
+    /// `backcord.http`: anywhere with Full Access, which gives no `sites`;
+    /// else only to the sites listed.
+    fn http(
+        lua: &Lua,
+        deadline: &Arc<Mutex<Option<Instant>>>,
+        sites: Option<Sites>,
+    ) -> mlua::Result<Table> {
+        let check = |sites: &Option<Sites>, url: &str| match sites {
+            Some(sites) => sites.check(url).map_err(mlua::Error::runtime),
+            None => Ok(()),
+        };
         let http = lua.create_table()?;
         let (clock, allowed) = (deadline.clone(), sites.clone());
         http.set(
@@ -965,9 +966,9 @@ impl Vm {
                     .get::<Option<Table>>("headers")?
                     .map(|headers| headers.pairs::<String, String>().flatten().collect())
                     .unwrap_or_default();
-                allowed.check(&url).map_err(mlua::Error::runtime)?;
+                check(&allowed, &url)?;
                 let answer = paused(&clock, || {
-                    http_request(&method, &url, &headers, body, Some(&allowed))
+                    http_request(&method, &url, &headers, body, allowed.as_ref())
                 })
                 .map_err(mlua::Error::runtime)?;
                 let table = lua.create_table()?;
@@ -980,15 +981,15 @@ impl Vm {
         http.set(
             "get",
             lua.create_function(move |_, url: String| {
-                allowed.check(&url).map_err(mlua::Error::runtime)?;
+                check(&allowed, &url)?;
                 Ok(paused(&clock, || {
-                    http_request("GET", &url, &[], None, Some(&allowed))
+                    http_request("GET", &url, &[], None, allowed.as_ref())
                 })
                 .ok()
                 .map(|(_, body)| body))
             })?,
         )?;
-        api.set("http", http)
+        Ok(http)
     }
 
     /// Runs `call` with the clock on; counts its error.
@@ -1713,6 +1714,32 @@ mod tests {
             std::os::unix::fs::symlink(root.path(), folder.join("out")).unwrap();
             assert!(inside(&folder, "out/secret.txt", false).is_err());
             assert!(inside(&folder, "out/new.txt", true).is_err());
+        }
+    }
+
+    /// Installing from the plugin.toml inside the installed folder keeps it,
+    /// and a plug-in in a folder named by hand is still found to remove.
+    #[test]
+    fn installing_in_place_keeps_the_plugin() {
+        let root = tempfile::tempdir().unwrap();
+        let plugins = root.path().join(FOLDER);
+        let folder = plugins.join("dado");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("plugin.toml"), "name = \"Dado\"\n").unwrap();
+        std::fs::write(folder.join("main.lua"), "-- dado").unwrap();
+        let id = install_into(&plugins, &folder.join("plugin.toml")).unwrap();
+        assert_eq!(id, "dado");
+        assert_eq!(
+            std::fs::read_to_string(folder.join("main.lua")).unwrap(),
+            "-- dado"
+        );
+        std::fs::create_dir_all(plugins.join("MyBot")).unwrap();
+        assert_eq!(
+            plugin_folder(&plugins, "MyBot"),
+            Some(plugins.join("MyBot"))
+        );
+        for refused in ["", ".", "..", "../x", "a/b", "missing"] {
+            assert_eq!(plugin_folder(&plugins, refused), None, "{refused}");
         }
     }
 

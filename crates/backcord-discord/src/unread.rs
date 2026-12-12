@@ -331,7 +331,16 @@ impl Unreads {
                 } else {
                     if guild == PRIVATE || self.mentions_me(guild, data, me, roles.get(guild)) {
                         // Every message in a DM counts as a mention, as in Discord.
-                        self.read(guild, channel).mentions += 1;
+                        // A channel without a read state of its own was read
+                        // up to where it was before this message: for a DM,
+                        // its newest one then, not the start.
+                        self.reads
+                            .entry(channel.to_owned())
+                            .or_insert(Read {
+                                last: read_to,
+                                mentions: 0,
+                            })
+                            .mentions += 1;
                         let rules = crate::notify_rules::current();
                         if guild != PRIVATE
                             && rules.hides_pings(guild)
@@ -511,14 +520,6 @@ impl Unreads {
                 .filter_map(Value::as_str)
                 .any(|role| roles.is_some_and(|roles| roles.iter().any(|mine| mine == role)));
         user || everyone || role
-    }
-
-    fn read(&mut self, guild: &str, channel: &str) -> &mut Read {
-        let joined = self.joined.get(guild).copied().unwrap_or_default();
-        self.reads.entry(channel.to_owned()).or_insert(Read {
-            last: joined,
-            mentions: 0,
-        })
     }
 
     /// Whether a channel has unread messages, and how many mention this account.
@@ -736,6 +737,24 @@ mod tests {
             let quiet = json!({"type": kind, "author": {"id": "3", "bot": true}});
             assert!(!notifies(&message(Some("20"), "21", quiet), None));
         }
+    }
+
+    #[test]
+    fn a_new_message_in_a_read_dm_keeps_where_it_was_read() {
+        let ready = json!({
+            "private_channels": [{"id": "40", "type": 1, "last_message_id": "500"}],
+            "read_state": {"entries": [], "partial": false, "version": 1},
+        });
+        let mut unreads = Unreads::from_ready(&ready);
+        assert_eq!(
+            unreads.last_read(PRIVATE, "40"),
+            500,
+            "read without a read state"
+        );
+        let message = json!({"id": "600", "channel_id": "40", "type": 0, "author": {"id": "2"}});
+        assert!(unreads.apply(&Event::MessageCreate, &message, "1", &HashMap::new()));
+        assert_eq!(unreads.last_read(PRIVATE, "40"), 500);
+        assert_eq!(unreads.state(PRIVATE, "40"), (true, 1));
     }
 
     #[test]

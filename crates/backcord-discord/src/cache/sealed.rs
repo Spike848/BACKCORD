@@ -138,7 +138,7 @@ pub fn open(file: &Path, key: &Key) -> std::io::Result<(String, Opening<std::fs:
         return Err(invalid("not a file BACKCORD encrypted"));
     }
     let size = input.metadata()?.len();
-    let (length, chunks) = chunks(size).ok_or_else(|| invalid("cut short"))?;
+    let (length, chunks, last) = chunks(size).ok_or_else(|| invalid("cut short"))?;
     let login = String::from_utf8_lossy(login).into_owned();
     Ok((
         login,
@@ -147,7 +147,7 @@ pub fn open(file: &Path, key: &Key) -> std::io::Result<(String, Opening<std::fs:
             stream: StreamBE32::new(key.into(), GenericArray::from_slice(prefix)),
             length,
             chunks,
-            last: size - HEADER as u64 - (chunks - 1) * SEALED_CHUNK,
+            last,
             open: None,
             chunk: Vec::with_capacity(SEALED_CHUNK as usize),
             position: 0,
@@ -158,14 +158,15 @@ pub fn open(file: &Path, key: &Key) -> std::io::Result<(String, Opening<std::fs:
 const HEADER: usize = MAGIC.len() + LOGIN + PREFIX;
 const SEALED_CHUNK: u64 = (CHUNK + TAG) as u64;
 
-/// What a sealed file of `size` bytes holds: how long it is, and in how many
-/// chunks. None when it's too short to be one.
-fn chunks(size: u64) -> Option<(u64, u64)> {
+/// What a sealed file of `size` bytes holds: how long it is, in how many
+/// chunks, and the size of the last, sealed. None when it's too short to be
+/// one.
+fn chunks(size: u64) -> Option<(u64, u64, u64)> {
     let body = size.checked_sub(HEADER as u64)?;
     let chunks = body.div_ceil(SEALED_CHUNK).max(1);
     let last = body.checked_sub((chunks - 1) * SEALED_CHUNK)?;
     (last >= TAG as u64 && chunks <= u64::from(u32::MAX)).then_some(())?;
-    Some((body - chunks * TAG as u64, chunks))
+    Some((body - chunks * TAG as u64, chunks, last))
 }
 
 /// How long what a sealed file of `size` bytes holds is.
@@ -232,9 +233,11 @@ impl<R: Read + Seek> Read for Opening<R> {
         if self.open != Some(index) {
             self.load(index)?;
         }
+        // Past the end, after a seek there, nothing's left to read.
         let at = (self.position - index * CHUNK as u64) as usize;
-        let taken = out.len().min(self.chunk.len().saturating_sub(at));
-        out[..taken].copy_from_slice(&self.chunk[at..at + taken]);
+        let left = self.chunk.get(at..).unwrap_or_default();
+        let taken = out.len().min(left.len());
+        out[..taken].copy_from_slice(&left[..taken]);
         self.position += taken as u64;
         Ok(taken)
     }
@@ -357,5 +360,10 @@ mod tests {
             &data[CHUNK + 5..CHUNK + 10]
         );
         assert!(read(SeekFrom::End(-2), 5).is_err(), "past the end");
+        // A seek past the end reads nothing, rather than panicking.
+        for past in [SeekFrom::End(10), SeekFrom::Start(CHUNK as u64 * 10)] {
+            opening.seek(past).unwrap();
+            assert_eq!(opening.read(&mut [0; 8]).unwrap(), 0);
+        }
     }
 }

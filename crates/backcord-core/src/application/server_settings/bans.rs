@@ -50,6 +50,9 @@ pub struct BansPage {
     pub unbanning: bool,
     /// Why Discord didn't lift it.
     pub open_error: Option<String>,
+    /// A search asked for while Discord was sending bans, which goes once
+    /// they came.
+    waiting: Option<String>,
 }
 
 impl BansPage {
@@ -131,10 +134,20 @@ impl BansPage {
             self.search = None;
             return None;
         }
+        self.search = Some(query.clone());
         if self.fetching {
+            self.waiting = Some(query);
             return None;
         }
-        self.search = Some(query.clone());
+        self.fetching = true;
+        Some(query)
+    }
+
+    /// Ends the fetch going on, giving the search waiting for it to ask
+    /// Discord with next.
+    pub(super) fn fetched(&mut self) -> Option<String> {
+        self.fetching = false;
+        let query = self.waiting.take()?;
         self.fetching = true;
         Some(query)
     }
@@ -144,14 +157,15 @@ impl BansPage {
     pub(super) fn write(&mut self, query: String) {
         if query.trim().is_empty() && self.search.is_some() {
             self.search = None;
+            self.waiting = None;
             self.page = 0;
         }
         self.query = query;
     }
 
-    /// Takes a batch, or a search's bans, after those fetched.
-    pub(super) fn take(&mut self, bans: Vec<Ban>, searched: bool) {
-        self.fetching = false;
+    /// Takes a batch, or a search's bans, after those fetched, giving the
+    /// search to ask Discord with next, as [`Self::fetched`] does.
+    pub(super) fn take(&mut self, bans: Vec<Ban>, searched: bool) -> Option<String> {
         if !searched {
             self.more = bans.len() == BANS_BATCH;
             if let Some(last) = bans.last() {
@@ -161,6 +175,9 @@ impl BansPage {
         for ban in bans {
             self.add(ban);
         }
+        // An empty batch after a full one leaves no page past the last.
+        self.page = self.page.min(self.pages().saturating_sub(1));
+        self.fetched()
     }
 
     fn add(&mut self, ban: Ban) {
@@ -221,6 +238,28 @@ mod tests {
             },
             reason: None,
         }
+    }
+
+    #[test]
+    fn an_empty_batch_leaves_no_page_past_and_a_search_waits_for_a_fetch() {
+        let full = || -> Vec<Ban> {
+            (0..BANS_BATCH)
+                .map(|n| ban(&n.to_string(), "someone", None))
+                .collect()
+        };
+        let mut page = BansPage::new(full());
+        assert_eq!(page.go(10), Some("999".into()));
+        assert_eq!(page.take(Vec::new(), false), None);
+        assert_eq!((page.pages(), page.page), (10, 9), "no empty page");
+
+        let mut page = BansPage::new(full());
+        page.go(10);
+        page.write("eve".into());
+        assert_eq!(page.search(), None, "Discord is sending a batch");
+        assert_eq!(page.take(Vec::new(), false), Some("eve".into()));
+        assert!(page.fetching);
+        assert_eq!(page.take(Vec::new(), true), None);
+        assert!(!page.fetching);
     }
 
     #[test]

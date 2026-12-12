@@ -79,19 +79,16 @@ impl WebVideo {
     /// `invidious` when Invidious Embeds has one (`mp5_invidious.rs`).
     pub fn player_on(&self, invidious: Option<&str>) -> String {
         let id = &self.id;
-        if let (Site::YouTube, Some(host)) = (self.site, invidious) {
-            return if self.start > 0 {
-                format!("https://{host}/embed/{id}?autoplay=1&start={}", self.start)
-            } else {
-                format!("https://{host}/embed/{id}?autoplay=1")
-            };
-        }
         match self.site {
-            Site::YouTube if self.start > 0 => format!(
-                "https://www.youtube.com/embed/{id}?autoplay=1&start={}",
-                self.start
-            ),
-            Site::YouTube => format!("https://www.youtube.com/embed/{id}?autoplay=1"),
+            Site::YouTube => {
+                let host = invidious.unwrap_or("www.youtube.com");
+                let start = if self.start > 0 {
+                    format!("&start={}", self.start)
+                } else {
+                    String::new()
+                };
+                format!("https://{host}/embed/{id}?autoplay=1{start}")
+            }
             Site::TikTok => format!("https://www.tiktok.com/player/v1/{id}?autoplay=1&rel=0"),
             Site::Instagram { reel: true } => format!("https://www.instagram.com/reel/{id}/embed/"),
             Site::Instagram { reel: false } => format!("https://www.instagram.com/p/{id}/embed/"),

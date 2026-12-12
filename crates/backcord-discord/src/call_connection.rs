@@ -660,13 +660,14 @@ impl Media {
                         let started = std::time::Instant::now();
                         let mut read = 0;
                         while catches_up(read, started.elapsed()) {
-                            match connection.udp.try_recv(&mut datagram) {
-                                Ok(length) => {
-                                    crate::traffic::received(length);
-                                    self.receive(connection, &datagram[..length]).await?;
-                                }
-                                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
-                                Err(error) => return Err(error.into()),
+                            let result = connection.udp.try_recv(&mut datagram);
+                            if matches!(&result, Err(error) if error.kind() == std::io::ErrorKind::WouldBlock) {
+                                break;
+                            }
+                            // An ICMP error from earlier passes, as in the
+                            // select's own receive.
+                            if let Some(length) = crate::voice_connection::received(result)? {
+                                self.receive(connection, &datagram[..length]).await?;
                             }
                             read += 1;
                         }
@@ -1084,7 +1085,7 @@ impl Media {
             dave_dropped: tally.dave_dropped,
         };
         let microphone = crate::call_stats::MicrophoneStats {
-            bitrate: (if self.studio { STUDIO_BITRATE } else { BITRATE } / 1000) as u32,
+            bitrate: (self.bitrate / 1000) as u32,
             studio: self.studio,
             // The call's encoder is Opus's Audio application, which BACKCORD
             // gives no forward error correction.

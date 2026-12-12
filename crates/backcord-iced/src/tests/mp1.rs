@@ -286,6 +286,15 @@ fn an_animation_edits_its_message_frame_by_frame() {
         "its last frame ends it"
     );
     assert!(app.client.state().edit().is_none(), "no edit field opened");
+    // Another plug-in's signature under the first frame: the message is
+    // still found.
+    let mut text = "/animate uno | due".to_owned();
+    crate::mp1::rewrite(&mut app, &mut text);
+    let signed = format!("{text} ~ signed");
+    crate::mp1::going(&mut app, &signed);
+    enter(&mut app, &signed);
+    let _ = app.update(Message::Mp1(crate::mp1::Event::Step));
+    assert_eq!((sent(&app, &signed), sent(&app, "due")), (0, 1));
 }
 
 #[test]

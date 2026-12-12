@@ -194,6 +194,7 @@ impl Starter {
             .into_iter()
             .flatten()
             .filter_map(|reaction| {
+                // `count` totals both kinds, super reactions with the rest.
                 let count = reaction["count"].as_u64().unwrap_or(1);
                 let burst = reaction["burst_count"].as_u64().unwrap_or_default();
                 Some((Emoji::of_reaction(&reaction["emoji"])?, count, burst))
@@ -201,8 +202,8 @@ impl Starter {
             // As Discord's client picks it: the most given, then the most
             // super reactions; the first of equals.
             .rev()
-            .max_by_key(|(_, count, burst)| (count + burst, *burst))
-            .map(|(emoji, count, burst)| (emoji, count + burst));
+            .max_by_key(|(_, count, burst)| (*count, *burst))
+            .map(|(emoji, count, _)| (emoji, count));
         let file = message["attachments"]
             .as_array()
             .into_iter()
@@ -332,7 +333,7 @@ mod tests {
             "author": {"id": "2", "username": "bob"},
             "reactions": [
                 {"emoji": {"id": null, "name": "👀"}, "count": 2, "burst_count": 0},
-                {"emoji": {"id": "6", "name": "party"}, "count": 1, "burst_count": 1},
+                {"emoji": {"id": "6", "name": "party"}, "count": 2, "burst_count": 1},
                 {"emoji": {"id": null, "name": "🎉"}, "count": 2, "burst_count": 0},
             ],
             "attachments": [

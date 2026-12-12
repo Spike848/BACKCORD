@@ -189,6 +189,7 @@ pub fn present(
         }
     };
 
+    let bounds = Rectangle::with_size(viewport.logical_size());
     let damage = last_layers
         .and_then(|(last_layers, last_background)| {
             (*last_background == background_color).then(|| {
@@ -200,12 +201,11 @@ pub fn present(
                 )
             })
         })
-        .unwrap_or_else(|| vec![Rectangle::with_size(viewport.logical_size())]);
+        .unwrap_or_else(|| vec![bounds]);
 
     // BACKCORD port (patch 23): the compositor is told what differs from
     // the frame it shows, the one presented last, not the whole window.
     // `damage` is against the buffer's own older frame, which may differ.
-    let bounds = Rectangle::with_size(viewport.logical_size());
     let shown = if buffer.age() == 1 {
         Some(damage.clone())
     } else {
@@ -236,10 +236,7 @@ pub fn present(
             .layer_stack
             .push_front((renderer.layers().to_vec(), background_color));
 
-        let damage = merged(damage::group(
-            damage,
-            Rectangle::with_size(viewport.logical_size()),
-        ));
+        let damage = merged(damage::group(damage, bounds));
 
         let mut pixels = tiny_skia::PixmapMut::from_bytes(
             bytemuck::cast_slice_mut(&mut buffer),

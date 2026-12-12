@@ -272,7 +272,17 @@ impl Screen {
         let action = match event {
             Event::Section(section) => {
                 self.open = None;
+                let shown = |cx: &Cx<'_>| {
+                    cx.state()
+                        .server_settings
+                        .as_ref()
+                        .map(|settings| settings.section)
+                };
+                let before = shown(cx);
                 cx.dispatch(Action::ServerSettingsSection(section));
+                if shown(cx) != before {
+                    self.people.leave();
+                }
                 return operation::snap_to(
                     iced::widget::Id::new(crate::sheet::PAGE),
                     iced::widget::scrollable::RelativeOffset::START,

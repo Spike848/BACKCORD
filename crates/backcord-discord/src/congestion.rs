@@ -326,10 +326,8 @@ impl Controller {
         self.forget_sent(now);
         self.count_received(now, reception);
         self.last_lost = Some(reception.fraction_lost);
-        if trip.is_some() {
-            self.last_trip = trip;
-        }
         if let Some(trip) = trip {
+            self.last_trip = Some(trip);
             self.trips.push_back((now, trip));
             while self
                 .trips

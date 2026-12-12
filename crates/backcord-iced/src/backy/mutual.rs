@@ -273,6 +273,9 @@ pub fn update(mutual: &mut Mutual, event: Event, cx: &mut Cx<'_>) -> Task<Messag
                 mutual_scanner::clear();
                 mutual.found.clear();
                 mutual.scanned = None;
+                // Nor an export read in, which the tick would match again.
+                mutual.imported.clear();
+                mutual.note = None;
             }
         }
         Event::LoadProfile(guild, user) => {

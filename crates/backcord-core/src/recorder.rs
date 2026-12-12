@@ -222,12 +222,7 @@ pub fn from_file(data: &[u8]) -> Result<Recorded> {
         } else {
             finished = true;
             // The last frame filled out with silence.
-            if !mono.is_empty() {
-                let short = FRAME - mono.len() % FRAME;
-                if short < FRAME {
-                    mono.extend(std::iter::repeat_n(0.0, short));
-                }
-            }
+            mono.resize(mono.len().next_multiple_of(FRAME), 0.0);
         }
         while mono.len() >= FRAME {
             let frame: Vec<f32> = mono.drain(..FRAME).collect();

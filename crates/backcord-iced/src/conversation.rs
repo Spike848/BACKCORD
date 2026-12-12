@@ -47,23 +47,21 @@ pub fn conversation(app: &App) -> Element<'_, Message> {
             .height(Length::Fill)
             .into();
     }
-    if crate::call::stage::voice_panel(app) {
+    if crate::call::stage::voice_selected(app) {
         return crate::call::stage::call_view(app);
     }
     let outline = app.theme.outline_chat;
     let line = bar(outline, Length::Fill, 1);
-    if crate::friends::dm_screen(app) == Some(backcord_core::application::DmScreen::Shop) {
-        return crate::shop::screen(app.ctx());
-    }
     if let Some(screen) = crate::friends::dm_screen(app) {
         let page = match screen {
             backcord_core::application::DmScreen::Friends => {
                 crate::friends::friends_screen(app.ctx())
             }
-            backcord_core::application::DmScreen::Requests
-            | backcord_core::application::DmScreen::Shop => {
+            backcord_core::application::DmScreen::Requests => {
                 crate::friends::requests::requests_screen(app.ctx())
             }
+            // The shop takes the whole column, without the header.
+            backcord_core::application::DmScreen::Shop => return crate::shop::screen(app.ctx()),
         };
         return column![
             crate::friends::friends_header(app.ctx(), screen),
@@ -154,11 +152,12 @@ pub fn chat_left(app: &App) -> f32 {
 
 /// The conversation column's right edge: the member list's left.
 pub fn chat_right(app: &App) -> f32 {
-    let beside = if crate::call::stage::voice_panel(app) || crate::call::stage::theatre_shown(app) {
-        0.0
-    } else {
-        side_width(app)
-    };
+    let beside =
+        if crate::call::stage::voice_selected(app) || crate::call::stage::theatre_shown(app) {
+            0.0
+        } else {
+            side_width(app)
+        };
     // The Terminal theme boxes the panel beside, its box's edges wider.
     let framed = if beside > 0.0 && crate::terminal::on(&app.theme) {
         crate::terminal::SIDE_FRAME

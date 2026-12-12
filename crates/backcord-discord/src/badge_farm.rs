@@ -102,7 +102,13 @@ pub fn new_id() -> String {
     let mut bytes = bytes;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let hex: String = bytes
+        .iter()
+        .flat_map(|byte| {
+            [byte >> 4, byte & 0x0f].map(|digit| char::from(DIGITS[usize::from(digit)]))
+        })
+        .collect();
     format!(
         "{}-{}-{}-{}-{}",
         &hex[..8],

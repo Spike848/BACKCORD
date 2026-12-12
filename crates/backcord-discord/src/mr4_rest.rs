@@ -88,10 +88,7 @@ impl Api {
 
 /// A nonce as Discord's client makes one, from the time.
 pub fn nonce() -> String {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|since| (since.as_millis().saturating_sub(1_420_070_400_000) << 22).to_string())
-        .unwrap_or_default()
+    crate::message::nonce()
 }
 
 /// Whether `id` is written as a Discord id is.

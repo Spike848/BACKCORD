@@ -133,14 +133,7 @@ pub fn read(encoded: &str) -> StatusSettings {
     // A UInt32Value: the number in its field 1.
     let afk_timeout = message(&data, VOICE_AND_VIDEO)
         .and_then(|voice| message(voice, VOICE_AFK_TIMEOUT))
-        .map(|wrapper| {
-            fields(wrapper)
-                .find_map(|(number, value)| match value {
-                    Field::Varint(seconds) if number == 1 => Some(seconds),
-                    _ => None,
-                })
-                .unwrap_or(0)
-        });
+        .map(wrapped_varint);
     let nsfw_commands_in_dms = message(&data, TEXT_AND_IMAGES)
         .and_then(|text| message(text, VIEW_NSFW_COMMANDS))
         .map(bool_value);

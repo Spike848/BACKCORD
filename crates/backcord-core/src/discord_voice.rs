@@ -771,7 +771,7 @@ pub(crate) async fn call(
             }
             if let Some(until) = join_sound {
                 let snapshot = discord_states.borrow().clone();
-                let server_muted = state.participants.iter().any(|person| person.local && person.server_muted);
+                let server_muted = server_muted(state);
                 let found = crate::soundboard::join_sound(&snapshot, guild).map(|join| {
                     soundboard
                         .find(&snapshot, &me, guild, &channel, &join.sound)
@@ -857,8 +857,10 @@ pub(crate) async fn call(
                                 state.deafened = false;
                                 hearing.set_deafened(false);
                             }
-                            if unmute && silenced(&discord_states.borrow(), &channel, &me) {
-                                // Unmuted, it opens once this account may speak.
+                            // Unmuted, it opens once this account may speak. Already open,
+                            // it stays: another would queue behind the live capture and
+                            // time out.
+                            if unmute && (capture.is_some() || silenced(&discord_states.borrow(), &channel, &me)) {
                                 state.muted = false;
                                 state.error = None;
                             } else if unmute {
@@ -905,7 +907,11 @@ pub(crate) async fn call(
                             speakers = None;
                             match open_discord_speakers(state, &played, &hearing) {
                                 Ok(opened) => speakers = Some(opened),
-                                Err(_) => state.error = Some("Could not switch speakers. Refresh devices and choose another.".into()),
+                                Err(_) => {
+                                    // The old speakers are gone: the mix stops sending to them.
+                                    hearing.set_output(None);
+                                    state.error = Some("Could not switch speakers. Refresh devices and choose another.".into());
+                                }
                             }
                         }
                         Some(Command::Camera(id)) => {
@@ -1023,7 +1029,7 @@ pub(crate) async fn call(
                         // Played here at once, as Discord's client does,
                         // which leaves out the effect Discord sends back.
                         Some(Command::Soundboard(id)) => {
-                            let server_muted = state.participants.iter().any(|person| person.local && person.server_muted);
+                            let server_muted = server_muted(state);
                             let found = soundboard.find(&discord_states.borrow(), &me, guild, &channel, &id);
                             let through_mic = found.as_ref().is_some_and(|sound| {
                                 (refused_natively && crate::extras::soundboard_everywhere())
@@ -1078,7 +1084,7 @@ pub(crate) async fn call(
                         // Sent to everyone, as Discord allows, unmuted by
                         // the server and undeafened; it rises here at once.
                         Some(Command::React(key)) => {
-                            let server_muted = state.participants.iter().any(|person| person.local && person.server_muted);
+                            let server_muted = server_muted(state);
                             if !state.deafened && !server_muted {
                                 let (name, id) = match key.split_once(':') {
                                     Some((name, id)) => (name.to_owned(), Some(id.to_owned())),
@@ -1338,7 +1344,7 @@ pub(crate) async fn call(
                         }
                         SoundEvent::ThroughMic(sound) => {
                             refused_natively = true;
-                            let server_muted = state.participants.iter().any(|person| person.local && person.server_muted);
+                            let server_muted = server_muted(state);
                             if !server_muted {
                                 let gain = crate::soundboard::gain(&discord_states.borrow());
                                 soundboard.play_through_mic(discord, &hearing, &sound.id, sound.volume * gain, false);
@@ -1690,6 +1696,14 @@ on_server.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone_from(&se
 /// How long connecting to the voice server a call moved to may take.
 const MOVE_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// Whether a server has muted this account in the call.
+fn server_muted(state: &State) -> bool {
+    state
+        .participants
+        .iter()
+        .any(|person| person.local && person.server_muted)
+}
+
 /// Opens the chosen speakers, or the system default if they're gone.
 fn open_discord_speakers(
     state: &State,
@@ -1844,18 +1858,11 @@ fn discord_participants(
                 },
                 server_muted: member.server_muted,
                 server_deafened: member.server_deafened,
-                speaking: if local {
-                    (talking && !state.muted)
-                        || member
-                            .user_id
-                            .parse()
-                            .is_ok_and(|user: u64| speaking.contains(&user))
-                } else {
-                    member
+                speaking: (local && talking && !state.muted)
+                    || member
                         .user_id
                         .parse()
-                        .is_ok_and(|user: u64| speaking.contains(&user))
-                },
+                        .is_ok_and(|user: u64| speaking.contains(&user)),
                 connected: true,
                 problem: None,
                 avatar: Some(member.avatar.clone()),
@@ -1953,44 +1960,31 @@ mod tests;
 /// Whether the call's channel denies Use Voice Activity to this account, so
 /// Discord's client requires push to talk there; a DM's call never does.
 fn push_required(snapshot: &Snapshot, me: &str, guild: &str, channel: &str) -> bool {
-    if guild == PRIVATE || crate::extras::free_voice_activity() {
-        return false;
-    }
-    let Some(server) = snapshot.servers.iter().find(|server| server.id == guild) else {
-        return false;
-    };
-    let Some(found) = server
-        .voice_channels
-        .iter()
-        .find(|found| found.id == channel)
-    else {
-        return false;
-    };
-    server.channel_permissions(found, me, &server.marks.roles)
-        & backcord_discord::ready::permission::USE_VAD
-        == 0
+    !crate::extras::free_voice_activity()
+        && own_permissions(snapshot, me, guild, channel)
+            .is_some_and(|allowed| allowed & backcord_discord::ready::permission::USE_VAD == 0)
 }
 
 /// Whether the call's channel gives this account Priority Speaker, which
 /// the priority keybinds need, as in Discord's client; a DM's call never
 /// does.
 fn priority_allowed(snapshot: &Snapshot, me: &str, guild: &str, channel: &str) -> bool {
+    own_permissions(snapshot, me, guild, channel)
+        .is_some_and(|allowed| allowed & backcord_discord::ready::permission::PRIORITY_SPEAKER != 0)
+}
+
+/// This account's permissions in a server's voice channel; none in a DM's
+/// call, or where the server or channel isn't known.
+fn own_permissions(snapshot: &Snapshot, me: &str, guild: &str, channel: &str) -> Option<u64> {
     if guild == PRIVATE {
-        return false;
+        return None;
     }
-    let Some(server) = snapshot.servers.iter().find(|server| server.id == guild) else {
-        return false;
-    };
-    let Some(found) = server
+    let server = snapshot.servers.iter().find(|server| server.id == guild)?;
+    let found = server
         .voice_channels
         .iter()
-        .find(|found| found.id == channel)
-    else {
-        return false;
-    };
-    server.channel_permissions(found, me, &server.marks.roles)
-        & backcord_discord::ready::permission::PRIORITY_SPEAKER
-        != 0
+        .find(|found| found.id == channel)?;
+    Some(server.channel_permissions(found, me, &server.marks.roles))
 }
 
 /// One of the call's events, kept for DevTools.

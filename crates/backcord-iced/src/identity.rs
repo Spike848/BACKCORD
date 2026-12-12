@@ -45,17 +45,10 @@ pub fn open(panel: &Panel) -> bool {
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
-        Event::Toggle => {
-            app.identity.open = !app.identity.open;
-            if !app.identity.open {
-                // Closed from the title bar: as Close does, so the last
-                // result isn't shown again when it opens.
-                app.identity.password.clear();
-                app.client
-                    .dispatch(Action::Identity(IdentityInput::Dismiss));
-            }
-        }
-        Event::Close => {
+        Event::Toggle if !app.identity.open => app.identity.open = true,
+        // Closed from the title bar too, so the last result isn't shown
+        // again when it opens.
+        Event::Toggle | Event::Close => {
             app.identity.open = false;
             app.identity.password.clear();
             app.client

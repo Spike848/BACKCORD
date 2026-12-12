@@ -319,46 +319,9 @@ const TESTCORD: Theme = Theme {
 
 /// Coal black with an infernal red and ember glows.
 pub const INFERNO_RED: Theme = Theme {
-    dark: true,
-    rail: rgb(0x000000),
-    sidebar: rgb(0x050505),
-    panel: rgb(0x050505),
-    chat: rgb(0x000000),
-    stage: rgb(0x000000),
-    raised: rgb(0x080808),
-    field: rgb(0x050505),
-    sunken: rgb(0x000000),
-    hover: rgb(0x181818),
-    active: rgb(0x241010),
-    row_hover: rgb(0x121212),
-    line: rgb(0x1a1a1a),
-    edge: rgb(0x111111),
-    outline: rgb(0x262626),
-    outline_chat: rgb(0x1a1a1a),
-    outline_field: rgb(0x262626),
-    text: rgb(0xffffff),
-    secondary: rgb(0xb5bac1),
-    muted: rgb(0x6d6f78),
-    faint: rgb(0x4e5058),
-    accent: rgb(0xe02424),
-    accent_hover: rgb(0xff3b3b),
-    on_accent: rgb(0xffffff),
-    accent_soft: rgba(0xe0242426),
-    danger: rgb(0xf23f43),
-    danger_hover: rgb(0xff5c5f),
-    on_danger: rgb(0xffffff),
     live: rgb(0xff3d1f),
     loud: rgb(0xff8a1f),
-    link: rgb(0xff4d4d),
-    button_default: rgb(0x0a0a0a),
-    button_default_hover: rgb(0x2e2e2e),
-    overlay: rgb(0xffffff),
-    shimmer: rgba(0xffffff10),
-    reply_spine: rgb(0x4e5058),
-    tooltip: rgb(0x111214),
-    avatar: rgb(0x1f1f1f),
-    mention: rgb(0xff4d4d),
-    ..DARK_ADDED
+    ..BACKDOOR
 };
 
 /// Dark graphite with neon violet and electric magenta accents.

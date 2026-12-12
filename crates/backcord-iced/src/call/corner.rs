@@ -243,7 +243,7 @@ pub fn corner_view(app: &App) -> Option<Element<'_, Message>> {
             )
         }
         Pip::Camera(index) => {
-            let person = voice.participants.get(index)?;
+            let person = crate::call::stage::on_stage(voice).get(index)?;
             (
                 person.user.clone(),
                 String::new(),

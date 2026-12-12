@@ -163,7 +163,9 @@ pub fn row_looks<'a>(
             let unread_start = marks.first_unread == Some(message.item.as_str());
             let first =
                 new_day || unread_start || before.is_none_or(|before| !continues(before, message));
-            let author = if first {
+            // A notice has no tags (`author_tags`): asked for its sender, it
+            // would leave none for their messages after it.
+            let author = if first && message.notice.is_none() {
                 authors
                     .entry(message.sender.as_str())
                     .or_insert_with(|| author(message))
@@ -548,5 +550,36 @@ mod tests {
         assert!(continues(&first, &message("ann", 1_000_000 + 6 * 60)));
         assert!(!continues(&first, &message("ann", 1_000_000 + 8 * 60)));
         assert!(!continues(&first, &message("bob", 1_000_010)));
+    }
+
+    #[test]
+    fn a_notice_leaves_its_senders_tags_to_their_messages() {
+        let notice = ChatMessage {
+            notice: Some(chat::Notice {
+                kind: chat::NoticeKind::Joined,
+                text: "joined the server.".into(),
+            }),
+            ..message("ann", 1_000_000)
+        };
+        let messages = [Arc::new(notice), Arc::new(message("ann", 1_000_010))];
+        let looks = row_looks(
+            &messages,
+            Marks {
+                seen: None,
+                first_unread: None,
+            },
+            Clock::default(),
+            |_| None,
+            |_| Arc::default(),
+            |message| {
+                message
+                    .notice
+                    .is_none()
+                    .then(|| Arc::new(crate::name_tags::AuthorTags::default()))
+            },
+        );
+        assert!(looks[0].author.is_none());
+        assert!(looks[1].first);
+        assert!(looks[1].author.is_some());
     }
 }

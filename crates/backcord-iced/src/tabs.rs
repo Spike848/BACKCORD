@@ -128,7 +128,8 @@ impl Tabs {
     /// the front; with no tabs yet, `current`, the room on screen, takes
     /// the first. A room already in a tab comes to the front, unless
     /// `again` opens it once more, as Ctrl+T does. False when the most
-    /// are open.
+    /// are open. One tab alone is no tabs, as after [`Self::close`]: none
+    /// is kept to lag behind while the bar doesn't show it.
     pub fn open_new(&mut self, current: Option<&str>, room: &str, again: bool) -> bool {
         if self.open.is_empty()
             && let Some(current) = current.filter(|current| *current != room || again)
@@ -156,6 +157,10 @@ impl Tabs {
         );
         self.active = at;
         self.closed.retain(|closed| closed != room);
+        if self.open.len() == 1 {
+            self.open.clear();
+            self.active = 0;
+        }
         true
     }
 
@@ -311,7 +316,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             if !tabs.open_new(current.as_deref(), &room, false) {
                 app.client.app.state.notice = Some(full());
             }
-            show_active(app)
+            show_opened(app, room)
         }
         Event::NewFromCurrent => {
             let Some(room) = current else {
@@ -372,8 +377,18 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             if !tabs.open_new(current.as_deref(), &room, false) {
                 app.client.app.state.notice = Some(full());
             }
-            show_active(app)
+            show_opened(app, room)
         }
+    }
+}
+
+/// After `room` opened in a new tab: the tab in front, or `room` itself
+/// when no tabs show.
+fn show_opened(app: &mut App, room: String) -> Task<Message> {
+    if app.layout.channel_tabs.shown() {
+        show_active(app)
+    } else {
+        show(app, Some(room))
     }
 }
 
@@ -412,6 +427,7 @@ pub fn bar_tabs(app: &App) -> Option<Element<'_, Message>> {
     for (index, tab) in tabs.open.iter().enumerate() {
         let front = index == tabs.active;
         let (name, icon, direct) = name_of(app, &tab.room);
+        let label = backcord_iced_kit::i18n::t(format!("Close tab, {name}"));
         let ink = if front { theme.text } else { theme.secondary };
         let mut face = row![].spacing(6).align_y(Alignment::Center);
         if tab.pinned {
@@ -441,7 +457,6 @@ pub fn bar_tabs(app: &App) -> Option<Element<'_, Message>> {
         .height(16)
         .on_press(tab_message(Event::Close(index)))
         .style(lit_style(None, theme.wash(0.12), 4.0));
-        let label = backcord_iced_kit::i18n::t(format!("Close tab, {}", name_of(app, &tab.room).0));
         let close = tooltip(
             close,
             controls::tip(theme, label),
@@ -610,5 +625,19 @@ mod tests {
         assert_eq!(tabs.active, 0);
         assert!(tabs.prune(|room| room != "start"));
         assert_eq!(tabs.open.len(), MOST - 1);
+    }
+
+    #[test]
+    fn a_new_tab_with_nothing_to_go_beside_it_is_no_tab() {
+        // Nothing on screen, or the room on screen itself: one tab alone,
+        // which the bar wouldn't show, isn't kept.
+        let mut tabs = Tabs::default();
+        assert!(tabs.open_new(None, "a", false));
+        assert!(tabs.open.is_empty() && !tabs.shown());
+        assert!(tabs.open_new(Some("a"), "a", false));
+        assert!(tabs.open.is_empty());
+        // Next time, the room on screen and the new one take two tabs.
+        assert!(tabs.open_new(Some("a"), "b", false));
+        assert_eq!(rooms(&tabs), [("a", false), ("b", false)]);
     }
 }

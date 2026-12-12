@@ -114,8 +114,10 @@ pub(super) struct VoiceAutoState {
     spoke_at: u64,
     /// When Exit Sounds played its sound, while leaving waits.
     leaving_since: Option<u64>,
-    /// Status While Active: the status worn before, while it wears its own.
-    status_before: Option<String>,
+    /// Status While Active: the status worn before, and the one it put on
+    /// (the option may change, or go, before this account leaves), while
+    /// it wears its own.
+    status_before: Option<(String, String)>,
     /// Follow Me: those already moved along, or looked for, in this
     /// channel; someone added to the list is looked for once.
     followed: HashSet<String>,
@@ -412,13 +414,11 @@ impl Application {
                 if presence == chosen || presence == "invisible" {
                     return None;
                 }
-                self.voice_auto.status_before = Some(presence);
+                self.voice_auto.status_before = Some((presence, chosen.to_owned()));
                 tracing::info!("Status While Active: wearing its status in voice");
                 Some(set(chosen))
             }
-            (Some(before), false) => {
-                (config.status_in_voice.as_deref() == Some(presence.as_str())).then(|| set(&before))
-            }
+            (Some((before, worn)), false) => (worn == presence).then(|| set(&before)),
             (before, _) => {
                 self.voice_auto.status_before = before;
                 None
@@ -847,5 +847,13 @@ mod tests {
         assert!(statuses(&app.run_voice_automations(&config, 1)).is_empty());
         app.state.voice = voice::State::default();
         assert_eq!(statuses(&app.run_voice_automations(&config, 2)), ["online"]);
+        // Turned off in voice: the one it wore still goes back.
+        app.state.discord_presence = Some("online".into());
+        app.state.voice = in_voice().state.voice;
+        assert_eq!(statuses(&app.run_voice_automations(&config, 3)), ["dnd"]);
+        app.state.discord_presence = Some("dnd".into());
+        app.state.voice = voice::State::default();
+        let off = VoiceAutomations::default();
+        assert_eq!(statuses(&app.run_voice_automations(&off, 4)), ["online"]);
     }
 }

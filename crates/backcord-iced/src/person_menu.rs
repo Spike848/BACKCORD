@@ -592,8 +592,9 @@ impl Dialog {
                     cx.dispatch(Action::SkipCallPrompt(true));
                     cx.keep("skip_call_prompt", true);
                 }
-                let text = std::mem::take(&mut self.text);
-                cx.dispatch(Action::AnswerPerson(text));
+                // Kept in the field: a refused answer (a timeout too long, a
+                // network error) leaves the dialog open with what was typed.
+                cx.dispatch(Action::AnswerPerson(self.text.clone()));
                 if relabel {
                     cx.request(Request::Changed(crate::ctx::Pref::Rows));
                 }

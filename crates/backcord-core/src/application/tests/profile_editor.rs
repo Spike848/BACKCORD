@@ -766,6 +766,27 @@ fn a_long_bio_discord_kept_doesnt_stop_a_rename() {
     assert_eq!(editor.too_long(), Some(ProfileText::Bio));
 }
 
+/// A bio Discord kept with spaces or lines at its edges isn't a change
+/// still to save.
+#[test]
+#[cfg(feature = "discord")]
+fn a_bio_kept_with_spaces_at_its_edges_is_unchanged() {
+    use chat::OwnProfile;
+    let mut app = discord_server();
+    app.state.discord_user = Some("1".into());
+    app.dispatch(Action::EditProfile);
+    app.apply(Event::OwnProfile {
+        server: None,
+        result: Ok(OwnProfile {
+            name: "Ann".into(),
+            bio: "\nhi there \n".into(),
+            ..Default::default()
+        }),
+    });
+    let editor = app.state.profile_editor.as_ref().unwrap();
+    assert!(editor.change().is_none());
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn a_bios_emoji_are_written_by_name_and_saved_as_discord_has_them() {

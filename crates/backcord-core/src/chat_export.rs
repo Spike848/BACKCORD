@@ -76,9 +76,14 @@ pub enum ExportEnd {
 /// The file's suggested name: the place's name, then the day, as
 /// `general-2026-11-25.txt`, without what file systems refuse in one.
 pub fn file_name(title: &str, format: ExportFormat, today: NaiveDate) -> String {
-    let name: String = title
-        .trim()
-        .trim_start_matches('#')
+    let name = safe_name(title.trim().trim_start_matches('#'), "chat");
+    format!("{name}-{}.{}", today.format("%Y-%m-%d"), format.extension())
+}
+
+/// `name` with what file systems refuse in one as `_`, without spaces
+/// around it or dots after it; `fallback` when nothing's left.
+fn safe_name(name: &str, fallback: &str) -> String {
+    let name: String = name
         .chars()
         .map(|c| {
             if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
@@ -89,8 +94,7 @@ pub fn file_name(title: &str, format: ExportFormat, today: NaiveDate) -> String 
         })
         .collect();
     let name = name.trim().trim_end_matches('.');
-    let name = if name.is_empty() { "chat" } else { name };
-    format!("{name}-{}.{}", today.format("%Y-%m-%d"), format.extension())
+    if name.is_empty() { fallback } else { name }.to_owned()
 }
 
 /// A day typed as `dd/mm/yyyy`, `dd-mm-yyyy`, `dd.mm.yyyy` or
@@ -125,18 +129,7 @@ pub fn files_folder(path: &std::path::Path) -> PathBuf {
 /// name stay apart and come in the chat's order, then its own name made
 /// safe for any system.
 pub fn saved_name(message: &str, name: &str) -> String {
-    let name: String = name
-        .chars()
-        .map(|c| {
-            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let name = name.trim().trim_end_matches('.');
-    let name = if name.is_empty() { "file" } else { name };
+    let name = safe_name(name, "file");
     // Long names are cut, by characters, for Windows' path limit.
     let name: String = name
         .chars()

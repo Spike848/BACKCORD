@@ -6,6 +6,8 @@
 //! high-pass is a second-order IIR filter, the gate follows the voice as it
 //! comes.
 
+use crate::voice_compressor::coefficient;
+
 /// The high-pass's cutoff, in Hz.
 pub const HIGH_PASS: f32 = 100.0;
 const SAMPLE_RATE: f32 = 48_000.0;
@@ -91,10 +93,6 @@ pub struct Gate {
     hold: u32,
     /// The gain applied now, 0 shut to 1 open.
     gain: f32,
-}
-
-fn coefficient(seconds: f32) -> f32 {
-    1.0 - (-1.0 / (seconds * SAMPLE_RATE)).exp()
 }
 
 impl Gate {

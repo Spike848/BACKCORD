@@ -357,6 +357,19 @@ pub fn subscription(app: &App) -> Option<Subscription<Message>> {
         .then(|| iced::time::every(EVERY).map(|_| message(Event::Tick)))
 }
 
+/// One of Backy's events come after Settings closed, its page gone with
+/// them: Export and analyse done still reads its members in, keeping its
+/// run, and saves its file, rather than losing the profiles it spent
+/// minutes asking for. The rest are the page's own, and go with it.
+pub fn closed(event: Event, cx: &mut Cx<'_>) -> Task<Message> {
+    match event {
+        Event::Mutual(event @ mutual::Event::Exported(_)) => {
+            mutual::update(&mut mutual::Mutual::default(), event, cx)
+        }
+        _ => Task::none(),
+    }
+}
+
 pub fn update(scanner: &mut Scanner, event: Event, cx: &mut Cx<'_>) -> Task<Message> {
     scanner.fresh();
     // The avatars and icons shown, asked for as a member list's are.

@@ -12,6 +12,21 @@ static CHOSEN: Mutex<Option<(String, PathBuf)>> = Mutex::new(None);
 /// Why the last link wasn't opened, until the window shows it.
 static REFUSED: Mutex<Option<String>> = Mutex::new(None);
 
+/// `text` fit to go in a web address: each byte but letters, digits and
+/// `-._~` (RFC 3986's unreserved) as `%XX`.
+pub fn url_part(text: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            write!(out, "%{byte:02X}").ok();
+        }
+    }
+    out
+}
+
 /// Opens links in this browser from now on; none for the system's.
 pub fn choose(browser: Option<(String, PathBuf)>) {
     *CHOSEN

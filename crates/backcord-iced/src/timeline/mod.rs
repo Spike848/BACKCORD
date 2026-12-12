@@ -228,6 +228,16 @@ impl Timeline {
         (self.total_height() - self.height - self.from_end).max(0.0)
     }
 
+    /// The row at the view's top, by index, and its top: there must be
+    /// messages.
+    pub fn top_row(&self) -> (usize, f32) {
+        let top = self.view_top();
+        let index = self.tops[1..]
+            .partition_point(|end| *end <= top)
+            .min(self.messages.len() - 1);
+        (index, top)
+    }
+
     /// The room above a short history held down to the list's foot, as
     /// the list was last laid out.
     pub fn lead(&self) -> f32 {
@@ -662,7 +672,7 @@ pub fn recolour(app: &mut App, old: &crate::theme::Theme) {
     let spoilers = app.spoilers_shown();
     let lay = |message: &ChatMessage| {
         Arc::new(body_of(message, mention, ink, muted, |spoiler| {
-            spoilers || revealed.contains(&format!("{}/{spoiler}", message.item))
+            spoilers || revealed.contains(&spoiler_key(&message.item, spoiler))
         }))
     };
     for (look, message) in app
@@ -711,6 +721,12 @@ pub fn unfold(app: &mut App, item: &str) -> Task<Message> {
     Task::none()
 }
 
+/// The key a message's spoiler shown goes by in `revealed`: its item and
+/// the spoiler's number.
+pub fn spoiler_key(item: &str, spoiler: impl std::fmt::Display) -> String {
+    format!("{item}/{spoiler}")
+}
+
 /// Row `index`'s text laid out, as it shows now.
 pub fn body_for(app: &App, index: usize) -> Option<Laid> {
     let message = row_message(app, index)?;
@@ -721,7 +737,7 @@ pub fn body_for(app: &App, index: usize) -> Option<Laid> {
         rgb(app.theme.mention),
         rgb(app.theme.text),
         rgb(app.theme.muted),
-        |spoiler| spoilers || revealed.contains(&format!("{}/{spoiler}", message.item)),
+        |spoiler| spoilers || revealed.contains(&spoiler_key(&message.item, spoiler)),
     ))
 }
 

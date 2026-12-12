@@ -963,6 +963,8 @@ impl<M: Clone> Unsaved<M> {
 pub struct Shake {
     seen: u32,
     left: u8,
+    /// Calm steps still to come: the red ends with the last nudge's.
+    calms: u8,
     pub red: bool,
 }
 
@@ -988,12 +990,17 @@ impl Shake {
             return Task::none();
         }
         self.seen = nudge;
+        // A shake under way goes on from the start on its own steps; a
+        // second line of steps would hurry it.
+        let moving = self.left > 0;
         self.left = 6;
         self.red = true;
-        Task::batch([
-            crate::timer::after(SHAKE_STEP, send(ShakeStep::Move)),
-            crate::timer::after(SHAKE_RED, send(ShakeStep::Calm)),
-        ])
+        self.calms = self.calms.saturating_add(1);
+        let calm = crate::timer::after(SHAKE_RED, send(ShakeStep::Calm));
+        if moving {
+            return calm;
+        }
+        Task::batch([crate::timer::after(SHAKE_STEP, send(ShakeStep::Move)), calm])
     }
 
     /// One of its steps: the next move, if another is due.
@@ -1009,7 +1016,12 @@ impl Shake {
                     return crate::timer::after(SHAKE_STEP, send(ShakeStep::Move));
                 }
             }
-            ShakeStep::Calm => self.red = false,
+            ShakeStep::Calm => {
+                self.calms = self.calms.saturating_sub(1);
+                if self.calms == 0 {
+                    self.red = false;
+                }
+            }
         }
         Task::none()
     }
@@ -1102,6 +1114,26 @@ mod tests {
             .count();
         assert_eq!(moves, 5, "six places, the last at rest");
         assert_eq!(shake.offset(), 0.0);
+        let _ = shake.step(ShakeStep::Calm, send);
+        assert!(!shake.red);
+    }
+
+    #[test]
+    fn a_second_nudge_during_a_shake_starts_it_over_without_hurrying_it() {
+        let send = |_| Message::Nothing;
+        let mut shake = Shake::default();
+        let _ = shake.start(1, send);
+        let _ = shake.step(ShakeStep::Move, send);
+        let _ = shake.step(ShakeStep::Move, send);
+        // The steps under way go on: only the red's end is added.
+        assert_eq!(shake.start(2, send).units(), 1);
+        let moves = (0..10)
+            .take_while(|_| shake.step(ShakeStep::Move, send).units() > 0)
+            .count();
+        assert_eq!(moves, 5, "six places again from the second nudge");
+        // The first nudge's calm doesn't end the second's red.
+        let _ = shake.step(ShakeStep::Calm, send);
+        assert!(shake.red);
         let _ = shake.step(ShakeStep::Calm, send);
         assert!(!shake.red);
     }

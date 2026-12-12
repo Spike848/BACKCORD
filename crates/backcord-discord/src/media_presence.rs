@@ -588,8 +588,8 @@ async fn follow(
     heard: watch::Sender<Activity>,
 ) {
     let mut http = None;
-    // What shows, since when, and its activity.
-    let mut last: Option<(Media, Arc<Value>)> = None;
+    // What shows, since when, and its activity, and the source it's from.
+    let mut last: Option<(Media, Arc<Value>, Source)> = None;
     loop {
         let on = sources.borrow_and_update().clone();
         let playing_here = local.borrow_and_update().clone();
@@ -609,35 +609,44 @@ async fn follow(
             }
             let Some(client) = http.as_ref() else { return };
             let mut found = None;
-            let mut failed = false;
+            let mut failed = Vec::new();
             for source in &on {
                 match now_playing(client, source, playing_here.as_ref()).await {
                     Ok(Some(media)) => {
-                        found = Some(media);
+                        found = Some((media, source));
                         break;
                     }
                     Ok(None) => {}
                     Err(error) => {
-                        failed = true;
+                        failed.push(source);
                         tracing::warn!(%error, "Media Rich Presence: no answer");
                     }
                 }
             }
             match found {
-                Some(media) => {
-                    let same = last.as_ref().is_some_and(|(shown, _)| shown.same(&media));
-                    if !same {
+                Some((media, source)) => {
+                    let same = last
+                        .as_ref()
+                        .is_some_and(|(shown, _, _)| shown.same(&media));
+                    if same {
+                        if let Some((_, _, from)) = last.as_mut() {
+                            from.clone_from(source);
+                        }
+                    } else {
                         let cover = match &media.cover {
                             Some(address) => external(&api, address).await,
                             None => None,
                         };
                         let value = activity(&media, crate::service::now_ms(), cover.as_deref());
-                        last = Some((media, Arc::new(value)));
+                        last = Some((media, Arc::new(value), source.clone()));
                     }
-                    show(&heard, last.as_ref().map(|(_, value)| value.clone()));
+                    show(&heard, last.as_ref().map(|(_, value, _)| value.clone()));
                 }
-                // What shows stays while a source doesn't answer.
-                None if failed && last.is_some() => {}
+                // What shows stays while its source doesn't answer; one
+                // that answered nothing plays ends it, whoever else failed.
+                None if last
+                    .as_ref()
+                    .is_some_and(|(_, _, from)| stays(from, &failed)) => {}
                 None => {
                     last = None;
                     show(&heard, None);
@@ -651,6 +660,12 @@ async fn follow(
             () = tokio::time::sleep(POLL), if polling => {}
         }
     }
+}
+
+/// Whether what shows, from `from`, stays when no source says anything
+/// plays: only while `from` itself is among the `failed` that didn't answer.
+fn stays(from: &Source, failed: &[&Source]) -> bool {
+    failed.contains(&from)
 }
 
 /// A client of its own, so that Discord's cookies and login never reach
@@ -798,6 +813,18 @@ async fn external(api: &Api, address: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_shows_stays_only_while_its_own_source_fails() {
+        let osu = Source::Osu(OSU_DEFAULT.into());
+        let cloud = Source::SoundCloud;
+        assert!(stays(&cloud, &[&osu, &cloud]));
+        assert!(
+            !stays(&cloud, &[&osu]),
+            "another source out of reach keeps nothing"
+        );
+        assert!(!stays(&cloud, &[]));
+    }
 
     #[test]
     fn jellyfin_gives_the_users_unpaused_item() {

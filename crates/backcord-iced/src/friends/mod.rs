@@ -200,6 +200,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let name = app.friends.add_name.clone();
             // A friend link pasted in place of a username is accepted.
             if let Some(code) = backcord_core::friend_link::code_in(&name) {
+                // Once: a second Enter while it's accepted would be told
+                // the link was used, over the first's success.
+                if app.friends.link_busy {
+                    return Task::none();
+                }
                 app.friends.link_busy = true;
                 app.friends.link_note = None;
                 return Task::batch([

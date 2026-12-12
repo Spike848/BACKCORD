@@ -230,7 +230,14 @@ impl super::Screen {
                 return Task::none();
             }
             Event::ApplyHex => {
-                let Some(colour) = local.hex.take().and_then(|(_, text)| hex_colour(&text)) else {
+                // Typed for the role still open: one typed for another
+                // isn't this one's colour.
+                let Some(colour) = local
+                    .hex
+                    .take()
+                    .filter(|(role, _)| open.as_ref() == Some(role))
+                    .and_then(|(_, text)| hex_colour(&text))
+                else {
                     return Task::none();
                 };
                 if local.secondary && gradient {

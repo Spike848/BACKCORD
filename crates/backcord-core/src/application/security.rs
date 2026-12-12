@@ -197,18 +197,10 @@ impl AccountEditor {
                 }
             }
             (Dialog::Email, Step::Details) => {
-                let email = self.name.trim();
-                let well_formed = email
-                    .split_once('@')
-                    .is_some_and(|(user, host)| !user.is_empty() && host.contains('.'));
-                (!email.is_empty() && !well_formed).then_some("Not a well formed email address.")
+                (!well_formed_email(&self.name)).then_some("Not a well formed email address.")
             }
             (Dialog::Claim, Step::Details) => {
-                let email = self.name.trim();
-                let well_formed = email
-                    .split_once('@')
-                    .is_some_and(|(user, host)| !user.is_empty() && host.contains('.'));
-                if !email.is_empty() && !well_formed {
+                if !well_formed_email(&self.name) {
                     Some("Not a well formed email address.")
                 } else if !self.new_password.is_empty()
                     && !PASSWORD_LENGTH.contains(&self.new_password.chars().count())
@@ -442,6 +434,9 @@ pub struct Security {
     pub editor: Option<AccountEditor>,
     /// What the last change did, said under the account's card.
     pub notice: Option<String>,
+    /// A dialog closed while Discord answered it: that answer is still to
+    /// come, and is no other dialog's.
+    pub(super) answer_owed: bool,
 }
 
 /// Something done on My Account's security or on Devices.
@@ -829,11 +824,13 @@ impl Application {
     fn edit_account(&mut self, editing: Option<Dialog>) -> Vec<Effect> {
         let security = &mut self.state.security;
         let Some(editing) = editing else {
+            let closed = security.editor.take();
+            if closed.as_ref().is_some_and(|editor| editor.busy) {
+                security.answer_owed = true;
+            }
             // A login found and not approved is turned down, as Discord's
             // "Not me, start over" does.
-            let found = security
-                .editor
-                .take()
+            let found = closed
                 .filter(|editor| editor.editing == Some(Dialog::ApproveLogin))
                 .and_then(|editor| editor.token);
             return found
@@ -848,7 +845,7 @@ impl Application {
                 .into_iter()
                 .collect();
         };
-        if security.editor.as_ref().is_some_and(|editor| editor.busy) {
+        if security.answer_owed || security.editor.as_ref().is_some_and(|editor| editor.busy) {
             return vec![];
         }
         let verified = self.email_verified();
@@ -932,6 +929,10 @@ impl Application {
     /// deleted account signs out; a page to go on in opens in the browser.
     pub(super) fn account_changed(&mut self, result: Result<AccountAnswer, String>) -> Vec<Effect> {
         let security = &mut self.state.security;
+        // The answer to a dialog closed before it came.
+        if std::mem::take(&mut security.answer_owed) {
+            return vec![];
+        }
         let Some(editor) = security.editor.as_mut() else {
             return vec![];
         };
@@ -1020,6 +1021,16 @@ impl Application {
         }
         vec![]
     }
+}
+
+/// Whether `written` is blank, which isn't a problem yet, or looks like an
+/// email address.
+fn well_formed_email(written: &str) -> bool {
+    let email = written.trim();
+    email.is_empty()
+        || email
+            .split_once('@')
+            .is_some_and(|(user, host)| !user.is_empty() && host.contains('.'))
 }
 
 /// What the account's card says once a dialog's change is done.

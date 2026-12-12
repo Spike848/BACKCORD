@@ -30,10 +30,9 @@ pub struct UserInterface<'a, Message, Theme, Renderer> {
     bounds: Size,
 }
 
+// BACKCORD: holds no layout. `draw` and `operate` lay the overlay out
+// again, as the one kept from the last update may be another overlay's.
 struct Overlay {
-    // BACKCORD: kept, no longer read; see `draw`.
-    #[allow(dead_code)]
-    layout: layout::Node,
     interaction: mouse::Interaction,
 }
 
@@ -293,10 +292,7 @@ where
                         (cursor, mouse::Interaction::None)
                     };
 
-                self.overlay = Some(Overlay {
-                    layout,
-                    interaction,
-                });
+                self.overlay = Some(Overlay { interaction });
 
                 (base_cursor, event_statuses, interaction)
             } else {
@@ -365,10 +361,7 @@ where
                             renderer,
                         );
 
-                        self.overlay = Some(Overlay {
-                            layout,
-                            interaction,
-                        });
+                        self.overlay = Some(Overlay { interaction });
                     }
                 });
 
@@ -576,14 +569,9 @@ where
 
             overlay.operate(Layout::new(&layout), renderer, operation);
 
-            let interaction = self
-                .overlay
-                .as_ref()
-                .map_or(mouse::Interaction::None, |kept| kept.interaction);
             drop(overlay);
-            self.overlay = Some(Overlay {
-                layout,
-                interaction,
+            let _ = self.overlay.get_or_insert(Overlay {
+                interaction: mouse::Interaction::None,
             });
         }
     }

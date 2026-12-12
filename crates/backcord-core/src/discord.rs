@@ -622,6 +622,8 @@ struct IndexedDm {
     premium: u8,
     /// Who was in its call.
     voice: Vec<VoiceMember>,
+    /// The Activities going on in its call.
+    activities: Vec<chat::VoiceActivity>,
     room: Arc<ChatRoom>,
 }
 
@@ -634,12 +636,10 @@ struct Indexed {
     show_hidden: bool,
     premium: u8,
     /// Who was in each of its voice channels with anyone in it, by channel
-    /// id, and when its session started.
-    voice: Vec<(
-        String,
-        Vec<backcord_discord::service::VoiceMember>,
-        Option<u64>,
-    )>,
+    /// id; when each session started is among `statuses`.
+    voice: Vec<(String, Vec<backcord_discord::service::VoiceMember>)>,
+    /// The Activities going on in its channels, by channel id.
+    activities: Vec<(String, Vec<chat::VoiceActivity>)>,
     /// The member count of its channel whose list was on screen.
     listed: Option<backcord_discord::service::Listed>,
     /// Its threads on screen, which list while they show.
@@ -655,20 +655,24 @@ impl Indexed {
     fn voice<'a>(
         snapshot: &'a Snapshot,
         server: &'a backcord_discord::ready::Server,
-    ) -> impl Iterator<
-        Item = (
-            &'a String,
-            &'a Vec<backcord_discord::service::VoiceMember>,
-            Option<u64>,
-        ),
-    > {
+    ) -> impl Iterator<Item = (&'a String, &'a Vec<backcord_discord::service::VoiceMember>)> {
         server.voice_channels.iter().filter_map(|channel| {
             snapshot
                 .voice
                 .get_key_value(&channel.id)
                 .filter(|(_, members)| !members.is_empty())
-                .map(|(id, members)| (id, members, voice_started(snapshot, id)))
         })
+    }
+
+    fn activities<'a>(
+        snapshot: &'a Snapshot,
+        server: &'a backcord_discord::ready::Server,
+    ) -> impl Iterator<Item = (&'a String, &'a Vec<chat::VoiceActivity>)> {
+        server
+            .voice_channels
+            .iter()
+            .chain(&server.text_channels)
+            .filter_map(|channel| snapshot.voice_activities.get_key_value(&channel.id))
     }
 
     fn statuses(
@@ -724,16 +728,9 @@ impl Indexed {
             && self.viewing == Self::viewing(snapshot, server)
             && self.statuses == Self::statuses(snapshot, server)
             && Self::voice(snapshot, server)
-                .map(Some)
-                .chain(std::iter::once(None))
-                .zip(self.voice.iter().map(Some).chain(std::iter::once(None)))
-                .all(|(now, then)| match (now, then) {
-                    (Some((id, members, started)), Some((was_id, was, was_started))) => {
-                        id == was_id && members == was && started == *was_started
-                    }
-                    (None, None) => true,
-                    _ => false,
-                })
+                .eq(self.voice.iter().map(|(id, members)| (id, members)))
+            && Self::activities(snapshot, server)
+                .eq(self.activities.iter().map(|(id, running)| (id, running)))
     }
 }
 
@@ -794,7 +791,10 @@ impl Index {
                         show_hidden,
                         premium,
                         voice: Indexed::voice(snapshot, server)
-                            .map(|(id, members, started)| (id.clone(), members.clone(), started))
+                            .map(|(id, members)| (id.clone(), members.clone()))
+                            .collect(),
+                        activities: Indexed::activities(snapshot, server)
+                            .map(|(id, running)| (id.clone(), running.clone()))
                             .collect(),
                         listed: Indexed::listed(snapshot, server).cloned(),
                         viewing: Indexed::viewing(snapshot, server),
@@ -822,10 +822,15 @@ impl Index {
         self.dms.clear();
         for dm in &snapshot.conversations {
             let voice = snapshot.voice.get(&dm.id).map_or(&[][..], Vec::as_slice);
+            let activities = snapshot
+                .voice_activities
+                .get(&dm.id)
+                .map_or(&[][..], Vec::as_slice);
             let current = |indexed: &IndexedDm| {
                 Arc::ptr_eq(&indexed.source, dm)
                     && indexed.premium == premium
                     && indexed.voice == voice
+                    && indexed.activities == activities
             };
             let room = match self.dm_sources.get_mut(dm.id.as_str()) {
                 Some(indexed) if current(indexed) => indexed.room.clone(),
@@ -838,6 +843,7 @@ impl Index {
                     indexed.source = dm.clone();
                     indexed.premium = premium;
                     voice.clone_into(&mut indexed.voice);
+                    activities.clone_into(&mut indexed.activities);
                     indexed.room.clone()
                 }
                 None => {
@@ -846,6 +852,7 @@ impl Index {
                         source: dm.clone(),
                         premium,
                         voice: voice.to_vec(),
+                        activities: activities.to_vec(),
                         room: room.clone(),
                     };
                     self.dm_sources.insert(dm.id.clone(), indexed);
@@ -1213,6 +1220,8 @@ fn server_rooms(
             .map(|category| category.name.clone())
             .unwrap_or_default();
         rooms.push(if voice {
+            let may_send = server.may_send(channel, me, &server.marks.roles);
+            let (status, status_emoji) = voice_status(snapshot, &channel.id);
             ChatRoom {
                 id: id.clone(),
                 network: Network::Discord,
@@ -1235,8 +1244,8 @@ fn server_rooms(
                 last_read: read_item(marks.last_read),
                 locked: marks.access == Access::Hidden,
                 join_locked: marks.access != Access::Join,
-                read_only: !server.may_send(channel, me, &server.marks.roles),
-                voice_messages: server.may_send(channel, me, &server.marks.roles)
+                read_only: !may_send,
+                voice_messages: may_send
                     && server.may_send_voice_messages(channel, me, &server.marks.roles),
                 reacts: reacts(server, channel, me),
                 slowed: server.slowed(channel, me, &server.marks.roles),
@@ -1253,8 +1262,8 @@ fn server_rooms(
                     || server.channel_permissions(channel, me, &server.marks.roles)
                         & backcord_discord::ready::permission::MOVE_MEMBERS
                         != 0,
-                voice_status: voice_status(snapshot, &channel.id).0,
-                voice_status_emoji: voice_status(snapshot, &channel.id).1,
+                voice_status: status,
+                voice_status_emoji: status_emoji,
                 voice_activities: activities_in(snapshot, &channel.id),
                 ringing: vec![],
                 incoming: false,
@@ -3110,6 +3119,55 @@ mod tests {
         assert!(!Arc::ptr_eq(&rooms[0], &before[0]));
         assert!(Arc::ptr_eq(&rooms[1], &before[1]));
         assert!(shared(&rooms, &servers, &kept));
+    }
+
+    /// An Activity starting or ending in a voice channel or a DM's call
+    /// changes nothing else, and still shows in the list.
+    #[test]
+    fn an_activity_in_a_call_lists_again() {
+        let first = Snapshot {
+            servers: vec![MarkedServer::from(Server {
+                id: "10".into(),
+                voice_channels: vec![Channel {
+                    id: "11".into(),
+                    name: "lounge".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            })],
+            conversations: vec![Arc::new(Conversation {
+                id: "20".into(),
+                name: "20".into(),
+                people: 2,
+                ..Default::default()
+            })],
+            ..Default::default()
+        };
+        let mut kept = Index::default();
+        let (mut rooms, mut servers) = (Vec::new(), Vec::new());
+        kept.update_into(&first, false, &mut rooms, &mut servers);
+        let running = chat::VoiceActivity {
+            instance: "i".into(),
+            id: "i".into(),
+            application: "app".into(),
+            users: vec![],
+        };
+        let next = Snapshot {
+            voice_activities: Arc::new(HashMap::from([
+                ("11".to_owned(), vec![running.clone()]),
+                ("20".to_owned(), vec![running.clone()]),
+            ])),
+            ..first.clone()
+        };
+        assert!(kept.update_into(&next, false, &mut rooms, &mut servers));
+        assert!(
+            rooms
+                .iter()
+                .all(|room| room.voice_activities == [running.clone()]),
+            "both the voice channel and the DM"
+        );
+        assert!(kept.update_into(&first, false, &mut rooms, &mut servers));
+        assert!(rooms.iter().all(|room| room.voice_activities.is_empty()));
     }
 
     #[test]

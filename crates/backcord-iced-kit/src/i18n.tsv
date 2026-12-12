@@ -4239,7 +4239,7 @@ Discord didn't send this channel's member list.	Discord non ha inviato l'elenco 
 Couldn't post the poll: {}	Impossibile pubblicare il sondaggio: {}
 Forwarding doesn't cross between Discord and Matrix.	Non puoi inoltrare messaggi tra Discord e Matrix.
 You can forward that message once it has been sent.	Potrai inoltrare quel messaggio una volta inviato.
-The message you added is over 2,000 characters.	Il messaggio che hai aggiunto supera i 2.000 caratteri.
+The message you added is over 4,000 characters.	Il messaggio che hai aggiunto supera i 4.000 caratteri.
 Couldn't load apps' commands: {}	Impossibile caricare i comandi delle app: {}
 Oh no! Something went wrong. {}	Oh no! Qualcosa è andato storto. {}
 That emoji was too big! Emoji must be under {} KB.	Quell'emoji era troppo grande! Le emoji devono pesare meno di {} KB.
@@ -4357,7 +4357,7 @@ unmute the DM	riattivare il messaggio diretto
 Couldn't load the stickers: {}	Impossibile caricare gli sticker: {}
 Couldn't send the sticker: {}	Impossibile inviare lo sticker: {}
 Stickers aren't on Matrix.	Gli sticker non esistono su Matrix.
-Discord messages must contain text and be at most 2,000 characters.	I messaggi Discord devono contenere testo e avere al massimo 2.000 caratteri.
+Discord messages must contain text and be at most 4,000 characters.	I messaggi Discord devono contenere testo e avere al massimo 4.000 caratteri.
 A Discord message carries up to 10 files.	Un messaggio Discord può contenere al massimo 10 file.
 BACKCORD could not read a file.	BACKCORD non è riuscito a leggere un file.
 You can reply once that message has been sent.	Potrai rispondere una volta inviato quel messaggio.
@@ -7682,6 +7682,7 @@ Not sent: it has a word Word Guard blocks.	Non inviato: contiene una parola bloc
 Plus Reacts: no such emoji or message.	Plus Reacts: emoji o messaggio inesistente.
 Sed Edit: you have no message here to edit.	Sed Edit: qui non hai messaggi da modificare.
 Sed Edit: nothing matched in your last message.	Sed Edit: nessuna corrispondenza nel tuo ultimo messaggio.
+Sed Edit: save or cancel the edit open first.	Sed Edit: prima salva o annulla la modifica aperta.
 Custom Commands	Comandi personalizzati
 Your own commands: /name followed by Enter sends the text you saved for it; {text} in it takes what you write after the command.	Comandi tuoi: /nome seguito da Invio manda il testo che hai salvato; {text} nel testo viene sostituito da ciò che scrivi dopo il comando.
 More Commands	Altri comandi
@@ -10687,3 +10688,4 @@ To use a picture of your own as this theme's wallpaper, put it in the wallpapers
 That picture is over 10 MB: choose a smaller one.	Quell'immagine supera i 10 MB: scegline una più piccola.
 Discord wants this login location confirmed	Discord vuole che confermi questa posizione di accesso
 This account is suspended	Questo account è sospeso
+📎 {} attachments	📎 {} allegati

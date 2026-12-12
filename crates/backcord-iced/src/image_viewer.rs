@@ -309,14 +309,17 @@ impl Viewed {
     /// picture with it, and gives the keys back.
     pub fn sync(&mut self, cx: &mut Cx<'_>) -> Task<Message> {
         let state = cx.state();
+        // Closed elsewhere, its eyedropper goes with it, as with Close.
         let Some(viewer) = state.viewer.as_ref() else {
             self.size = None;
             self.zoom = Zoom::default();
+            self.mp6_pick = Default::default();
             return Task::none();
         };
         if state.message(&viewer.item).is_none() {
             cx.dispatch(Action::CloseImage);
             self.size = None;
+            self.mp6_pick = Default::default();
             cx.request(Request::Focus(Focus::Default));
             return Task::none();
         }

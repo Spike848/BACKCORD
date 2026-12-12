@@ -472,11 +472,7 @@ impl<'a> super::View<'a> {
             // endcord's: its branch, the pointer and the name in its light
             // blue, a folded one marked.
             let ink = if pointed { theme.text } else { theme.link };
-            let lead = self
-                .s
-                .tree
-                .get(&format!("heading:{fold}"))
-                .map_or("├──→ ", String::as_str);
+            let lead = self.s.tree.get(&id).map_or("├──→ ", String::as_str);
             row![
                 crate::terminal::words(lead, 14.0, crate::terminal::LINES),
                 elide(name).size(14).font(SEMIBOLD).color(ink),
@@ -1118,8 +1114,10 @@ impl<'a> super::View<'a> {
             };
             face = face.push(look.glyph(room.icon, 20, faded(icon_ink, opacity)));
         }
-        // Local Edits: the colour chosen here for its name.
-        let ink = crate::settings::localedit::channel_ink(&room.id).unwrap_or(ink);
+        // Local Edits: the colour chosen here for its name, faded as the
+        // row is (muted, or dimmed while a drag is on).
+        let ink = crate::settings::localedit::channel_ink(&room.id)
+            .map_or(ink, |chosen| faded(chosen, opacity));
         // Terminal: a channel that mentions this account in endcord's red,
         // an unread one bold.
         let (ink, weight) = if terminal && !room.badge.is_empty() {

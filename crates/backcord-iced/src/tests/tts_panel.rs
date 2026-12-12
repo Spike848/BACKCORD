@@ -135,6 +135,9 @@ fn says_one_after_another_and_brings_them_back() {
     assert_eq!(up(&mut app), "ciao a tutti", "the oldest stays");
     assert_eq!(down(&mut app), "come va");
     assert_eq!(down(&mut app), "", "past the newest, empty again");
+    // Down with nothing brought back leaves what's being written.
+    let _ = update(&mut app, Event::Draft("bozza".into()));
+    assert_eq!(down(&mut app), "bozza", "the draft stays");
     let _ = update(&mut app, Event::Stop);
     backcord_core::tts_mic::stop();
 }

@@ -151,6 +151,11 @@ impl App {
         }
         let mut cx = cx!(self);
         let Some(settings) = self.win.settings.get_mut() else {
+            // Settings closed while one of Backy's tools worked: what it
+            // brought isn't lost with its page.
+            if let Event::Backy(event) = event {
+                return crate::backy::closed(event, &mut cx);
+            }
             return Task::none();
         };
         let task = settings.update(event, &mut cx);

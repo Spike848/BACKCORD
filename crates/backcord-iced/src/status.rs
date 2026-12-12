@@ -136,6 +136,16 @@ fn message(event: Event) -> Message {
     Message::Status(event)
 }
 
+/// A custom status's emoji as the editor and Discord's settings write it:
+/// `name:id` for a server's, the character for a standard one.
+fn emoji_key(custom: &backcord_core::chat::CustomStatus) -> Option<String> {
+    match (&custom.emoji, &custom.emoji_id) {
+        (Some(name), Some(id)) => Some(format!("{name}:{id}")),
+        (Some(emoji), None) => Some(emoji.clone()),
+        _ => None,
+    }
+}
+
 /// Whether Bot Accounts is on, as the window's settings keep it.
 fn bot_accounts(prefs: &crate::layout::Prefs) -> bool {
     prefs
@@ -389,14 +399,10 @@ impl Status {
                     .discord_presence
                     .clone()
                     .unwrap_or_else(|| "online".into());
-                let custom = state.custom_status.as_ref().map(|custom| {
-                    let emoji = match (&custom.emoji, &custom.emoji_id) {
-                        (Some(name), Some(id)) => Some(format!("{name}:{id}")),
-                        (Some(emoji), None) => Some(emoji.clone()),
-                        _ => None,
-                    };
-                    (emoji, custom.text.clone())
-                });
+                let custom = state
+                    .custom_status
+                    .as_ref()
+                    .map(|custom| (emoji_key(custom), custom.text.clone()));
                 let focus = cx.layout.prefs.focus_mode;
                 let name = STATUSES
                     .iter()
@@ -486,11 +492,7 @@ impl Status {
                     text: current
                         .map(|status| status.text.clone())
                         .unwrap_or_default(),
-                    emoji: current.and_then(|status| match (&status.emoji, &status.emoji_id) {
-                        (Some(name), Some(id)) => Some(format!("{name}:{id}")),
-                        (Some(emoji), None) => Some(emoji.clone()),
-                        _ => None,
-                    }),
+                    emoji: current.and_then(emoji_key),
                     clear: 0,
                 });
                 operation::focus(FIELD)

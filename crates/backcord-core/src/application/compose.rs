@@ -9,14 +9,7 @@ impl Application {
         if self.state.command_draft().is_some() || self.state.slash_query().is_some() {
             return vec![];
         }
-        let last = self
-            .state
-            .messages
-            .iter()
-            .rev()
-            .find(|message| message.own && message.can_edit && !message.deleted)
-            .map(|message| message.item.clone());
-        match last {
+        match self.state.last_own_editable() {
             Some(item) => self.dispatch(Action::Edit(item)),
             None => vec![],
         }
@@ -129,12 +122,7 @@ impl Application {
         if !message.can_edit || !self.state.can_write_in(&room) {
             return vec![];
         }
-        let mut text = mention::as_typed(&message.body, &message.mentions);
-        // The message's own custom emoji in Discord's form, which the field
-        // shows as their pictures and which names the very ones it had.
-        for emoji in &message.emoji {
-            text = text.replace(&emoji.text, &crate::emoji::tag(emoji));
-        }
+        let text = as_typed(message);
         self.state.edit = Some(Editing {
             room,
             item,
@@ -635,10 +623,27 @@ impl Application {
     /// Sends `text` in a room as its composer would, leaving what the
     /// composer holds as it was.
     pub(super) fn send_text_in(&mut self, room: String, text: String) -> Vec<Effect> {
+        self.send_beside_composer(room, text, None)
+    }
+
+    /// Sends `text` in a room, as a reply to `reply` when given, leaving
+    /// what the composer holds as it was: its draft, its files, and its
+    /// reply, which the message sent doesn't let go of either.
+    fn send_beside_composer(
+        &mut self,
+        room: String,
+        text: String,
+        reply: Option<String>,
+    ) -> Vec<Effect> {
         let draft = self.state.drafts.insert(room.clone(), text);
         let compose = self.state.compose.remove(&room);
         let staged = self.state.staged.remove(&room);
+        if let Some(item) = reply {
+            self.reply(item);
+        }
         let effects = self.send_in(room.clone());
+        self.sent_reply = false;
+        self.state.compose.remove(&room);
         match draft {
             Some(draft) => self.state.drafts.insert(room.clone(), draft),
             None => self.state.drafts.remove(&room),
@@ -832,6 +837,7 @@ impl Application {
             Some(Compose::Reply { item, .. }) => Some(item),
             _ => None,
         };
+        self.sent_reply = reply.is_some();
         let mut files = Some(files);
         let last = parts.len().saturating_sub(1);
         for (at, body) in parts.into_iter().enumerate() {
@@ -918,17 +924,15 @@ impl Application {
             return Some(effects);
         }
         if sed && let Some(sed) = crate::compose_plus::Sed::parse(text) {
-            let item = self
-                .state
-                .messages
-                .iter()
-                .rev()
-                .find(|message| message.own && message.can_edit && !message.deleted)
-                .map(|message| message.item.clone());
-            let Some(item) = item else {
+            let Some(item) = self.state.last_own_editable() else {
                 self.state.notice = Some("Sed Edit: you have no message here to edit.".into());
                 return Some(vec![]);
             };
+            // An edit open is the text written in it, which this would replace.
+            if self.state.edit.is_some() {
+                self.state.notice = Some("Sed Edit: save or cancel the edit open first.".into());
+                return Some(vec![]);
+            }
             self.begin_edit(item);
             let changed = self
                 .state
@@ -958,8 +962,10 @@ impl Application {
         let recent = self.burst_from.as_ref().is_some_and(|(last, when)| {
             last == room && when.elapsed() < std::time::Duration::from_secs(secs)
         });
+        // An edit open keeps what's written in it: the message goes on its own.
         if secs == 0
             || !recent
+            || self.state.edit.is_some()
             || self.state.preview
             || self.state.selected.as_deref() != Some(room)
             || self
@@ -1006,32 +1012,11 @@ impl Application {
         ) else {
             return vec![];
         };
-        let mut text = mention::as_typed(&message.body, &message.mentions);
-        for emoji in &message.emoji {
-            text = text.replace(&emoji.text, &crate::emoji::tag(emoji));
-        }
+        let text = as_typed(message);
         if text.trim().is_empty() || !self.state.can_write_in(&room) {
             return vec![];
         }
-        let draft = self.state.drafts.insert(room.clone(), text);
-        let compose = self.state.compose.remove(&room);
-        let staged = self.state.staged.remove(&room);
-        if reply {
-            self.reply(item);
-        }
-        let effects = self.send_in(room.clone());
-        self.state.compose.remove(&room);
-        match draft {
-            Some(draft) => self.state.drafts.insert(room.clone(), draft),
-            None => self.state.drafts.remove(&room),
-        };
-        if let Some(compose) = compose {
-            self.state.compose.insert(room.clone(), compose);
-        }
-        if let Some(staged) = staged {
-            self.state.staged.insert(room, staged);
-        }
-        effects
+        self.send_beside_composer(room, text, reply.then_some(item))
     }
 
     /// Sends a voice message in `room`, where this account may: its
@@ -1172,6 +1157,29 @@ impl Application {
     pub(super) fn finish_compose(&mut self, room: &str) {
         self.state.compose.remove(room);
     }
+}
+
+impl AppState {
+    /// This account's newest message here it may still edit, which Up in
+    /// an empty composer and Sed Edit change.
+    fn last_own_editable(&self) -> Option<String> {
+        self.messages
+            .iter()
+            .rev()
+            .find(|message| message.own && message.can_edit && !message.deleted)
+            .map(|message| message.item.clone())
+    }
+}
+
+/// A message's text as the composer has it written: its mentions by name,
+/// and its own custom emoji in Discord's form, which the field shows as
+/// their pictures and which names the very ones it had.
+fn as_typed(message: &ChatMessage) -> String {
+    let mut text = mention::as_typed(&message.body, &message.mentions);
+    for emoji in &message.emoji {
+        text = text.replace(&emoji.text, &crate::emoji::tag(emoji));
+    }
+    text
 }
 
 /// A file waiting to go, as the network is handed it.

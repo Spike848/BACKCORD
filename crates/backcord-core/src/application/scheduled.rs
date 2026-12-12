@@ -364,7 +364,12 @@ impl Application {
         } else {
             message.text
         };
-        self.send_text_in(message.room, text)
+        // Whether it notifies was chosen as it was scheduled, which the
+        // Silent Message Toggle lit now doesn't change.
+        let toggle = std::mem::replace(&mut self.state.silent_send, false);
+        let effects = self.send_text_in(message.room, text);
+        self.state.silent_send = toggle;
+        effects
     }
 }
 

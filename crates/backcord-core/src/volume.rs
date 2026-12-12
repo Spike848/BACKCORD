@@ -155,15 +155,7 @@ pub fn get(kind: Kind, person: &str) -> f32 {
 /// Mutes `person`'s voice for this account alone, keeping their volume
 /// for when they're unmuted, or unmutes them.
 pub fn mute(person: &str, muted: bool) {
-    let changed = {
-        let mut set = MUTED.write().unwrap();
-        if muted {
-            set.insert(person.to_owned())
-        } else {
-            set.remove(person)
-        }
-    };
-    if changed {
+    if put(&MUTED, person, muted) {
         CHANGED.send_modify(|changes| *changes += 1);
     }
 }
@@ -176,12 +168,7 @@ pub fn muted(person: &str) -> bool {
 /// Mutes the soundboard sounds `person` plays, for this account alone, or
 /// unmutes them; the sounds they play from then on.
 pub fn mute_soundboard(person: &str, muted: bool) {
-    let mut set = SOUNDBOARD_MUTED.write().unwrap();
-    if muted {
-        set.insert(person.to_owned());
-    } else {
-        set.remove(person);
-    }
+    put(&SOUNDBOARD_MUTED, person, muted);
 }
 
 /// Whether `person`'s soundboard sounds are muted for this account.
@@ -192,15 +179,7 @@ pub fn soundboard_muted(person: &str) -> bool {
 /// Mutes `person`'s stream's sound for this account, keeping its volume,
 /// or unmutes it.
 pub fn mute_stream(person: &str, muted: bool) {
-    let changed = {
-        let mut set = STREAM_MUTED.write().unwrap();
-        if muted {
-            set.insert(person.to_owned())
-        } else {
-            set.remove(person)
-        }
-    };
-    if changed {
+    if put(&STREAM_MUTED, person, muted) {
         CHANGED.send_modify(|changes| *changes += 1);
     }
 }
@@ -427,11 +406,16 @@ pub fn voice_gate() -> Option<f32> {
 /// Lets `person`'s voice skip the high-pass, the gate and the compressor,
 /// or go through them again; the limiter holds it either way.
 pub fn bypass_effects(person: &str, bypassed: bool) {
-    let mut set = EFFECTS_BYPASSED.write().unwrap();
-    if bypassed {
-        set.insert(person.to_owned());
+    put(&EFFECTS_BYPASSED, person, bypassed);
+}
+
+/// Puts `person` in `set`, or takes them out; whether that changed it.
+fn put(set: &RwLock<HashSet<String>>, person: &str, inside: bool) -> bool {
+    let mut set = set.write().unwrap();
+    if inside {
+        set.insert(person.to_owned())
     } else {
-        set.remove(person);
+        set.remove(person)
     }
 }
 

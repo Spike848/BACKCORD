@@ -80,7 +80,9 @@ fn reduction(level: f32, threshold: f32, ratio: f32) -> f32 {
     }
 }
 
-fn coefficient(seconds: f32) -> f32 {
+/// The one-pole smoothing step that covers about 63% of the way in
+/// `seconds` at 48 kHz.
+pub(crate) fn coefficient(seconds: f32) -> f32 {
     1.0 - (-1.0 / (seconds * SAMPLE_RATE)).exp()
 }
 

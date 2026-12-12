@@ -408,6 +408,9 @@ fn presence_lab_follows_people_known_and_keeps_their_sessions_here() {
     // Cara, a member BACKCORD knows, for her name's start.
     assert!(shows(&app, "SUGGESTIONS"));
     assert!(shows(&app, "Dave"));
+    // Add with nothing typed follows nobody, not the picker's first.
+    lab(&mut app, Lab::Add);
+    assert!(shows(&app, "Write a user ID."));
     lab(&mut app, Lab::Adding("Ca".into()));
     assert!(shows(&app, "MATCHES"));
     assert!(shows(&app, "Cara"));
@@ -503,6 +506,12 @@ fn presence_lab_follows_people_known_and_keeps_their_sessions_here() {
             assert!(pictures.contains(avatar), "{}'s avatar", person.name);
         }
     }
+
+    // Past the last one followed, the Person choice shows the last, and
+    // the session is theirs.
+    lab(&mut app, Lab::ManualFor(7));
+    lab(&mut app, Lab::AddSession);
+    assert!(shows(&app, "Session added for Dave."));
 
     lab(&mut app, Lab::Clear);
     lab(&mut app, Lab::ConfirmClear(true));
@@ -866,6 +875,36 @@ fn backy_scanner_reads_member_exports_in() {
             .sent
             .iter()
             .all(|command| matches!(command, Command::Discord(DiscordCommand::Pictures(_))))
+    );
+}
+
+/// Export and analyse finishing after Settings closed still reads its
+/// members in, keeping its run, rather than losing what it asked for.
+#[test]
+fn an_export_done_with_settings_closed_is_still_read_in() {
+    use crate::backy::MutualEvent as Mutual;
+
+    let (mut app, _folder) = preview();
+    linked(&mut app);
+    open(&mut app, Section::BackyScanner);
+    set(&mut app, Setting::Mutual(true));
+    let server = test_server(&app);
+    let (guild, _, members) = app.client.app.mutual_export(&server).expect("Test");
+    let _ = app.update(Message::Settings(SettingsEvent::Close));
+    assert!(app.win.settings.get().is_none(), "Settings closed");
+    let place = "Closed while exporting";
+    let out = crate::settings::tool_plugins::MembersOut::new(
+        members,
+        place.into(),
+        Some(std::collections::HashMap::new()),
+        Some(guild),
+    );
+    backy(&mut app, Event::Mutual(Mutual::Exported(Box::new(out))));
+    assert!(
+        backcord_core::mutual_scanner::runs()
+            .iter()
+            .any(|run| run.servers == [place]),
+        "its run kept"
     );
 }
 

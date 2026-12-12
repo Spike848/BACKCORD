@@ -91,7 +91,7 @@ pub fn domains(written: Option<&str>) -> Vec<String> {
 /// or anything else that isn't a host.
 pub fn bad_domains(written: &str) -> Vec<&str> {
     written
-        .split(['\n', ','])
+        .split(['\n', ',', ' '])
         .map(str::trim)
         .filter(|domain| {
             !domain.is_empty()
@@ -449,6 +449,9 @@ mod tests {
             ["example.com", "good.org"]
         );
         assert_eq!(bad_domains("ok.com\n*.bad.com"), ["*.bad.com"]);
+        // Split as `domains` splits them: spaces too.
+        assert_eq!(domains(Some("a.com b.org")), ["a.com", "b.org"]);
+        assert!(bad_domains("a.com b.org").is_empty());
         assert_eq!(domains(None).len(), EMBED_DOMAINS.len());
     }
 

@@ -341,14 +341,11 @@ pub fn load(me: &str) {
         if store.owner.as_deref() == Some(me) {
             return;
         }
-        let caught = std::mem::take(&mut store.log.entries);
+        let caught = std::mem::replace(&mut store.log.entries, kept);
         if store.owner.is_none() {
-            store.log.entries = kept;
             for entry in caught {
                 store.log.add(entry);
             }
-        } else {
-            store.log.entries = kept;
         }
         store.owner = Some(me.to_owned());
     }

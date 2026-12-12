@@ -848,7 +848,7 @@ impl App {
                 }
                 let message = &messages[index];
                 Arc::new(timeline::body_of(message, mention, ink, muted, |spoiler| {
-                    spoilers || revealed.contains(&format!("{}/{spoiler}", message.item))
+                    spoilers || revealed.contains(&timeline::spoiler_key(&message.item, spoiler))
                 }))
             },
             |message| crate::name_tags::author_tags(&self.client.app, place, &tags, message),

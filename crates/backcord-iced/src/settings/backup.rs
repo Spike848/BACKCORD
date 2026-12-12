@@ -12,7 +12,8 @@
 //! other files, where the login, cookies, keys, drafts and caches are. A
 //! key this version doesn't know, or can't read, is left out of both ways.
 //! Restoring sets each setting the file has and puts back to its default
-//! each one it doesn't, writes `layout.json` and restarts BACKCORD, which
+//! each one it doesn't, keeping the secrets this computer has in them and
+//! a proxy with a login, writes `layout.json` and restarts BACKCORD, which
 //! reads them all as it starts.
 
 use std::path::Path;
@@ -74,6 +75,17 @@ const SECRET_WORDS: &[&str] = &[
     "private_key",
     "encryption_key",
     "store_key",
+    // Named one by one: a bare `_key` would take `push_to_talk_key` too.
+    "totp",
+    "deepl_key",
+    "translate_key",
+    "tenor_key",
+    "giphy_key",
+    "jellyfin_key",
+    "share_key",
+    "gift_webhook",
+    "bridge_webhook",
+    "webhook_url",
 ];
 
 /// The pictures a backup carries: their key in `layout.json` and their
@@ -87,6 +99,59 @@ const PICTURES: [(&str, &str); 2] = [
 pub fn secret(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     SECRET_WORDS.iter().any(|word| name.contains(word))
+}
+
+/// The secrets of `here` at any depth, put back into `value` where it
+/// has none of its own, so a restore keeps the ones this computer has.
+fn kept_secrets(value: &mut Value, here: &Value) {
+    let (Value::Object(keys), Value::Object(here)) = (value, here) else {
+        return;
+    };
+    for (key, kept) in here {
+        if secret(key) {
+            keys.entry(key.clone()).or_insert_with(|| kept.clone());
+        } else if let Some(inner) = keys.get_mut(key) {
+            kept_secrets(inner, kept);
+        }
+    }
+}
+
+/// `value` with only its secrets, at any depth: what a setting put back
+/// to its default keeps; none when it has none.
+fn only_secrets(value: &Value) -> Option<Value> {
+    let Value::Object(keys) = value else {
+        return None;
+    };
+    let kept: Map<String, Value> = keys
+        .iter()
+        .filter_map(|(key, inner)| {
+            let inner = if secret(key) {
+                inner.clone()
+            } else {
+                only_secrets(inner)?
+            };
+            Some((key.clone(), inner))
+        })
+        .collect();
+    (!kept.is_empty()).then_some(Value::Object(kept))
+}
+
+/// `value` as the list of changes shows `key`'s: a proxy without its
+/// login.
+fn without_login(key: &str, value: &Value) -> Value {
+    match (key, value.as_str()) {
+        ("proxy", Some(proxy)) if proxy.contains('@') => {
+            let (scheme, rest) = proxy.split_once("://").unwrap_or(("", proxy));
+            let host = rest.rsplit_once('@').map_or(rest, |(_, host)| host);
+            let scheme = if scheme.is_empty() {
+                String::new()
+            } else {
+                format!("{scheme}://")
+            };
+            Value::String(format!("{scheme}…@{host}"))
+        }
+        _ => value.clone(),
+    }
 }
 
 /// `value` without any key named as a secret's, at any depth.
@@ -245,7 +310,7 @@ pub struct Restore {
     unset: Vec<String>,
     /// Each picture it sets, by its key: its extension and bytes, or none
     /// for one it takes away; those as they are here are left out.
-    pictures: Vec<(&'static str, Option<Picture>)>,
+    pictures: Vec<(&'static str, &'static str, Option<Picture>)>,
     /// The sound presets' files, by name.
     sounds: Vec<(String, Vec<u8>)>,
     /// What changes, by setting.
@@ -296,27 +361,35 @@ pub fn read(root: &Path, bytes: &[u8]) -> Result<Restore, String> {
         }
         settings.insert(key.clone(), value);
     }
+    // A setting a backup can't hold (a proxy with a login) stays as it is.
     let unset: Vec<String> = here
-        .keys()
-        .filter(|key| setting(key) && !settings.contains_key(*key))
-        .cloned()
+        .iter()
+        .filter(|(key, value)| {
+            setting(key) && !settings.contains_key(*key) && cleaned(key, (*value).clone()).is_some()
+        })
+        .map(|(key, _)| key.clone())
         .collect();
     let mut changes: Vec<Change> = settings
         .iter()
         .map(|(key, value)| (key, here.get(key), Some(value)))
         .chain(unset.iter().map(|key| (key, here.get(key), None)))
+        // Both cleaned: the clips' folder here, kept in `now`, isn't a change.
         .filter(|(key, was, now)| match (was, now) {
-            (Some(was), Some(now)) => cleaned(key, (*was).clone()).as_ref() != Some(*now),
+            (Some(was), Some(now)) => cleaned(key, (*was).clone()) != cleaned(key, (*now).clone()),
             _ => true,
         })
         .map(|(key, was, now)| Change {
             setting: setting_name(key),
-            was: shown(was),
+            // Cleaned as the file's: no secret of this computer on screen.
+            was: shown(
+                was.map(|was| cleaned(key, was.clone()).unwrap_or_else(|| without_login(key, was)))
+                    .as_ref(),
+            ),
             now: shown(now),
         })
         .collect();
     let mut pictures = Vec::new();
-    for (key, _) in PICTURES {
+    for (key, name) in PICTURES {
         let given = file
             .get("pictures")
             .and_then(|pictures| pictures.get(key))
@@ -345,7 +418,7 @@ pub fn read(root: &Path, bytes: &[u8]) -> Result<Restore, String> {
             was: words(had.is_some()),
             now: words(given.is_some()),
         });
-        pictures.push((key, given));
+        pictures.push((key, name, given));
     }
     changes.sort_by(|a, b| a.setting.cmp(&b.setting));
     let given_sounds = file.get("sounds").and_then(Value::as_object);
@@ -375,7 +448,7 @@ fn picture(item: &Value) -> Option<Picture> {
 }
 
 /// Restores `restore` in the data folder `root`: the files first, then
-/// `layout.json`, written at once.
+/// `layout.json`, written at once, keeping the secrets it has now.
 pub fn apply(root: &Path, restore: &Restore) -> Result<(), String> {
     if !restore.sounds.is_empty() {
         let folder = root.join(backcord_core::sounds::FOLDER);
@@ -384,11 +457,7 @@ pub fn apply(root: &Path, restore: &Restore) -> Result<(), String> {
             std::fs::write(folder.join(name), bytes).map_err(|error| error.to_string())?;
         }
     }
-    for (key, given) in &restore.pictures {
-        let name = PICTURES
-            .iter()
-            .find(|(picture, _)| picture == key)
-            .map_or(backdrop::FILE, |(_, name)| name);
+    for (key, name, given) in &restore.pictures {
         match given {
             Some((extension, bytes)) => {
                 let target = backdrop::clear_as(root, name, extension);
@@ -398,11 +467,19 @@ pub fn apply(root: &Path, restore: &Restore) -> Result<(), String> {
             None => layout::forget(root, key),
         }
     }
+    let here = current(root);
     for (key, value) in &restore.settings {
+        let mut value = value.clone();
+        if let Some(kept) = here.get(key) {
+            kept_secrets(&mut value, kept);
+        }
         layout::store(root, key, value);
     }
     for key in &restore.unset {
-        layout::forget(root, key);
+        match here.get(key).and_then(only_secrets) {
+            Some(secrets) if reads(key, &secrets) => layout::store(root, key, secrets),
+            _ => layout::forget(root, key),
+        }
     }
     layout::flush(root);
     Ok(())
@@ -831,6 +908,58 @@ mod tests {
             assert!(known(key), "{key}");
         }
         assert!(!known("no_such_setting"));
+    }
+
+    /// A restore keeps the secrets this computer has inside settings and a
+    /// proxy with a login, never showing that login, and the clips'
+    /// folder here isn't a change; the plugins' keys stay out of the file.
+    #[test]
+    fn a_restore_keeps_this_computers_secrets() {
+        let from = tempfile::tempdir().expect("a folder");
+        layout_in(
+            from.path(),
+            &json!({
+                "tools_text": { "obs_port": "4455", "obs_password": "SECRET-1" },
+                "mq11_text": { "totp_keys": "SECRET-2" },
+                "deepl_key": "SECRET-3",
+                "google_translate_key": "SECRET-4",
+                "mp5_text": { "gift_webhook": "SECRET-5" },
+                "clips": { "length": 30, "folder": "/from/clips" },
+            }),
+        );
+        let text = export(from.path()).to_string();
+        assert!(!text.contains("SECRET"), "{text}");
+        let to = tempfile::tempdir().expect("a folder");
+        layout_in(
+            to.path(),
+            &json!({
+                "tools_text": { "obs_port": "1", "obs_password": "MINE-1", "socket_token": "MINE-2" },
+                "mq11_text": { "totp_keys": "MINE-3" },
+                "proxy": "socks5://me:MINE-4@proxy.example:1080",
+                "clips": { "length": 30, "folder": "/to/clips" },
+            }),
+        );
+        let restore = read(to.path(), text.as_bytes()).expect("read");
+        assert!(
+            !restore
+                .changes
+                .iter()
+                .any(|change| change.setting == "Clips"),
+            "{:?}",
+            restore.changes
+        );
+        assert!(!format!("{:?}", restore.changes).contains("MINE"));
+        apply(to.path(), &restore).expect("applied");
+        let kept: Value = serde_json::from_str(
+            &std::fs::read_to_string(to.path().join(layout::LAYOUT)).expect("kept"),
+        )
+        .expect("JSON");
+        assert_eq!(kept["tools_text"]["obs_port"], "4455");
+        assert_eq!(kept["tools_text"]["obs_password"], "MINE-1");
+        assert_eq!(kept["tools_text"]["socket_token"], "MINE-2");
+        assert_eq!(kept["mq11_text"]["totp_keys"], "MINE-3");
+        assert_eq!(kept["proxy"], "socks5://me:MINE-4@proxy.example:1080");
+        assert_eq!(kept["clips"]["folder"], "/to/clips");
     }
 
     /// The background and a sound preset's file go with the settings, and

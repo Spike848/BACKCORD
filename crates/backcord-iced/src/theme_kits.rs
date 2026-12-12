@@ -176,7 +176,8 @@ fn wallpaper(root: &std::path::Path, kit: Kit) -> Option<(Handle, bool)> {
     if !STARTED[at].swap(true, Ordering::SeqCst) {
         let root = root.to_owned();
         std::thread::spawn(move || {
-            let _ = READY[at].set(make(&root, kit));
+            // Only this thread sets it, once.
+            READY[at].set(make(&root, kit)).ok();
         });
     }
     None
@@ -187,7 +188,7 @@ fn wallpaper(root: &std::path::Path, kit: Kit) -> Option<(Handle, bool)> {
 /// once it's made.
 pub fn waiting(app: &App) -> bool {
     Kit::of(&app.theme.id)
-        .is_some_and(|kit| READY[kit.index()].get().is_none() && !own_picture(app))
+        .is_some_and(|kit| READY[kit.index()].get().is_none() && !crate::backdrop::showing(app))
 }
 
 /// A kit's wallpaper made at once, on this thread: for tests, which look
@@ -212,16 +213,10 @@ fn veil(kit: Kit, own: bool) -> f32 {
     }
 }
 
-/// Whether a background picture chosen in Appearance is shown, which the
-/// kit's wallpaper gives way to; one that can't be read doesn't.
-fn own_picture(app: &App) -> bool {
-    crate::backdrop::showing(app)
-}
-
 /// Under the window: the theme's wallpaper.
 pub fn backdrop(app: &App) -> Option<Element<'_, Message>> {
     let kit = Kit::of(&app.theme.id)?;
-    if own_picture(app) {
+    if crate::backdrop::showing(app) {
         return None;
     }
     // A veil of the theme's chat ground over it, as a background picture
@@ -266,7 +261,7 @@ pub fn see_through(
     app: &App,
     mut theme: backcord_iced_kit::theme::Theme,
 ) -> backcord_iced_kit::theme::Theme {
-    if Kit::of(&theme.id).is_none() || own_picture(app) {
+    if Kit::of(&theme.id).is_none() || crate::backdrop::showing(app) {
         return theme;
     }
     // Over the veil: the lists' glass a little denser than the chat.

@@ -938,6 +938,9 @@ fn links_lists_a_roles_requirements_and_clears_them() {
     });
     let links = |app: &Application| roles_of(app).open.as_ref().unwrap().links.clone();
     assert_eq!(links(&app), Some(Ok(vec![vec![twitch.clone()]])));
+    // Undoing the draft keeps them, as the tab doesn't ask again.
+    app.dispatch(Action::UndoServerSettings);
+    assert_eq!(links(&app), Some(Ok(vec![vec![twitch.clone()]])));
     // Back on the tab, they aren't asked for again.
     app.dispatch(Action::Roles(RoleInput::Tab(RoleTab::Display)));
     assert!(

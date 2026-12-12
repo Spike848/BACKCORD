@@ -449,6 +449,7 @@ pub fn run(
     // What the window changed last is written before BACKCORD ends.
     layout::flush_all();
     chatwin::flush();
+    backcord_core::backcord_discord::name_history::flush();
     match ran {
         Ok(()) => {}
         // Only the GPU may start when it's chosen (`renderer::choose`): the

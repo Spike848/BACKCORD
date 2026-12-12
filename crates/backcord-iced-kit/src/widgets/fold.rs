@@ -204,9 +204,7 @@ impl<M> Widget<M, Theme, Renderer> for Fold<'_, M> {
                     .operate(body_state, body, renderer, operation);
             }
         }
-        if tree.state.downcast_ref::<FoldState>().long
-            && let Some(more) = children.next()
-        {
+        if long && let Some(more) = children.next() {
             self.parts[1]
                 .as_widget_mut()
                 .operate(&mut tree.children[1], more, renderer, operation);

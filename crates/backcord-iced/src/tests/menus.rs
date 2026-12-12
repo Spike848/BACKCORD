@@ -548,7 +548,19 @@ fn a_channels_management_choices_ask_first() {
         crate::server_dialogs::Event::DeleteAll,
     ));
     assert!(app.client.state().delete_all.is_none());
-    assert!(app.client.state().deleting_all(SERVER).is_some());
+    // No backend here takes it, so it ends at once rather than wait for
+    // word that can't come.
+    assert!(app.client.state().deleting_all(SERVER).is_none());
+    app.client
+        .app
+        .state
+        .deleting_all
+        .push(backcord_core::application::DeletingAll {
+            place: SERVER.to_owned(),
+            name: "Server".to_owned(),
+            deleted: 0,
+            stopping: false,
+        });
     open_place(&mut app, SERVER, Point::new(100.0, 100.0), false);
     assert!(labels(&app).contains(&"Stop deleting".to_owned()));
     assert!(!labels(&app).contains(&"Delete all".to_owned()));

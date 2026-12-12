@@ -250,6 +250,17 @@ impl<'a, M> Piece<'a, M> {
         self
     }
 
+    /// What it's shaped from: its text, and the size and wrapping it's
+    /// shaped at, so a change of text size shapes it again.
+    fn shaped_stamp(&self) -> u64 {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.stamp.hash(&mut hasher);
+        self.size.to_bits().hash(&mut hasher);
+        self.line_height.to_bits().hash(&mut hasher);
+        self.fill.hash(&mut hasher);
+        hasher.finish()
+    }
+
     pub fn size(mut self, size: f32, line_height: f32) -> Self {
         self.size = size;
         self.line_height = line_height;
@@ -361,7 +372,8 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
             .read()
             .expect("font system")
             .version();
-        if state.stamp != self.stamp || state.version != version {
+        let stamp = self.shaped_stamp();
+        if state.stamp != stamp || state.version != version {
             state.paragraph = Paragraph::with_spans(text::Text {
                 content: self.spans.as_slice(),
                 bounds: Size::new(width, f32::INFINITY),
@@ -377,7 +389,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
                     Wrapping::None
                 },
             });
-            state.stamp = self.stamp;
+            state.stamp = stamp;
             state.version = version;
             state.width = width;
         } else if state.width != width {
@@ -868,4 +880,19 @@ pub fn copied(text: &str, part: Part) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn piece(size: f32) -> Piece<'static, ()> {
+        Piece::new(vec![Span::new("hello")], 0, 0, |_, _| (), |_| ()).size(size, size + 6.0)
+    }
+
+    #[test]
+    fn a_new_text_size_shapes_it_again() {
+        assert_eq!(piece(16.0).shaped_stamp(), piece(16.0).shaped_stamp());
+        assert_ne!(piece(16.0).shaped_stamp(), piece(20.0).shaped_stamp());
+    }
 }

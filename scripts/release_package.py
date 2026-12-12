@@ -11,6 +11,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_FILES = ("Cargo.toml", "Cargo.lock", "build.rs", "rust-toolchain.toml", "README.md", "LICENSE", ".gitignore")
 SOURCE_DIRECTORIES = (".cargo", "src", "ui", "packaging", "crates", "scripts", "nix", "vendor", "testing", "docs")
+# What BUILD.json says of the window's toolkit and renderers, in every package.
+RENDERING = {
+    "ui_framework": "iced 0.14, with the patches in vendor/iced_runtime, vendor/iced_wgpu and "
+                    "vendor/iced_tiny_skia, and cosmic-text 0.15, with those in vendor/cosmic-text",
+    "renderer_default": "tiny-skia",
+    "renderers": "tiny-skia, wgpu (Settings: Render with the GPU)",
+}
 
 
 def digest(path):
@@ -30,6 +37,23 @@ def license_file(path):
     name = path.name.upper()
     # FTL.TXT is the FreeType License, which FreeType's LICENSE.TXT only names.
     return path.is_file() and (name.startswith(("LICENSE", "COPYING", "NOTICE", "OFL")) or name == "FTL.TXT")
+
+
+def crate_license_files(directory):
+    """The licenses and notices of the crate in directory: its own, and those
+    of the workspace or repository it comes from, which may sit up to two
+    folders above it. A crate in vendor/ has only its own, in vendor/NAME:
+    above that are BACKCORD's, which aren't the crate's."""
+    parents = [directory, directory.parent, directory.parent.parent]
+    vendor = ROOT / "vendor"
+    if directory.is_relative_to(vendor):
+        top = vendor / directory.relative_to(vendor).parts[0]
+        parents = [parent for parent in parents if parent.is_relative_to(top)]
+    files = set()
+    for parent in parents:
+        files.update(path for path in parent.iterdir() if license_file(path))
+    files.update(path for path in directory.rglob("*") if license_file(path))
+    return files
 
 
 def names_home(contents):
@@ -81,12 +105,8 @@ def dependency_notices(metadata, package, licenses, webrtc):
     for item in sorted(metadata["packages"], key=lambda value: (value["name"], value["version"])):
         if item["name"] == "backcord":
             continue
-        directory = Path(item["manifest_path"]).parent
+        files = crate_license_files(Path(item["manifest_path"]).parent)
         target = licenses / (item["name"] + "-" + item["version"])
-        files = set()
-        for parent in (directory, directory.parent, directory.parent.parent):
-            files.update(path for path in parent.iterdir() if license_file(path))
-        files.update(path for path in directory.rglob("*") if license_file(path))
         copied = []
         for index, path in enumerate(sorted(files)):
             target.mkdir(exist_ok=True)

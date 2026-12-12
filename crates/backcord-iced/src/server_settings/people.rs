@@ -111,6 +111,17 @@ pub enum Event {
     Open(String),
 }
 
+impl Local {
+    /// Members left for another section: its page comes back unsearched,
+    /// so its field does too. The typing's count goes on, so a search
+    /// that settles late finds nothing to send.
+    pub(super) fn leave(&mut self) {
+        self.typed.clear();
+        self.sent.clear();
+        self.scroll = None;
+    }
+}
+
 fn local(event: Event) -> Message {
     message(Settings::MemberLocal(event))
 }

@@ -495,6 +495,14 @@ fn the_recovery_screens_show_what_discord_asks_for() {
             .expect("a reason");
     });
     assert_eq!(app.sign_in.signal, Some(2));
+    // A note longer than Discord takes stops at its length.
+    let _ = app.update(Message::SignIn(signin::Event::ReviewNote(
+        "è".repeat(backcord_core::application::REVIEW_NOTE_LENGTH + 5),
+    )));
+    assert_eq!(
+        app.sign_in.note.chars().count(),
+        backcord_core::application::REVIEW_NOTE_LENGTH
+    );
     let _ = app.update(Message::SignIn(signin::Event::ReviewNote(
         "One message.".into(),
     )));

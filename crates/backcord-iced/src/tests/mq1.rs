@@ -199,6 +199,14 @@ fn image_commands_send_a_pictures_link() {
         app.composer.draft.text(),
         "there there\nhttps://nekos.best/api/v2/pat/1.gif"
     );
+    // The caret goes after the link, counted in bytes, past accents.
+    let _ = app.update(Message::Mq1(Mq1Event::ImageCame(
+        "discord:10:11".into(),
+        "perché 😂".into(),
+        Ok("https://nekos.best/api/v2/pat/1.gif".into()),
+    )));
+    let text = app.composer.draft.text();
+    assert_eq!(app.composer.draft.caret(), text.len());
 }
 
 /// Upload Details times a message's files as they go: how fast and how

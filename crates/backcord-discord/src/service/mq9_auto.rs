@@ -272,9 +272,17 @@ fn avatar_url(author: &Value) -> Option<String> {
 /// The name a webhook posts as: Discord refuses one that says "discord"
 /// or is longer than 80.
 fn webhook_name(name: &str) -> String {
+    const WORD: &[u8] = b"discord";
     let mut name = name.to_owned();
-    while let Some(at) = name.to_lowercase().find("discord") {
-        name.replace_range(at..at + "discord".len(), "dscrd");
+    // Matched on the bytes: an offset in a lowercased copy may not be one in
+    // the name, since lowercasing changes the length of some letters ("İ").
+    // The word is ASCII, so where it starts is a character's start.
+    while let Some(at) = name
+        .as_bytes()
+        .windows(WORD.len())
+        .position(|window| window.eq_ignore_ascii_case(WORD))
+    {
+        name.replace_range(at..at + WORD.len(), "dscrd");
     }
     let name: String = name.chars().take(80).collect();
     if name.trim().is_empty() {
@@ -770,6 +778,15 @@ mod tests {
                 .expect("waited");
         });
         assert!(take_seen().iter().any(|kept| kept.message == "wakes"));
+    }
+
+    #[test]
+    fn webhook_names_lose_discord_whatever_letters_come_before() {
+        assert_eq!(webhook_name("İ love Discord"), "İ love dscrd");
+        assert_eq!(webhook_name("İİ DISCORD discord"), "İİ dscrd dscrd");
+        // A match the replacement makes is replaced too.
+        assert_eq!(webhook_name("discordiscord"), "dscrdscrd");
+        assert_eq!(webhook_name("  "), "BACKCORD");
     }
 
     fn bot_message(content: &str, components: Value) -> Value {

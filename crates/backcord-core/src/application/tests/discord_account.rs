@@ -452,6 +452,17 @@ fn the_status_chosen_while_playing_and_the_one_from_before_after() {
     let idle = Action::StatusWhilePlaying(Some("idle".into()));
     assert_eq!(set(&app.dispatch(idle)), ["idle"]);
     assert_eq!(set(&app.apply(snapshot("idle", false))), ["online"]);
+    // Turned off, or changed, during a game: the one it set still goes back.
+    assert_eq!(set(&app.apply(snapshot("online", true))), ["idle"]);
+    app.apply(snapshot("idle", true));
+    app.dispatch(Action::StatusWhilePlaying(None));
+    assert_eq!(set(&app.apply(snapshot("idle", false))), ["online"]);
+    app.apply(snapshot("online", false));
+    app.dispatch(Action::StatusWhilePlaying(Some("idle".into())));
+    assert_eq!(set(&app.apply(snapshot("online", true))), ["idle"]);
+    app.apply(snapshot("idle", true));
+    app.dispatch(Action::StatusWhilePlaying(Some("dnd".into())));
+    assert_eq!(set(&app.apply(snapshot("idle", false))), ["online"]);
 }
 
 #[test]

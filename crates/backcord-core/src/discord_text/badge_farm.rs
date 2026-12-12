@@ -15,6 +15,7 @@ use tokio::time::{Duration, Instant};
 
 use super::*;
 use crate::badge_farm::{AltNote, FarmAnswer, FarmAsk, FarmGame, FarmLedger, FarmMode, FarmRun};
+use crate::clock::now_ms;
 
 /// How often a Game Time run looks at the clock.
 const TICK: Duration = Duration::from_secs(8);
@@ -81,10 +82,6 @@ fn from_core(game: &FarmGame) -> farm::FarmGame {
         name: game.name.clone(),
         exe: game.exe.clone(),
     }
-}
-
-fn now_ms() -> u64 {
-    crate::clock::now_ms()
 }
 
 impl BadgeFarm {

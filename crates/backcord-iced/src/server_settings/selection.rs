@@ -437,7 +437,11 @@ impl<'a> View<'a> {
                 confirm = "Save";
             }
         }
+        // Roles with none to add or remove has nothing to save.
+        let nothing =
+            matches!(bulk.kind, BulkKind::Roles) && bulk.add.is_empty() && bulk.remove.is_empty();
         let confirm_label = match (bulk.kind, bulk.add.len(), bulk.remove.len()) {
+            (BulkKind::Roles, 0, 0) => backcord_iced_kit::i18n::tr(confirm).to_owned(),
             (BulkKind::Roles, added, 0) => backcord_iced_kit::i18n::t(match added {
                 1 => "Add 1 Role".to_owned(),
                 _ => format!("Add {added} Roles"),
@@ -467,7 +471,7 @@ impl<'a> View<'a> {
                     confirm_label
                 },
                 kind,
-                ready.then(|| member(MemberInput::BulkConfirm)),
+                (ready && !nothing).then(|| member(MemberInput::BulkConfirm)),
             )
             .into(),
         ]));

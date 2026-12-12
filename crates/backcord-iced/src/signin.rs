@@ -386,7 +386,17 @@ impl SignIn {
                 return operation::focus(recover::NOTE);
             }
             Event::ReviewSignal(signal) => self.signal = Some(signal),
-            Event::ReviewNote(text) => self.note = text,
+            Event::ReviewNote(mut text) => {
+                // Discord takes so many characters: more aren't typed,
+                // rather than the whole review refused without a word.
+                if let Some((end, _)) = text
+                    .char_indices()
+                    .nth(backcord_core::application::REVIEW_NOTE_LENGTH)
+                {
+                    text.truncate(end);
+                }
+                self.note = text;
+            }
             Event::ReviewSend => {
                 if let (Some(violation), Some(signal)) = (self.review.take(), self.signal.take()) {
                     cx.dispatch(Action::DiscordReview {

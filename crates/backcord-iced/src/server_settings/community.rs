@@ -419,7 +419,7 @@ impl<'a> View<'a> {
         let tr = backcord_iced_kit::i18n::tr;
         let ready = !core.saving;
         let draft = &page.draft;
-        let channels = self.cx.app.settings_channels(&core.server, false);
+        let channels = self.cx.app.settings_text_channels(&core.server);
         let mut parts = vec![
             form::title(theme, tr("Welcome Screen")),
             form::switch(
@@ -542,7 +542,7 @@ impl<'a> View<'a> {
         let tr = backcord_iced_kit::i18n::tr;
         let ready = !core.saving;
         let draft = &page.draft;
-        let channels = self.cx.app.settings_channels(&core.server, false);
+        let channels = self.cx.app.settings_text_channels(&core.server);
         let ids: Vec<String> = channels.iter().map(|(id, _)| id.clone()).collect();
         let defaults = form::dropdown(
             channels
@@ -729,7 +729,7 @@ impl<'a> View<'a> {
     ) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let tr = backcord_iced_kit::i18n::tr;
-        let channels = self.cx.app.settings_channels(&core.server, false);
+        let channels = self.cx.app.settings_text_channels(&core.server);
         let channel_ids: Vec<String> = channels.iter().map(|(id, _)| id.clone()).collect();
         let roles: Vec<(String, String)> = self
             .cx

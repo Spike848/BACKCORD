@@ -465,7 +465,7 @@ pub fn buzz_heard(app: &mut App) -> Task<Message> {
                         && message.timestamp + BUZZ_FRESH >= now
                 })
         })
-        .map(|message| message.sender.clone());
+        .map(|message| message.author.clone());
     newest.clone_into(&mut seen.buzz_newest);
     match who {
         Some(who) => buzzed(app, &who),

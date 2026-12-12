@@ -330,7 +330,9 @@ pub struct Prefs {
     pub link_previews: Option<bool>,
     /// Chat's "Show emoji reactions", and "Show spoiler content": 0 on
     /// click, 1 on servers this account moderates, 2 always, as Discord's
-    /// `render_spoilers` keeps them.
+    /// `render_spoilers` keeps them. The switch has a key of its own:
+    /// `reactions` is [`Layout::reactions`]'s counts.
+    #[serde(rename = "show_reactions")]
     pub reactions: Option<bool>,
     pub spoilers: u8,
     /// Chat's "Official message style": 0 Default, 1 No text color, 2 No
@@ -2157,6 +2159,17 @@ mod writing {
         let aside = std::fs::read(root.join(SET_ASIDE)).expect("set aside");
         assert_eq!(aside, b"{\"theme\": \"sak");
         assert_eq!(Layout::read(root).zoom, Some(1.25));
+    }
+
+    #[test]
+    fn show_reactions_and_the_reaction_counts_keep_their_own_keys() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        store(root, "reactions", HashMap::from([("👍".to_owned(), 3_u32)]));
+        store(root, "show_reactions", false);
+        let layout = Layout::read(root);
+        assert_eq!(layout.reactions.get("👍"), Some(&3));
+        assert_eq!(layout.prefs.reactions, Some(false));
     }
 
     #[test]

@@ -494,26 +494,12 @@ pub enum Does {
     Open(String),
 }
 
-/// Text for a web address: each byte but letters, digits and -._~ as %XX.
-fn url_part(text: &str) -> String {
-    use std::fmt::Write;
-    let mut out = String::new();
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
-            out.push(byte as char);
-        } else {
-            write!(out, "%{byte:02X}").ok();
-        }
-    }
-    out
-}
-
 /// `template` with `fill`'s words put in, each made fit for a web
 /// address with `for_url`.
 pub fn filled(template: &str, fill: &Fill, for_url: bool) -> String {
     let put = |text: &str| {
         if for_url {
-            url_part(text)
+            crate::browser::url_part(text)
         } else {
             text.to_owned()
         }

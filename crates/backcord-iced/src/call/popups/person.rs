@@ -112,6 +112,9 @@ pub(in crate::call) fn open_voice_menu(
         .find(|person| person.person == user || person.id == user);
     let listed = app.client.app.voice_person(&room, &user);
     let person = in_call.map_or(user.clone(), |person| person.person.clone());
+    // Their tile's videos go by their place in the call, which on Matrix
+    // isn't their user id.
+    let tile = in_call.map_or_else(|| person.clone(), |person| person.id.clone());
     let local = in_call.is_some_and(|person| person.local);
     let name = in_call
         .map(|person| person.user.clone())
@@ -230,12 +233,9 @@ pub(in crate::call) fn open_voice_menu(
     // drawn larger than they come, each frame is made at its drawn size and
     // sharpened.
     for (video, label) in [
+        (tile.clone(), backcord_iced_kit::i18n::tr("Upscale Camera")),
         (
-            person.clone(),
-            backcord_iced_kit::i18n::tr("Upscale Camera"),
-        ),
-        (
-            format!("stream:{person}"),
+            format!("stream:{tile}"),
             backcord_iced_kit::i18n::tr("Upscale Stream"),
         ),
     ] {
@@ -250,10 +250,10 @@ pub(in crate::call) fn open_voice_menu(
     // Their stream, or their camera, in a window of its own.
     for (video, label) in [
         (
-            format!("stream:{person}"),
+            format!("stream:{tile}"),
             backcord_iced_kit::i18n::tr("Pop Out Stream"),
         ),
-        (person.clone(), backcord_iced_kit::i18n::tr("Pop Out User")),
+        (tile, backcord_iced_kit::i18n::tr("Pop Out User")),
     ] {
         if app.video.has(&video) {
             rows.push(MenuRow {

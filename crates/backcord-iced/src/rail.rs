@@ -563,11 +563,18 @@ fn square_picture(file: &str, side: u32) -> Option<iced::advanced::image::Handle
     Some(iced::advanced::image::Handle::from_rgba(side, side, pixels))
 }
 
-/// BACKCORD's logo, `side` pixels square, as the DM home's face.
+/// BACKCORD's logo, `side` pixels square, as the DM home's face: made
+/// once for each size asked, so each is as sharp as its size.
 pub(crate) fn home_logo(side: u32) -> Option<iced::advanced::image::Handle> {
-    use std::sync::OnceLock;
-    static LOGO: OnceLock<Option<iced::advanced::image::Handle>> = OnceLock::new();
-    LOGO.get_or_init(|| {
+    type Made = Vec<(u32, Option<iced::advanced::image::Handle>)>;
+    static LOGOS: std::sync::Mutex<Made> = std::sync::Mutex::new(Vec::new());
+    let mut logos = LOGOS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, made)) = logos.iter().find(|(at, _)| *at == side) {
+        return made.clone();
+    }
+    let made = (|| {
         let picture =
             image::load_from_memory(include_bytes!("../../../packaging/backcord-logo.png"))
                 .ok()?
@@ -577,8 +584,9 @@ pub(crate) fn home_logo(side: u32) -> Option<iced::advanced::image::Handle> {
         let mut pixels = fitted.into_raw();
         crate::paint::to_native(&mut pixels);
         Some(iced::advanced::image::Handle::from_rgba(side, side, pixels))
-    })
-    .clone()
+    })();
+    logos.push((side, made.clone()));
+    made
 }
 
 /// A built-in theme's own logo, as a PNG, and whether it stands for
@@ -1643,20 +1651,7 @@ impl<'a> View<'a> {
     /// The Favorites' tile: Discord's star on the raised ground, lit in the
     /// accent while open or pointed at.
     fn favorites_face(self, lit: bool) -> Element<'a, Message> {
-        let theme = self.cx.look.theme;
-        let (ground, ink) = if lit {
-            (theme.accent, theme.on_accent)
-        } else {
-            (
-                crate::theme::mix(theme.raised, theme.rail, 0.83),
-                theme.text,
-            )
-        };
-        crate::widgets::motion::ground(
-            container(self.cx.look.glyph(Icon::StarFilled, 22, ink)).center(TILE),
-            ground,
-            icon_radius(RADIUS),
-        )
+        self.glyph_face(Icon::StarFilled, lit)
     }
 
     /// A server's or a DM's face: its picture, else its initials on the
@@ -2159,5 +2154,21 @@ impl<'a> View<'a> {
             ));
         }
         layers.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use iced::advanced::image::Handle;
+
+    #[test]
+    fn the_home_logo_is_made_at_each_size_asked() {
+        for side in [28, 40, 28] {
+            let logo = super::home_logo(side).expect("the logo");
+            assert!(
+                matches!(logo, Handle::Rgba { width, height, .. } if width == side && height == side),
+                "made at {side} px"
+            );
+        }
     }
 }

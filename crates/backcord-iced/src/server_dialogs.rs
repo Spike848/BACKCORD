@@ -241,34 +241,79 @@ fn message(event: Event) -> Message {
     Message::ServerDialog(event)
 }
 
+/// One of these dialogs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Which {
+    EndEvent,
+    CallSound,
+    Events,
+    NewServer,
+    Reorder,
+    Notify,
+    Publish,
+    Follow,
+    MoveSync,
+    Leave,
+    GroupMember,
+    DeleteAll,
+    CleanUp,
+    CopyExpressions,
+    Channel,
+    Guide,
+    Membership,
+    Join,
+    Explore,
+    Quests,
+    Invite,
+}
+
+/// The one of these dialogs that shows and takes the keys, if any: the
+/// first open, in this order. Whether one is open, the one drawn and the
+/// one Escape closes all ask here, so they can't disagree.
+fn open(state: &AppState) -> Option<Which> {
+    let shown = [
+        (state.end_event.is_some(), Which::EndEvent),
+        (state.call_sound.is_some(), Which::CallSound),
+        (state.events_dialog.is_some(), Which::Events),
+        (state.new_server.is_some(), Which::NewServer),
+        (state.reorder_ask.is_some(), Which::Reorder),
+        (state.notification_settings.is_some(), Which::Notify),
+        (state.publish.is_some(), Which::Publish),
+        (state.follow.is_some(), Which::Follow),
+        (state.move_sync.is_some(), Which::MoveSync),
+        (state.leave.is_some(), Which::Leave),
+        (state.group_member.is_some(), Which::GroupMember),
+        (state.delete_all.is_some(), Which::DeleteAll),
+        (state.clean_up.is_some(), Which::CleanUp),
+        (state.copy_expressions.is_some(), Which::CopyExpressions),
+        (state.channel_dialog.is_some(), Which::Channel),
+        (state.server_guide.is_some(), Which::Guide),
+        (
+            state
+                .membership
+                .as_ref()
+                .is_some_and(|dialog| dialog.shown()),
+            Which::Membership,
+        ),
+        (
+            state
+                .join
+                .as_ref()
+                .is_some_and(|join| join.explore.is_none()),
+            Which::Join,
+        ),
+        (state.explore.is_some(), Which::Explore),
+        (state.quests.open, Which::Quests),
+        (state.invite.is_some(), Which::Invite),
+    ];
+    shown
+        .into_iter()
+        .find_map(|(open, which)| open.then_some(which))
+}
+
 /// Whether one of these dialogs is open, which takes the keys.
 pub fn is_open(state: &AppState) -> bool {
-    state.end_event.is_some()
-        || state.call_sound.is_some()
-        || state.events_dialog.is_some()
-        || state.new_server.is_some()
-        || state.invite.is_some()
-        || state
-            .join
-            .as_ref()
-            .is_some_and(|join| join.explore.is_none())
-        || state.explore.is_some()
-        || state.quests.open
-        || state
-            .membership
-            .as_ref()
-            .is_some_and(|dialog| dialog.shown())
-        || state.channel_dialog.is_some()
-        || state.leave.is_some()
-        || state.group_member.is_some()
-        || state.delete_all.is_some()
-        || state.clean_up.is_some()
-        || state.copy_expressions.is_some()
-        || state.move_sync.is_some()
-        || state.publish.is_some()
-        || state.follow.is_some()
-        || state.reorder_ask.is_some()
-        || state.notification_settings.is_some()
+    open(state).is_some()
 }
 
 /// The pictures the dialogs show: the server an invite is to, and the
@@ -547,7 +592,11 @@ impl Dialogs {
                 local.member_drop = false;
                 Action::MemberQuestion(question)
             }
-            Event::FinishOnboarding => Action::FinishOnboarding,
+            Event::FinishOnboarding => {
+                // The next step's questions start with their lists shut.
+                local.member_drop = false;
+                Action::FinishOnboarding
+            }
             Event::MembershipBrowser => Action::OpenMembershipInBrowser,
             Event::CloseMembership => {
                 local.member_drop = false;
@@ -573,20 +622,9 @@ impl Dialogs {
                 return Task::none();
             }
             Event::GroupIcon => {
-                return Task::perform(
-                    async {
-                        let file = rfd::AsyncFileDialog::new()
-                            .set_title("Icona del gruppo")
-                            .add_filter(
-                                "PNG, JPG, GIF, WebP",
-                                &["png", "jpg", "jpeg", "gif", "webp"],
-                            )
-                            .pick_file()
-                            .await?;
-                        Some(file.path().to_string_lossy().into_owned())
-                    },
-                    |picked| message(Event::GroupIconPicked(picked)),
-                );
+                return pick_picture("Icona del gruppo", |picked| {
+                    message(Event::GroupIconPicked(picked))
+                });
             }
             Event::GroupIconPicked(None) => return Task::none(),
             Event::GroupIconPicked(Some(path)) => Action::GroupIcon(Some(path)),
@@ -733,86 +771,61 @@ impl Dialogs {
     /// a channel dialog or a leave without a field.
     pub fn key(&mut self, named: Option<key::Named>, cx: &mut Cx<'_>) -> Task<Message> {
         let state = cx.state();
-        let (close, enter) = if state.call_sound.is_some() {
-            (
+        let Some(which) = open(state) else {
+            return Task::none();
+        };
+        let (close, enter) = match which {
+            Which::CallSound => (
                 Event::CallSound(backcord_core::application::CallSoundInput::Form(
                     backcord_core::application::SoundInput::Close,
                 )),
                 None,
-            )
-        } else if state.end_event.is_some() {
-            let end = |choice| {
-                Event::Events(backcord_core::application::EventsAction::EndOnLeave(choice))
-            };
-            (end(None), Some(end(Some(true))))
-        } else if state.events_dialog.is_some() {
-            (
+            ),
+            Which::EndEvent => {
+                let end = |choice| {
+                    Event::Events(backcord_core::application::EventsAction::EndOnLeave(choice))
+                };
+                (end(None), Some(end(Some(true))))
+            }
+            Which::Events => (
                 Event::Events(backcord_core::application::EventsAction::Close),
                 None,
-            )
-        } else if state.new_server.is_some() {
-            (
+            ),
+            Which::NewServer => (
                 Event::NewServer(backcord_core::application::NewServerAction::Close),
                 None,
-            )
-        } else if state.reorder_ask.is_some() {
-            (Event::Reorder(false), Some(Event::Reorder(true)))
-        } else if state.notification_settings.is_some() {
-            (Event::CloseNotify, None)
-        } else if state.publish.is_some() {
-            (
+            ),
+            Which::Reorder => (Event::Reorder(false), Some(Event::Reorder(true))),
+            Which::Notify => (Event::CloseNotify, None),
+            Which::Publish => (
                 Event::Publish(PublishAction::Cancel),
                 Some(Event::Publish(PublishAction::Confirm)),
-            )
-        } else if state.follow.is_some() {
-            (Event::Follow(FollowAction::Close), None)
-        } else if state.move_sync.is_some() {
-            (Event::MoveSync(None), Some(Event::MoveSync(Some(true))))
-        } else if state.leave.is_some() {
-            (Event::CloseLeave, Some(Event::Leave))
-        } else if state.group_member.is_some() {
-            (Event::CloseGroupMember, Some(Event::GroupMember))
-        } else if state.delete_all.is_some() {
-            (Event::CloseDeleteAll, Some(Event::DeleteAll))
-        } else if state.clean_up.is_some() {
-            (
+            ),
+            Which::Follow => (Event::Follow(FollowAction::Close), None),
+            Which::MoveSync => (Event::MoveSync(None), Some(Event::MoveSync(Some(true)))),
+            Which::Leave => (Event::CloseLeave, Some(Event::Leave)),
+            Which::GroupMember => (Event::CloseGroupMember, Some(Event::GroupMember)),
+            Which::DeleteAll => (Event::CloseDeleteAll, Some(Event::DeleteAll)),
+            Which::CleanUp => (
                 Event::CleanUp(backcord_core::application::CleanUpInput::Close),
                 None,
-            )
-        } else if state.copy_expressions.is_some() {
-            (
+            ),
+            Which::CopyExpressions => (
                 Event::CopyExpressions(backcord_core::application::CopyInput::Close),
                 Some(Event::CopyExpressions(
                     backcord_core::application::CopyInput::Add,
                 )),
-            )
-        } else if state.channel_dialog.is_some() {
-            (Event::CloseChannel, Some(Event::SaveChannel))
-        } else if state.server_guide.is_some() {
-            (Event::CloseGuide, None)
-        } else if state
-            .membership
-            .as_ref()
-            .is_some_and(|dialog| dialog.shown())
-        {
-            (Event::CloseMembership, None)
-        } else if state
-            .join
-            .as_ref()
-            .is_some_and(|join| join.explore.is_none())
-        {
-            (Event::CloseJoin, None)
-        } else if state.explore.is_some() {
-            (Event::CloseExplore, None)
-        } else if state.quests.open {
-            (
+            ),
+            Which::Channel => (Event::CloseChannel, Some(Event::SaveChannel)),
+            Which::Guide => (Event::CloseGuide, None),
+            Which::Membership => (Event::CloseMembership, None),
+            Which::Join => (Event::CloseJoin, None),
+            Which::Explore => (Event::CloseExplore, None),
+            Which::Quests => (
                 Event::Quest(backcord_core::application::QuestInput::Close),
                 None,
-            )
-        } else if state.invite.is_some() {
-            (Event::CloseInvite, None)
-        } else {
-            return Task::none();
+            ),
+            Which::Invite => (Event::CloseInvite, None),
         };
         let busy = state.leave.as_ref().is_some_and(|leave| leave.leaving)
             || state
@@ -842,76 +855,29 @@ struct View<'a> {
 
 impl<'a> View<'a> {
     fn view(self) -> Option<Element<'a, Message>> {
-        let state = self.cx.state;
-        if state.end_event.is_some() {
-            return self.end_event_view();
+        match open(self.cx.state)? {
+            Which::EndEvent => self.end_event_view(),
+            Which::CallSound => self.call_sound_view(),
+            Which::Events => self.events_view(),
+            Which::NewServer => self.new_server_view(),
+            Which::Reorder => self.reorder_view(),
+            Which::Notify => self.notifications_view(),
+            Which::Publish => self.publish_view(),
+            Which::Follow => self.follow_view(),
+            Which::MoveSync => self.move_sync_view(),
+            Which::Leave => self.leave_view(),
+            Which::GroupMember => self.group_member_view(),
+            Which::DeleteAll => self.delete_all_view(),
+            Which::CleanUp => self.clean_up_view(),
+            Which::CopyExpressions => self.copy_expressions_view(),
+            Which::Channel => self.channel_dialog_view(),
+            Which::Guide => self.guide_view(),
+            Which::Membership => self.membership_view(),
+            Which::Join => self.join_server_view(),
+            Which::Explore => self.explore_view(),
+            Which::Quests => self.quests_view(),
+            Which::Invite => self.invite_view(),
         }
-        if state.call_sound.is_some() {
-            return self.call_sound_view();
-        }
-        if state.events_dialog.is_some() {
-            return self.events_view();
-        }
-        if state.new_server.is_some() {
-            return self.new_server_view();
-        }
-        if state.reorder_ask.is_some() {
-            return self.reorder_view();
-        }
-        if state.notification_settings.is_some() {
-            return self.notifications_view();
-        }
-        if state.publish.is_some() {
-            return self.publish_view();
-        }
-        if state.follow.is_some() {
-            return self.follow_view();
-        }
-        if state.move_sync.is_some() {
-            return self.move_sync_view();
-        }
-        if state.leave.is_some() {
-            return self.leave_view();
-        }
-        if state.group_member.is_some() {
-            return self.group_member_view();
-        }
-        if state.delete_all.is_some() {
-            return self.delete_all_view();
-        }
-        if state.clean_up.is_some() {
-            return self.clean_up_view();
-        }
-        if state.copy_expressions.is_some() {
-            return self.copy_expressions_view();
-        }
-        if state.channel_dialog.is_some() {
-            return self.channel_dialog_view();
-        }
-        if state.server_guide.is_some() {
-            return self.guide_view();
-        }
-        if state
-            .membership
-            .as_ref()
-            .is_some_and(|dialog| dialog.shown())
-        {
-            return self.membership_view();
-        }
-        if state
-            .join
-            .as_ref()
-            .is_some_and(|join| join.explore.is_none())
-        {
-            return self.join_server_view();
-        }
-        if state.explore.is_some() {
-            return self.explore_view();
-        }
-        if state.quests.open {
-            return self.quests_view();
-        }
-        self.invite_view()
     }
 
     /// The invite dialog, as Discord's: whom it lands in, the people to
@@ -2061,4 +2027,25 @@ fn pick_picture(
         },
         picked,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_server_guide_takes_the_keys_as_it_shows() {
+        let mut state = AppState::default();
+        assert_eq!(open(&state), None);
+        assert!(!is_open(&state));
+        state.server_guide = Some(backcord_core::application::GuideDialog {
+            server: "1".into(),
+            name: "Server".into(),
+            guide: None,
+            loading: true,
+            error: None,
+        });
+        assert_eq!(open(&state), Some(Which::Guide));
+        assert!(is_open(&state), "Escape closes it, not the channel");
+    }
 }

@@ -97,12 +97,21 @@ pub(crate) fn start(api: Arc<Api>) -> watch::Receiver<Option<Arc<Value>>> {
     let (shown, receiver) = watch::channel(None);
     let mut chosen = CHOSEN.subscribe();
     tokio::spawn(async move {
+        // When it was set: a new day keeps it.
+        let mut since = crate::service::now_ms();
+        let mut new_day = false;
         loop {
             let activity = chosen.borrow_and_update().clone();
+            if !std::mem::take(&mut new_day) {
+                since = crate::service::now_ms();
+            }
+            // Times of day are today's, so they're set again at midnight.
+            let daily = activity
+                .as_ref()
+                .is_some_and(|activity| matches!(activity.times, 2 | 3));
             let value = match activity {
                 None => None,
                 Some(activity) => {
-                    let since = crate::service::now_ms();
                     let value = match pictured(&api, &activity, since).await {
                         Ok(value) => value,
                         Err(error) => {
@@ -117,6 +126,9 @@ pub(crate) fn start(api: Arc<Api>) -> watch::Receiver<Option<Arc<Value>>> {
             tokio::select! {
                 () = shown.closed() => return,
                 result = chosen.changed() => if result.is_err() { return; },
+                () = tokio::time::sleep(until_tomorrow(chrono::Local::now())), if daily => {
+                    new_day = true;
+                }
             }
         }
     });
@@ -264,6 +276,23 @@ pub fn preview(activity: &CustomActivity, since: u64) -> Option<crate::activity:
         shown.small_image = Some(image);
     }
     Some(shown)
+}
+
+/// How long from `now` until just past the next midnight, at `now`'s place.
+fn until_tomorrow(now: chrono::DateTime<chrono::Local>) -> std::time::Duration {
+    // A second late, to wake on the new day.
+    const PAST: std::time::Duration = std::time::Duration::from_secs(1);
+    now.date_naive()
+        .succ_opt()
+        .and_then(|tomorrow| {
+            tomorrow
+                .and_time(chrono::NaiveTime::MIN)
+                .and_local_timezone(chrono::Local)
+                .earliest()
+        })
+        .and_then(|midnight| (midnight - now).to_std().ok())
+        // A day without a midnight here: an hour, and look again.
+        .map_or(std::time::Duration::from_secs(3600), |left| left + PAST)
 }
 
 /// `HH:MM` today, at `now`'s place, in Unix milliseconds.
@@ -431,5 +460,13 @@ mod tests {
             u64::try_from(now.timestamp_millis()).unwrap() - midnight,
             15 * 3_600_000
         );
+    }
+
+    #[test]
+    fn times_of_day_are_set_again_just_past_midnight() {
+        let late = chrono::Local
+            .with_ymd_and_hms(2026, 11, 29, 23, 59, 0)
+            .unwrap();
+        assert_eq!(until_tomorrow(late), std::time::Duration::from_secs(60 + 1));
     }
 }

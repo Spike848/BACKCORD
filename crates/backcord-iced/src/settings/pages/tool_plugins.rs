@@ -179,6 +179,12 @@ fn number(prefs: &Prefs, key: &str, default: u64) -> u64 {
     text_of(prefs, key).trim().parse().unwrap_or(default)
 }
 
+/// A port setting, or `default` when it isn't one: past 65535 too, which
+/// would wrap to another port.
+fn port(prefs: &Prefs, key: &str, default: u16) -> u16 {
+    text_of(prefs, key).trim().parse().unwrap_or(default)
+}
+
 /// Ids written apart by commas or spaces.
 fn ids(written: &str) -> Vec<String> {
     written
@@ -375,9 +381,13 @@ static CALENDAR_LOOKED: Mutex<Option<chrono::NaiveDateTime>> = Mutex::new(None);
 
 // Recent DM Switcher.
 
-/// Recent DM Switcher's round under way: when its key was last pressed,
-/// the DMs as they were then, the most recent first, and where it is.
-static ROUND: Mutex<Option<(Instant, Vec<String>, usize)>> = Mutex::new(None);
+/// Recent DM Switcher's round: when its key was last pressed, the DMs as
+/// they were then, the most recent first, and where it is (none: before
+/// the first).
+type Round = (Instant, Vec<String>, Option<usize>);
+
+/// The round under way.
+static ROUND: Mutex<Option<Round>> = Mutex::new(None);
 
 /// Ctrl+Tab with Recent DM Switcher on: the DM opened before (`forward`),
 /// or back the other way; none while it's off.
@@ -396,23 +406,31 @@ pub fn recent_dm(app: &crate::app::App, forward: bool) -> Option<Task<Message>> 
             .filter(|id| state.rooms.iter().any(|room| room.id == *id && room.direct))
             .collect();
         // Where the round starts: the DM open, else before the first.
-        let at = usize::from(state.selected.as_deref() != direct.first().map(String::as_str));
-        *round = Some((Instant::now(), direct, at.saturating_sub(1)));
+        let at = (state.selected.as_deref() == direct.first().map(String::as_str)).then_some(0);
+        *round = Some((Instant::now(), direct, at));
     }
     let (when, direct, at) = round.as_mut()?;
     *when = Instant::now();
     if direct.is_empty() {
         return Some(Task::none());
     }
-    *at = if forward {
-        (*at + 1) % direct.len()
-    } else {
-        (*at + direct.len() - 1) % direct.len()
-    };
-    let room = direct.get(*at)?.clone();
+    let next = dm_step(*at, direct.len(), forward);
+    *at = Some(next);
+    let room = direct.get(next)?.clone();
     Some(Task::done(Message::Side(crate::sidebar::Event::Select(
         room,
     ))))
+}
+
+/// The DM Ctrl+Tab goes to among `len`, from `at` (none: before the
+/// first, so forward is the first and back the last).
+fn dm_step(at: Option<usize>, len: usize, forward: bool) -> usize {
+    match (at, forward) {
+        (None, true) => 0,
+        (None, false) => len - 1,
+        (Some(at), true) => (at + 1) % len,
+        (Some(at), false) => (at + len - 1) % len,
+    }
 }
 
 // Message Fetch Timer.
@@ -452,7 +470,7 @@ pub fn subscriptions(prefs: &Prefs) -> Vec<Subscription<Message>> {
     }
     let token = text_of(prefs, "socket_token").trim().to_owned();
     if is_on(prefs, Tool::Socket) && token.len() >= 16 {
-        let port = number(prefs, "socket_port", u64::from(SOCKET_PORT)) as u16;
+        let port = port(prefs, "socket_port", SOCKET_PORT);
         subscriptions.push(
             Subscription::run_with((port, token), |(port, token)| listen(*port, token.clone()))
                 .map(|line| Message::ToolJob(Job::Socket(line))),
@@ -723,7 +741,7 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
             if !is_on(prefs, Tool::ObsRemote) {
                 return Task::none();
             }
-            let port = number(prefs, "obs_port", u64::from(obs::DEFAULT_PORT)) as u16;
+            let port = port(prefs, "obs_port", obs::DEFAULT_PORT);
             let password = text_of(prefs, "obs_password").to_owned();
             status(app, "~obs_status", tr("Asking OBS...").to_owned());
             Task::perform(obs::ask(port, password, ask), |done| {
@@ -1533,7 +1551,7 @@ impl<'a> Page<'a> {
                         tr("It listens only once it has a token."),
                     ));
                 }
-                let port = number(prefs, "socket_port", u64::from(SOCKET_PORT));
+                let port = port(prefs, "socket_port", SOCKET_PORT);
                 options.push(small(t(format!(
                     "Send the token as the first line, then a message a line, to 127.0.0.1:{port}; for example: printf 'TOKEN\\nhello\\n' | nc 127.0.0.1 {port}. They go to the chat open, one a second at most."
                 ))));
@@ -1727,6 +1745,28 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].repeat, calendar::Repeat::Weekly);
         assert!(text_of(&prefs, "~cal_title").is_empty(), "the form empties");
+    }
+
+    #[test]
+    fn ctrl_tab_from_a_channel_goes_to_the_latest_dm_first() {
+        assert_eq!(dm_step(None, 3, true), 0);
+        assert_eq!(dm_step(None, 3, false), 2);
+        assert_eq!(dm_step(Some(0), 3, true), 1);
+        assert_eq!(dm_step(Some(0), 3, false), 2);
+        assert_eq!(dm_step(Some(2), 3, true), 0);
+    }
+
+    #[test]
+    fn a_port_past_the_last_is_the_default_not_another() {
+        let mut prefs = Prefs::default();
+        prefs
+            .tools_text
+            .insert("socket_port".into(), "70000".into());
+        assert_eq!(port(&prefs, "socket_port", SOCKET_PORT), SOCKET_PORT);
+        prefs
+            .tools_text
+            .insert("socket_port".into(), " 8080 ".into());
+        assert_eq!(port(&prefs, "socket_port", SOCKET_PORT), 8080);
     }
 
     #[test]

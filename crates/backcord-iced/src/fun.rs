@@ -149,7 +149,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 Ok(text) => text,
                 Err(why) => format!("({why})"),
             };
-            let caret = text.chars().count();
+            let caret = text.len();
             crate::composer::replace_text(app, crate::composer::Writing::Draft, text, caret);
             app.sync()
         }
@@ -295,22 +295,33 @@ pub fn heard(app: &mut App) {
     if newest == app.fun.newest {
         return;
     }
+    // The newest seen gone from the messages loaded: a jump to others
+    // in the same conversation, older ones, none of them just come.
+    if !state
+        .messages
+        .iter()
+        .rev()
+        .any(|message| message.item == app.fun.newest)
+    {
+        app.fun.newest = newest;
+        return;
+    }
     // Those after the newest seen, at most a few, oldest first.
-    let mut fresh: Vec<(String, bool)> = state
+    let mut fresh: Vec<String> = state
         .messages
         .iter()
         .rev()
         .take_while(|message| message.item != app.fun.newest)
         .take(10)
         .filter(|message| !message.own && !message.deleted)
-        .map(|message| (message.body.clone(), true))
+        .map(|message| message.body.clone())
         .collect();
     fresh.reverse();
     app.fun.newest = newest;
     let words = prefs.sound_trigger_words.clone().unwrap_or_default();
     let mut boom = false;
     let mut chime = false;
-    for (body, _) in &fresh {
+    for body in &fresh {
         boom |= moyai && fun_sounds::says_moyai(body);
         chime |= triggers && fun_sounds::trigger(body, &words).is_some();
     }
@@ -322,7 +333,7 @@ pub fn heard(app: &mut App) {
     }
     if animalese
         && !boom
-        && let Some((body, _)) = fresh.last()
+        && let Some(body) = fresh.last()
     {
         play(app, fun_sounds::animalese(body, 1.0));
     }

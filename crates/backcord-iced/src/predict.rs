@@ -148,16 +148,13 @@ impl Predict {
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
+        // What's kept counts the words it starts with already: it takes
+        // their place, so they don't gain a count at each start.
         for (word, count) in kept.words {
-            *self.words.entry(word).or_default() += count;
+            self.words.insert(word, count);
         }
         for (first, then, count) in kept.pairs {
-            *self
-                .pairs
-                .entry(first)
-                .or_default()
-                .entry(then)
-                .or_default() += count;
+            self.pairs.entry(first).or_default().insert(then, count);
         }
         for item in kept.learned {
             self.note_learned(item);
@@ -224,8 +221,29 @@ impl Predict {
         }
         let pairs: usize = self.pairs.values().map(HashMap::len).sum();
         if pairs > MOST_PAIRS {
+            // The most used up to the most kept; of those as used as the
+            // last one kept, the first met.
+            let mut counts: Vec<u32> = self
+                .pairs
+                .values()
+                .flat_map(|then| then.values().copied())
+                .collect();
+            counts.sort_unstable_by(|a, b| b.cmp(a));
+            let least = counts[MOST_PAIRS - 1];
+            let mut room = counts
+                .iter()
+                .take(MOST_PAIRS)
+                .filter(|count| **count == least)
+                .count();
             for then in self.pairs.values_mut() {
-                then.retain(|_, count| *count > 1);
+                then.retain(|_, count| {
+                    if *count > least {
+                        return true;
+                    }
+                    let kept = *count == least && room > 0;
+                    room -= usize::from(kept);
+                    kept
+                });
             }
             self.pairs.retain(|_, then| !then.is_empty());
         }
@@ -233,7 +251,20 @@ impl Predict {
 
     /// Writes what's learned to its file in `root`, off the window's thread.
     pub fn save(&self, root: &Path) {
-        let kept = Kept {
+        let kept = self.kept();
+        let path = root.join(FILE);
+        std::thread::spawn(move || {
+            if let Ok(bytes) = serde_json::to_vec(&kept)
+                && let Err(error) = std::fs::write(&path, bytes)
+            {
+                tracing::debug!(%error, "Word Suggestions couldn't keep its words");
+            }
+        });
+    }
+
+    /// What's learned, as its file keeps it.
+    fn kept(&self) -> Kept {
+        Kept {
             words: self.words.iter().map(|(w, c)| (w.clone(), *c)).collect(),
             pairs: self
                 .pairs
@@ -244,15 +275,7 @@ impl Predict {
                 })
                 .collect(),
             learned: self.learned.iter().cloned().collect(),
-        };
-        let path = root.join(FILE);
-        std::thread::spawn(move || {
-            if let Ok(bytes) = serde_json::to_vec(&kept)
-                && let Err(error) = std::fs::write(&path, bytes)
-            {
-                tracing::debug!(%error, "Word Suggestions couldn't keep its words");
-            }
-        });
+        }
     }
 
     /// The words for `before`, the text before the caret: those finishing
@@ -296,9 +319,7 @@ impl Predict {
             None => follows
                 .map(|then| {
                     then.iter()
-                        .map(|(candidate, count)| {
-                            (score(candidate, *count) + count, candidate.as_str())
-                        })
+                        .map(|(candidate, count)| (score(candidate, *count), candidate.as_str()))
                         .collect()
                 })
                 .unwrap_or_default(),
@@ -466,5 +487,41 @@ mod tests {
         );
         assert_eq!(predict.suggest("Grazie mi")[0], "mille");
         assert_eq!(predict.suggest("Ok. Gra")[0], "Grazie");
+    }
+
+    #[test]
+    fn the_words_it_starts_with_gain_nothing_at_each_start() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let mut first = Predict::default();
+        first.load(folder.path());
+        first.learn([("d:1", "come stai oggi")]);
+        let bytes = serde_json::to_vec(&first.kept()).expect("kept");
+        std::fs::write(folder.path().join(FILE), bytes).expect("written");
+        let mut again = Predict::default();
+        again.load(folder.path());
+        assert_eq!(again.words, first.words);
+        assert_eq!(again.pairs, first.pairs);
+    }
+
+    #[test]
+    fn pairs_past_the_most_are_cut_to_the_most_used() {
+        let mut predict = ready();
+        let words: Vec<String> = (0..=MOST_PAIRS).map(|at| format!("w{at}")).collect();
+        for word in &words {
+            predict
+                .pairs
+                .entry("a".to_owned())
+                .or_default()
+                .insert(word.clone(), WRITTEN);
+        }
+        predict
+            .pairs
+            .entry("b".to_owned())
+            .or_default()
+            .insert("c".to_owned(), 9);
+        predict.trim();
+        let pairs: usize = predict.pairs.values().map(HashMap::len).sum();
+        assert_eq!(pairs, MOST_PAIRS);
+        assert_eq!(predict.pairs["b"]["c"], 9, "the most used stays");
     }
 }

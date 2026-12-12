@@ -67,8 +67,15 @@ struct Windows {
 impl Windows {
     fn take(&mut self, now: Instant, timer: bool, name: &'static str, took: Duration) {
         let started = *self.started.get_or_insert(now);
-        if now.duration_since(started) >= WINDOW {
-            self.last = std::mem::take(&mut self.current);
+        let since = now.duration_since(started);
+        if since >= WINDOW {
+            // After a pause, the window before is older than the last one.
+            let current = std::mem::take(&mut self.current);
+            self.last = if since < WINDOW * 2 {
+                current
+            } else {
+                BTreeMap::new()
+            };
             self.started = Some(now);
         }
         self.current
@@ -230,6 +237,15 @@ mod tests {
         assert!(
             windows.read(start + WINDOW * 5).is_empty(),
             "nothing lately"
+        );
+        // After a pause, what came before it is old.
+        windows.take(start + WINDOW * 5, false, "c", Duration::from_millis(1));
+        let read = windows.read(start + WINDOW * 5);
+        assert_eq!(
+            read.iter()
+                .map(|task| task.name.as_str())
+                .collect::<Vec<_>>(),
+            ["c"]
         );
     }
 

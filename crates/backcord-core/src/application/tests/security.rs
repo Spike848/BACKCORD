@@ -359,6 +359,28 @@ fn turning_two_factor_off_asks_nothing_more_here() {
 }
 
 #[test]
+fn the_answer_to_a_dialog_closed_is_no_other_dialogs() {
+    let mut app = linked(true);
+    input(&mut app, SecurityInput::Edit(Some(AccountDialog::Username)));
+    write(&mut app, AccountField::Name, "alice_2");
+    write(&mut app, AccountField::Password, "password");
+    assert!(change(input(&mut app, SecurityInput::Submit)).is_some());
+    input(&mut app, SecurityInput::Edit(None));
+    input(&mut app, SecurityInput::Edit(Some(AccountDialog::Password)));
+    assert!(
+        app.state.security.editor.is_none(),
+        "none opens until Discord answered"
+    );
+    app.apply(Event::AccountChanged(Ok(AccountAnswer::Done)));
+    assert!(app.state.security.notice.is_none());
+    input(&mut app, SecurityInput::Edit(Some(AccountDialog::Password)));
+    assert_eq!(
+        app.state.security.editor.as_ref().unwrap().editing,
+        Some(AccountDialog::Password)
+    );
+}
+
+#[test]
 fn the_apps_address_names_the_account() {
     assert_eq!(
         crate::application::totp_address("ABC", "alice b"),

@@ -277,14 +277,21 @@ impl Window {
         };
         if !key.is_empty() {
             window.paint = Paint::of(&key);
-            let part = |index: usize| key.split(',').nth(index).unwrap_or_default().to_owned();
-            match effect {
-                2 => window.ends = std::array::from_fn(part),
-                7 => window.prism = std::array::from_fn(part),
-                _ => {}
-            }
+            window.fill_handles();
         }
         window
+    }
+
+    /// A gradient's or prism's handles take the style's colours, so the
+    /// first touch of one starts from those shown.
+    fn fill_handles(&mut self) {
+        let key = &self.paint.key;
+        let part = |index: usize| key.split(',').nth(index).unwrap_or_default().to_owned();
+        match self.effect {
+            2 => self.ends = std::array::from_fn(part),
+            7 => self.prism = std::array::from_fn(part),
+            _ => {}
+        }
     }
 
     /// Whether Apply would change anything.
@@ -313,10 +320,12 @@ impl Window {
             Event::Effect(effect) => {
                 self.effect = effect;
                 self.paint = Paint::of(presets(effect)[0]);
+                self.fill_handles();
                 self.picker = None;
             }
             Event::Preset(key) => {
                 self.paint = Paint::of(key);
+                self.fill_handles();
                 self.picker = None;
             }
             Event::Own => {
@@ -1093,5 +1102,19 @@ mod tests {
         assert_eq!(window.paint.key, "ff0000");
         window.update(Event::Preset("1f99ec"));
         assert_eq!((window.picker, window.paint.key.as_str()), (None, "1f99ec"));
+    }
+
+    #[test]
+    fn a_handle_touched_on_a_preset_starts_from_its_colours() {
+        let mut window = Window::new(11, 1, "f0f0f2".into());
+        window.update(Event::Effect(2));
+        window.update(Event::Preset("ca63fa,417ae4"));
+        window.update(Event::Handle(0));
+        assert_eq!(window.paint.key, "ca63fa,417ae4", "the preset kept");
+        assert_eq!(window.code, "ca63fa");
+        window.update(Event::Effect(7));
+        window.update(Event::Preset(PRISM[2]));
+        window.update(Event::Handle(4));
+        assert_eq!(window.paint.key, PRISM[2]);
     }
 }

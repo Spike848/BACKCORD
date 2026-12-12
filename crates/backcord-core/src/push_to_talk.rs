@@ -33,8 +33,10 @@ static HELD_PRIORITY: AtomicBool = AtomicBool::new(false);
 static MUTING: AtomicBool = AtomicBool::new(false);
 static DELAY: AtomicU32 = AtomicU32::new(DEFAULT_RELEASE_DELAY);
 /// When the key last came up, and last went down, in milliseconds since
-/// [`START`].
-static RELEASED: AtomicU64 = AtomicU64::new(0);
+/// [`START`]. [`NEVER`] until a key comes up, and after one held past the
+/// time limit: the release delay sends nothing then.
+static RELEASED: AtomicU64 = AtomicU64::new(NEVER);
+const NEVER: u64 = u64::MAX;
 static PRESSED: AtomicU64 = AtomicU64::new(0);
 /// Hardening's push-to-talk time limit, in seconds: held longer, the key
 /// sends no more until it comes up and goes down again.
@@ -125,13 +127,21 @@ pub fn hold_voice_priority(held: bool) {
 /// One push-to-talk key, of either kind, went down or came up; the release
 /// delay starts as the last comes up, the time limit as the first goes down.
 fn hold_key(key: &AtomicBool, held: bool) {
+    hold_key_at(key, held, START.elapsed().as_millis() as u64);
+}
+
+/// [`hold_key`] at `now`, in milliseconds since [`START`].
+fn hold_key_at(key: &AtomicBool, held: bool, now: u64) {
     let before = down();
     if key.swap(held, Ordering::Relaxed) == held {
         return;
     }
-    let now = START.elapsed().as_millis() as u64;
     if before && !down() {
-        RELEASED.store(now, Ordering::Relaxed);
+        // Held past the time limit, it had stopped talking: coming up
+        // doesn't open the microphone again for the delay.
+        let held_for = now.saturating_sub(PRESSED.load(Ordering::Relaxed));
+        let talked = within_limit(Duration::from_millis(held_for), limit());
+        RELEASED.store(if talked { now } else { NEVER }, Ordering::Relaxed);
     }
     if !before && down() {
         PRESSED.store(now, Ordering::Relaxed);
@@ -193,13 +203,18 @@ pub fn sending() -> bool {
     if !on() {
         return true;
     }
-    let held = held();
-    let released = Duration::from_millis(RELEASED.load(Ordering::Relaxed));
-    transmits(
-        held,
-        START.elapsed().saturating_sub(released),
-        release_delay(),
-    )
+    transmits(held(), since_released(), release_delay())
+}
+
+/// How long ago the key came up; [`Duration::MAX`] if it never did since
+/// it last talked.
+fn since_released() -> Duration {
+    match RELEASED.load(Ordering::Relaxed) {
+        NEVER => Duration::MAX,
+        released => START
+            .elapsed()
+            .saturating_sub(Duration::from_millis(released)),
+    }
 }
 
 /// Whether to send with the key `held`, or released `since` ago.
@@ -216,8 +231,7 @@ pub fn changes() -> watch::Receiver<()> {
 /// the release delay ran out.
 pub async fn changed(changes: &mut watch::Receiver<()>) {
     let left = if on() && !down() {
-        let released = Duration::from_millis(RELEASED.load(Ordering::Relaxed));
-        release_delay().checked_sub(START.elapsed().saturating_sub(released))
+        release_delay().checked_sub(since_released())
     } else if on() && held() {
         // The time limit runs out while the key is down.
         let pressed = Duration::from_millis(PRESSED.load(Ordering::Relaxed));
@@ -383,6 +397,29 @@ mod tests {
         hold(false);
         assert!(!held());
         assert!(!sending());
+        set_release_delay(DEFAULT_RELEASE_DELAY);
+        set_on(false);
+    }
+
+    #[test]
+    fn no_release_delay_before_any_key_or_after_one_held_past_the_limit() {
+        let _keys = KEYS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        hold_mute(false);
+        set_on(true);
+        set_release_delay(MOST_RELEASE_DELAY);
+        set_limit(DEFAULT_LIMIT);
+        RELEASED.store(NEVER, Ordering::Relaxed);
+        assert!(!sending(), "no key has come up yet");
+        let limit_ms = u64::from(DEFAULT_LIMIT) * 1000;
+        hold_key_at(&HELD, true, 0);
+        hold_key_at(&HELD, false, limit_ms + 1);
+        assert_eq!(RELEASED.load(Ordering::Relaxed), NEVER);
+        assert!(!sending(), "held past the limit, it stays closed");
+        hold_key_at(&HELD, true, limit_ms + 2);
+        hold_key_at(&HELD, false, limit_ms + 3);
+        assert_eq!(RELEASED.load(Ordering::Relaxed), limit_ms + 3);
         set_release_delay(DEFAULT_RELEASE_DELAY);
         set_on(false);
     }

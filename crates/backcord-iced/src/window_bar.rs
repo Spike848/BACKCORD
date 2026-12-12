@@ -1218,10 +1218,30 @@ pub fn resize_edges(app: &App) -> Option<Element<'_, Message>> {
     Some(column![top, sides, bottom].into())
 }
 
+/// One of the inbox's 32 px buttons: `icon`, with `label` (translated) as
+/// its tooltip.
+fn inbox_tool<'a>(app: &'a App, icon: Icon, label: &'a str, event: Event) -> Element<'a, Message> {
+    let theme = &app.theme;
+    tooltip(
+        button(
+            container(app.look().glyph(icon, 16, theme.secondary).boxed(16.0)).center(Length::Fill),
+        )
+        .padding(0)
+        .width(32)
+        .height(32)
+        .on_press(Message::Bar(event))
+        .style(lit_style(Some(theme.wash(0.06)), theme.wash(0.12), 8.0)),
+        controls::tip(theme, label),
+        tooltip::Position::Bottom,
+    )
+    .gap(4)
+    .into()
+}
+
 /// The inbox popout under the bar's Inbox button, as Discord's: Unreads
 /// and Mentions, a card for each channel or conversation with its newest
 /// messages, a check that marks it read, a click going there.
-pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
+pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
     let inbox = app.inbox.as_ref()?;
     if bar_height(app) == 0.0 || !crate::signin::workspace(app) {
         return None;
@@ -1259,23 +1279,7 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
         .style(lit_style(None, theme.wash(0.06), 4.0))
         .into()
     };
-    let tool = |icon: Icon, label: &'static str, event: Event| -> Element<'_, Message> {
-        tooltip(
-            button(
-                container(app.look().glyph(icon, 16, theme.secondary).boxed(16.0))
-                    .center(Length::Fill),
-            )
-            .padding(0)
-            .width(32)
-            .height(32)
-            .on_press(Message::Bar(event))
-            .style(lit_style(Some(theme.wash(0.06)), theme.wash(0.12), 8.0)),
-            controls::tip(theme, label),
-            tooltip::Position::Bottom,
-        )
-        .gap(4)
-        .into()
-    };
+    let tool = |icon: Icon, label: &'static str, event: Event| inbox_tool(app, icon, label, event);
     let alerts = inbox.tab == Tab::FriendAlerts;
     let keywords = inbox.tab == Tab::Keywords;
     let mut head = row![
@@ -1299,7 +1303,11 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
             Event::InboxClearKeywords,
         ))
     } else if matches!(inbox.tab, Tab::Bookmarks | Tab::Reminders) {
-        head.push(tool(Icon::Refresh, "Aggiorna", Event::InboxReload))
+        head.push(tool(
+            Icon::Refresh,
+            backcord_iced_kit::i18n::tr("Refresh"),
+            Event::InboxReload,
+        ))
     } else {
         let head = if inbox.tab == Tab::Mentions {
             head.push(tool(
@@ -1310,12 +1318,16 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
         } else {
             head
         };
-        head.push(tool(Icon::Refresh, "Aggiorna", Event::InboxReload))
-            .push(tool(
-                Icon::Check,
-                backcord_iced_kit::i18n::tr("Mark everything as read"),
-                Event::AskMarkAllRead,
-            ))
+        head.push(tool(
+            Icon::Refresh,
+            backcord_iced_kit::i18n::tr("Refresh"),
+            Event::InboxReload,
+        ))
+        .push(tool(
+            Icon::Check,
+            backcord_iced_kit::i18n::tr("Mark everything as read"),
+            Event::AskMarkAllRead,
+        ))
     };
     let head = head
         .spacing(10)
@@ -1372,6 +1384,16 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
         .align_y(Alignment::Center)
         .into()
     };
+    // The cards, scrolled; where they are is kept for the pictures.
+    let scrolled = |cards: iced::widget::Column<'a, Message>| -> Element<'a, Message> {
+        scroll_view(cards)
+            .on_scroll(|viewport| {
+                Message::Bar(Event::InboxScrolled(crate::sync::Scroll::of(viewport)))
+            })
+            .style(scrollbar(theme))
+            .height(Length::Fill)
+            .into()
+    };
     let body: Element<'_, Message> = if keywords {
         keyword_hits(app).unwrap_or_else(|| {
             note(
@@ -1399,15 +1421,9 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
             for (entry, bookmark) in inbox.rows.iter().zip(state.saved_messages(reminders)) {
                 cards = cards.push(bookmark_card(app, inbox, entry, bookmark));
             }
-            scroll_view(cards)
-                .on_scroll(|viewport| {
-                    Message::Bar(Event::InboxScrolled(crate::sync::Scroll::of(viewport)))
-                })
-                .style(scrollbar(theme))
-                .height(Length::Fill)
-                .into()
+            scrolled(cards)
         } else if bookmarks.loading {
-            note("Caricamento…".to_owned())
+            note(backcord_iced_kit::i18n::tr("Loading…").to_owned())
         } else if let Some(error) = &bookmarks.error {
             note(error.clone())
         } else if reminders {
@@ -1427,7 +1443,7 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
         }
     } else if inbox.rows.is_empty() {
         if feed.loading && inbox.tab == Tab::Mentions {
-            note("Caricamento…".to_owned())
+            note(backcord_iced_kit::i18n::tr("Loading…").to_owned())
         } else if let Some(error) = feed.error.as_ref().filter(|_| inbox.tab == Tab::Mentions) {
             note(error.clone())
         } else if inbox.tab == Tab::Unreads {
@@ -1446,13 +1462,7 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
         for entry in inbox.rows.iter().take(INBOX_CARDS) {
             cards = cards.push(inbox_card(app, inbox, entry, feed.loading));
         }
-        scroll_view(cards)
-            .on_scroll(|viewport| {
-                Message::Bar(Event::InboxScrolled(crate::sync::Scroll::of(viewport)))
-            })
-            .style(scrollbar(theme))
-            .height(Length::Fill)
-            .into()
+        scrolled(cards)
     };
     let (raised, line) = (theme.raised, theme.line);
     let mut parts = column![head, tabs, controls::bar(theme.line, Length::Fill, 1)];
@@ -1724,25 +1734,12 @@ fn inbox_card<'a>(
         .on_press(Message::Bar(Event::InboxOpen(entry.id.clone())))
         .style(lit_style(None, theme.wash(0.06), 6.0));
     let read: Element<'_, Message> = if inbox.tab == Tab::Unreads {
-        tooltip(
-            button(
-                container(
-                    app.look()
-                        .glyph(Icon::Check, 16, theme.secondary)
-                        .boxed(16.0),
-                )
-                .center(Length::Fill),
-            )
-            .padding(0)
-            .width(32)
-            .height(32)
-            .on_press(Message::Bar(Event::InboxRead(entry.id.clone())))
-            .style(lit_style(Some(theme.wash(0.06)), theme.wash(0.12), 8.0)),
-            controls::tip(theme, backcord_iced_kit::i18n::tr("Mark as read")),
-            tooltip::Position::Bottom,
+        inbox_tool(
+            app,
+            Icon::Check,
+            backcord_iced_kit::i18n::tr("Mark as read"),
+            Event::InboxRead(entry.id.clone()),
         )
-        .gap(4)
-        .into()
     } else {
         Space::new().width(0).into()
     };
@@ -1757,8 +1754,14 @@ fn inbox_card<'a>(
         shown += 1;
     }
     if shown == 0 && loading {
-        card =
-            card.push(container(text("Caricamento…").size(12).color(theme.muted)).padding([4, 48]));
+        card = card.push(
+            container(
+                text(backcord_iced_kit::i18n::tr("Loading…"))
+                    .size(12)
+                    .color(theme.muted),
+            )
+            .padding([4, 48]),
+        );
     }
     let (ground, edge) = (theme.wash(0.03), theme.line);
     container(card)
@@ -1792,20 +1795,7 @@ fn bookmark_card<'a>(
         names = names.push(elide(entry.place.as_str()).size(12).color(theme.muted));
     }
     let tool = |icon: Icon, label: &'static str, event: Event| {
-        tooltip(
-            button(
-                container(app.look().glyph(icon, 16, theme.secondary).boxed(16.0))
-                    .center(Length::Fill),
-            )
-            .padding(0)
-            .width(32)
-            .height(32)
-            .on_press(Message::Bar(event))
-            .style(lit_style(Some(theme.wash(0.06)), theme.wash(0.12), 8.0)),
-            controls::tip(theme, backcord_iced_kit::i18n::tr(label)),
-            tooltip::Position::Bottom,
-        )
-        .gap(4)
+        inbox_tool(app, icon, backcord_iced_kit::i18n::tr(label), event)
     };
     let mut top = row![container(names).width(Length::Fill).clip(true)]
         .spacing(8)
@@ -1975,9 +1965,12 @@ fn inbox_message_to<'a>(
     }
     if message.files > 0 {
         words = words.push(
-            text(format!("📎 {} allegati", message.files))
-                .size(12)
-                .color(theme.muted),
+            text(backcord_iced_kit::i18n::t(format!(
+                "📎 {} attachments",
+                message.files
+            )))
+            .size(12)
+            .color(theme.muted),
         );
     }
     let line = row![

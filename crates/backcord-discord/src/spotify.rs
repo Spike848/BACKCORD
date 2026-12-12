@@ -518,7 +518,14 @@ impl Watch {
     /// Plays the song of a Listen Along at the host's place, as Discord's
     /// client does: `PUT /me/player/play` with the song and `position_ms`.
     async fn listen_along(&mut self, along: &Along) -> Result<(), Failed> {
-        let Some(reply) = along.reply.lock().ok().and_then(|mut reply| reply.take()) else {
+        // One whose asker stopped waiting is over.
+        let Some(reply) = along
+            .reply
+            .lock()
+            .ok()
+            .and_then(|mut reply| reply.take())
+            .filter(|reply| !reply.is_closed())
+        else {
             return Ok(());
         };
         let id = along.uri.rsplit(':').next().unwrap_or_default();
@@ -591,6 +598,11 @@ impl Watch {
     }
 
     async fn listen(&mut self, socket: Socket, backoff: &mut Backoff) -> Result<(), Failed> {
+        // What was asked while there was no connection is out of date by
+        // now, a Listen Along or a press of the player's buttons: it goes
+        // rather than play a song or skip a few out of the blue.
+        self.controls = self.controls.resubscribe();
+        self.along = self.along.resubscribe();
         let (mut write, mut read) = socket.split();
         let ping_every = self.endpoints.ping;
         let mut pings = tokio::time::interval_at(Instant::now() + ping_every, ping_every);

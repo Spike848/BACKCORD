@@ -760,7 +760,7 @@ impl Settings {
             }
             Pref::Reactions(on) => {
                 prefs.reactions = Some(on);
-                cx.keep("reactions", on);
+                cx.keep("show_reactions", on);
                 cx.request(Request::Changed(Shown::Rows));
             }
             Pref::Spoilers(index) => {

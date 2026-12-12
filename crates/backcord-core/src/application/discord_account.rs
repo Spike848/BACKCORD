@@ -995,7 +995,7 @@ impl Application {
         // Posts that came to the forum on screen want their first messages.
         effects.extend(self.ask_starters());
         if emoji_changed {
-            effects.extend(self.prefetch_emoji());
+            effects.extend(self.cache_emoji_pictures());
         }
         effects.extend(self.prefetch_gifs());
         effects.extend(self.prefetch_server_icons());
@@ -1050,14 +1050,6 @@ impl Application {
         (!icons.is_empty()).then_some(Effect::Backend(Command::Discord(
             DiscordCommand::PrefetchPictures(icons),
         )))
-    }
-
-    /// Warms the account's custom emoji cache even if avatars or some emoji
-    /// were cached already. The URL set shared with the picker also catches
-    /// emoji added by a later snapshot without queuing the old ones again.
-    #[cfg(feature = "discord")]
-    fn prefetch_emoji(&mut self) -> Vec<Effect> {
-        self.cache_emoji_pictures()
     }
 
     /// Keeps the connected account's login to switch back to, as it connects

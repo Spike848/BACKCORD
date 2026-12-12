@@ -185,6 +185,17 @@ pub struct Overlay {
     counted: u64,
 }
 
+impl Overlay {
+    /// Closed, keeping the count of notifications: an Expire of one shown
+    /// before can't close a new one.
+    fn fresh(&self) -> Overlay {
+        Overlay {
+            counted: self.counted,
+            ..Overlay::default()
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Event {
     /// Toggle Overlay.
@@ -260,7 +271,7 @@ pub fn sync(app: &mut App) -> Task<Message> {
         (true, None) => open(app),
         (false, Some(id)) => {
             tracing::info!("the overlay closes");
-            app.overlay = Overlay::default();
+            app.overlay = app.overlay.fresh();
             window::close(id)
         }
         _ => Task::none(),
@@ -273,7 +284,7 @@ pub fn reopen(app: &mut App) -> Task<Message> {
         Some(id) => window::close(id),
         None => Task::none(),
     };
-    app.overlay = Overlay::default();
+    app.overlay = app.overlay.fresh();
     Task::batch([closing, sync(app)])
 }
 
@@ -309,7 +320,7 @@ fn open(app: &mut App) -> Task<Message> {
         hidden: false,
         locked: true,
         theme: Some(iced::Theme::custom(THEME, palette)),
-        ..Overlay::default()
+        ..app.overlay.fresh()
     };
     let main = app.shell.window;
     let focused = app.shell.focused;

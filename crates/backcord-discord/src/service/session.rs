@@ -500,9 +500,9 @@ impl Session<'_> {
                 () = self.status_lapses.as_mut(), if self.tracker.status_until.is_some() => {
                     self.status_lapsed().await
                 }
-                () = activity_changed(&mut self.shared.activity) => self.show_presence().await,
-                () = activity_changed(&mut self.shared.music) => self.show_presence().await,
-                () = flag_changed(&mut self.shared.game_running) => {
+                () = changed(&mut self.shared.activity) => self.show_presence().await,
+                () = changed(&mut self.shared.music) => self.show_presence().await,
+                () = changed(&mut self.shared.game_running) => {
                     self.show_game_running();
                     Ok(())
                 }
@@ -785,9 +785,12 @@ impl Session<'_> {
                 reply,
             } => {
                 // Discord answers at most 100 users per request; a reply
-                // waits for the first hundred.
+                // waits for the first hundred. Without one, the first hundred
+                // go with the rest.
                 let mut chunks = users.chunks(100);
-                if let (Some(reply), Some(users)) = (reply, chunks.next()) {
+                if let Some(reply) = reply
+                    && let Some(users) = chunks.next()
+                {
                     self.searches.members(gateway, &guild, users, reply).await?;
                 }
                 for users in chunks {
@@ -905,6 +908,17 @@ impl Session<'_> {
         // Anti Nickname Change: this account's nickname in the server before
         // a change to its member takes it in.
         let nick_before = self.nick_before(event, data);
+        // Risky automations: the voice channel a voice state's person was in
+        // before it, so who was already there isn't taken for a join.
+        let voice_before = (*event == Event::VoiceStateUpdate)
+            .then(|| {
+                let guild = data["guild_id"].as_str()?;
+                let user = data["user_id"].as_str()?;
+                self.tracker
+                    .voice_channel_of(guild, user)
+                    .map(str::to_owned)
+            })
+            .flatten();
         // New Server Settings: a server just joined, before the tracker
         // knows it.
         let new_server = (*event == Event::GuildCreate)
@@ -1076,7 +1090,7 @@ impl Session<'_> {
             super::auto_delete::note(data, &self.tracker.me);
         }
         // Risky automations weigh what came.
-        super::automate::note(&self.tracker, event, data);
+        super::automate::note(&self.tracker, event, data, voice_before.as_deref());
         // Giveaway Joiner and Channel Bridge too.
         super::mq9_auto::note(
             &self.tracker.me,
@@ -1282,16 +1296,10 @@ impl Session<'_> {
     }
 }
 
-/// A stopped activity bridge must not spin the session loop.
-async fn activity_changed(activity: &mut watch::Receiver<Option<Arc<Value>>>) {
-    if activity.changed().await.is_ok() {
-        return;
-    }
-    std::future::pending::<()>().await;
-}
-
-async fn flag_changed(flag: &mut watch::Receiver<bool>) {
-    if flag.changed().await.is_ok() {
+/// Waits for `value` to change. A stopped sender, such as an activity
+/// bridge's, must not spin the session loop.
+async fn changed<T>(value: &mut watch::Receiver<T>) {
+    if value.changed().await.is_ok() {
         return;
     }
     std::future::pending::<()>().await;
@@ -1330,13 +1338,12 @@ fn until(at: Option<u64>) -> Duration {
 
 /// How long until the custom status ends by itself; long when it doesn't.
 fn status_left(tracker: &Tracker) -> Duration {
-    tracker
-        .custom_status
-        .as_ref()
-        .and_then(|custom| custom.expires_at_ms)
-        .map_or(Duration::from_secs(86_400 * 365), |at| {
-            Duration::from_millis(at.saturating_sub(now_ms()))
-        })
+    until(
+        tracker
+            .custom_status
+            .as_ref()
+            .and_then(|custom| custom.expires_at_ms),
+    )
 }
 
 #[cfg(test)]

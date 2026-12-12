@@ -324,12 +324,9 @@ impl Application {
         if self.state.discord_online && !self.settings_sections(id).is_empty() {
             choices.push(MenuChoice::ServerSettings);
         }
-        if self.state.discord_online && self.state.discord_user.is_some() {
-            choices.push(MenuChoice::PrivacySettings);
-        }
         // One's own profile there, which anyone may change something of.
         if self.state.discord_online && self.state.discord_user.is_some() {
-            choices.push(MenuChoice::EditServerProfile);
+            choices.extend([MenuChoice::PrivacySettings, MenuChoice::EditServerProfile]);
         }
         if self.manages(id) {
             choices.extend([MenuChoice::CreateChannel, MenuChoice::CreateCategory]);

@@ -288,7 +288,7 @@ fn room(room: &backcord_core::chat::ChatRoom) -> Value {
 
 fn message(message: &backcord_core::chat::ChatMessage) -> Value {
     json!({"id": message.item, "author": message.author, "text": message.body,
-        "timestamp_ms": message.timestamp, "own": message.own, "edited": message.edited,
+        "timestamp_ms": message.timestamp.saturating_mul(1000), "own": message.own, "edited": message.edited,
         "bot": message.bot, "attachments": message.attachments.len()})
 }
 
@@ -497,6 +497,15 @@ mod tests {
         assert!(!same("abc", "ab"));
         assert_ne!(new_token(), new_token());
         assert_eq!(new_token().len(), 48);
+    }
+
+    #[test]
+    fn a_messages_time_is_given_in_milliseconds() {
+        let said = backcord_core::chat::ChatMessage {
+            timestamp: 1_765_000_000,
+            ..Default::default()
+        };
+        assert_eq!(message(&said)["timestamp_ms"], 1_765_000_000_000_u64);
     }
 
     #[test]

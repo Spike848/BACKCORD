@@ -224,9 +224,6 @@ pub fn command(
     let Some(command) = super::events::command(command, discord, events) else {
         return;
     };
-    let Some(command) = super::interactions::command(command, discord, events) else {
-        return;
-    };
     let Some(command) = super::app_commands::command(command, discord, events) else {
         return;
     };
@@ -1160,9 +1157,9 @@ fn forward(
     // Checked first, so a message too long to add isn't forwarded without it.
     if note
         .as_ref()
-        .is_some_and(|note| note.chars().count() > MAX_CHARS)
+        .is_some_and(|note| note.chars().count() > MAX_CHARS_NITRO)
     {
-        return fail("The message you added is over 2,000 characters.".into());
+        return fail("The message you added is over 4,000 characters.".into());
     }
     let (discord, events) = (discord.clone(), events.clone());
     let (source, place) = (

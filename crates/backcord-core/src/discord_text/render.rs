@@ -404,23 +404,7 @@ pub(super) async fn with_previews(
     found: &mut [ChatMessage],
 ) {
     use futures_util::StreamExt;
-    let mut wanted = Vec::new();
-    for (at, (message, found)) in messages.iter().zip(&*found).enumerate() {
-        let shown = message
-            .attachments
-            .iter()
-            .filter(|attachment| attachment.shown == Shown::Message);
-        wanted.extend(
-            shown
-                .zip(&found.attachments)
-                .enumerate()
-                .filter(|(_, (_, attachment))| attachment.image || attachment.video)
-                .filter_map(|(index, (attachment, _))| {
-                    Some((at, index, attachment.preview_url.clone()?))
-                })
-                .take(crate::chat::FOUND_PICTURES),
-        );
-    }
+    let wanted = wanted_previews(messages, found);
     let cached = |url: &str| {
         previews
             .lock()
@@ -449,6 +433,35 @@ pub(super) async fn with_previews(
         attachment.preview_failed = picture.is_none();
         attachment.preview = picture;
     }
+}
+
+/// The previews [`with_previews`] fetches, by message, attachment and
+/// address: of each message as [`found`] showed it, which Fake Nitro may
+/// have taken the pictures of links to emoji off.
+pub(super) fn wanted_previews(
+    messages: &[Message],
+    found: &[ChatMessage],
+) -> Vec<(usize, usize, String)> {
+    let mut wanted = Vec::new();
+    for (at, (message, found)) in messages.iter().zip(found).enumerate() {
+        let fake = crate::fake_nitro::shown_message(message);
+        let message = fake.as_ref().unwrap_or(message);
+        let shown = message
+            .attachments
+            .iter()
+            .filter(|attachment| attachment.shown == Shown::Message);
+        wanted.extend(
+            shown
+                .zip(&found.attachments)
+                .enumerate()
+                .filter(|(_, (_, attachment))| attachment.image || attachment.video)
+                .filter_map(|(index, (attachment, _))| {
+                    Some((at, index, attachment.preview_url.clone()?))
+                })
+                .take(crate::chat::FOUND_PICTURES),
+        );
+    }
+    wanted
 }
 
 /// A picture downloaded and decoded at the timeline's preview size.

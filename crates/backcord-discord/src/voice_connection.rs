@@ -164,20 +164,18 @@ pub(crate) async fn receive(ws: &mut Socket, seq: &mut Option<u64>) -> Result<In
                 return Ok(Incoming::Json(op, value["d"].clone()));
             }
             Message::Binary(bytes) => match binary(&bytes) {
-                Ok((number, event)) if bytes.len() > 2 => {
-                    // DAVE's MLS messages: their op and size, never their keys.
-                    crate::devtools::message(
-                        crate::devtools::Source::VoiceIn,
-                        crate::devtools::voice_op(bytes[2].into()),
-                        Some(number),
-                        Some(bytes[2].into()),
-                        bytes.len(),
-                        None,
-                    );
-                    *seq = Some(number);
-                    return Ok(Incoming::Dave(event));
-                }
                 Ok((number, event)) => {
+                    if let Some(&op) = bytes.get(2) {
+                        // DAVE's MLS messages: their op and size, never their keys.
+                        crate::devtools::message(
+                            crate::devtools::Source::VoiceIn,
+                            crate::devtools::voice_op(op.into()),
+                            Some(number),
+                            Some(op.into()),
+                            bytes.len(),
+                            None,
+                        );
+                    }
                     *seq = Some(number);
                     return Ok(Incoming::Dave(event));
                 }

@@ -938,10 +938,7 @@ fn date_pill<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     if timeline.at_end || timeline.scrolled_at.is_none() || timeline.messages.is_empty() {
         return None;
     }
-    let top = timeline.view_top();
-    let index = timeline.tops[1..]
-        .partition_point(|end| *end <= top)
-        .min(timeline.messages.len() - 1);
+    let (index, _) = timeline.top_row();
     let day = backcord_core::clock::day(timeline.messages[index].timestamp);
     if day.is_empty() {
         return None;

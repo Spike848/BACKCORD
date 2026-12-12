@@ -266,12 +266,16 @@ pub fn picture_allowed(url: &str) -> bool {
 /// Friend Tags' tags as written: separated by commas, lower case, without a
 /// leading `&`.
 pub fn parse_tags(written: &str) -> Vec<String> {
-    let mut tags: Vec<String> = written
+    let mut tags: Vec<String> = Vec::new();
+    for tag in written
         .split([',', ';'])
         .map(|tag| tag.trim().trim_start_matches('&').trim().to_lowercase())
-        .filter(|tag| !tag.is_empty())
-        .collect();
-    tags.dedup();
+    {
+        // Each once, where it's first written.
+        if !tag.is_empty() && !tags.contains(&tag) {
+            tags.push(tag);
+        }
+    }
     tags
 }
 
@@ -614,6 +618,7 @@ mod tests {
             parse_tags(" School, &Gaming ,, irl;"),
             ["school", "gaming", "irl"]
         );
+        assert_eq!(parse_tags("school, irl, &School"), ["school", "irl"]);
         assert!(parse_tags(" , ").is_empty());
     }
 

@@ -309,6 +309,22 @@ fn voice_joins_and_leaves_notify_as_switched_and_states_log() {
 }
 
 #[test]
+fn someone_added_while_in_voice_did_not_just_join() {
+    let names = |user: &str| format!("user{user}");
+    let settings = stalking(&[(Switch::EnableLogging, true)]);
+    let mut engine = settled();
+    // Stalking someone else first: "1" was in voice before being added.
+    engine.voice(&stalking(&[]), HashMap::new(), &names, 1);
+    engine.already_in_voice(in_voice(Some(lounge(&[]))));
+    assert_eq!(
+        engine.voice(&settings, in_voice(Some(lounge(&[]))), &names, 2),
+        Out::default()
+    );
+    let out = engine.voice(&settings, in_voice(None), &names, 3);
+    assert_eq!(words(&out), ["user1 left VC: Lounge from Test"]);
+}
+
+#[test]
 fn messages_log_only_while_logged_with_or_without_their_preview() {
     let engine = Engine::default();
     let long = "x".repeat(150);

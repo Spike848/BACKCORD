@@ -28,7 +28,8 @@ use crate::{
 
 mod layout;
 pub use layout::{
-    CORNER, Focus, Pip, Slot, Stage, fake_muted, share_status, shown_at, speaking, status, tiles,
+    CORNER, Focus, Pip, Slot, Stage, fake_muted, on_stage, share_status, shown_at, speaking,
+    status, tiles,
 };
 
 /// The room a voice channel's stage leaves for the line over it and the
@@ -46,12 +47,6 @@ pub fn voice_selected(app: &App) -> bool {
             .iter()
             .any(|room| &room.id == selected && room.voice && !room.direct)
     })
-}
-
-/// A voice channel is open: its call shows, with its chat beside it
-/// when that's open.
-pub fn voice_panel(app: &App) -> bool {
-    voice_selected(app)
 }
 
 /// The voice channel's chat is open beside its call, as Discord's chat
@@ -78,15 +73,13 @@ pub fn voice_here(app: &App) -> bool {
 /// The stage shows: its call is open, here or above a DM's messages,
 /// or full screen, in a window (closed to the tray, nothing shows).
 pub fn stage_shown(app: &App) -> bool {
-    app.shell.window.is_some()
-        && (voice_here(app) && (voice_panel(app) || crate::call::dm::dm_call(app).is_some())
-            || full_shown(app))
+    app.shell.window.is_some() && (theatre_room(app) || full_shown(app))
 }
 
 /// The call this account is in shows here, in its voice channel or its
 /// DM: it may go over the whole screen.
 pub fn theatre_room(app: &App) -> bool {
-    voice_here(app) && (voice_panel(app) || crate::call::dm::dm_call(app).is_some())
+    voice_here(app) && (voice_selected(app) || crate::call::dm::dm_call(app).is_some())
 }
 
 /// The call is over the whole screen, its tiles alone with its chat
@@ -99,7 +92,7 @@ pub fn theatre_shown(app: &App) -> bool {
 /// as beside its call, a DM's as its button opened it.
 pub fn theatre_chat(app: &App) -> bool {
     theatre_shown(app)
-        && if voice_panel(app) {
+        && if voice_selected(app) {
             voice_chat_shown(app)
         } else {
             app.call.theatre_chat
@@ -131,7 +124,7 @@ pub fn stage_size(app: &App) -> Size {
     let window_right = app.window.width - crate::free_layout::right_width(&app.layout);
     let (right, height) = if voice_chat_shown(app) {
         (window_right - voice_chat_width(app), below_header)
-    } else if voice_panel(app) {
+    } else if voice_selected(app) {
         (window_right, below_header)
     } else {
         // Above a DM's messages, beside its profile panel.
@@ -281,7 +274,7 @@ pub fn place_videos(app: &mut App) {
         let Slot::Person(index) = *slot else {
             continue;
         };
-        let person = &voice.participants[index];
+        let person = &on_stage(voice)[index];
         let Some(feed) = &person.video else {
             continue;
         };
@@ -484,7 +477,7 @@ pub fn theatre_view(app: &App) -> Option<Element<'_, Message>> {
         .selected_room()
         .is_some_and(|room| room.direct || room.voice_chat());
     if has_chat && !theatre_chat(app) && controls_awake(app) {
-        let open = if voice_panel(app) {
+        let open = if voice_selected(app) {
             Message::Side(crate::sidebar::Event::VoiceChat(true))
         } else {
             Message::Call(Event::TheatreChat(true))
@@ -562,7 +555,7 @@ fn voice_chat_view(app: &App) -> Element<'_, Message> {
             .icon_button(
                 Icon::X,
                 backcord_iced_kit::i18n::tr("Close chat"),
-                if voice_panel(app) {
+                if voice_selected(app) {
                     Message::Side(crate::sidebar::Event::VoiceChat(false))
                 } else {
                     Message::Call(Event::TheatreChat(false))
@@ -823,8 +816,8 @@ pub const CAMERA_LOADING: &str = "camera-loading";
 fn slot_key(voice: &voice::State, slot: Slot) -> String {
     match slot {
         Slot::OwnScreen => OWN_SCREEN.to_owned(),
-        Slot::Stream(index) => format!("stream:{}", voice.participants[index].id),
-        Slot::Person(index) => voice.participants[index].id.clone(),
+        Slot::Stream(index) => format!("stream:{}", on_stage(voice)[index].id),
+        Slot::Person(index) => on_stage(voice)[index].id.clone(),
     }
 }
 
@@ -835,7 +828,7 @@ fn ring(app: &App, slot: Slot) -> Option<(Color, Color)> {
     let Slot::Person(index) = slot else {
         return None;
     };
-    let person = &app.client.state().voice.participants[index];
+    let person = &on_stage(&app.client.state().voice)[index];
     (speaking(person) && !app.video.zoomed(&person.id)).then(|| {
         super::lights::colours(app.ctx(), &person.person, person.avatar.as_deref())
             .unwrap_or((app.theme.live, app.theme.live))
@@ -893,7 +886,7 @@ fn stage_tile(
             }
         }
         Slot::Stream(index) => {
-            let person = &voice.participants[index];
+            let person = &on_stage(voice)[index];
             let watched = watched_of(&person.id).is_some();
             right = Some(person.id.clone());
             let (content, ground) = if watched {
@@ -924,7 +917,7 @@ fn stage_tile(
             }
         }
         Slot::Person(index) => {
-            let person = &voice.participants[index];
+            let person = &on_stage(voice)[index];
             right = Some(person.id.clone());
             // Their camera, or their picture: their stream has a tile of
             // its own. A camera turned off here shows their picture, its
@@ -1138,10 +1131,7 @@ fn stage_tile(
         corner_buttons.push(tile::more_button(
             glass,
             backcord_iced_kit::i18n::tr("More Options"),
-            Message::Call(Event::PersonMore(
-                room,
-                voice.participants[index].id.clone(),
-            )),
+            Message::Call(Event::PersonMore(room, on_stage(voice)[index].id.clone())),
         ));
     }
     if large && pointed {

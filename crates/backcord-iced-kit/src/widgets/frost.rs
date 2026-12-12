@@ -35,6 +35,8 @@ pub struct Glass {
 type Shown = (Arc<Glass>, Rectangle, Size);
 
 static GLASS: Mutex<Option<Shown>> = Mutex::new(None);
+/// The panels' glass, the point it's cut round and the veil over it.
+type PanelGlass = (Arc<Glass>, (f32, f32), Color);
 thread_local! {
     /// The glass profile cards show, blurred as their own slider says: on
     /// the thread that makes the window's view and draws it, so each
@@ -43,7 +45,7 @@ thread_local! {
     /// The window's own panels' glass: the background blurred more than
     /// the window shows it, the point it's cut round (0 to 1 across and
     /// down) and the veil over it, as the window's.
-    static PANEL_GLASS: RefCell<Option<(Arc<Glass>, (f32, f32), Color)>> =
+    static PANEL_GLASS: RefCell<Option<PanelGlass>> =
         const { RefCell::new(None) };
     /// Where the window drew its background last ([`Frost::area`]).
     static AREA: Cell<Option<Rectangle>> = const { Cell::new(None) };

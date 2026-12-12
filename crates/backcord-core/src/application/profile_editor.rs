@@ -328,7 +328,7 @@ impl ProfileEditor {
         ]
         .into_iter()
         .find(|(_, text, kept, limit)| {
-            text.chars().count() > *limit && kept.is_none_or(|kept| text.trim() != kept.as_str())
+            text.chars().count() > *limit && kept.is_none_or(|kept| text.trim() != kept.trim())
         })
         .map(|(field, ..)| field)
     }
@@ -339,9 +339,11 @@ impl ProfileEditor {
             return None;
         }
         let profile = self.profile.as_ref()?;
+        // Spaces or lines at the edges, which Discord may have kept, change
+        // nothing: what's saved goes without them.
         let text = |field: ProfileText, written: &str, kept: &str| {
             let written = written.trim();
-            (self.may_write(field) && written != kept).then(|| written.to_owned())
+            (self.may_write(field) && written != kept.trim()).then(|| written.to_owned())
         };
         let picture = |kind: ProfilePicture, edit: &PictureEdit, kept: &Option<String>| {
             let change = match edit {

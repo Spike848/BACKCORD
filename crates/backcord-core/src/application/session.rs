@@ -90,6 +90,9 @@ impl Application {
             Command::Recover(_) | Command::RefreshTrust | Command::Logout => {
                 self.state.busy = false;
             }
+            Command::Discord(DiscordCommand::DeleteAll { place }) => {
+                self.deleted_all(place.clone(), 0, true, Some(STOPPED.into()));
+            }
             Command::Discord(DiscordCommand::PurgeSent { .. }) => {
                 self.purged_sent(0, 0, true, Some(STOPPED.into()));
             }
@@ -103,6 +106,7 @@ impl Application {
     /// Ends what dialogs wait for once no answer can come: sending a friend
     /// request, saving the custom status and fetching a profile fail.
     fn stop_waiting(&mut self) {
+        self.state.security.answer_owed = false;
         if let Some(dialog) = self
             .state
             .add_friend
@@ -140,23 +144,45 @@ impl Application {
         self.state.online = false;
         self.state.sending = None;
         self.state.loading_history = false;
+        // Cancella tutto and Backy Scanner's purge get no more word.
+        self.stop_deleting();
         self.stop_waiting();
         if self.state.account.is_some() && (self.state.notice.is_none() || was_busy) {
             self.state.notice = Some(STOPPED.into());
         }
     }
 
+    /// Starts over, signed out or for another account. What the window
+    /// told as it opened, from `layout.json` (`Layout::actions`), is this
+    /// device's and stays: the window doesn't tell it again, and it saves
+    /// back what it reads here, so the DM list's folders would be lost.
     pub(super) fn reset(&mut self) {
-        let selection_version = self.state.selection_version.wrapping_add(1);
-        let reset_version = self.state.reset_version.wrapping_add(1);
-        let people_changes = self.state.people_changes.wrapping_add(1);
-        let reaction_uses = std::mem::take(&mut self.reaction_uses);
-        let pinned = std::mem::take(&mut self.state.pinned);
-        *self = Self::default();
-        self.reaction_uses = reaction_uses;
-        self.state.pinned = pinned;
-        self.state.selection_version = selection_version;
-        self.state.reset_version = reset_version;
-        self.state.people_changes = people_changes;
+        let was = std::mem::take(self);
+        self.reaction_uses = was.reaction_uses;
+        let (state, kept) = (&mut self.state, was.state);
+        state.selection_version = kept.selection_version.wrapping_add(1);
+        state.reset_version = kept.reset_version.wrapping_add(1);
+        state.people_changes = kept.people_changes.wrapping_add(1);
+        state.pinned = kept.pinned;
+        state.dm_folders = kept.dm_folders;
+        state.profile_panel = kept.profile_panel;
+        state.hide_blocked = kept.hide_blocked;
+        state.skip_call_prompt = kept.skip_call_prompt;
+        state.skip_switch_prompt = kept.skip_switch_prompt;
+        state.activity_cards_hidden = kept.activity_cards_hidden;
+        state.show_hidden_channels = kept.show_hidden_channels;
+        state.sync_discord_reads = kept.sync_discord_reads;
+        state.reply_ping = kept.reply_ping;
+        state.cosmetics = kept.cosmetics;
+        state.strip_tracking = kept.strip_tracking;
+        state.status_while_playing = kept.status_while_playing;
+        state.hide_nameplates = kept.hide_nameplates;
+        state.anti_disconnect = kept.anti_disconnect;
+        state.auto_unmute = kept.auto_unmute;
+        state.auto_voice_status = kept.auto_voice_status;
+        state.anti_group_call = kept.anti_group_call;
+        state.hide_message_links = kept.hide_message_links;
+        state.badge_spoofer = kept.badge_spoofer;
+        state.voice_tuning = kept.voice_tuning;
     }
 }

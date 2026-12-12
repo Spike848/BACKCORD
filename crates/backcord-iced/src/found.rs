@@ -60,7 +60,9 @@ pub fn found_marked(
         crate::theme::rgb(app.theme.mention),
         crate::theme::rgb(app.theme.text),
         crate::theme::rgb(app.theme.muted),
-        |spoiler| spoilers || revealed.contains(&format!("{}/{spoiler}", message.item)),
+        |spoiler| {
+            spoilers || revealed.contains(&crate::timeline::spoiler_key(&message.item, spoiler))
+        },
     );
     crate::markdown::highlight(&mut body.body, words);
     let now = backcord_core::clock::now_ms() / 1000;

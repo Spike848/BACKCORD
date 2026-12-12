@@ -2041,10 +2041,7 @@ fn search_closed(
                         id: message.id.clone(),
                         author: message.author.clone(),
                         content: message.content.clone(),
-                        at: message
-                            .id
-                            .parse::<u64>()
-                            .map_or(0, |id| (id >> 22) + 1_420_070_400_000),
+                        at: backcord_discord::message::snowflake_ms(&message.id),
                     })
                     .collect(),
                 Ok(_) => Vec::new(),
@@ -3150,6 +3147,32 @@ fn inbox(
     });
 }
 
+/// The picture an inbox row shows, its first image not a spoiler, and how
+/// many more files it carries: of those attached, not link previews or
+/// stickers.
+pub(super) fn inbox_files(
+    attachments: &[backcord_discord::message::Attachment],
+) -> (Option<(String, u32, u32)>, usize) {
+    let mut attached = attachments
+        .iter()
+        .filter(|file| file.shown == backcord_discord::message::Shown::Message);
+    let files = attached.clone().count();
+    let picture = attached
+        .find(|file| file.image && !file.spoiler)
+        .map(|file| {
+            let (width, height) = file.dimensions.unwrap_or((400, 300));
+            (
+                file.preview_url
+                    .clone()
+                    .unwrap_or_else(|| file.url.to_string()),
+                width,
+                height,
+            )
+        });
+    let more = files - usize::from(picture.is_some());
+    (picture, more)
+}
+
 /// A message as the inbox shows it, in `room` or the room of its channel.
 pub(super) fn inbox_message(
     discord: &Discord,
@@ -3170,21 +3193,7 @@ pub(super) fn inbox_message(
         .or_else(|| value["author"]["global_name"].as_str())
         .unwrap_or(&message.author)
         .to_owned();
-    let picture = message
-        .attachments
-        .iter()
-        .find(|file| file.image && !file.spoiler)
-        .map(|file| {
-            let (width, height) = file.dimensions.unwrap_or((400, 300));
-            (
-                file.preview_url
-                    .clone()
-                    .unwrap_or_else(|| file.url.to_string()),
-                width,
-                height,
-            )
-        });
-    let files = message.attachments.len() - usize::from(picture.is_some());
+    let (picture, files) = inbox_files(&message.attachments);
     let mut text = written_out(&message.content, value);
     if text.is_empty()
         && let Some(embed) = value["embeds"].as_array().and_then(|embeds| embeds.first())

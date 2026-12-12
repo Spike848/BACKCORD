@@ -279,20 +279,6 @@ pub fn sync(app: &mut App) -> Task<Message> {
 
 // Anime and Manga Search.
 
-/// `words` as a query's value in an address.
-fn encoded(words: &str) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::with_capacity(words.len());
-    for byte in words.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
-            out.push(char::from(byte));
-        } else {
-            write!(out, "%{byte:02X}").ok();
-        }
-    }
-    out
-}
-
 /// Where a search is asked: Kitsu's API, or Jikan's, which reads
 /// MyAnimeList without a key.
 pub fn anime_address(kind: Kind, mal: bool, query: &str) -> String {
@@ -300,7 +286,7 @@ pub fn anime_address(kind: Kind, mal: bool, query: &str) -> String {
         Kind::Anime => "anime",
         Kind::Manga => "manga",
     };
-    let query = encoded(query);
+    let query = crate::browser::url_part(query);
     if mal {
         format!("https://api.jikan.moe/v4/{what}?q={query}&limit={ANIME_MOST}&sfw=true")
     } else {

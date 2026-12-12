@@ -1641,7 +1641,8 @@ async fn receiving(
                     }
                     continue;
                 }
-                let held = if streamer.rtx.is_some() && Some(packet.ssrc) == streamer.rtx {
+                let resent = Some(packet.ssrc) == streamer.rtx;
+                let held = if resent {
                     received.resent += 1;
                     match streamer.video.and_then(|video| rtp::Held::unwrap_rtx(&packet, video)) {
                         Some(held) => held,
@@ -1673,7 +1674,6 @@ async fn receiving(
                 if video.assembler.codec() != codec {
                     video.assembler = Assembler::new(codec);
                 }
-                let resent = Some(packet.ssrc) == streamer.rtx;
                 let now = std::time::Instant::now();
                 inbound.packet(now, held.timestamp, held.payload.len(), resent);
                 match video.reorder.insert(held, now) {

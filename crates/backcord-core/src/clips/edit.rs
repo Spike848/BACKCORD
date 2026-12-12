@@ -119,6 +119,16 @@ impl Clip {
         (shown, key)
     }
 
+    /// The pictures from the keyframe at or before `start` up to the first
+    /// shown at or after `end` (milliseconds), that one left out.
+    fn part(&self, start: u64, end: u64) -> (usize, usize) {
+        let (_, key) = self.pictures_at(start);
+        let stop = (key..self.movie.samples.len())
+            .find(|&index| self.movie.ms_at(index) >= end)
+            .unwrap_or(self.movie.samples.len());
+        (key, stop)
+    }
+
     /// A picture of the clip at `ms` as the edit shows it (its crop and
     /// overlays), at most `widest` pixels wide, as RGBA.
     pub fn preview(&self, edit: &Edit, ms: u64, widest: u32) -> Result<(u32, u32, Vec<u8>)> {
@@ -195,10 +205,7 @@ impl Clip {
         let keep: Vec<usize> = (0..self.movie.audio.len())
             .filter(|index| !edit.muted.contains(index))
             .collect();
-        let (_, key) = self.pictures_at(edit.start_ms);
-        let stop = (key..self.movie.samples.len())
-            .find(|&index| self.movie.ms_at(index) >= end)
-            .unwrap_or(self.movie.samples.len());
+        let (key, stop) = self.part(edit.start_ms, end);
         if stop <= key {
             bail!("The clip has nothing between its start and end");
         }
@@ -207,37 +214,21 @@ impl Clip {
         };
         std::fs::create_dir_all(folder)
             .with_context(|| format!("could not make {}", folder.display()))?;
-        let partial = to.with_extension("mp4.part");
-        let file = std::fs::File::create(&partial)
-            .with_context(|| format!("could not write {}", partial.display()))?;
-        let mut out = std::io::BufWriter::new(file);
-        let written = if edit.redraws() {
-            self.redrawn(edit, (edit.start_ms, end), &keep)
-                .and_then(|taken| super::mp4::write(&taken, &mut out))
-        } else {
-            self.movie.write_cut(key..stop, &keep, &mut out)
-        }
-        .and_then(|()| {
-            use std::io::Write;
-            out.flush()?;
-            Ok(())
-        });
-        drop(out);
-        if let Err(error) = written {
-            let _ = std::fs::remove_file(&partial);
-            return Err(error);
-        }
-        std::fs::rename(&partial, to).with_context(|| format!("could not write {}", to.display()))
+        super::write_with(to, |out| {
+            if edit.redraws() {
+                self.redrawn(edit, (edit.start_ms, end), &keep)
+                    .and_then(|taken| super::mp4::write(&taken, out))
+            } else {
+                self.movie.write_cut(key..stop, &keep, out)
+            }
+        })
     }
 
     /// The part from `start` to `end` (milliseconds), drawn as `edit`
     /// says and encoded again as H264.
     fn redrawn(&self, edit: &Edit, (start, end): (u64, u64), keep: &[usize]) -> Result<Taken> {
         use crate::encode::{Colours, Effort, Encoder};
-        let (_, key) = self.pictures_at(start);
-        let stop = (key..self.movie.samples.len())
-            .find(|&index| self.movie.ms_at(index) >= end)
-            .unwrap_or(self.movie.samples.len());
+        let (key, stop) = self.part(start, end);
         let (width, height) = self.size();
         let (cropped_width, cropped_height, _) = cropped(&[], width, height, edit.crop);
         let (out_width, out_height) = (cropped_width & !1, cropped_height & !1);
@@ -255,7 +246,9 @@ impl Clip {
             kbps,
             Effort::Light,
             false,
-            Colours::Bt601,
+            // As a stream's, so the editor and players decode it as they
+            // decode the clips made from one.
+            Colours::of_stream(out_height),
         )?;
         let colours = Colours::of_stream(height);
         let base = Instant::now();
@@ -430,28 +423,19 @@ fn lay(rgba: &mut [u8], width: u32, height: u32, overlay: &Overlay) {
         / u64::from(overlay.width))
     .max(1) as u32)
         .min(height * 2);
-    let source: Arc<[u8]> = if overlay.width > shown_width * 2 {
-        // Much larger than it shows: averaged down first, so it doesn't alias.
-        let half = overlay.width.div_ceil(shown_width * 2).max(2);
-        let (w, h) = (overlay.width / half, overlay.height / half);
-        shrunk(
-            &overlay.rgba,
-            (overlay.width, overlay.height),
-            (w.max(1), h.max(1)),
-        )
-        .into()
-    } else {
-        overlay.rgba.clone()
-    };
-    let (source_width, source_height) = if overlay.width > shown_width * 2 {
-        let half = overlay.width.div_ceil(shown_width * 2).max(2);
-        (
-            (overlay.width / half).max(1),
-            (overlay.height / half).max(1),
-        )
-    } else {
-        (overlay.width, overlay.height)
-    };
+    let (source, source_width, source_height): (Arc<[u8]>, u32, u32) =
+        if overlay.width > shown_width * 2 {
+            // Much larger than it shows: averaged down first, so it doesn't alias.
+            let half = overlay.width.div_ceil(shown_width * 2).max(2);
+            let (w, h) = (
+                (overlay.width / half).max(1),
+                (overlay.height / half).max(1),
+            );
+            let small = shrunk(&overlay.rgba, (overlay.width, overlay.height), (w, h));
+            (small.into(), w, h)
+        } else {
+            (overlay.rgba.clone(), overlay.width, overlay.height)
+        };
     let left = (overlay.x * width as f32 - shown_width as f32 / 2.0).round() as i64;
     let top = (overlay.y * height as f32 - shown_height as f32 / 2.0).round() as i64;
     for dy in 0..shown_height {

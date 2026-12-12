@@ -57,7 +57,8 @@ fn says(app: &mut App, item: &str, body: &str) -> String {
         message.id = item.to_owned();
         message.body = body.to_owned();
         message.own = false;
-        message.sender = "Riley".into();
+        message.author = "Riley".into();
+        message.sender = "discord:61".into();
         message.reply = None;
         message.attachments = Vec::new();
         message.reactions = Vec::new();

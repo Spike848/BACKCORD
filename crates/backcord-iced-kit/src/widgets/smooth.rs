@@ -73,7 +73,6 @@ pub fn scroll_view<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> ScrollView<
             .direction(scrollable::Direction::Vertical(no_bar())),
         smooth: Smooth {
             across: false,
-            down: true,
             anchored: false,
             bar: Some(Scroller::default()),
             held: None,
@@ -170,7 +169,6 @@ impl<'a, M> ScrollView<'a, M> {
     /// Scrolls across, not down.
     pub fn across(mut self) -> Self {
         self.smooth.across = true;
-        self.smooth.down = false;
         self.inner = self
             .inner
             .direction(scrollable::Direction::Horizontal(no_bar()));
@@ -194,8 +192,8 @@ impl<'a, M: 'a> From<ScrollView<'a, M>> for Element<'a, M> {
 
 /// Round a scrollable: its motion.
 struct Smooth {
+    /// Scrolls across; else down.
     across: bool,
-    down: bool,
     /// Held to its foot, so iced counts its offset from there.
     anchored: bool,
     /// Its bar's inks; `None` for a list without one.
@@ -364,7 +362,7 @@ impl Smooth {
         let iced::Event::Mouse(event) = event else {
             return false;
         };
-        let tracks = |rooms| bar::tracks(at.bounds, rooms, self.down, self.across);
+        let tracks = |rooms| bar::tracks(at.bounds, rooms, !self.across, self.across);
         let pointer = at.cursor.position_over(at.bounds);
         let mut taken = false;
         match event {
@@ -385,11 +383,15 @@ impl Smooth {
                     taken = true;
                 }
             }
-            mouse::Event::CursorMoved { position } if state.bar.held.is_some() => {
+            mouse::Event::CursorMoved { .. } if state.bar.held.is_some() => {
                 // What the list holds may have grown since the press.
                 let rooms = self.rooms(child);
                 state.bar.rooms = rooms;
-                let by = state.bar.drag(*position, &tracks(rooms));
+                // The pointer in the space the press took it in, not the
+                // window's, off the list too.
+                let by = at.cursor.land().position().map_or(Vector::ZERO, |pointer| {
+                    state.bar.drag(pointer, &tracks(rooms))
+                });
                 self.move_by(child, by);
                 shell.capture_event();
                 shell.request_redraw();
@@ -517,7 +519,7 @@ impl<M> Hooks<M> for Smooth {
         let Some(scroller) = self.bar else {
             return;
         };
-        let tracks = bar::tracks(at.bounds, state.bar.rooms, self.down, self.across);
+        let tracks = bar::tracks(at.bounds, state.bar.rooms, !self.across, self.across);
         let Some(shown) = at.bounds.intersection(&at.viewport) else {
             return;
         };
@@ -610,7 +612,7 @@ impl Operation for Drive<'_> {
                 bounds.width,
             ),
             y: room(
-                self.smooth.down,
+                !self.smooth.across,
                 translation.y,
                 content.height,
                 bounds.height,

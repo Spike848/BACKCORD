@@ -61,14 +61,21 @@ struct Stats {
 thread_local! {
     /// The last summary, as DevTools' Performance section shows it.
     static LAST: RefCell<Vec<(&'static str, String)>> = const { RefCell::new(Vec::new()) };
-    static STATS: RefCell<Stats> = RefCell::new(Stats {
-        since: Instant::now(),
-        view: Phase::default(),
-        layout: Phase::default(),
-        update: Phase::default(),
-        draw: Phase::default(),
-        fit: Phase::default(),
-    });
+    static STATS: RefCell<Stats> = RefCell::new(Stats::fresh());
+}
+
+impl Stats {
+    /// Nothing measured yet, from now.
+    fn fresh() -> Self {
+        Stats {
+            since: Instant::now(),
+            view: Phase::default(),
+            layout: Phase::default(),
+            update: Phase::default(),
+            draw: Phase::default(),
+            fit: Phase::default(),
+        }
+    }
 }
 
 fn note(phase: impl FnOnce(&mut Stats) -> &mut Phase, took: Duration) {
@@ -105,14 +112,7 @@ fn note(phase: impl FnOnce(&mut Stats) -> &mut Phase, took: Duration) {
             stats.fit.said(),
             late,
         );
-        *stats = Stats {
-            since: Instant::now(),
-            view: Phase::default(),
-            layout: Phase::default(),
-            update: Phase::default(),
-            draw: Phase::default(),
-            fit: Phase::default(),
-        };
+        *stats = Stats::fresh();
     });
 }
 

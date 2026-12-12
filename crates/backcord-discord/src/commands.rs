@@ -430,8 +430,8 @@ impl CommandIndex {
             return false;
         }
         let installs = command.integration_types.as_deref();
-        if place.permissions == permission::ALL
-            || place.permissions & permission::ADMINISTRATOR != 0
+        // `permission::ALL` has the administrator's bit too.
+        if place.permissions & permission::ADMINISTRATOR != 0
             || (command.user_installed
                 && installs.is_some_and(|types| types.contains(&USER_INSTALL)))
         {
@@ -663,6 +663,11 @@ impl Kept {
                 anyhow!("Discord didn't list the commands. Try again in a moment.")
             });
         }
+        // Up to date from here: an update while it's fetched marks it out
+        // of date again, for the next use, as the list may predate it.
+        if let Some(slot) = self.slots().iter_mut().find(|slot| slot.owner == owner) {
+            slot.stale = false;
+        }
         let mut fetched = Ok(None);
         for tries in 0..BUILDING_TRIES {
             if tries > 0 {
@@ -688,7 +693,6 @@ impl Kept {
                         .iter()
                         .filter_map(|app| app.bot_id.clone())
                         .collect();
-                    slot.stale = false;
                     slot.failed = None;
                 }
                 *index = Some(fresh.clone());
@@ -697,6 +701,8 @@ impl Kept {
             Err(error) => {
                 if let Some(slot) = slot {
                     slot.failed = Some(Instant::now());
+                    // What's kept, if anything, is still out of date.
+                    slot.stale = true;
                 }
                 index.clone().ok_or(error)
             }
@@ -1063,6 +1069,28 @@ mod tests {
         kept.mark(&Stale::All);
         kept.get(owner("1"), None, &mut fetch).await.unwrap();
         assert_eq!(asked.get(), 5);
+    }
+
+    #[tokio::test]
+    async fn an_update_while_an_index_is_fetched_fetches_it_again() {
+        let kept = Kept::default();
+        let asked = std::cell::Cell::new(0);
+        let mut fetch = |_: String| {
+            asked.set(asked.get() + 1);
+            if asked.get() == 1 {
+                // A bot added while the first list is on its way.
+                kept.mark(&Stale::Guild {
+                    guild: "1".into(),
+                    version: Some("2".into()),
+                });
+            }
+            async { Ok(Some(served("1"))) }
+        };
+        kept.get(owner("1"), None, &mut fetch).await.unwrap();
+        kept.get(owner("1"), None, &mut fetch).await.unwrap();
+        assert_eq!(asked.get(), 2, "the update isn't lost");
+        kept.get(owner("1"), None, &mut fetch).await.unwrap();
+        assert_eq!(asked.get(), 2);
     }
 
     #[tokio::test]

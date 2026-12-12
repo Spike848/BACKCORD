@@ -143,11 +143,12 @@ impl<M> Widget<M, Theme, Renderer> for Zoomed<'_, M> {
                     shell.capture_event();
                 }
             }
-            iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
-                let Some(from) = state.pressed else {
+            iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                // In the space the press was taken in, not the window's.
+                let (Some(from), Some(position)) = (state.pressed, cursor.land().position()) else {
                     return;
                 };
-                let moved = *position - from;
+                let moved = position - from;
                 if !state.dragged && moved.x.hypot(moved.y) > CLICK_SLOP {
                     state.dragged = true;
                 }

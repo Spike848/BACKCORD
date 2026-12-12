@@ -280,10 +280,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 fn now() -> u32 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|since| since.as_secs().min(u64::from(u32::MAX)) as u32)
-        .unwrap_or_default()
+    seconds(SystemTime::now())
 }
 
 fn seconds(time: SystemTime) -> u32 {
@@ -668,17 +665,21 @@ impl Media {
         lock(&self.index).ready
     }
 
-    /// Deletes every picture kept, those kept before too. The folder is
-    /// moved aside at once and deleted on a thread of its own, so a large
-    /// cache doesn't hold up the window.
-    pub(crate) fn clear(&self) {
+    /// Empties the index, which stays read.
+    fn empty_index(&self) {
         let mut index = lock(&self.index);
         let ready = index.ready;
         *index = Index {
             ready,
             ..Index::default()
         };
-        drop(index);
+    }
+
+    /// Deletes every picture kept, those kept before too. The folder is
+    /// moved aside at once and deleted on a thread of its own, so a large
+    /// cache doesn't hold up the window.
+    pub(crate) fn clear(&self) {
+        self.empty_index();
         let aside = self.root.with_extension(format!("wiped-{}", now()));
         let moved = std::fs::rename(&self.root, &aside).is_ok();
         // The budget stays chosen.
@@ -700,13 +701,7 @@ impl Media {
     /// Deletes every picture kept, at once, as unlinking does; the budget
     /// chosen stays.
     pub(crate) fn forget_all(&self) {
-        let mut index = lock(&self.index);
-        let ready = index.ready;
-        *index = Index {
-            ready,
-            ..Index::default()
-        };
-        drop(index);
+        self.empty_index();
         *lock(&self.login) = None;
         self.legacy_bytes.store(0, Ordering::Relaxed);
         match std::fs::remove_dir_all(&self.root) {

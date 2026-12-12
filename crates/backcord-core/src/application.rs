@@ -3839,6 +3839,9 @@ pub struct Application {
     /// The composer text of the message being sent, which `Event::SendResult` clears
     /// once sent; the backend has it with its mentions in the network's form.
     sent_draft: Option<String>,
+    /// It went as the reply the composer held, which `Event::SendResult`
+    /// lets go once sent; a message sent beside the composer leaves it.
+    sent_reply: bool,
     /// Until when [`Action::SendHeld`] holds back the message it sends.
     send_hold: Option<std::time::SystemTime>,
     /// How many parts of it are still to be answered for: more than one
@@ -6462,22 +6465,14 @@ impl Application {
                     return vec![];
                 }
                 self.state.hide_blocked = hide;
-                let all = match self.with_blocked.take() {
-                    Some((all, shown)) if Arc::ptr_eq(&shown, &self.state.messages) => all,
-                    _ => self.state.messages.clone(),
-                };
-                self.state.messages = self.without_blocked(all);
+                self.refilter_blocked();
                 vec![]
             }
             Action::SetPictureFrom { item, index, kind } => {
                 self.set_picture_from(item, index, kind)
             }
             Action::RefilterHidden => {
-                let all = match self.with_blocked.take() {
-                    Some((all, shown)) if Arc::ptr_eq(&shown, &self.state.messages) => all,
-                    _ => self.state.messages.clone(),
-                };
-                self.state.messages = self.without_blocked(all);
+                self.refilter_blocked();
                 vec![]
             }
             Action::ShowHiddenChannels(shown) => {
@@ -6545,6 +6540,16 @@ impl Application {
                 voice::Command::Deafen(true)
             }),
         }
+    }
+
+    /// The timeline shown filtered again, from the whole one kept aside
+    /// while it's the one shown.
+    fn refilter_blocked(&mut self) {
+        let all = match self.with_blocked.take() {
+            Some((all, shown)) if Arc::ptr_eq(&shown, &self.state.messages) => all,
+            _ => self.state.messages.clone(),
+        };
+        self.state.messages = self.without_blocked(all);
     }
 
     /// `messages` as the timeline shows them: without those from people
@@ -7253,7 +7258,7 @@ impl Application {
                 server,
                 searched,
                 result,
-            } => self.bans_loaded(server, searched, result),
+            } => return self.bans_loaded(server, searched, result),
             Event::Unbanned {
                 server,
                 user,
@@ -7618,7 +7623,9 @@ impl Application {
                         if let Some(staged) = self.state.staged.get_mut(&room) {
                             staged.retain(|file| !files.contains(&file.path));
                         }
-                        if matches!(self.state.compose.get(&room), Some(Compose::Reply { .. })) {
+                        if std::mem::take(&mut self.sent_reply)
+                            && matches!(self.state.compose.get(&room), Some(Compose::Reply { .. }))
+                        {
                             self.state.compose.remove(&room);
                         }
                         self.state.notice = None;

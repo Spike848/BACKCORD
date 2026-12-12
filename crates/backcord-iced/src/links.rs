@@ -21,7 +21,9 @@ pub const COPY_LINK: &str = "backcord:copy/";
 /// web address opens in the browser (a masked one once asked).
 pub fn follow_link(app: &mut App, link: &str, at: iced::Point) -> Task<Message> {
     if let Some((item, index)) = backcord_core::spoiler::target(link) {
-        app.timeline.revealed.insert(format!("{item}/{index}"));
+        app.timeline
+            .revealed
+            .insert(crate::timeline::spoiler_key(item, index));
         let found = |messages: &Messages| messages.iter().position(|message| message.item == item);
         if let Some(row) = found(&app.timeline.messages)
             && let Some(body) = crate::timeline::body_for(app, row)

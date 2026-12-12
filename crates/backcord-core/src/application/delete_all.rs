@@ -145,6 +145,21 @@ impl Application {
         ))]
     }
 
+    /// Ends every deletion going on, as no word of them can come: the
+    /// backend stopped.
+    pub(super) fn stop_deleting(&mut self) {
+        let places: Vec<String> = self
+            .state
+            .deleting_all
+            .iter()
+            .map(|going| going.place.clone())
+            .collect();
+        for place in places {
+            self.deleted_all(place, 0, true, Some(STOPPED.into()));
+        }
+        self.purged_sent(0, 0, true, Some(STOPPED.into()));
+    }
+
     pub(super) fn deleted_all(
         &mut self,
         place: String,

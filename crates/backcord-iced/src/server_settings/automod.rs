@@ -507,7 +507,7 @@ impl<'a> View<'a> {
             .into_iter()
             .map(|role| (role.id, role.name))
             .collect();
-        let mut channels = self.cx.app.settings_channels(&core.server, false);
+        let mut channels = self.cx.app.settings_text_channels(&core.server);
         channels.extend(self.cx.app.settings_channels(&core.server, true));
         let mut parts = vec![form::heading(
             theme,

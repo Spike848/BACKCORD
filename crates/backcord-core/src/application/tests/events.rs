@@ -251,6 +251,28 @@ fn a_host_is_told_their_event_is_coming_and_starts_it_from_there() {
 }
 
 #[test]
+fn switching_calls_from_an_event_under_way_leaves_at_once() {
+    let mut app = hosting(true);
+    app.state.voice.phase = crate::voice::Phase::Connected;
+    app.state.voice.room = Some("discord:10:15".into());
+    let other = Arc::new(ChatRoom {
+        id: "discord:10:16".into(),
+        voice: true,
+        ..(*app.state.rooms[0]).clone()
+    });
+    app.state.rooms.push(other);
+    app.state.switch_voice = Some("discord:10:16".into());
+    assert!(matches!(
+        app.dispatch(Action::ConfirmVoiceSwitch).as_slice(),
+        [
+            Effect::Backend(Command::Voice(crate::voice::Command::Leave)),
+            Effect::Backend(Command::Voice(crate::voice::Command::Join(room))),
+        ] if room == "discord:10:16"
+    ));
+    assert!(app.state.end_event.is_none(), "nothing asked");
+}
+
+#[test]
 fn a_host_leaving_their_event_under_way_is_asked_whether_to_end_it() {
     let mut app = hosting(true);
     app.state.voice.phase = crate::voice::Phase::Connected;

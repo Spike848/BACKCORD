@@ -102,7 +102,7 @@ pub fn animalese(text: &str, pitch: f32) -> Vec<i16> {
             break;
         }
         let lower = c.to_ascii_lowercase();
-        if lower.is_ascii_alphabetic() || c.is_alphabetic() {
+        if c.is_alphabetic() {
             letters += 1;
             let index = if lower.is_ascii_alphabetic() {
                 (lower as u8 - b'a') as f32

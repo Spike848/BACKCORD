@@ -333,10 +333,7 @@ impl Camera {
             return Self::virtual_camera(&file, size, sink);
         }
         let devices = list();
-        let device = match id {
-            Some(id) => devices.iter().find(|device| device.id == id),
-            None => devices.first(),
-        };
+        let device = id.and_then(|id| devices.iter().find(|device| device.id == id));
         let Some(device) = device.or_else(|| devices.first()) else {
             bail!("No camera found. Connect one and try again.");
         };

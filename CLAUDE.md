@@ -16,7 +16,7 @@ Every cargo command runs inside the dev shell: `nix develop path:./nix --command
 - **Full check before the last commit:** `scripts/check --fast`. Add `--matrix` when code shared with Matrix changes.
 - **Discord service tests:** `scripts/test-fake-discord [FILTER]`. They run against `testing/fake_discord.ts`, and `scripts/check` doesn't run them.
 - **Try the UI with no account:** `cargo run --locked --profile fast -- --preview`. The preview has local sample data and makes no network calls.
-- **Windows release exe:** `unset LK_CUSTOM_WEBRTC; scripts/build-windows discord`, run from Linux or WSL through cargo-xwin. The exe lands in `target/x86_64-pc-windows-msvc/release/BACKCORD.exe`.
+- **Windows release exe:** `nix develop path:./nix#windows --command scripts/build-windows discord`, run from Linux or WSL through cargo-xwin. The Windows shell sets `LK_CUSTOM_WEBRTC` to the Windows libwebrtc; the default shell's is Linux's. The exe lands in `target/x86_64-pc-windows-msvc/release/BACKCORD.exe`.
 - **Version bump:** `scripts/set-version X.Y.Z`, before the "BACKCORD X.Y.Z" commit and its `vX.Y.Z` tag.
 
 ## Architecture in brief

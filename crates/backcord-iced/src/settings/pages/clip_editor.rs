@@ -5,7 +5,13 @@
 //! core's (`backcord_core::clips::edit`); this holds the choices and shows
 //! the picture they make.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 use backcord_core::clips::edit::{self, Clip, Crop, Edit, Overlay};
 use iced::{
@@ -34,6 +40,9 @@ const PREVIEW_WIDTH: u32 = 640;
 /// The largest picture file taken for an overlay.
 const MOST_IMAGE_BYTES: u64 = 10 << 20;
 const TEXT_FIELD: &str = "clip-editor-text";
+/// The editors opened, each one's number: what a picture, an image or an
+/// export is for, so one of another clip's editor is left out.
+static OPENED: AtomicU64 = AtomicU64::new(0);
 
 struct TextLayer {
     text: String,
@@ -57,6 +66,8 @@ struct ImageLayer {
 
 /// A clip being edited.
 pub struct ClipEditor {
+    /// Its number among those opened ([`OPENED`]).
+    id: u64,
     path: PathBuf,
     clip: Arc<Clip>,
     length: u64,
@@ -100,16 +111,29 @@ pub enum EditorEvent {
     TextX(u32),
     TextY(u32),
     AddImage,
-    /// The picture file chosen: its name and bytes, or why not.
-    Picked(Arc<Result<(String, Vec<u8>), String>>),
+    /// The picture file chosen, for the editor with this number: its name
+    /// and bytes, or why not.
+    Picked(u64, Arc<Result<(String, Vec<u8>), String>>),
     RemoveImage,
     ImageX(u32),
     ImageY(u32),
     ImageWidth(u32),
-    /// The picture of the edit, for the request with this number.
-    Preview(u64, Arc<Result<Picture, String>>),
+    /// The picture of the edit, for the editor and the request with these
+    /// numbers.
+    Preview(u64, u64, Arc<Result<Picture, String>>),
     Export,
-    Exported(Arc<Result<PathBuf, String>>),
+    /// The export of the editor with this number.
+    Exported(u64, Arc<Result<PathBuf, String>>),
+}
+
+impl EditorEvent {
+    /// The editor a file chosen, a picture or an export is for, by number.
+    fn editor(&self) -> Option<u64> {
+        match self {
+            Self::Picked(id, _) | Self::Preview(id, _, _) | Self::Exported(id, _) => Some(*id),
+            _ => None,
+        }
+    }
 }
 
 fn crops() -> [Crop; 3] {
@@ -138,6 +162,7 @@ impl ClipEditor {
         let length = clip.length_ms();
         let tracks = clip.tracks().into_iter().map(str::to_owned).collect();
         Self {
+            id: OPENED.fetch_add(1, Ordering::Relaxed),
             path,
             clip,
             length,
@@ -221,7 +246,13 @@ impl ClipEditor {
     /// Asks for the picture at the start, as the edit makes it.
     pub(super) fn refresh(&mut self) -> Task<Message> {
         self.asked += 1;
-        let (number, clip, edit, at) = (self.asked, self.clip.clone(), self.edit(), self.start);
+        let (id, number, clip, edit, at) = (
+            self.id,
+            self.asked,
+            self.clip.clone(),
+            self.edit(),
+            self.start,
+        );
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
@@ -231,7 +262,7 @@ impl ClipEditor {
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()))
             },
-            move |result| editor_message(EditorEvent::Preview(number, Arc::new(result))),
+            move |result| editor_message(EditorEvent::Preview(id, number, Arc::new(result))),
         )
     }
 }
@@ -269,6 +300,10 @@ impl Settings {
         let Some(editor) = self.clip_editor.as_mut() else {
             return Task::none();
         };
+        // What another clip's editor asked for stays out of this one.
+        if event.editor().is_some_and(|id| id != editor.id) {
+            return Task::none();
+        }
         match event {
             EditorEvent::Start(tenths) => {
                 editor.start = (u64::from(tenths) * STEP).min(editor.end.saturating_sub(STEP));
@@ -351,6 +386,7 @@ impl Settings {
                 }
             }
             EditorEvent::AddImage => {
+                let id = editor.id;
                 return Task::perform(
                     async {
                         let file = rfd::AsyncFileDialog::new()
@@ -385,13 +421,13 @@ impl Settings {
                             .unwrap_or_else(|_| Err("generic".to_owned())),
                         )
                     },
-                    |picked| match picked {
-                        Some(picked) => editor_message(EditorEvent::Picked(Arc::new(picked))),
+                    move |picked| match picked {
+                        Some(picked) => editor_message(EditorEvent::Picked(id, Arc::new(picked))),
                         None => Message::Nothing,
                     },
                 );
             }
-            EditorEvent::Picked(picked) => match &*picked {
+            EditorEvent::Picked(_, picked) => match &*picked {
                 Ok((name, bytes)) => match edit::image_overlay(bytes) {
                     Ok(base) => {
                         editor.image_note = None;
@@ -431,7 +467,7 @@ impl Settings {
                     image.width = width.clamp(5, 100);
                 }
             }
-            EditorEvent::Preview(number, result) => {
+            EditorEvent::Preview(_, number, result) => {
                 if number == editor.asked {
                     match &*result {
                         Ok((width, height, rgba)) => {
@@ -453,7 +489,7 @@ impl Settings {
                 }
                 editor.exporting = true;
                 editor.result = None;
-                let (clip, edit) = (editor.clip.clone(), editor.edit());
+                let (id, clip, edit) = (editor.id, editor.clip.clone(), editor.edit());
                 let to = backcord_core::clips::edited_name(&editor.path);
                 return Task::perform(
                     async move {
@@ -465,10 +501,10 @@ impl Settings {
                         .await
                         .unwrap_or_else(|error| Err(error.to_string()))
                     },
-                    |result| editor_message(EditorEvent::Exported(Arc::new(result))),
+                    move |result| editor_message(EditorEvent::Exported(id, Arc::new(result))),
                 );
             }
-            EditorEvent::Exported(result) => {
+            EditorEvent::Exported(_, result) => {
                 editor.exporting = false;
                 editor.result = Some((*result).clone());
             }

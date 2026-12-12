@@ -395,10 +395,7 @@ fn upscaled(key: &str, handle: &Handle, size: (u32, u32), to: (u32, u32)) -> Opt
     sharpen(&mut grown, to.0 as usize, to.1 as usize, SHARPEN);
     let made = Handle::from_rgba(to.0, to.1, grown);
     UPSCALED.with_borrow_mut(|kept| {
-        kept.insert(key.to_owned(), (made.id(), to, made.clone()));
-        if let Some((from, ..)) = kept.get_mut(key) {
-            *from = *id;
-        }
+        kept.insert(key.to_owned(), (*id, to, made.clone()));
     });
     Some(made)
 }

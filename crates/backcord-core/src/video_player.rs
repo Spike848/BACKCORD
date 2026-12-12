@@ -304,6 +304,11 @@ struct State {
     sound_frames: usize,
     /// The decoder reached the end of the file.
     ended: bool,
+    /// The picture showing is the last one, drawn again at another size:
+    /// Play starts over, as it does at the end.
+    at_end: bool,
+    /// The speakers failed: the video plays on without its sound.
+    sound_lost: bool,
     /// A move the decoder hasn't made yet.
     seek: Option<u64>,
     /// After a move, the next picture shows even while paused.
@@ -337,6 +342,8 @@ impl Shared {
                 sound: VecDeque::new(),
                 sound_frames: 0,
                 ended: false,
+                at_end: false,
+                sound_lost: false,
                 seek: None,
                 show_next: true,
                 size,
@@ -526,7 +533,7 @@ fn show(
         if shown {
             shared.changed.notify_all();
         }
-        if state.ended && state.pictures.is_empty() && state.sound.is_empty() && state.playing {
+        if played_out(&state) && state.playing {
             state.playing = false;
             state.clock.run(false);
             shared.changed.notify_all();
@@ -544,7 +551,7 @@ fn take(shared: &Shared, progress: &Progress, control: Control) {
     let mut state = shared.lock();
     match control {
         Control::Play => {
-            if state.ended && state.pictures.is_empty() && state.sound.is_empty() {
+            if state.at_end || played_out(&state) {
                 move_to(shared, &mut state, 0);
             }
             state.playing = true;
@@ -567,7 +574,9 @@ fn take(shared: &Shared, progress: &Progress, control: Control) {
                 // showing would decode again from the keyframe before it on
                 // each change, holding the video while the window resizes.
                 if let Some(shown) = state.shown.filter(|_| !state.playing || state.ended) {
+                    let at_end = state.at_end || played_out(&state);
                     move_to(shared, &mut state, shown);
+                    state.at_end = at_end;
                 }
             }
         }
@@ -587,6 +596,12 @@ fn take(shared: &Shared, progress: &Progress, control: Control) {
     shared.changed.notify_all();
 }
 
+/// Whether the video has played to its end, with nothing left to show or
+/// hear.
+fn played_out(state: &State) -> bool {
+    state.ended && state.pictures.is_empty() && state.sound.is_empty()
+}
+
 /// Moves to `time_ms`: what's queued goes, and the decoder starts again from
 /// the keyframe before it.
 fn move_to(shared: &Shared, state: &mut State, time_ms: u64) {
@@ -596,6 +611,7 @@ fn move_to(shared: &Shared, state: &mut State, time_ms: u64) {
     state.sound.clear();
     state.sound_frames = 0;
     state.ended = false;
+    state.at_end = false;
     state.show_next = true;
     state.clock.set(time_ms);
     shared.interrupt.store(true, Ordering::Relaxed);
@@ -729,6 +745,9 @@ fn decode(download: Download, sound: bool, shared: &Shared) {
                 }
             }
             Ok(Next::Sound(time)) => {
+                if state.sound_lost {
+                    resampler = None;
+                }
                 let Some(resampler) = resampler.as_mut() else {
                     continue;
                 };
@@ -864,9 +883,21 @@ fn play_sound(mut output: Output<f32>, shared: &Shared) {
                 error = format!("{error:#}"),
                 "stopped playing the video's sound"
             );
+            lose_sound(shared);
             return;
         }
     }
+}
+
+/// The speakers failed: the sound queued goes and no more is decoded, so
+/// the pictures, which wait on it, play on silently.
+fn lose_sound(shared: &Shared) {
+    let mut state = shared.lock();
+    state.sound_lost = true;
+    state.sound.clear();
+    state.sound_frames = 0;
+    drop(state);
+    shared.changed.notify_all();
 }
 
 /// Takes `wanted` frames of queued sound into `chunk`, as it plays at
@@ -887,9 +918,7 @@ fn take_sound(state: &mut State, target: u64, wanted: usize, chunk: &mut Vec<f32
             sound.at += skipped * CHANNELS;
             state.sound_frames -= skipped;
         } else if time > target + SOUND_SLACK_MS {
-            // Ahead of it: silence until it's due.
-            let early = ((time - target) * u64::from(RATE) / 1000) as usize;
-            chunk.resize(chunk.len() + early.min(wanted) * CHANNELS, 0.0);
+            // Ahead of it: silence until it's due, which the end fills in.
             break;
         } else {
             let taken = wanted.min(sound.frames_left());
@@ -1321,6 +1350,82 @@ mod tests {
             shared.changed.notify_all();
             decoder.join().unwrap();
         }
+    }
+
+    /// Speakers that fail leave the sound queued unplayed; the pictures,
+    /// which wait on it, play on without it.
+    #[test]
+    fn pictures_play_on_once_the_sound_is_lost() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testing/fixtures/video-aac.mp4");
+        let progress = Arc::new(Progress::new(None));
+        progress.downloaded(std::fs::metadata(&path).unwrap().len());
+        let interrupt = Arc::new(AtomicBool::new(false));
+        let download = Download {
+            file: File::open(&path).unwrap(),
+            at: 0,
+            progress,
+            interrupt: interrupt.clone(),
+        };
+        let shared = Arc::new(Shared::new((80, 80), 1.0, interrupt));
+        let decoder = {
+            let shared = shared.clone();
+            std::thread::spawn(move || decode(download, true, &shared))
+        };
+        lose_sound(&shared);
+        let started = Instant::now();
+        let mut pictures = 0;
+        while pictures < QUEUED_PICTURES * 3 {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "{pictures} pictures"
+            );
+            let mut state = shared.lock();
+            assert!(state.sound.is_empty(), "no sound is queued");
+            if state.pictures.pop_front().is_some() {
+                pictures += 1;
+                drop(state);
+                shared.changed.notify_all();
+            } else if state.ended {
+                break;
+            } else {
+                drop(state);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        assert!(pictures > QUEUED_PICTURES, "{pictures} pictures");
+        shared.lock().stop = true;
+        shared.changed.notify_all();
+        decoder.join().unwrap();
+    }
+
+    #[test]
+    fn play_starts_over_after_the_last_picture_is_drawn_again() {
+        let shared = Shared::new((80, 80), 1.0, Arc::new(AtomicBool::new(false)));
+        let progress = Progress::new(None);
+        {
+            let mut state = shared.lock();
+            state.ended = true;
+            state.playing = false;
+            state.shown = Some(9_000);
+        }
+        for width in [100, 120] {
+            take(&shared, &progress, Control::Size { width, height: 80 });
+            assert_eq!(shared.lock().seek, Some(9_000), "the last picture again");
+            // The decoder redraws it, with the sound after it.
+            let mut state = shared.lock();
+            state.seek = None;
+            state.ended = true;
+            state.sound.push_back(Sound {
+                time: 9_000,
+                samples: vec![0.0; 4],
+                at: 0,
+            });
+        }
+        take(&shared, &progress, Control::Play);
+        let state = shared.lock();
+        assert_eq!(state.seek, Some(0), "from the start");
+        assert!(state.playing);
     }
 
     #[test]

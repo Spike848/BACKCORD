@@ -183,7 +183,12 @@ pub fn set_block_keywords(on: bool, list: &str) {
 /// Whether Block Keywords hides a message saying `body`: one of its words
 /// is in it, whatever the case.
 pub fn blocks_text(body: &str) -> bool {
-    let words = BLOCKED_WORDS
+    says_any(&BLOCKED_WORDS, body)
+}
+
+/// Whether `body` has one of `words`, kept lowercased, whatever the case.
+fn says_any(words: &std::sync::RwLock<Vec<String>>, body: &str) -> bool {
+    let words = words
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if words.is_empty() || body.is_empty() {
@@ -1280,14 +1285,7 @@ pub fn set_content_warning(on: bool, list: &str) {
 
 /// Whether Content Warning covers a message saying `body`.
 pub fn content_warned(body: &str) -> bool {
-    let words = WARNED_WORDS
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if words.is_empty() || body.is_empty() {
-        return false;
-    }
-    let body = body.to_lowercase();
-    words.iter().any(|word| body.contains(word.as_str()))
+    says_any(&WARNED_WORDS, body)
 }
 
 /// Hide Messages: the messages hidden here, by item, until BACKCORD

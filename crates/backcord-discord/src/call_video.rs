@@ -175,6 +175,8 @@ pub(crate) fn video(backlog: usize) -> (VideoOut, VideoFrames) {
 /// This account's camera, sending.
 pub(crate) struct Sending {
     camera: Camera,
+    /// The SSRC `packetizer` numbers packets for.
+    ssrc: u32,
     packetizer: Packetizer,
     history: rtp::History,
     packets: u32,
@@ -200,6 +202,7 @@ impl Sending {
     pub fn new(camera: Camera, connection: &Connection) -> Self {
         Self {
             camera,
+            ssrc: connection.video,
             packetizer: Packetizer::new(connection.video, SEND_CODEC),
             history: rtp::History::default(),
             packets: 0,
@@ -226,9 +229,14 @@ impl Sending {
         .await
     }
 
-    /// Announces the camera with op 12, as on a new connection.
+    /// Announces the camera with op 12, as on a new connection. A resumed
+    /// one keeps its SSRC, and so its numbering, as [`Self::replace`] does;
+    /// only a new SSRC starts a new one.
     pub async fn announce(&mut self, connection: &mut Connection) -> Result<()> {
-        self.packetizer = Packetizer::new(connection.video, SEND_CODEC);
+        if self.ssrc != connection.video {
+            self.ssrc = connection.video;
+            self.packetizer = Packetizer::new(connection.video, SEND_CODEC);
+        }
         self.camera.keyframe.store(true, Ordering::Relaxed);
         let (ssrc, video, rtx) = (connection.ssrc, connection.video, connection.rtx);
         send_json(
@@ -567,15 +575,14 @@ impl Receiving {
         connection: &Connection,
         packet: &rtp::Packet<'_>,
     ) -> Result<bool> {
-        let resent = self
-            .incoming
-            .values()
-            .any(|incoming| incoming.rtx == Some(packet.ssrc));
-        let held = if let Some((&video, _)) = self
+        // The camera whose retransmissions come on this SSRC, if any.
+        let resent_of = self
             .incoming
             .iter()
             .find(|(_, incoming)| incoming.rtx == Some(packet.ssrc))
-        {
+            .map(|(&video, _)| video);
+        let resent = resent_of.is_some();
+        let held = if let Some(video) = resent_of {
             match rtp::Held::unwrap_rtx(packet, video) {
                 Some(held) => held,
                 None => return Ok(true),

@@ -189,7 +189,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let at = match (panel.recalled, older) {
                 (_, _) if last.is_none() => return Task::none(),
                 (None, true) => last,
-                (None, false) => None,
+                // Down with nothing brought back keeps the draft.
+                (None, false) => return Task::none(),
                 (Some(at), true) => Some(at.saturating_sub(1)),
                 (Some(at), false) => (Some(at) < last).then_some(at + 1),
             };

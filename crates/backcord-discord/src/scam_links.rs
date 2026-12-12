@@ -225,9 +225,12 @@ fn hosts(text: &str) -> impl Iterator<Item = String> + '_ {
                     )
             })
             .collect();
-        if !(link.len() > 8
-            && (link[..8].eq_ignore_ascii_case("https://")
-                || link[..7].eq_ignore_ascii_case("http://")))
+        // Bytes, not characters: a character past `http` may be several
+        // bytes long, and a slice inside it would panic.
+        let bytes = link.as_bytes();
+        if !(bytes.len() > 8
+            && (bytes[..8].eq_ignore_ascii_case(b"https://")
+                || bytes[..7].eq_ignore_ascii_case(b"http://")))
         {
             continue;
         }
@@ -260,5 +263,15 @@ mod tests {
         )
         .collect();
         assert_eq!(hosts, ["free-nitro.test", "a.scam.example"]);
+    }
+
+    #[test]
+    fn text_with_wide_characters_after_http_reads_no_link() {
+        // "é" and "€" put a character's middle at bytes 7 and 8.
+        assert_eq!(hosts("httpé€ and httpé").count(), 0);
+        assert_eq!(
+            hosts("é€ https://scam.example/é").collect::<Vec<_>>(),
+            ["scam.example"]
+        );
     }
 }

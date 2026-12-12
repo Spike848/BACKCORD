@@ -1254,6 +1254,13 @@ fn cancella_tutto_asks_first_counts_and_stops() {
             .contains("dopo 2 messaggi: no")
     );
 
+    // The backend stopping ends it: no word of it can come.
+    app.dispatch(Action::AskDeleteAll(dm.clone()));
+    app.dispatch(Action::DeleteAll);
+    assert!(app.state.deleting_all(&dm).is_some());
+    app.stopped();
+    assert!(app.state.deleting_all(&dm).is_none());
+
     // Discord takes it only while connected.
     app.state.discord_online = false;
     assert!(!app.state.may_delete_all(&dm));

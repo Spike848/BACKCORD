@@ -184,8 +184,14 @@ fn ctrl_f_goes_to_the_search_filled_with_the_channel_and_ctrl_shift_f_keeps_it()
     // Ctrl+F: the box takes the keys, with Discord's `in:` in place of what
     // it held.
     app.searching.text = "rules".into();
+    app.searching.caret = 3;
     let focused = app.update(Message::Search(Event::Focus { channel: true }));
     assert_eq!(app.searching.text, "in:#general ");
+    assert_eq!(
+        app.searching.caret,
+        app.searching.text.len(),
+        "the caret at its end"
+    );
     assert!(focused.units() > 0, "the box focused");
     // Ctrl+Shift+F keeps what's typed.
     app.searching.text = "rules".into();

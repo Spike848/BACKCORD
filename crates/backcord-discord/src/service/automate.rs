@@ -852,6 +852,21 @@ pub(crate) struct State {
 }
 
 impl State {
+    /// Takes in where `data`'s person was in voice before this update,
+    /// `before`, as the session knew it: someone already in a channel when
+    /// BACKCORD started then isn't taken for one who just joined it.
+    fn voice_was(&mut self, data: &Value, before: Option<&str>) {
+        let (Some(guild), Some(user)) = (data["guild_id"].as_str(), data["user_id"].as_str())
+        else {
+            return;
+        };
+        let key = (guild.to_owned(), user.to_owned());
+        match before {
+            Some(channel) => self.channels.insert(key, channel.to_owned()),
+            None => self.channels.remove(&key),
+        };
+    }
+
     pub(crate) fn new() -> Self {
         Self {
             replied: HashMap::new(),
@@ -1011,6 +1026,14 @@ pub(crate) fn decide(
                 .collect()
         }
         Event::VoiceStateUpdate => on_voice(world, state, config, data, now),
+        // Recent Ban: whether this account owns its voice channel changes
+        // with the channel's overwrites, not only as people come and go.
+        Event::ChannelUpdate => {
+            if let Some(guild) = data["guild_id"].as_str() {
+                note_mine(world, state, guild);
+            }
+            Vec::new()
+        }
         // Anti Group: a group DM someone else made, this account added.
         Event::ChannelCreate => {
             let (Some(spared), Some(channel)) = (&config.anti_group, data["id"].as_str()) else {
@@ -1530,8 +1553,9 @@ fn share_command(
     })
 }
 
-/// Takes in an event, as the session sees it.
-pub(super) fn note(world: &impl World, event: &Event, data: &Value) {
+/// Takes in an event, as the session sees it; for a voice state's,
+/// `voice_before` is the channel its person was in before it.
+pub(super) fn note(world: &impl World, event: &Event, data: &Value, voice_before: Option<&str>) {
     if !matches!(
         event,
         Event::MessageCreate
@@ -1539,6 +1563,7 @@ pub(super) fn note(world: &impl World, event: &Event, data: &Value) {
             | Event::VoiceStateUpdate
             | Event::ChannelRecipientAdd
             | Event::ChannelCreate
+            | Event::ChannelUpdate
     ) {
         return;
     }
@@ -1567,6 +1592,9 @@ pub(super) fn note(world: &impl World, event: &Event, data: &Value) {
         let mut state = STATE
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if *event == Event::VoiceStateUpdate {
+            state.voice_was(data, voice_before);
+        }
         decide(world, &mut state, &config, event, data, super::now_ms())
     };
     drop(config);
@@ -2581,6 +2609,60 @@ mod tests {
         assert_eq!(
             punish(&mut state, &recent, false).map(|(_, user)| user),
             Err(NotPunished::NotOwner)
+        );
+    }
+
+    #[test]
+    fn recent_ban_skips_who_was_in_the_channel_already_and_sees_it_owned_once_updated() {
+        let recent = RecentBan {
+            ban: "!voice-ban".into(),
+            kick: "!voice-kick".into(),
+        };
+        let config = Config {
+            recent_ban: Some(recent.clone()),
+            rejoins: Some(1),
+            ..Config::default()
+        };
+        let event = &Event::VoiceStateUpdate;
+        let muted = json!({"guild_id": "g", "user_id": BAD, "channel_id": "v1", "self_mute": true});
+        let owned = Fake {
+            vc_owner: Some(ME.into()),
+            ..fake()
+        };
+        // In the channel before BACKCORD started: a mute isn't a join.
+        let mut state = State::new();
+        state.voice_was(&muted, Some("v1"));
+        assert!(decide(&owned, &mut state, &config, event, &muted, 0).is_empty());
+        assert_eq!(
+            punish(&mut state, &recent, false).map(|(_, user)| user),
+            Err(NotPunished::Nobody)
+        );
+        // Joining from nowhere is one.
+        state.voice_was(&muted, None);
+        decide(&owned, &mut state, &config, event, &muted, 1);
+        assert_eq!(
+            punish(&mut state, &recent, false).map(|(_, user)| user),
+            Ok(BAD.to_owned())
+        );
+        // The channel became this account's after it joined it.
+        let mut state = State::new();
+        decide(&fake(), &mut state, &config, event, &muted, 0);
+        assert_eq!(
+            punish(&mut state, &recent, false).map(|(_, user)| user),
+            Err(NotPunished::NotOwner)
+        );
+        let updated = json!({"id": "v1", "guild_id": "g", "type": 2});
+        decide(
+            &owned,
+            &mut state,
+            &config,
+            &Event::ChannelUpdate,
+            &updated,
+            1,
+        );
+        assert_eq!(
+            punish(&mut state, &recent, false).map(|(_, user)| user),
+            Ok(BAD.to_owned())
         );
     }
 

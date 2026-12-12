@@ -189,20 +189,6 @@ pub fn tidal_words(page: &[u8]) -> Option<String> {
     (!words.is_empty()).then(|| words.to_owned())
 }
 
-/// `words` as a query's value in an address.
-fn encoded(words: &str) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::with_capacity(words.len());
-    for byte in words.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._".contains(&byte) {
-            out.push(char::from(byte));
-        } else {
-            write!(out, "%{byte:02X}").ok();
-        }
-    }
-    out
-}
-
 /// Where `source`'s preview is asked first.
 pub fn ask_address(source: &Source) -> String {
     match source {
@@ -228,7 +214,7 @@ pub async fn fetch(link: String) -> Result<Arc<[u8]>, String> {
             let words = tidal_words(&answer).ok_or("This song has no preview.")?;
             let found = plugin_fetch::get(format!(
                 "https://api.deezer.com/search?q={}&limit=1",
-                encoded(&words)
+                crate::browser::url_part(&words)
             ))
             .await?;
             deezer_preview(&found)?
@@ -379,6 +365,6 @@ mod tests {
             Some("Crystal (Album Version) Weather Report")
         );
         assert_eq!(tidal_words(b"<html>"), None);
-        assert_eq!(encoded("a b&c"), "a%20b%26c");
+        assert_eq!(crate::browser::url_part("a b&c"), "a%20b%26c");
     }
 }

@@ -78,7 +78,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                     return app.sync();
                 }
             };
-            let caret = text.chars().count();
+            let caret = text.len();
             crate::composer::replace_text(app, crate::composer::Writing::Draft, text, caret);
             app.sync()
         }
@@ -378,21 +378,6 @@ pub fn image_asked(text: &str) -> Option<ImageAsk> {
     })
 }
 
-fn percent(text: &str) -> String {
-    let mut encoded = String::with_capacity(text.len() * 3);
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
-            encoded.push(char::from(byte));
-        } else {
-            const HEX: &[u8; 16] = b"0123456789ABCDEF";
-            encoded.push('%');
-            encoded.push(char::from(HEX[usize::from(byte >> 4)]));
-            encoded.push(char::from(HEX[usize::from(byte & 15)]));
-        }
-    }
-    encoded
-}
-
 /// A meme's line as memegen.link's addresses write it: an underscore for
 /// a space and its escapes for the characters an address can't hold.
 pub fn meme_line(line: &str) -> String {
@@ -416,7 +401,7 @@ pub fn meme_line(line: &str) -> String {
             '"' => written.push_str("''"),
             '\n' => written.push_str("~n"),
             c if c.is_ascii_alphanumeric() || "!'()*,.:;=@$+~".contains(c) => written.push(c),
-            c => written.push_str(&percent(c.encode_utf8(&mut [0; 4]))),
+            c => written.push_str(&crate::browser::url_part(c.encode_utf8(&mut [0; 4]))),
         }
     }
     written
@@ -437,7 +422,7 @@ pub fn caption_link(picture: &str, top: &str, bottom: &str) -> String {
         "https://api.memegen.link/images/custom/{}/{}.png?background={}",
         meme_line(top),
         meme_line(bottom),
-        percent(picture)
+        crate::browser::url_part(picture)
     )
 }
 
@@ -447,7 +432,7 @@ pub fn overlay_link(kind: &str, avatar: &str) -> String {
     let avatar = avatar.replacen(".webp", ".png", 1);
     format!(
         "https://some-random-api.com/canvas/overlay/{kind}?avatar={}",
-        percent(&avatar)
+        crate::browser::url_part(&avatar)
     )
 }
 

@@ -33,6 +33,26 @@ fn stopped_transport_unblocks_retry_and_failed_logout_keeps_session() {
 }
 
 #[test]
+fn signing_out_keeps_what_the_window_told_of_this_device() {
+    let mut app = connected();
+    let folder = DmFolder {
+        id: "dm-folder:1".into(),
+        name: "Amici".into(),
+        rooms: vec!["dm".into()],
+        collapsed: false,
+    };
+    app.dispatch(Action::SetDmFolders(vec![folder.clone()]));
+    app.dispatch(Action::SetPinned(vec!["dm".into()]));
+    app.dispatch(Action::HideBlocked(true));
+    app.dispatch(Action::Logout);
+    app.apply(Event::LoggedOut);
+    assert!(app.state.account.is_none() && app.state.rooms.is_empty());
+    assert_eq!(app.state.dm_folders, [folder]);
+    assert_eq!(app.state.pinned, ["dm"]);
+    assert!(app.state.hide_blocked);
+}
+
+#[test]
 fn security_gates_are_shared_by_every_ui_adapter() {
     let mut app = connected();
     app.dispatch(Action::SetDraft("Hello".into()));

@@ -276,7 +276,8 @@ impl Application {
         if !self.may(server, Permission::Settings) {
             return sections;
         }
-        if self.may(server, Permission::ManageServer) {
+        let manage = self.may(server, Permission::ManageServer);
+        if manage {
             sections.push(SettingsSection::Profile);
             if self.guild_tags(server) {
                 sections.push(SettingsSection::ServerTag);
@@ -312,11 +313,9 @@ impl Application {
         if self.may(server, Permission::ManageRoles) {
             sections.push(SettingsSection::Roles);
         }
-        if self.may(server, Permission::ManageServer) {
+        if manage {
             sections.push(SettingsSection::Invites);
-        }
-        // Discord's Moderation.
-        if self.may(server, Permission::ManageServer) {
+            // Discord's Moderation.
             sections.extend([SettingsSection::Safety, SettingsSection::AutoMod]);
         }
         if self.may(server, Permission::ViewAuditLog) {
@@ -327,7 +326,7 @@ impl Application {
         }
         // Discord's Apps: Official Messages, on a verified server, and
         // Integrations, its Webhooks.
-        if self.may(server, Permission::ManageServer) && self.server_verified(server) {
+        if manage && self.server_verified(server) {
             sections.push(SettingsSection::Official);
         }
         if self.may(server, Permission::ManageWebhooks) {
@@ -337,12 +336,10 @@ impl Application {
         // Administrator, or once it's on, its Overview, Onboarding and
         // Welcome Screen.
         let community = self.community_server(server);
-        if self.may(server, Permission::ManageServer)
-            && (community || self.may(server, Permission::Administrator))
-        {
+        if manage && (community || self.may(server, Permission::Administrator)) {
             sections.push(SettingsSection::Community);
         }
-        if community && self.may(server, Permission::ManageServer) {
+        if community && manage {
             sections.extend([SettingsSection::Onboarding, SettingsSection::WelcomeScreen]);
         }
         sections
@@ -771,22 +768,28 @@ impl Application {
         server: String,
         searched: bool,
         result: Result<Vec<Ban>, String>,
-    ) {
-        let error = match result {
-            Ok(bans) => {
-                if let Some(page) = self.bans_page(&server) {
-                    page.take(bans, searched);
-                }
-                return;
-            }
-            Err(error) => error,
+    ) -> Vec<Effect> {
+        let Some(page) = self.bans_page(&server) else {
+            return vec![];
         };
-        if let Some(page) = self.bans_page(&server) {
-            page.fetching = false;
-            if let Some(settings) = self.state.server_settings.as_mut() {
-                settings.error = Some(error);
+        let next = match result {
+            Ok(bans) => page.take(bans, searched),
+            Err(error) => {
+                let next = page.fetched();
+                if let Some(settings) = self.state.server_settings.as_mut() {
+                    settings.error = Some(error);
+                }
+                next
             }
-        }
+        };
+        next.map(|query| {
+            Effect::Backend(Command::Discord(DiscordCommand::Bans {
+                server,
+                action: BansAction::Search(query),
+            }))
+        })
+        .into_iter()
+        .collect()
     }
 
     pub(super) fn unbanned(&mut self, server: String, user: String, result: Result<(), String>) {
@@ -1233,6 +1236,18 @@ impl Application {
     /// voice channels for the inactive channel: each Discord id and name,
     /// in the sidebar's order.
     pub fn settings_channels(&self, server: &str, voice: bool) -> Vec<(String, String)> {
+        self.listed_channels(server, voice, false)
+    }
+
+    /// Every text channel of a server, announcement and forum channels
+    /// too, which the Welcome Screen, Onboarding and AutoMod's exemptions
+    /// take as Discord's do: each Discord id and name, in the sidebar's
+    /// order.
+    pub fn settings_text_channels(&self, server: &str) -> Vec<(String, String)> {
+        self.listed_channels(server, false, true)
+    }
+
+    fn listed_channels(&self, server: &str, voice: bool, any_text: bool) -> Vec<(String, String)> {
         #[cfg(feature = "discord")]
         if let Some((known, _, _)) = self.discord_place(server) {
             let channels = if voice {
@@ -1242,7 +1257,9 @@ impl Application {
             };
             let mut found: Vec<_> = channels
                 .iter()
-                .filter(|channel| voice || (channel.forum.is_none() && !channel.announcement))
+                .filter(|channel| {
+                    voice || any_text || (channel.forum.is_none() && !channel.announcement)
+                })
                 .collect();
             found.sort_by_key(|channel| (channel.position, channel.id.clone()));
             return found
@@ -1250,7 +1267,7 @@ impl Application {
                 .map(|channel| (channel.id.clone(), channel.name.clone()))
                 .collect();
         }
-        let _ = (server, voice);
+        let _ = (server, voice, any_text);
         vec![]
     }
 }

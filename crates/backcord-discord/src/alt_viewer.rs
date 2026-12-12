@@ -299,7 +299,7 @@ async fn go_live(
 ) -> Result<()> {
     use crate::{
         rtp::Codec,
-        stream_connection::{Frame, StreamSender},
+        stream_connection::{Frame, Link, StreamSender},
     };
     if frames.is_empty() {
         bail!("no picture to stream");
@@ -311,6 +311,11 @@ async fn go_live(
         tokio::select! {
             _ = &mut stop => break,
             _ = tick.tick() => {
+                // The connection runs on its own thread: one that dropped
+                // ends the stream here, for the watch to try it again.
+                if let Link::Ended(reason) = sender.link() {
+                    bail!("the stream's connection ended: {reason}");
+                }
                 sender.send(Frame {
                     data: frames[sent as usize % frames.len()].clone(),
                     codec: Codec::H264,

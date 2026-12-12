@@ -998,17 +998,6 @@ pub fn profile_pictures(ctx: crate::ctx::Ctx<'_>) -> Vec<String> {
     let state = ctx.state;
     let cosmetics = state.cosmetics;
     let mut urls = crate::profile::editor::editor_pictures(ctx);
-    if let Some((_, shown)) = &ctx.profiles.account {
-        let profile = shown.look.profile();
-        urls.extend(profile.banner.clone());
-        urls.extend(
-            cosmetics
-                .tag(profile.tag.as_ref())
-                .and_then(|tag| tag.badge.as_deref())
-                .map(str::to_owned),
-        );
-        urls.extend(shown.look.badges.iter().map(|badge| badge.icon.clone()));
-    }
     // The account's own popover shows its card whole, as under the pointer.
     let account = ctx
         .profiles

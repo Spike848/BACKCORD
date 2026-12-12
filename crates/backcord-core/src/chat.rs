@@ -9362,16 +9362,7 @@ fn switch_account(
             return true;
         }
     }
-    if voice
-        .states
-        .borrow()
-        .room
-        .as_deref()
-        .is_some_and(|room| Network::of(room) == Network::Discord)
-    {
-        voice.command(voice::Command::Leave);
-    }
-    linked.send_replace(None);
+    leave_discord(voice, linked);
     // Saves what changed to the cache, as this login's, before the next
     // takes its place.
     drop(discord.take());
@@ -9390,13 +9381,12 @@ fn switch_account(
     }
 }
 
-/// Forgets the linked Discord account on this device: leaves its call, ends
-/// its session on Discord, and stops it.
+/// Leaves the call on Discord, if one goes on, and stops sharing the
+/// Discord account's service, before it's switched or unlinked.
 #[cfg(feature = "discord")]
-fn unlink_discord(
-    discord: &mut Option<crate::discord_text::Chat>,
-    linked: &tokio::sync::watch::Sender<Option<backcord_discord::service::Discord>>,
+fn leave_discord(
     voice: &voice::Controller,
+    linked: &tokio::sync::watch::Sender<Option<backcord_discord::service::Discord>>,
 ) {
     if voice
         .states
@@ -9408,6 +9398,17 @@ fn unlink_discord(
         voice.command(voice::Command::Leave);
     }
     linked.send_replace(None);
+}
+
+/// Forgets the linked Discord account on this device: leaves its call, ends
+/// its session on Discord, and stops it.
+#[cfg(feature = "discord")]
+fn unlink_discord(
+    discord: &mut Option<crate::discord_text::Chat>,
+    linked: &tokio::sync::watch::Sender<Option<backcord_discord::service::Discord>>,
+    voice: &voice::Controller,
+) {
+    leave_discord(voice, linked);
     if let Some(chat) = discord.take() {
         let service = chat.service();
         tokio::spawn(async move {

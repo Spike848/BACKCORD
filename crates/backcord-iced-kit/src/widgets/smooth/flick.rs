@@ -92,7 +92,6 @@ struct Glide {
     start: Instant,
     duration: Duration,
     distance: f32,
-    velocity: f32,
     traveled: f32,
     wheel: bool,
     done: bool,
@@ -107,7 +106,6 @@ impl Glide {
             start,
             duration,
             distance,
-            velocity: distance * rate() / duration.as_secs_f32(),
             traveled: 0.0,
             wheel: true,
             done: false,
@@ -121,40 +119,31 @@ impl Glide {
             start,
             duration,
             distance,
-            velocity,
             traveled: 0.0,
             wheel: false,
             done: false,
         }
     }
 
-    /// Where it is `elapsed` after it started, and how fast it goes.
-    fn sample(&self, elapsed: Duration) -> (f32, f32) {
+    /// Where it is `elapsed` after it started.
+    fn sample(&self, elapsed: Duration) -> f32 {
         if self.done || elapsed >= self.duration {
-            return (self.distance, 0.0);
+            return self.distance;
         }
         if elapsed.is_zero() {
-            return (0.0, self.velocity);
+            return 0.0;
         }
         let t = elapsed.as_secs_f32() / self.duration.as_secs_f32();
         if self.wheel {
-            let rate = rate();
-            (
-                self.distance * (1.0 - (1.0 - t).powf(rate)),
-                self.velocity * (1.0 - t).powf(rate - 1.0),
-            )
+            self.distance * (1.0 - (1.0 - t).powf(rate()))
         } else {
-            let (position, slope) = spline::sample(t);
-            (
-                position * self.distance,
-                slope * self.distance / self.duration.as_secs_f32(),
-            )
+            spline::sample(t).0 * self.distance
         }
     }
 
     /// What's left of it at `now`.
     fn remaining(&self, now: Instant) -> f32 {
-        self.distance - self.sample(now.saturating_duration_since(self.start)).0
+        self.distance - self.sample(now.saturating_duration_since(self.start))
     }
 
     /// The move from where it was to `now`, held to the end it goes
@@ -165,7 +154,7 @@ impl Glide {
             return 0.0;
         }
         let elapsed = now.saturating_duration_since(self.start);
-        let (position, _) = self.sample(elapsed);
+        let position = self.sample(elapsed);
         let mut by = position - self.traveled;
         self.traveled = position;
         let to = room.offset + by;

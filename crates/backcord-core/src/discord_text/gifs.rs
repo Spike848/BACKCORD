@@ -107,7 +107,7 @@ pub(super) fn command(
                             })
                             .collect();
                         let home = backcord_discord::cache::KeptHome {
-                            fetched: now_ms(),
+                            fetched: crate::clock::now_ms(),
                             terms: trending
                                 .categories
                                 .iter()
@@ -660,13 +660,6 @@ fn kept_gif(gif: &backcord_discord::gifs::Gif) -> backcord_discord::cache::KeptH
 }
 
 /// The time now, in Unix milliseconds.
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|since| since.as_millis() as u64)
-        .unwrap_or_default()
-}
-
 /// Keeps the home's picture at `url` in the home's own cache, unless it's there
 /// already.
 async fn keep_home_picture(discord: &Discord, url: &str) -> Option<()> {

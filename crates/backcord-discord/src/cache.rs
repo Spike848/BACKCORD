@@ -1274,8 +1274,10 @@ fn set_aside_folder(login: &str) -> Option<PathBuf> {
     (!short.is_empty()).then(|| logins_folder().map(|folder| folder.join(short)))?
 }
 
-/// The files that are one login's alone, beside the account's.
-fn login_files() -> [Option<PathBuf>; 11] {
+/// The files that are one login's alone, beside the account's. Switch
+/// Accounts sets them aside, a refreshed login relabels them and unlinking
+/// deletes them, so a file left out of here is lost.
+fn login_files() -> [Option<PathBuf>; 12] {
     [
         file(),
         favorite_gifs_file(),
@@ -1288,6 +1290,7 @@ fn login_files() -> [Option<PathBuf>; 11] {
         private_bookmarks_file(),
         secret_chats_file(),
         scheduled_messages_file(),
+        badge_farm_file(),
     ]
 }
 
@@ -1429,20 +1432,7 @@ pub(crate) fn relogin(token: &str) {
     .filter_map(|directory| std::fs::read_dir(directory).ok())
     .flatten()
     .filter_map(|entry| Some(entry.ok()?.path()));
-    for file in [
-        file(),
-        favorite_gifs_file(),
-        auto_delete_file(),
-        drafts_file(),
-        message_log_file(),
-        send_trail_file(),
-        presence_lab_file(),
-        mutual_scanner_file(),
-    ]
-    .into_iter()
-    .flatten()
-    .chain(kept)
-    {
+    for file in login_files().into_iter().flatten().chain(kept) {
         if let Err(error) = sealed::relabel(&file, &earlier, &login)
             && error.kind() != std::io::ErrorKind::NotFound
         {
@@ -1884,8 +1874,12 @@ pub(crate) async fn keep_picture(url: &str, data: Vec<u8>) -> Option<Vec<u8>> {
     };
     let (data, written) = tokio::task::spawn_blocking(move || {
         let bytes = data.len() as u64;
-        let Some(file) = media.place(address, bytes) else {
-            // An encrypted one, before there's a login.
+        // An encrypted one, before there's a login or without a key: it
+        // can't be written, so the index mustn't take it for kept.
+        let Some(file) = media
+            .place(address, bytes)
+            .filter(|_| !address.sealed() || current_key().is_some())
+        else {
             return (data, Ok(()));
         };
         let kept = if address.sealed() {
@@ -1946,23 +1940,13 @@ fn prune(directory: &Path, size: u64, count: usize) {
 
 /// Deletes everything kept, as when unlinking.
 pub fn forget() {
-    for file in [
-        file(),
-        favorite_gifs_file(),
-        auto_delete_file(),
-        drafts_file(),
-        message_log_file(),
-        send_trail_file(),
-        presence_lab_file(),
-        mutual_scanner_file(),
+    let shared = [
         gif_home_answer_file(),
         sticker_packs_file(),
         profile_frames_file(),
         profile_effects_file(),
-    ]
-    .into_iter()
-    .flatten()
-    {
+    ];
+    for file in login_files().into_iter().chain(shared).flatten() {
         match std::fs::remove_file(&file) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -2349,8 +2333,10 @@ mod tests {
             }),
             ..Default::default()
         };
+        keep_badge_farm(&vec!["ledger".to_owned()]);
         assert!(load("other", Some(KEY)).snapshot.account.is_none());
         let others = current_session();
+        assert_eq!(badge_farm::<Vec<String>>(), None);
         assert_eq!(favorite_gifs(), None);
         assert_eq!(message_log::<Vec<String>>(), None);
         save("other", others, &other("Olive"), Names::default());
@@ -2360,6 +2346,11 @@ mod tests {
         assert_eq!(back.names.name("10", "2"), Some("Bobby"));
         assert!(favorite_gifs().is_some_and(|gifs| !gifs.is_empty()));
         assert_eq!(message_log::<Vec<String>>(), Some(vec!["entry".to_owned()]));
+        assert_eq!(
+            badge_farm::<Vec<String>>(),
+            Some(vec!["ledger".to_owned()]),
+            "BadgeFarmer's ledger comes back with its login"
+        );
         assert_eq!(messages("40").len(), CHANNEL_MESSAGES);
         runtime.block_on(async {
             let avatar = "https://cdn.discordapp.com/avatars/1/abc.webp?size=128";
@@ -2390,6 +2381,9 @@ mod tests {
         );
 
         // Discord refreshed the login: what's kept is the new one's.
+        let bookmark = PrivateBookmark::default();
+        keep_private_bookmarks(std::slice::from_ref(&bookmark));
+        keep_scheduled_messages(Some(&vec!["later".to_owned()]));
         relogin("refreshed");
         assert_eq!(
             load("refreshed", Some(KEY)).snapshot.servers[0].name,
@@ -2400,6 +2394,12 @@ mod tests {
         assert!(favorite_gifs().is_some());
         assert!(message_log::<Vec<String>>().is_some());
         assert_eq!(logged_file("7-0").as_deref(), Some(&b"kept"[..]));
+        assert_eq!(private_bookmarks(), vec![bookmark]);
+        assert_eq!(
+            scheduled_messages::<Vec<String>>(),
+            Some(vec!["later".to_owned()])
+        );
+        assert_eq!(badge_farm::<Vec<String>>(), Some(vec!["ledger".to_owned()]));
         assert!(load("token", Some(KEY)).snapshot.servers.is_empty());
 
         // Another login sees none of it.
@@ -2407,12 +2407,22 @@ mod tests {
         assert!(messages("40").is_empty());
         assert_eq!(profile("10", "2"), None);
         assert_eq!(favorite_gifs(), None);
+        // Without a key, a preview isn't written, nor taken for kept.
+        load("keyless", None);
+        runtime.block_on(async {
+            let preview =
+                "https://media.discordapp.net/attachments/2/4/b.png?ex=1&is=2&hm=3&width=400";
+            keep_picture(preview, b"preview".to_vec()).await;
+            assert!(kept_picture(preview).is_none());
+        });
         load("token", Some(KEY));
         keep_gif_home_answer(&KeptHome::default());
         keep_sticker_packs(vec![]);
         assert!(sticker_packs().is_some());
         std::fs::create_dir_all(gif_home().unwrap()).unwrap();
+        keep_badge_farm(&vec!["ledger".to_owned()]);
         forget();
+        assert!(!badge_farm_file().unwrap().exists(), "unlinking deletes it");
         assert!(load("token", Some(KEY)).snapshot.servers.is_empty());
         assert!(messages("40").is_empty());
         assert_eq!(favorite_gifs(), None);

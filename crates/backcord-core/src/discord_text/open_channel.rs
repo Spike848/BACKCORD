@@ -120,9 +120,14 @@ impl Run {
         let until = last.order();
         let listed: HashSet<u64> = page.messages.iter().map(Message::order).collect();
         // Discord's history never has an answer only this account sees, so
-        // one stays until it's dismissed or the app closes.
+        // one stays until it's dismissed or the app closes; nor a deleted
+        // one Message Logger keeps, which stays until dismissed too.
         self.messages.retain(|order, message| {
-            *order < since || *order > until || listed.contains(order) || message.ephemeral
+            *order < since
+                || *order > until
+                || listed.contains(order)
+                || message.ephemeral
+                || message.deleted
         });
     }
 
@@ -655,7 +660,7 @@ impl OpenChannel {
         !gone.is_empty()
     }
 
-    fn insert(&mut self, message: Message) {
+    fn insert(&mut self, mut message: Message) {
         if self.deleted.contains(&message.order()) {
             return;
         }
@@ -663,12 +668,13 @@ impl OpenChannel {
         if let Some(nonce) = &message.nonce {
             self.pending.retain(|pending| &pending.nonce != nonce);
         }
+        keep_history(self.shown.messages.get_mut(&message.order()), &mut message);
         self.rendered.remove(&message.order());
         self.shown.messages.insert(message.order(), message);
     }
 
     /// Adds a message to the newest kept while a window shows.
-    fn insert_latest(&mut self, message: Message) {
+    fn insert_latest(&mut self, mut message: Message) {
         if self.deleted.contains(&message.order()) {
             return;
         }
@@ -677,6 +683,7 @@ impl OpenChannel {
         }
         if let Some(latest) = &mut self.latest {
             self.dirty = true;
+            keep_history(latest.messages.get_mut(&message.order()), &mut message);
             latest.messages.insert(message.order(), message);
         }
     }
@@ -1128,8 +1135,10 @@ impl OpenChannel {
             || keep
                 .as_ref()
                 .map_or(!ids.is_empty(), |keep| !keep.is_empty());
-        if (body.trim().is_empty() && !files_stay) || body.chars().count() > MAX_CHARS {
-            return Err("Discord messages must contain text and be at most 2,000 characters.");
+        // As for sending: Discord refuses more than the account may send.
+        if (body.trim().is_empty() && !files_stay) || body.chars().count() > super::MAX_CHARS_NITRO
+        {
+            return Err("Discord messages must contain text and be at most 4,000 characters.");
         }
         if keep.as_ref().map_or(0, Vec::len) + added.len() > backcord_discord::api::MAX_FILES {
             return Err("A Discord message carries up to 10 files.");
@@ -1247,7 +1256,8 @@ impl OpenChannel {
                 channel: self.channel.clone(),
                 id: id.to_owned(),
             };
-            self.dirty |= self.live(&event);
+            // `live` marks it dirty when it changes.
+            self.live(&event);
             return;
         }
         let order = id.parse().unwrap_or_default();
@@ -1452,18 +1462,7 @@ impl OpenChannel {
             let result = discord
                 .reactors(&guild, &channel, &id, &emoji, after.as_deref(), limit)
                 .await
-                .map(|people| {
-                    people
-                        .into_iter()
-                        .map(|person| crate::chat::Reactor {
-                            id: person.id,
-                            name: person.name,
-                            username: person.username,
-                            avatar: person.avatar,
-                            me: person.me,
-                        })
-                        .collect()
-                })
+                .map(chat_reactors)
                 .map_err(|error| {
                     tracing::warn!(error = format!("{error:#}"), "could not list reactions");
                     format!("Couldn't load who reacted: {error}")
@@ -1551,18 +1550,7 @@ impl OpenChannel {
             let result = discord
                 .voters(&guild, &channel, &id, answer, after.as_deref(), limit)
                 .await
-                .map(|people| {
-                    people
-                        .into_iter()
-                        .map(|person| crate::chat::Reactor {
-                            id: person.id,
-                            name: person.name,
-                            username: person.username,
-                            avatar: person.avatar,
-                            me: person.me,
-                        })
-                        .collect()
-                })
+                .map(chat_reactors)
                 .map_err(|error| {
                     tracing::warn!(error = format!("{error:#}"), "could not list voters");
                     format!("Couldn't load who voted: {error}")
@@ -2827,6 +2815,31 @@ const SPOILER: &str = "SPOILER_";
 
 /// The most Original Images fetches of a picture to view.
 const ORIGINAL_DOWNLOAD_BYTES: usize = 100 * 1024 * 1024;
+
+/// People who reacted or voted, as the chat lists them.
+fn chat_reactors(people: Vec<backcord_discord::service::Reactor>) -> Vec<crate::chat::Reactor> {
+    people
+        .into_iter()
+        .map(|person| crate::chat::Reactor {
+            id: person.id,
+            name: person.name,
+            username: person.username,
+            avatar: person.avatar,
+            me: person.me,
+        })
+        .collect()
+}
+
+/// Gives a message a page brings again what Message Logger kept of the copy
+/// it replaces, the words said before its edits, which Discord's copy never
+/// carries.
+fn keep_history(known: Option<&mut Message>, message: &mut Message) {
+    if let Some(known) = known
+        && message.history.is_empty()
+    {
+        message.history = std::mem::take(&mut known.history);
+    }
+}
 
 /// Applies an edit, a deletion or a reaction in `channel` of `guild` to
 /// the messages it changes; the snowflake of the one it changed, if any.

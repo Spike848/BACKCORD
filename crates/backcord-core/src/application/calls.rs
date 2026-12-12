@@ -57,6 +57,13 @@ pub(super) fn call_sounds(before: &voice::State, after: &voice::State) -> Vec<Ef
     effects
 }
 
+/// Whether this account is connected to the same call in `before` and
+/// `after`, where those already in it changing is what the sounds and
+/// alerts below follow.
+fn same_call(before: &voice::State, after: &voice::State) -> bool {
+    before.phase == Phase::Connected && after.phase == Phase::Connected && before.room == after.room
+}
+
 /// Voice Narrator: who arrived in the call and who went since `before`,
 /// while this account stays in the same one.
 pub(super) fn narration(before: &voice::State, after: &voice::State) -> Vec<String> {
@@ -69,10 +76,7 @@ pub(super) fn narration(before: &voice::State, after: &voice::State) -> Vec<Stri
     let mut settling = SETTLING
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if before.phase != Phase::Connected
-        || after.phase != Phase::Connected
-        || before.room != after.room
-    {
+    if !same_call(before, after) {
         *settling = Some(Instant::now());
         return vec![];
     }
@@ -121,10 +125,7 @@ pub(super) fn narration(before: &voice::State, after: &voice::State) -> Vec<Stri
 /// Screen Share Alert: a notification for each other person in the call
 /// who started sharing their screen since `before`.
 fn screen_share_alerts(before: &voice::State, after: &voice::State) -> Vec<chat::Alert> {
-    if before.phase != Phase::Connected
-        || after.phase != Phase::Connected
-        || before.room != after.room
-    {
+    if !same_call(before, after) {
         return vec![];
     }
     let was = |id: &str| {
@@ -158,10 +159,7 @@ fn screen_share_alerts(before: &voice::State, after: &voice::State) -> Vec<chat:
 /// sound of joining, and those leaving mid-stream the sound of leaving, which
 /// come first.
 fn stream_sound(before: &voice::State, after: &voice::State) -> Option<Sound> {
-    if before.phase != Phase::Connected
-        || after.phase != Phase::Connected
-        || before.room != after.room
-    {
+    if !same_call(before, after) {
         return None;
     }
     fn streaming(state: &voice::State) -> HashSet<&str> {
@@ -185,10 +183,7 @@ fn stream_sound(before: &voice::State, after: &voice::State) -> Option<Sound> {
 /// Camera Sounds: someone else already in the call turning their camera on,
 /// as a stream starting sounds, or off, as one stopping.
 fn camera_sound(before: &voice::State, after: &voice::State) -> Option<Sound> {
-    if before.phase != Phase::Connected
-        || after.phase != Phase::Connected
-        || before.room != after.room
-    {
+    if !same_call(before, after) {
         return None;
     }
     fn filming(state: &voice::State) -> HashSet<&str> {
@@ -421,8 +416,11 @@ impl Application {
         // the voice dock, and the DM opens from there or from its row.
         let mut effects = vec![];
         if self.state.voice.room.as_ref() != Some(&id) || !self.state.voice.active() {
+            // Leaving for another call goes at once: Exit Sounds' leave, a
+            // moment later, would come after the join, and the worker
+            // refuses a join while in a call.
             if self.state.voice.active() {
-                effects.extend(self.voice_command(voice::Command::Leave));
+                effects.extend(self.voice_command_quietly(voice::Command::Leave));
             }
             effects.extend(self.voice_command(voice::Command::Join(id)));
         }
@@ -738,8 +736,9 @@ impl Application {
         }
         self.follow_seen = Some(room.clone());
         tracing::info!("Follow: joining the voice channel of the person followed");
+        // At once, as in `accept_call`.
         let mut effects = if self.state.voice.active() {
-            self.voice_command(voice::Command::Leave)
+            self.voice_command_quietly(voice::Command::Leave)
         } else {
             vec![]
         };
@@ -762,9 +761,10 @@ impl Application {
             return vec![];
         }
         // Leaving the call it's in keeps the stream it switches to watch.
+        // At once, as in `accept_call`.
         let watch = self.state.pending_watch.take();
         let mut effects = if self.state.voice.active() {
-            self.voice_command(voice::Command::Leave)
+            self.voice_command_quietly(voice::Command::Leave)
         } else {
             vec![]
         };

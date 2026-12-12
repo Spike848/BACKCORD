@@ -61,9 +61,8 @@ pub struct Crop {
     kind: ProfilePicture,
     target: String,
     path: PathBuf,
-    /// The picture, made smaller for the screen, and the whole one's size.
+    /// The picture, made smaller for the screen.
     source: Option<Arc<image::RgbaImage>>,
-    full: (u32, u32),
     zoom: f32,
     most: f32,
     /// The middle of what's kept, as a share of the picture's width and
@@ -83,7 +82,7 @@ pub struct Crop {
 /// What's done in it.
 #[derive(Clone, Debug)]
 pub enum Event {
-    Loaded(Option<(Arc<image::RgbaImage>, (u32, u32))>),
+    Loaded(Option<Arc<image::RgbaImage>>),
     Zoom(f32),
     Scroll(ScrollDelta),
     Pointer(Point),
@@ -116,7 +115,6 @@ impl Crop {
             target,
             path: path.clone(),
             source: None,
-            full: (0, 0),
             zoom: same.map_or(1.0, |kept| kept.zoom.clamp(1.0, most)),
             most,
             center: same.map_or((0.5, 0.5), |kept| kept.center),
@@ -188,7 +186,7 @@ fn load(path: PathBuf) -> Task<Event> {
                 } else {
                     picture
                 };
-                Some((Arc::new(small.into_rgba8()), full))
+                Some(Arc::new(small.into_rgba8()))
             })
             .await
             .ok()
@@ -272,9 +270,8 @@ pub fn update(slot: &mut Option<Crop>, event: Event, cx: &mut Cx<'_>) -> Task<Ev
         return Task::none();
     };
     match event {
-        Event::Loaded(Some((source, full))) => {
+        Event::Loaded(Some(source)) => {
             crop.source = Some(source);
-            crop.full = full;
             crop.failed = false;
             crop.redraw();
         }
@@ -330,6 +327,8 @@ pub fn update(slot: &mut Option<Crop>, event: Event, cx: &mut Cx<'_>) -> Task<Ev
             crop.center = (0.5, 0.5);
             crop.source = None;
             crop.shown = None;
+            // The last picture's failure isn't this one's.
+            crop.failed = false;
             return load(path);
         }
         Event::Chosen(None) => {}

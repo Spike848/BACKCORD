@@ -166,6 +166,8 @@ pub struct Encoder {
     /// two quarter-size chroma planes. Empty until it's first needed: the
     /// screen and the camera arrive as I420.
     planes: Vec<u8>,
+    /// The frame as B, G, R, A, for [`Self::encode`] in BT.709's colours.
+    bgra: Vec<u8>,
     out: Vec<u8>,
 }
 
@@ -221,6 +223,7 @@ impl Encoder {
             height,
             fps,
             planes: Vec::new(),
+            bgra: Vec::new(),
             // Even a keyframe of noise fits.
             out: vec![0; pixels * 2 + 4096],
         })
@@ -273,7 +276,8 @@ impl Encoder {
     }
 
     /// Encodes RGBA pixels of the encoder's size, shown at `pts` in
-    /// [`CLOCK`] units. None when the encoder skipped the frame.
+    /// [`CLOCK`] units, in its colours. None when the encoder skipped the
+    /// frame.
     pub fn encode(&mut self, rgba: &[u8], pts: u64, keyframe: bool) -> Result<Option<Frame<'_>>> {
         let (width, height) = (self.width, self.height);
         let pixels = (width * height) as usize;
@@ -284,20 +288,43 @@ impl Encoder {
         planes.resize(pixels + pixels / 2, 0);
         let (y, chroma) = planes.split_at_mut(pixels);
         let (u, v) = chroma.split_at_mut(pixels / 4);
-        // libyuv names formats by their order in a little-endian word: its
-        // ABGR is R, G, B, A in memory.
-        yuv_helper::abgr_to_i420(
-            rgba,
-            width * 4,
-            y,
-            width,
-            u,
-            width / 2,
-            v,
-            width / 2,
-            width as i32,
-            height as i32,
-        );
+        if self.colours == Colours::Bt709 {
+            // In the colours the stream says it has; that converter takes
+            // B, G, R, A.
+            let mut bgra = std::mem::take(&mut self.bgra);
+            bgra.clear();
+            bgra.extend(
+                rgba[..pixels * 4]
+                    .chunks_exact(4)
+                    .flat_map(|pixel| [pixel[2], pixel[1], pixel[0], pixel[3]]),
+            );
+            crate::picture::argb_to_h420(
+                &bgra,
+                width * 4,
+                (width, height),
+                &mut Vec::new(),
+                (y, u, v),
+                (width, width / 2, width / 2),
+                width,
+                height,
+            );
+            self.bgra = bgra;
+        } else {
+            // libyuv names formats by their order in a little-endian word:
+            // its ABGR is R, G, B, A in memory, and it gives BT.601's colours.
+            yuv_helper::abgr_to_i420(
+                rgba,
+                width * 4,
+                y,
+                width,
+                u,
+                width / 2,
+                v,
+                width / 2,
+                width as i32,
+                height as i32,
+            );
+        }
         let encoded =
             self.encode_planes([(y, width), (u, width / 2), (v, width / 2)], pts, keyframe);
         self.planes = planes;

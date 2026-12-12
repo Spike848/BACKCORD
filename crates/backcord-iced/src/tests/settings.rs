@@ -2495,7 +2495,7 @@ fn messages_hide_reactions_and_show_spoilers_as_chosen() {
     assert!(covered(&app));
     let _ = app.update(pref(crate::settings::Pref::Reactions(false)));
     assert_eq!(app.layout.prefs.reactions, Some(false));
-    assert_eq!(stored(&folder)["reactions"], false);
+    assert_eq!(stored(&folder)["show_reactions"], false);
 }
 
 #[test]

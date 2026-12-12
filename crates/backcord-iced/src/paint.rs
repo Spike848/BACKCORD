@@ -269,7 +269,7 @@ pub fn styled_name(
                 .enumerate()
                 .map(|(i, c)| (0.1 + 0.8 * i as f32 / last, *c))
                 .collect();
-            fill(&mut canvas, &mask, &letter, 0.0, 0.0, across(stops));
+            fill(&mut canvas, &mask, &letter, 0.0, across(stops));
         }
         // Prism: round once, back to the first.
         7 if colors.len() > 1 => {
@@ -280,29 +280,27 @@ pub fn styled_name(
                 .map(|(i, c)| (i as f32 / count, *c))
                 .collect();
             stops.push((1.0, colors[0]));
-            fill(&mut canvas, &mask, &letter, 0.0, 0.0, across(stops));
+            fill(&mut canvas, &mask, &letter, 0.0, across(stops));
         }
         // Neon: a halo in the colour, then white edged in a lighter one.
         3 => {
             let halo = dilate(&mask, width, height, (em * 0.24 + 6.0) / 2.0);
-            fill(&mut canvas, &halo, &letter, 0.0, 0.0, |_, _, _| {
-                Ink(main, 0.28)
-            });
+            fill(&mut canvas, &halo, &letter, 0.0, |_, _, _| Ink(main, 0.28));
             let edge = dilate(&mask, width, height, em * 0.04 + 1.0);
-            fill(&mut canvas, &edge, &letter, 0.0, 0.0, solid(look.neon));
-            fill(&mut canvas, &mask, &letter, 0.0, 0.0, solid(0xffffff));
+            fill(&mut canvas, &edge, &letter, 0.0, solid(look.neon));
+            fill(&mut canvas, &mask, &letter, 0.0, solid(0xffffff));
         }
         // Toon: light shades in bands down the line, edged in the dark one.
         4 => {
             let edge = dilate(&mask, width, height, em * 0.04 + 1.6);
-            fill(&mut canvas, &edge, &letter, 0.0, 0.0, solid(look.toon));
+            fill(&mut canvas, &edge, &letter, 0.0, solid(look.toon));
             let stops = vec![
                 (0.0, look.light2),
                 (0.45, look.light1),
                 (0.55, main),
                 (1.0, look.dark1),
             ];
-            fill(&mut canvas, &mask, &letter, 0.0, 0.0, move |_, y, _| {
+            fill(&mut canvas, &mask, &letter, 0.0, move |_, y, _| {
                 Ink(
                     gradient(&stops, ((y - box_y) / line_height).clamp(0.0, 1.0)),
                     1.0,
@@ -313,15 +311,15 @@ pub fn styled_name(
         5 => {
             let edge = dilate(&mask, width, height, em * 0.04 + 1.2);
             let drop = em * 0.08 + em * 0.04 + 1.2;
-            fill(&mut canvas, &edge, &letter, 0.0, drop, solid(look.dark2));
-            fill(&mut canvas, &mask, &letter, 0.0, drop, solid(main));
-            fill(&mut canvas, &edge, &letter, 0.0, 0.0, solid(look.dark2));
-            fill(&mut canvas, &mask, &letter, 0.0, 0.0, solid(0xffffff));
+            fill(&mut canvas, &edge, &letter, drop, solid(look.dark2));
+            fill(&mut canvas, &mask, &letter, drop, solid(main));
+            fill(&mut canvas, &edge, &letter, 0.0, solid(look.dark2));
+            fill(&mut canvas, &mask, &letter, 0.0, solid(0xffffff));
         }
         // Gummy: each letter in its colour.
         8 if !look.letters.is_empty() => {
             let letters: Vec<u32> = look.letters.iter().map(|(_, color)| *color).collect();
-            fill(&mut canvas, &mask, &letter, 0.0, 0.0, move |_, _, index| {
+            fill(&mut canvas, &mask, &letter, 0.0, move |_, _, index| {
                 Ink(
                     letters.get(usize::from(index)).copied().unwrap_or(main),
                     1.0,
@@ -332,7 +330,6 @@ pub fn styled_name(
             &mut canvas,
             &mask,
             &letter,
-            0.0,
             0.0,
             solid(colors.first().copied().unwrap_or(main)),
         ),
@@ -413,11 +410,11 @@ pub fn caption(
     let mut canvas = Canvas::new(width, height);
     if stroke > 0.0 {
         let edge = dilate(&mask, width, height, stroke);
-        fill(&mut canvas, &edge, &letters, 0.0, 0.0, |_, _, _| {
+        fill(&mut canvas, &edge, &letters, 0.0, |_, _, _| {
             Ink(outline, 1.0)
         });
     }
-    fill(&mut canvas, &mask, &letters, 0.0, 0.0, |_, _, _| {
+    fill(&mut canvas, &mask, &letters, 0.0, |_, _, _| {
         Ink(fill_rgb, 1.0)
     });
     // Premultiplied BGRA to straight RGBA.
@@ -445,7 +442,6 @@ fn fill(
     canvas: &mut Canvas,
     coverage: &[f32],
     letter: &[u16],
-    _dx: f32,
     dy: f32,
     ink: impl Fn(f32, f32, u16) -> Ink,
 ) {

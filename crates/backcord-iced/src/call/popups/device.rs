@@ -206,6 +206,9 @@ pub(super) fn device_menu<'a>(ctx: crate::ctx::Ctx<'a>, input: bool) -> Element<
             menu = menu.push(container(text(empty).size(14).color(theme.muted)).padding([0, 8]));
         } else {
             let mut list = column![];
+            // The list's height counts a chosen device's "(not connected)"
+            // row too.
+            let shown = rows.len().clamp(1, DEVICES_SHOWN) as f32;
             for (index, label) in rows.into_iter().enumerate() {
                 let check = if current == Some(index) {
                     Check::Current
@@ -218,7 +221,6 @@ pub(super) fn device_menu<'a>(ctx: crate::ctx::Ctx<'a>, input: bool) -> Element<
                     ctx, label, None, None, check, press,
                 ));
             }
-            let shown = devices.len().clamp(1, DEVICES_SHOWN) as f32;
             menu = menu.push(scroll_view(list).height(shown * controls::ITEM + 4.0));
         }
     }
@@ -228,6 +230,7 @@ pub(super) fn device_menu<'a>(ctx: crate::ctx::Ctx<'a>, input: bool) -> Element<
     // Under the microphone's volume, where the others hear it, as Voice's
     // settings set it too.
     if input && ctx.state.discord_user.is_some() {
+        use crate::settings::voice::{PAN_MIDDLE, pan_shown, pan_value};
         // The microphone's pitch, right under its volume, as someone's
         // menu has theirs.
         let (pitch, top, shown) = crate::settings::voice::pitch_slider(&ctx.layout.voice);
@@ -242,9 +245,6 @@ pub(super) fn device_menu<'a>(ctx: crate::ctx::Ctx<'a>, input: bool) -> Element<
         .shown(shown)
         .on_release(Message::Call(Event::MicPitch(pitch, true)));
         menu = menu.push(container(pitching.view(theme)).padding([4, 8]));
-    }
-    if input && ctx.state.discord_user.is_some() {
-        use crate::settings::voice::{PAN_MIDDLE, pan_shown, pan_value};
         let wide = ctx.layout.voice.microphone_wide();
         let pan = ctx.layout.voice.microphone_pan.unwrap_or(0);
         let value = pan_value(pan);

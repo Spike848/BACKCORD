@@ -1411,10 +1411,12 @@ impl CaptureRequest {
     /// didn't open.
     fn run(self, denoiser: Option<Denoiser>) -> Option<Denoiser> {
         let mut stream = match open_microphone(self.microphone.as_deref()) {
-            Ok(stream) => {
-                let _ = self.opened.send(Ok(()));
-                stream
+            // The caller gave up waiting: nothing would ever stop this capture.
+            Ok(stream) if self.opened.send(Ok(())).is_err() => {
+                drop(stream);
+                return denoiser;
             }
+            Ok(stream) => stream,
             Err(error) => {
                 let _ = self.opened.send(Err(error));
                 return denoiser;

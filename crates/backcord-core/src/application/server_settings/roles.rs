@@ -238,6 +238,9 @@ impl RolesPage {
             let mut draft = RoleDraft::new(role, open.tab);
             draft.members = open.members;
             draft.member_search = open.member_search;
+            // The tab asks for its links only as it opens.
+            draft.links = open.links;
+            draft.clearing_links = open.clearing_links;
             self.open = Some(draft);
         }
         self
@@ -346,6 +349,8 @@ impl RolesPage {
             let mut fresh = RoleDraft::new(role, draft.tab);
             fresh.members = draft.members;
             fresh.member_search = draft.member_search;
+            fresh.links = draft.links;
+            fresh.clearing_links = draft.clearing_links;
             self.open = Some(fresh);
         }
     }

@@ -142,6 +142,7 @@ async fn joining(
                     Some(Command::Speaker(id)) => state.speaker = Some(id),
                     Some(Command::Camera(id)) => state.camera = Some(id),
                     Some(Command::CameraQuality(quality)) => state.camera_quality = quality,
+                    Some(Command::StreamQuality(quality)) => state.quality = quality,
                     Some(Command::Devices) => { let _ = devices(state); }
                     _ => {}
                 }
@@ -359,10 +360,11 @@ async fn connected(
             }
             let people = roster.borrow_and_update().clone();
             let now = Instant::now();
-            seen.retain(|member, _| people.iter().any(|person| &person.member_id == member));
-            published.retain(|member| people.iter().any(|person| &person.member_id == member));
-            device_problems.retain(|member, _| people.iter().any(|person| &person.member_id == member));
-            missing_since.retain(|member, _| people.iter().any(|person| &person.member_id == member));
+            let here = |member: &String| people.iter().any(|person| &person.member_id == member);
+            seen.retain(|member, _| here(member));
+            published.retain(|member| here(member));
+            device_problems.retain(|member, _| here(member));
+            missing_since.retain(|member, _| here(member));
             for person in people.iter().filter(|person| !person.is_local) {
                 seen.entry(person.member_id.clone()).or_insert(now);
                 if !device_problems.contains_key(&person.member_id) {
@@ -517,7 +519,12 @@ async fn connected(
                         state.camera_phase = CameraPhase::Off;
                     }
                     Some(Command::GoLive(..) | Command::GoLiveBlank) => state.error = Some("Screen sharing works in Discord calls for now.".into()),
-                    Some(Command::StopLive | Command::BlurStream(_) | Command::ReceiveLimit(_) | Command::StreamQuality(_) | Command::SwitchLive | Command::Watch(_) | Command::StopWatching(_) | Command::Soundboard(_) | Command::PreviewSound(_) | Command::FavoriteSound(..) | Command::React(_) | Command::LeaveStale | Command::Announce | Command::Clip(_) | Command::ClipLength(_)) => {}
+                    // Kept for the next Discord stream.
+                    Some(Command::StreamQuality(quality)) => {
+                        state.quality = quality;
+                        Chosen::write(remembered, state);
+                    }
+                    Some(Command::StopLive | Command::BlurStream(_) | Command::ReceiveLimit(_) | Command::SwitchLive | Command::Watch(_) | Command::StopWatching(_) | Command::Soundboard(_) | Command::PreviewSound(_) | Command::FavoriteSound(..) | Command::React(_) | Command::LeaveStale | Command::Announce | Command::Clip(_) | Command::ClipLength(_)) => {}
                 },
                 result = camera::opened(&mut opening) => {
                     opening = None;

@@ -972,7 +972,7 @@ fn the_banners_show_over_a_voice_channels_call_too() {
     super::change(&mut app, |state| {
         state.notice = Some("Discord asked BACKCORD to slow down.".into());
     });
-    assert!(crate::call::stage::voice_panel(&app), "the call's view");
+    assert!(crate::call::stage::voice_selected(&app), "the call's view");
     assert!(shows(&app, "Discord asked BACKCORD to slow down."));
 }
 
@@ -1073,7 +1073,7 @@ fn a_camera_without_a_frame_yet_shows_a_placeholder_and_their_name() {
         bob.video = Some(backcord_core::picture::Feed::new());
         state.voice.participants.push(bob);
     });
-    assert!(crate::call::stage::voice_panel(&app), "the call's view");
+    assert!(crate::call::stage::voice_selected(&app), "the call's view");
     // His tile has his name at its foot, over a placeholder with the
     // cubes going round, until the first frame.
     assert!(shows(&app, "Bob"), "his tile's name");
@@ -1423,7 +1423,7 @@ fn a_voice_channels_call_goes_full_screen_with_its_chat_beside_it() {
     use iced::keyboard::{Key, key};
     let (mut app, _folder, _) = in_call();
     let id = app.shell.window.expect("a window");
-    assert!(crate::call::stage::voice_panel(&app));
+    assert!(crate::call::stage::voice_selected(&app));
     let _ = app.update(Message::Call(Event::Theatre(true)));
     assert!(theatre_shown(&app));
     assert_eq!(
@@ -3106,6 +3106,23 @@ fn the_overlay_is_off_until_turned_on_and_follows_the_call() {
     told(&mut app, Told::Toggled(Bind::ToggleOverlayLock));
     assert!(!app.overlay.locked);
     assert_eq!(view(&app), (true, true), "unlocked");
+    // A notification's time running out closes it alone, also after the
+    // overlay opened again, as a new corner opens it.
+    let _ = crate::overlay::noted(&mut app, "Old note", "first");
+    let _ = crate::overlay::reopen(&mut app);
+    let again = app.overlay.id.expect("open again");
+    let _ = crate::overlay::noted(&mut app, "New note", "second");
+    let _ = app.update(crate::app::Message::Overlay(crate::overlay::Event::Expire(
+        1,
+    )));
+    let stays = iced_test::Simulator::with_size(
+        iced::Settings::default(),
+        Size::new(300.0, 460.0),
+        app.view_of(again),
+    )
+    .find("New note")
+    .is_ok();
+    assert!(stays, "the new note stays");
     let _ = crate::call::update(&mut app, Event::Leave);
     let _ = app.sync();
     assert!(app.overlay.id.is_none(), "closed with the call");

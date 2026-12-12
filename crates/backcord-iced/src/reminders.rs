@@ -61,14 +61,14 @@ pub fn time_rows() -> Vec<MenuRow> {
 /// A message's menu's rows for its reminder: Remind Me with its times, or
 /// for one it has, Edit Reminder and Remove Reminder.
 pub fn message_rows(reminded: bool) -> Vec<MenuRow> {
-    let (label, icon) = if reminded {
-        (tr("Edit Reminder"), crate::pictures::Icon::Clock)
+    let label = if reminded {
+        tr("Edit Reminder")
     } else {
-        (tr("Remind Me"), crate::pictures::Icon::Clock)
+        tr("Remind Me")
     };
     let mut rows = vec![MenuRow {
         submenu: time_rows(),
-        ..MenuRow::new(MenuAct::Remind, label, icon)
+        ..MenuRow::new(MenuAct::Remind, label, crate::pictures::Icon::Clock)
     }];
     if reminded {
         rows.push(

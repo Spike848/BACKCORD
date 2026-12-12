@@ -227,15 +227,31 @@ pub fn drop_dms(app: &mut App, rooms: Vec<String>, target: DmTarget) -> Task<Mes
 /// Carries out `actions`, keeps what they changed in `layout.json`, ends
 /// the picking, and, for a new folder, starts naming it.
 fn finish(app: &mut App, actions: Vec<Action>, named: bool) -> Task<Message> {
-    let before = app.client.state().dm_folders.len();
+    // The folders there were, by id: a DM moved out can empty one, so
+    // the count alone can stay the same as a folder is made.
+    let before: Vec<String> = if named {
+        app.client
+            .state()
+            .dm_folders
+            .iter()
+            .map(|folder| folder.id.clone())
+            .collect()
+    } else {
+        Vec::new()
+    };
     for action in actions {
         app.client.dispatch(action);
     }
     app.sidebar.dm_picked.clear();
     crate::person_menu::keep_pins(app);
-    let folders = &app.client.state().dm_folders;
-    let task = match folders.last() {
-        Some(folder) if named && folders.len() > before => {
+    let made = app
+        .client
+        .state()
+        .dm_folders
+        .iter()
+        .find(|folder| !before.contains(&folder.id));
+    let task = match made {
+        Some(folder) if named => {
             app.sidebar.renaming = Some((folder.id.clone(), String::new()));
             operation::focus(RENAME)
         }

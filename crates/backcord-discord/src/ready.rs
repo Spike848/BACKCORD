@@ -2176,6 +2176,7 @@ impl Server {
             server.role_emoji = std::mem::take(&mut given.role_emoji);
             server.role_positions = std::mem::take(&mut given.role_positions);
             server.mentionable_roles = std::mem::take(&mut given.mentionable_roles);
+            server.hoisted_roles = std::mem::take(&mut given.hoisted_roles);
             server.managed_roles = std::mem::take(&mut given.managed_roles);
         } else {
             for role in list("roles") {
@@ -2739,6 +2740,21 @@ mod tests {
         ] {
             assert!(!lottie_sticker(&url), "{url}");
         }
+    }
+
+    #[test]
+    fn a_partial_guilds_roles_in_full_replace_those_hoisted() {
+        let role = |id: &str, hoist: bool| json!({"id": id, "name": id, "permissions": "0", "hoist": hoist});
+        let known = server(&json!({"id": "10", "properties": {"name": "Test"},
+                                   "roles": [role("20", true)]}))
+        .unwrap();
+        assert!(known.hoisted_roles.contains("20"));
+        let merged = known.merge_partial(&json!({
+            "id": "10", "data_mode": "partial", "properties": {"name": "Test"},
+            "roles": [role("20", false), role("21", true)],
+        }));
+        assert!(!merged.hoisted_roles.contains("20"));
+        assert!(merged.hoisted_roles.contains("21"));
     }
 
     #[test]

@@ -457,7 +457,8 @@ fn trigger(key: &Pressed, location: Location) -> Option<String> {
             key::Named::ScrollLock => Some("Scroll_Lock".to_owned()),
             key::Named::NumLock => Some("Num_Lock".to_owned()),
             key::Named::PageUp => Some("Prior".to_owned()),
-            key::Named::PageDown => Some(backcord_iced_kit::i18n::tr("Next").to_owned()),
+            // Keysyms, not labels: the portal reads them, so they aren't translated.
+            key::Named::PageDown => Some("Next".to_owned()),
             key::Named::Space => Some("space".to_owned()),
             key::Named::Enter => Some("Return".to_owned()),
             key::Named::Backspace => Some("BackSpace".to_owned()),
@@ -471,7 +472,7 @@ fn trigger(key: &Pressed, location: Location) -> Option<String> {
             | key::Named::Home
             | key::Named::End
             | key::Named::Pause => Some(format!("{named:?}")),
-            key::Named::ContextMenu => Some(backcord_iced_kit::i18n::tr("Menu").to_owned()),
+            key::Named::ContextMenu => Some("Menu".to_owned()),
             named => {
                 let name = format!("{named:?}");
                 (name.starts_with('F') && name[1..].parse::<u8>().is_ok()).then_some(name)

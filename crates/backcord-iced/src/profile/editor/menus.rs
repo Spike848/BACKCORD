@@ -365,7 +365,6 @@ fn profiles_popover<'a>(
             ]
             .spacing(2);
         for server in &ctx.state.servers {
-            let id = server_id(&server.id);
             let mut entry = item(server.name.as_str().into(), None, false);
             let side = 2 * crate::controls::ITEM_ICON;
             entry.picture = server
@@ -373,7 +372,8 @@ fn profiles_popover<'a>(
                 .as_deref()
                 .and_then(|icon| ctx.picture(icon, side, side, false));
             entry.slot = entry.picture.is_none();
-            if shown == Some(id) {
+            // Both by the window's id, `discord:` and all.
+            if shown == Some(server.id.as_str()) {
                 entry.check = Check::Current;
             }
             rows = rows.push(ctx.look.menu_item(

@@ -90,6 +90,13 @@ impl Lab {
         self.sessions = presence_lab::sessions();
     }
 
+    /// Whom the session written in is for, by their place among the
+    /// people: the one the Person choice shows, the last once fewer are
+    /// followed than [`Lab::manual_for`] counts.
+    fn manual_index(&self) -> usize {
+        self.manual_for.min(self.people.len().saturating_sub(1))
+    }
+
     /// Reads the lab again if it changed.
     pub fn fresh(&mut self) {
         if self.version != Some(presence_lab::version()) {
@@ -208,9 +215,11 @@ pub fn update(lab: &mut Lab, event: Event, cx: &Cx<'_>) -> Task<Message> {
     match event {
         Event::Adding(typed) => lab.adding = typed,
         Event::Add => {
-            // A name typed is taken as the picker's first.
+            // A name typed is taken as the picker's first; nothing typed
+            // is nobody, which says so.
             let typed = lab.adding.trim();
-            let user = if typed.parse::<u64>().is_err()
+            let user = if !typed.is_empty()
+                && typed.parse::<u64>().is_err()
                 && let Some(first) = lab.picker.first()
             {
                 first.id.clone()
@@ -282,7 +291,7 @@ pub fn tick(lab: &mut Lab, cx: &Cx<'_>) {
 
 /// Adds the session written in, for the person chosen: what it did.
 fn add_session(lab: &mut Lab, now: u64) -> String {
-    let Some(person) = lab.people.get(lab.manual_for).or(lab.people.first()) else {
+    let Some(person) = lab.people.get(lab.manual_index()) else {
         return tr("Follow someone first.").to_owned();
     };
     let Some(start) = parse_start(&lab.start, now) else {
@@ -421,7 +430,7 @@ struct Overview {
 }
 
 fn overview(lab: &Lab, now: u64) -> Overview {
-    let day_back = |back: u64| presence_lab::day_of(now.saturating_sub(back * DAY));
+    let day_back = |back: u64| day_back(now, back);
     let mut days = [0u64; 7];
     let mut fortnight = [0u64; DAYS];
     let (mut total, mut week, mut week_sessions, mut counted, mut lasted) = (0, 0, 0, 0, 0);
@@ -604,8 +613,7 @@ fn week<'a>(_lab: &'a Lab, sum: &Overview, now: u64, cx: Ctx<'a>) -> Element<'a,
         .iter()
         .enumerate()
         .map(|(index, minutes)| {
-            let at = now.saturating_sub((6 - index as u64) * DAY);
-            let name = presence_lab::day_of(at)
+            let name = day_back(now, 6 - index as u64)
                 .map(|day| day.format("%d/%m").to_string())
                 .unwrap_or_default();
             (format!("{minutes}m"), *minutes, name)
@@ -665,13 +673,20 @@ fn top<'a>(sum: &Overview, cx: Ctx<'a>) -> Element<'a, Message> {
     kit::panel(theme, list)
 }
 
+/// The day `back` days before `now`'s on this computer's calendar: by
+/// its dates, not 24 hours at a time, which a day of 23 or 25 hours at a
+/// change of clocks would miss.
+fn day_back(now: u64, back: u64) -> Option<chrono::NaiveDate> {
+    presence_lab::day_of(now)?.checked_sub_days(chrono::Days::new(back))
+}
+
 /// The day a session is under in the history: Today, Yesterday, or its
 /// date.
 fn day_name(at: u64, now: u64) -> String {
     let day = presence_lab::day_of(at);
     if day.is_some() && day == presence_lab::day_of(now) {
         tr("Today").to_owned()
-    } else if day.is_some() && day == presence_lab::day_of(now.saturating_sub(DAY)) {
+    } else if day.is_some() && day == day_back(now, 1) {
         tr("Yesterday").to_owned()
     } else {
         day.map(|day| day.format("%d/%m/%Y").to_string())
@@ -1099,13 +1114,9 @@ fn manual<'a>(lab: &'a Lab, cx: Ctx<'a>) -> Element<'a, Message> {
             kit::field(
                 theme,
                 tr("Person"),
-                choices_within(
-                    theme,
-                    &names,
-                    lab.manual_for.min(names.len().saturating_sub(1)),
-                    CHOICES_WIDTH,
-                    |index| message(Event::ManualFor(index)),
-                ),
+                choices_within(theme, &names, lab.manual_index(), CHOICES_WIDTH, |index| {
+                    message(Event::ManualFor(index))
+                },),
             ),
             kit::grid(
                 vec![
@@ -1193,4 +1204,21 @@ pub fn menu_act(app: &mut App, user: &str, focus: Task<Message>) -> Task<Message
         settings.backy.lab.fresh();
     }
     focus
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn days_back_go_by_the_calendar() {
+        // Every six hours through 2026, clock changes and all.
+        let mut at: u64 = 1_767_225_600_000;
+        for _ in 0..4 * 365 {
+            let today = presence_lab::day_of(at).expect("a day");
+            assert_eq!(day_back(at, 0), Some(today));
+            assert_eq!(day_back(at, 1), today.pred_opt());
+            at += DAY / 4;
+        }
+    }
 }

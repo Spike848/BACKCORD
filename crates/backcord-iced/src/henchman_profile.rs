@@ -127,8 +127,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                     Some(Ok((mime.to_owned(), bytes)))
                 },
                 move |picked| match picked {
-                    Some(Ok((mime, bytes))) => message(Event::Avatar(account.clone(), mime, bytes)),
-                    Some(Err(())) => message(Event::AvatarTooBig(account.clone())),
+                    Some(Ok((mime, bytes))) => message(Event::Avatar(account, mime, bytes)),
+                    Some(Err(())) => message(Event::AvatarTooBig(account)),
                     None => Message::Nothing,
                 },
             );

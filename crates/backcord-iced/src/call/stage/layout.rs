@@ -46,6 +46,27 @@ pub enum Slot {
     Person(usize),
 }
 
+/// The participants the stage's tiles are of, which a [`Slot`]'s and a
+/// [`Pip::Camera`]'s index count in: on a Discord stage its speakers
+/// alone, who come before its audience: the audience shows under the
+/// tiles. This account comes first, so in the audience it's before the
+/// speakers: they're the run that starts at the first of them.
+pub fn on_stage(voice: &voice::State) -> &[Participant] {
+    if !voice.active() {
+        return &[];
+    }
+    let people = &voice.participants;
+    let first = people
+        .iter()
+        .position(|person| !person.audience)
+        .unwrap_or(people.len());
+    let speakers = people[first..]
+        .iter()
+        .take_while(|person| !person.audience)
+        .count();
+    &people[first..first + speakers]
+}
+
 /// The call's tiles.
 #[derive(Clone, Copy)]
 pub struct Stage<'a> {
@@ -66,24 +87,7 @@ pub struct Stage<'a> {
 impl<'a> Stage<'a> {
     pub fn of(voice: &'a voice::State) -> Self {
         Self {
-            // On a Discord stage, its speakers alone, who come before its
-            // audience: the audience shows under the tiles.
-            // This account comes first, so in the audience it's before the
-            // speakers: they're the run that starts at the first of them.
-            participants: if voice.active() {
-                let people = &voice.participants;
-                let first = people
-                    .iter()
-                    .position(|person| !person.audience)
-                    .unwrap_or(people.len());
-                let speakers = people[first..]
-                    .iter()
-                    .take_while(|person| !person.audience)
-                    .count();
-                &people[first..first + speakers]
-            } else {
-                &[]
-            },
+            participants: on_stage(voice),
             sharing: voice.sharing.is_some(),
             video_off: None,
             video_on: None,
@@ -534,6 +538,36 @@ mod tests {
             audience: false,
             requested_to_speak: None,
         }
+    }
+
+    #[test]
+    fn on_a_stage_heard_from_the_audience_tiles_index_its_speakers() {
+        let mut listener = person("me", true, false, false);
+        listener.audience = true;
+        let mut crowd = person("cy", false, false, false);
+        crowd.audience = true;
+        let voice = voice::State {
+            phase: voice::Phase::Connected,
+            participants: vec![
+                listener,
+                person("ana", false, true, false),
+                person("bo", false, false, false),
+                crowd,
+            ],
+            ..voice::State::default()
+        };
+        let speakers = on_stage(&voice);
+        let stage = Stage::of(&voice);
+        let named: Vec<&str> = stage
+            .slots()
+            .into_iter()
+            .map(|slot| match slot {
+                Slot::OwnScreen => "own",
+                Slot::Stream(index) | Slot::Person(index) => speakers[index].id.as_str(),
+            })
+            .collect();
+        assert_eq!(named, ["ana", "ana", "bo"]);
+        assert!(on_stage(&voice::State::default()).is_empty());
     }
 
     #[test]

@@ -92,18 +92,7 @@ pub fn open_place_menu(app: &mut App, id: &str, at: Point, header: bool) -> Task
                 MenuChoice::HideServer
             });
         }
-        let at_end = choices
-            .iter()
-            .position(|choice| {
-                matches!(
-                    choice,
-                    MenuChoice::ViewIcon
-                        | MenuChoice::ViewBanner
-                        | MenuChoice::CopyLink
-                        | MenuChoice::CopyId
-                )
-            })
-            .unwrap_or(choices.len());
+        let at_end = before_copying(&choices);
         choices.splice(at_end..at_end, local);
     }
     // Local Edits: a Discord server's, channel's or category's menu,
@@ -112,35 +101,13 @@ pub fn open_place_menu(app: &mut App, id: &str, at: Point, header: bool) -> Task
         && crate::settings::localedit::edits_on(&app.layout.prefs)
         && crate::settings::localedit::target_of(&core.state, id).is_some()
     {
-        let at_end = choices
-            .iter()
-            .position(|choice| {
-                matches!(
-                    choice,
-                    MenuChoice::ViewIcon
-                        | MenuChoice::ViewBanner
-                        | MenuChoice::CopyLink
-                        | MenuChoice::CopyId
-                )
-            })
-            .unwrap_or(choices.len());
+        let at_end = before_copying(&choices);
         choices.insert(at_end, MenuChoice::EditLocally);
     }
     // Bypass Do Not Disturb: a Discord server's, channel's or DM's box,
     // before View Icons and copying, while the plug-in is on.
     if !header && crate::settings::notify_menus(&app.layout.prefs).2 && bypassable(core, id) {
-        let at_end = choices
-            .iter()
-            .position(|choice| {
-                matches!(
-                    choice,
-                    MenuChoice::ViewIcon
-                        | MenuChoice::ViewBanner
-                        | MenuChoice::CopyLink
-                        | MenuChoice::CopyId
-                )
-            })
-            .unwrap_or(choices.len());
+        let at_end = before_copying(&choices);
         choices.insert(at_end, MenuChoice::BypassDnd);
     }
     // Cancella tutto: a DM's and a server's menu, before View Icons and
@@ -154,53 +121,20 @@ pub fn open_place_menu(app: &mut App, id: &str, at: Point, header: bool) -> Task
                 .then_some(MenuChoice::DeleteAll)
         };
         if let Some(choice) = offered {
-            let at_end = choices
-                .iter()
-                .position(|choice| {
-                    matches!(
-                        choice,
-                        MenuChoice::ViewIcon
-                            | MenuChoice::ViewBanner
-                            | MenuChoice::CopyLink
-                            | MenuChoice::CopyId
-                    )
-                })
-                .unwrap_or(choices.len());
+            let at_end = before_copying(&choices);
             choices.insert(at_end, choice);
         }
     }
     // Permissions Viewer: this account's own in a server, a channel or a
     // category, after Cancella tutto, before View Icons and copying.
     if app.layout.prefs.permissions_viewer.unwrap_or(true) && core.offers_permissions(id) {
-        let at_end = choices
-            .iter()
-            .position(|choice| {
-                matches!(
-                    choice,
-                    MenuChoice::ViewIcon
-                        | MenuChoice::ViewBanner
-                        | MenuChoice::CopyLink
-                        | MenuChoice::CopyId
-                )
-            })
-            .unwrap_or(choices.len());
+        let at_end = before_copying(&choices);
         choices.insert(at_end, MenuChoice::MyPermissions);
     }
     // Jump to Date, then Export Chat: a channel's, a DM's or a group's,
     // before View Icons and copying.
     if !header && core.state.may_jump_to_date(id) {
-        let at_end = choices
-            .iter()
-            .position(|choice| {
-                matches!(
-                    choice,
-                    MenuChoice::ViewIcon
-                        | MenuChoice::ViewBanner
-                        | MenuChoice::CopyLink
-                        | MenuChoice::CopyId
-                )
-            })
-            .unwrap_or(choices.len());
+        let at_end = before_copying(&choices);
         choices.insert(at_end, MenuChoice::JumpToDate);
         choices.insert(at_end + 1, MenuChoice::JumpToFirst);
         if app.layout.prefs.channel_gallery.unwrap_or(false) {
@@ -224,18 +158,7 @@ pub fn open_place_menu(app: &mut App, id: &str, at: Point, header: bool) -> Task
         }
     }
     if !header && core.state.may_export_chat(id) {
-        let at_end = choices
-            .iter()
-            .position(|choice| {
-                matches!(
-                    choice,
-                    MenuChoice::ViewIcon
-                        | MenuChoice::ViewBanner
-                        | MenuChoice::CopyLink
-                        | MenuChoice::CopyId
-                )
-            })
-            .unwrap_or(choices.len());
+        let at_end = before_copying(&choices);
         choices.insert(at_end, MenuChoice::ExportChat);
     }
     // Message Logger: a channel, DM or group on screen takes the deleted
@@ -246,34 +169,12 @@ pub fn open_place_menu(app: &mut App, id: &str, at: Point, header: bool) -> Task
         && core.state.shows_room(id)
         && core.state.may_export_chat(id)
     {
-        let at_end = choices
-            .iter()
-            .position(|choice| {
-                matches!(
-                    choice,
-                    MenuChoice::ViewIcon
-                        | MenuChoice::ViewBanner
-                        | MenuChoice::CopyLink
-                        | MenuChoice::CopyId
-                )
-            })
-            .unwrap_or(choices.len());
+        let at_end = before_copying(&choices);
         choices.insert(at_end, MenuChoice::RemoveDeleted);
     }
     // Encrypted Messages: a Discord chat's password, after Export Chat.
     if !header && backcord_core::security::encrypted_messages() && core.state.may_export_chat(id) {
-        let at_end = choices
-            .iter()
-            .position(|choice| {
-                matches!(
-                    choice,
-                    MenuChoice::ViewIcon
-                        | MenuChoice::ViewBanner
-                        | MenuChoice::CopyLink
-                        | MenuChoice::CopyId
-                )
-            })
-            .unwrap_or(choices.len());
+        let at_end = before_copying(&choices);
         choices.insert(at_end, MenuChoice::EncryptionPassword);
     }
     // A DM out of any folder may start one, after Pin.
@@ -290,6 +191,23 @@ pub fn open_place_menu(app: &mut App, id: &str, at: Point, header: bool) -> Task
 
 /// Whether Bypass Do Not Disturb may list the place `id`: a Discord
 /// server, or a Discord channel, DM or group with messages.
+/// Where the rows that go before View Icons and copying go: before the
+/// first of those, or at the end.
+fn before_copying(choices: &[MenuChoice]) -> usize {
+    choices
+        .iter()
+        .position(|choice| {
+            matches!(
+                choice,
+                MenuChoice::ViewIcon
+                    | MenuChoice::ViewBanner
+                    | MenuChoice::CopyLink
+                    | MenuChoice::CopyId
+            )
+        })
+        .unwrap_or(choices.len())
+}
+
 fn bypassable(core: &backcord_core::application::Application, id: &str) -> bool {
     let state = &core.state;
     state

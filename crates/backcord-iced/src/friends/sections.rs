@@ -245,8 +245,10 @@ pub fn sections<'a>(
         }
         Grouping::Game => {
             let mut games: Vec<&'a str> = rest.iter().filter_map(|friend| game(friend)).collect();
+            // One section a game, whatever the case its name is in.
+            let same = |one: &str, other: &str| one.to_lowercase() == other.to_lowercase();
             games.sort_by_cached_key(|name| name.to_lowercase());
-            games.dedup();
+            games.dedup_by(|one, other| same(one, other));
             for name in games {
                 sections.push(Section {
                     kind: Kind::Game,
@@ -254,7 +256,7 @@ pub fn sections<'a>(
                     friends: rest
                         .iter()
                         .copied()
-                        .filter(|friend| game(friend) == Some(name))
+                        .filter(|friend| game(friend).is_some_and(|played| same(played, name)))
                         .collect(),
                 });
             }
@@ -490,6 +492,17 @@ mod tests {
                 ("Factorio".to_owned(), names(&["Bea", "Dan"])),
                 ("Online".to_owned(), names(&["Carl", "zed"])),
             ]
+        );
+        // A game's name in another case is the same game: one section.
+        let cased = [
+            playing("1", "Ann", "Minecraft"),
+            playing("2", "Bob", "minecraft"),
+            playing("3", "Cy", "Minecraft"),
+        ];
+        let cased: Vec<&Friend> = cased.iter().collect();
+        assert_eq!(
+            shown(&sections(&cased, &list, &around)),
+            [("Minecraft".to_owned(), names(&["Ann", "Bob", "Cy"]))]
         );
     }
 

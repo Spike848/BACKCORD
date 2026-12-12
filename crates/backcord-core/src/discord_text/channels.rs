@@ -116,28 +116,32 @@ impl Channels {
         }
     }
 
-    /// Live events went by without them, so every channel loads its latest
-    /// page again when it next opens.
-    pub(super) fn missed(&mut self) {
-        for channel in self
-            .open
+    /// Every channel kept: the open one, the thread beside it and the
+    /// recent ones.
+    fn every_mut(&mut self) -> impl Iterator<Item = &mut OpenChannel> {
+        self.open
             .iter_mut()
             .chain(&mut self.aside)
             .chain(&mut self.recent)
-        {
-            channel.missed();
-        }
+    }
+
+    /// Live events went by without them, so every channel loads its latest
+    /// page again when it next opens.
+    pub(super) fn missed(&mut self) {
+        self.every_mut().for_each(OpenChannel::missed);
+    }
+
+    /// The newest messages of every channel that changed, to put on disk.
+    pub(super) fn take_changes(&mut self) -> Vec<(String, Vec<Message>)> {
+        self.every_mut()
+            .filter_map(OpenChannel::take_changes)
+            .collect()
     }
 
     /// Puts the newest messages of the channels that changed on disk.
     pub(super) fn save(&mut self) {
-        for channel in self
-            .open
-            .iter_mut()
-            .chain(&mut self.aside)
-            .chain(&mut self.recent)
-        {
-            save(channel.take_changes());
+        for changed in self.take_changes() {
+            save(Some(changed));
         }
     }
 
@@ -150,11 +154,7 @@ impl Channels {
     }
 
     pub(super) fn get_mut(&mut self, room: &str) -> Option<&mut OpenChannel> {
-        self.open
-            .iter_mut()
-            .chain(&mut self.aside)
-            .chain(&mut self.recent)
-            .find(|channel| channel.room == room)
+        self.every_mut().find(|channel| channel.room == room)
     }
 
     /// The open channel, or the thread beside it, if it's `room`.

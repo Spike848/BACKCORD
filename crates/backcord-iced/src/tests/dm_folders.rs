@@ -120,6 +120,27 @@ fn dms_picked_with_ctrl_go_in_a_folder_named_in_place() {
     assert_eq!(app.layout.dm_folders, *folders);
 }
 
+/// A DM dropped onto another out of any folder makes a folder named in
+/// place, even when it empties the folder it came from.
+#[test]
+fn a_folder_made_by_emptying_another_is_named_in_place() {
+    let (mut app, _folder, dms) = dm_home();
+    let _ = app.update(Message::Side(Event::Menu(
+        dms[0].clone(),
+        Point::new(200.0, 200.0),
+    )));
+    choose(&mut app, "New folder");
+    let first = app.client.state().dm_folders[0].id.clone();
+    app.sidebar.renaming = None;
+    drop_on(&mut app, &dms[0], DmTarget::Room(dms[1].clone()));
+    let folders = &app.client.state().dm_folders;
+    let made = folders
+        .iter()
+        .find(|folder| folder.id != first)
+        .expect("a new folder");
+    assert_eq!(app.sidebar.renaming, Some((made.id.clone(), String::new())));
+}
+
 #[test]
 fn a_dms_menu_pins_it_over_the_folders_and_starts_one() {
     let (mut app, _folder, dms) = dm_home();

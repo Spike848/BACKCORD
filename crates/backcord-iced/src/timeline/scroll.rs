@@ -69,10 +69,7 @@ pub fn reading(app: &App) -> Option<(String, f32)> {
     if app.timeline.at_end || app.timeline.messages.is_empty() {
         return None;
     }
-    let top = app.timeline.view_top();
-    let index = app.timeline.tops[1..]
-        .partition_point(|end| *end <= top)
-        .min(app.timeline.messages.len() - 1);
+    let (index, top) = app.timeline.top_row();
     Some((
         app.timeline.messages[index].item.clone(),
         top - app.timeline.tops[index],

@@ -597,6 +597,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return Task::none();
         }
         Event::Full(full) => {
+            // The bar's Full screen with no tile large: the stream watched
+            // goes large, as the corner shows it.
+            if full && app.call.focus.is_none() {
+                let watched = crate::call::stage::corner_watched(app)
+                    .map(|user| Focus::Stream(user.to_owned()))
+                    .filter(|focus| crate::call::stage::staged(app).slot(focus).is_some());
+                app.call.focus = watched;
+            }
             app.call.full = full && app.call.focus.is_some();
             crate::call::stage::wake_controls(app);
             app.call.pointed = None;

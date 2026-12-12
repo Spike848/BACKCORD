@@ -207,14 +207,18 @@ impl<M> Widget<M, Theme, Renderer> for Marquee<'_, M> {
                     };
                 }
             }
-            iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
-                if let Some(from) = held.from {
+            iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                // Where the pointer is in the space this sees, as the press
+                // took it, not the window's: a title bar above moves it.
+                if let Some(from) = held.from
+                    && let Some(position) = cursor.land().position()
+                {
                     // The list took the move first (a row dragged): no box.
                     if !held.dragging && shell.is_event_captured() && !self.forced {
                         held.from = None;
                         return;
                     }
-                    held.to = local(*position);
+                    held.to = local(position);
                     let moved = (held.to - from) * 1.0;
                     if !held.dragging && moved.x.abs().max(moved.y.abs()) > SLOP {
                         held.dragging = true;

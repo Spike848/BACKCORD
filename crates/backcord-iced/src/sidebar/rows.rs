@@ -414,21 +414,24 @@ pub fn side_header(app: &Application) -> SideHeader {
             .servers
             .iter()
             .find(|server| &server.id == id)
-            .map_or_else(SideHeader::default, |server| SideHeader {
-                server: Some(server.id.clone()),
-                name: server.name.clone(),
-                community: server.community,
-                verified: server.verified
-                    || crate::settings::mp4_plugins::fake_verified(&server.id),
-                tier: server.premium_tier,
-                banner: server.banner.clone(),
-                invite: app.header_choices(id).contains(&MenuChoice::Invite),
-                boosts: server.boosts,
-                events: (!server.events.is_empty() || app.may(id, Permission::CreateEvents))
-                    .then_some(server.events.len()),
-                channels_roles: app.header_choices(id).contains(&MenuChoice::ChannelsRoles),
-                prompt: event_prompt(app, id),
-                server_guide: state.discord_online && app.server_guide(id),
+            .map_or_else(SideHeader::default, |server| {
+                let choices = app.header_choices(id);
+                SideHeader {
+                    server: Some(server.id.clone()),
+                    name: server.name.clone(),
+                    community: server.community,
+                    verified: server.verified
+                        || crate::settings::mp4_plugins::fake_verified(&server.id),
+                    tier: server.premium_tier,
+                    banner: server.banner.clone(),
+                    invite: choices.contains(&MenuChoice::Invite),
+                    boosts: server.boosts,
+                    events: (!server.events.is_empty() || app.may(id, Permission::CreateEvents))
+                        .then_some(server.events.len()),
+                    channels_roles: choices.contains(&MenuChoice::ChannelsRoles),
+                    prompt: event_prompt(app, id),
+                    server_guide: state.discord_online && app.server_guide(id),
+                }
             }),
         Navigation::DirectMessages => SideHeader::default(),
         // The Favorites' name, which opens their menu as a server's does.
@@ -696,15 +699,16 @@ pub fn sidebar(
                 })
             } else if room.voice && !listed_voice {
                 listed_voice = true;
+                // Shown in the language chosen, folded by the English key.
                 Some((
-                    "VOICE CHANNELS".to_owned(),
                     backcord_iced_kit::i18n::tr("VOICE CHANNELS").to_owned(),
+                    "VOICE CHANNELS".to_owned(),
                 ))
             } else if !room.voice && !listed_text {
                 listed_text = true;
                 Some((
-                    "TEXT CHANNELS".to_owned(),
                     backcord_iced_kit::i18n::tr("TEXT CHANNELS").to_owned(),
+                    "TEXT CHANNELS".to_owned(),
                 ))
             } else {
                 None

@@ -342,10 +342,15 @@ pub fn sent(app: &mut App) {
 /// Whether Schedule Message, or the question about what was missed, shows.
 pub fn schedule_open(app: &App) -> bool {
     let scheduled = &app.client.state().scheduled;
-    scheduled.dialog.is_some()
-        || (app.layout.prefs.scheduled_messages.unwrap_or(false)
-            && scheduled.asking
-            && !scheduled.missed.is_empty())
+    scheduled.dialog.is_some() || asks_missed(&app.layout.prefs, scheduled)
+}
+
+/// Whether the question about the scheduled messages missed shows.
+fn asks_missed(
+    prefs: &crate::layout::Prefs,
+    scheduled: &backcord_core::application::Scheduled,
+) -> bool {
+    prefs.scheduled_messages.unwrap_or(false) && scheduled.asking && !scheduled.missed.is_empty()
 }
 
 /// What Escape does to it: the dialog closes, the question waits.
@@ -364,10 +369,7 @@ pub fn schedule_view(ctx: Ctx<'_>) -> Option<Element<'_, Message>> {
     if let Some(dialog) = &scheduled.dialog {
         return Some(schedule_dialog(ctx, dialog));
     }
-    let asks = ctx.layout.prefs.scheduled_messages.unwrap_or(false)
-        && scheduled.asking
-        && !scheduled.missed.is_empty();
-    asks.then(|| missed_dialog(ctx))
+    asks_missed(&ctx.layout.prefs, scheduled).then(|| missed_dialog(ctx))
 }
 
 /// Schedule Message: what goes, where, when (a delay, or a day and a time),

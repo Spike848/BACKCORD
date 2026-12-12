@@ -16,8 +16,9 @@ pub(super) enum GameStatus {
     /// No game plays, or none since it was turned on.
     #[default]
     Idle,
-    /// A game plays, and the status went to the one chosen from this one.
-    Set(String),
+    /// A game plays, and the status went from `before` to `set`, the one
+    /// chosen then: the option may change, or go, before the game ends.
+    Set { before: String, set: String },
     /// A game plays, and the status was left as it was.
     Left,
 }
@@ -46,12 +47,15 @@ impl Application {
                 Some(chosen) if presence == chosen || presence == "invisible" => GameStatus::Left,
                 Some(chosen) => {
                     effect = Some(set_status(chosen));
-                    GameStatus::Set(presence)
+                    GameStatus::Set {
+                        before: presence,
+                        set: chosen.to_owned(),
+                    }
                 }
             },
-            (GameStatus::Set(before), false) => {
+            (GameStatus::Set { before, set }, false) => {
                 // Changed by hand meanwhile: that one stays.
-                if self.state.status_while_playing.as_deref() == Some(presence.as_str()) {
+                if set == presence {
                     effect = Some(set_status(&before));
                 }
                 GameStatus::Idle

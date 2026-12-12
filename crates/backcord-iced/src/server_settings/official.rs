@@ -68,9 +68,13 @@ impl<'a> View<'a> {
                     ..Default::default()
                 })
         };
-        let swatches = row(ROLE_COLORS.iter().map(|color| swatch(*color).into()))
-            .spacing(8)
-            .wrap();
+        // The default's own swatch sits by Default: not again among these.
+        let swatches = row(ROLE_COLORS
+            .iter()
+            .filter(|color| **color != OFFICIAL_DEFAULT_COLOR)
+            .map(|color| swatch(*color).into()))
+        .spacing(8)
+        .wrap();
         let default = button(text(backcord_iced_kit::i18n::tr("Default")).size(14))
             .padding([6.0, 12.0])
             .on_press_maybe(

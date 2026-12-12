@@ -110,6 +110,12 @@ pub(in crate::call) fn room_event(app: &mut App, event: RoomEvent) {
             }
             app.layout.voice.room_places.clear();
             place_newcomers(app);
+            // Kept even with no one else to place.
+            crate::layout::store(
+                app.client.root(),
+                "room_places",
+                &app.layout.voice.room_places,
+            );
         }
     }
 }

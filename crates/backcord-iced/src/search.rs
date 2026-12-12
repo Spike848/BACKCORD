@@ -489,7 +489,10 @@ pub fn focus(app: &mut App, channel: bool) -> Task<Message> {
         (channel && discord::parse_room(&room.id).is_some() && !room.direct && !room.locked)
             .then(|| format!("in:{} ", in_channel(&room.name, room.parent.is_some())));
     if let Some(filter) = filter {
-        app.searching.text = filter;
+        // The caret goes after it, as the focused box puts it: one left
+        // where the old text had it could fall inside a character.
+        let caret = filter.len();
+        app.searching.put(filter, caret);
     }
     operation::focus(FIELD)
 }

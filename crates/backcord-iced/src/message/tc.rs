@@ -96,7 +96,12 @@ pub struct Magnet {
 /// The magnet links in `body`.
 pub fn magnets(body: &str) -> Vec<Magnet> {
     addresses(body)
-        .filter(|word| word.len() > 8 && word[..8].eq_ignore_ascii_case("magnet:?"))
+        .filter(|word| {
+            word.len() > 8
+                && word
+                    .get(..8)
+                    .is_some_and(|scheme| scheme.eq_ignore_ascii_case("magnet:?"))
+        })
         .map(|link| {
             let mut name = String::new();
             let mut size = None;
@@ -130,18 +135,28 @@ fn decoded(value: &str) -> String {
     while at < bytes.len() {
         match bytes[at] {
             b'+' => out.push(b' '),
-            b'%' if at + 2 < bytes.len() => match u8::from_str_radix(&value[at + 1..at + 3], 16) {
-                Ok(byte) => {
-                    out.push(byte);
-                    at += 2;
-                }
-                Err(_) => out.push(b'%'),
-            },
+            // The two digits are read as bytes: a slice of `value` could
+            // cut through a character written after the `%`.
+            b'%' if at + 2 < bytes.len()
+                && bytes[at + 1].is_ascii_hexdigit()
+                && bytes[at + 2].is_ascii_hexdigit() =>
+            {
+                out.push(hex_digit(bytes[at + 1]) * 16 + hex_digit(bytes[at + 2]));
+                at += 2;
+            }
             byte => out.push(byte),
         }
         at += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The value of the hex digit `digit`, which is one.
+fn hex_digit(digit: u8) -> u8 {
+    match digit {
+        b'0'..=b'9' => digit - b'0',
+        _ => (digit | 0x20) - b'a' + 10,
+    }
 }
 
 /// `bytes` as a person reads it: `1.4 GB`.
@@ -162,7 +177,7 @@ pub fn size_words(bytes: u64) -> String {
 
 /// The music links in `body` Song Link offers other services for.
 pub fn song_links(body: &str) -> Vec<&str> {
-    const SITES: [&str; 8] = [
+    const SITES: [&str; 7] = [
         "open.spotify.com/track/",
         "open.spotify.com/album/",
         "music.apple.com/",
@@ -170,7 +185,6 @@ pub fn song_links(body: &str) -> Vec<&str> {
         "deezer.com/",
         "tidal.com/",
         "soundcloud.com/",
-        "song.link/",
     ];
     let mut found: Vec<&str> = addresses(body)
         .filter(|word| word.starts_with("https://") || word.starts_with("http://"))
@@ -354,6 +368,16 @@ mod tests {
         );
         assert_eq!(size_words(1536), "1.5 KB");
         assert_eq!(size_words(12), "12 B");
+    }
+
+    #[test]
+    fn magnet_parsing_survives_characters_past_ascii() {
+        // A word whose 8th byte is inside an emoji, and a `%` before
+        // an accented letter, used to panic the view.
+        assert!(magnets("hahahah😂 magnet:é").is_empty());
+        let found = magnets("magnet:?dn=50%sé%4a&xt=urn:btih:X");
+        assert_eq!(found[0].name, "50%séJ");
+        assert_eq!(decoded("%zz%4"), "%zz%4");
     }
 
     #[test]

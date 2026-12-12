@@ -19,6 +19,8 @@ const WIDTH: f32 = 560.0;
 /// The dialog while it's open: each link and, once checked, its report.
 #[derive(Debug, Default)]
 pub struct Shown {
+    /// The message checked, which a report must be of to show.
+    item: String,
     pub links: Vec<(String, Option<Report>)>,
 }
 
@@ -26,7 +28,9 @@ pub struct Shown {
 pub enum Event {
     /// Check Links on the message `item`.
     Open(String),
-    Done(usize, Report),
+    /// A link checked: its message, its place among the message's links,
+    /// and where it went.
+    Done(String, usize, Report),
     Close,
 }
 
@@ -56,18 +60,23 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 .cloned()
                 .enumerate()
                 .map(|(at, link)| {
+                    let item = item.clone();
                     Task::perform(async move { trace(&link).await }, move |report| {
-                        message(Event::Done(at, report))
+                        message(Event::Done(item, at, report))
                     })
                 })
                 .collect::<Vec<_>>();
             app.link_check = Some(Shown {
+                item,
                 links: found.into_iter().map(|link| (link, None)).collect(),
             });
             Task::batch(tasks)
         }
-        Event::Done(at, report) => {
+        Event::Done(item, at, report) => {
+            // Another message's, checked before this dialog opened, isn't
+            // this one's.
             if let Some(shown) = &mut app.link_check
+                && shown.item == item
                 && let Some((_, slot)) = shown.links.get_mut(at)
             {
                 *slot = Some(report);

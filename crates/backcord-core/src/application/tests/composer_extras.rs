@@ -221,6 +221,25 @@ fn a_scheduled_message_waits_for_its_time_then_goes() {
     };
     assert_eq!(body, "eight");
     assert!(app.state.scheduled.list.is_empty() && app.state.scheduled.missed.is_empty());
+
+    // Scheduled to notify, it does with the Silent Message Toggle lit.
+    app.state.sending = None;
+    app.state.silent_send = true;
+    app.state.scheduled.list.push(ScheduledMessage {
+        id: 9,
+        room: "discord:10:11".into(),
+        place: "general".into(),
+        text: "nine".into(),
+        silent: false,
+        due_ms: 1,
+    });
+    let Command::Send { options, .. } =
+        send_command(app.dispatch(Action::Schedule(ScheduleAction::Due)))
+    else {
+        unreachable!()
+    };
+    assert!(!options.silent);
+    assert!(app.state.silent_send, "the toggle stays lit");
 }
 
 /// Composer plug-ins (`crate::compose_plus`) set for one test.
@@ -315,4 +334,45 @@ fn message_burst_joins_the_last_and_repeat_sends_again() {
     assert_eq!(reply.as_deref(), Some("d:5"));
     assert_eq!(app.state.draft(), "kept", "the composer keeps its text");
     assert!(app.state.compose().is_none());
+}
+
+#[test]
+fn what_goes_beside_the_composer_leaves_its_reply_once_sent() {
+    let mut app = discord_channel();
+    let room = app.state.rooms[0].id.clone();
+    app.dispatch(Action::Reply("d:5".into()));
+    send_command(app.dispatch(Action::RepeatMessage {
+        item: "d:6".into(),
+        reply: false,
+    }));
+    app.apply(Event::SendResult {
+        room,
+        body: "Body of d:6".into(),
+        result: Ok(()),
+    });
+    assert!(matches!(app.state.compose(), Some(Compose::Reply { .. })));
+}
+
+#[test]
+fn message_burst_and_sed_edit_leave_an_edit_open_as_it_is() {
+    let mut app = discord_channel();
+    plus(crate::compose_plus::Config {
+        burst_secs: 60,
+        sed: true,
+        ..Default::default()
+    });
+    app.dispatch(Action::SetDraft("first".into()));
+    send_command(app.dispatch(Action::Send));
+    app.state.sending = None;
+    app.dispatch(Action::Edit("d:6".into()));
+    app.dispatch(Action::SetEditText("half written".into()));
+    app.dispatch(Action::SetDraft("more".into()));
+    send_command(app.dispatch(Action::Send));
+    app.state.sending = None;
+    assert_eq!(app.state.edit().unwrap().text, "half written");
+    app.dispatch(Action::SetDraft("s/Text/Body/".into()));
+    assert!(app.dispatch(Action::Send).is_empty());
+    assert_eq!(app.state.edit().unwrap().text, "half written");
+    assert_eq!(app.state.draft(), "s/Text/Body/");
+    plus(Default::default());
 }

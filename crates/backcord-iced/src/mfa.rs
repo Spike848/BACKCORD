@@ -40,8 +40,9 @@ pub enum Event {
     Resend,
     Confirm,
     Cancel,
-    /// A second of the warning's wait went by, for the prompt by its id.
-    Tick(u64),
+    /// A second of the warning's wait went by, for the prompt by its id,
+    /// of the count started by its number.
+    Tick(u64, u32),
 }
 
 /// The warning's wait: which prompt's warning it counts for, and the
@@ -58,6 +59,10 @@ pub struct Wait {
 pub struct Mfa {
     shown: Option<(u64, Option<MfaMethod>)>,
     pub wait: Wait,
+    /// The counts started, numbered: the ticks of one stopped (its
+    /// warning left and shown again) count for nothing, so two don't run
+    /// at once.
+    counts: u32,
 }
 
 impl Mfa {
@@ -68,11 +73,11 @@ impl Mfa {
             Event::Resend => Action::ResendMfa,
             Event::Confirm => Action::ConfirmMfa,
             Event::Cancel => Action::CancelMfa,
-            Event::Tick(id) => {
-                if self.wait.prompt == Some(id) && self.wait.left > 0 {
+            Event::Tick(id, count) => {
+                if self.wait.prompt == Some(id) && count == self.counts && self.wait.left > 0 {
                     self.wait.left -= 1;
                     if self.wait.left > 0 {
-                        return after(Duration::from_secs(1), Message::Mfa(Event::Tick(id)));
+                        return after(Duration::from_secs(1), Message::Mfa(Event::Tick(id, count)));
                     }
                 }
                 return Task::none();
@@ -107,9 +112,10 @@ impl Mfa {
                     prompt: Some(prompt.id),
                     left: WAIT,
                 };
+                self.counts = self.counts.wrapping_add(1);
                 tasks.push(after(
                     Duration::from_secs(1),
-                    Message::Mfa(Event::Tick(prompt.id)),
+                    Message::Mfa(Event::Tick(prompt.id, self.counts)),
                 ));
             }
         } else {

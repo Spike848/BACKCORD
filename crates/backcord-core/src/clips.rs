@@ -296,6 +296,18 @@ struct Ring {
 }
 
 impl Ring {
+    /// Whether to ask for a keyframe `at`: not within half the clip's
+    /// `length` of the last time.
+    fn ask(&mut self, at: Instant, length: Duration) -> bool {
+        let asked_lately = self
+            .asked
+            .is_some_and(|asked| at.saturating_duration_since(asked) < length / 2);
+        if !asked_lately {
+            self.asked = Some(at);
+        }
+        !asked_lately
+    }
+
     fn clear(&mut self) {
         let asked = self.asked;
         *self = Self {
@@ -368,15 +380,16 @@ impl Recorder {
         if seconds == 0 {
             return false;
         }
+        let length = Duration::from_secs(seconds.into());
         let mut ring = lock(&self.ring);
         if ring.codec != Some(codec) || ring.size != (width, height) {
             ring.clear();
             ring.codec = Some(codec);
             ring.size = (width, height);
         }
-        // A clip starts on a keyframe.
+        // A clip starts on a keyframe: with none kept yet, one is asked for.
         if ring.frames.is_empty() && !keyframe {
-            return false;
+            return ring.ask(at, length);
         }
         if ring.bytes + data.len() > MOST_BYTES {
             ring.clear();
@@ -392,7 +405,6 @@ impl Recorder {
             keyframe,
             data: data.into(),
         });
-        let length = Duration::from_secs(seconds.into());
         // Drops everything before the last keyframe that's still before
         // the clip's start.
         if let Some(cutoff) = at.checked_sub(length) {
@@ -417,14 +429,7 @@ impl Recorder {
             ring.sound.pop_front();
         }
         let stale = at.saturating_duration_since(first) > length * 2;
-        let asked_lately = ring
-            .asked
-            .is_some_and(|asked| at.saturating_duration_since(asked) < length / 2);
-        if stale && !asked_lately {
-            ring.asked = Some(at);
-            return true;
-        }
-        false
+        stale && ring.ask(at, length)
     }
 
     /// Keeps an Opus frame of the stream's sound, heard now.
@@ -666,7 +671,9 @@ fn encoded(taken: &Taken, quality: Quality) -> Result<Option<Taken>> {
         kbps,
         Effort::Light,
         false,
-        Colours::Bt601,
+        // As a stream's, so the editor decodes it as the clips saved as
+        // they came.
+        Colours::of_stream(size.1),
     )?;
     let source_colours = Colours::of_stream(height);
     let interval = Duration::from_secs_f64(1.0 / f64::from(fps));
@@ -731,6 +738,15 @@ fn encoded(taken: &Taken, quality: Quality) -> Result<Option<Taken>> {
 /// Writes `taken` as an MP4 file at `path`, its folder made if missing,
 /// through a file beside it that takes its name once whole.
 fn write(taken: &Taken, path: &Path) -> Result<()> {
+    write_with(path, |out| mp4::write(taken, out))
+}
+
+/// Writes an MP4 file at `path` with `write`, its folder made if missing,
+/// through a file beside it that takes its name once whole.
+fn write_with(
+    path: &Path,
+    write: impl FnOnce(&mut std::io::BufWriter<std::fs::File>) -> Result<()>,
+) -> Result<()> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)
             .with_context(|| format!("could not make {}", folder.display()))?;
@@ -739,7 +755,7 @@ fn write(taken: &Taken, path: &Path) -> Result<()> {
     let file = std::fs::File::create(&partial)
         .with_context(|| format!("could not write {}", partial.display()))?;
     let mut out = std::io::BufWriter::new(file);
-    let written = mp4::write(taken, &mut out).and_then(|()| {
+    let written = write(&mut out).and_then(|()| {
         use std::io::Write;
         out.flush()?;
         Ok(())
@@ -906,6 +922,64 @@ mod tests {
         assert_eq!(pictures, smaller.frames.len());
     }
 
+    /// A clip encoded again keeps the colours of a stream its height: the
+    /// editor, which can't tell it from one saved as it came, decodes it so.
+    #[test]
+    fn a_clip_encoded_again_keeps_its_colours() {
+        let recorder = Recorder::new(30);
+        let (width, height) = (640, 480);
+        let colours = Colours::of_stream(height);
+        let mut encoder = Encoder::new(
+            Codec::H264,
+            width,
+            height,
+            30,
+            2000,
+            Effort::Light,
+            false,
+            colours,
+        )
+        .unwrap();
+        let rgba: Vec<u8> = [200u8, 40, 40, 255].repeat((width * height) as usize);
+        let start = Instant::now();
+        for frame in 0..30u64 {
+            let pts = frame * 3000;
+            let encoded = encoder.encode(&rgba, pts, frame == 0).unwrap().unwrap();
+            let at = start + Duration::from_millis(frame * 1000 / 30);
+            recorder.frame(
+                Codec::H264,
+                (width, height),
+                (pts as u32, encoded.keyframe),
+                at,
+                encoded.data,
+            );
+        }
+        let taken = recorder.take().unwrap();
+        let fewer = Quality {
+            height: 0,
+            fps: 10,
+            percent: 100,
+        };
+        let again = encoded(&taken, fewer).unwrap().unwrap();
+        assert_eq!((again.width, again.height), (width, height));
+        let mut decoder = crate::decode::Decoder::with_threads(Codec::H264, 1).unwrap();
+        let (mut out, mut scratch) = (vec![0u8; rgba.len()], Vec::new());
+        for frame in &again.frames {
+            if let Some(picture) = decoder.decode(&frame.data).unwrap() {
+                picture
+                    .i420()
+                    .to_rgba_as(&mut scratch, &mut out, width, height, colours);
+            }
+        }
+        let middle = ((height / 2 * width + width / 2) * 4) as usize;
+        for (channel, (&got, &sent)) in out[middle..middle + 3].iter().zip(&rgba[..3]).enumerate() {
+            assert!(
+                got.abs_diff(sent) <= 6,
+                "channel {channel}: {got} for {sent}"
+            );
+        }
+    }
+
     #[test]
     fn a_clip_starts_at_the_last_keyframe_before_its_length() {
         // A second's clip of two seconds: the keyframes came every half
@@ -954,6 +1028,26 @@ mod tests {
         // Not again at once.
         assert!(!frame(2200, false));
         assert!(!frame(2300, true));
+    }
+
+    #[test]
+    fn asks_for_a_keyframe_while_it_has_none_to_start_from() {
+        let recorder = Recorder::new(2);
+        let start = Instant::now();
+        let frame = |ms: u64, keyframe: bool| {
+            recorder.frame(
+                Codec::H264,
+                (16, 16),
+                (0, keyframe),
+                start + Duration::from_millis(ms),
+                &[0, 0, 0, 1, 0x41],
+            )
+        };
+        assert!(frame(0, false), "joined between keyframes");
+        assert!(!frame(500, false), "not again at once");
+        assert!(frame(1000, false), "again after half its length");
+        assert!(!frame(1100, true));
+        assert!(!frame(1200, false), "one came");
     }
 
     #[test]

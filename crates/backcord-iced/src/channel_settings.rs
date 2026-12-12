@@ -53,6 +53,34 @@ const ADD_SEARCH: &str = "channel-add-search";
 const SLOWMODE_NAMES: [&str; 14] = [
     "Off", "5s", "10s", "15s", "30s", "1m", "2m", "5m", "10m", "15m", "30m", "1h", "2h", "6h",
 ];
+/// The slowmode steps either side of `seconds`: the one before it and
+/// the one after, by their place in [`SLOWMODES`]; the ends stay put.
+fn slowmode_steps(seconds: u32) -> (usize, usize) {
+    let last = SLOWMODES.len() - 1;
+    let shorter = SLOWMODES
+        .iter()
+        .rposition(|step| *step < seconds)
+        .unwrap_or(0);
+    let longer = SLOWMODES
+        .iter()
+        .position(|step| *step > seconds)
+        .unwrap_or(last);
+    (shorter, longer)
+}
+
+/// A slowmode as Overview names it: its step's name, or one set
+/// elsewhere (3 s, 20 s) as it is, not as Off.
+fn slowmode_name(seconds: u32) -> String {
+    if let Some(step) = SLOWMODES.iter().position(|step| *step == seconds) {
+        return backcord_iced_kit::i18n::tr(SLOWMODE_NAMES[step]).to_owned();
+    }
+    backcord_iced_kit::i18n::t(match seconds {
+        _ if seconds.is_multiple_of(3600) => format!("{}h", seconds / 3600),
+        _ if seconds.is_multiple_of(60) => format!("{}m", seconds / 60),
+        _ => format!("{seconds}s"),
+    })
+}
+
 /// Hide After Inactivity's choices as Overview names them, as
 /// [`ARCHIVE_AFTER`] lists them.
 const ARCHIVE_NAMES: [&str; 4] = ["1 Hour", "24 Hours", "3 Days", "1 Week"];
@@ -512,10 +540,7 @@ impl<'a> View<'a> {
             ]),
         ];
         if core.kind == ChannelKind::Text {
-            let step = SLOWMODES
-                .iter()
-                .position(|seconds| *seconds == draft.slowmode)
-                .unwrap_or(0);
+            let (shorter, longer) = slowmode_steps(draft.slowmode);
             let to = |index: usize| input(ChannelInput::Slowmode(SLOWMODES[index]));
             parts.extend([
                 form::group([
@@ -532,14 +557,14 @@ impl<'a> View<'a> {
                 form::group([
                     form::heading(theme, backcord_iced_kit::i18n::tr("SLOWMODE")),
                     row![
-                        self.cx.look.icon_button(Icon::ChevronLeft, backcord_iced_kit::i18n::tr("Shorter slowmode"), Some(to(step.saturating_sub(1)))).size(STEP, STEP_GLYPH).fill(iced::Color::TRANSPARENT),
+                        self.cx.look.icon_button(Icon::ChevronLeft, backcord_iced_kit::i18n::tr("Shorter slowmode"), Some(to(shorter))).size(STEP, STEP_GLYPH).fill(iced::Color::TRANSPARENT),
                         container(
-                            text(backcord_iced_kit::i18n::tr(SLOWMODE_NAMES[step.min(SLOWMODE_NAMES.len() - 1)]))
+                            text(slowmode_name(draft.slowmode))
                                 .size(16)
                                 .color(theme.text)
                         )
                         .center_x(SLOWMODE_SHOWN),
-                        self.cx.look.icon_button(Icon::ChevronRight, backcord_iced_kit::i18n::tr("Longer slowmode"), Some(to((step + 1).min(SLOWMODES.len() - 1)))).size(STEP, STEP_GLYPH).fill(iced::Color::TRANSPARENT),
+                        self.cx.look.icon_button(Icon::ChevronRight, backcord_iced_kit::i18n::tr("Longer slowmode"), Some(to(longer))).size(STEP, STEP_GLYPH).fill(iced::Color::TRANSPARENT),
                     ]
                     .spacing(form::TIGHT)
                     .align_y(Alignment::Center)
@@ -1258,4 +1283,21 @@ fn dot<'a>(colour: iced::Color) -> Element<'a, Message> {
         .height(OVERWRITE_DOT)
         .style(move |_| rounded(colour, OVERWRITE_DOT / 2.0))
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slowmode_between_steps_shows_as_set_and_steps_to_its_neighbours() {
+        assert_eq!(slowmode_name(0), "Off");
+        assert_eq!(slowmode_name(20), "20s");
+        assert_eq!(slowmode_name(3), "3s");
+        assert_eq!(slowmode_name(10_800), "3h");
+        assert_eq!(slowmode_steps(20), (3, 4), "15s and 30s");
+        assert_eq!(slowmode_steps(10), (1, 3));
+        assert_eq!(slowmode_steps(0), (0, 1));
+        assert_eq!(slowmode_steps(21_600), (12, 13));
+    }
 }
