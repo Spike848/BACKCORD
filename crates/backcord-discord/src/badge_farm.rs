@@ -20,7 +20,6 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
-
 /// A game Discord detects on Windows: its application id, name and the
 /// executable its detection knows it by.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -149,7 +148,12 @@ pub fn fingerprint(user: &str, game: &FarmGame) -> String {
 /// The events as `/science` takes them, from the client's `properties`
 /// (its heartbeat session and launch signature), for `user` whose status
 /// is `status`.
-pub(crate) fn events(user: &str, status: &str, properties: &Value, sent: &[ScienceEvent]) -> Vec<Value> {
+pub(crate) fn events(
+    user: &str,
+    status: &str,
+    properties: &Value,
+    sent: &[ScienceEvent],
+) -> Vec<Value> {
     let text = |key: &str| properties[key].as_str().unwrap_or_default().to_owned();
     let session = text("client_heartbeat_session_id");
     let signature = text("launch_signature");
@@ -264,7 +268,10 @@ mod tests {
             "online",
             &properties,
             &[
-                ScienceEvent::Launch { game: game(), at_ms: 5 },
+                ScienceEvent::Launch {
+                    game: game(),
+                    at_ms: 5,
+                },
                 ScienceEvent::Heartbeat {
                     game: game(),
                     session: "s".into(),
@@ -281,8 +288,12 @@ mod tests {
         assert_eq!(sent[1]["properties"]["final_heartbeat"], true);
         assert_eq!(sent[1]["properties"]["client_heartbeat_session_id"], "hb");
         let (a, b) = (
-            sent[0]["properties"]["event_sequence_number"].as_u64().unwrap(),
-            sent[1]["properties"]["event_sequence_number"].as_u64().unwrap(),
+            sent[0]["properties"]["event_sequence_number"]
+                .as_u64()
+                .unwrap(),
+            sent[1]["properties"]["event_sequence_number"]
+                .as_u64()
+                .unwrap(),
         );
         assert!(b > a);
     }

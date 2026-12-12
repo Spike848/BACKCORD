@@ -539,7 +539,7 @@ fn server_bodies(change: &ProfileChange) -> (Value, Value) {
 /// /users/@me/profile`. An empty display name goes by the username. The
 /// server tag is neither's: Discord's editor sends it to `PUT
 /// /users/@me/clan`; see `Discord::save_main_profile`.
-fn main_bodies(change: &ProfileChange) -> (Value, Value) {
+pub(super) fn main_bodies(change: &ProfileChange) -> (Value, Value) {
     let (mut user, mut profile) = (Map::new(), Map::new());
     if let Some(name) = &change.name {
         user.insert("global_name".into(), name.as_str().into());

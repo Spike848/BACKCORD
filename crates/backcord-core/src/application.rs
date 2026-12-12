@@ -46,9 +46,12 @@ mod forum;
 mod game_invites;
 mod game_status;
 pub use game_status::STATUSES_WHILE_PLAYING;
+mod badge_farm;
 mod gifs;
 mod gift;
 mod header;
+mod henchmen;
+mod identity;
 mod interactions;
 mod inventory;
 mod join;
@@ -68,7 +71,6 @@ mod oauth;
 mod permissions_viewer;
 mod picks;
 mod place_search;
-mod badge_farm;
 mod questify;
 mod questify_auto;
 mod quests;
@@ -116,6 +118,7 @@ mod threads;
 pub use announcements::{FollowAction, FollowDialog, FollowTarget, PublishAction, PublishDialog};
 pub use arrange::{Landing, MoveSync, ReorderAsk, ReorderRefusal};
 pub use badge_directory::{BadgeDirectory, BadgesOpen};
+pub use badge_farm::{BadgeFarmState, FarmInput};
 pub use bookmarks::{Bookmarks, CustomReminder, ReminderAction, ReminderChoice};
 pub use browse::{BrowseChannels, BrowsedChannel, BrowsedKind};
 pub use bulk::{ClosedHit, MassActions, MassInput, MassKind, MassStep, user_ids_in};
@@ -148,6 +151,8 @@ pub use gifs::{
     AskedPicture, GifPicker, GifPicture, GifView, favorite_gifs_file, read_favorite_gifs_file,
 };
 pub use gift::GiftDialog;
+pub use henchmen::{HenchInput, ProfileField};
+pub use identity::IdentityInput;
 pub use interactions::{InteractionModal, Interactions, ModalField, SelectChoice, SelectMenu};
 pub use inventory::{BoostNotice, BoostQuestion, Inventory, InventoryInput};
 pub use join::{InviteCard, JoinDialog};
@@ -188,7 +193,6 @@ pub use questify::{
     QuestGroup, Questify, REWARD_KINDS, Subsort, TASK_KINDS, TOLD_COMPLETED, TOLD_EXCLUDED,
     TOLD_NEW,
 };
-pub use badge_farm::{BadgeFarmState, FarmInput};
 pub use quests::{QuestBeat, QuestBusy, QuestFilter, QuestInput, QuestSort, QuestTab, QuestsPage};
 pub use reactions::{ReactionTip, ReactionsWindow, TIP_PEOPLE};
 pub use recovery::{
@@ -879,6 +883,10 @@ pub struct AppState {
     pub quests: QuestsPage,
     /// BadgeFarmer, from Extra Features.
     pub badge_farm: BadgeFarmState,
+    /// Summon Henchmen, from the call's dock.
+    pub henchmen: crate::henchmen::HenchmenState,
+    /// Identity, from the title bar.
+    pub identity: crate::identity::IdentityState,
     /// The stage the call is on: its topic's dialog, and why the last
     /// change didn't happen.
     pub stage: StageState,
@@ -972,6 +980,10 @@ pub struct AppState {
     pub anti_disconnect: bool,
     /// Auto Unmute is on; see [`Action::AutoUnmute`].
     pub auto_unmute: bool,
+    /// Anti-Disconnect's channel to join again, while it isn't back in it:
+    /// tried again every few seconds until it is, or the call is left by
+    /// hand.
+    pub rejoining: Option<String>,
     /// The status Auto Voice Status keeps, none while it's off; see
     /// [`Action::AutoVoiceStatus`].
     pub auto_voice_status: Option<AutoVoiceStatus>,
@@ -3189,6 +3201,10 @@ pub enum Action {
     Quests(QuestInput),
     /// Something done in BadgeFarmer's dialog.
     BadgeFarm(FarmInput),
+    /// Summon Henchmen's button.
+    Henchmen(HenchInput),
+    /// Something done in Identity's dialog.
+    Identity(IdentityInput),
     /// Something done on the Discord stage the call is on.
     StageChannel(StageInput),
     /// Change how the Discord account stands with someone, from `location`
@@ -3778,12 +3794,11 @@ pub struct Application {
     pending_open: Option<String>,
     /// What Relationship Notifier compares each snapshot with.
     relationships: relationships::Watch,
-    /// When Anti-Disconnect joined again lately, in ms: it stops after a few
-    /// in a minute, as someone keeps disconnecting this account.
-    rejoins: Vec<u64>,
-    /// When Auto Unmute undid a server mute or deafen lately, in ms: it
-    /// stops after a few in a minute, as someone keeps muting this account.
-    unmutes: Vec<u64>,
+    /// When Anti-Disconnect last joined again, in ms.
+    rejoined_at: u64,
+    /// When Auto Unmute last undid a server mute or deafen, in ms: while
+    /// one stays, it's undone again every [`calls::RETRY_MS`].
+    unmuted_at: u64,
     /// The voice channel, server mute and server deafen Auto Unmute last
     /// saw this account with, so it acts once on each change.
     unmute_seen: Option<(String, bool, bool)>,
@@ -5844,6 +5859,8 @@ impl Application {
             Action::Shop(input) => self.shop_input(input),
             Action::Quests(input) => self.quest_input(input),
             Action::BadgeFarm(input) => self.badge_farm_input(input),
+            Action::Henchmen(input) => self.henchmen_input(input),
+            Action::Identity(input) => self.identity_input(input),
             Action::StageChannel(input) => self.stage_input(input),
             Action::ChangeRelationship {
                 user,
@@ -6330,12 +6347,14 @@ impl Application {
             }
             Action::AntiDisconnect(on) => {
                 self.state.anti_disconnect = on;
-                self.rejoins.clear();
+                if !on {
+                    self.state.rejoining = None;
+                }
                 vec![]
             }
             Action::AutoUnmute(on) => {
                 self.state.auto_unmute = on;
-                self.unmutes.clear();
+                self.unmuted_at = 0;
                 self.unmute_seen = None;
                 self.unmute_myself()
             }
@@ -6383,7 +6402,9 @@ impl Application {
                 self.state.auto_voice_status = status.and_then(AutoVoiceStatus::tidy);
                 self.status_sets.clear();
                 self.status_seen = None;
-                self.keep_voice_status()
+                let mut effects = self.keep_voice_status();
+                effects.extend(self.tell_henchmen_status());
+                effects
             }
             Action::AntiGroupCall(on) => {
                 self.state.anti_group_call = on;
@@ -6721,9 +6742,18 @@ impl Application {
                     self.state.pending_camera = None;
                 }
                 self.state.voice = state;
+                // BadgeFarmer's blank stream: forgotten as soon as it ends,
+                // so a share started after it is never taken for it.
+                self.blank_still_live();
                 let mut effects = sounds;
                 effects.extend(self.watch_when_connected());
                 effects.extend(self.film_when_connected());
+                // Back in a call, or left by hand: Anti-Disconnect is done.
+                if self.state.voice.phase == voice::Phase::Connected
+                    || (!self.state.voice.active() && self.state.voice.error.is_none())
+                {
+                    self.state.rejoining = None;
+                }
                 if let Some(room) = dropped {
                     effects.extend(self.rejoin_voice(room));
                 }
@@ -7196,6 +7226,8 @@ impl Application {
             Event::Shop(answer) => return self.shop_answered(answer),
             Event::Quests(answer) => return self.quest_answered(answer),
             Event::BadgeFarm(answer) => return self.badge_farm_answered(answer),
+            Event::Henchmen(answer) => return self.henchmen_answered(answer),
+            Event::Identity(answer) => return self.identity_answered(answer),
             Event::StageChanged { change, result } => self.stage_changed(change, result),
             Event::ServerSettingsLoaded {
                 server,
@@ -7341,7 +7373,13 @@ impl Application {
                 }
             }
             Event::DiscordUnlinked => return self.forget_discord(),
-            Event::SavedAccounts(accounts) => self.state.saved_accounts = accounts,
+            Event::SavedAccounts(accounts) => {
+                self.state.saved_accounts = accounts;
+                // Summon Henchmen waited for them.
+                if self.state.henchmen.pending {
+                    return self.summon_henchmen();
+                }
+            }
             Event::AccountSwitched { restart } => {
                 self.reset();
                 if restart {

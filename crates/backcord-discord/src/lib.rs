@@ -3,6 +3,7 @@
 
 pub mod activity;
 pub mod activity_feed;
+pub mod alt_viewer;
 pub mod anonli;
 pub mod api;
 pub mod auto_bump;
@@ -41,6 +42,7 @@ pub mod gifs;
 pub mod gift;
 pub mod guild;
 pub mod guild_template;
+pub mod henchman_profile;
 pub mod inbound;
 pub mod interactions;
 pub mod inventory;

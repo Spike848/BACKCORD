@@ -148,6 +148,11 @@ pub struct Call {
     pub pointed: Option<usize>,
     /// The popup open from a control, and where that control is.
     pub popup: Option<Popup>,
+    /// The henchmen menu's row right-clicked, whose Edit Profile shows.
+    pub hench_menu: Option<String>,
+    /// Why the avatar picked in a henchman's Edit Profile was refused, by
+    /// the henchman's account it was picked for.
+    pub hench_avatar_error: Option<(String, String)>,
     /// The soundboard: what's typed in its search, the group its rail
     /// shows alone (none for all), its volume's slider open, and the
     /// slider while it's dragged.
@@ -258,6 +263,9 @@ pub enum Popup {
     Link,
     /// The dock's Activities button's: Discord's Activities to start.
     Activities,
+    /// Summon Henchmen's button's, from a right click: which saved accounts
+    /// come, and how each stands.
+    Henchmen,
 }
 
 /// What's done to the call, or in it.
@@ -265,6 +273,28 @@ pub enum Popup {
 pub enum Event {
     /// A voice channel's Join, or a DM's call joined.
     Join(String),
+    /// Summon Henchmen's button: the other saved accounts join, or leave.
+    Summon,
+    /// In its menu: this saved account comes when summoned, or not.
+    HenchPick(String, bool),
+    /// In its menu: the captcha waiting, opened again.
+    HenchCaptcha,
+    /// In its menu: Stay in voice when I leave, ticked or not.
+    HenchStay(bool),
+    /// In its menu: Fake camera, ticked or not.
+    HenchCamera(bool),
+    /// In its menu: Fake stream, ticked or not.
+    HenchLive(bool),
+    /// In its menu: those dragged elsewhere come back.
+    HenchRecall,
+    /// In its menu: Auto Voice Status kept by them, ticked or not.
+    HenchVoiceStatus(bool),
+    /// In its menu: Colonize, spreading them over the server's channels.
+    HenchColonize,
+    /// In its menu: a row right-clicked, its Edit Profile shown or hidden.
+    HenchRow(String),
+    /// In its menu: Edit Profile for this saved account.
+    HenchEdit(String),
     /// Something done on the Discord stage the call is on.
     Stage(stage_channel::StageEvent),
     /// Something done in the Activities menu.
@@ -485,6 +515,68 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::StopSharing => {
             crate::call::popups::close_popup(app);
             Action::Voice(Command::StopLive)
+        }
+        Event::Summon => Action::Henchmen(backcord_core::application::HenchInput::Toggle {
+            skip: app.layout.prefs.henchmen_skip.clone(),
+            stay: app.layout.prefs.henchmen_stay,
+            camera: app.layout.prefs.henchmen_camera,
+            live: app.layout.prefs.henchmen_live,
+            voice_status: app.layout.prefs.henchmen_voice_status,
+        }),
+        Event::HenchVoiceStatus(on) => {
+            app.layout.prefs.henchmen_voice_status = on;
+            crate::layout::store(app.client.root(), "henchmen_voice_status", on);
+            Action::Henchmen(backcord_core::application::HenchInput::VoiceStatus(on))
+        }
+        // Turned on or off at once for those there, and for the next.
+        Event::HenchCamera(on) => {
+            app.layout.prefs.henchmen_camera = on;
+            crate::layout::store(app.client.root(), "henchmen_camera", on);
+            Action::Henchmen(backcord_core::application::HenchInput::Media {
+                camera: on,
+                live: app.layout.prefs.henchmen_live,
+            })
+        }
+        Event::HenchLive(on) => {
+            app.layout.prefs.henchmen_live = on;
+            crate::layout::store(app.client.root(), "henchmen_live", on);
+            Action::Henchmen(backcord_core::application::HenchInput::Media {
+                camera: app.layout.prefs.henchmen_camera,
+                live: on,
+            })
+        }
+        Event::HenchColonize => Action::Henchmen(backcord_core::application::HenchInput::Colonize),
+        Event::HenchRecall => Action::Henchmen(backcord_core::application::HenchInput::Recall),
+        Event::HenchStay(stay) => {
+            app.layout.prefs.henchmen_stay = stay;
+            crate::layout::store(app.client.root(), "henchmen_stay", stay);
+            return Task::none();
+        }
+        Event::HenchPick(account, comes) => {
+            let skip = &mut app.layout.prefs.henchmen_skip;
+            skip.retain(|skipped| *skipped != account);
+            if !comes {
+                skip.push(account);
+            }
+            crate::layout::store(
+                app.client.root(),
+                "henchmen_skip",
+                &app.layout.prefs.henchmen_skip,
+            );
+            return Task::none();
+        }
+        Event::HenchCaptcha => {
+            Action::Henchmen(backcord_core::application::HenchInput::OpenCaptcha)
+        }
+        Event::HenchRow(account) => {
+            app.call.hench_menu =
+                (app.call.hench_menu.as_ref() != Some(&account)).then_some(account);
+            return Task::none();
+        }
+        Event::HenchEdit(account) => {
+            app.call.hench_menu = None;
+            crate::call::popups::close_popup(app);
+            Action::Henchmen(backcord_core::application::HenchInput::EditProfile(account))
         }
         Event::LiveQuality(quality) => Action::Voice(Command::StreamQuality(quality)),
         Event::CameraQuality(quality) => Action::Voice(Command::CameraQuality(quality)),

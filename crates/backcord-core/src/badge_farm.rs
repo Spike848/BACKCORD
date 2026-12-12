@@ -153,6 +153,12 @@ pub struct FarmLedger {
     pub variety_target: usize,
     /// Minutes each game Game Variety claims is played.
     pub variety_minutes: u32,
+    /// The saved account that watches this account's streams, by id.
+    pub stream_alt: String,
+    /// Game Time was running when BACKCORD last stopped, or crashed: it
+    /// starts again once BACKCORD is back and the badges are read. Stop, or
+    /// reaching the tier, clears it.
+    pub time_running: bool,
 }
 
 impl FarmLedger {
@@ -219,6 +225,37 @@ pub enum FarmAsk {
         exclude: Vec<String>,
     },
     Stop,
+    /// Streaming: the saved account `account` follows this account into
+    /// its voice channel and watches its streams, taking nothing.
+    /// `guild` and `channel` are where this account is in voice now.
+    AltStart {
+        /// Which Start this is, carried in its answers.
+        run: u64,
+        account: String,
+        guild: String,
+        channel: String,
+    },
+    AltStop,
+}
+
+/// How the account watching this one's streams stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AltNote {
+    Connecting,
+    /// Signed in as this name, waiting for this account to join a call.
+    WaitingCall(String),
+    /// In the call, waiting for the stream.
+    WaitingStream(String),
+    Watching(String),
+    /// In the call, keeping this account company (Summon Henchmen).
+    InCall(String),
+    /// Joining this account's server by an invite first.
+    Joining(String),
+    /// Discord asked for a captcha to join it: the name, and the page
+    /// where this account's person solves it.
+    Captcha(String, String),
+    /// Stopped, with why when it wasn't asked to.
+    Ended(Option<String>),
 }
 
 /// What came of it.
@@ -239,14 +276,22 @@ pub enum FarmAnswer {
     /// Games claimed, or shown, for good.
     Claimed(Vec<String>),
     /// The run ended: with what it says, and whether it reached its end.
-    Ended { reached: bool, words: String },
+    Ended {
+        reached: bool,
+        words: String,
+    },
+    /// How the account watching the streams stands, for the Start
+    /// `run` (see [`FarmAsk::AltStart`]): one stopped may still answer
+    /// after the next began.
+    Alt {
+        run: u64,
+        note: AltNote,
+    },
 }
 
 /// Reads a badge's progress from the directory's badges: by its name, or
 /// its tiers' names, its tier, and the number its words or tier say.
-pub fn progress(
-    badges: &[(String, String, Option<String>, Vec<String>)],
-) -> [TrackProgress; 3] {
+pub fn progress(badges: &[(String, String, Option<String>, Vec<String>)]) -> [TrackProgress; 3] {
     let mut found: [TrackProgress; 3] = Default::default();
     for (name, info, current, tier_names) in badges {
         let Some(track) = Track::ALL.into_iter().find(|track| {

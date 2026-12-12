@@ -33,8 +33,8 @@ use crate::{
 };
 
 mod auto_delete;
-mod badge_farm;
 pub mod automate;
+mod badge_farm;
 mod botlogin_members;
 mod client_state;
 mod community;
@@ -3427,7 +3427,18 @@ impl Discord {
         Ok(server_settings::parse_tag(guild, &profile))
     }
 
-    /// A server's Custom Invite Link, for Boost Perks.
+    /// A server's Custom Invite Link's code, if it has one, as any member
+    /// reads it from the server.
+    pub async fn vanity_code(&self, guild: &str) -> Result<Option<String>> {
+        let answer = self.api.guild(guild).await?;
+        Ok(answer["vanity_url_code"]
+            .as_str()
+            .filter(|code| !code.is_empty())
+            .map(str::to_owned))
+    }
+
+    /// A server's Custom Invite Link's settings, which only those who manage
+    /// it may read.
     pub async fn vanity(&self, guild: &str) -> Result<server_settings::Vanity> {
         let answer = self.api.vanity_url(guild).await?;
         Ok(server_settings::parse_vanity(&answer))

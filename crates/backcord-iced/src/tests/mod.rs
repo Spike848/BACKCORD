@@ -597,6 +597,7 @@ mod emojiplus;
 mod favorites;
 mod hardening;
 mod header;
+mod hench_identity;
 mod larpcord;
 mod link_dialogs;
 mod localedit;

@@ -575,6 +575,12 @@ mod tests {
         assert_eq!(keys[..3], [true, false, true]);
     }
 
+    /// BadgeFarmer's blank stream: the smallest picture H264 takes, 2 by 2.
+    #[test]
+    fn encodes_h264_at_two_pixels() {
+        check_h264(Effort::Light, (2, 2), false);
+    }
+
     /// Main profile H264 at `size` that decodes: parameter sets and an IDR
     /// first, a forced IDR third. Returns the engine.
     fn check_h264(effort: Effort, size: (u32, u32), hardware: bool) -> String {

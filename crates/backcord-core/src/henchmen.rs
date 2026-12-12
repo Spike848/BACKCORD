@@ -1,0 +1,236 @@
+//! Summon Henchmen, in the call's dock: the person's other saved accounts
+//! join their voice channel, unmuted, to keep them company. Each signs in on
+//! a gateway session of its own and only joins: it never connects to the
+//! call's audio or video, so it hears, sees and sends nothing, and costs no
+//! CPU, GPU or bandwidth beyond its gateway (`backcord_discord::alt_viewer`).
+//! One not in the server joins it first by the server's Custom Invite Link,
+//! or an invite the person's account makes; a captcha Discord asks for opens
+//! in the browser for the person to solve, one at a time; the server's rules
+//! are accepted and its onboarding answered at random, and questions for its
+//! moderators are left to the person.
+//! At most [`MOST_HENCHMEN`] come, 0.7 s apart, chosen in the button's
+//! menu; each leaves once the person leaves voice, or stays there when the
+//! menu says so.
+
+/// The most summoned at once.
+pub const MOST_HENCHMEN: usize = 20;
+
+use crate::badge_farm::AltNote;
+
+/// A henchman's profile, as read or as it's to be saved.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HenchProfile {
+    pub display_name: String,
+    /// Its nickname in the server of the call, when read in one.
+    pub nick: Option<String>,
+    pub bio: String,
+    pub pronouns: String,
+    /// The server whose tag it wears, by id.
+    pub tag: Option<String>,
+    /// The tags it may wear: each server's id and tag.
+    pub tags: Vec<(String, String)>,
+}
+
+/// What a henchman's profile becomes: the profile, and a new avatar if one
+/// was picked (its MIME type and bytes).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HenchEdit {
+    pub profile: HenchProfile,
+    pub avatar: Option<(String, Vec<u8>)>,
+    /// The profile as last read or saved: only what differs from it is
+    /// written.
+    pub before: Option<HenchProfile>,
+}
+
+/// One henchman's profile open in Edit Profile.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProfileEditing {
+    pub account: String,
+    pub name: String,
+    /// The server of the call, whose nickname it edits.
+    pub guild: Option<String>,
+    /// Read from Discord yet, or why not.
+    pub loaded: Option<Result<(), String>>,
+    pub draft: HenchEdit,
+    pub busy: bool,
+    pub saved: Option<Result<(), String>>,
+}
+
+/// What Summon Henchmen asks of Discord.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HenchAsk {
+    /// A henchman's profile, its nickname in `guild` too.
+    ReadProfile {
+        account: String,
+        guild: Option<String>,
+    },
+    /// A henchman's profile changed.
+    SaveProfile {
+        account: String,
+        guild: Option<String>,
+        edit: HenchEdit,
+    },
+    /// These saved accounts, by id, join the voice channel `channel` of
+    /// the server `guild`, where this account is.
+    Summon {
+        /// Which summons this is, so answers from an older one are told
+        /// apart.
+        summons: u64,
+        accounts: Vec<String>,
+        guild: String,
+        channel: String,
+        /// They stay in the channel once this account leaves voice.
+        stay: bool,
+        /// They show their camera on, filming nothing.
+        camera: bool,
+        /// They go live with a 2 by 2 black picture at one frame a second.
+        live: bool,
+        /// Auto Voice Status, kept in a channel they're in apart.
+        voice_status: Option<HenchStatus>,
+    },
+    /// Auto Voice Status for those there: kept, changed, or no longer.
+    VoiceStatus(Option<HenchStatus>),
+    /// They all leave the call and sign out.
+    Dismiss,
+    /// Their camera and stream turned on or off while they're there.
+    Media { camera: bool, live: bool },
+    /// The henchman `account` goes to the voice channel `channel` of the
+    /// server `guild`, and stays there until called back.
+    Move {
+        account: String,
+        guild: String,
+        channel: String,
+    },
+    /// Those moved come back to follow this account.
+    Recall,
+}
+
+/// How one of them stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HenchAnswer {
+    Status {
+        /// The summons it came with: a henchman dismissed may still say
+        /// it ended after the next summons began.
+        summons: u64,
+        account: String,
+        note: AltNote,
+    },
+    Profile {
+        account: String,
+        result: Result<HenchProfile, String>,
+    },
+    Saved {
+        account: String,
+        result: Result<(), String>,
+    },
+}
+
+/// One of them, as the dock shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Henchman {
+    pub account: String,
+    pub name: String,
+    pub note: AltNote,
+}
+
+/// Summon Henchmen's state: whether they're summoned, and each.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HenchmenState {
+    pub on: bool,
+    /// The latest summons, counted up each time they're summoned.
+    pub summons: u64,
+    pub members: Vec<Henchman>,
+    /// Summoned before the saved accounts were listed: they go once they are.
+    pub pending: bool,
+    /// The saved accounts left out of the summons, by id.
+    pub skip: Vec<String>,
+    /// They stay in the channel once the person leaves voice.
+    pub stay: bool,
+    /// They show their camera on, filming nothing.
+    pub camera: bool,
+    /// They go live with a 2 by 2 black picture at one frame a second.
+    pub live: bool,
+    /// Each keeps this account's Auto Voice Status in a channel it's in
+    /// apart from it.
+    pub voice_status: bool,
+    /// A henchman's profile open in Edit Profile.
+    pub editing: Option<ProfileEditing>,
+}
+
+impl HenchmenState {
+    /// How many are in the call now.
+    pub fn in_call(&self) -> usize {
+        self.members
+            .iter()
+            .filter(|member| matches!(member.note, AltNote::InCall(_)))
+            .count()
+    }
+
+    /// The captcha page waiting for the person, if one does.
+    pub fn captcha(&self) -> Option<&str> {
+        self.members.iter().find_map(|member| match &member.note {
+            AltNote::Captcha(_, page) => Some(page.as_str()),
+            _ => None,
+        })
+    }
+}
+
+/// This account's Auto Voice Status, as henchmen keep it in channels of
+/// their own: with custom emoji in Discord's form, and without.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HenchStatus {
+    pub status: String,
+    pub plain: String,
+    /// The voice channels left alone, by id.
+    pub excluded: Vec<String>,
+}
+
+/// Colonize: the henchmen `accounts` shared out among the voice channels
+/// `channels` in turn, so each has as many as the next, give or take one.
+pub fn colonies(accounts: &[String], channels: &[String]) -> Vec<(String, String)> {
+    if channels.is_empty() {
+        return vec![];
+    }
+    accounts
+        .iter()
+        .enumerate()
+        .map(|(place, account)| (account.clone(), channels[place % channels.len()].clone()))
+        .collect()
+}
+
+/// The saved accounts `accounts` summoned, by id, `me` and those in
+/// `skip` left out, at most [`MOST_HENCHMEN`]; and whether some chosen
+/// were left out for that.
+pub fn chosen<'a>(
+    accounts: impl IntoIterator<Item = &'a str>,
+    me: &str,
+    skip: &[String],
+) -> (Vec<&'a str>, bool) {
+    let mut picked: Vec<&str> = accounts
+        .into_iter()
+        .filter(|account| *account != me && !skip.iter().any(|skipped| skipped == account))
+        .collect();
+    let over = picked.len() > MOST_HENCHMEN;
+    picked.truncate(MOST_HENCHMEN);
+    (picked, over)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn at_most_twenty_come_and_not_those_skipped() {
+        let ids: Vec<String> = (0..24).map(|n| n.to_string()).collect();
+        let (picked, over) = chosen(ids.iter().map(String::as_str), "0", &["3".to_owned()]);
+        let twenty: Vec<String> = (1..=21)
+            .filter(|n| *n != 3)
+            .map(|n| n.to_string())
+            .collect();
+        assert_eq!(picked, twenty);
+        assert!(over);
+        let (picked, over) = chosen(["0", "1", "2"], "0", &[]);
+        assert_eq!(picked, ["1", "2"]);
+        assert!(!over);
+    }
+}

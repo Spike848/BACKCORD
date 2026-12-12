@@ -749,9 +749,22 @@ pub fn card_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     if shown.look.view.loading && !shown.look.view.kept && shown.look.view.note.is_none() {
         return None;
     }
+    let limit = ctx.look.window.height - 16.0;
+    // The Terminal theme's: plain lines, no decoration, frame or glass.
+    if crate::terminal::on(ctx.look.theme) {
+        let content = container(
+            scroll_view(crate::terminal::profile(ctx, shown, true))
+                .style(scrollbar(ctx.look.theme)),
+        )
+        .width(WIDTH)
+        .max_height(limit);
+        let pointer = mouse_area(content)
+            .on_enter(Message::Profile(Event::Pointed(true)))
+            .on_exit(Message::Profile(Event::Pointed(false)));
+        return Some(Place::new(opaque(pointer), card.at, 8.0).into());
+    }
     let body =
         crate::profile::body::profile_body(ctx, shown, Mode::Card, WIDTH, ctx.profiles.pointed);
-    let limit = ctx.look.window.height - 16.0;
     let content = container(scroll_view(body).style(scrollbar(ctx.look.theme)))
         .width(WIDTH)
         .max_height(limit);
@@ -797,6 +810,15 @@ pub fn full_profile_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Mes
 pub fn profile_panel_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     let shown = ctx.profiles.panel.as_ref()?;
     let theme = ctx.look.theme;
+    // The Terminal theme's: plain lines, no decoration.
+    if crate::terminal::on(theme) {
+        return Some(
+            scroll_view(crate::terminal::profile(ctx, shown, false))
+                .height(Length::Fill)
+                .style(scrollbar(theme))
+                .into(),
+        );
+    }
     let inks = inks(ctx, &shown.look, Mode::Docked);
     // A frame worn lies inside the panel: the card narrows and drops for it.
     let room = cosmetic::docked_room(ctx, shown, PANEL_WIDTH, PANEL_INSET);

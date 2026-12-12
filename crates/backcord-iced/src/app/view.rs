@@ -160,6 +160,7 @@ impl App {
         // without one so the window's own keep their state; the grounds
         // over it are see-through for it.
         let backdrop = crate::backdrop::view(self)
+            .or_else(|| crate::theme_kits::backdrop(self))
             .or_else(|| crate::mr3_fx::backdrop(self))
             .or_else(|| crate::mq10::backdrop(self))
             .unwrap_or_else(|| iced::widget::Space::new().into());
@@ -471,6 +472,12 @@ impl App {
         if let Some(dialog) = crate::larpcord::view(&self.larpcord, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::LarpCord), dialog));
         }
+        if let Some(dialog) = crate::identity::view(&self.identity, self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::Identity), dialog));
+        }
+        if let Some(dialog) = crate::henchman_profile::view(self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::HenchProfile), dialog));
+        }
         if let Some(dialog) = crate::backy::popout_view(self) {
             layers = layers.push(self.popup(L(Layer::BackyActivity), dialog));
         }
@@ -677,12 +684,17 @@ impl App {
         };
         self.themes.choose(self.client.root(), &theme.id);
         self.show_theme(theme);
+        // The Terminal theme's tree is another list: made again now.
+        self.make_lists();
         true
     }
 
     /// The face of the text the theme shown takes: Discord Phoenix's own,
     /// or BACKCORD's. Every theme draws the same icons.
     pub fn take_look(&self) {
+        crate::terminal::set_active(crate::terminal::on(&self.theme));
+        crate::theme_kits::set_icon_pack(crate::theme_kits::icon_pack(&self.theme.id));
+        crate::icon_skins::apply_pack(&self.layout.prefs);
         // Retro Discord's face, while its theme is shown (`mr3_retro.rs`).
         choose_face(
             crate::mr3_retro::face(&self.layout.prefs, &self.theme.id)
@@ -700,6 +712,7 @@ impl App {
         let theme = crate::backdrop::see_through(self, theme);
         let theme = crate::mq10::see_through(self, theme);
         let theme = crate::mr3_fx::see_through(self, theme);
+        let theme = crate::theme_kits::see_through(self, theme);
         if theme == self.theme {
             return;
         }

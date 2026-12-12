@@ -33,6 +33,8 @@ use crate::{
 const POPOVER: f32 = 300.0;
 const BANNER: f32 = 80.0;
 const ROW: f32 = 40.0;
+/// Switch Accounts' saved accounts: about six rows, the rest by the wheel.
+const SAVED_LIST_HEIGHT: f32 = 230.0;
 const DOT: f32 = 20.0;
 const DIALOG: f32 = 460.0;
 pub const FIELD: &str = "status-text";
@@ -643,14 +645,27 @@ impl<'a> View<'a> {
         if state.discord_user.is_some() {
             second = second.push(self.accounts_row(popover.accounts));
             if popover.accounts {
-                let mut accounts = column![].spacing(2);
+                let mut saved_list = column![].spacing(2);
                 for saved in state
                     .saved_accounts
                     .iter()
                     .filter(|saved| state.discord_user.as_deref() != Some(saved.id.as_str()))
                 {
-                    accounts = accounts.push(self.saved_account(saved));
+                    saved_list = saved_list.push(self.saved_account(saved));
                 }
+                // Many accounts scroll, by the wheel, under a few rows' height:
+                // a thin scrollbar, with room kept for it on the right, so it
+                // never lies over a row's forget and new-window buttons.
+                let saved_list = iced::widget::scrollable(
+                    container(saved_list).padding(iced::Padding::ZERO.right(8)),
+                )
+                .direction(iced::widget::scrollable::Direction::Vertical(
+                    iced::widget::scrollable::Scrollbar::new()
+                        .width(4)
+                        .scroller_width(4),
+                ));
+                let mut accounts =
+                    column![container(saved_list).max_height(SAVED_LIST_HEIGHT)].spacing(2);
                 accounts = accounts.push(self.popover_row(
                     backcord_iced_kit::i18n::tr("Add an Account"),
                     Icon::UserPlus,

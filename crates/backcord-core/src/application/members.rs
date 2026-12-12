@@ -288,12 +288,43 @@ impl Application {
             .find(|person| person.id == user)
     }
 
+    /// Whether `user`, listed in the voice channel `place`, is one of the
+    /// henchmen summoned.
+    fn henchman_listed(&self, place: &str, user: &str) -> bool {
+        let id = super::rooms::network_id(user);
+        self.state.henchmen.on
+            && self.voice_person(place, user).is_some()
+            && self
+                .state
+                .henchmen
+                .members
+                .iter()
+                .any(|member| member.account == id)
+    }
+
     /// The voice channels someone in the voice channel `place` may be moved
     /// to, by room id and name, in the channel list's order, as Discord's
     /// Move to offers them: for this account, those it may join, which it
     /// joins; for someone else, with Move Members here, those it may move
     /// them to, which it or they may join.
     pub fn move_targets(&self, place: &str, user: &str) -> Vec<(String, String)> {
+        // A henchman summoned goes anywhere in the server on its own.
+        #[cfg(feature = "discord")]
+        if self.henchman_listed(place, user)
+            && let Some((server, Some(current), _)) = self.discord_place(place)
+        {
+            return server
+                .voice_channels
+                .iter()
+                .filter(|channel| channel.id != current)
+                .map(|channel| {
+                    (
+                        discord::room_id(&server.id, &channel.id),
+                        channel.name.clone(),
+                    )
+                })
+                .collect();
+        }
         #[cfg(feature = "discord")]
         if let Some((server, Some(current), me)) = self.discord_place(place)
             && self.voice_person(place, user).is_some()
@@ -334,6 +365,13 @@ impl Application {
             .any(|(room, _)| room == to)
         {
             return None;
+        }
+        // A henchman moves itself, and stays there until called back.
+        if self.henchman_listed(place, user) {
+            return Some(Action::Henchmen(super::HenchInput::Move {
+                account: super::rooms::network_id(user).to_owned(),
+                room: to.to_owned(),
+            }));
         }
         Some(if self.state.relation(user) == Relation::Me {
             Action::RequestJoinVoice(to.to_owned())

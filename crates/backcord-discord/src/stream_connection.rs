@@ -1415,6 +1415,52 @@ async fn receive_stream(
     }
 }
 
+/// BadgeFarmer's second account watching a stream (`alt_viewer.rs`), as a
+/// viewer that takes nothing: it connects to the stream's server as any
+/// viewer does, so Discord counts it, then asks for no video at all (media
+/// sink wants of 0) and lets whatever still comes fall unread. Nothing is
+/// decoded or shown; only the voice gateway's heartbeats, DAVE's messages
+/// and a UDP keepalive go on, until `stopped` fires or the connection drops.
+pub(crate) async fn idle_view(
+    server: StreamServer,
+    mut stopped: oneshot::Receiver<()>,
+) -> Result<()> {
+    let (user, channel, streamer) = ids(&server)?;
+    let identity = identity(&server, user, channel);
+    let codecs = receive_codecs(&[Codec::H264, Codec::Vp8]);
+    let mut connection = Connection::open(&identity, codecs, &[streamer]).await?;
+    tracing::info!(rtc_server = %server.rtc_server_id, "watching a stream without its video");
+    send_json(&mut connection.ws, 15, json!({"any": 0})).await?;
+    let interval = connection.interval;
+    let mut heartbeat = tokio::time::interval_at(Instant::now() + interval, interval);
+    let mut keepalive = tokio::time::interval(Duration::from_secs(5));
+    let mut datagram = vec![0u8; 2048];
+    loop {
+        tokio::select! {
+            _ = &mut stopped => {
+                let _ = connection.ws.close(None).await;
+                return Ok(());
+            }
+            _ = heartbeat.tick() => connection.heartbeat().await?,
+            _ = keepalive.tick() => {
+                let mut packet = [0u8; 8];
+                packet[..4].copy_from_slice(&connection.ssrc.to_be_bytes());
+                crate::voice_connection::send(&connection.udp, &packet).await?;
+            }
+            message = receive(&mut connection.ws, &mut connection.seq) => {
+                // Video attributes the streamer announces later are asked
+                // for at nothing too.
+                if let Some((12, _)) = connection.handle(message?).await? {
+                    send_json(&mut connection.ws, 15, json!({"any": 0})).await?;
+                }
+            }
+            length = connection.udp.recv(&mut datagram) => {
+                crate::voice_connection::received(length)?;
+            }
+        }
+    }
+}
+
 /// Receives on `connection`, resuming it in place when its voice gateway
 /// drops, until the viewer is dropped or it must connect again.
 async fn receiving(

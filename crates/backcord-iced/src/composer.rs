@@ -1786,6 +1786,12 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
     };
     let commanding = ctx.state.command_draft().is_some();
     let placeholder = crate::commands::command_placeholder(ctx).unwrap_or(placeholder);
+    // Terminal: the prompt before the field says where it goes.
+    let placeholder = if crate::terminal::on(theme) && !replying && !commanding {
+        String::new()
+    } else {
+        placeholder
+    };
     let field = Field::new(
         &ctx.composer.draft,
         Id::new(COMPOSER),
@@ -1820,7 +1826,19 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
     // Always in a column after the same kind of widget, so the field
     // keeps its state (the keys) as the pills come and go.
     let pills = crate::commands::command_pills(ctx);
-    let field = column![pills, field];
+    // Terminal: endcord's prompt before the field, `[channel] > `.
+    let lead: Element<'a, Message> = if crate::terminal::on(theme) {
+        container(crate::terminal::words(
+            crate::terminal::prompt(name),
+            15.0,
+            theme.text,
+        ))
+        .padding(Padding::ZERO.top(PAD).left(6.0))
+        .into()
+    } else {
+        Space::new().width(0).into()
+    };
+    let field = row![lead, column![pills, field]];
     // A tab's button is lit while its tab shows, the emoji's also while
     // the emoji picker alone is open over the composer.
     let shown = ctx
@@ -2010,9 +2028,17 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
     if let Some(tray) = crate::uploads::tray(ctx) {
         inside = inside.push(tray);
     }
+    // The Terminal theme's box is drawn round the whole composer instead.
+    let terminal = crate::terminal::on(theme);
     let frame = container(inside.push(line))
         .width(Length::Fill)
-        .style(move |_| crate::style::outlined(ground, edge, radius));
+        .style(move |_| {
+            if terminal {
+                iced::widget::container::Style::default()
+            } else {
+                crate::style::outlined(ground, edge, radius)
+            }
+        });
     Popover::new(
         frame,
         crate::suggest::suggestions_view(ctx, Writing::Draft),

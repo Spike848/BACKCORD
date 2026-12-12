@@ -5218,6 +5218,10 @@ pub enum DiscordCommand {
     Quests(crate::quests::QuestAsk),
     /// Something BadgeFarmer asks; [`Event::BadgeFarm`] follows.
     BadgeFarm(crate::badge_farm::FarmAsk),
+    /// Summon Henchmen; [`Event::Henchmen`] follows.
+    Henchmen(crate::henchmen::HenchAsk),
+    /// Identity; [`Event::Identity`] follows.
+    Identity(crate::identity::IdentityAsk),
     /// A page of a Discord server's settings, by its server id, as it
     /// opens; [`Event::ServerSettingsLoaded`] follows.
     ServerSettings {
@@ -7895,6 +7899,10 @@ pub enum Event {
     Quests(crate::quests::QuestAnswer),
     /// What came of a [`DiscordCommand::BadgeFarm`].
     BadgeFarm(crate::badge_farm::FarmAnswer),
+    /// How a henchman of [`DiscordCommand::Henchmen`] stands.
+    Henchmen(crate::henchmen::HenchAnswer),
+    /// What came of a [`DiscordCommand::Identity`].
+    Identity(crate::identity::IdentityAnswer),
     /// A page of a Discord server's settings, by its server id, as
     /// [`DiscordCommand::ServerSettings`] asked, or why Discord didn't give
     /// it.

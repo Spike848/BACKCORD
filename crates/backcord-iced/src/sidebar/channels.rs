@@ -17,7 +17,7 @@ use crate::{
 };
 
 use super::{
-    CHAT_BUTTON, Event, GAP, HEADING, INSET, ROW, ROW_RADIUS, Room, STATUS, SideRow, VOICE_CARD_GAP,
+    CHAT_BUTTON, Event, GAP, INSET, ROW, ROW_RADIUS, Room, STATUS, SideRow, VOICE_CARD_GAP,
 };
 
 impl<'a> super::View<'a> {
@@ -218,6 +218,7 @@ impl<'a> super::View<'a> {
             } => self.heading(name, fold, *collapsed, place),
             SideRow::DmFolder { .. } => self.dm_folder_row(row),
             SideRow::Room(room) => self.room_rows(room, place.is_some() || pinned_drag),
+            SideRow::Top(top) => self.tree_top(top),
             SideRow::Empty(words) => container(text(*words).size(14).color(theme.muted))
                 .padding(8)
                 .into(),
@@ -333,7 +334,7 @@ impl<'a> super::View<'a> {
                 };
                 let head = match row {
                     SideRow::Room(room) => room.row_height(),
-                    _ => HEADING,
+                    _ => super::rows::heading_height(),
                 };
                 let drags = Drags::new(inset)
                     .click(click)
@@ -389,6 +390,59 @@ impl<'a> super::View<'a> {
         }
     }
 
+    /// The Terminal theme's top row: `→ Direct Messages` or `→ server`,
+    /// its mentions as `(2)` at the end in endcord's red, unread bold, muted
+    /// grey; a click opens it, a server's right click its menu.
+    fn tree_top(self, top: &'a crate::terminal::Top) -> Element<'a, Message> {
+        use crate::terminal::{CATEGORY, words};
+        let theme = self.cx.look.theme;
+        let key = format!("top:{}", top.id);
+        let pointed = self.cx.pointed.side.as_deref() == Some(key.as_str());
+        let ink = if top.mentions > 0 && !top.id.is_empty() {
+            theme.danger_text
+        } else if top.muted {
+            crate::terminal::STAMP
+        } else if pointed {
+            theme.text
+        } else {
+            theme.link
+        };
+        let font = if top.unread || top.open { BOLD } else { MEDIUM };
+        let mut line = row![
+            words(CATEGORY, 15.0, ink),
+            container(elide(top.name.as_str()).size(15).font(font).color(ink))
+                .width(Length::Fill)
+                .clip(true),
+        ]
+        .align_y(Alignment::Center);
+        if top.mentions > 0 {
+            line = line.push(words(format!("({})", top.mentions), 15.0, ink));
+        }
+        let open = if top.id.is_empty() {
+            Message::Rail(crate::rail::Event::Home)
+        } else {
+            Message::Rail(crate::rail::Event::Server(top.id.clone()))
+        };
+        let area = mouse_area(
+            container(line)
+                .height(super::ROW)
+                .width(Length::Fill)
+                .align_y(Alignment::Center),
+        )
+        .interaction(iced::mouse::Interaction::Pointer)
+        .on_enter(Message::Side(Event::Point(key.clone(), true)))
+        .on_exit(Message::Side(Event::Point(key, false)))
+        .on_press(open);
+        if top.id.is_empty() {
+            return area.into();
+        }
+        let (server, spot) = (top.id.clone(), self.cx.pressed);
+        RightPress::new(area, move |_| {
+            Message::Rail(crate::rail::Event::Menu(server.clone(), spot.get()))
+        })
+        .into()
+    }
+
     /// A category's heading: 17 px above its name, the chevron after it
     /// turned while folded; a click folds it or opens it, and a Discord
     /// category's opens its menu on a right click.
@@ -413,21 +467,48 @@ impl<'a> super::View<'a> {
         } else {
             ink
         };
-        let face = row![
-            elide(name).size(14).font(SEMIBOLD).color(ink),
-            self.cx.look.glyph(
-                if collapsed {
-                    Icon::ChevronRight
-                } else {
-                    Icon::ChevronDown
-                },
-                12,
-                ink
-            ),
-        ]
-        .spacing(4)
-        .align_y(Alignment::Center);
-        let mut face = row![face, Space::new().width(Length::Fill)].align_y(Alignment::Center);
+        let terminal = crate::terminal::on(theme);
+        let face: Element<'a, Message> = if terminal {
+            // endcord's: its branch, the pointer and the name in its light
+            // blue, a folded one marked.
+            let ink = if pointed { theme.text } else { theme.link };
+            let lead = self
+                .s
+                .tree
+                .get(&format!("heading:{fold}"))
+                .map_or("├──→ ", String::as_str);
+            row![
+                crate::terminal::words(lead, 14.0, crate::terminal::LINES),
+                elide(name).size(14).font(SEMIBOLD).color(ink),
+                crate::terminal::words(
+                    if collapsed { " [+]" } else { "" },
+                    14.0,
+                    crate::terminal::LINES
+                ),
+            ]
+            .align_y(Alignment::Center)
+            .into()
+        } else {
+            row![
+                elide(name).size(14).font(SEMIBOLD).color(ink),
+                self.cx.look.glyph(
+                    if collapsed {
+                        Icon::ChevronRight
+                    } else {
+                        Icon::ChevronDown
+                    },
+                    12,
+                    ink
+                ),
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center)
+            .into()
+        };
+        // The name takes the row up to the end's "+", as Discord's does: in a
+        // container that fills, so no other filling part halves its room
+        // (`Elide` fills its row).
+        let mut face = row![container(face).width(Length::Fill)].align_y(Alignment::Center);
         // Discord's "+", while the pointer is over a category this account
         // may make channels in.
         if pointed && self.cx.app.may_create_channel(fold) {
@@ -445,12 +526,12 @@ impl<'a> super::View<'a> {
         let area = mouse_area(
             container(face)
                 .padding(Padding {
-                    left: 8.0,
+                    left: if terminal { 0.0 } else { 8.0 },
                     right: 8.0,
-                    top: 17.0,
+                    top: if terminal { 0.0 } else { 17.0 },
                     bottom: 0.0,
                 })
-                .height(HEADING)
+                .height(super::rows::heading_height())
                 .width(Length::Fill)
                 .align_y(Alignment::Center),
         )
@@ -997,8 +1078,23 @@ impl<'a> super::View<'a> {
         } else {
             (ink, opacity)
         };
-        let mut face = row![].spacing(8).align_y(Alignment::Center);
-        if !room.thread {
+        let terminal = crate::terminal::on(theme);
+        let mut face = row![]
+            .spacing(if terminal { 0 } else { 8 })
+            .align_y(Alignment::Center);
+        if terminal && !room.thread {
+            // endcord's tree: the branch, and a voice channel's ring.
+            use crate::terminal::{BRANCH, LAST, LINES, VOICE, words};
+            let lead = self
+                .s
+                .tree
+                .get(&room.id)
+                .map_or(if room.tree_last { LAST } else { BRANCH }, String::as_str);
+            face = face.push(words(lead, 15.0, faded(LINES, opacity)));
+            if room.voice {
+                face = face.push(words(VOICE, 16.0, faded(ink, opacity)));
+            }
+        } else if !room.thread {
             // As Phoenix's, the speaker is lit (green in Discord Phoenix, the
             // theme's own `live` in another) in the voice channel this
             // account is in.
@@ -1024,7 +1120,16 @@ impl<'a> super::View<'a> {
         }
         // Local Edits: the colour chosen here for its name.
         let ink = crate::settings::localedit::channel_ink(&room.id).unwrap_or(ink);
-        let name = elide(room.name.as_str()).size(16).font(MEDIUM).color(ink);
+        // Terminal: a channel that mentions this account in endcord's red,
+        // an unread one bold.
+        let (ink, weight) = if terminal && !room.badge.is_empty() {
+            (faded(theme.danger_text, opacity), BOLD)
+        } else if terminal && room.unread && !room.selected {
+            (ink, BOLD)
+        } else {
+            (ink, MEDIUM)
+        };
+        let name = elide(room.name.as_str()).size(16).font(weight).color(ink);
         face = face.push(column![name].width(Length::Fill));
         // Channel Badges: its kind's, small, after its name.
         for kind in &room.kinds {

@@ -472,7 +472,11 @@ impl Application {
     /// played, and Auto Mute's after a silence.
     pub(super) fn voice_automations_tick(&mut self) -> Vec<Effect> {
         let config = voice_automations();
-        self.tick_voice_automations(&config, crate::clock::now_ms())
+        let now = crate::clock::now_ms();
+        // Anti-Disconnect's and Auto Unmute's second tries.
+        let mut effects = self.voice_retries(now);
+        effects.extend(self.tick_voice_automations(&config, now));
+        effects
     }
 
     pub(super) fn tick_voice_automations(

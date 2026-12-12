@@ -231,6 +231,36 @@ pub fn dot(theme: &crate::theme::Theme) -> Element<'static, Message> {
 pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     let header = ctx.header;
     let theme = ctx.look.theme;
+    // Terminal: the server and channel in the boxes' title ink on black,
+    // ruled off below as the boxes are, then the buttons as ever.
+    if crate::terminal::on(theme) {
+        let title = container(crate::terminal::words(
+            crate::terminal::title_of(ctx.state),
+            15.0,
+            theme.link,
+        ))
+        .width(Length::Fill)
+        .clip(true);
+        let head = row![title]
+            .spacing(10)
+            .align_y(Alignment::Center)
+            .extend(header_buttons(ctx));
+        return container(head)
+            .padding([0, 8])
+            .width(Length::Fill)
+            .height(HEIGHT)
+            .align_y(Alignment::Center)
+            .style(move |_| container::Style {
+                background: Some(theme.chat.into()),
+                border: iced::Border {
+                    color: crate::terminal::EDGE,
+                    width: 1.0,
+                    radius: 6.0.into(),
+                },
+                ..container::Style::default()
+            })
+            .into();
+    }
     let mut head = row![].spacing(10).align_y(Alignment::Center);
     if header.direct {
         head = head.push(
@@ -368,6 +398,11 @@ fn header_icon_button<'a>(
 }
 
 /// The buttons after the name.
+/// The header's buttons, which the Terminal theme's chat box shows.
+pub fn buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
+    header_buttons(ctx)
+}
+
 fn header_buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
     let header = ctx.header;
     let theme = ctx.look.theme;

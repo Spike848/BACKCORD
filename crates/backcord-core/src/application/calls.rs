@@ -4,6 +4,10 @@ use super::*;
 use crate::chat::MemberChange;
 use crate::sounds::Sound;
 
+/// Anti-Disconnect's join that failed, and Auto Unmute's server mute that
+/// stayed, are tried again this often, in ms, for as long as it takes.
+pub(super) const RETRY_MS: u64 = 3_000;
+
 /// The sound a change in the call makes: this account joining or leaving it,
 /// or, while it's there, someone else connecting or going, or starting or
 /// stopping a stream. People arriving together make one sound. Reconnecting makes none,
@@ -427,38 +431,70 @@ impl Application {
 
     /// Anti-Disconnect: joins the Discord server voice channel `room` again,
     /// which the call in it just ended in, while it's still there and this
-    /// account may join it; not after the fifth time in a minute.
+    /// account may join it, as many times as it's disconnected; a join that
+    /// fails is tried again every [`RETRY_MS`] (see [`Self::voice_retries`]).
     pub(super) fn rejoin_voice(&mut self, room: String) -> Vec<Effect> {
-        const TIMES: usize = 5;
-        const MINUTE: u64 = 60_000;
+        self.rejoin_voice_at(room, crate::clock::now_ms())
+    }
+
+    pub(super) fn rejoin_voice_at(&mut self, room: String, now: u64) -> Vec<Effect> {
+        if !self.state.anti_disconnect {
+            return vec![];
+        }
+        self.state.rejoining = Some(room.clone());
+        // Dropped again straight after the last join (another client of
+        // this account taking the call back, say): the next join waits
+        // [`RETRY_MS`], as the window ticks, so the two never trade the call
+        // many times a second.
+        if now.saturating_sub(self.rejoined_at) < RETRY_MS {
+            return vec![];
+        }
+        self.join_again(room, now)
+    }
+
+    fn join_again(&mut self, room: String, now: u64) -> Vec<Effect> {
         let server_channel = self.state.rooms.iter().any(|known| {
             known.id == room && known.voice && !known.direct && known.network == Network::Discord
         });
+        // The channel gone, not joinable, or full: Anti-Disconnect is done
+        // with it, rather than ticking on and joining hours later.
         if !self.state.anti_disconnect
             || !server_channel
             || !self.state.can_join_voice(&room)
             || self.state.voice_full(&room)
         {
+            self.state.rejoining = None;
             return vec![];
         }
-        let now = crate::clock::now_ms();
-        self.rejoins.retain(|at| now.saturating_sub(*at) < MINUTE);
-        if self.rejoins.len() >= TIMES {
-            return vec![];
-        }
-        self.rejoins.push(now);
+        self.rejoined_at = now;
         tracing::info!("Anti-Disconnect: joining the voice channel again");
         self.state.voice.error = None;
         self.voice_command(voice::Command::Join(room))
     }
 
+    /// Anti-Disconnect's and Auto Unmute's second tries, as the window
+    /// ticks: a join again that failed, and a server mute or deafen still
+    /// there, each again every [`RETRY_MS`] until it's done.
+    pub(super) fn voice_retries(&mut self, now: u64) -> Vec<Effect> {
+        let mut effects = self.unmute_myself_at(now);
+        if let Some(room) = self.state.rejoining.clone()
+            && !self.state.voice.active()
+            && now.saturating_sub(self.rejoined_at) >= RETRY_MS
+        {
+            effects.extend(self.join_again(room, now));
+        }
+        effects
+    }
+
     /// Auto Unmute: undoes a server mute or deafen of this account in the
     /// Discord server voice channel the lists show it in, where it may mute
-    /// or deafen members, once each time it changes; not after the fifth
-    /// time in a minute, so a bot that keeps muting it doesn't start a fight.
+    /// or deafen members, at once each time it changes, and again every
+    /// [`RETRY_MS`] while it stays; it never gives up.
     pub(super) fn unmute_myself(&mut self) -> Vec<Effect> {
-        const TIMES: usize = 5;
-        const MINUTE: u64 = 60_000;
+        self.unmute_myself_at(crate::clock::now_ms())
+    }
+
+    pub(super) fn unmute_myself_at(&mut self, now: u64) -> Vec<Effect> {
         if !self.state.auto_unmute {
             return vec![];
         }
@@ -487,16 +523,12 @@ impl Application {
             return vec![];
         };
         let now_seen = (room.clone(), muted, deafened);
-        if self.unmute_seen.as_ref() == Some(&now_seen) {
-            return vec![];
-        }
+        let changed = self.unmute_seen.as_ref() != Some(&now_seen);
         self.unmute_seen = Some(now_seen);
         if !muted && !deafened {
             return vec![];
         }
-        let now = crate::clock::now_ms();
-        self.unmutes.retain(|at| now.saturating_sub(*at) < MINUTE);
-        if self.unmutes.len() >= TIMES {
+        if !changed && now.saturating_sub(self.unmuted_at) < RETRY_MS {
             return vec![];
         }
         let mut effects = vec![];
@@ -511,7 +543,7 @@ impl Application {
             effects.extend(self.change_member(room, user, MemberChange::ServerDeafen(false)));
         }
         if !effects.is_empty() {
-            self.unmutes.push(now);
+            self.unmuted_at = now;
             tracing::info!("Auto Unmute: undoing a server mute or deafen");
         }
         effects

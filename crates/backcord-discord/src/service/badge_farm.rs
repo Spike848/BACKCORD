@@ -31,7 +31,12 @@ impl Discord {
 
     /// Sends `sent` to `/science` for `user` (this account's id) whose
     /// status shows as `status`.
-    pub async fn farm_science(&self, user: &str, status: &str, sent: &[ScienceEvent]) -> Result<()> {
+    pub async fn farm_science(
+        &self,
+        user: &str,
+        status: &str,
+        sent: &[ScienceEvent],
+    ) -> Result<()> {
         let token = self.analytics_token(user).await?;
         let body = json!({
             "token": token,
@@ -53,7 +58,9 @@ impl Discord {
             return Ok(token);
         }
         let answer = self.api.analytics_token().await?;
-        let Some(token) = answer["analytics_token"].as_str().filter(|token| !token.is_empty())
+        let Some(token) = answer["analytics_token"]
+            .as_str()
+            .filter(|token| !token.is_empty())
         else {
             bail!(
                 "Discord gave no analytics token: turn on \"Use data to personalize my Discord experience\" in Data & Privacy."
@@ -67,4 +74,3 @@ impl Discord {
         Ok(token.to_owned())
     }
 }
-

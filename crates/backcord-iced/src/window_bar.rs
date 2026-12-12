@@ -81,6 +81,8 @@ fn system_by_default() -> bool {
 pub enum Event {
     Back,
     Forward,
+    /// Identity's dialog, the incognito button beside Help.
+    Identity,
     /// Mark everything read, in every server and DM.
     MarkAllRead,
     /// The inbox's Mark all as read: Discord's question first, then its
@@ -460,6 +462,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             crate::browser::open(HELP);
             Task::none()
         }
+        Event::Identity => crate::identity::update(app, crate::identity::Event::Toggle),
         Event::StreamProof => app.stream_proof_event(crate::stream_proof::Event::Toggle),
         Event::LarpCord => crate::larpcord::update(app, crate::larpcord::Event::Open),
         Event::BackyActivity => crate::backy::popout(app, crate::backy::Popout::Toggle),
@@ -1018,6 +1021,12 @@ pub(crate) fn bar_tools(app: &App) -> Vec<(Icon, &'static str, Event, bool)> {
         ));
     }
     tools.push((Icon::Inbox, tr("Inbox"), Event::Inbox, app.inbox.is_some()));
+    tools.push((
+        Icon::Incognito,
+        tr("Identity"),
+        Event::Identity,
+        app.identity.open,
+    ));
     tools.push((Icon::Help, tr("Help"), Event::Help, false));
     tools
 }

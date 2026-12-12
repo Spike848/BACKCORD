@@ -884,6 +884,10 @@ pub enum Command {
     /// friends in the server once it's live ("Notify my friends in the
     /// server", which a DM's call leaves out).
     GoLive(StreamQuality, bool),
+    /// BadgeFarmer: go live with a still black picture, the smallest there
+    /// is at one frame a second, with no sound and nothing captured, for a
+    /// second account to watch (`stream_worker::Source::Blank`).
+    GoLiveBlank,
     /// Share the screen or window picked last in place of the one shared,
     /// keeping the stream; in a Wayland session, what the system's dialog picks.
     SwitchLive,

@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::badge_farm::{
-    FarmAnswer, FarmAsk, FarmGame, FarmLedger, FarmRun, MAX_SLOTS, Track, TrackProgress,
+    AltNote, FarmAnswer, FarmAsk, FarmGame, FarmLedger, FarmRun, MAX_SLOTS, Track, TrackProgress,
 };
 
 /// BadgeFarmer's state while it's on.
@@ -25,6 +25,31 @@ pub struct BadgeFarmState {
     pub run: Option<FarmRun>,
     /// How the last run ended: whether it reached its end, and its words.
     pub ended: Option<(bool, String)>,
+    /// Streaming: how the second account watching this one's streams
+    /// stands, while it runs or since it stopped.
+    pub alt: Option<AltNote>,
+    /// The blank stream BadgeFarmer started for it is live, so stopping
+    /// ends it too.
+    pub blank_live: bool,
+    /// That blank stream's pictures, once it's seen live: told apart from
+    /// a stream of the person's own started after it ended, which
+    /// stopping BadgeFarmer leaves alone.
+    pub blank: Option<std::sync::Arc<crate::frames::Frames>>,
+    /// Streaming's Starts so far: answers from a watching account stopped
+    /// before the last Start are the old one's.
+    pub alt_run: u64,
+    /// Game Time kept running from before was looked for: it starts again
+    /// on the first read after startup only, not on every Sync.
+    pub resume_checked: bool,
+}
+
+impl BadgeFarmState {
+    /// Whether the watching account runs.
+    pub fn alt_running(&self) -> bool {
+        self.alt
+            .as_ref()
+            .is_some_and(|note| !matches!(note, AltNote::Ended(_)))
+    }
 }
 
 impl BadgeFarmState {
@@ -65,15 +90,24 @@ pub enum FarmInput {
     /// Reset Local Cache: what was added and claimed here is forgotten.
     ResetLocal,
     DismissEnded,
+    /// Streaming: the saved account, by id, that watches the streams.
+    StreamAlt(String),
+    /// Streaming: goes live with a blank stream, unless already live, and
+    /// has the saved account join the call and watch it.
+    StartStream,
+    StopStream,
 }
 
 fn ask(ask: FarmAsk) -> Vec<Effect> {
-    vec![Effect::Backend(Command::Discord(DiscordCommand::BadgeFarm(ask)))]
+    vec![Effect::Backend(Command::Discord(
+        DiscordCommand::BadgeFarm(ask),
+    ))]
 }
 
 impl Application {
     pub(super) fn badge_farm_input(&mut self, input: FarmInput) -> Vec<Effect> {
         let preview = self.state.preview;
+        self.blank_still_live();
         let farm = &mut self.state.badge_farm;
         if !farm.on && !matches!(input, FarmInput::Enable(true)) {
             return vec![];
@@ -86,20 +120,43 @@ impl Application {
                 #[cfg(feature = "discord")]
                 backcord_discord::badge_farm::allow_badge_tracking(on);
                 let was_running = farm.run.is_some();
+                let (alt_running, blank_live) = (farm.alt_running(), farm.blank_live);
+                // Turning BadgeFarmer off stops Game Time for good.
+                let mut forget = None;
+                if !on && farm.ledger.time_running && !farm.ledger.user.is_empty() && !preview {
+                    let mut ledger = farm.ledger.clone();
+                    ledger.time_running = false;
+                    forget = Some(ledger);
+                }
                 *farm = BadgeFarmState {
                     on,
                     loading: on && !preview,
+                    alt_run: farm.alt_run,
+                    resume_checked: farm.resume_checked,
                     ..BadgeFarmState::default()
                 };
                 if preview {
                     return vec![];
                 }
                 if on {
-                    return ask(FarmAsk::Load);
+                    let mut effects = ask(FarmAsk::Load);
+                    effects.push(Effect::ListSavedAccounts);
+                    return effects;
                 }
+                let mut effects = vec![];
                 if was_running {
-                    return ask(FarmAsk::Stop);
+                    effects.extend(ask(FarmAsk::Stop));
                 }
+                if let Some(ledger) = forget {
+                    effects.extend(ask(FarmAsk::Save(ledger)));
+                }
+                if alt_running {
+                    effects.extend(ask(FarmAsk::AltStop));
+                }
+                if blank_live {
+                    effects.push(Effect::Backend(Command::Voice(voice::Command::StopLive)));
+                }
+                return effects;
             }
             FarmInput::Sync => {
                 if !preview {
@@ -118,7 +175,9 @@ impl Application {
             }
             FarmInput::Pin(game) => {
                 let pinned = &mut farm.ledger.pinned;
-                if pinned.len() < usize::from(MAX_SLOTS) && !pinned.iter().any(|known| known.id == game.id) {
+                if pinned.len() < usize::from(MAX_SLOTS)
+                    && !pinned.iter().any(|known| known.id == game.id)
+                {
                     pinned.push(game);
                     return self.badge_farm_save();
                 }
@@ -152,6 +211,9 @@ impl Application {
                 let needed = (target - farm.current(Track::Time)) * 3_600_000.0;
                 if needed < 60_000.0 {
                     farm.ended = Some((true, "Game Time already reached that tier.".to_owned()));
+                    if std::mem::take(&mut farm.ledger.time_running) {
+                        return self.badge_farm_save();
+                    }
                     return vec![];
                 }
                 farm.ended = None;
@@ -160,12 +222,15 @@ impl Application {
                     needed_ms: needed as u64,
                     ..FarmRun::default()
                 });
-                return ask(FarmAsk::Time {
+                farm.ledger.time_running = true;
+                let mut effects = ask(FarmAsk::Time {
                     pinned: farm.ledger.pinned.clone(),
                     slots: farm.ledger.slots.max(1),
                     needed_ms: needed as u64,
                     exclude: farm.ledger.claimed.clone(),
                 });
+                effects.extend(self.badge_farm_save());
+                return effects;
             }
             FarmInput::StartVariety => {
                 if farm.run.is_some() || preview || farm.ledger.user.is_empty() {
@@ -193,7 +258,10 @@ impl Application {
             FarmInput::Stop => {
                 if farm.run.take().is_some() {
                     farm.ended = Some((false, "Stopped.".to_owned()));
-                    return ask(FarmAsk::Stop);
+                    farm.ledger.time_running = false;
+                    let mut effects = ask(FarmAsk::Stop);
+                    effects.extend(self.badge_farm_save());
+                    return effects;
                 }
             }
             FarmInput::ResetLocal => {
@@ -202,8 +270,101 @@ impl Application {
                 return self.badge_farm_save();
             }
             FarmInput::DismissEnded => farm.ended = None,
+            FarmInput::StreamAlt(id) => {
+                if farm.alt_running() || farm.ledger.stream_alt == id {
+                    return vec![];
+                }
+                farm.ledger.stream_alt = id;
+                return self.badge_farm_save();
+            }
+            FarmInput::StartStream => {
+                if farm.alt_running() || preview || farm.ledger.user.is_empty() {
+                    return vec![];
+                }
+                if farm.ledger.stream_alt.is_empty() || farm.ledger.stream_alt == farm.ledger.user {
+                    farm.alt = Some(AltNote::Ended(Some(
+                        "Pick the second account first.".to_owned(),
+                    )));
+                    return vec![];
+                }
+                if self.state.voice.phase != voice::Phase::Connected {
+                    farm.alt = Some(AltNote::Ended(Some(
+                        "Join a voice channel of a server first.".to_owned(),
+                    )));
+                    return vec![];
+                }
+                let Some((guild, channel)) = self
+                    .state
+                    .voice
+                    .room
+                    .as_deref()
+                    .and_then(crate::discord::parse_room)
+                    .map(|(guild, channel)| (guild.to_owned(), channel.to_owned()))
+                else {
+                    farm.alt = Some(AltNote::Ended(Some(
+                        "Join a voice channel of a server first.".to_owned(),
+                    )));
+                    return vec![];
+                };
+                farm.alt = Some(AltNote::Connecting);
+                farm.alt_run += 1;
+                let mut effects = ask(FarmAsk::AltStart {
+                    run: farm.alt_run,
+                    account: farm.ledger.stream_alt.clone(),
+                    guild,
+                    channel,
+                });
+                // A stream already going is watched as it is.
+                if self.state.voice.sharing.is_none() {
+                    farm.blank_live = true;
+                    farm.blank = None;
+                    effects.push(Effect::Backend(Command::Voice(voice::Command::GoLiveBlank)));
+                }
+                return effects;
+            }
+            FarmInput::StopStream => {
+                let mut effects = vec![];
+                if farm.alt_running() {
+                    farm.alt = None;
+                    effects.extend(ask(FarmAsk::AltStop));
+                }
+                farm.blank = None;
+                if std::mem::take(&mut farm.blank_live) {
+                    effects.push(Effect::Backend(Command::Voice(voice::Command::StopLive)));
+                }
+                return effects;
+            }
         }
         vec![]
+    }
+
+    /// Whether the blank stream BadgeFarmer started is still the one live,
+    /// forgetting it once it isn't: the call left, or its stream ended (a
+    /// stream started since is the person's own, which StopLive would end).
+    pub(super) fn blank_still_live(&mut self) -> bool {
+        let call = &self.state.voice;
+        let farm = &mut self.state.badge_farm;
+        if !farm.blank_live {
+            return false;
+        }
+        let still = call.phase == voice::Phase::Connected
+            && match (&call.sharing, &farm.blank) {
+                // Seen live the first time since it was asked for: that's it.
+                (Some(sharing), None) => {
+                    farm.blank = Some(sharing.frames.clone());
+                    true
+                }
+                (Some(sharing), Some(blank)) => std::sync::Arc::ptr_eq(&sharing.frames, blank),
+                // Asked for, not live yet.
+                (None, None) => true,
+                // It was live, and ended.
+                (None, Some(_)) => false,
+            };
+        if !still {
+            farm.blank_live = false;
+            farm.blank = None;
+        }
+        still
     }
 
     fn badge_farm_save(&self) -> Vec<Effect> {
@@ -215,6 +376,7 @@ impl Application {
     }
 
     pub(super) fn badge_farm_answered(&mut self, answer: FarmAnswer) -> Vec<Effect> {
+        self.blank_still_live();
         let farm = &mut self.state.badge_farm;
         if !farm.on {
             return vec![];
@@ -232,6 +394,15 @@ impl Application {
                     if farm.ledger.slots == 0 {
                         farm.ledger.slots = 1;
                     }
+                }
+                // Game Time was running before a restart or a crash: started
+                // again on the first read after startup, not on a Sync.
+                if farm.ledger.user.is_empty() {
+                    return vec![];
+                }
+                let first = !std::mem::replace(&mut farm.resume_checked, true);
+                if first && farm.ledger.time_running && farm.run.is_none() {
+                    return self.badge_farm_input(FarmInput::StartTime);
                 }
             }
             FarmAnswer::Found(found) => {
@@ -257,8 +428,38 @@ impl Application {
                 return self.badge_farm_save();
             }
             FarmAnswer::Ended { reached, words } => {
-                farm.run = None;
+                let time = farm
+                    .run
+                    .take()
+                    .is_some_and(|run| run.mode == Some(crate::badge_farm::FarmMode::Time));
                 farm.ended = Some((reached, words));
+                // Ended, reached or failed: it's not running any more, so
+                // it doesn't start again with BACKCORD or the next read
+                // (a crash, which never says it ended, still does).
+                if time && std::mem::take(&mut farm.ledger.time_running) {
+                    return self.badge_farm_save();
+                }
+            }
+            FarmAnswer::Alt { run, note } => {
+                // An answer after Stop, or from before the last Start, is
+                // an old run's.
+                if farm.alt.is_none() || run != farm.alt_run {
+                    return vec![];
+                }
+                let ended = matches!(note, AltNote::Ended(_));
+                let mut effects = vec![];
+                // A captcha to join: the person solves it in the browser.
+                if let AltNote::Captcha(_, page) = &note {
+                    effects.push(Effect::OpenPage(page.clone()));
+                }
+                farm.alt = Some(note);
+                if ended {
+                    farm.blank = None;
+                    if std::mem::take(&mut farm.blank_live) {
+                        effects.push(Effect::Backend(Command::Voice(voice::Command::StopLive)));
+                    }
+                }
+                return effects;
             }
         }
         vec![]

@@ -185,6 +185,395 @@ fn celled(width: u32, height: u32, rgba: Vec<u8>) -> Option<image::RgbaImage> {
     Some(cell)
 }
 
+/// The 8-bit set's grid: 18 squares a side, 4 of the picture's pixels
+/// each, so its 72 come out whole.
+const PIXEL_GRID: u32 = 18;
+/// Each colour channel's steps in the 8-bit set: 8, a 3-bit channel's.
+const PIXEL_STEPS: u32 = 8;
+
+/// A set built in, made of Twemoji's after a theme's era.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Style {
+    /// 8-bit: squares of few colours (Terminal's).
+    Pixel,
+    /// Y2K: pastel pixel stickers with a violet outline.
+    Y2k,
+    /// Frutiger Aero: brighter, with a glossy shine over the top.
+    Aero,
+    /// Windows XP: a dark outline and a drop shadow, as 2001's icons.
+    Xp,
+    /// Windows 7: a halo of sky-blue glass and a softer shine.
+    Seven,
+}
+
+impl Style {
+    pub const ALL: [Style; 5] = [
+        Style::Pixel,
+        Style::Y2k,
+        Style::Aero,
+        Style::Xp,
+        Style::Seven,
+    ];
+
+    /// Its key in Emoji Packs' choice and its font's file.
+    pub fn key(self) -> &'static str {
+        match self {
+            Style::Pixel => "8bit",
+            Style::Y2k => "y2k",
+            Style::Aero => "aero",
+            Style::Xp => "xp",
+            Style::Seven => "seven",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Style::ALL.into_iter().find(|style| style.key() == key)
+    }
+}
+
+/// A set built in: each of `twemoji`'s emoji redrawn in `style`, at
+/// [`SIDE`] square.
+pub fn styled(style: Style, twemoji: &'static [u8]) -> Vec<(String, Vec<u8>)> {
+    let (mut drawer, _) = Drawer::new(Vec::new(), twemoji);
+    let margin = tables::TWEMOJI_MARGIN;
+    let mut out = Vec::new();
+    for emoji in every_emoji() {
+        let Some(cell) = drawer
+            .draw(TWEMOJI, &emoji, f32::from(tables::TWEMOJI.ppem))
+            .filter(|(width, height, _)| (*width, *height) == (CELL, CELL))
+            .and_then(|(_, _, rgba)| image::RgbaImage::from_raw(CELL, CELL, rgba))
+        else {
+            continue;
+        };
+        let picture = image::imageops::crop_imm(&cell, margin, margin, SIDE, SIDE).to_image();
+        out.push((emoji, restyle(style, &picture).into_raw()));
+    }
+    out
+}
+
+/// `picture` ([`SIDE`] square) in `style`.
+fn restyle(style: Style, picture: &image::RgbaImage) -> image::RgbaImage {
+    match style {
+        Style::Pixel => pixelate(picture, PIXEL_GRID, PIXEL_STEPS),
+        // A glitter sticker of 2000: pastel pixels with a holographic
+        // sheen, cut out in white with a violet line, and a sparkle.
+        Style::Y2k => {
+            // A grid that divides the square, so no edge is cut off.
+            let mut made = pixelate(&shrunk(picture, 54), 24, 12);
+            tint(&mut made, |[r, g, b]| {
+                // Pastel: a third of the way to white, a little pink.
+                let pastel = |c: u8, lift: f32| (f32::from(c) * 0.7 + lift).min(255.0) as u8;
+                [pastel(r, 84.0), pastel(g, 72.0), pastel(b, 88.0)]
+            });
+            iridescent(&mut made, 0.32);
+            let made = outline(&made, 3, [0xff, 0xff, 0xff, 255], 128);
+            let mut made = outline(&made, 2, [0x7a, 0x4b, 0xd8, 255], 128);
+            sparkle(&mut made, (SIDE as f32 - 13.0, 12.0), 10.0);
+            made
+        }
+        // Glossy and bright: colours pushed, lit from above, a wide shine
+        // over the top half and a soft white glow.
+        Style::Aero => {
+            let mut made = shrunk(picture, 62);
+            tint(&mut made, |rgb| saturated(rgb, 1.35));
+            lit(&mut made, 0.18, 0.08);
+            shine(&mut made, (36.0, 22.0), (29.0, 17.0), 0.8);
+            over(&halo(&made, 4, [0xff, 0xff, 0xff], 0.6), &made)
+        }
+        // 2001's icons: rich colours lit from the top left, a dark navy
+        // outline and a hard drop shadow.
+        Style::Xp => {
+            let mut made = shrunk(picture, 58);
+            tint(&mut made, |rgb| saturated(rgb, 1.3));
+            lit(&mut made, 0.25, 0.28);
+            let made = outline(&made, 2, [0x0a, 0x24, 0x6a, 255], 110);
+            over(&shadow(&made, (4, 4), 0.55), &made)
+        }
+        // Glass: a sheen across the top, a thin light rim and a wide
+        // sky-blue glow.
+        Style::Seven => {
+            let mut made = shrunk(picture, 56);
+            shine(&mut made, (36.0, 20.0), (30.0, 12.0), 0.55);
+            let made = outline(&made, 1, [0xe8, 0xf6, 0xff, 200], 110);
+            over(&halo(&made, 7, [0x6c, 0xbc, 0xff], 0.75), &made)
+        }
+    }
+}
+
+/// Lit from above: lighter by `top` at the drawing's top, darker by
+/// `bottom` at its foot.
+fn lit(picture: &mut image::RgbaImage, top: f32, bottom: f32) {
+    let side = SIDE as f32;
+    for (_, y, pixel) in picture.enumerate_pixels_mut() {
+        if pixel[3] == 0 {
+            continue;
+        }
+        let t = (y as f32 + 0.5) / side;
+        for channel in 0..3 {
+            let c = f32::from(pixel[channel]);
+            let c = if t < 0.5 {
+                c + (255.0 - c) * top * (0.5 - t) * 2.0
+            } else {
+                c * (1.0 - bottom * (t - 0.5) * 2.0)
+            };
+            pixel[channel] = c.round().clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+/// A holographic sheen: bands of pink, cyan and yellow running
+/// diagonally over the drawing, `strength` at most.
+fn iridescent(picture: &mut image::RgbaImage, strength: f32) {
+    const BANDS: [[f32; 3]; 3] = [
+        [255.0, 150.0, 230.0],
+        [140.0, 240.0, 255.0],
+        [255.0, 245.0, 160.0],
+    ];
+    for (x, y, pixel) in picture.enumerate_pixels_mut() {
+        if pixel[3] == 0 {
+            continue;
+        }
+        let along = (x as f32 + y as f32) / 18.0;
+        let at = along.rem_euclid(3.0);
+        let (from, to) = (at.floor() as usize % 3, (at.floor() as usize + 1) % 3);
+        let t = at.fract();
+        for channel in 0..3 {
+            let band = BANDS[from][channel] + (BANDS[to][channel] - BANDS[from][channel]) * t;
+            let c = f32::from(pixel[channel]);
+            pixel[channel] = (c + (band - c) * strength).round() as u8;
+        }
+    }
+}
+
+/// A four-point white sparkle at `centre`, its arms `size` long.
+fn sparkle(picture: &mut image::RgbaImage, centre: (f32, f32), size: f32) {
+    for (x, y, pixel) in picture.enumerate_pixels_mut() {
+        let (dx, dy) = (x as f32 + 0.5 - centre.0, y as f32 + 0.5 - centre.1);
+        let arm = |along: f32, across: f32| {
+            (1.0 - along.abs() / size).max(0.0) * (1.0 - across.abs() / (size * 0.16)).max(0.0)
+        };
+        let core = (1.0 - (dx * dx + dy * dy).sqrt() / (size * 0.3)).max(0.0);
+        let amount = arm(dx, dy).max(arm(dy, dx)).max(core).min(1.0);
+        if amount <= 0.0 {
+            continue;
+        }
+        let a = f32::from(pixel[3]) / 255.0;
+        let alpha = amount + a * (1.0 - amount);
+        for channel in 0..3 {
+            let c = f32::from(pixel[channel]) * a * (1.0 - amount) + 255.0 * amount;
+            pixel[channel] = (c / alpha.max(f32::EPSILON)).round().min(255.0) as u8;
+        }
+        pixel[3] = (alpha * 255.0).round() as u8;
+    }
+}
+
+/// `picture` made `side` square in the middle of a [`SIDE`] one, shrunk
+/// premultiplied so clear pixels' colour doesn't rim it.
+fn shrunk(picture: &image::RgbaImage, side: u32) -> image::RgbaImage {
+    let mut pre = picture.clone();
+    for pixel in pre.pixels_mut() {
+        let alpha = u16::from(pixel[3]);
+        for channel in 0..3 {
+            pixel[channel] = ((u16::from(pixel[channel]) * alpha + 127) / 255) as u8;
+        }
+    }
+    let mut small =
+        image::imageops::resize(&pre, side, side, image::imageops::FilterType::Triangle);
+    for pixel in small.pixels_mut() {
+        let alpha = u16::from(pixel[3]);
+        if alpha == 0 {
+            pixel.0 = [0; 4];
+            continue;
+        }
+        for channel in 0..3 {
+            pixel[channel] = ((u16::from(pixel[channel]) * 255 + alpha / 2) / alpha).min(255) as u8;
+        }
+    }
+    let mut out = image::RgbaImage::new(SIDE, SIDE);
+    let at = i64::from((SIDE - side) / 2);
+    image::imageops::replace(&mut out, &small, at, at);
+    out
+}
+
+/// Each drawn pixel's colour through `change`.
+fn tint(picture: &mut image::RgbaImage, change: impl Fn([u8; 3]) -> [u8; 3]) {
+    for pixel in picture.pixels_mut() {
+        if pixel[3] > 0 {
+            let [r, g, b] = change([pixel[0], pixel[1], pixel[2]]);
+            pixel.0 = [r, g, b, pixel[3]];
+        }
+    }
+}
+
+/// A colour `by` times as far from its grey.
+fn saturated([r, g, b]: [u8; 3], by: f32) -> [u8; 3] {
+    let grey = 0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b);
+    let push = |c: u8| {
+        (grey + (f32::from(c) - grey) * by)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    [push(r), push(g), push(b)]
+}
+
+/// A glossy shine: white over the drawing in an ellipse at `centre` of
+/// `radii`, strongest at its top, `strength` at most.
+fn shine(picture: &mut image::RgbaImage, centre: (f32, f32), radii: (f32, f32), strength: f32) {
+    for (x, y, pixel) in picture.enumerate_pixels_mut() {
+        if pixel[3] == 0 {
+            continue;
+        }
+        let dx = (x as f32 + 0.5 - centre.0) / radii.0;
+        let dy = (y as f32 + 0.5 - centre.1) / radii.1;
+        let inside = 1.0 - dx * dx - dy * dy;
+        if inside <= 0.0 {
+            continue;
+        }
+        // Brightest up top, gone by the ellipse's foot.
+        let fall = ((1.0 - dy) / 2.0).clamp(0.0, 1.0);
+        let amount = strength * inside.sqrt() * fall;
+        for channel in 0..3 {
+            let c = f32::from(pixel[channel]);
+            pixel[channel] = (c + (255.0 - c) * amount).round() as u8;
+        }
+    }
+}
+
+/// `picture` with a line `width` pixels wide in `ink` round what's drawn
+/// (alpha over `solid`).
+fn outline(picture: &image::RgbaImage, width: u32, ink: [u8; 4], solid: u8) -> image::RgbaImage {
+    let mut out = picture.clone();
+    let drawn = |x: i64, y: i64| {
+        x >= 0
+            && y >= 0
+            && x < i64::from(SIDE)
+            && y < i64::from(SIDE)
+            && picture.get_pixel(x as u32, y as u32)[3] > solid
+    };
+    let w = i64::from(width);
+    for (x, y, pixel) in out.enumerate_pixels_mut() {
+        if pixel[3] > solid {
+            continue;
+        }
+        let (x, y) = (i64::from(x), i64::from(y));
+        if drawn(x - w, y) || drawn(x + w, y) || drawn(x, y - w) || drawn(x, y + w) {
+            *pixel = image::Rgba(ink);
+        }
+    }
+    out
+}
+
+/// `picture`'s shape moved by `offset` and softened, in black at
+/// `strength`.
+fn shadow(picture: &image::RgbaImage, offset: (i64, i64), strength: f32) -> image::RgbaImage {
+    let mut out = image::RgbaImage::new(SIDE, SIDE);
+    let side = i64::from(SIDE);
+    for (x, y, pixel) in out.enumerate_pixels_mut() {
+        let (mut sum, mut count) = (0u32, 0u32);
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let (sx, sy) = (i64::from(x) - offset.0 + dx, i64::from(y) - offset.1 + dy);
+                count += 1;
+                if sx >= 0 && sy >= 0 && sx < side && sy < side {
+                    sum += u32::from(picture.get_pixel(sx as u32, sy as u32)[3]);
+                }
+            }
+        }
+        let alpha = (sum as f32 / count as f32 * strength).round() as u8;
+        *pixel = image::Rgba([0, 0, 0, alpha]);
+    }
+    out
+}
+
+/// A halo `reach` pixels round `picture`'s shape in `ink`, fading out,
+/// `strength` at its edge.
+fn halo(picture: &image::RgbaImage, reach: i64, ink: [u8; 3], strength: f32) -> image::RgbaImage {
+    let mut out = image::RgbaImage::new(SIDE, SIDE);
+    let side = i64::from(SIDE);
+    for (x, y, pixel) in out.enumerate_pixels_mut() {
+        let mut nearest = f32::MAX;
+        for dy in -reach..=reach {
+            for dx in -reach..=reach {
+                let (sx, sy) = (i64::from(x) + dx, i64::from(y) + dy);
+                if sx >= 0
+                    && sy >= 0
+                    && sx < side
+                    && sy < side
+                    && picture.get_pixel(sx as u32, sy as u32)[3] > 128
+                {
+                    nearest = nearest.min(((dx * dx + dy * dy) as f32).sqrt());
+                }
+            }
+        }
+        let fade = 1.0 - nearest / (reach as f32 + 1.0);
+        if fade > 0.0 {
+            let alpha = (strength * fade * 255.0).round() as u8;
+            *pixel = image::Rgba([ink[0], ink[1], ink[2], alpha]);
+        }
+    }
+    out
+}
+
+/// `top` over `under`, straight alpha.
+fn over(under: &image::RgbaImage, top: &image::RgbaImage) -> image::RgbaImage {
+    let mut out = under.clone();
+    for (pixel, top) in out.pixels_mut().zip(top.pixels()) {
+        let (ta, ua) = (f32::from(top[3]) / 255.0, f32::from(pixel[3]) / 255.0);
+        let alpha = ta + ua * (1.0 - ta);
+        if alpha <= 0.0 {
+            pixel.0 = [0; 4];
+            continue;
+        }
+        for channel in 0..3 {
+            let mixed = (f32::from(top[channel]) * ta
+                + f32::from(pixel[channel]) * ua * (1.0 - ta))
+                / alpha;
+            pixel[channel] = mixed.round().clamp(0.0, 255.0) as u8;
+        }
+        pixel[3] = (alpha * 255.0).round() as u8;
+    }
+    out
+}
+
+/// `picture` ([`SIDE`] square) as pixel art on a `grid` of squares: each
+/// the average of its pixels, weighed by how covered each is, there whole
+/// or not at all, its colour cut to `steps` a channel.
+fn pixelate(picture: &image::RgbaImage, grid: u32, steps: u32) -> image::RgbaImage {
+    let square = SIDE / grid;
+    let step = 255.0 / (steps - 1) as f32;
+    let mut out = image::RgbaImage::new(SIDE, SIDE);
+    for gy in 0..grid {
+        for gx in 0..grid {
+            let (mut alpha, mut sums) = (0u32, [0u32; 3]);
+            for y in gy * square..(gy + 1) * square {
+                for x in gx * square..(gx + 1) * square {
+                    let pixel = picture.get_pixel(x, y).0;
+                    let a = u32::from(pixel[3]);
+                    alpha += a;
+                    for channel in 0..3 {
+                        sums[channel] += u32::from(pixel[channel]) * a;
+                    }
+                }
+            }
+            // Half covered or more: a square of the drawing.
+            if alpha * 2 < 255 * square * square {
+                continue;
+            }
+            let mut colour = [0u8, 0, 0, 255];
+            for channel in 0..3 {
+                let mean = sums[channel] as f32 / alpha as f32;
+                colour[channel] = ((mean / step).round() * step).round().clamp(0.0, 255.0) as u8;
+            }
+            for y in gy * square..(gy + 1) * square {
+                for x in gx * square..(gx + 1) * square {
+                    out.put_pixel(x, y, image::Rgba(colour));
+                }
+            }
+        }
+    }
+    out
+}
+
 fn png(cell: &image::RgbaImage) -> Option<Vec<u8>> {
     use image::ImageEncoder;
     let mut out = Vec::new();
@@ -387,6 +776,113 @@ mod tests {
         );
         assert_eq!(middle(&font, "🇮🇹"), middle(twemoji, "🇮🇹"));
         assert!(middle(&font, "🇮🇹").is_some(), "a flag joins");
+    }
+
+    #[test]
+    fn the_8bit_set_is_twemoji_in_squares_of_few_colours() {
+        let twemoji = crate::tests::twemoji();
+        let set = styled(Style::Pixel, twemoji);
+        assert!(set.len() > 3000, "every emoji Twemoji draws: {}", set.len());
+        let levels: Vec<u8> = (0..PIXEL_STEPS)
+            .map(|step| (step as f32 * 255.0 / (PIXEL_STEPS - 1) as f32).round() as u8)
+            .collect();
+        let square = SIDE / PIXEL_GRID;
+        let (_, grin) = set.iter().find(|(emoji, _)| emoji == "😀").expect("😀");
+        let grin = image::RgbaImage::from_raw(SIDE, SIDE, grin.clone()).expect("a picture");
+        let mut drawn = 0;
+        for (x, y, pixel) in grin.enumerate_pixels() {
+            assert!(matches!(pixel[3], 0 | 255), "hard edges");
+            assert_eq!(
+                *pixel,
+                *grin.get_pixel(x / square * square, y / square * square)
+            );
+            if pixel[3] == 255 {
+                drawn += 1;
+                assert!(pixel.0[..3].iter().all(|channel| levels.contains(channel)));
+            }
+        }
+        assert!(drawn > (SIDE * SIDE) as usize / 3, "the face is there");
+        // Its sheet, to look at: BACKCORD_PIXEL_SHEET names the file.
+        if let Ok(path) = std::env::var("BACKCORD_PIXEL_SHEET") {
+            let wanted = [
+                "😀",
+                "😂",
+                "❤\u{fe0f}",
+                "👍",
+                "🔥",
+                "🐧",
+                "🎮",
+                "🍕",
+                "🚀",
+                "🐱",
+                "💀",
+                "🌈",
+            ];
+            let mut sheet =
+                image::RgbaImage::from_pixel(SIDE * 6, SIDE * 2, image::Rgba([17, 17, 17, 255]));
+            for (at, emoji) in wanted.iter().enumerate() {
+                if let Some((_, rgba)) = set.iter().find(|(made, _)| made == emoji) {
+                    let picture =
+                        image::RgbaImage::from_raw(SIDE, SIDE, rgba.clone()).expect("a picture");
+                    let (x, y) = ((at as u32 % 6) * SIDE, (at as u32 / 6) * SIDE);
+                    image::imageops::overlay(&mut sheet, &picture, i64::from(x), i64::from(y));
+                }
+            }
+            sheet.save(path).expect("the sheet");
+        }
+        let font = build(Source::Pictures(set), twemoji).expect("a font");
+        assert!(font.len() > 1024);
+    }
+
+    /// Each era's set draws 😀 its own way, inside its square, and makes a
+    /// font. BACKCORD_STYLE_SHEET names a file to see them side by side.
+    #[test]
+    fn each_eras_set_draws_its_own_emoji() {
+        let twemoji = crate::tests::twemoji();
+        let (mut drawer, _) = Drawer::new(Vec::new(), twemoji);
+        let margin = tables::TWEMOJI_MARGIN;
+        let wanted = ["😀", "❤\u{fe0f}", "👍", "🔥", "🐧", "🌈"];
+        let pictures: Vec<image::RgbaImage> = wanted
+            .iter()
+            .map(|emoji| {
+                let (_, _, rgba) = drawer
+                    .draw(TWEMOJI, emoji, f32::from(tables::TWEMOJI.ppem))
+                    .expect("Twemoji's");
+                let cell = image::RgbaImage::from_raw(CELL, CELL, rgba).expect("a cell");
+                image::imageops::crop_imm(&cell, margin, margin, SIDE, SIDE).to_image()
+            })
+            .collect();
+        let mut sheet = image::RgbaImage::from_pixel(
+            SIDE * wanted.len() as u32,
+            SIDE * (Style::ALL.len() as u32 + 1),
+            image::Rgba([40, 40, 60, 255]),
+        );
+        let mut seen = Vec::new();
+        for (row, style) in std::iter::once(None)
+            .chain(Style::ALL.map(Some))
+            .enumerate()
+        {
+            for (at, picture) in pictures.iter().enumerate() {
+                let made = style.map_or_else(|| picture.clone(), |style| restyle(style, picture));
+                assert_eq!(made.dimensions(), (SIDE, SIDE));
+                if at == 0 {
+                    assert!(!seen.contains(&made), "{style:?} draws its own");
+                    seen.push(made.clone());
+                }
+                image::imageops::overlay(
+                    &mut sheet,
+                    &made,
+                    i64::from(at as u32 * SIDE),
+                    i64::from(row as u32 * SIDE),
+                );
+            }
+        }
+        if let Ok(path) = std::env::var("BACKCORD_STYLE_SHEET") {
+            sheet.save(path).expect("the sheet");
+        }
+        assert_eq!(Style::from_key("aero"), Some(Style::Aero));
+        let set = styled(Style::Seven, twemoji);
+        assert!(build(Source::Pictures(set), twemoji).is_ok());
     }
 
     #[test]

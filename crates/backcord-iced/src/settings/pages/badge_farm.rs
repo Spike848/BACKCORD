@@ -5,7 +5,7 @@
 
 use backcord_core::{
     application::FarmInput,
-    badge_farm::{FarmMode, MAX_SLOTS, Track},
+    badge_farm::{AltNote, FarmMode, MAX_SLOTS, Track},
 };
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{
@@ -41,9 +41,7 @@ impl<'a> Page<'a> {
         let theme = self.cx.look.theme;
         let farm = &self.cx.state.badge_farm;
         let running = farm.run.is_some();
-        let mut options: Vec<Element<'a, Message>> = vec![
-            form::heading(theme, tr("YOUR BADGES")),
-        ];
+        let mut options: Vec<Element<'a, Message>> = vec![form::heading(theme, tr("YOUR BADGES"))];
         match &farm.progress {
             None if farm.loading => options.push(form::note(theme, tr("Reading your badges..."))),
             None => {}
@@ -51,9 +49,10 @@ impl<'a> Page<'a> {
             Some(Ok(_)) => {
                 for track in Track::ALL {
                     let progress = farm.track(track);
-                    let tier = progress
-                        .and_then(|progress| progress.tier)
-                        .map_or_else(|| tr("No tier yet").to_owned(), |at| t(track.tiers()[at].name));
+                    let tier = progress.and_then(|progress| progress.tier).map_or_else(
+                        || tr("No tier yet").to_owned(),
+                        |at| t(track.tiers()[at].name),
+                    );
                     let current = farm.current(track);
                     let next = track
                         .tiers()
@@ -70,8 +69,14 @@ impl<'a> Page<'a> {
                         .unwrap_or_else(|| tr("every tier reached").to_owned());
                     options.push(
                         row![
-                            text(t(track.name())).size(15).width(Length::Fixed(130.0)).color(theme.text),
-                            text(tier).size(15).width(Length::Fixed(130.0)).color(theme.text),
+                            text(t(track.name()))
+                                .size(15)
+                                .width(Length::Fixed(130.0))
+                                .color(theme.text),
+                            text(tier)
+                                .size(15)
+                                .width(Length::Fixed(130.0))
+                                .color(theme.text),
                             text(format!("{current:.1} {} · {next}", t(track.unit())))
                                 .size(13)
                                 .color(theme.secondary),
@@ -94,7 +99,8 @@ impl<'a> Page<'a> {
                     theme,
                     tr("Reset Local Cache"),
                     Kind::Ghost,
-                    (!running && !farm.ledger.user.is_empty()).then(|| input(FarmInput::ResetLocal)),
+                    (!running && !farm.ledger.user.is_empty())
+                        .then(|| input(FarmInput::ResetLocal)),
                 ),
             ]
             .spacing(8)
@@ -134,7 +140,15 @@ impl<'a> Page<'a> {
             if let Some(note) = &run.note {
                 options.push(form::error(theme, t(note)).into());
             }
-            options.push(action(theme, tr("Stop"), Kind::Danger, Some(input(FarmInput::Stop))).into());
+            options.push(
+                action(
+                    theme,
+                    tr("Stop"),
+                    Kind::Danger,
+                    Some(input(FarmInput::Stop)),
+                )
+                .into(),
+            );
         }
 
         // Game Time.
@@ -143,10 +157,18 @@ impl<'a> Page<'a> {
             theme,
             tr("Live idle: up to five Windows games show as played on your profile, with the heartbeats Discord's desktop client sends, one hour an hour. Discord counts overlapping games once, so more games don't add hours but each one counts for Game Variety. Without games chosen, unused ones are picked and changed every 12 hours."),
         ));
-        let names: Vec<&str> = Track::Time.tiers().iter().map(|tier| tr(tier.name)).collect();
-        options.push(choices_within(theme, &names, farm.ledger.time_target, ROW, |at| {
-            input(FarmInput::Target(Track::Time, at))
-        }));
+        let names: Vec<&str> = Track::Time
+            .tiers()
+            .iter()
+            .map(|tier| tr(tier.name))
+            .collect();
+        options.push(choices_within(
+            theme,
+            &names,
+            farm.ledger.time_target,
+            ROW,
+            |at| input(FarmInput::Target(Track::Time, at)),
+        ));
         if farm.ledger.pinned.is_empty() {
             options.push(
                 slider(
@@ -161,10 +183,15 @@ impl<'a> Page<'a> {
             );
         }
         options.push(
-            form::field(theme, SEARCH, tr("Search a game to show (optional)"), &farm.search)
-                .padding([8.0, 10.0])
-                .on_input(|typed| input(FarmInput::Search(typed)))
-                .into(),
+            form::field(
+                theme,
+                SEARCH,
+                tr("Search a game to show (optional)"),
+                &farm.search,
+            )
+            .padding([8.0, 10.0])
+            .on_input(|typed| input(FarmInput::Search(typed)))
+            .into(),
         );
         match &farm.found {
             Some(Err(error)) => options.push(form::error(theme, t(error)).into()),
@@ -177,12 +204,16 @@ impl<'a> Page<'a> {
                     let pinned = farm.ledger.pinned.iter().any(|known| known.id == game.id);
                     options.push(
                         row![
-                            text(game.name.clone()).size(14).color(theme.text).width(Length::Fill),
+                            text(game.name.clone())
+                                .size(14)
+                                .color(theme.text)
+                                .width(Length::Fill),
                             action(
                                 theme,
                                 if pinned { tr("Chosen") } else { tr("Choose") },
                                 Kind::Plain,
-                                (!pinned && !full && !running).then(|| input(FarmInput::Pin(game.clone()))),
+                                (!pinned && !full && !running)
+                                    .then(|| input(FarmInput::Pin(game.clone()))),
                             ),
                         ]
                         .spacing(8)
@@ -203,11 +234,24 @@ impl<'a> Page<'a> {
                     (!running).then(|| input(FarmInput::Unpin(game.id.clone()))),
                 ));
             }
-            options.push(column![text(tr("Chosen games")).size(13).color(theme.secondary), chips].spacing(6).into());
+            options.push(
+                column![
+                    text(tr("Chosen games")).size(13).color(theme.secondary),
+                    chips
+                ]
+                .spacing(6)
+                .into(),
+            );
         }
         let ready = !running && !farm.ledger.user.is_empty();
         options.push(
-            action(theme, tr("Start Game Time"), Kind::Primary, ready.then(|| input(FarmInput::StartTime))).into(),
+            action(
+                theme,
+                tr("Start Game Time"),
+                Kind::Primary,
+                ready.then(|| input(FarmInput::StartTime)),
+            )
+            .into(),
         );
 
         // Game Variety.
@@ -216,10 +260,18 @@ impl<'a> Page<'a> {
             theme,
             tr("Claims Windows games this account never played, a couple of minutes each, in a few seconds. Universalist is 100 games."),
         ));
-        let names: Vec<&str> = Track::Variety.tiers().iter().map(|tier| tr(tier.name)).collect();
-        options.push(choices_within(theme, &names, farm.ledger.variety_target, ROW, |at| {
-            input(FarmInput::Target(Track::Variety, at))
-        }));
+        let names: Vec<&str> = Track::Variety
+            .tiers()
+            .iter()
+            .map(|tier| tr(tier.name))
+            .collect();
+        options.push(choices_within(
+            theme,
+            &names,
+            farm.ledger.variety_target,
+            ROW,
+            |at| input(FarmInput::Target(Track::Variety, at)),
+        ));
         options.push(
             slider(
                 tr("Minutes per game"),
@@ -232,7 +284,13 @@ impl<'a> Page<'a> {
             .view(theme),
         );
         options.push(
-            action(theme, tr("Start Variety"), Kind::Primary, ready.then(|| input(FarmInput::StartVariety))).into(),
+            action(
+                theme,
+                tr("Start Variety"),
+                Kind::Primary,
+                ready.then(|| input(FarmInput::StartVariety)),
+            )
+            .into(),
         );
 
         // Streaming.
@@ -241,8 +299,120 @@ impl<'a> Page<'a> {
             theme,
             tr("Discord counts Streaming only from a real Go Live that someone watches, against its media servers. Go Live in a voice channel of a server of yours, on a single window rather than your screen, and watch it from a second account; start Game Time too and the same hours count for both badges."),
         ));
+        options.push(form::note(
+            theme,
+            tr("Stream with a second account: join a voice channel, pick one of your saved accounts and press Start. BACKCORD goes live with a blank stream (2x2 pixels, one frame a second, no sound, nothing captured) unless you're already live, and the second account joins the call muted and deafened and watches it without receiving video or sound, so it costs almost no bandwidth, CPU, GPU or memory. Add the second account once with Switch Account so BACKCORD keeps its login."),
+        ));
+        let accounts: Vec<_> = self
+            .cx
+            .state
+            .saved_accounts
+            .iter()
+            .filter(|account| account.id != farm.ledger.user)
+            .collect();
+        let alt_running = farm.alt_running();
+        if accounts.is_empty() {
+            options.push(form::note(theme, tr("No other saved account yet.")));
+        } else {
+            let names: Vec<&str> = accounts
+                .iter()
+                .map(|account| account.name.as_str())
+                .collect();
+            let chosen = accounts
+                .iter()
+                .position(|account| account.id == farm.ledger.stream_alt)
+                .unwrap_or(usize::MAX);
+            let ids: Vec<String> = accounts.iter().map(|account| account.id.clone()).collect();
+            options.push(
+                column![
+                    text(tr("Second account")).size(13).color(theme.secondary),
+                    choices_within(theme, &names, chosen, ROW, move |at| {
+                        input(FarmInput::StreamAlt(
+                            ids.get(at).cloned().unwrap_or_default(),
+                        ))
+                    }),
+                ]
+                .spacing(6)
+                .into(),
+            );
+        }
+        match &farm.alt {
+            None => {}
+            Some(AltNote::Ended(None)) => {
+                options.push(form::note(theme, tr("The second account left the call.")));
+            }
+            Some(AltNote::Ended(Some(why))) => options.push(form::error(theme, t(why)).into()),
+            Some(AltNote::Joining(name)) => {
+                options.push(form::note(
+                    theme,
+                    t(format!("{} is joining your server...", name)),
+                ));
+            }
+            Some(AltNote::Captcha(name, _)) => {
+                options.push(form::note(
+                    theme,
+                    t(format!(
+                        "{} needs a captcha: solve it in the browser.",
+                        name
+                    )),
+                ));
+            }
+            Some(AltNote::InCall(name)) => {
+                options.push(form::note(theme, t(format!("{} is in your call.", name))));
+            }
+            Some(AltNote::Connecting) => {
+                options.push(form::note(theme, tr("Connecting the second account...")));
+            }
+            Some(AltNote::WaitingCall(name)) => options.push(form::note(
+                theme,
+                t(format!(
+                    "{} is connected and waits for you in a voice channel.",
+                    name
+                )),
+            )),
+            Some(AltNote::WaitingStream(name)) => options.push(form::note(
+                theme,
+                t(format!(
+                    "{} is in your call and waits for your stream.",
+                    name
+                )),
+            )),
+            Some(AltNote::Watching(name)) => options.push(form::note(
+                theme,
+                t(format!(
+                    "{} is watching your stream: Streaming hours are counting.",
+                    name
+                )),
+            )),
+        }
+        let can_start = !alt_running
+            && !farm.ledger.user.is_empty()
+            && accounts
+                .iter()
+                .any(|account| account.id == farm.ledger.stream_alt);
+        options.push(
+            row![
+                action(
+                    theme,
+                    tr("Start Stream Viewer"),
+                    Kind::Primary,
+                    can_start.then(|| input(FarmInput::StartStream))
+                ),
+                action(
+                    theme,
+                    tr("Stop Stream Viewer"),
+                    Kind::Danger,
+                    (alt_running || farm.blank_live).then(|| input(FarmInput::StopStream)),
+                ),
+            ]
+            .spacing(8)
+            .into(),
+        );
         if farm.ledger.user.is_empty() && !farm.loading {
-            options.push(form::note(theme, tr("Press Sync Profile once Discord is connected.")));
+            options.push(form::note(
+                theme,
+                tr("Press Sync Profile once Discord is connected."),
+            ));
         }
         options
     }

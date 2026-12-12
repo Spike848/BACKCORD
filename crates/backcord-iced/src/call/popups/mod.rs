@@ -20,6 +20,7 @@ use crate::{
 
 pub mod camera;
 pub mod device;
+pub mod henchmen;
 pub mod limit;
 pub mod person;
 pub mod quality;
@@ -104,6 +105,13 @@ pub(super) fn open_popup(app: &mut App, popup: Popup) -> Task<Message> {
             return Task::none();
         }
         Popup::Live | Popup::Limit => app.call.popup = Some(popup),
+        Popup::Henchmen => {
+            app.client
+                .dispatch(backcord_core::application::Action::Henchmen(
+                    backcord_core::application::HenchInput::List,
+                ));
+            app.call.popup = Some(popup);
+        }
         Popup::Activities => {
             app.call.popup = Some(popup);
             return Task::batch([
@@ -138,6 +146,7 @@ pub fn close_popup(app: &mut App) {
     app.call.share = None;
     app.call.share_listing = None;
     app.call.board_menu = None;
+    app.call.hench_menu = None;
     app.call.listing = false;
     app.call.meter = None;
     stop_mic_test(app);
@@ -191,6 +200,7 @@ pub fn call_popup_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Messa
             limit::LIMIT_WIDTH,
         ),
         Popup::Room => (room::room_menu(ctx), room::ROOM_WIDTH),
+        Popup::Henchmen => (henchmen::henchmen_menu(ctx), henchmen::HENCHMEN_WIDTH),
         Popup::Activities => (
             crate::call::activities::menu(ctx),
             crate::call::activities::WIDTH,

@@ -65,6 +65,18 @@ const DM_SANS_ITALIC: &[u8] = include_bytes!("../fonts/DMSans-Italic[opsz,wght].
 /// Figtree and its italic, the Discord Phoenix theme's face.
 const FIGTREE: &[u8] = include_bytes!("../fonts/Figtree[wght].ttf");
 const FIGTREE_ITALIC: &[u8] = include_bytes!("../fonts/Figtree-Italic[wght].ttf");
+/// The faces of the themes after an era: Y2K's Pixelify Sans, Frutiger
+/// Aero's Open Sans, Windows XP's PT Sans (for Tahoma) and Windows 7's
+/// Selawik (Microsoft's open stand-in for Segoe UI); all under the OFL.
+const ERA_FACES: [&[u8]; 7] = [
+    include_bytes!("../fonts/PixelifySans[wght].ttf"),
+    include_bytes!("../fonts/OpenSans[wdth,wght].ttf"),
+    include_bytes!("../fonts/PTSans-Regular.ttf"),
+    include_bytes!("../fonts/PTSans-Bold.ttf"),
+    include_bytes!("../fonts/Selawik-selawk.ttf"),
+    include_bytes!("../fonts/Selawik-selawksb.ttf"),
+    include_bytes!("../fonts/Selawik-selawkb.ttf"),
+];
 
 /// The face the window's text ([`UI`]) is drawn in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -75,16 +87,34 @@ pub enum UiFace {
     /// Figtree, nearer Discord's gg sans: as narrow at the window's sizes
     /// and of the same heights, which DM Sans, about 5% wider, isn't.
     Figtree,
+    /// The system's monospace face (Consolas on Windows), the Terminal
+    /// theme's; DM Sans where there's none.
+    Mono,
+    /// Pixelify Sans, Y2K's.
+    Pixel,
+    /// Open Sans, Frutiger Aero's.
+    Aero,
+    /// PT Sans, Windows XP's.
+    Xp,
+    /// Selawik, Windows 7's.
+    Seven,
 }
+
+/// The system's monospace family, once [`install`] found it.
+static MONO_FAMILY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 impl UiFace {
     /// The face a theme takes, by its id: Discord Phoenix's (`discord`)
     /// Figtree, every other theme DM Sans.
     pub fn of_theme(id: &str) -> Self {
-        if id == "discord" {
-            UiFace::Figtree
-        } else {
-            UiFace::DmSans
+        match id {
+            "discord" => UiFace::Figtree,
+            "terminal" => UiFace::Mono,
+            "y2k" => UiFace::Pixel,
+            "frutiger-aero" => UiFace::Aero,
+            "windows-xp" => UiFace::Xp,
+            "windows-7" => UiFace::Seven,
+            _ => UiFace::DmSans,
         }
     }
 
@@ -93,6 +123,11 @@ impl UiFace {
         match self {
             UiFace::DmSans => "DM Sans",
             UiFace::Figtree => "Figtree",
+            UiFace::Mono => MONO_FAMILY.get().map_or("DM Sans", String::as_str),
+            UiFace::Pixel => "Pixelify Sans",
+            UiFace::Aero => "Open Sans",
+            UiFace::Xp => "PT Sans",
+            UiFace::Seven => "Selawik",
         }
     }
 }
@@ -255,6 +290,9 @@ pub fn install(twemoji: &'static [u8]) {
     for figtree in [FIGTREE, FIGTREE_ITALIC] {
         db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(figtree)));
     }
+    for era in ERA_FACES {
+        db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(era)));
+    }
     alias_ui(&mut db, face());
     db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(BLANK)));
     if !twemoji.is_empty() {
@@ -272,7 +310,12 @@ pub fn install(twemoji: &'static [u8]) {
         .map(|face| face.families[0].0.clone());
     tracing::info!(?found, ?mono, faces = db.len(), "fonts");
     if let Some(mono) = mono {
+        let _ = MONO_FAMILY.set(mono.clone());
         db.set_monospace_family(mono);
+        // The Terminal theme's face, chosen before the family was known.
+        if face() == UiFace::Mono {
+            alias_ui(&mut db, UiFace::Mono);
+        }
     }
     db.set_sans_serif_family(UI);
     // DM Sans after the chosen face, for what Figtree lacks.
@@ -1046,6 +1089,11 @@ mod tests {
         assert_eq!(under(&db, "Figtree"), figtree, "its own family stays");
         assert_eq!(UiFace::of_theme("discord"), UiFace::Figtree);
         assert_eq!(UiFace::of_theme("backdoor"), UiFace::DmSans);
+        assert_eq!(UiFace::of_theme("terminal"), UiFace::Mono);
+        assert_eq!(UiFace::of_theme("y2k"), UiFace::Pixel);
+        assert_eq!(UiFace::of_theme("frutiger-aero"), UiFace::Aero);
+        assert_eq!(UiFace::of_theme("windows-xp"), UiFace::Xp);
+        assert_eq!(UiFace::of_theme("windows-7"), UiFace::Seven);
     }
 
     /// The shaper is told the family chosen for a character, and a

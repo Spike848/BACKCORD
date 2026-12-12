@@ -85,6 +85,8 @@ pub enum Event {
     Pick,
     Picked(Option<Result<String, String>>),
     Remove,
+    /// The era themes' wallpapers' folder opened, made if it isn't there.
+    EraWallpapers,
     /// The picture made for a file and blur, or none when it can't be read.
     Made(String, u8, Option<Shown>),
     /// The sliders, and whether let go of.
@@ -160,10 +162,7 @@ fn chosen(prefs: &crate::layout::Prefs) -> Option<Chosen<'_>> {
 /// The picture chosen, made as BACKCORD starts.
 pub fn load(app: &App) -> Task<Message> {
     match chosen(&app.layout.prefs) {
-        Some(chosen) => Task::batch([
-            make(chosen.file.to_owned(), chosen.blur),
-            make_panel(app),
-        ]),
+        Some(chosen) => Task::batch([make(chosen.file.to_owned(), chosen.blur), make_panel(app)]),
         None => Task::none(),
     }
 }
@@ -619,7 +618,13 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
     // One veil of the theme's chat ground over all of it, as the opacity
     // says: the chat itself has no ground of its own to dim it.
     let mut veil = app.theme_solid.chat;
-    veil.a = 1.0 - f32::from(chosen.as_ref().map_or(100, |chosen| chosen.opacity).min(100)) / 100.0;
+    veil.a = 1.0
+        - f32::from(
+            chosen
+                .as_ref()
+                .map_or(100, |chosen| chosen.opacity)
+                .min(100),
+        ) / 100.0;
     // The panels' glass: the same picture, blurred more, the same veil.
     backcord_iced_kit::widgets::frost::set_panel_glass(
         chosen
@@ -651,6 +656,12 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
 /// grounds of the rail, the lists, the panels, the chat and the stage let
 /// it through as its opacity says. Text, menus, fields and buttons stay
 /// solid, so all over it reads as before.
+/// Whether a background picture chosen here is shown, which other
+/// grounds (an era theme's wallpaper) give way to.
+pub fn showing(app: &App) -> bool {
+    app.backdrop.shown.is_some()
+}
+
 pub fn see_through(
     app: &App,
     mut theme: backcord_iced_kit::theme::Theme,
@@ -909,6 +920,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             crate::layout::store(&root, "home_icon", None::<String>);
             crate::rail::forget_home_icon();
+        }
+        Event::EraWallpapers => {
+            let folder = root.join(crate::theme_kits::WALLPAPERS);
+            if let Err(error) = std::fs::create_dir_all(&folder) {
+                tracing::warn!(%error, "could not make the wallpapers' folder");
+            }
+            crate::browser::open_folder(&folder);
         }
         Event::Picked(None) => {}
         Event::Picked(Some(Err(error))) => {
@@ -1496,7 +1514,33 @@ pub fn background_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Mess
             .icon(ctx.look.icon(Icon::Trash, 16, ink)),
         );
     }
+    // An era theme's wallpaper: one's own picture of it, named for the
+    // theme, in a folder of BACKCORD's.
+    let era = crate::theme_kits::Kit::of(&theme.id).is_some();
+    if era {
+        buttons = buttons.push(
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("Wallpapers folder"),
+                Kind::Plain,
+                Some(message(Event::EraWallpapers)),
+            )
+            .small()
+            .icon(ctx.look.icon(Icon::Folder, 16, ink)),
+        );
+    }
     let mut group: Vec<Element<'a, Message>> = vec![buttons.into()];
+    if era {
+        group.push(
+            text(backcord_iced_kit::i18n::t(format!(
+                "To use a picture of your own as this theme's wallpaper, put it in the wallpapers folder named {}.jpg (or .png), then restart.",
+                theme.id
+            )))
+            .size(13)
+            .color(theme.muted)
+            .into(),
+        );
+    }
     let Some(chosen) = chosen else {
         return group;
     };

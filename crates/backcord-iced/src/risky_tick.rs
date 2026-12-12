@@ -12,8 +12,13 @@ use crate::app::{App, Message};
 use crate::settings::{Risky, risky_on};
 
 pub fn subscription(app: &App) -> Option<Subscription<Message>> {
-    let in_voice = app.client.state().voice.active() && voice_automations().any();
-    let timed = in_voice || leaving_soon() || automate::mass_progress().running;
+    let state = app.client.state();
+    // Auto Unmute and Anti-Disconnect try again as it ticks, until done.
+    let in_voice = state.voice.active() && (voice_automations().any() || state.auto_unmute);
+    let timed = in_voice
+        || state.rejoining.is_some()
+        || leaving_soon()
+        || automate::mass_progress().running;
     if timed {
         Some(iced::time::every(Duration::from_millis(500)).map(|_| Message::RiskyTick))
     } else if risky_on(&app.layout.prefs, Risky::HopOn) {
@@ -37,7 +42,8 @@ pub fn tick(app: &mut App) -> Task<Message> {
         tracing::info!("Hop On: opening a page a message matched");
         crate::browser::open(&page);
     }
-    if app.client.state().voice.active() || leaving_soon() {
+    let state = app.client.state();
+    if state.voice.active() || state.rejoining.is_some() || leaving_soon() {
         app.client.dispatch(Action::VoiceAutomationsTick);
     }
     Task::none()

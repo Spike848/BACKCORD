@@ -72,6 +72,8 @@ pub struct Sidebar {
     pub filtered_in: Option<backcord_core::application::Navigation>,
     /// Browse Channels' search.
     pub browse_filter: String,
+    /// The Terminal theme's tree: each row's lead, by the row's key.
+    pub tree: std::collections::HashMap<String, String>,
 }
 
 /// The sidebar beside the rail.
@@ -121,6 +123,7 @@ impl Sidebar {
             filter: String::new(),
             filtered_in: None,
             browse_filter: String::new(),
+            tree: std::collections::HashMap::new(),
         }
     }
 }
@@ -180,6 +183,11 @@ impl Sidebar {
     /// The header's height: the banner, the events and Channels & Roles
     /// are rows of the list, and scroll with it.
     pub fn top_height(&self) -> f32 {
+        // The Terminal theme has no header: its list starts inside the box,
+        // under the box's top edge and title.
+        if crate::terminal::active() {
+            return crate::terminal::FRAME_TOP;
+        }
         HEADER
     }
 
@@ -277,6 +285,22 @@ pub fn width(layout: &crate::layout::Layout) -> f32 {
     layout
         .sidebar_width
         .map_or(WIDTH, |width| width.clamp(LEAST, MOST))
+        // Whole pixels, so lines along its edge don't shimmer as it's dragged.
+        .round()
+}
+
+/// `width` in steps that move an edge by whole pixels of the screen at
+/// `scale` (4 px at 125%, 2 at 150%), so the thin lines along the panels'
+/// edges stay as sharp while one is dragged instead of shimmering between
+/// one pixel and two half-lit ones.
+pub fn on_pixels(width: f32, scale: f32) -> f32 {
+    let step = (1..=8)
+        .find(|&step| {
+            let pixels = step as f32 * scale;
+            (pixels - pixels.round()).abs() < 0.01
+        })
+        .unwrap_or(1) as f32;
+    (width / step).round() * step
 }
 
 /// `width` within what the sidebar may take: 180 to 380 px, and no more
@@ -453,7 +477,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Resize(by) => {
             let from = *app.sidebar.drag.get_or_insert(width(&app.layout));
-            app.layout.sidebar_width = Some(room(app, from + by));
+            let wanted = room(app, from + by);
+            app.layout.sidebar_width = Some(on_pixels(wanted, app.device_scale()));
             return Task::none();
         }
         Event::Resized => {
@@ -730,6 +755,51 @@ impl<'a> View<'a> {
             ));
         }
         let ground = theme.sidebar;
+        // The Terminal theme: the tree alone, in a box named for the app,
+        // as endcord's.
+        if crate::terminal::on(theme) {
+            // Settings at the box's foot, as the account's card it hides
+            // had them.
+            let settings = iced::widget::mouse_area(
+                iced::widget::row![
+                    self.cx.look.icon_button(
+                        crate::pictures::Icon::Settings,
+                        backcord_iced_kit::i18n::tr("Settings"),
+                        Message::Settings(crate::settings::Event::Reopen),
+                    ),
+                    crate::terminal::words(
+                        backcord_iced_kit::i18n::tr("Settings"),
+                        14.0,
+                        theme.secondary
+                    ),
+                ]
+                .spacing(4)
+                .align_y(iced::Alignment::Center),
+            )
+            .interaction(iced::mouse::Interaction::Pointer)
+            .on_press(Message::Settings(crate::settings::Event::Reopen));
+            // The call's controls (mute, deafen, leave) where the account's
+            // card would have had them, while there's a call.
+            let mut body = column![container(list).height(Length::Fill)];
+            if let Some(dock) = crate::call::dock::view(crate::pictures::lit(self.cx)) {
+                body = body.push(
+                    container(dock)
+                        .padding(iced::Padding::ZERO.top(4.0))
+                        .clip(true),
+                );
+            }
+            let body = body.push(container(settings).padding(iced::Padding::ZERO.top(4.0)));
+            return container(crate::terminal::frame(
+                crate::terminal::title("backcord", theme.text),
+                body.into(),
+                ground,
+                true,
+            ))
+            .width(width(self.cx.layout))
+            .height(Length::Fill)
+            .style(move |_| crate::style::fill(ground))
+            .into();
+        }
         // The banner behind the header and the list's top, which scrolls
         // over it as it fades.
         let face = column![self.side_header_view(), list];

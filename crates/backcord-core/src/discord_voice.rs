@@ -95,9 +95,11 @@ struct Share {
 impl Share {
     /// Starts the worker; Discord hears of the stream once there's something
     /// to show, so a cancelled dialog shares nothing.
-    fn start(state: &mut State, quality: StreamQuality, notify: bool) -> Result<Self> {
+    fn start(state: &mut State, quality: StreamQuality, notify: bool, blank: bool) -> Result<Self> {
         // Tests and screenshots share colour bars instead of a screen.
-        let source = if std::env::var_os("BACKCORD_STREAM_TEST_PATTERN").is_some() {
+        let source = if blank {
+            stream_worker::Source::Blank
+        } else if std::env::var_os("BACKCORD_STREAM_TEST_PATTERN").is_some() {
             stream_worker::Source::TestPattern
         } else {
             stream_worker::Source::Screen
@@ -943,7 +945,19 @@ pub(crate) async fn call(
                             if share.is_none() {
                                 state.quality = quality;
                                 Chosen::write(remembered, state);
-                                match Share::start(state, quality, notify) {
+                                match Share::start(state, quality, notify, false) {
+                                    Ok(started) => {
+                                        share = Some(started);
+                                        state.error = None;
+                                    }
+                                    Err(error) => state.error = Some(format!("{error:#}")),
+                                }
+                            }
+                        }
+                        // The quality chosen for real streams stays as it was.
+                        Some(Command::GoLiveBlank) => {
+                            if share.is_none() {
+                                match Share::start(state, state.quality, false, true) {
                                     Ok(started) => {
                                         share = Some(started);
                                         state.error = None;

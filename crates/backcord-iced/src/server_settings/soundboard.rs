@@ -95,7 +95,8 @@ impl<'a> View<'a> {
         // without its picture here, as :name:, as Discord writes it, rather
         // than as a bare word that reads like part of the sound's name.
         let emoji = known.emoji.clone().unwrap_or_default();
-        let custom = emoji.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !emoji.is_empty();
+        let custom =
+            emoji.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !emoji.is_empty();
         let badge = if custom {
             text(format!(":{emoji}:")).size(12).color(theme.secondary)
         } else {

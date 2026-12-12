@@ -26,6 +26,59 @@ impl<'a> super::View<'a> {
     /// pointed at or selected, as Discord's client draws it only then.
     pub(super) fn dm_row(self, room: &'a Room) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
+        // The Terminal theme's tree: its branch, the presence's dot and the
+        // name, on one line, as endcord's.
+        if crate::terminal::on(theme) {
+            use crate::terminal::{LINES, words};
+            use backcord_core::chat::Presence;
+            let pointed = self.cx.pointed.side.as_deref() == Some(room.id.as_str());
+            let (ink, opacity) = self.row_ink(room, pointed);
+            let lead = self.s.tree.get(&room.id).map_or("├── ", String::as_str);
+            let dot = match room.presence {
+                Some(Presence::Online | Presence::Mobile) => Some(theme.live),
+                Some(Presence::Idle) => Some(theme.idle),
+                Some(Presence::DoNotDisturb) => Some(theme.dnd),
+                _ => None,
+            };
+            let mut line = row![words(lead, 15.0, crate::style::faded(LINES, opacity))]
+                .align_y(Alignment::Center);
+            if let Some(dot) = dot {
+                line = line.push(words("●", 15.0, dot));
+            }
+            let font = if room.unread && !room.selected {
+                crate::fonts::BOLD
+            } else {
+                crate::fonts::MEDIUM
+            };
+            line = line.push(
+                container(
+                    backcord_iced_kit::elide::elide(room.name.as_str())
+                        .size(15)
+                        .font(font)
+                        .color(ink),
+                )
+                .width(Length::Fill)
+                .clip(true),
+            );
+            if !room.badge.is_empty() {
+                line = line.push(words(format!("({})", room.badge), 15.0, theme.danger_text));
+            }
+            let ground = if room.selected {
+                theme.active
+            } else if pointed {
+                theme.hover
+            } else {
+                iced::Color::TRANSPARENT
+            };
+            let body = container(line)
+                .height(super::ROW)
+                .width(Length::Fill)
+                .align_y(Alignment::Center)
+                .style(move |_| crate::style::fill(ground));
+            // Pointed, its menu on a right click and a tab on a middle
+            // one, as every theme's row; a left click is the list's drag.
+            return self.row_presses(room.id.clone(), body.into(), None, Some(room.id.clone()));
+        }
         let pointed = self.cx.pointed.side.as_deref() == Some(room.id.as_str());
         let (ink, opacity) = self.row_ink(room, pointed);
         let row_ground = if room.selected {

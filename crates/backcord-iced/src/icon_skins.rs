@@ -67,8 +67,15 @@ pub fn pack(prefs: &crate::layout::Prefs) -> Pack {
 }
 
 /// Draws every icon from the preset `prefs` keeps, as BACKCORD starts.
+/// A preset chosen here wins; with none, the Terminal and era themes draw
+/// them all from their own pack, as emoji sets go.
 pub fn apply_pack(prefs: &crate::layout::Prefs) {
-    backcord_iced_kit::icons::set_pack(pack(prefs));
+    let chosen = pack(prefs);
+    backcord_iced_kit::icons::set_pack(if chosen == Pack::Default {
+        crate::theme_kits::icon_pack_now().unwrap_or(chosen)
+    } else {
+        chosen
+    });
 }
 
 fn message(event: Event) -> Message {

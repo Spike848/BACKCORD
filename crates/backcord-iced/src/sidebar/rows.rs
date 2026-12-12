@@ -60,6 +60,9 @@ pub struct Room {
     /// A thread under its channel, and whether another of its follows.
     pub thread: bool,
     pub thread_continues: bool,
+    /// The last row under its category (its threads aside), which the
+    /// Terminal theme's tree ends with `╰`.
+    pub tree_last: bool,
     /// Who is in a voice channel, and how many it takes at most (0 for no
     /// limit).
     pub people: Vec<VoicePerson>,
@@ -227,7 +230,12 @@ fn peek(preview: &backcord_core::chat::RequestPreview) -> Option<(String, String
 impl Room {
     /// The row's own height, without the people under it.
     pub(super) fn row_height(&self) -> f32 {
-        if self.direct { DM_ROW } else { ROW }
+        // The Terminal theme's tree: a line each, a DM's too.
+        if self.direct && !crate::terminal::active() {
+            DM_ROW
+        } else {
+            ROW
+        }
     }
 
     /// The lines under the row: its status, its Activities and its live
@@ -299,6 +307,8 @@ pub enum SideRow {
         collapsed: bool,
     },
     Room(Box<Room>),
+    /// The Terminal theme's tree: Direct Messages or a server, at the top.
+    Top(Box<crate::terminal::Top>),
     /// What the list says when it has no rows.
     Empty(&'static str),
 }
@@ -319,6 +329,7 @@ impl SideRow {
             SideRow::Heading { fold, .. } => format!("heading:{fold}"),
             SideRow::DmFolder { id, .. } => id.clone(),
             SideRow::Room(room) => room.id.clone(),
+            SideRow::Top(top) => format!("top:{}", top.id),
             SideRow::Empty(_) => "empty".into(),
         }
     }
@@ -337,7 +348,8 @@ impl SideRow {
             SideRow::Browse { .. } => 6.0 + ROW + 6.0,
             SideRow::Pinned => 36.0,
             SideRow::PinnedEnd => 9.0,
-            SideRow::Heading { .. } => HEADING,
+            SideRow::Heading { .. } => heading_height(),
+            SideRow::Top(_) => ROW,
             SideRow::DmFolder { .. } => super::DM_FOLDER,
             SideRow::Room(room) => {
                 room.row_height()
@@ -350,6 +362,16 @@ impl SideRow {
             }
             SideRow::Empty(_) => 40.0,
         }
+    }
+}
+
+/// A category heading's height: the Terminal theme's tree keeps it to a
+/// line.
+pub(super) fn heading_height() -> f32 {
+    if crate::terminal::active() {
+        ROW
+    } else {
+        HEADING
     }
 }
 
@@ -769,6 +791,23 @@ pub fn sidebar(
             room.thread_continues = true;
         }
     }
+    // The Terminal theme's tree: a channel ends its category's branch when
+    // no channel of it follows, threads aside.
+    for index in 0..rows.len() {
+        let SideRow::Room(room) = &rows[index] else {
+            continue;
+        };
+        if room.direct || room.thread {
+            continue;
+        }
+        let more = rows[index + 1..]
+            .iter()
+            .find(|row| !matches!(row, SideRow::Room(next) if next.thread))
+            .is_some_and(|row| matches!(row, SideRow::Room(next) if !next.direct));
+        if let SideRow::Room(room) = &mut rows[index] {
+            room.tree_last = !more;
+        }
+    }
     if !rows.iter().any(|row| {
         matches!(
             row,
@@ -914,6 +953,7 @@ pub(super) fn room_row(state: &AppState, room: &ChatRoom, made: &Made<'_>) -> Ro
         folder: None,
         thread: room.parent.is_some(),
         thread_continues: false,
+        tree_last: false,
         people: if room.voice && !room.direct {
             room.people.clone()
         } else {

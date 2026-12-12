@@ -117,6 +117,11 @@ impl Icons {
             Drawn::Halo(icon, size, rgb, level) if sharp => {
                 halo_around(pixelated(icon, size, Some(rgb)), size, rgb, level)
             }
+            Drawn::Coloured(icon, size, rgb) | Drawn::Frame(icon, size, rgb, _)
+                if pack.styled() =>
+            {
+                styled(icon, size, rgb, pack)
+            }
             Drawn::Coloured(icon, size, rgb) => canvas::svg_icon(icon.drawing(), size, rgb),
             Drawn::Frame(icon, size, rgb, frame) => {
                 let svg = icon.drawing();
@@ -340,6 +345,8 @@ pub enum Icon {
     /// A person sitting cross-legged, meditating: Focus Mode's button.
     Meditate,
     Help,
+    /// A hat and glasses, incognito: Identity's button.
+    Incognito,
     /// The rail's Explore servers: a globe, or Phoenix's compass.
     Explore,
     /// The window's own title bar: back and forward, minimize, restore.
@@ -639,6 +646,7 @@ impl Icon {
             Icon::Soundboard => icon!("soundboard.svg"),
             Icon::Palette => icon!("palette.svg"),
             Icon::Help => icon!("help-circle.svg"),
+            Icon::Incognito => icon!("incognito.svg"),
             Icon::Explore => icon!("globe.svg"),
             Icon::ArrowLeft => icon!("arrow-left.svg"),
             Icon::ArrowRight => icon!("arrow-right.svg"),
@@ -937,7 +945,7 @@ fn blur(values: &mut [f32], side: usize, radius: usize) {
 impl Icon {
     /// Every icon but the linked services' logos, as Themes' Icons lists
     /// them to put a picture of one's own in place of.
-    pub const ALL: [Self; 191] = [
+    pub const ALL: [Self; 192] = [
         Self::Heart,
         Self::HeartFilled,
         Self::SkipBack,
@@ -1087,6 +1095,7 @@ impl Icon {
         Self::Palette,
         Self::Meditate,
         Self::Help,
+        Self::Incognito,
         Self::Explore,
         Self::ArrowLeft,
         Self::ArrowRight,
@@ -1286,16 +1295,33 @@ pub enum Pack {
     /// rest the icon's own drawing on a 16 pixel grid; each drawn with no
     /// smoothing and blown up pixel by pixel.
     Pixel,
+    /// Glossy: shaded top to bottom, a dark outline and a drop shadow, as
+    /// the icons of 2001 (Windows XP's theme).
+    Glossy,
+    /// Bubble: bright, a glossy shine over the top and a soft white glow
+    /// (Frutiger Aero's).
+    Bubble,
+    /// Glass: a sheen across the top and a sky-blue glow (Windows 7's).
+    Glass,
 }
 
 impl Pack {
-    pub const ALL: [Pack; 2] = [Pack::Default, Pack::Pixel];
+    pub const ALL: [Pack; 5] = [
+        Pack::Default,
+        Pack::Pixel,
+        Pack::Glossy,
+        Pack::Bubble,
+        Pack::Glass,
+    ];
 
     /// Its key in the settings.
     pub fn key(self) -> &'static str {
         match self {
             Pack::Default => "default",
             Pack::Pixel => "8bit",
+            Pack::Glossy => "glossy",
+            Pack::Bubble => "bubble",
+            Pack::Glass => "glass",
         }
     }
 
@@ -1303,6 +1329,9 @@ impl Pack {
         match self {
             Pack::Default => "Default",
             Pack::Pixel => "8-bit",
+            Pack::Glossy => "Glossy",
+            Pack::Bubble => "Bubble",
+            Pack::Glass => "Glass",
         }
     }
 
@@ -1326,6 +1355,9 @@ pub fn set_pack(pack: Pack) {
 pub fn pack() -> Pack {
     match PACK.load(Ordering::Relaxed) {
         1 => Pack::Pixel,
+        2 => Pack::Glossy,
+        3 => Pack::Bubble,
+        4 => Pack::Glass,
         _ => Pack::Default,
     }
 }
@@ -1485,6 +1517,149 @@ impl Icon {
     }
 }
 
+impl Pack {
+    /// Whether it redraws each icon's pixels with a finish of its own.
+    fn styled(self) -> bool {
+        matches!(self, Pack::Glossy | Pack::Bubble | Pack::Glass)
+    }
+}
+
+/// An icon's ink in a styled pack: a grey (the theme's usual icon ink)
+/// becomes the pack's own hue at the same lightness, as those eras' icons
+/// were coloured; a colour of its own (a red, a green) stays.
+fn era_ink(rgb: u32, pack: Pack) -> [f32; 3] {
+    let [r, g, b] = [(rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff].map(|c| c as f32);
+    let (high, low) = (r.max(g).max(b), r.min(g).min(b));
+    if high - low > 40.0 {
+        return [r, g, b];
+    }
+    let light = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
+    let hue: [f32; 3] = match pack {
+        Pack::Glossy => [0x3a as f32, 0x80 as f32, 0xe8 as f32],
+        Pack::Bubble => [0x2c as f32, 0xc8 as f32, 0xd8 as f32],
+        _ => [0x6c as f32, 0xbc as f32, 0xff as f32],
+    };
+    // Light inks stay light: the hue lifted toward white by as much.
+    let lift = ((light - 0.45) / 0.55).clamp(0.0, 1.0);
+    let dim = (light / 0.45).clamp(0.25, 1.0);
+    hue.map(|c| (c * dim + (255.0 - c * dim) * lift * 0.75).min(255.0))
+}
+
+/// `icon` at `size` in a styled pack: its shape, shaded in `rgb`'s era
+/// ink, with the pack's outline, shadow, shine or glow.
+fn styled(icon: Icon, size: u32, rgb: u32, pack: Pack) -> canvas::Canvas {
+    let mask = canvas::svg_icon(icon.drawing(), size, 0xff_ff_ff);
+    let side = size as i32;
+    let coverage = |x: i32, y: i32| -> f32 {
+        if x < 0 || y < 0 || x >= side || y >= side {
+            return 0.0;
+        }
+        f32::from(mask.pixels[((y * side + x) * 4 + 3) as usize]) / 255.0
+    };
+    // Where the shape is, top to bottom, for the shading.
+    let rows: Vec<i32> = (0..side)
+        .filter(|&y| (0..side).any(|x| coverage(x, y) > 0.0))
+        .collect();
+    let (top, bottom) = (
+        *rows.first().unwrap_or(&0) as f32,
+        *rows.last().unwrap_or(&(side - 1)) as f32,
+    );
+    let span = (bottom - top).max(1.0);
+    let ink = era_ink(rgb, pack);
+    let mix = |a: [f32; 3], b: [f32; 3], t: f32| {
+        [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t.clamp(0.0, 1.0))
+    };
+    let white = [255.0; 3];
+    let black = [0.0; 3];
+    let to_u32 = |c: [f32; 3]| {
+        ((c[0].round() as u32) << 16) | ((c[1].round() as u32) << 8) | c[2].round() as u32
+    };
+    let mut out = canvas::Canvas::new(size, size);
+    // Under the shape: its shadow or its glow.
+    let thick = (size as f32 / 24.0).max(1.0);
+    for y in 0..side {
+        for x in 0..side {
+            let (under, ink_under) = match pack {
+                Pack::Glossy => {
+                    // Its drop shadow, then a dark line round it.
+                    let o = thick.round() as i32;
+                    let shadow = coverage(x - o, y - o) * 0.4;
+                    if shadow > 0.0 {
+                        out.over(x as u32, y as u32, canvas::Ink(0x00_00_00, 1.0), shadow);
+                    }
+                    let ring = [
+                        (-1, 0),
+                        (1, 0),
+                        (0, -1),
+                        (0, 1),
+                        (-1, -1),
+                        (1, 1),
+                        (-1, 1),
+                        (1, -1),
+                    ]
+                    .iter()
+                    .map(|&(dx, dy)| coverage(x + dx, y + dy))
+                    .fold(0.0_f32, f32::max);
+                    (ring * 0.9, to_u32(mix(ink, black, 0.7)))
+                }
+                _ => {
+                    let reach = (thick * 1.5).round() as i32;
+                    let mut most: f32 = 0.0;
+                    for dy in -reach..=reach {
+                        for dx in -reach..=reach {
+                            let d = ((dx * dx + dy * dy) as f32).sqrt();
+                            if d <= reach as f32 {
+                                most = most.max(
+                                    coverage(x + dx, y + dy) * (1.0 - d / (reach as f32 + 1.0)),
+                                );
+                            }
+                        }
+                    }
+                    let glow = if pack == Pack::Bubble {
+                        0xff_ff_ff
+                    } else {
+                        0x9f_dc_ff
+                    };
+                    (most * 0.55, glow)
+                }
+            };
+            if under > 0.0 {
+                out.over(x as u32, y as u32, canvas::Ink(ink_under, 1.0), under);
+            }
+        }
+    }
+    for y in 0..side {
+        for x in 0..side {
+            let a = coverage(x, y);
+            if a <= 0.0 {
+                continue;
+            }
+            let t = (y as f32 - top) / span;
+            let mut colour = match pack {
+                // Lit from above: lighter at the top, darker at the foot.
+                Pack::Glossy => {
+                    if t < 0.5 {
+                        mix(ink, white, (0.5 - t) * 0.9)
+                    } else {
+                        mix(ink, black, (t - 0.5) * 0.6)
+                    }
+                }
+                Pack::Bubble => mix(mix(ink, white, 0.25), ink, t),
+                _ => mix(mix(ink, white, 0.15), mix(ink, black, 0.15), t),
+            };
+            // The shine over the top part.
+            let shine = match pack {
+                Pack::Bubble => (1.0 - t / 0.45).max(0.0) * 0.55,
+                Pack::Glass => (1.0 - t / 0.4).max(0.0) * 0.35,
+                _ => 0.0,
+            };
+            colour = mix(colour, white, shine);
+            out.over(x as u32, y as u32, canvas::Ink(to_u32(colour), 1.0), a);
+        }
+    }
+    out
+}
+
 /// `icon` in the 8-bit pack at `size`, in `rgb` or with none in its own
 /// colours: drawn on its small grid, each pixel either solid or clear, then
 /// blown up nearest-neighbour so its edges stay sharp.
@@ -1529,6 +1704,31 @@ fn pixelated(icon: Icon, size: u32, rgb: Option<u32>) -> canvas::Canvas {
 #[cfg(test)]
 mod pack_tests {
     use super::*;
+
+    #[test]
+    fn the_era_packs_draw_every_icon_in_their_own_finish() {
+        for pack in [Pack::Glossy, Pack::Bubble, Pack::Glass] {
+            assert_eq!(Pack::from_key(pack.key()), pack);
+            for icon in [Icon::Heart, Icon::Pencil, Icon::Trash, Icon::Bell] {
+                let plain = canvas::svg_icon(icon.drawing(), 24, 0xb5_ba_c1);
+                let drawn = styled(icon, 24, 0xb5_ba_c1, pack);
+                assert!(
+                    drawn.pixels.chunks_exact(4).any(|p| p[3] != 0),
+                    "{pack:?} {icon:?}"
+                );
+                assert_ne!(drawn.pixels, plain.pixels, "{pack:?} {icon:?}");
+                // A grey ink takes the pack's hue: blue over red.
+                let blue = drawn
+                    .pixels
+                    .chunks_exact(4)
+                    .filter(|p| p[3] > 200)
+                    .any(|p| p[0] > p[2] + 20);
+                assert!(blue, "{pack:?} {icon:?}");
+            }
+        }
+        // A colour of its own stays its colour.
+        assert_eq!(era_ink(0xff_00_00, Pack::Glossy), [255.0, 0.0, 0.0]);
+    }
 
     #[test]
     fn the_8_bit_pack_draws_every_icon_sharp_in_its_colour() {

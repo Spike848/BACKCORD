@@ -1244,6 +1244,7 @@ fn anti_disconnect_joins_a_channel_again_when_someone_disconnects_this_account()
     assert_eq!(joins(&app.apply(disconnected())), ["lounge"]);
     // As a call ends: leaving first, then the error.
     app.apply(call(Phase::Connected, "lounge", vec![]));
+    app.rejoined_at = 0;
     assert!(joins(&app.apply(call(Phase::Leaving, "lounge", vec![]))).is_empty());
     assert_eq!(joins(&app.apply(disconnected())), ["lounge"]);
     // A join that failed isn't joined again.
@@ -1265,23 +1266,72 @@ fn anti_disconnect_joins_a_channel_again_when_someone_disconnects_this_account()
         .map(Arc::make_mut)
         .find(|room| room.id == "lounge");
     lounge.unwrap().join_locked = true;
+    app.rejoined_at = 0;
     assert!(joins(&app.apply(disconnected())).is_empty());
+    assert!(
+        app.state.rejoining.is_none(),
+        "done with it, not ticking on"
+    );
 }
 
 #[test]
-fn anti_disconnect_gives_up_after_five_times_in_a_minute() {
+fn anti_disconnect_never_gives_up() {
     let mut app = discord_lounge();
     app.dispatch(Action::AntiDisconnect(true));
     let mut rejoined = 0;
     for _ in 0..8 {
         app.apply(call(Phase::Connected, "lounge", vec![]));
+        app.rejoined_at = 0;
         let effects = app.apply(Event::Voice(voice::State {
             error: Some("Discord voice disconnected. Join again to reconnect.".into()),
             ..Default::default()
         }));
         rejoined += joins(&effects).len();
     }
-    assert_eq!(rejoined, 5);
+    assert_eq!(rejoined, 8);
+    // A join again that failed is tried again as the window ticks, until
+    // it's back in the call.
+    app.apply(call(Phase::Joining, "lounge", vec![]));
+    app.apply(Event::Voice(voice::State {
+        error: Some("Discord voice disconnected. Join again to reconnect.".into()),
+        ..Default::default()
+    }));
+    assert_eq!(app.state.rejoining.as_deref(), Some("lounge"));
+    assert_eq!(joins(&app.voice_retries(u64::MAX)), ["lounge"]);
+    app.apply(call(Phase::Connected, "lounge", vec![]));
+    assert!(app.state.rejoining.is_none());
+    assert!(joins(&app.voice_retries(u64::MAX)).is_empty());
+}
+
+#[test]
+fn anti_disconnect_waits_between_joins_when_dropped_again_at_once() {
+    let mut app = discord_lounge();
+    app.dispatch(Action::AntiDisconnect(true));
+    let now = 1_000_000;
+    assert_eq!(
+        joins(&app.rejoin_voice_at("lounge".into(), now)),
+        ["lounge"]
+    );
+    // Dropped again a moment after joining: no join straight away...
+    assert!(joins(&app.rejoin_voice_at("lounge".into(), now + 100)).is_empty());
+    assert_eq!(app.state.rejoining.as_deref(), Some("lounge"));
+    assert!(joins(&app.voice_retries(now + 200)).is_empty());
+    // ...but once the gap has passed, as the window ticks.
+    assert_eq!(
+        joins(&app.voice_retries(now + crate::application::calls::RETRY_MS)),
+        ["lounge"]
+    );
+}
+
+#[test]
+fn anti_disconnect_stops_ticking_once_the_channel_is_gone() {
+    let mut app = discord_lounge();
+    app.dispatch(Action::AntiDisconnect(true));
+    let now = 1_000_000;
+    app.rejoin_voice_at("lounge".into(), now);
+    app.state.rooms.retain(|room| room.id != "lounge");
+    assert!(joins(&app.voice_retries(now + crate::application::calls::RETRY_MS)).is_empty());
+    assert!(app.state.rejoining.is_none());
 }
 
 #[test]

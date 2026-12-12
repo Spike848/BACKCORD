@@ -342,7 +342,15 @@ pub fn timeline_row<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Element<'a, M
 pub(super) fn divider<'a>(ctx: crate::ctx::Ctx<'a>, look: &'a RowLook) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let new = look.unread_start;
-    let ink = if new { theme.danger } else { theme.line };
+    // Terminal: endcord's grey line and its day in italics.
+    let terminal = crate::terminal::on(theme);
+    let ink = if new {
+        theme.danger
+    } else if terminal {
+        crate::terminal::STAMP
+    } else {
+        theme.line
+    };
     let line = || {
         container(bar(ink, Length::Fill, 1))
             .width(Length::Fill)
@@ -352,17 +360,40 @@ pub(super) fn divider<'a>(ctx: crate::ctx::Ctx<'a>, look: &'a RowLook) -> Elemen
     if let Some(day) = &look.day {
         middle = middle
             .push(
-                container(text(day.as_str()).size(12).font(SEMIBOLD).color(if new {
-                    theme.danger
-                } else {
-                    theme.muted
-                }))
+                container(
+                    text(day.as_str())
+                        .size(12)
+                        .font(if terminal {
+                            crate::fonts::ITALIC
+                        } else {
+                            SEMIBOLD
+                        })
+                        .color(if new {
+                            theme.danger
+                        } else if terminal {
+                            crate::terminal::STAMP
+                        } else {
+                            theme.muted
+                        }),
+                )
                 .padding([0, 10]),
             )
             .push(line());
     }
     if new {
-        middle = middle.push(new_tag(ctx));
+        middle = middle.push(if terminal {
+            // endcord's: the word in red at the line's end.
+            Element::from(
+                container(
+                    text(backcord_iced_kit::i18n::tr("New"))
+                        .size(13)
+                        .color(theme.danger),
+                )
+                .padding(Padding::ZERO.left(4)),
+            )
+        } else {
+            new_tag(ctx)
+        });
     }
     container(middle)
         .padding(Padding {

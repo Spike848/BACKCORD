@@ -136,8 +136,14 @@ impl BoostPage {
         let progress_bar =
             (self.progress_bar != self.original.progress_bar).then_some(self.progress_bar);
         let code = self.vanity.trim();
-        let vanity = (code != self.original.vanity_code.as_deref().unwrap_or_default().trim())
-            .then(|| (!code.is_empty()).then(|| code.to_owned()));
+        let vanity = (code
+            != self
+                .original
+                .vanity_code
+                .as_deref()
+                .unwrap_or_default()
+                .trim())
+        .then(|| (!code.is_empty()).then(|| code.to_owned()));
         (banner.is_some() || splash.is_some() || progress_bar.is_some() || vanity.is_some())
             .then_some(ServerSettingsChange::Guild {
                 system_channel: None,

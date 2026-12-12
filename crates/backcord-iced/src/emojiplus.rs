@@ -42,8 +42,33 @@ pub const LOOSE: &str = "emojiplus_emotes_loose";
 pub const ANY_CASE: &str = "emojiplus_emotes_any_case";
 
 /// The sets Emoji Packs offers: each one's key, name and what it is.
-pub const SETS: [(&str, &str, &str); 6] = [
+pub const SETS: [(&str, &str, &str); 11] = [
     ("", "Twemoji", "Built in: the emoji Discord draws."),
+    (
+        "8bit",
+        "8-bit",
+        "Built in: Twemoji's emoji redrawn as pixel art, 18 squares a side. The Terminal theme's.",
+    ),
+    (
+        "y2k",
+        "Y2K",
+        "Built in: Twemoji's emoji as pastel pixel stickers with a violet outline. The Y2K theme's.",
+    ),
+    (
+        "aero",
+        "Aero",
+        "Built in: Twemoji's emoji brighter, with a glossy shine. The Frutiger Aero theme's.",
+    ),
+    (
+        "xp",
+        "XP",
+        "Built in: Twemoji's emoji with a dark outline and a drop shadow, as 2001's icons. The Windows XP theme's.",
+    ),
+    (
+        "seven",
+        "Seven",
+        "Built in: Twemoji's emoji in a halo of sky-blue glass. The Windows 7 theme's.",
+    ),
     (
         "noto",
         "Noto Color Emoji",
@@ -75,6 +100,8 @@ pub const SETS: [(&str, &str, &str); 6] = [
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Chosen {
     Downloaded(Pack),
+    /// A set made of Twemoji's: 8-bit, or after a theme's era.
+    Styled(font::Style),
     System,
     Custom(PathBuf),
 }
@@ -90,6 +117,9 @@ pub fn chosen(prefs: &Prefs) -> Option<Chosen> {
         "openmoji" => Some(Chosen::Downloaded(Pack::OpenMoji)),
         "fluent3d" => Some(Chosen::Downloaded(Pack::Fluent3d)),
         "system" => Some(Chosen::System),
+        key if font::Style::from_key(key).is_some() => {
+            font::Style::from_key(key).map(Chosen::Styled)
+        }
         "custom" => Some(text(prefs, PACK_FILE))
             .filter(|file| !file.is_empty())
             .map(|file| Chosen::Custom(PathBuf::from(file))),
@@ -161,6 +191,8 @@ fn built_file(folder: &Path, chosen: &Chosen) -> PathBuf {
         hasher.finish()
     };
     let name = match chosen {
+        // Its drawing's making, after the key: another when it's redrawn.
+        Chosen::Styled(style) => format!("{}-3", style.key()),
         Chosen::Downloaded(Pack::Noto) => "noto".to_owned(),
         Chosen::Downloaded(Pack::OpenMoji) => "openmoji".to_owned(),
         Chosen::Downloaded(Pack::Fluent3d) => "fluent3d".to_owned(),
@@ -185,7 +217,19 @@ async fn prepare(root: PathBuf, chosen: Chosen) -> Result<PathBuf, String> {
     if std::fs::metadata(&built).is_ok_and(|kept| kept.len() > 1024) {
         return Ok(built);
     }
+    // The file the set comes from, and whether it holds pictures; a set
+    // made of Twemoji's is made here.
     let from = match &chosen {
+        Chosen::Styled(style) => {
+            let style = *style;
+            return keep_made(folder, built, move || {
+                font::build(
+                    Source::Pictures(font::styled(style, crate::TWEMOJI)),
+                    crate::TWEMOJI,
+                )
+            })
+            .await;
+        }
         Chosen::Downloaded(pack) => (
             packs::download(*pack, folder.clone()).await?,
             pack.pictures(),
@@ -196,7 +240,7 @@ async fn prepare(root: PathBuf, chosen: Chosen) -> Result<PathBuf, String> {
         ),
         Chosen::Custom(path) => (path.clone(), false),
     };
-    tokio::task::spawn_blocking(move || {
+    keep_made(folder, built, move || {
         let (file, pictures) = from;
         let bytes = std::fs::read(&file).map_err(|_| "The font's file couldn't be read.")?;
         let source = if pictures {
@@ -204,7 +248,19 @@ async fn prepare(root: PathBuf, chosen: Chosen) -> Result<PathBuf, String> {
         } else {
             Source::Font(bytes)
         };
-        let made = font::build(source, crate::TWEMOJI)?;
+        font::build(source, crate::TWEMOJI)
+    })
+    .await
+}
+
+/// The font `make` makes, off the UI thread, kept in `built`.
+async fn keep_made(
+    folder: PathBuf,
+    built: PathBuf,
+    make: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
+) -> Result<PathBuf, String> {
+    tokio::task::spawn_blocking(move || {
+        let made = make()?;
         std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
         // Whole or not at all, and never over a font the window has mapped.
         let part = built.with_extension("part");
@@ -235,7 +291,10 @@ const EMOTES_FRESH: Duration = Duration::from_secs(24 * 60 * 60);
 pub fn sync(app: &mut App) -> Task<Message> {
     let mut tasks = Vec::new();
     let prefs = &app.layout.prefs;
-    let pack = chosen(prefs);
+    // A theme with emoji of its own draws them, unless another set is
+    // chosen.
+    let pack =
+        chosen(prefs).or_else(|| crate::theme_kits::emoji(&app.theme.id).map(Chosen::Styled));
     if pack != app.look.emojiplus.pack {
         app.look.emojiplus.pack.clone_from(&pack);
         match pack {
@@ -784,11 +843,20 @@ mod tests {
             .look_text
             .insert(PACK_FILE.into(), "/tmp/a.ttf".into());
         assert_eq!(chosen(&prefs), Some(Chosen::Custom("/tmp/a.ttf".into())));
+        prefs.look_text.insert(PACK.into(), "8bit".into());
+        assert_eq!(chosen(&prefs), Some(Chosen::Styled(font::Style::Pixel)));
+        prefs.look_text.insert(PACK.into(), "aero".into());
+        assert_eq!(chosen(&prefs), Some(Chosen::Styled(font::Style::Aero)));
         prefs.look_text.remove(PACK);
         assert_eq!(chosen(&prefs), None, "Twemoji");
         // Each set's font has a file of its own.
         let folder = Path::new("/tmp/packs");
         let files: std::collections::HashSet<PathBuf> = [
+            Chosen::Styled(font::Style::Pixel),
+            Chosen::Styled(font::Style::Y2k),
+            Chosen::Styled(font::Style::Aero),
+            Chosen::Styled(font::Style::Xp),
+            Chosen::Styled(font::Style::Seven),
             Chosen::Downloaded(Pack::Noto),
             Chosen::Downloaded(Pack::OpenMoji),
             Chosen::Downloaded(Pack::Fluent3d),
@@ -798,6 +866,6 @@ mod tests {
         .iter()
         .map(|chosen| built_file(folder, chosen))
         .collect();
-        assert_eq!(files.len(), 5);
+        assert_eq!(files.len(), 10);
     }
 }

@@ -183,6 +183,17 @@ impl App {
                 room.stage = self.client.app.live_stage(&room.id);
             }
         }
+        // The Terminal theme's tree: the DMs and every server at the top,
+        // the open one's rows under it, each led by its branch.
+        let side = if crate::terminal::on(&self.theme) {
+            let (side, leads) = crate::terminal::tree(state, side);
+            if self.sidebar.tree != leads {
+                self.sidebar.tree = leads;
+            }
+            side
+        } else {
+            side
+        };
         if self.sidebar.rows != side {
             self.sidebar.rows = side;
         }

@@ -89,9 +89,8 @@ pub fn set_profile_glass(glass: Option<(Arc<Glass>, Rectangle, Size)>) {
 /// What a kind of glass shows: the copy, the part of it the window shows,
 /// the box that part fills in the window, and the veil over it.
 fn shown(kind: Kind) -> Option<(Arc<Glass>, Rectangle, Rectangle, Option<Color>)> {
-    let whole = |(glass, crop, window): Shown| {
-        (glass, crop, Rectangle::new(Point::ORIGIN, window), None)
-    };
+    let whole =
+        |(glass, crop, window): Shown| (glass, crop, Rectangle::new(Point::ORIGIN, window), None);
     match kind {
         Kind::Menu => GLASS.lock().ok()?.clone().map(whole),
         Kind::Profile => PROFILE_GLASS.with_borrow(Clone::clone).map(whole),
@@ -334,7 +333,12 @@ impl<M> Widget<M, Theme, Renderer> for Frost<'_, M> {
 
 impl<M> Frost<'_, M> {
     /// Draws the glass under the panel; the veil to draw over it, if any.
-    fn draw_glass(&self, tree: &Tree, renderer: &mut Renderer, layout: Layout<'_>) -> Option<Color> {
+    fn draw_glass(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        layout: Layout<'_>,
+    ) -> Option<Color> {
         let (glass, crop, area, veil) = shown(self.kind)?;
         let window = area.size();
         let bounds = layout.bounds();

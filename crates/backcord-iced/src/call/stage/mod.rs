@@ -1680,7 +1680,12 @@ fn controls_bar<'a>(app: &'a App, side: Option<Element<'a, Message>>) -> Element
     let room = app.layout.prefs.room_mode.unwrap_or(false);
     // The received quality's limit, beside the soundboard.
     let limit_offered = voice.can_film || !voice.participants.is_empty();
+    // Summon Henchmen's, in a Discord call.
+    let henchmen_offered = voice.room.as_deref().is_some_and(|room| {
+        backcord_core::network::Network::of(room) == backcord_core::network::Network::Discord
+    });
     let rounds = usize::from(limit_offered)
+        + usize::from(henchmen_offered)
         + usize::from(room)
         + usize::from(voice.soundboard.is_some())
         + usize::from(effects_offered(voice))
@@ -1723,6 +1728,36 @@ fn controls_bar<'a>(app: &'a App, side: Option<Element<'a, Message>>) -> Element
             theme,
             when(Message::Call(Event::Open(Popup::QuickSounds))),
         )));
+    }
+    // Summon Henchmen, beside the soundboard: this account's other saved
+    // accounts join the call, a press again dismisses them, and a right
+    // click opens the menu choosing who comes.
+    if henchmen_offered {
+        let henchmen = &app.client.state().henchmen;
+        let label = if henchmen.on {
+            backcord_iced_kit::i18n::t(format!(
+                "Dismiss Henchmen ({} in the call)",
+                henchmen.in_call()
+            ))
+        } else {
+            backcord_iced_kit::i18n::tr("Summon Henchmen").to_owned()
+        };
+        controls = controls.push(
+            app.ctx().spot(
+                mouse_area(controls::round_button(
+                    face(Icon::Users),
+                    label,
+                    if henchmen.on {
+                        faded(theme.accent, 0.3)
+                    } else {
+                        theme.raised
+                    },
+                    theme,
+                    when(Message::Call(Event::Summon)),
+                ))
+                .on_right_press(Message::Call(Event::Open(Popup::Henchmen))),
+            ),
+        );
     }
     // The limit on the cameras and streams received, lit while one is set.
     if limit_offered {

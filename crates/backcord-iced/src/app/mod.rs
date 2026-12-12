@@ -174,6 +174,8 @@ pub struct App {
     pub tts_panel: crate::tts_panel::Panel,
     /// LarpCord's panel, the title bar's pencil's (`larpcord.rs`).
     pub larpcord: crate::larpcord::Panel,
+    /// Identity's dialog, the title bar's incognito button's (`identity.rs`).
+    pub identity: crate::identity::Panel,
     /// Backy activity's popout, the title bar's clock's (`backy.rs`).
     pub backy_activity: bool,
     /// Safe Mode, the culprit finder's search and whether Keep Awake in
@@ -576,6 +578,7 @@ impl App {
             devtools: Default::default(),
             tts_panel: Default::default(),
             larpcord: Default::default(),
+            identity: Default::default(),
             backy_activity: false,
             sysplus: Default::default(),
             mp2: Default::default(),
@@ -760,6 +763,8 @@ impl App {
             Message::DevTools(event) => crate::devtools::update(self, event),
             Message::TtsPanel(event) => crate::tts_panel::update(self, event),
             Message::LarpCord(event) => crate::larpcord::update(self, event),
+            Message::Identity(event) => crate::identity::update(self, event),
+            Message::HenchProfile(event) => crate::henchman_profile::update(self, event),
             Message::Backy(event) => crate::backy::popout(self, event),
             Message::Hardening(event) => crate::hardening::global(self, event),
             Message::SysplusSafe(event) => crate::sysplus_safe::update(self, event),

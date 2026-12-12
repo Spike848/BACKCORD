@@ -125,12 +125,15 @@ pub mod wellbeing;
 pub use backcord_discord::platforms;
 #[cfg(feature = "discord")]
 pub mod activity_host;
+pub mod badge_farm;
 #[cfg(feature = "discord")]
 pub mod botlogin;
 #[cfg(feature = "discord")]
 pub mod dearrow;
 #[cfg(feature = "discord")]
 pub mod friend_link;
+pub mod henchmen;
+pub mod identity;
 pub mod local_media;
 pub mod localedit_status;
 #[cfg(feature = "discord")]
@@ -184,7 +187,6 @@ pub mod plugin_url;
 #[cfg(feature = "discord")]
 pub mod plugins;
 pub mod push_to_talk;
-pub mod badge_farm;
 pub mod quests;
 pub mod quick_tools;
 #[cfg(feature = "discord")]

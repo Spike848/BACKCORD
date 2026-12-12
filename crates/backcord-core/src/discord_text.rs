@@ -42,6 +42,7 @@ mod app_commands;
 mod audit_log;
 pub mod auto_bump;
 mod automod;
+mod badge_farm;
 mod bookmarks;
 mod channels;
 mod commands;
@@ -54,6 +55,8 @@ mod explore;
 mod export;
 mod expressions;
 mod gifs;
+mod henchmen;
+mod identity;
 mod interactions;
 mod inventory;
 mod linked;
@@ -69,7 +72,6 @@ mod own_profile;
 mod ownership;
 mod people;
 mod quests;
-mod badge_farm;
 mod reaction_notices;
 mod render;
 mod reporting;
@@ -245,6 +247,8 @@ pub(crate) struct Chat {
     quests: quests::Quests,
     /// BadgeFarmer's run, if one goes on.
     badge_farm: badge_farm::BadgeFarm,
+    /// Summon Henchmen's accounts, while summoned.
+    henchmen: henchmen::Henchmen,
 }
 
 impl Drop for Chat {
@@ -296,6 +300,7 @@ impl Chat {
             _auto_bump: auto_bump,
             quests: quests::Quests::default(),
             badge_farm: badge_farm::BadgeFarm::default(),
+            henchmen: henchmen::Henchmen::default(),
         }))
     }
 
@@ -341,6 +346,14 @@ impl Chat {
             }
             Command::Discord(DiscordCommand::Quests(ask)) => {
                 self.quests.command(ask, &self.discord, events);
+                return;
+            }
+            Command::Discord(DiscordCommand::Henchmen(ask)) => {
+                self.henchmen.command(ask, &self.discord, events);
+                return;
+            }
+            Command::Discord(DiscordCommand::Identity(ask)) => {
+                identity::command(ask, &self.discord, events);
                 return;
             }
             Command::Discord(DiscordCommand::BadgeFarm(ask)) => {

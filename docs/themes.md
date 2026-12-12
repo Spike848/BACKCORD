@@ -31,6 +31,11 @@ for any it doesn't name, its base now `backdoor`. The window-control command
 | Cyberpunk Purple | `cyberpunk-purple` | violet | magenta `#ff2d91`, green `#31d18b` | 75 |
 | Premium Gold | `premium-gold` | satin gold | gold `#f2c14e`, amber `#e8902a` | 30 |
 | Frost Blue | `frost-blue` | ice blue | icy cyan `#4fd8ff`, pale ice `#9ee8ff` | 45 |
+| Terminal | `terminal` | light grey `#eeeeee` (dark text) | green `#00ff00`, orange `#ff8700` | 0 |
+
+Terminal follows endcord's default theme (its xterm-256 colours) and is the
+one built-in theme with square corners and avatars (`Look` 0) and the
+system's monospace face (`UiFace::Mono`, Consolas on Windows).
 
 All are dark, in this order on Themes, BACKDOOR first, each card with its
 name and a line about it (`BuiltIn::description`, translated). The card
@@ -505,3 +510,30 @@ when there's none). Import adds the theme and, when the file has
 `appearance`, sets all of it: the pictures are written to the data folder
 as if chosen. A file up to 160 MiB is read; an older export with only the
 colours imports as before.
+
+## Era themes
+
+Y2K, Frutiger Aero, Windows XP and Windows 7 each bring more than colours
+(`crates/backcord-iced/src/theme_kits.rs`):
+
+- a wallpaper: a picture built in (`crates/backcord-iced/assets/wallpapers/`,
+  credited in its CREDITS.md), else one painted from shapes and gradients
+  when it's first shown. A picture of one's own named for the theme in the
+  data folder's `wallpapers` (Appearance → Background → Wallpapers folder)
+  goes over the built-in one. A veil of the theme's chat colour lies over
+  it, thicker over a picture than over the painted ones and thickest over
+  Y2K's collage, and the lists are glass over that. A background picture
+  chosen in Appearance goes in its place.
+- a face of their own (`backcord-iced-kit/fonts/README.md`): Pixelify Sans,
+  Open Sans, PT Sans and Selawik.
+- emoji of their own, made once of Twemoji's and kept beside the emoji
+  packs (`emojiplus_packs::Style`): pastel pixel stickers, glossy, outlined
+  with a drop shadow as 2001's icons, and in a halo of glass. A set chosen
+  in Emoji Packs goes over the theme's; each is offered there too.
+- icons of their own: Y2K the 8-bit pack, as Terminal; XP glossy ones with
+  a dark outline and a drop shadow; Aero bubbles; 7 glass.
+
+The Windows XP and Windows 7 wallpapers are Microsoft's, carried as a
+tribute and credited in `assets/wallpapers/CREDITS.md`; without them the
+themes paint their own. Selawik is Microsoft's own open font, under the
+OFL.

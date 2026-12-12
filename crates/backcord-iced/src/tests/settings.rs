@@ -756,6 +756,7 @@ fn flaming_buttons_switch_in_glow_and_motion() {
     app.layout.prefs.flaming_buttons = None;
     assert!(app.ctx().flames.is_none(), "off unless turned on");
     open(&mut app, Section::Appearance);
+    tall(&mut app);
     assert!(shows(&app, "Flaming buttons"));
     let top = |app: &App, label: &str| {
         let mut ui =
@@ -812,6 +813,7 @@ fn phoenix_animations_start_on_and_switch_every_kinds_timing() {
         "no longer in Performance"
     );
     open(&mut app, Section::Appearance);
+    tall(&mut app);
     assert!(shows(&app, "Phoenix animations"));
     let top = |label: &str| {
         let mut ui =
@@ -866,6 +868,7 @@ fn phoenix_animations_start_on_and_switch_every_kinds_timing() {
     let mut again = start(&folder, true);
     assert!(!motion::phoenix(), "kept across a restart");
     open(&mut again, Section::Appearance);
+    tall(&mut again);
     interact(&mut again, |ui| {
         ui.click("Phoenix animations").expect("the switch");
     });
@@ -886,6 +889,7 @@ fn speaking_lights_in_profile_colours_start_off_and_are_kept() {
     use crate::settings::{Pref, ThemeEvent, appearance::Part, appearance_event};
     let (mut app, folder) = preview();
     open(&mut app, Section::Appearance);
+    tall(&mut app);
     assert!(shows(&app, "Speaking lights in profile colours"));
     assert_eq!(app.layout.prefs.avatar_glow, None, "off unless turned on");
     interact(&mut app, |ui| {
@@ -3333,7 +3337,7 @@ fn themes_icons_take_a_preset_and_list_more_on_demand() {
         (
             found("Heart"),
             found("FileVideo"),
-            found("Show more (167)"),
+            found("Show more (168)"),
             found("Show less"),
             found("8-bit"),
         )
@@ -3535,4 +3539,153 @@ fn plugins_about_a_page_show_on_it_and_plugins_search_still_finds_them() {
         crate::settings::plugin_homes::home(&crate::settings::Pref::FakeNitro(true)),
         None
     );
+}
+
+/// The Terminal theme lays the window out as endcord does: its title line
+/// with the server and channel, the composer's `[channel] > `, the status
+/// line, the channel tree's branches, and messages led by their time.
+#[test]
+fn the_terminal_theme_lays_the_window_out_as_endcord() {
+    let (mut app, _folder) = preview();
+    assert!(app.choose_theme("terminal"));
+    assert!(crate::terminal::on(&app.theme));
+    let title = crate::terminal::title_of(app.client.state())
+        .trim()
+        .to_owned();
+    assert!(!title.is_empty());
+    assert!(shows(&app, &title), "{title:?}");
+    let prompt = crate::terminal::prompt(&app.ctx().header.name);
+    assert!(shows(&app, &prompt), "{prompt:?}");
+    assert!(shows(&app, "● "));
+    assert!(shows(&app, "backcord"));
+    assert!(shows(&app, "Settings"), "the settings at the tree's foot");
+    assert!(shows(&app, "<"));
+    // The tree's branches and messages led by their time.
+    assert!(
+        app.sidebar.tree.values().any(|lead| lead.contains("──")),
+        "the rows have their branches"
+    );
+    assert!(
+        app.sidebar
+            .rows
+            .iter()
+            .any(|row| matches!(row, crate::sidebar::SideRow::Top(_))),
+        "the place open tops the tree"
+    );
+    // The picture, to look at by hand when BACKCORD_TERMINAL_SHOT names a
+    // file.
+    if let Ok(path) = std::env::var("BACKCORD_TERMINAL_SHOT") {
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        let (width, height, rgba) = super::drawn(&mut ui);
+        let picture = image::RgbaImage::from_raw(width, height, rgba).expect("the picture");
+        picture.save(path).expect("saved");
+    }
+    // Another theme puts BACKCORD's layout back.
+    assert!(app.choose_theme("backdoor"));
+    assert!(!shows(&app, &prompt));
+    assert!(
+        !app.sidebar
+            .rows
+            .iter()
+            .any(|row| matches!(row, crate::sidebar::SideRow::Top(_))),
+        "the usual list again"
+    );
+}
+
+/// The era themes lay their wallpaper under the window and let it through
+/// their grounds; each draws its own face. BACKCORD_ERA_SHOTS names a
+/// folder for a picture of each.
+#[test]
+fn the_era_themes_show_their_wallpaper_through_glass() {
+    let (mut app, _folder) = preview();
+    // BACKCORD_ERA_OWN: a folder of wallpapers of one's own to try.
+    if let Ok(own) = std::env::var("BACKCORD_ERA_OWN") {
+        let to = app.client.root().join(crate::theme_kits::WALLPAPERS);
+        std::fs::create_dir_all(&to).expect("the folder");
+        for entry in std::fs::read_dir(own).expect("the pictures").flatten() {
+            std::fs::copy(entry.path(), to.join(entry.file_name())).expect("copied");
+        }
+    }
+    for (id, face) in [
+        ("y2k", backcord_iced_kit::fonts::UiFace::Pixel),
+        ("frutiger-aero", backcord_iced_kit::fonts::UiFace::Aero),
+        ("windows-xp", backcord_iced_kit::fonts::UiFace::Xp),
+        ("windows-7", backcord_iced_kit::fonts::UiFace::Seven),
+    ] {
+        crate::theme_kits::make_now(app.client.root(), id);
+        assert!(app.choose_theme(id), "{id}");
+        assert!(app.theme.sidebar.a < 1.0, "{id}: the lists are glass");
+        assert!(crate::theme_kits::backdrop(&app).is_some(), "{id}");
+        assert_eq!(backcord_iced_kit::fonts::UiFace::of_theme(id), face);
+        if let Ok(folder) = std::env::var("BACKCORD_ERA_SHOTS") {
+            let mut ui = iced_test::Simulator::with_size(
+                iced::Settings::default(),
+                app.shell.frame,
+                app.view(),
+            );
+            let (width, height, rgba) = super::drawn(&mut ui);
+            image::RgbaImage::from_raw(width, height, rgba)
+                .expect("the picture")
+                .save(format!("{folder}/{id}.png"))
+                .expect("saved");
+        }
+    }
+    assert_eq!(
+        crate::theme_kits::icon_pack_now(),
+        Some(backcord_iced_kit::icons::Pack::Glass),
+        "Windows 7's are glass"
+    );
+    assert!(app.choose_theme("backdoor"));
+    assert!(crate::theme_kits::backdrop(&app).is_none());
+    assert!((app.theme.sidebar.a - 1.0).abs() < f32::EPSILON);
+}
+
+/// The window tall enough that Appearance's switches under the eleven
+/// theme cards are in view, as opening a page sizes it.
+fn tall(app: &mut App) {
+    app.shell.frame = iced::Size::new(2200.0, 4400.0);
+    app.window = app.shell.frame;
+}
+
+/// In the Terminal theme the profile beside a DM is plain lines: the name,
+/// the labels, the full profile as a bracketed link, no "Message" box.
+#[test]
+fn the_terminal_themes_profile_is_plain_lines() {
+    let (mut app, _folder) = preview();
+    assert!(app.choose_theme("terminal"));
+    app.client
+        .dispatch(backcord_core::application::Action::Navigate(
+            backcord_core::application::Navigation::DirectMessages,
+        ));
+    let _ = app.update(Message::Side(crate::sidebar::Event::Select("riley".into())));
+    assert!(crate::profile::panel_shown(&app));
+    assert!(shows(&app, "[ View Full Profile ]"));
+    if let Ok(path) = std::env::var("BACKCORD_PROFILE_SHOT") {
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        let (width, height, rgba) = super::drawn(&mut ui);
+        let picture = image::RgbaImage::from_raw(width, height, rgba).expect("the picture");
+        picture.save(path).expect("saved");
+    }
+}
+
+/// A dragged panel's width moves its edge by whole pixels of the screen,
+/// whatever the display's scale.
+#[test]
+fn a_dragged_panels_width_keeps_its_edges_on_whole_pixels() {
+    for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+        for wanted in [180.0_f32, 233.3, 301.7, 377.0] {
+            let width = crate::sidebar::on_pixels(wanted, scale);
+            let pixels = width * scale;
+            assert!(
+                (pixels - pixels.round()).abs() < 0.01,
+                "{wanted} at {scale}: {width}"
+            );
+            assert!(
+                (width - wanted).abs() <= 2.0,
+                "{wanted} at {scale}: {width}"
+            );
+        }
+    }
 }

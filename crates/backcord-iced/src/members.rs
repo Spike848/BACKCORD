@@ -152,6 +152,8 @@ pub fn width(layout: &crate::layout::Layout) -> f32 {
     layout
         .members_width
         .map_or(WIDTH, |width| width.clamp(LEAST, MOST))
+        // Whole pixels, so lines along its edge don't shimmer as it's dragged.
+        .round()
 }
 
 /// `width` within what the list may take: 200 to 480 px, and no more than
@@ -304,7 +306,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Resize(by) => {
             let from = *app.roster.drag.get_or_insert(width(&app.layout));
-            app.layout.members_width = Some(room(app, from - by));
+            let wanted = room(app, from - by);
+            app.layout.members_width = Some(crate::sidebar::on_pixels(wanted, app.device_scale()));
             Task::none()
         }
         Event::Resized => {
@@ -792,6 +795,23 @@ impl<'a> View<'a> {
     /// A group's heading: 14 px medium in the channel grey, 20 px above,
     /// its role's icon before it.
     fn heading_row(self, heading: &str, icon: Option<&str>) -> Element<'a, Message> {
+        // The Terminal theme: the role and its count as a line of text.
+        if crate::terminal::on(self.cx.look.theme) {
+            // endcord's `Role (n)` for Discord's `ROLE — n`.
+            let heading = match heading.rsplit_once(" — ") {
+                Some((role, count)) => format!("{role} ({count})"),
+                None => heading.to_owned(),
+            };
+            return container(crate::terminal::words(
+                heading,
+                15.0,
+                self.cx.look.theme.text,
+            ))
+            .padding(Padding::ZERO.top(12.0).left(4.0))
+            .height(ROW)
+            .align_y(Alignment::Center)
+            .into();
+        }
         let mut line = row![].spacing(8).align_y(Alignment::Center);
         if let Some(icon) = icon.and_then(|icon| self.cx.picture(icon, 20, 20, false)) {
             line = line.push(Pic::square(icon, 20.0));
@@ -946,28 +966,55 @@ impl<'a> View<'a> {
                 true,
             ));
         }
-        let mut person = Person::new(face, name_line);
-        if !look.status.is_empty() {
-            person = person.sub(self.cx.status_line(
-                &look.status,
-                StatusInk::under_name(self.cx.look.theme, opacity).playing(pointed),
-            ));
+        // The Terminal theme: endcord's `● name`, the dot in the presence's
+        // colour, no picture; the activity under it as ever.
+        let terminal = crate::terminal::on(theme);
+        let mut terminal_row = None;
+        let mut person = None;
+        if terminal {
+            let dot = match look.presence {
+                Some(Presence::Online | Presence::Mobile) => theme.live,
+                Some(Presence::Idle) => theme.idle,
+                Some(Presence::DoNotDisturb) => theme.dnd,
+                _ => iced::Color::TRANSPARENT,
+            };
+            let mut lines = iced::widget::column![name_line];
+            if !look.status.is_empty() {
+                lines = lines.push(self.cx.status_line(
+                    &look.status,
+                    StatusInk::under_name(self.cx.look.theme, opacity).playing(pointed),
+                ));
+            }
+            terminal_row = Some(
+                row![crate::terminal::words("● ", 15.0, dot), lines].align_y(Alignment::Center),
+            );
+        } else {
+            let mut made = Person::new(face, name_line);
+            if !look.status.is_empty() {
+                made = made.sub(self.cx.status_line(
+                    &look.status,
+                    StatusInk::under_name(self.cx.look.theme, opacity).playing(pointed),
+                ));
+            }
+            person = Some(made);
         }
         let plate = look
             .nameplate
             .as_ref()
             .and_then(|(url, _)| nameplate(self.cx, url, (ROW, 8.0), pointed, selected, opacity));
-        let content = self
-            .cx
-            .person(person)
-            .width(Length::Fill)
-            .padding(Padding {
-                top: 0.0,
-                right: if look.nameplate.is_some() { 12.0 } else { 8.0 },
-                bottom: 0.0,
-                left: 8.0,
-            })
-            .height(ROW);
+        let content = match (person, terminal_row) {
+            (Some(person), _) => container(self.cx.person(person)),
+            (None, Some(line)) => container(line),
+            (None, None) => container(Space::new()),
+        }
+        .width(Length::Fill)
+        .padding(Padding {
+            top: 0.0,
+            right: if look.nameplate.is_some() { 12.0 } else { 8.0 },
+            bottom: 0.0,
+            left: 8.0,
+        })
+        .height(ROW);
         // The ground the nameplate fades into.
         let ground = if selected {
             theme.active

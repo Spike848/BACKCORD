@@ -65,6 +65,10 @@ pub enum Message {
     TtsPanel(crate::tts_panel::Event),
     /// LarpCord's panel (`larpcord.rs`).
     LarpCord(crate::larpcord::Event),
+    /// Identity's dialog (`identity.rs`).
+    Identity(crate::identity::Event),
+    /// A henchman's Edit Profile (`henchman_profile.rs`).
+    HenchProfile(crate::henchman_profile::Event),
     /// Backy activity's popout (`backy.rs`).
     Backy(crate::backy::Popout),
     /// Hardening outside its page (`hardening.rs`): a permission's

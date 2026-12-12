@@ -30,9 +30,11 @@ pub fn hides_channels(layout: &crate::layout::Layout) -> bool {
 
 /// Collapsible UI: Focus View hides the account card, the channels staying.
 pub fn hides_card(layout: &crate::layout::Layout) -> bool {
-    layout.focus_view
-        && layout.prefs.collapsible_ui.unwrap_or(false)
-        && layout.prefs.collapse_card.unwrap_or(false)
+    // The Terminal theme's status line, under the chat, says who's here.
+    crate::terminal::active()
+        || layout.focus_view
+            && layout.prefs.collapsible_ui.unwrap_or(false)
+            && layout.prefs.collapse_card.unwrap_or(false)
 }
 
 /// The conversation column: the header, the timeline and the composer,
@@ -83,6 +85,7 @@ pub fn conversation(app: &App) -> Element<'_, Message> {
     if let Some(call) = crate::call::dm::dm_call_view(app) {
         chat = chat.push(call);
     }
+    let mut composer = None;
     // Password Protect: a locked place shows its lock in place of its messages.
     let chat = if let Some(lock) = crate::look_more::lock_view(app) {
         chat.push(lock)
@@ -91,22 +94,40 @@ pub fn conversation(app: &App) -> Element<'_, Message> {
     } else if let Some(forum) = crate::forum::view(app.ctx()) {
         chat.push(forum)
     } else {
-        chat.push(crate::timeline::view::timeline(app.ctx()))
-            .push(crate::composer::view(app.ctx()))
+        let chat = chat.push(crate::timeline::view::timeline(app.ctx()));
+        // Terminal: the composer in a box of its own, under the others.
+        if crate::terminal::on(&app.theme) {
+            composer = Some(crate::composer::view(app.ctx()));
+            chat
+        } else {
+            chat.push(crate::composer::view(app.ctx()))
+        }
     };
-    let mut body = row![chat];
-    // The panel beside the chat, frosted over the background as the lists.
-    let side = if let Some(search) = crate::search::view(&app.searching, app.ctx()) {
-        Some(search)
+    // The panel beside the chat, frosted over the background as the lists,
+    // and what the Terminal theme's box round it says.
+    let (side, side_title) = if let Some(search) = crate::search::view(&app.searching, app.ctx()) {
+        (Some(search), "Search results")
     } else if let Some(aside) = crate::thread::aside_view(app.ctx()) {
-        Some(aside)
+        (Some(aside), "Thread")
     } else if crate::header::members_shown(app) {
-        Some(crate::members::view(&app.roster, app.ctx()))
+        (
+            Some(crate::members::view(&app.roster, app.ctx())),
+            "Members",
+        )
     } else if crate::profile::panel_shown(app) {
-        crate::profile::profile_panel_view(app.ctx())
+        (crate::profile::profile_panel_view(app.ctx()), "Profile")
     } else {
-        None
+        (None, "")
     };
+    if crate::terminal::on(&app.theme) {
+        return crate::terminal::conversation(
+            app.ctx(),
+            chat.into(),
+            side.map(|side| (side, side_title, side_width(app))),
+            composer,
+        );
+    }
+    let mut body = row![chat];
     if let Some(side) = side {
         body = body.push(crate::backdrop::panel_frost(app, side));
     }
@@ -133,19 +154,32 @@ pub fn chat_left(app: &App) -> f32 {
 
 /// The conversation column's right edge: the member list's left.
 pub fn chat_right(app: &App) -> f32 {
-    app.window.width
-        - crate::free_layout::right_width(&app.layout)
-        - if crate::call::stage::voice_panel(app) || crate::call::stage::theatre_shown(app) {
-            0.0
-        } else if crate::search::search_shown(app) {
-            crate::search::WIDTH
-        } else if crate::thread::aside_shown(app) {
-            crate::thread::aside_width(app)
-        } else if crate::header::members_shown(app) {
-            crate::members::width(&app.layout)
-        } else if crate::profile::panel_shown(app) {
-            crate::profile::PANEL_WIDTH
-        } else {
-            0.0
-        }
+    let beside = if crate::call::stage::voice_panel(app) || crate::call::stage::theatre_shown(app) {
+        0.0
+    } else {
+        side_width(app)
+    };
+    // The Terminal theme boxes the panel beside, its box's edges wider.
+    let framed = if beside > 0.0 && crate::terminal::on(&app.theme) {
+        crate::terminal::SIDE_FRAME
+    } else {
+        0.0
+    };
+    app.window.width - crate::free_layout::right_width(&app.layout) - beside - framed
+}
+
+/// How wide the panel beside the conversation is: search's results, a
+/// thread or form, the members or the profile; 0 with none.
+pub fn side_width(app: &App) -> f32 {
+    if crate::search::search_shown(app) {
+        crate::search::WIDTH
+    } else if crate::thread::aside_shown(app) {
+        crate::thread::aside_width(app)
+    } else if crate::header::members_shown(app) {
+        crate::members::width(&app.layout)
+    } else if crate::profile::panel_shown(app) {
+        crate::profile::PANEL_WIDTH
+    } else {
+        0.0
+    }
 }

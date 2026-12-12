@@ -10601,6 +10601,18 @@ Start Variety	Avvia Varietà
 STREAMING	STREAMING
 Discord counts Streaming only from a real Go Live that someone watches, against its media servers. Go Live in a voice channel of a server of yours, on a single window rather than your screen, and watch it from a second account; start Game Time too and the same hours count for both badges.	Discord conta lo Streaming solo da una vera diretta Go Live che qualcuno guarda, verificata sui suoi server. Vai in diretta in un canale vocale di un tuo server, condividendo una sola finestra e non lo schermo, e guardala da un secondo account; avvia anche il Tempo di gioco e le stesse ore contano per entrambi i badge.
 Press Sync Profile once Discord is connected.	Premi Sincronizza profilo quando Discord è connesso.
+Stream with a second account: join a voice channel, pick one of your saved accounts and press Start. BACKCORD goes live with a blank stream (2x2 pixels, one frame a second, no sound, nothing captured) unless you're already live, and the second account joins the call muted and deafened and watches it without receiving video or sound, so it costs almost no bandwidth, CPU, GPU or memory. Add the second account once with Switch Account so BACKCORD keeps its login.	Streaming con un secondo account: entra in un canale vocale, scegli uno dei tuoi account salvati e premi Avvia. BACKCORD va in diretta con una stream vuota (2x2 pixel, un fotogramma al secondo, senza audio, senza catturare nulla) se non sei già in diretta, e il secondo account entra nella chiamata silenziato e senza audio e la guarda senza ricevere né video né audio, così non consuma quasi banda, CPU, GPU o memoria. Aggiungi il secondo account una volta con Cambia account, così BACKCORD ne tiene l'accesso.
+No other saved account yet.	Nessun altro account salvato.
+Second account	Secondo account
+The second account left the call.	Il secondo account ha lasciato la chiamata.
+Connecting the second account...	Connessione del secondo account...
+{} is connected and waits for you in a voice channel.	{} è connesso e ti aspetta in un canale vocale.
+{} is in your call and waits for your stream.	{} è nella tua chiamata e aspetta la tua stream.
+{} is watching your stream: Streaming hours are counting.	{} sta guardando la tua stream: le ore di Streaming si contano.
+Start Stream Viewer	Avvia spettatore stream
+Stop Stream Viewer	Ferma spettatore stream
+Pick the second account first.	Scegli prima il secondo account.
+Join a voice channel of a server first.	Entra prima in un canale vocale di un server.
 Game Time	Tempo di gioco
 Game Variety	Varietà di giochi
 hours	ore
@@ -10612,3 +10624,66 @@ There's no game left to show.	Non resta nessun gioco da mostrare.
 There's no unused game left to claim.	Non resta nessun gioco mai usato da registrare.
 Game Time reached its target. Discord updates the badge in a day or two.	Il Tempo di gioco ha raggiunto l'obiettivo. Discord aggiorna il badge in un giorno o due.
 BadgeFarmer	BadgeFarmer
+Summon Henchmen	EVOCA SGHERRI
+Dismiss Henchmen ({} in the call)	Congeda gli sgherri ({} in chiamata)
+Join a voice channel to summon your henchmen.	Entra in un canale vocale per evocare i tuoi sgherri.
+No henchmen yet: add your other accounts once with Switch Account.	Nessuno sgherro: aggiungi una volta i tuoi altri account con Cambia account.
+{} is joining your server...	{} sta entrando nel tuo server...
+{} is in your call.	{} è nella tua chiamata.
+Identity	Identità
+Random	Casuale
+Changes your profile at random at every press: display name, avatar (drawn here, nobody else's), bio, pronouns and banner colour. With your password the username changes too, to a free gamer-style one; Discord lets you change it only a couple of times an hour.	Cambia il tuo profilo a caso a ogni pressione: nome visualizzato, avatar (disegnato qui, di nessun altro), bio, pronomi e colore del banner. Con la password cambia anche lo username, con uno libero da gamer; Discord permette di cambiarlo solo un paio di volte all'ora.
+Password (only to change the username)	Password (solo per cambiare lo username)
+Changing your identity...	Cambio identità in corso...
+You're now @{} · {}	Ora sei @{} · {}
+You're now {}	Ora sei {}
+Randomize	Randomizza
+Only the first {} henchmen come: untick some in the button's menu.	Vengono solo i primi {} sgherri: togli la spunta ad alcuni nel menu del pulsante.
+{} needs a captcha: solve it in the browser.	{} deve risolvere un captcha: fallo nel browser.
+Joining the server...	Sta entrando nel server...
+Waiting for the captcha	In attesa del captcha
+HENCHMEN (AT MOST 20)	SGHERRI (MASSIMO 20)
+Pinterest didn't answer: the avatar is one drawn here.	Pinterest non ha risposto: l'avatar è uno disegnato da BACKCORD.
+Fake camera	Cam finta
+On or off at once, without them leaving	Si accende e si spegne subito, senza farli uscire
+Call them back	Richiamali
+Colonize	Colonizzazione
+A terminal client's look: black, light grey, square and monospace.	L'aspetto di un client da terminale: nero, grigio chiaro, squadrato e monospace.
+Each sets yours in a channel it's in without you; emoji where it may	Ognuno mette il tuo nel canale in cui sta senza di te; con le emoji dove può
+Shares them out among every voice channel of the server	Li divide in parti uguali in tutti i canali vocali del server
+Join a voice channel to colonize its server.	Entra in un canale vocale per colonizzarne il server.
+No voice channel here to colonize.	Qui non c'è nessun canale vocale da colonizzare.
+Those dragged to another channel come back to you	Chi hai trascinato in un altro canale torna da te
+Fake stream	Stream finta
+Each goes live: a black picture, 2 pixels, 1 fps	Ognuno va in diretta: immagine nera, 2 pixel, 1 fps
+Stay in voice when I leave	Restano in vocale quando esco
+Press Dismiss Henchmen in a call to send them away	Per mandarli via premi «Congeda gli sgherri» in una chiamata
+A henchman waits for it to join the server	Uno sgherro lo aspetta per entrare nel server
+Edit {}'s profile	Modifica il profilo di {}
+Reading the profile...	Lettura del profilo...
+Display name	Nome visualizzato
+Nickname in this server	Nickname in questo server
+Pronouns	Pronomi
+Choose an avatar	Scegli un avatar
+New avatar ready	Nuovo avatar pronto
+SERVER TAG	TAG DEL SERVER
+None of its servers has a tag to wear.	Nessuno dei suoi server ha un tag da indossare.
+All random	Tutto casuale
+The retro web of 2000: violet glass, pastel sky, checkered floor, pixel emoji and sparkles.	Il web retrò del 2000: vetro viola, cielo pastello, pavimento a scacchi, emoji pixel e brillantini.
+Aqua glass over sky, water bubbles and grass, glossy emoji.	Vetro acqua su cielo, bolle d'acqua ed erba, emoji lucide.
+Deep blue panels over a green hill, a green accent and 2001-style emoji.	Pannelli blu su una collina verde, accento verde ed emoji stile 2001.
+Dark blue glass over streaks of light, glassy emoji.	Vetro blu scuro su scie di luce, emoji di vetro.
+Built in: Twemoji's emoji as pastel pixel stickers with a violet outline. The Y2K theme's.	Integrate: le emoji di Twemoji come adesivi pixel pastello con contorno viola. Quelle del tema Y2K.
+Built in: Twemoji's emoji brighter, with a glossy shine. The Frutiger Aero theme's.	Integrate: le emoji di Twemoji più vivaci, con un riflesso lucido. Quelle del tema Frutiger Aero.
+Built in: Twemoji's emoji with a dark outline and a drop shadow, as 2001's icons. The Windows XP theme's.	Integrate: le emoji di Twemoji con contorno scuro e ombra, come le icone del 2001. Quelle del tema Windows XP.
+Built in: Twemoji's emoji in a halo of sky-blue glass. The Windows 7 theme's.	Integrate: le emoji di Twemoji in un alone di vetro azzurro. Quelle del tema Windows 7.
+Built in: Twemoji's emoji redrawn as pixel art, 18 squares a side. The Terminal theme's.	Integrate: le emoji di Twemoji ridisegnate in pixel art, 18 quadretti per lato. Quelle del tema Terminal.
+Search results	Risultati della ricerca
+Thread	Thread
+Glossy	Lucide
+Bubble	Bolla
+Wallpapers folder	Cartella sfondi
+To use a picture of your own as this theme's wallpaper, put it in the wallpapers folder named {}.jpg (or .png), then restart.	Per usare un'immagine tua come sfondo di questo tema, mettila nella cartella sfondi con il nome {}.jpg (o .png) e riavvia.
+That picture is over 10 MB: choose a smaller one.	Quell'immagine supera i 10 MB: scegline una più piccola.
+Discord wants this login location confirmed	Discord vuole che confermi questa posizione di accesso
+This account is suspended	Questo account è sospeso

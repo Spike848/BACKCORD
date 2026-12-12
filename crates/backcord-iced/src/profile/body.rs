@@ -1539,6 +1539,38 @@ fn mutual_line<'a>(
     line.wrap().vertical_spacing(4).into()
 }
 
+/// The Terminal theme's profile's bio, whole, as the panel's: its
+/// markdown and animated emoji as anywhere, in the text's ink.
+pub(crate) fn terminal_bio<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    shown: &'a Shown,
+) -> Option<Element<'a, Message>> {
+    let bio = shown.look.bio.as_deref()?;
+    let inks = Inks::new(ctx.look.theme, None, ctx.look.theme.panel);
+    let row = bio_row(ctx.profiles, shown);
+    Some(bio_view(
+        ctx,
+        bio,
+        &inks,
+        Mode::Docked,
+        row,
+        &shown.look.profile().id,
+    ))
+}
+
+/// A status's emoji `side` px across, playing when it's animated.
+pub(crate) fn status_emoji<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    emoji: &str,
+    side: f32,
+) -> Option<Element<'a, Message>> {
+    if let Some(playing) = ctx.playing_emoji(emoji, side as u32, &ctx.pictures.players) {
+        return Some(playing.into());
+    }
+    ctx.picture(emoji, side as u32, side as u32, false)
+        .map(|picture| Pic::square(picture, side).into())
+}
+
 /// The bio: three lines and "View full bio" on the card, whole
 /// elsewhere. In selection row `row` it selects, as a message's text
 /// does, and a right click on it offers Copy and Copy Text, with Copy Link

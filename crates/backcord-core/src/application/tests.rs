@@ -317,6 +317,7 @@ mod announcements;
 mod arrange;
 #[cfg(feature = "discord")]
 mod audit_log;
+mod badge_farm;
 mod calls;
 #[cfg(feature = "discord")]
 mod channel_list;
@@ -339,6 +340,7 @@ mod expressions;
 #[cfg(feature = "discord")]
 mod favorites;
 mod forwarding;
+mod henchmen;
 #[cfg(feature = "discord")]
 mod inventory;
 mod kept_pictures;

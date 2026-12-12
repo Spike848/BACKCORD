@@ -827,7 +827,7 @@ fn auto_unmute_needs_the_permission_to_mute_members() {
 }
 
 #[test]
-fn auto_unmute_gives_up_after_five_times_in_a_minute() {
+fn auto_unmute_never_gives_up() {
     let mut app = staff();
     app.dispatch(Action::AutoUnmute(true));
     let mut undid = 0;
@@ -837,7 +837,13 @@ fn auto_unmute_gives_up_after_five_times_in_a_minute() {
         mute_alice(&mut app, true, false);
         undid += undone(&app.unmute_myself()).len();
     }
-    assert_eq!(undid, 5);
+    assert_eq!(undid, 8);
+    // A server mute that stays is undone again as the window ticks.
+    assert!(undone(&app.unmute_myself()).is_empty(), "not at once");
+    assert_eq!(
+        undone(&app.unmute_myself_at(u64::MAX)),
+        [MemberChange::ServerMute(false)]
+    );
 }
 
 /// A server mute for someone out of voice waits, ticked, and goes when they

@@ -2419,9 +2419,10 @@ impl Settings {
             Pref::BadgeFarmer(on) => {
                 prefs.badge_farmer = Some(on);
                 cx.keep("badge_farmer", on);
-                cx.client.dispatch(backcord_core::application::Action::BadgeFarm(
-                    backcord_core::application::FarmInput::Enable(on),
-                ));
+                cx.client
+                    .dispatch(backcord_core::application::Action::BadgeFarm(
+                        backcord_core::application::FarmInput::Enable(on),
+                    ));
             }
             Pref::BadgeFarm(input) => {
                 cx.client

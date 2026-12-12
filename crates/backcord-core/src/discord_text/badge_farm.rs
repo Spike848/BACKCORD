@@ -14,7 +14,7 @@ use rand::seq::SliceRandom;
 use tokio::time::{Duration, Instant};
 
 use super::*;
-use crate::badge_farm::{FarmAnswer, FarmAsk, FarmGame, FarmLedger, FarmMode, FarmRun};
+use crate::badge_farm::{AltNote, FarmAnswer, FarmAsk, FarmGame, FarmLedger, FarmMode, FarmRun};
 
 /// How often a Game Time run looks at the clock.
 const TICK: Duration = Duration::from_secs(8);
@@ -32,15 +32,38 @@ const BATCH_GAP: Duration = Duration::from_millis(550);
 /// Failed requests in a row before a run stops.
 const MOST_FAILURES: u32 = 5;
 
-/// The run going on, if any.
+/// The run going on, if any, and the second account watching this one's
+/// streams, beside it.
 #[derive(Default)]
 pub(super) struct BadgeFarm {
     run: Option<tokio::task::JoinHandle<()>>,
+    /// Stops the watching account, which then leaves the call and signs out.
+    alt: Option<tokio::sync::oneshot::Sender<()>>,
+    /// Saves asked so far, and the latest one written: saves run on their
+    /// own threads and may finish out of order, so an older one never
+    /// writes over a newer (Game Time left running after a quick Stop).
+    saves_asked: u64,
+    saved: std::sync::Arc<std::sync::Mutex<u64>>,
 }
 
 impl Drop for BadgeFarm {
     fn drop(&mut self) {
         self.stop();
+        self.stop_alt();
+    }
+}
+
+pub(super) fn alt_note(status: backcord_discord::alt_viewer::Status) -> AltNote {
+    use backcord_discord::alt_viewer::Status;
+    match status {
+        Status::Connecting => AltNote::Connecting,
+        Status::WaitingCall(name) => AltNote::WaitingCall(name),
+        Status::WaitingStream(name) => AltNote::WaitingStream(name),
+        Status::Watching(name) => AltNote::Watching(name),
+        Status::InCall(name) => AltNote::InCall(name),
+        Status::Joining(name) => AltNote::Joining(name),
+        Status::Captcha(name, page) => AltNote::Captcha(name, page),
+        Status::Ended(why) => AltNote::Ended(why),
     }
 }
 
@@ -72,15 +95,52 @@ impl BadgeFarm {
         }
     }
 
-    pub(super) fn command(&mut self, ask: FarmAsk, discord: &Discord, events: &UnboundedSender<Event>) {
+    fn stop_alt(&mut self) {
+        if let Some(stop) = self.alt.take() {
+            let _ = stop.send(());
+        }
+    }
+
+    pub(super) fn command(
+        &mut self,
+        ask: FarmAsk,
+        discord: &Discord,
+        events: &UnboundedSender<Event>,
+    ) {
         let (discord, sent) = (discord.clone(), events.clone());
         let say = move |answer| {
             let _ = sent.send(Event::BadgeFarm(answer));
         };
-        let user = discord.snapshots().borrow().user_id.clone().unwrap_or_default();
+        let user = discord
+            .snapshots()
+            .borrow()
+            .user_id
+            .clone()
+            .unwrap_or_default();
         match ask {
             FarmAsk::Load => {
                 tokio::spawn(async move {
+                    // At startup Discord may not have said who this is yet:
+                    // wait for it, so a run kept from before can start again.
+                    let mut user = user;
+                    let mut snapshots = discord.snapshots();
+                    while user.is_empty() {
+                        if let Some(id) = snapshots
+                            .borrow_and_update()
+                            .user_id
+                            .clone()
+                            .filter(|id| !id.is_empty())
+                        {
+                            user = id;
+                            continue;
+                        }
+                        let changed =
+                            tokio::time::timeout(Duration::from_secs(600), snapshots.changed())
+                                .await;
+                        if !matches!(changed, Ok(Ok(()))) {
+                            break;
+                        }
+                    }
                     let kept: Option<FarmLedger> =
                         tokio::task::spawn_blocking(backcord_discord::cache::badge_farm)
                             .await
@@ -136,9 +196,70 @@ impl BadgeFarm {
                 });
             }
             FarmAsk::Save(ledger) => {
-                tokio::task::spawn_blocking(move || backcord_discord::cache::keep_badge_farm(&ledger));
+                self.saves_asked += 1;
+                let (asked, saved) = (self.saves_asked, self.saved.clone());
+                tokio::task::spawn_blocking(move || {
+                    // One at a time, and only if none newer went first.
+                    let mut written = saved
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if *written > asked {
+                        return;
+                    }
+                    *written = asked;
+                    backcord_discord::cache::keep_badge_farm(&ledger);
+                });
             }
             FarmAsk::Stop => self.stop(),
+            FarmAsk::AltStart {
+                run,
+                account,
+                guild,
+                channel,
+            } => {
+                self.stop_alt();
+                let (stop, stopped) = tokio::sync::oneshot::channel();
+                self.alt = Some(stop);
+                tokio::spawn(async move {
+                    let login = tokio::task::spawn_blocking(move || {
+                        backcord_discord::token::saved_login(&account)
+                    })
+                    .await
+                    .map_err(anyhow::Error::from)
+                    .and_then(|login| login);
+                    match login {
+                        Ok(token) => {
+                            backcord_discord::alt_viewer::run(
+                                token,
+                                user,
+                                Some((guild, channel)),
+                                backcord_discord::alt_viewer::Follow {
+                                    watch: true,
+                                    quiet: true,
+                                    stay: false,
+                                    control: None,
+                                    invite: None,
+                                },
+                                stopped,
+                                move |status| {
+                                    say(FarmAnswer::Alt {
+                                        run,
+                                        note: alt_note(status),
+                                    });
+                                },
+                            )
+                            .await;
+                        }
+                        Err(error) => {
+                            say(FarmAnswer::Alt {
+                                run,
+                                note: AltNote::Ended(Some(format!("{error:#}"))),
+                            });
+                        }
+                    }
+                });
+            }
+            FarmAsk::AltStop => self.stop_alt(),
             FarmAsk::Time {
                 pinned,
                 slots,
@@ -166,8 +287,10 @@ impl BadgeFarm {
 
 /// `count` unused games of `games`, not in `exclude`, in no order.
 fn fresh(games: &[farm::FarmGame], count: usize, exclude: &HashSet<String>) -> Vec<farm::FarmGame> {
-    let mut unused: Vec<&farm::FarmGame> =
-        games.iter().filter(|game| !exclude.contains(&game.id)).collect();
+    let mut unused: Vec<&farm::FarmGame> = games
+        .iter()
+        .filter(|game| !exclude.contains(&game.id))
+        .collect();
     unused.shuffle(&mut rand::rng());
     unused.into_iter().take(count).cloned().collect()
 }
@@ -221,7 +344,11 @@ async fn time(
     };
     let pick = |shown_ever: &HashSet<String>| -> Vec<farm::FarmGame> {
         match &catalogue {
-            Some(games) => fresh(games, usize::from(slots.clamp(1, crate::badge_farm::MAX_SLOTS)), shown_ever),
+            Some(games) => fresh(
+                games,
+                usize::from(slots.clamp(1, crate::badge_farm::MAX_SLOTS)),
+                shown_ever,
+            ),
             None => pinned.clone(),
         }
     };
@@ -234,11 +361,16 @@ async fn time(
         return;
     }
     let mut mounted = now_ms();
-    let mut slots: Vec<Slot> = games.drain(..).map(|game| Slot::new(game, mounted)).collect();
+    let mut slots: Vec<Slot> = games
+        .drain(..)
+        .map(|game| Slot::new(game, mounted))
+        .collect();
     for slot in &slots {
         shown_ever.insert(slot.game.id.clone());
     }
-    say(FarmAnswer::Claimed(slots.iter().map(|slot| slot.game.id.clone()).collect()));
+    say(FarmAnswer::Claimed(
+        slots.iter().map(|slot| slot.game.id.clone()).collect(),
+    ));
     farm::show(slots.first().map(|slot| &slot.game), mounted);
     let mut run = FarmRun {
         mode: Some(FarmMode::Time),
@@ -262,7 +394,10 @@ async fn time(
         for slot in &mut slots {
             slot.since_ms += delta;
             if !slot.started && now.saturating_sub(mounted) >= 15_000 {
-                sent.push(ScienceEvent::Launch { game: slot.game.clone(), at_ms: now });
+                sent.push(ScienceEvent::Launch {
+                    game: slot.game.clone(),
+                    at_ms: now,
+                });
                 sent.push(ScienceEvent::Heartbeat {
                     game: slot.game.clone(),
                     session: slot.session.clone(),
@@ -304,7 +439,9 @@ async fn time(
                         say(FarmAnswer::Counted(uncounted));
                         say(FarmAnswer::Ended {
                             reached: false,
-                            words: format!("Stopped after {MOST_FAILURES} refusals in a row: {error:#}"),
+                            words: format!(
+                                "Stopped after {MOST_FAILURES} refusals in a row: {error:#}"
+                            ),
                         });
                         return;
                     }
@@ -321,11 +458,16 @@ async fn time(
             let next = pick(&shown_ever);
             if !next.is_empty() {
                 mounted = now_ms();
-                slots = next.into_iter().map(|game| Slot::new(game, mounted)).collect();
+                slots = next
+                    .into_iter()
+                    .map(|game| Slot::new(game, mounted))
+                    .collect();
                 for slot in &slots {
                     shown_ever.insert(slot.game.id.clone());
                 }
-                say(FarmAnswer::Claimed(slots.iter().map(|slot| slot.game.id.clone()).collect()));
+                say(FarmAnswer::Claimed(
+                    slots.iter().map(|slot| slot.game.id.clone()).collect(),
+                ));
                 farm::show(slots.first().map(|slot| &slot.game), mounted);
                 run.games = slots.iter().map(|slot| slot.game.name.clone()).collect();
             }
@@ -337,7 +479,8 @@ async fn time(
     say(FarmAnswer::Counted(uncounted));
     say(FarmAnswer::Ended {
         reached: true,
-        words: "Game Time reached its target. Discord updates the badge in a day or two.".to_owned(),
+        words: "Game Time reached its target. Discord updates the badge in a day or two."
+            .to_owned(),
     });
 }
 
@@ -359,7 +502,10 @@ async fn finish(discord: &Discord, user: &str, slots: &[Slot]) {
     if !sent.is_empty()
         && let Err(error) = discord.farm_science(user, "online", &sent).await
     {
-        tracing::warn!(error = format!("{error:#}"), "BadgeFarmer's last heartbeats weren't taken");
+        tracing::warn!(
+            error = format!("{error:#}"),
+            "BadgeFarmer's last heartbeats weren't taken"
+        );
     }
 }
 
@@ -409,7 +555,10 @@ async fn variety(
             cursor = start;
             let end = start + length;
             let session = farm::new_id();
-            sent.push(ScienceEvent::Launch { game: game.clone(), at_ms: start });
+            sent.push(ScienceEvent::Launch {
+                game: game.clone(),
+                at_ms: start,
+            });
             sent.push(ScienceEvent::Heartbeat {
                 game: game.clone(),
                 session: session.clone(),
@@ -437,7 +586,9 @@ async fn variety(
                     run.beats += 1;
                     run.done_games += u32::try_from(batch.len()).unwrap_or(0);
                     run.note = None;
-                    say(FarmAnswer::Claimed(batch.iter().map(|game| game.id.clone()).collect()));
+                    say(FarmAnswer::Claimed(
+                        batch.iter().map(|game| game.id.clone()).collect(),
+                    ));
                     break;
                 }
                 Err(error) => {
@@ -448,7 +599,9 @@ async fn variety(
                         farm::show(None, 0);
                         say(FarmAnswer::Ended {
                             reached: false,
-                            words: format!("Stopped after {MOST_FAILURES} refusals in a row: {error:#}"),
+                            words: format!(
+                                "Stopped after {MOST_FAILURES} refusals in a row: {error:#}"
+                            ),
                         });
                         return;
                     }

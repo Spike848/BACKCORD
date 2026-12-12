@@ -229,17 +229,42 @@ pub fn message_content<'a>(
         );
     }
     let theme = ctx.look.theme;
-    let compact = ctx.layout.prefs.compact;
+    // The Terminal theme's layout: Compact's, without avatars, each line
+    // led as endcord's are.
+    let terminal = crate::terminal::on(theme);
+    let compact = ctx.layout.prefs.compact || terminal;
     let header = message.reply.is_some() || message.used.is_some();
     let mut content = column![].width(Length::Fill);
     // Compact puts the author before what follows, rather than over it.
     let mut lead = None;
     if let Some(reply) = &message.reply {
-        content = content.push(reply_line(ctx, look, reply));
+        content = content.push(if terminal {
+            terminal_reply(ctx, look, reply)
+        } else {
+            reply_line(ctx, look, reply)
+        });
     } else if let Some(used) = &message.used {
         content = content.push(used_line(ctx, index, used));
     }
-    if look.first && message.notice.is_none() {
+    if terminal && message.notice.is_none() {
+        // endcord's: `[time] <name>` on a line of its own, the text set in
+        // under it; the same author's next messages led by ` │  `.
+        let mut above = std::mem::replace(&mut content, column![].width(Length::Fill));
+        let mark = if look.first {
+            above = above.push(
+                container(terminal_author(ctx, index, message))
+                    .height(LINE_HEIGHT)
+                    .align_y(Alignment::Center),
+            );
+            crate::terminal::INDENT
+        } else {
+            crate::terminal::GROUPED
+        };
+        lead = Some((
+            above,
+            crate::terminal::words(mark, text_size(ctx), crate::terminal::STAMP).into(),
+        ));
+    } else if look.first && message.notice.is_none() {
         if compact {
             lead = Some((
                 std::mem::replace(&mut content, column![].width(Length::Fill)),
@@ -542,12 +567,21 @@ pub fn message_content<'a>(
         content = content.push(thread_chip(ctx, thread));
     }
     if !message.reactions.is_empty() && ctx.layout.prefs.reactions.unwrap_or(true) {
-        content = content.push(
-            container(crate::message::reaction_chips::reactions(
-                ctx, index, message,
-            ))
-            .padding(Padding::ZERO.top(4)),
-        );
+        let chips = crate::message::reaction_chips::reactions(ctx, index, message);
+        content = content.push(if terminal {
+            row![
+                crate::terminal::words(
+                    crate::terminal::REACTIONS,
+                    text_size(ctx),
+                    crate::terminal::STAMP
+                ),
+                chips
+            ]
+            .align_y(Alignment::Center)
+            .into()
+        } else {
+            Element::from(container(chips).padding(Padding::ZERO.top(4)))
+        });
     }
     if let Some(delivery) = delivery_line(ctx, message) {
         content = content.push(delivery);
@@ -558,7 +592,12 @@ pub fn message_content<'a>(
     if message.flags & EPHEMERAL != 0 {
         content = content.push(ephemeral_line(ctx, message));
     }
-    let gutter = gutter(ctx, index, message, look, header && !compact);
+    // No avatars in Terminal: only a notice's icon.
+    let gutter: Element<'a, Message> = if terminal && message.notice.is_none() {
+        Space::new().width(0).into()
+    } else {
+        gutter(ctx, index, message, look, header && !compact)
+    };
     let content: Element<'a, Message> = match lead {
         Some((above, author)) => column![
             above,
@@ -568,7 +607,7 @@ pub fn message_content<'a>(
                     .align_y(Alignment::Center),
                 content
             ]
-            .spacing(8)
+            .spacing(if terminal { 0 } else { 8 })
         ]
         .width(Length::Fill)
         .into(),
@@ -592,12 +631,17 @@ pub fn message_content<'a>(
         }
         None => (content, 16.0, end),
     };
+    let (between, left) = if terminal && message.notice.is_none() {
+        (0.0, 4.0)
+    } else {
+        (between, (GUTTER - AVATAR) / 2.0)
+    };
     let shown = container(row![gutter, content].spacing(between))
         .width(Length::Fill)
         .padding(Padding {
             top: CONTENT_PAD,
             bottom: CONTENT_PAD,
-            left: (GUTTER - AVATAR) / 2.0,
+            left,
             right: end,
         });
     if !header || compact {
@@ -759,6 +803,81 @@ fn thinking<'a>(ctx: crate::ctx::Ctx<'a>, message: &ChatMessage) -> Element<'a, 
         .font(ITALIC)
         .color(theme.muted)
         .into()
+    }
+}
+
+/// The Terminal theme's author line: `[12:34] <name> `, the time in
+/// endcord's grey and the brackets in its blue, the name as Compact's is
+/// (its colour, menus and card).
+fn terminal_author<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    index: usize,
+    message: &'a ChatMessage,
+) -> Element<'a, Message> {
+    use crate::terminal::{BRACKET, STAMP, words};
+    let size = text_size(ctx);
+    let clock = sent_time(ctx, index, message)
+        .split_whitespace()
+        .find(|word| word.contains(':'))
+        .unwrap_or_default();
+    row![
+        words(format!("[{clock}] "), size, STAMP),
+        words("<", size, BRACKET),
+        author_line(ctx, index, message, false),
+        words(">", size, BRACKET),
+    ]
+    .align_y(Alignment::Center)
+    .into()
+}
+
+/// The Terminal theme's reply quote: ` ╭──→ <name>: text` in endcord's
+/// greys, on one line; a click jumps to it.
+fn terminal_reply<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    look: &'a RowLook,
+    reply: &'a chat::Reply,
+) -> Element<'a, Message> {
+    use crate::terminal::{BRACKET, REPLY, STAMP, words};
+    let theme = ctx.look.theme;
+    let size = text_size(ctx) - 1.0;
+    let mut line = row![words(REPLY, size, STAMP)].align_y(Alignment::Center);
+    if !reply.author.is_empty() {
+        line = line
+            .push(words("<", size, BRACKET))
+            .push(words(
+                reply.author.as_str(),
+                size,
+                reply.color.map_or(theme.secondary, hex),
+            ))
+            .push(words(">: ", size, BRACKET));
+    }
+    line = line.push(
+        container(ctx.inline_emoji_line(
+            &[],
+            &look.body.reply,
+            &reply.emoji,
+            Look {
+                size,
+                line_height: size * 1.3,
+                ink: theme.muted,
+            },
+            REPLY_EMOJI,
+            true,
+        ))
+        .width(Length::Fill)
+        .clip(true),
+    );
+    match &reply.item {
+        Some(item) => button(line)
+            .padding(0)
+            .width(Length::Fill)
+            .on_press(Message::Link(
+                format!("{}{item}", crate::links::JUMP_LINK),
+                Point::ORIGIN,
+            ))
+            .style(|_, _| button::Style::default())
+            .into(),
+        None => line.into(),
     }
 }
 

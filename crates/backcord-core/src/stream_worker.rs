@@ -198,6 +198,10 @@ pub enum Source {
     Camera(String),
     /// Moving colour bars, for testing without a screen to capture.
     TestPattern,
+    /// A still black picture, the smallest the encoder takes, once a second
+    /// and without sound: BadgeFarmer's stream for the Streaming badge,
+    /// which costs next to nothing to capture, encode and send.
+    Blank,
     /// A video file, played over and over at its own pace, with its sound
     /// alone as the stream's.
     File(PathBuf),
@@ -585,7 +589,7 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
                 writer: Writer::open(&frames)?,
                 controls: received,
                 server: None,
-                sound: source != Source::TestPattern,
+                sound: !matches!(source, Source::TestPattern | Source::Blank),
                 video: None,
                 fps,
                 effort,
@@ -608,6 +612,7 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
             report(Report::Ready);
             match source {
                 Source::TestPattern => test_pattern(sink, width, height, &stop, report),
+                Source::Blank => blank(sink, &stop, report),
                 source => capture_screen(source, sink, width, height, &stop, report),
             }
         }
@@ -1041,6 +1046,20 @@ impl Sink {
         }
     }
 
+    /// [`Sink::check`] for [`Source::Blank`]: its rate (one frame a second),
+    /// size and effort stay as they began whatever quality real streams are
+    /// given, which would have it send the frames it's behind on to catch up.
+    fn check_blank(&mut self, report: &mut dyn FnMut(Report)) -> Result<()> {
+        let (fps, effort) = (self.fps, self.effort);
+        // Nothing else to share: a switch asked for is let go.
+        let _switch = self.check(report)?;
+        self.fps = fps;
+        self.effort = effort;
+        self.requested = None;
+        self.reopen = false;
+        Ok(())
+    }
+
     /// Takes BACKCORD's controls, reports the stream starting, and fails once
     /// its connection ended. Gives the source a [`Control::Switch`] asked for.
     fn check(&mut self, report: &mut dyn FnMut(Report)) -> Result<Option<Source>> {
@@ -1443,6 +1462,32 @@ fn test_pattern(
         sink.frame(&mut picture, Instant::now())?;
         // Colour bars are all it shares.
         let _switch = sink.check(report)?;
+        frame += 1;
+    }
+    Ok(())
+}
+
+/// A blank stream's width and height: 2 by 2, the smallest picture H264
+/// takes, as its colour comes in 2 by 2 blocks; one line can't be encoded.
+const BLANK_SIZE: u32 = 2;
+
+/// Shares [`Source::Blank`]: the same black picture, at the sink's rate.
+fn blank(mut sink: Sink, stop: &AtomicBool, report: &mut dyn FnMut(Report)) -> Result<()> {
+    report(Report::Sharing {
+        width: BLANK_SIZE,
+        height: BLANK_SIZE,
+    });
+    let started = Instant::now();
+    let mut frame = 0u64;
+    let mut picture = I420Buffer::new(BLANK_SIZE, BLANK_SIZE);
+    let (y, u, v) = picture.data_mut();
+    // Black in the limited range video uses.
+    y.fill(16);
+    u.fill(128);
+    v.fill(128);
+    while next_frame(started, frame, sink.fps, stop) {
+        sink.frame(&mut picture, Instant::now())?;
+        sink.check_blank(report)?;
         frame += 1;
     }
     Ok(())
@@ -2166,13 +2211,17 @@ fn share_job(
     hardware: bool,
     media: Option<PathBuf>,
 ) -> Job {
-    let (width, height) = bounds(quality.resolution);
+    let ((width, height), fps) = if source == Source::Blank {
+        ((BLANK_SIZE, BLANK_SIZE), 1)
+    } else {
+        (bounds(quality.resolution), quality.fps)
+    };
     Job::Share {
         source,
         frames,
         width,
         height,
-        fps: quality.fps,
+        fps,
         effort: effort(quality),
         hardware,
         cursor: quality.cursor,
@@ -2212,21 +2261,27 @@ impl Worker {
         quality: StreamQuality,
     ) -> Result<(Self, Frames, mpsc::UnboundedReceiver<Report>)> {
         let source = picked(source);
+        let blank = source == Source::Blank;
         let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT)?;
         // Without them the stream shares other applications' sound alone.
-        let media = stream_media::Published::create()
-            .inspect_err(|error| {
-                tracing::warn!(
-                    error = format!("{error:#}"),
-                    "sharing without BACKCORD's own media"
-                );
+        // A blank stream shares no sound, and its few pixels need no GPU.
+        let media = (!blank)
+            .then(|| {
+                stream_media::Published::create()
+                    .inspect_err(|error| {
+                        tracing::warn!(
+                            error = format!("{error:#}"),
+                            "sharing without BACKCORD's own media"
+                        );
+                    })
+                    .ok()
             })
-            .ok();
+            .flatten();
         let job = share_job(
             source,
             frames.path().context("the video frames file has no name")?,
             quality,
-            HARDWARE.load(Ordering::Relaxed),
+            HARDWARE.load(Ordering::Relaxed) && !blank,
             media.as_ref().map(stream_media::Published::path),
         );
         let (mut worker, reports) = Self::start(&job)?;
@@ -2907,6 +2962,46 @@ mod tests {
         sink.check(&mut |_| {}).unwrap();
         assert!(sink.recapture);
         assert!(!sink.cursor);
+    }
+
+    #[test]
+    fn the_blank_stream_keeps_one_frame_a_second() {
+        let frames = Frames::create(BLANK_SIZE, BLANK_SIZE).unwrap();
+        let (controls, received) = channel::channel();
+        let mut sink = Sink {
+            clips: crate::clips::Recorder::new(0),
+            writer: Writer::open(&frames.path().unwrap()).unwrap(),
+            controls: received,
+            server: None,
+            sound: false,
+            video: None,
+            fps: 1,
+            effort: Effort::Light,
+            hardware: false,
+            started: Instant::now(),
+            streaming: false,
+            preview_due: None,
+            thumbnail: None,
+            lost: None,
+            reopen: false,
+            requested: None,
+            previewed: None,
+            window: None,
+            blur: false,
+            cursor: true,
+            recapture: false,
+            media: None,
+        };
+        controls
+            .send(quality_control(StreamQuality {
+                fps: 60,
+                ..StreamQuality::default()
+            }))
+            .unwrap();
+        sink.check_blank(&mut |_| {}).unwrap();
+        assert_eq!(sink.fps, 1);
+        assert!(!sink.reopen);
+        assert_eq!(sink.requested, None);
     }
 
     #[test]

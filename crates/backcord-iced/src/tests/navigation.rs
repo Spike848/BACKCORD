@@ -1182,6 +1182,11 @@ fn the_sidebars_header_ends_level_with_the_conversations() {
     let (mut app, _folder) = preview();
     for theme in &backcord_core::theme::BUILT_IN {
         assert!(app.choose_theme(theme.id), "{}", theme.id);
+        // Terminal's boxes have no header line to run on, and the era
+        // themes' wallpaper shows through theirs.
+        if crate::terminal::on(&app.theme) || crate::theme_kits::Kit::of(theme.id).is_some() {
+            continue;
+        }
         let mut ui =
             iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
         let (width, height, rgba) = super::drawn(&mut ui);

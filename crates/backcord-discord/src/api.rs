@@ -1277,6 +1277,13 @@ impl Api {
         .await
     }
 
+    /// The servers this account is in, as partial servers with their
+    /// features.
+    pub async fn own_guilds(&self) -> Result<Value> {
+        self.json(self.request(Method::GET, "/users/@me/guilds"))
+            .await
+    }
+
     /// The account as Discord's account settings read it: with its email,
     /// phone, age group and two-factor methods.
     pub async fn current_user(&self) -> Result<Value> {

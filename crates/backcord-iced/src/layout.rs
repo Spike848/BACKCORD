@@ -1084,6 +1084,20 @@ pub struct Prefs {
     pub context_larp: Option<bool>,
     pub larpcord_profiles: std::collections::BTreeMap<String, crate::larpcord::Larp>,
     pub larpcord_saved: Vec<crate::larpcord::Saved>,
+    /// Summon Henchmen: the saved accounts unticked in its button's menu,
+    /// left out of the summons, by id.
+    pub henchmen_skip: Vec<String>,
+    /// Summon Henchmen: they stay in the channel once the person leaves
+    /// voice, ticked in its button's menu; off, they leave with them.
+    pub henchmen_stay: bool,
+    /// Summon Henchmen: they show their camera on, filming nothing.
+    pub henchmen_camera: bool,
+    /// Summon Henchmen: they go live with a 2 by 2 black picture at one
+    /// frame a second.
+    pub henchmen_live: bool,
+    /// Summon Henchmen: each keeps the Auto Voice Status in a channel of
+    /// its own.
+    pub henchmen_voice_status: bool,
     /// Backy Scanner's Send Trail (`backy.rs`): Record what I send, off
     /// unless turned on; the purge's target, by its place in
     /// `send_trail::Target::ALL` (all unless chosen); Protect all DMs, off

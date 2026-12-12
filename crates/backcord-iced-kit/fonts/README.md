@@ -25,6 +25,25 @@ at commit `a60a77e14f28abd4ef243a1b5dfc48df0cec5205` (SHA-256
 "Copyright 2022 The Figtree Project Authors", the SIL Open Font License 1.1,
 are preserved in [LICENSE-OFL-Figtree.txt](LICENSE-OFL-Figtree.txt).
 
+## The era themes' faces
+
+Four themes draw the window's text in a face of their own, each an
+unmodified file under the SIL Open Font License 1.1, its licence beside it:
+
+- Y2K: Pixelify Sans (`PixelifySans[wght].ttf`), from
+  [Google Fonts](https://github.com/google/fonts/tree/main/ofl/pixelifysans),
+  [LICENSE-OFL-PixelifySans.txt](LICENSE-OFL-PixelifySans.txt).
+- Frutiger Aero: Open Sans (`OpenSans[wdth,wght].ttf`), from
+  [Google Fonts](https://github.com/google/fonts/tree/main/ofl/opensans),
+  [LICENSE-OFL-OpenSans.txt](LICENSE-OFL-OpenSans.txt).
+- Windows XP: PT Sans (`PTSans-Regular.ttf`, `PTSans-Bold.ttf`), from
+  [Google Fonts](https://github.com/google/fonts/tree/main/ofl/ptsans),
+  [LICENSE-OFL-PTSans.txt](LICENSE-OFL-PTSans.txt), in place of Tahoma.
+- Windows 7: Selawik (`Selawik-selawk.ttf`, `-selawksb`, `-selawkb`),
+  Microsoft's open stand-in for Segoe UI, from its
+  [1.01 release](https://github.com/microsoft/Selawik/releases/tag/1.01),
+  [LICENSE-OFL-Selawik.txt](LICENSE-OFL-Selawik.txt).
+
 No proprietary font files are bundled: Discord's gg sans and Windows' fonts aren't
 here, and the display name fonts below are Discord's copies of fonts under the SIL
 Open Font License.

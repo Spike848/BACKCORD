@@ -76,6 +76,10 @@ pub enum Layer {
     Mq5Compare,
     /// LarpCord's panel (`larpcord.rs`).
     LarpCord,
+    /// Identity's dialog (`identity.rs`).
+    Identity,
+    /// A henchman's Edit Profile (`henchman_profile.rs`).
+    HenchProfile,
     /// Backy activity's popout, the title bar's clock's (`backy.rs`).
     BackyActivity,
     /// The "mq8b" plug-ins' dialog: Channel Statistics, Conversation
@@ -143,7 +147,7 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 75] = [
+const LAYERS: [Layer; 77] = [
     Layer::TtsPanel,
     // Over Schedule Message and Forward To, which it may ask about.
     Layer::Sendguard,
@@ -177,6 +181,8 @@ const LAYERS: [Layer; 75] = [
     Layer::Mq3,
     Layer::Mq5Compare,
     Layer::LarpCord,
+    Layer::Identity,
+    Layer::HenchProfile,
     Layer::BackyActivity,
     Layer::Mq8b,
     Layer::Mr3,
@@ -320,6 +326,8 @@ impl Layer {
                 | Layer::Mq3
                 | Layer::Mq5Compare
                 | Layer::LarpCord
+                | Layer::Identity
+                | Layer::HenchProfile
                 | Layer::BackyActivity
                 | Layer::Mq8b
                 | Layer::Mr3
@@ -443,6 +451,8 @@ impl Layer {
                 | Layer::Mq3
                 | Layer::Mq5Compare
                 | Layer::LarpCord
+                | Layer::Identity
+                | Layer::HenchProfile
                 | Layer::Mq8b
                 | Layer::Mr3
                 | Layer::SecretChat
@@ -495,6 +505,8 @@ impl App {
             Layer::Mq3 => crate::mq3::open(&self.mq3),
             Layer::Mq5Compare => crate::mq5_compare::open(&self.mq5.compare),
             Layer::LarpCord => crate::larpcord::open(&self.larpcord),
+            Layer::Identity => crate::identity::open(&self.identity),
+            Layer::HenchProfile => crate::henchman_profile::open(self),
             Layer::BackyActivity => self.backy_activity,
             Layer::Mq8b => crate::mq8b::open(&self.mq8b),
             Layer::Mr3 => crate::mr3::open(&self.mr3),
@@ -884,6 +896,10 @@ impl App {
             Layer::Mq3 => crate::mq3::update(self, crate::mq3::Event::Close),
             Layer::Mq5Compare => crate::mq5::update(self, crate::mq5::Event::CompareClose),
             Layer::LarpCord => crate::larpcord::update(self, crate::larpcord::Event::Close),
+            Layer::Identity => crate::identity::update(self, crate::identity::Event::Close),
+            Layer::HenchProfile => {
+                crate::henchman_profile::update(self, crate::henchman_profile::Event::Close)
+            }
             Layer::BackyActivity => crate::backy::popout(self, crate::backy::Popout::Close),
             Layer::Mq8b => crate::mq8b::update(self, crate::mq8b::Event::Close),
             Layer::Mr3 => crate::mr3::update(self, crate::mr3::Event::Close),

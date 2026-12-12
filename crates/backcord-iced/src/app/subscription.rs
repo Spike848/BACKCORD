@@ -123,6 +123,12 @@ impl App {
             subscriptions
                 .push(iced::time::every(Duration::from_secs(30)).map(|_| Message::AutoTheme));
         }
+        // An era theme's wallpaper being made: the window again now and then
+        // until it's there.
+        if crate::theme_kits::waiting(self) {
+            subscriptions
+                .push(iced::time::every(Duration::from_millis(100)).map(|_| Message::Nothing));
+        }
         // The status plug-ins' clock, while one needs it.
         if let Some(tick) = crate::status_plugins::subscription(self) {
             subscriptions.push(tick);
