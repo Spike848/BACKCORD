@@ -680,8 +680,9 @@ impl App {
                 .app_id()
                 .clone_into(&mut settings.platform_specific.application_id);
         }
-        // Window Material's backdrop shows through a see-through window.
-        settings.transparent = crate::mq10::transparent(&self.layout.prefs);
+        // Window Material's or Black Glass's backdrop shows through a
+        // see-through window.
+        settings.transparent = crate::mq10::transparent(self);
         crate::chatwin::window_settings(&mut settings);
         settings
     }

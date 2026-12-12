@@ -456,6 +456,53 @@ pub const FROST_BLUE: Theme = Theme {
     ..DARK_ADDED
 };
 
+/// Black Glass: near-black grounds with a cold blue undertone, frosted
+/// over the desktop on Windows (`mq10.rs` makes the window see-through
+/// for it), pale steel text and an icy blue accent. Its inks are bright
+/// enough to read on its grounds made glass over a light desktop.
+pub const BLACK_GLASS: Theme = Theme {
+    dark: true,
+    rail: rgb(0x05070c),
+    sidebar: rgb(0x0a0e15),
+    panel: rgb(0x0d121a),
+    chat: rgb(0x080b11),
+    stage: rgb(0x070a10),
+    raised: rgb(0x141a24),
+    field: rgb(0x0e131b),
+    sunken: rgb(0x030509),
+    hover: rgb(0x18202c),
+    active: rgb(0x1c2a3c),
+    row_hover: rgb(0x121924),
+    line: rgb(0x1c2430),
+    edge: rgb(0x151c26),
+    outline: rgb(0x2b3a4d),
+    outline_chat: rgb(0x1c2430),
+    outline_field: rgb(0x2b3a4d),
+    text: rgb(0xedf3fa),
+    secondary: rgb(0xb4c2d3),
+    muted: rgb(0x8494a8),
+    faint: rgb(0x5a687a),
+    accent: rgb(0x7fc6ee),
+    accent_hover: rgb(0xa8dbf7),
+    on_accent: rgb(0x061420),
+    accent_soft: rgba(0x7fc6ee26),
+    danger: rgb(0xef5466),
+    danger_hover: rgb(0xff7a88),
+    on_danger: rgb(0xffffff),
+    live: rgb(0x63d9f5),
+    loud: rgb(0xbfeeff),
+    link: rgb(0x8fd0ff),
+    button_default: rgb(0x0e131b),
+    button_default_hover: rgb(0x1d2836),
+    overlay: rgb(0xffffff),
+    shimmer: rgba(0xffffff10),
+    reply_spine: rgb(0x5a687a),
+    tooltip: rgb(0x0b0f16),
+    avatar: rgb(0x18202c),
+    mention: rgb(0x8fd0ff),
+    ..DARK_ADDED
+};
+
 /// The colours added since the first themes, as a dark theme has them
 /// (Discord's: the gold of a message that mentions you, the blurple of the
 /// one a reply answers, its status colours, GitHub's code colours), for
@@ -913,7 +960,7 @@ pub struct BuiltIn {
 
 /// The themes BACKCORD comes with, BACKDOOR first: the one shown when a
 /// layout chose none.
-pub const BUILT_IN: [BuiltIn; 11] = [
+pub const BUILT_IN: [BuiltIn; 12] = [
     BuiltIn {
         id: "backdoor",
         name: "BACKDOOR",
@@ -994,6 +1041,13 @@ pub const BUILT_IN: [BuiltIn; 11] = [
         description: "Dark blue glass over streaks of light, glassy emoji.",
         theme: WINDOWS_7,
         look: glowing(35),
+    },
+    BuiltIn {
+        id: "black-glass",
+        name: "Black Glass",
+        description: "Near-black frosted glass over your desktop, with an icy blue accent.",
+        theme: BLACK_GLASS,
+        look: glowing(40),
     },
 ];
 
@@ -1380,7 +1434,8 @@ mod tests {
                 "y2k",
                 "frutiger-aero",
                 "windows-xp",
-                "windows-7"
+                "windows-7",
+                "black-glass"
             ]
         );
         assert_eq!(chosen(None, &[]), ("backdoor", BACKDOOR));
@@ -1512,6 +1567,31 @@ mod tests {
             ("frost-blue", "loud") => "#9ee8ff",
             _ => return None,
         })
+    }
+
+    /// Black Glass is built in and chosen by its id: dark, its grounds
+    /// near-black with a cold blue undertone, its accent icy.
+    #[test]
+    fn black_glass_is_a_cold_near_black() {
+        let built_in = find("black-glass").expect("built in");
+        assert_eq!(built_in.name, "Black Glass");
+        assert_eq!(
+            chosen(Some("black-glass"), &[]),
+            ("black-glass", BLACK_GLASS)
+        );
+        assert!(built_in.theme.dark);
+        for ground in [
+            BLACK_GLASS.rail,
+            BLACK_GLASS.sidebar,
+            BLACK_GLASS.panel,
+            BLACK_GLASS.chat,
+            BLACK_GLASS.stage,
+        ] {
+            let (r, b) = (ground.red(), ground.blue());
+            assert!(b < 0x20 && b > r, "{} is a cold near-black", hex(ground));
+        }
+        let accent = BLACK_GLASS.accent;
+        assert!(accent.blue() > accent.red() + 60, "{} is icy", hex(accent));
     }
 
     /// Every built-in theme has round corners and avatars, BACKCORD's 100:

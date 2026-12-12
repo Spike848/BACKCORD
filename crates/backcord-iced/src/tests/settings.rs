@@ -120,6 +120,27 @@ fn the_discord_theme_takes_phoenixs_face() {
     assert_eq!(face(), UiFace::DmSans);
 }
 
+/// Black Glass is chosen as any theme; in a window not made see-through
+/// (the tests', as on Linux) it's its palette, opaque, and Appearance asks
+/// for no restart.
+#[test]
+fn black_glass_in_a_solid_window_is_opaque() {
+    let (mut app, _folder) = preview();
+    assert!(app.choose_theme("black-glass"));
+    assert_eq!(app.themes.chosen_id(), "black-glass");
+    let shown = crate::themes::theme("black-glass", &backcord_core::theme::BLACK_GLASS);
+    for (ground, was) in [(app.theme.chat, shown.chat), (app.theme.rail, shown.rail)] {
+        assert_eq!(ground, was);
+        assert!((ground.a - 1.0).abs() < f32::EPSILON);
+    }
+    assert_eq!(crate::mq10::clear_ground(&app), None);
+    open(&mut app, Section::Appearance);
+    assert!(!shows(
+        &app,
+        "Black Glass lets your desktop show through once BACKCORD restarts; until then it's drawn solid."
+    ));
+}
+
 #[test]
 fn a_built_in_theme_brings_the_rest_of_themes_back() {
     let _corners = super::CORNERS_LOCK

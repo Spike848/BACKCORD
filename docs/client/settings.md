@@ -953,6 +953,18 @@ in order.
   memory only, its first characters shown, with Copy and Use in Bot
   Manager (into the bot form's environment as `DISCORD_TOKEN`).
 
+### Window Material
+
+Window Material (Plugins, `pages/mq10_plugins.rs`, the window's part in
+`mq10.rs`) makes the window see-through on Windows 11 and asks the
+desktop for Mica, Acrylic or Tabbed under it, its grounds as solid as
+GROUNDS says. The window is made see-through as BACKCORD starts, so
+turning it on or off or changing the material takes a restart; the
+grounds follow at once. The Black Glass theme takes the same path with
+Acrylic while Window Material is off (see
+[Black Glass](../themes.md#black-glass)); while it's on, its own choice
+wins.
+
 ### The "mr3" plugins
 
 `pages/mr3_plugins.rs` holds five cards, each off unless turned on, kept in

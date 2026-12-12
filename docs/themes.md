@@ -32,6 +32,7 @@ for any it doesn't name, its base now `backdoor`. The window-control command
 | Premium Gold | `premium-gold` | satin gold | gold `#f2c14e`, amber `#e8902a` | 30 |
 | Frost Blue | `frost-blue` | ice blue | icy cyan `#4fd8ff`, pale ice `#9ee8ff` | 45 |
 | Terminal | `terminal` | light grey `#eeeeee` (dark text) | green `#00ff00`, orange `#ff8700` | 0 |
+| Black Glass | `black-glass` | icy blue `#7fc6ee` | icy cyan `#63d9f5`, pale ice `#bfeeff` | 40 |
 
 Terminal follows endcord's default theme (its xterm-256 colours) and is the
 one built-in theme with square corners and avatars (`Look` 0) and the
@@ -44,7 +45,8 @@ built-in one in English and Italian; a longer one is cut at the card's
 bottom, never past its border. `live` is
 the colour of the rings and tiles of those speaking and their neon glow,
 the connected call, the online dot and other marks of success; `loud`
-the voice meter's loud part. The last four are BACKCORD Spark's presets:
+the voice meter's loud part. Inferno Red, Cyberpunk Purple, Premium Gold
+and Frost Blue are BACKCORD Spark's presets:
 their colours and settings are those of
 `testing/fixtures/backcord_spark_4_themes.json`, which a test checks the
 constants against, but for `live` and `loud`, which the file gives in
@@ -537,3 +539,32 @@ The Windows XP and Windows 7 wallpapers are Microsoft's, carried as a
 tribute and credited in `assets/wallpapers/CREDITS.md`; without them the
 themes paint their own. Selawik is Microsoft's own open font, under the
 OFL.
+
+## Black Glass
+
+Black Glass (`black-glass`, `theme::BLACK_GLASS`) is cold and dark in
+the spirit of frosted-glass Discord themes: near-black grounds with a blue
+undertone (rail `#05070c`, channel list `#0a0e15`, side panels
+`#0d121a`, chat `#080b11`), near-white text `#edf3fa`, blue-grey
+secondary `#b4c2d3` and muted `#8494a8` text, and an icy blue accent
+`#7fc6ee`. Its palette is its own.
+
+On Windows 11 its window is glass over the desktop, through Window
+Material's path (`crates/backcord-iced/src/mq10.rs`): with the theme
+chosen as BACKCORD starts, the window is made see-through and asks for
+Acrylic, the blur of what's behind it, in dark mode. A black veil at 30%
+lies over the backdrop, so a bright desktop can't wash the text out, and
+the grounds over it are glass: rail and channel list 72% solid, side
+panels 78%, chat 66%, a call's stage 80%. Menus, popups, tooltips, fields
+and dialogs stay solid. Over the veil, text and secondary text keep
+WCAG AA (4.5:1) on every ground over a white desktop, and muted text over
+a mid-grey one; a test checks it. While Window Material is on, its own
+material and grounds win. A custom theme copied from Black Glass (its
+`base`) is glass too.
+
+The window is made see-through only as it's made, so Black Glass chosen
+in a window made solid shows its palette opaque, and Appearance says that
+a restart makes it see-through, with Restart BACKCORD under the themes. On
+other systems, and in a window made solid, it's always opaque. A
+background picture chosen in Appearance covers the desktop: the grounds
+are then glass over the picture, as in any theme.

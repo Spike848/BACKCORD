@@ -1012,13 +1012,30 @@ impl<'a> Page<'a> {
         };
         if settings.section() == super::Section::Appearance {
             let tr = backcord_iced_kit::i18n::tr;
+            let mut chooser = vec![theme_buttons.into(), tiles];
+            // Black Glass chosen in a window made solid: drawn solid until
+            // a restart makes the window see-through (`mq10.rs`).
+            if crate::mq10::glass_needs_restart(self.cx.themes) {
+                chooser.push(form::note(
+                    theme,
+                    tr("Black Glass lets your desktop show through once BACKCORD restarts; until then it's drawn solid."),
+                ));
+                chooser.push(form::buttons([action(
+                    theme,
+                    tr("Restart BACKCORD"),
+                    Kind::Plain,
+                    Some(Message::Settings(SettingsEvent::Restart)),
+                )
+                .small()
+                .into()]));
+            }
             let mut parts = vec![form::title(theme, tr("Themes"))];
             parts.extend([
                 self.section(
                     tr("Theme"),
                     tr("Choose a look. A built-in theme also puts the settings below back as it was made."),
                     None,
-                    vec![theme_buttons.into(), tiles],
+                    chooser,
                     None,
                 ),
                 self.quick_colours(),

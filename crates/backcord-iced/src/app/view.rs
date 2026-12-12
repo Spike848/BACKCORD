@@ -656,10 +656,11 @@ impl App {
                 text_color: self.theme.text,
             };
         }
-        // Window Material's backdrop shows where nothing is drawn.
-        if crate::mq10::clear_window(self) {
+        // Window Material's or Black Glass's backdrop shows where nothing
+        // is drawn, through Black Glass's veil.
+        if let Some(ground) = crate::mq10::clear_ground(self) {
             return iced::theme::Style {
-                background_color: iced::Color::TRANSPARENT,
+                background_color: ground,
                 text_color: self.theme.text,
             };
         }
