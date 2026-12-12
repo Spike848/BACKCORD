@@ -216,7 +216,17 @@ pub(super) fn embed<'a>(
     }
     // Discord's dark card has a 1px line round it, in a step above its
     // ground, that its bar covers on the left.
-    let (bar_ink, ground, line) = (embed.color.map_or(theme.edge, hex), theme.sidebar, None);
+    let (bar_ink, ground, line) = (
+        embed.color.map_or(theme.edge, hex),
+        crate::mq10::glass_card(theme, theme.sidebar),
+        None,
+    );
+    // Under Black Glass the card's glass is laid once, not again round it.
+    let edge_ground = if crate::mq10::is_glass(theme) {
+        Color::TRANSPARENT
+    } else {
+        ground
+    };
     let inset = if line.is_some() { 1.0 } else { 0.0 };
     let body = container(
         container(beside)
@@ -235,7 +245,7 @@ pub(super) fn embed<'a>(
         left: 0.0,
     });
     let shown = row![controls::bar(bar_ink, EMBED_BAR, Length::Fill), body].height(Length::Shrink);
-    let edge = line.unwrap_or(ground);
+    let edge = line.unwrap_or(edge_ground);
     let card: Element<'a, Message> = container(shown)
         .max_width(EMBED_WIDTH)
         .clip(true)

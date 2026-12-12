@@ -620,7 +620,7 @@ pub fn file_card<'a>(
             .into(),
         None => card.into(),
     };
-    let ground = theme.sidebar;
+    let ground = crate::mq10::glass_card(theme, theme.sidebar);
     let edge = if warning.is_some() {
         theme.danger
     } else {

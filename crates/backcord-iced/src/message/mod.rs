@@ -1524,7 +1524,11 @@ fn thread_chip<'a>(ctx: crate::ctx::Ctx<'a>, thread: &'a chat::ThreadLink) -> El
     ]
     .spacing(10)
     .align_y(Alignment::Center);
-    let (rest, lit, edge) = (theme.sidebar, theme.hover, theme.edge);
+    let (rest, lit, edge) = (
+        crate::mq10::glass_card(theme, theme.sidebar),
+        theme.hover,
+        theme.edge,
+    );
     let chip = button(face)
         .padding([8, 12])
         .on_press(Message::Thread(crate::thread::Event::Open(

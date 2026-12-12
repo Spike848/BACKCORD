@@ -127,7 +127,7 @@ pub(super) fn activity_card<'a>(
         .align_y(Alignment::Center)
         .into(),
     };
-    let ground = theme.sidebar;
+    let ground = crate::mq10::glass_card(theme, theme.sidebar);
     container(
         container(row![
             // Holds the card at least ACTIVITY_CARD tall, as estimated.

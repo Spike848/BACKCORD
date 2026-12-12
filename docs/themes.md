@@ -578,7 +578,13 @@ buttons at 6%. Text stays solid. Settings, a server's or a channel's
 settings and a call over the whole window are glass too: while one is
 open the window under it is hidden (its state kept) and the screen drawn
 in the glass theme. Menus, popups, tooltips and dialogs over the window
-stay solid. A profile in its owner's own colours keeps them.
+stay solid. Cards in the chat and panels (link and video embeds, files,
+invites, activities, polls, forwarded messages, code blocks) take the
+cards' tint, laid once (`mq10::glass_card`); pictures and video stay
+solid. A profile in the window (the panel beside a DM) is on the cards'
+glass, its owner's profile colours left out; its banner's colour, where
+it has no picture, at most 35% solid (`mq10::glass_banner`); its banner
+picture, avatar, decoration and frame stay. A profile card that opens over the window keeps them.
 
 Appearance, while Black Glass or a copy of it is the theme, has **Glass
 opacity** (5–95%, 73% unless set; it sets the veil and scales the tints

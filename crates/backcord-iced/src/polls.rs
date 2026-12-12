@@ -353,7 +353,7 @@ fn card<'a>(
             .padding(16)
             .max_width(WIDTH)
             .style({
-                let (ground, line) = (theme.sidebar, theme.line);
+                let (ground, line) = (crate::mq10::glass_card(theme, theme.sidebar), theme.line);
                 move |_| crate::style::outlined(ground, line, 8.0)
             }),
     )

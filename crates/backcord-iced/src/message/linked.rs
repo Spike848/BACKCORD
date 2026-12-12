@@ -178,7 +178,11 @@ fn found_card<'a>(
     if let Some(place) = place_name(ctx.state, link) {
         words = words.push(elide(place).size(12).color(theme.muted));
     }
-    let (rest, lit, edge) = (theme.sidebar, theme.hover, theme.line);
+    let (rest, lit, edge) = (
+        crate::mq10::glass_card(theme, theme.sidebar),
+        theme.hover,
+        theme.line,
+    );
     button(container(words).padding(12))
         .padding(0)
         .width(Length::Fill)
@@ -201,7 +205,7 @@ fn unavailable<'a>(ctx: crate::ctx::Ctx<'a>, link: &MessageLink) -> Element<'a, 
     if let Some(place) = place_name(ctx.state, link) {
         words = words.push(elide(place).size(12).color(theme.faint));
     }
-    let ground = theme.sidebar;
+    let ground = crate::mq10::glass_card(theme, theme.sidebar);
     container(words)
         .padding(12)
         .width(Length::Fill)
@@ -216,7 +220,7 @@ fn loading<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         let ground = theme.hover;
         container(Space::new().width(width).height(height)).style(move |_| rounded(ground, radius))
     };
-    let ground = theme.sidebar;
+    let ground = crate::mq10::glass_card(theme, theme.sidebar);
     container(
         column![
             row![blank(AVATAR, AVATAR, AVATAR / 2.0), blank(120.0, 14.0, 7.0)]

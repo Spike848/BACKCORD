@@ -880,6 +880,48 @@ pub fn glass_header() -> Color {
     }
 }
 
+/// Whether `theme` is Black Glass's glass, as the window's own parts
+/// take it: what opens over the window takes its solid theme.
+pub fn is_glass(theme: &Theme) -> bool {
+    GLASS_ON.load(Ordering::Relaxed) && theme.chat.a <= f32::EPSILON
+}
+
+/// A card's ground in the chat or a panel (an embed, a file, an invite,
+/// a poll, a code block, a forwarded message): `colour`, or under Black
+/// Glass its cards' tint, so cards laid in a list or one on another stay
+/// glass.
+pub fn glass_card(theme: &Theme, colour: Color) -> Color {
+    if is_glass(theme) {
+        theme.raised
+    } else {
+        colour
+    }
+}
+
+/// How much of a profile's banner colour Black Glass keeps where the
+/// banner has no picture: enough to tell the colour, the desktop still
+/// showing through it.
+pub const GLASS_BANNER: f32 = 0.35;
+
+/// A profile banner's colour in the window as Black Glass shows it: at
+/// most [`GLASS_BANNER`] solid; as it is otherwise. The picture over it
+/// stays solid.
+pub fn glass_banner(theme: &Theme, colour: Color) -> Color {
+    if is_glass(theme) {
+        banner_through(colour)
+    } else {
+        colour
+    }
+}
+
+/// `colour` at most [`GLASS_BANNER`] solid.
+fn banner_through(colour: Color) -> Color {
+    Color {
+        a: colour.a.min(GLASS_BANNER),
+        ..colour
+    }
+}
+
 /// A call tile's own colour (their avatar's or profile's) as Black Glass
 /// shows it: darkened and see-through, so the desktop shows through the
 /// stage; as it is otherwise. Video stays solid.
@@ -1557,6 +1599,21 @@ mod tests {
     /// `#2c2c2c` (it's more: its luminosity layer is 96% solid): text keeps
     /// AA over a white, grey or black desktop, secondary text 3:1. Every
     /// ratio is printed (`--nocapture`); muted text is only printed.
+    #[test]
+    fn a_banners_colour_lets_the_desktop_through_and_keeps_its_hue() {
+        let black = banner_through(Color::BLACK);
+        assert!((black.a - GLASS_BANNER).abs() < f32::EPSILON);
+        let red = banner_through(Color::from_rgb(0.9, 0.1, 0.1));
+        assert_eq!((red.r, red.g, red.b), (0.9, 0.1, 0.1));
+        // Fainter already, it stays as it is.
+        let faint = Color::from_rgba(0.2, 0.3, 0.4, 0.1);
+        assert_eq!(banner_through(faint), faint);
+        // A solid theme's banner is untouched.
+        let solid = crate::themes::theme(GLASS_THEME, &backcord_core::theme::BLACK_GLASS);
+        assert!(solid.chat.a > 0.5);
+        assert_eq!(glass_banner(&solid, Color::BLACK), Color::BLACK);
+    }
+
     #[test]
     fn glass_text_reads_over_any_desktop() {
         fn channel(c: f32) -> f32 {

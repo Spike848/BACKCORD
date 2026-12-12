@@ -101,7 +101,7 @@ pub(super) fn game_invite_card<'a>(
             .then(|| Message::Timeline(crate::timeline::Event::JoinGame(invite.clone())));
         line = line.push(action(theme, label, kind, press));
     }
-    let ground = theme.sidebar;
+    let ground = crate::mq10::glass_card(theme, theme.sidebar);
     container(
         container(row![
             // Holds the card at least GAME_INVITE_CARD tall, as estimated.
