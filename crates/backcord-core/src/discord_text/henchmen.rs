@@ -127,6 +127,75 @@ impl Henchmen {
         }
     }
 
+    /// "React with all": each of `accounts` signs in with its saved login,
+    /// over REST alone, and adds or takes back `found`'s reactions (the
+    /// message's id, and its reactions as Discord's API takes them) in the
+    /// chat `room`, every account at once
+    /// (`backcord_discord::hench_react`). Those that can't see the chat
+    /// are skipped; the answer counts those that reacted.
+    pub(super) fn react(
+        accounts: Vec<String>,
+        room: &str,
+        found: Option<(String, Vec<String>)>,
+        add: bool,
+        events: &UnboundedSender<Event>,
+    ) {
+        let asked = u32::try_from(accounts.len()).unwrap_or(u32::MAX);
+        let answer = move |reacted: u32, emojis: usize| {
+            Event::Henchmen(HenchAnswer::Reacted {
+                add,
+                reacted,
+                accounts: asked,
+                emojis: u32::try_from(emojis).unwrap_or(u32::MAX),
+            })
+        };
+        let place = crate::discord::parse_room(room);
+        let (Some((guild, channel)), Some((message, emojis))) =
+            (place, found.filter(|(_, emojis)| !emojis.is_empty()))
+        else {
+            let _ = events.send(answer(0, 0));
+            return;
+        };
+        let guild: Option<Arc<str>> = (guild != crate::discord::DM_GUILD).then(|| guild.into());
+        let (channel, message): (Arc<str>, Arc<str>) = (channel.into(), message.into());
+        let emojis: Arc<[String]> = emojis.into();
+        let sent = events.clone();
+        tokio::spawn(async move {
+            let mut each = tokio::task::JoinSet::new();
+            for account in accounts {
+                let (guild, channel, message, emojis) = (
+                    guild.clone(),
+                    channel.clone(),
+                    message.clone(),
+                    emojis.clone(),
+                );
+                each.spawn(async move {
+                    let token = login(&account).await?;
+                    backcord_discord::hench_react::react_all(
+                        &token,
+                        guild.as_deref(),
+                        &channel,
+                        &message,
+                        &emojis,
+                        add,
+                    )
+                    .await
+                });
+            }
+            let mut reacted = 0;
+            while let Some(joined) = each.join_next().await {
+                match joined {
+                    Ok(Ok(Some(done))) if done.done > 0 => reacted += 1,
+                    Ok(Err(error)) => {
+                        tracing::warn!(error = format!("{error:#}"), "a henchman didn't react");
+                    }
+                    _ => {}
+                }
+            }
+            let _ = sent.send(answer(reacted, emojis.len()));
+        });
+    }
+
     pub(super) fn command(
         &mut self,
         ask: HenchAsk,
@@ -150,6 +219,13 @@ impl Henchmen {
                 control.parked = Some((guild.clone(), channel.clone()));
             }),
             HenchAsk::Recall => self.tell(None, |control| control.parked = None),
+            // The chat looks the message up first (`Chat::command`).
+            HenchAsk::React {
+                accounts,
+                room,
+                add,
+                ..
+            } => Self::react(accounts, &room, None, add, events),
             HenchAsk::VoiceStatus(wanted) => {
                 let wanted = wanted.map(channel_status);
                 self.tell(None, |control| control.status.clone_from(&wanted));

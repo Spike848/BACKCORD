@@ -13,6 +13,7 @@ pub use backcord_discord;
 
 pub mod application;
 mod audio_io;
+pub mod auto_purge;
 pub use audio_io::{
     Endpoint, Endpoints, Health, glitches, health, set_windows_effects, silence_audio,
     watch_devices, windows_effects,

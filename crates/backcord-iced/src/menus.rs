@@ -393,6 +393,13 @@ pub enum MenuAct {
     Mq7Sound,
     /// A row of the "mq8b" plug-ins', by its `key` (`mq8b::menu_act`).
     Mq8b,
+    /// Solo media's and Solo testo's rows, by their `key`
+    /// (`auto_purge::menu_act`).
+    AutoPurge,
+    /// Summon Henchmen's "react with all" and "take the reactions back",
+    /// on the menu's message.
+    HenchReact,
+    HenchUnreact,
     /// LarpCord's rows in a person's menu, by the row's `key`
     /// (`larpcord::menu_act`).
     LarpCord,
@@ -563,6 +570,44 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.sync()
         }
     }
+}
+
+/// Summon Henchmen's rows in a message's menu, while the plug-in is on: its
+/// henchmen react with all the message's reactions, or take them back. A
+/// Discord message with reactions, and saved accounts besides this one,
+/// or none listed yet: those are listed as it's chosen.
+pub(crate) fn hench_rows(app: &App, message: &backcord_core::chat::ChatMessage) -> Vec<MenuRow> {
+    let state = app.client.state();
+    let me = state.discord_user.as_deref().unwrap_or_default();
+    let others = state.saved_accounts.is_empty()
+        || state.saved_accounts.iter().any(|account| account.id != me);
+    let discord = state.room_of(&message.item).is_some_and(|room| {
+        backcord_core::network::Network::of(room) == backcord_core::network::Network::Discord
+    });
+    if !app.layout.prefs.summon_henchmen.unwrap_or(false)
+        || state.preview
+        || !discord
+        || !others
+        || message.reactions.is_empty()
+        || message.notice.is_some()
+    {
+        return Vec::new();
+    }
+    vec![
+        MenuRow {
+            separated: true,
+            ..MenuRow::new(
+                MenuAct::HenchReact,
+                backcord_iced_kit::i18n::tr("Henchmen: react with all"),
+                Icon::SmilePlus,
+            )
+        },
+        MenuRow::new(
+            MenuAct::HenchUnreact,
+            backcord_iced_kit::i18n::tr("Henchmen: take the reactions back"),
+            Icon::Trash,
+        ),
+    ]
 }
 
 /// Whether this account may add a reaction nobody added yet in row
@@ -1004,6 +1049,7 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
     rows.extend(crate::mp2_actions::message_rows(app, &message));
     rows.extend(crate::mq3::message_rows(app, &message));
     rows.extend(crate::mq9::message_rows(app, &message));
+    rows.extend(hench_rows(app, &message));
     // Context Larp: its joke actions on the author.
     if message.notice.is_none() {
         rows.extend(crate::larpcord::joke_rows(
@@ -1309,6 +1355,21 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
         }
         MenuAct::Mq7Sound => crate::mq7::menu_act(app, &row.key, focus),
         MenuAct::Mq8b => crate::mq8b::menu_act(app, &row.key, focus),
+        MenuAct::AutoPurge => crate::auto_purge::menu_act(app, &row.key, focus),
+        MenuAct::HenchReact | MenuAct::HenchUnreact => {
+            let Some(item) = menu.item.clone() else {
+                return focus;
+            };
+            app.client
+                .dispatch(backcord_core::application::Action::Henchmen(
+                    backcord_core::application::HenchInput::ReactAll {
+                        item,
+                        add: row.act == MenuAct::HenchReact,
+                        skip: app.layout.prefs.henchmen_skip.clone(),
+                    },
+                ));
+            Task::batch([focus, app.sync()])
+        }
         MenuAct::LarpCord => crate::larpcord::menu_act(app, &row.key, focus),
         MenuAct::PresenceLab => crate::backy::lab_menu_act(app, &row.key, focus),
         MenuAct::Stalk => crate::backy::stalk_menu_act(app, &row.key, focus),
@@ -1832,6 +1893,9 @@ pub fn act(
         | MenuAct::Mp3Label
         | MenuAct::Mq7Sound
         | MenuAct::Mq8b
+        | MenuAct::AutoPurge
+        | MenuAct::HenchReact
+        | MenuAct::HenchUnreact
         | MenuAct::LarpCord
         | MenuAct::PresenceLab
         | MenuAct::Stalk

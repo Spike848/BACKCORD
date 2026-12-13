@@ -1,10 +1,11 @@
 //! Summon Henchmen in the window (see `crate::henchmen`): the dock's
 //! button summons every other saved account into this account's voice
-//! channel, and dismisses them.
+//! channel, and dismisses them; a message's menu has them react with all
+//! its reactions, or take them back.
 
 use super::*;
 use crate::badge_farm::AltNote;
-use crate::henchmen::{HenchAnswer, HenchAsk, Henchman, ProfileEditing};
+use crate::henchmen::{HenchAnswer, HenchAsk, HenchReact, Henchman, ProfileEditing};
 
 /// What's done with Summon Henchmen.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +58,14 @@ pub enum HenchInput {
     ProfileRandom,
     SaveProfile,
     CloseProfile,
+    /// "React with all" on the message `item`: every henchman but those
+    /// in `skip` adds each of its reactions, or with `add` false takes
+    /// them back. They needn't be summoned.
+    ReactAll {
+        item: String,
+        add: bool,
+        skip: Vec<String>,
+    },
 }
 
 /// A part of a henchman's profile written in Edit Profile.
@@ -82,6 +91,17 @@ impl Application {
                 None => vec![],
             },
             HenchInput::List => self.dispatch(Action::LoadAccounts),
+            HenchInput::ReactAll { item, add, skip } => {
+                if self.state.preview {
+                    return vec![];
+                }
+                self.state.henchmen.reacting = Some(HenchReact { item, add, skip });
+                // The accounts are listed first, then they react.
+                if self.state.saved_accounts.is_empty() {
+                    return self.dispatch(Action::LoadAccounts);
+                }
+                self.henchmen_react()
+            }
             HenchInput::Media { camera, live } => {
                 self.state.henchmen.camera = camera;
                 self.state.henchmen.live = live;
@@ -387,8 +407,66 @@ impl Application {
         })
     }
 
+    /// "React with all", as asked: every saved account but this one and
+    /// those left out, at most [`crate::henchmen::MOST_HENCHMEN`].
+    pub(super) fn henchmen_react(&mut self) -> Vec<Effect> {
+        let Some(asked) = self.state.henchmen.reacting.take() else {
+            return vec![];
+        };
+        let Some(room) = self
+            .state
+            .room_of(&asked.item)
+            .filter(|room| Network::of(room) == Network::Discord)
+            .cloned()
+        else {
+            return vec![];
+        };
+        let me = self.state.discord_user.clone().unwrap_or_default();
+        let (picked, _) = crate::henchmen::chosen(
+            self.state
+                .saved_accounts
+                .iter()
+                .map(|account| account.id.as_str()),
+            &me,
+            &asked.skip,
+        );
+        if picked.is_empty() {
+            self.state.notice = Some(
+                "No henchmen yet: add your other accounts once with Switch Account.".to_owned(),
+            );
+            return vec![];
+        }
+        let accounts = picked.into_iter().map(str::to_owned).collect();
+        self.state.notice = Some(if asked.add {
+            "Henchmen are reacting…".to_owned()
+        } else {
+            "Henchmen are taking their reactions back…".to_owned()
+        });
+        ask(HenchAsk::React {
+            accounts,
+            room,
+            item: asked.item,
+            add: asked.add,
+        })
+    }
+
     pub(super) fn henchmen_answered(&mut self, answer: HenchAnswer) -> Vec<Effect> {
         let (summons, account, note) = match answer {
+            HenchAnswer::Reacted {
+                add,
+                reacted,
+                accounts,
+                emojis,
+            } => {
+                self.state.notice = Some(if emojis == 0 {
+                    "This message has no reactions for your henchmen to copy.".to_owned()
+                } else if add {
+                    format!("{reacted} of {accounts} henchmen reacted.")
+                } else {
+                    format!("{reacted} of {accounts} henchmen took their reactions back.")
+                });
+                return vec![];
+            }
             HenchAnswer::Status {
                 summons,
                 account,

@@ -152,6 +152,8 @@ pub enum Extra {
     Mq7(super::mq7_plugins::Mq7),
     /// One of the "mq8b" plug-ins' settings (`mq8b_plugins.rs`).
     Mq8b(super::mq8b_plugins::Mq8b),
+    /// Solo media's or Solo testo's settings (`purge_plugins.rs`).
+    AutoPurge(backcord_core::auto_purge::PurgeMode),
     /// One of the mq9 plugins' settings (`mq9_plugins.rs`).
     Mq9(super::mq9_plugins::Mq9),
     /// One of the look and access plug-ins' settings (`mq10_plugins.rs`).
@@ -976,6 +978,7 @@ impl PluginGroup {
             Pref::Mq6(super::mq6_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Mq7(super::mq7_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Mq8b(super::mq8b_plugins::Setting::On(plugin, _)) => plugin.group(),
+            Pref::AutoPurge(super::purge_plugins::Setting::On(..)) => PluginGroup::Reading,
             Pref::Mq9(super::mq9_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Mq10(super::mq10_plugins::Setting::On(plugin, _)) => plugin.group(),
             Pref::Mq11(super::mq11_plugins::Setting::On(plugin, _)) => plugin.group(),
@@ -1344,7 +1347,7 @@ impl<'a> Page<'a> {
             ),
             self.plugin(
                 tr("Summon Henchmen"),
-                tr("A button in Discord calls, beside the soundboard: your other saved accounts join your voice channel to keep you company, and a press again dismisses them. A right click chooses who comes, and whether they stay, show a camera or go live."),
+                tr("A button in Discord calls, beside the soundboard: your other saved accounts join your voice channel to keep you company, and a press again dismisses them. A right click chooses who comes, and whether they stay, show a camera or go live. In a message's menu they also react with all its reactions at once, or take them back."),
                 summon_henchmen,
                 Pref::SummonHenchmen(!summon_henchmen),
                 None,
@@ -2576,6 +2579,7 @@ impl<'a> Page<'a> {
         .chain(self.mq6_cards())
         .chain(self.mq7_cards())
         .chain(self.mq8b_cards())
+        .chain(self.purge_cards())
         .chain(self.mq9_cards())
         .chain(self.mq10_cards())
         .chain(self.mq11_cards())
@@ -3086,6 +3090,7 @@ impl<'a> Page<'a> {
             Extra::Mq6(plugin) => self.mq6_extra(plugin),
             Extra::Mq7(plugin) => self.mq7_extra(plugin),
             Extra::Mq8b(plugin) => self.mq8b_extra(plugin),
+            Extra::AutoPurge(mode) => self.purge_extra(mode),
             Extra::Mq9(plugin) => self.mq9_extra(plugin),
             Extra::Mq10(plugin) => self.mq10_extra(plugin),
             Extra::Mq11(plugin) => self.mq11_extra(plugin),

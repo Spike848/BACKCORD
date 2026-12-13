@@ -342,6 +342,20 @@ impl Chat {
                 self.quests.command(ask, &self.discord, events);
                 return;
             }
+            Command::Discord(DiscordCommand::Henchmen(crate::henchmen::HenchAsk::React {
+                accounts,
+                room,
+                item,
+                add,
+            })) => {
+                // The message's reactions, from the chat open with it.
+                let found = self
+                    .channels
+                    .shown_mut(&room)
+                    .and_then(|channel| channel.plain_reactions(&item));
+                henchmen::Henchmen::react(accounts, &room, found, add, events);
+                return;
+            }
             Command::Discord(DiscordCommand::Henchmen(ask)) => {
                 self.henchmen.command(ask, &self.discord, events);
                 return;

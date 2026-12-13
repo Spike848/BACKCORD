@@ -4891,6 +4891,21 @@ pub enum DiscordCommand {
     },
     /// Stop the selective purge going on, after the deletion going on.
     StopPurgeSent,
+    /// Solo media or Solo testo: one run over the chat `room` that
+    /// deletes what `mode` doesn't keep, reading only the messages after
+    /// `after` when there is one, others' messages too with `others`;
+    /// [`Event::AutoPurged`] follows with each one, and when it ends.
+    AutoPurge {
+        room: String,
+        mode: crate::auto_purge::PurgeMode,
+        after: Option<String>,
+        others: bool,
+    },
+    /// Stop the run going on in the chat `room`, after the deletion going
+    /// on.
+    StopAutoPurge {
+        room: String,
+    },
     /// Export Chat: fetch a channel's, DM's or group's history a page at a
     /// time and write it to a file; [`Event::ChatExported`] follows after
     /// each page, and when it ends. One goes at a time.
@@ -8190,6 +8205,19 @@ pub enum Event {
         place: String,
         deleted: u32,
         ended: bool,
+        error: Option<String>,
+    },
+    /// How a run of Solo media or Solo testo goes in the chat `room`: how
+    /// many messages it deleted so far, and once it `ended`, the newest
+    /// message it read, whether it read all it was to read, and why it
+    /// stopped early, if it did.
+    AutoPurged {
+        room: String,
+        mode: crate::auto_purge::PurgeMode,
+        deleted: u32,
+        ended: bool,
+        newest: Option<String>,
+        whole: bool,
         error: Option<String>,
     },
     /// How Backy Scanner's selective purge goes: how many of the messages

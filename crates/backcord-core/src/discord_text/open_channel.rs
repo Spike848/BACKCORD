@@ -697,6 +697,20 @@ impl OpenChannel {
     }
 
     /// The loaded message a timeline item of Discord's is.
+    /// Summon Henchmen's "react with all": the message `item`'s id and its
+    /// reactions as Discord's API takes them, those given only as super
+    /// reactions left out.
+    pub(super) fn plain_reactions(&self, item: &str) -> Option<(String, Vec<String>)> {
+        let message = self.sent_message(item)?;
+        let emojis = message
+            .reactions
+            .iter()
+            .filter(|reaction| reaction.count > 0)
+            .map(|reaction| reaction.emoji.clone())
+            .collect();
+        Some((message.id.clone(), emojis))
+    }
+
     fn sent_message(&self, item: &str) -> Option<&Message> {
         sent_id(item).and_then(|id| self.message(id.parse().unwrap_or_default()))
     }

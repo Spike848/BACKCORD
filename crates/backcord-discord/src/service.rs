@@ -402,6 +402,17 @@ pub struct Purged {
     pub skipped: u32,
 }
 
+/// What one run of [`Discord::purge_kind`] did: what it deleted and
+/// skipped, the newest message it read (the next run reads only those
+/// after it), and whether it read all it was to read rather than stopping
+/// early.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KindPurged {
+    pub done: Purged,
+    pub newest: Option<String>,
+    pub whole: bool,
+}
+
 /// The pause [`Discord::delete_own_messages`] takes after each deletion,
 /// beyond any wait Discord's limits ask for; the wait after a 429 or a
 /// failure of Discord's own; and how many of those, or of Discord's
@@ -2684,6 +2695,99 @@ impl Discord {
             progress(done, id, went);
         }
         Ok(done)
+    }
+
+    /// Solo media and Solo testo (`crate::purge_kind`): one run over the
+    /// chat `channel` that deletes the messages that don't fit what it
+    /// keeps, `keep`, as [`crate::purge_kind::due`] picks them, this
+    /// account's own and with `others` everyone's. Without `after` it
+    /// reads the whole history, newest first, a page of
+    /// [`crate::api::EXPORT_PAGE`] at a time, each page before the last
+    /// one's oldest; with `after`, the newest message an earlier run read,
+    /// only those after it, oldest pages first. Each deletion goes as
+    /// [`Discord::delete_listed_messages`]'s do, [`PURGE_GAP`] apart; a
+    /// 429 or a failure of Discord's own while reading waits and asks again,
+    /// up to [`PURGE_PATIENCE`] times in a row. `progress` hears the
+    /// count after each deletion, and `stop` ends it after the deletion
+    /// going on. Messages in a thread are the thread's channel's, so a run
+    /// over a channel never reaches them.
+    pub async fn purge_kind(
+        &self,
+        channel: &str,
+        keep: crate::purge_kind::Keep,
+        after: Option<&str>,
+        others: bool,
+        stop: &std::sync::atomic::AtomicBool,
+        progress: &(dyn Fn(Purged) + Send + Sync),
+    ) -> Result<KindPurged> {
+        use std::sync::atomic::Ordering;
+        let Some(me) = self.snapshots.borrow().user_id.clone() else {
+            bail!("BACKCORD doesn't know this account yet.");
+        };
+        let forward = after.is_some();
+        let mut cursor = after.map(str::to_owned);
+        let mut ran = KindPurged {
+            newest: after.map(str::to_owned),
+            ..KindPurged::default()
+        };
+        let mut waits = 0;
+        loop {
+            if stop.load(Ordering::Relaxed) {
+                return Ok(ran);
+            }
+            let page = match &cursor {
+                Some(id) if forward => self.api.messages(channel, Span::After(id)).await,
+                before => {
+                    self.api
+                        .messages_before(channel, before.as_deref(), crate::api::EXPORT_PAGE)
+                        .await
+                }
+            };
+            let page = match page {
+                Ok(page) => {
+                    waits = 0;
+                    page
+                }
+                Err(error) if slowed(&error) && waits < PURGE_PATIENCE => {
+                    waits += 1;
+                    tokio::time::sleep(PURGE_BACKOFF).await;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            let ids: Vec<u64> = page
+                .iter()
+                .filter_map(|message| message["id"].as_str()?.parse().ok())
+                .collect();
+            let (Some(oldest), Some(newest)) = (ids.iter().min(), ids.iter().max()) else {
+                ran.whole = true;
+                return Ok(ran);
+            };
+            let known = ran
+                .newest
+                .as_deref()
+                .and_then(|id| id.parse::<u64>().ok())
+                .unwrap_or(0);
+            if *newest > known {
+                ran.newest = Some(newest.to_string());
+            }
+            cursor = Some(if forward { newest } else { oldest }.to_string());
+            for message in &page {
+                if !crate::purge_kind::due(message, keep, &me, others) {
+                    continue;
+                }
+                let Some(id) = message["id"].as_str() else {
+                    continue;
+                };
+                match self.purge_message(channel, id, stop).await? {
+                    None => return Ok(ran),
+                    Some(true) => ran.done.deleted += 1,
+                    Some(false) => ran.done.skipped += 1,
+                }
+                progress(ran.done);
+                tokio::time::sleep(PURGE_GAP).await;
+            }
+        }
     }
 
     /// Deletes one message as a purge does: a 429 or a failure of

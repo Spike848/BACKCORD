@@ -510,6 +510,10 @@ fn place_menu(
     if !header {
         rows.extend(crate::mq8b::place_rows(app, id, server));
     }
+    // Solo media and Solo testo: a chat's menu, and a thread's More.
+    if !header && !server {
+        rows.extend(crate::auto_purge::rows(app, id));
+    }
     if rows.is_empty() {
         return Task::none();
     }

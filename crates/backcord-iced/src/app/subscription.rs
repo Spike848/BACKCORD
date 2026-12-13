@@ -345,6 +345,7 @@ impl App {
         subscriptions.extend(crate::app_lock::subscription(self));
         subscriptions.extend(crate::status_cycler::subscription(self));
         subscriptions.extend(crate::risky_tick::subscription(self));
+        subscriptions.extend(crate::auto_purge::subscription(self));
         subscriptions.extend(crate::composing::subscriptions(self));
         subscriptions.push(crate::keybinds::window_talk_keys());
         if self.call.grab.is_some() {

@@ -242,6 +242,8 @@ pub enum Message {
     StatusCycler(crate::status_cycler::Event),
     /// The risky plug-ins' tick; see `crate::risky_tick`.
     RiskyTick,
+    /// Solo media's and Solo testo's tick (`auto_purge.rs`).
+    AutoPurgeTick,
     /// Stalking's notices told (`backy/stalking.rs`).
     StalkingTick,
     /// The plug-ins for writing and messages (`composing.rs`).

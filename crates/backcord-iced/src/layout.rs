@@ -59,6 +59,10 @@ impl Default for MentionFilters {
 #[derive(Default, serde::Deserialize)]
 #[serde(default)]
 pub struct Layout {
+    /// The core's count of changes to Solo media's and Solo testo's chats
+    /// when they were last kept (`keep_uses`).
+    #[serde(skip)]
+    pub auto_purges_kept: u64,
     /// The version whose settings this person counts as having met, and
     /// the NEW settings they have looked at; see `backcord_core::new_tags`.
     pub first_version: Option<String>,
@@ -1409,6 +1413,12 @@ pub struct Prefs {
     /// settings as written, by key.
     pub mq8b_on: BTreeMap<String, bool>,
     pub mq8b_text: BTreeMap<String, String>,
+    /// Solo media and Solo testo (`settings/pages/purge_plugins.rs`):
+    /// on, and others' messages too, by key; each one's own time as
+    /// written; and the chats they run in, as the core has them.
+    pub auto_purge_on: BTreeMap<String, bool>,
+    pub auto_purge_text: BTreeMap<String, String>,
+    pub auto_purges: Vec<backcord_core::auto_purge::AutoPurgeChat>,
     /// The plugins of `settings/pages/mq9_plugins.rs`: on, and their
     /// settings as written, by key.
     pub mq9_on: BTreeMap<String, bool>,
@@ -1866,6 +1876,10 @@ impl Layout {
             Action::SpoofBadges(self.prefs.badge_spoofer()),
             Action::VoiceMessageVolume(self.audio_volume.unwrap_or(1.0)),
             Action::MuteVoiceMessages(self.audio_muted),
+            Action::AutoPurge(crate::settings::purge_plugins::input(&self.prefs)),
+            Action::AutoPurge(backcord_core::application::AutoPurgeInput::Restore(
+                self.prefs.auto_purges.clone(),
+            )),
         ]
     }
 }
@@ -1928,6 +1942,13 @@ impl Layout {
                 .map(|sticker| KeptSticker::of(sticker, 0))
                 .collect();
             store(root, "sticker_favorites", &self.sticker_favorites);
+        }
+        // Solo media's and Solo testo's chats, each time they change.
+        let purges = &app.state.auto_purge;
+        if purges.version != self.auto_purges_kept {
+            self.auto_purges_kept = purges.version;
+            self.prefs.auto_purges.clone_from(&purges.chats);
+            store(root, "auto_purges", &self.prefs.auto_purges);
         }
         // The preview's servers are no account's.
         if switched && !app.state.preview && app.state.account.is_some() {

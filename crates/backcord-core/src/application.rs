@@ -21,6 +21,7 @@ mod activity_panel;
 mod announcements;
 mod arrange;
 mod aside;
+mod auto_purge;
 mod backy;
 mod badge_directory;
 mod bookmarks;
@@ -117,6 +118,7 @@ mod threads;
 
 pub use announcements::{FollowAction, FollowDialog, FollowTarget, PublishAction, PublishDialog};
 pub use arrange::{Landing, MoveSync, ReorderAsk, ReorderRefusal};
+pub use auto_purge::AutoPurgeInput;
 pub use badge_directory::{BadgeDirectory, BadgesOpen};
 pub use badge_farm::{BadgeFarmState, FarmInput};
 pub use bookmarks::{Bookmarks, CustomReminder, ReminderAction, ReminderChoice};
@@ -821,6 +823,9 @@ pub struct AppState {
     pub deleting_all: Vec<DeletingAll>,
     /// Backy Scanner's selective purge going on, or the last one, ended.
     pub sent_purge: Option<SentPurge>,
+    /// Solo media and Solo testo: the chats asked for, and the plug-ins'
+    /// switches.
+    pub auto_purge: crate::auto_purge::AutoPurges,
     /// Clean Up Inactive Group DMs' dialog, while it's open.
     pub clean_up: Option<CleanUp>,
     /// Bulk Actions' dialog, while it's open.
@@ -3091,6 +3096,8 @@ pub enum Action {
     /// messages, by channel and message id, one at a time; or stop it.
     PurgeSent(Vec<(String, String)>),
     StopPurgeSent,
+    /// Solo media and Solo testo (`application/auto_purge.rs`).
+    AutoPurge(AutoPurgeInput),
     /// Something done in Clean Up Inactive Group DMs.
     CleanUp(CleanUpInput),
     /// Something done in Bulk Actions.
@@ -5769,6 +5776,7 @@ impl Application {
             Action::StopDeleteAll(place) => self.stop_delete_all(place),
             Action::PurgeSent(messages) => self.purge_sent(messages),
             Action::StopPurgeSent => self.stop_purge_sent(),
+            Action::AutoPurge(input) => self.auto_purge_input(input),
             Action::CleanUp(input) => self.clean_up(input),
             Action::MassActions(input) => self.mass_actions(input),
             Action::CopyExpressions(input) => self.copy_expressions(input),
@@ -7228,6 +7236,25 @@ impl Application {
                 ended,
                 error,
             } => self.purged_sent(deleted, skipped, ended, error),
+            Event::AutoPurged {
+                room,
+                mode,
+                deleted,
+                ended,
+                newest,
+                whole,
+                error,
+            } => self.auto_purged(
+                &room,
+                mode,
+                crate::auto_purge::RunReport {
+                    deleted,
+                    ended,
+                    newest,
+                    whole,
+                    error,
+                },
+            ),
             Event::ChatExported {
                 room,
                 messages,
@@ -7407,10 +7434,12 @@ impl Application {
             Event::DiscordUnlinked => return self.forget_discord(),
             Event::SavedAccounts(accounts) => {
                 self.state.saved_accounts = accounts;
-                // Summon Henchmen waited for them.
+                // Summon Henchmen and its "react with all" waited for them.
+                let mut effects = self.henchmen_react();
                 if self.state.henchmen.pending {
-                    return self.summon_henchmen();
+                    effects.extend(self.summon_henchmen());
                 }
+                return effects;
             }
             Event::AccountSwitched { restart } => {
                 self.reset();

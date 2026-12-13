@@ -1515,3 +1515,237 @@ fn clean_up_lists_every_group_when_asked() {
     app.dispatch(Action::CleanUp(CleanUpInput::Everyone(false)));
     assert_eq!(listed(&app), ["discord:@me:70"]);
 }
+
+/// Summon Henchmen's "react with all": every saved account but this one
+/// and those unticked reacts with the open message's reactions; asked
+/// before the accounts were listed, it waits for them; the answer says
+/// how many reacted.
+#[test]
+#[cfg(feature = "discord")]
+fn henchmen_react_with_all_once_the_accounts_are_listed() {
+    use crate::application::HenchInput;
+    use crate::chat::SavedAccount;
+    use crate::henchmen::{HenchAnswer, HenchAsk};
+    let mut app = discord_dms(vec![]);
+    app.state.discord_user = Some("1".into());
+    app.dispatch(Action::SelectRoom("discord:@me:30".into()));
+    let react = |app: &mut Application, add: bool| {
+        app.dispatch(Action::Henchmen(HenchInput::ReactAll {
+            item: "d:5".into(),
+            add,
+            skip: vec!["3".into()],
+        }))
+    };
+    let asked = |effects: &[Effect]| {
+        effects.iter().find_map(|effect| match effect {
+            Effect::Backend(Command::Discord(DiscordCommand::Henchmen(HenchAsk::React {
+                accounts,
+                room,
+                item,
+                add,
+            }))) => {
+                assert_eq!((room.as_str(), item.as_str()), ("discord:@me:30", "d:5"));
+                Some((accounts.clone(), *add))
+            }
+            _ => None,
+        })
+    };
+    // No accounts listed yet: they're listed first.
+    assert_eq!(asked(&react(&mut app, true)), None);
+    let saved = |id: &str| SavedAccount {
+        id: id.into(),
+        name: format!("alt {id}"),
+        avatar: None,
+    };
+    let effects = app.apply(Event::SavedAccounts(vec![
+        saved("1"),
+        saved("2"),
+        saved("3"),
+        saved("4"),
+    ]));
+    assert_eq!(
+        asked(&effects),
+        Some((vec!["2".to_owned(), "4".to_owned()], true)),
+        "not this account, nor the one unticked"
+    );
+    app.apply(Event::Henchmen(HenchAnswer::Reacted {
+        add: true,
+        reacted: 1,
+        accounts: 2,
+        emojis: 3,
+    }));
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("1 of 2 henchmen reacted.")
+    );
+    // Listed now, it goes at once; and takes them back.
+    assert_eq!(
+        asked(&react(&mut app, false)),
+        Some((vec!["2".to_owned(), "4".to_owned()], false))
+    );
+    app.apply(Event::Henchmen(HenchAnswer::Reacted {
+        add: false,
+        reacted: 0,
+        accounts: 2,
+        emojis: 0,
+    }));
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("This message has no reactions for your henchmen to copy.")
+    );
+    // Alone, there's no one to come.
+    app.state.saved_accounts = vec![saved("1")];
+    assert_eq!(asked(&react(&mut app, true)), None);
+    assert!(
+        app.state
+            .notice
+            .as_deref()
+            .unwrap()
+            .starts_with("No henchmen yet")
+    );
+}
+
+/// Solo media and Solo testo: a chat asked for runs at once, then each
+/// time it's due; the newest message a whole run read is kept for the
+/// next; choosing the other mode stops the run going on and reads the
+/// history again; Stop forgets the chat.
+#[test]
+#[cfg(feature = "discord")]
+fn solo_media_and_solo_testo_run_a_chat_on_schedule() {
+    use crate::application::AutoPurgeInput;
+    use crate::auto_purge::PurgeMode;
+    let mut app = discord_dms(vec![]);
+    let dm = "discord:@me:30".to_owned();
+    assert!(app.state.may_auto_purge(&dm));
+    let start = |app: &mut Application, mode: PurgeMode| {
+        app.dispatch(Action::AutoPurge(AutoPurgeInput::Start {
+            room: dm.clone(),
+            mode,
+            every_min: 5,
+        }))
+    };
+    let runs = |effects: &[Effect]| -> Vec<(String, PurgeMode, Option<String>, bool)> {
+        effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::Backend(Command::Discord(DiscordCommand::AutoPurge {
+                    room,
+                    mode,
+                    after,
+                    others,
+                })) => Some((room.clone(), *mode, after.clone(), *others)),
+                _ => None,
+            })
+            .collect()
+    };
+    // Off until its plug-in is on.
+    assert!(start(&mut app, PurgeMode::MediaOnly).is_empty());
+    app.dispatch(Action::AutoPurge(AutoPurgeInput::Plugins {
+        media_only: true,
+        text_only: true,
+        media_others: true,
+        text_others: false,
+    }));
+    let version = app.state.auto_purge.version;
+    assert_eq!(
+        runs(&start(&mut app, PurgeMode::MediaOnly)),
+        [(dm.clone(), PurgeMode::MediaOnly, None, false)],
+        "at once, the whole history, and never others' in a DM"
+    );
+    assert!(
+        app.state.auto_purge.version > version,
+        "the window keeps it"
+    );
+    assert!(runs(&app.dispatch(Action::AutoPurge(AutoPurgeInput::Tick))).is_empty());
+    let ended = |app: &mut Application, mode: PurgeMode, whole: bool| {
+        app.apply(Event::AutoPurged {
+            room: dm.clone(),
+            mode,
+            deleted: 2,
+            ended: true,
+            newest: Some("90".into()),
+            whole,
+            error: None,
+        })
+    };
+    ended(&mut app, PurgeMode::MediaOnly, true);
+    let chat = app.state.auto_purge.of(&dm).unwrap();
+    assert_eq!(chat.newest.as_deref(), Some("90"));
+    assert!(!chat.running);
+    assert!(
+        app.state
+            .notice
+            .as_deref()
+            .unwrap()
+            .contains("2 messages deleted")
+    );
+    // Not due for five minutes; then only what came after the newest.
+    let now = crate::clock::now_ms();
+    assert!(runs(&app.auto_purge_due(now)).is_empty());
+    assert_eq!(
+        runs(&app.auto_purge_due(now + 5 * 60_000 + 1_000)),
+        [(dm.clone(), PurgeMode::MediaOnly, Some("90".into()), false)]
+    );
+    // The other mode stops the run going on, and reads from the start
+    // once that run ended; a stopped run's newest isn't kept.
+    let effects = start(&mut app, PurgeMode::TextOnly);
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Discord(DiscordCommand::StopAutoPurge { room })) if *room == dm
+    )));
+    assert!(runs(&effects).is_empty(), "the stopped run ends first");
+    ended(&mut app, PurgeMode::MediaOnly, false);
+    let chat = app.state.auto_purge.of(&dm).unwrap();
+    assert_eq!(
+        (chat.mode, chat.newest.as_deref()),
+        (PurgeMode::TextOnly, None)
+    );
+    assert_eq!(
+        runs(&app.dispatch(Action::AutoPurge(AutoPurgeInput::Tick))),
+        [(dm.clone(), PurgeMode::TextOnly, None, false)]
+    );
+    // Its plug-in turned off stops the run; the chat stays asked for.
+    let effects = app.dispatch(Action::AutoPurge(AutoPurgeInput::Plugins {
+        media_only: true,
+        text_only: false,
+        media_others: false,
+        text_others: false,
+    }));
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Backend(Command::Discord(
+            DiscordCommand::StopAutoPurge { .. }
+        ))]
+    ));
+    assert!(app.state.auto_purge.active(&dm).is_none());
+    assert!(app.state.auto_purge.of(&dm).is_some());
+    // Stop forgets it.
+    app.dispatch(Action::AutoPurge(AutoPurgeInput::Stop(dm.clone())));
+    assert!(app.state.auto_purge.of(&dm).is_none());
+}
+
+/// The chats kept in `layout.json` come back as the window opens, and run
+/// once Discord connects, from the newest message kept.
+#[test]
+#[cfg(feature = "discord")]
+fn solo_media_chats_kept_from_before_run_again() {
+    use crate::application::AutoPurgeInput;
+    use crate::auto_purge::{AutoPurgeChat, PurgeMode};
+    let mut app = discord_dms(vec![]);
+    let kept: AutoPurgeChat = serde_json::from_str(
+        r#"{"room":"discord:@me:30","name":"Annie","mode":"media_only","every_min":60,"newest":"77"}"#,
+    )
+    .unwrap();
+    app.dispatch(Action::AutoPurge(AutoPurgeInput::Restore(vec![kept])));
+    app.dispatch(Action::AutoPurge(AutoPurgeInput::Plugins {
+        media_only: true,
+        text_only: false,
+        media_others: false,
+        text_others: false,
+    }));
+    let effects = app.dispatch(Action::AutoPurge(AutoPurgeInput::Tick));
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::AutoPurge { mode: PurgeMode::MediaOnly, after: Some(after), .. }))] if after == "77"
+    ));
+}

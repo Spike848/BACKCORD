@@ -1790,3 +1790,176 @@ async fn next_reaction(
     }
     (added, notified)
 }
+
+/// Solo media and Solo testo: a run over a DM deletes Alice's messages that
+/// don't fit what it keeps and leaves Bob's; the next run, after the newest
+/// the first read, looks only at what came since.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn solo_media_and_solo_testo_delete_what_a_chat_does_not_keep() {
+    use backcord_discord::{purge_kind::Keep, service::Purged};
+    use std::sync::atomic::AtomicBool;
+    let Fixture {
+        _fake,
+        discord,
+        snapshot,
+        bob,
+        ..
+    } = Fixture::start("solo_media_and_solo_testo_delete_what_a_chat_does_not_keep").await;
+    let dm_bob = snapshot
+        .conversations
+        .iter()
+        .find(|dm| dm.name == "Bob")
+        .unwrap()
+        .id
+        .clone();
+    let say = async |words: &str, file: bool| {
+        let nonce = backcord_discord::message::nonce();
+        let files = if file {
+            vec![backcord_discord::api::NewFile {
+                name: "a.png".into(),
+                data: b"a".to_vec(),
+                description: None,
+            }]
+        } else {
+            vec![]
+        };
+        discord
+            .send(PRIVATE, &dm_bob, words, sending(&nonce, None), files)
+            .await
+            .unwrap()
+            .id
+    };
+    let history = async || {
+        discord
+            .history(PRIVATE, &dm_bob, Span::Latest)
+            .await
+            .unwrap()
+            .messages
+    };
+    let words = say("only words", false).await;
+    let picture = say("look at this", true).await;
+    let stop = AtomicBool::new(false);
+    let ignore = |_: Purged| {};
+
+    // Solo media's first run reads the whole DM: Alice's words go, her
+    // picture with words stays, and so does all of Bob's.
+    let ran = discord
+        .purge_kind(&dm_bob, Keep::Media, None, false, &stop, &ignore)
+        .await
+        .unwrap();
+    assert!(ran.whole);
+    assert!(ran.done.deleted >= 1, "{ran:?}");
+    let left = history().await;
+    assert!(left.iter().all(|message| message.id != words));
+    assert!(left.iter().any(|message| message.id == picture));
+    assert!(left.iter().any(|message| message.author_id == bob));
+    let newest = ran.newest.clone().expect("the newest read");
+
+    // Solo testo after it: only the picture sent since goes.
+    let later_picture = say("", true).await;
+    let later_words = say("more words", false).await;
+    let ran = discord
+        .purge_kind(&dm_bob, Keep::Text, Some(&newest), false, &stop, &ignore)
+        .await
+        .unwrap();
+    assert!(ran.whole);
+    assert_eq!(ran.done.deleted, 1, "{ran:?}");
+    assert_eq!(ran.newest.as_deref(), Some(later_words.as_str()));
+    let left = history().await;
+    assert!(left.iter().all(|message| message.id != later_picture));
+    assert!(left.iter().any(|message| message.id == later_words));
+    assert!(left.iter().any(|message| message.id == picture));
+
+    // Nothing new: nothing to read, nothing deleted.
+    let ran = discord
+        .purge_kind(
+            &dm_bob,
+            Keep::Text,
+            Some(&later_words),
+            false,
+            &stop,
+            &ignore,
+        )
+        .await
+        .unwrap();
+    assert_eq!(ran.done, Purged::default());
+    assert!(ran.whole);
+}
+
+/// Henchmen's "react with all": an account adds every reaction a message
+/// has, then takes them back; one in a DM leaves custom emoji out without
+/// Nitro, and a channel it can't see does nothing.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn a_henchman_reacts_with_every_reaction_and_takes_them_back() {
+    let Fixture {
+        _fake,
+        discord,
+        guild,
+        general,
+        ..
+    } = Fixture::start("a_henchman_reacts_with_every_reaction_and_takes_them_back").await;
+    let token = client::TEST_TOKEN.to_owned();
+    let nonce = backcord_discord::message::nonce();
+    let sent = discord
+        .send(
+            &guild,
+            &general,
+            "react to me",
+            sending(&nonce, None),
+            vec![],
+        )
+        .await
+        .unwrap();
+    let emojis = vec!["🎉".to_owned(), "👍".to_owned()];
+    let reacted = backcord_discord::hench_react::react_all(
+        &token,
+        Some(&guild),
+        &general,
+        &sent.id,
+        &emojis,
+        true,
+    )
+    .await
+    .unwrap()
+    .expect("it sees #general");
+    assert_eq!(reacted.done, 2);
+    let mine = |emoji: &str| {
+        let (discord, guild, general, id) = (
+            discord.clone(),
+            guild.clone(),
+            general.clone(),
+            sent.id.clone(),
+        );
+        let emoji = emoji.to_owned();
+        async move {
+            discord
+                .reactors(&guild, &general, &id, &emoji, None, 10)
+                .await
+                // A reaction no one has any more is gone: none react with it.
+                .map_or(0, |reactors| reactors.len())
+        }
+    };
+    assert_eq!(mine("🎉").await, 1);
+    assert_eq!(mine("👍").await, 1);
+    let taken = backcord_discord::hench_react::react_all(
+        &token,
+        Some(&guild),
+        &general,
+        &sent.id,
+        &emojis,
+        false,
+    )
+    .await
+    .unwrap()
+    .expect("it sees #general");
+    assert_eq!(taken.done, 2);
+    assert_eq!(mine("🎉").await, 0);
+    // A channel there isn't: nothing, and no error.
+    let unseen =
+        backcord_discord::hench_react::react_all(&token, None, "1", &sent.id, &emojis, true)
+            .await
+            .unwrap();
+    assert_eq!(unseen, None);
+}

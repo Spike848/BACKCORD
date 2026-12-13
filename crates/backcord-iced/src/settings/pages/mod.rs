@@ -97,6 +97,7 @@ pub mod mr5_plugins;
 mod notifications;
 mod notify_plugins;
 pub mod presence_plugins;
+pub mod purge_plugins;
 mod risky_mass;
 pub mod risky_plugins;
 pub mod tool_plugins;
@@ -197,6 +198,8 @@ pub enum Pref {
     Mq7(mq7_plugins::Setting),
     /// One of the "mq8b" plug-ins' switch or setting (`mq8b_plugins.rs`).
     Mq8b(mq8b_plugins::Setting),
+    /// Solo media's or Solo testo's switch or setting (`purge_plugins.rs`).
+    AutoPurge(purge_plugins::Setting),
     /// One of the mq9 plugins' switch or setting (`mq9_plugins.rs`).
     Mq9(mq9_plugins::Setting),
     /// The look and access plug-ins' switch or setting (`mq10_plugins.rs`).
@@ -855,6 +858,7 @@ impl Settings {
             Pref::Mq6(setting) => mq6_plugins::set(setting, cx),
             Pref::Mq7(setting) => mq7_plugins::set(setting, cx),
             Pref::Mq8b(setting) => mq8b_plugins::set(setting, cx),
+            Pref::AutoPurge(setting) => purge_plugins::set(setting, cx),
             Pref::Mq9(setting) => mq9_plugins::set(setting, cx),
             Pref::Mq10(setting) => mq10_plugins::set(setting, cx),
             Pref::Mq11(setting) => mq11_plugins::set(setting, cx),

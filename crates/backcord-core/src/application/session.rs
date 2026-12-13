@@ -96,6 +96,16 @@ impl Application {
             Command::Discord(DiscordCommand::PurgeSent { .. }) => {
                 self.purged_sent(0, 0, true, Some(STOPPED.into()));
             }
+            Command::Discord(DiscordCommand::AutoPurge { room, mode, .. }) => {
+                self.auto_purged(
+                    room,
+                    *mode,
+                    crate::auto_purge::RunReport {
+                        ended: true,
+                        ..Default::default()
+                    },
+                );
+            }
             _ => {}
         }
         self.stop_waiting();
@@ -184,6 +194,13 @@ impl Application {
         state.hide_message_links = kept.hide_message_links;
         state.badge_spoofer = kept.badge_spoofer;
         state.voice_tuning = kept.voice_tuning;
+        // Solo media's and Solo testo's chats are the window's, kept in
+        // `layout.json`; each runs again once its account is connected.
+        state.auto_purge = kept.auto_purge;
+        for chat in &mut state.auto_purge.chats {
+            chat.running = false;
+            chat.next_ms = 0;
+        }
         // The stickers this device sent and keeps are the device's too, as
         // the reactions it used are.
         state.stickers.uses = kept.stickers.uses;

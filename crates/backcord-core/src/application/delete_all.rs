@@ -78,7 +78,7 @@ impl AppState {
     }
 
     /// A DM's or server's name, as its menu has it.
-    fn place_name(&self, id: &str) -> String {
+    pub(super) fn place_name(&self, id: &str) -> String {
         self.servers
             .iter()
             .find(|server| server.id == id)
@@ -158,6 +158,7 @@ impl Application {
             self.deleted_all(place, 0, true, Some(STOPPED.into()));
         }
         self.purged_sent(0, 0, true, Some(STOPPED.into()));
+        self.auto_purge_stopped();
     }
 
     pub(super) fn deleted_all(

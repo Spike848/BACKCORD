@@ -2,7 +2,8 @@
 //! DM or server, one at a time, telling the app how many went after each;
 //! see "Cancella tutto" in docs/discord/messages.md. One runs at a time in
 //! each place, and its menu stops it. Backy Scanner's selective purge runs
-//! here too, through the same deletion, for the messages it lists.
+//! here too, through the same deletion, for the messages it lists, and so
+//! do Solo media's and Solo testo's runs (`crate::auto_purge`).
 
 use std::{
     collections::HashMap,
@@ -44,6 +45,21 @@ pub(super) fn command(
         }
         Command::Discord(DiscordCommand::PurgeSent { messages }) => {
             purge_sent(messages, discord, events);
+            None
+        }
+        Command::Discord(DiscordCommand::AutoPurge {
+            room,
+            mode,
+            after,
+            others,
+        }) => {
+            auto_purge(room, mode, after, others, discord, events);
+            None
+        }
+        Command::Discord(DiscordCommand::StopAutoPurge { room }) => {
+            if let Some(stop) = running().get(&auto_key(&room)) {
+                stop.store(true, Ordering::Relaxed);
+            }
             None
         }
         Command::Discord(DiscordCommand::StopPurgeSent) => {
@@ -132,6 +148,115 @@ fn start(place: String, discord: Result<&Discord, &str>, events: &UnboundedSende
             ended: true,
             error,
         });
+    });
+}
+
+/// The name a chat's run of Solo media or Solo testo goes under among the
+/// places.
+fn auto_key(room: &str) -> String {
+    format!("auto-purge:{room}")
+}
+
+/// One run of Solo media or Solo testo over the chat `room`
+/// (`crate::auto_purge`), telling the app how many went after each; one
+/// at a time in each chat.
+fn auto_purge(
+    room: String,
+    mode: crate::auto_purge::PurgeMode,
+    after: Option<String>,
+    others: bool,
+    discord: Result<&Discord, &str>,
+    events: &UnboundedSender<Event>,
+) {
+    let ended = |error: &str| Event::AutoPurged {
+        room: room.clone(),
+        mode,
+        deleted: 0,
+        ended: true,
+        newest: None,
+        whole: false,
+        error: Some(error.to_owned()),
+    };
+    let channel = discord::parse_room(&room).map(|(_, channel)| channel.to_owned());
+    let (discord, channel) = match (discord, channel) {
+        (Ok(discord), Some(channel)) => (discord.clone(), channel),
+        (Err(why), _) => {
+            let _ = events.send(ended(why));
+            return;
+        }
+        (Ok(_), None) => {
+            let _ = events.send(ended(NOT_DISCORD));
+            return;
+        }
+    };
+    let key = auto_key(&room);
+    let stop = Arc::new(AtomicBool::new(false));
+    {
+        let mut running = running();
+        if running.contains_key(&key) {
+            return;
+        }
+        running.insert(key.clone(), stop.clone());
+    }
+    let keep = match mode {
+        crate::auto_purge::PurgeMode::MediaOnly => backcord_discord::purge_kind::Keep::Media,
+        crate::auto_purge::PurgeMode::TextOnly => backcord_discord::purge_kind::Keep::Text,
+    };
+    let events = events.clone();
+    tokio::spawn(async move {
+        let progress = {
+            let (events, room) = (events.clone(), room.clone());
+            move |done: Purged| {
+                let _ = events.send(Event::AutoPurged {
+                    room: room.clone(),
+                    mode,
+                    deleted: done.deleted,
+                    ended: false,
+                    newest: None,
+                    whole: false,
+                    error: None,
+                });
+            }
+        };
+        let result = discord
+            .purge_kind(&channel, keep, after.as_deref(), others, &stop, &progress)
+            .await;
+        running().remove(&key);
+        let event = match result {
+            Ok(ran) => {
+                tracing::debug!(
+                    deleted = ran.done.deleted,
+                    skipped = ran.done.skipped,
+                    whole = ran.whole,
+                    "a chat's Solo media or Solo testo run ended"
+                );
+                Event::AutoPurged {
+                    room,
+                    mode,
+                    deleted: ran.done.deleted,
+                    ended: true,
+                    newest: ran.newest,
+                    whole: ran.whole,
+                    error: None,
+                }
+            }
+            Err(error) => {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "a Solo media or Solo testo run stopped"
+                );
+                Event::AutoPurged {
+                    room,
+                    mode,
+                    deleted: 0,
+                    ended: true,
+                    newest: None,
+                    whole: false,
+                    error: Some(error.to_string()),
+                }
+            }
+        };
+        let _ = events.send(event);
     });
 }
 

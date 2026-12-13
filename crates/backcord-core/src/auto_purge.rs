@@ -1,0 +1,210 @@
+//! Solo media and Solo testo, two plug-ins in Settings › Plugins, each off
+//! until turned on: in a chat asked for, a run every so often deletes the
+//! messages that don't fit what it keeps. Solo media keeps the messages
+//! with media and deletes those of words alone; Solo testo keeps words and
+//! deletes the messages with media. What counts as media, and which
+//! messages a run may delete, is `backcord_discord::purge_kind`'s: a
+//! message with words and media counts as media.
+//!
+//! A chat's menu turns one on for that chat with how often it runs, and
+//! offers Stop while it's on; one chat runs one of them at a time, and
+//! choosing the other stops the first. The first run reads the chat's whole
+//! history, the next ones only what came after the newest message the last
+//! whole run read. The window keeps the chats asked for in `layout.json`,
+//! so they go on after a restart.
+
+use serde::{Deserialize, Serialize};
+
+/// What a chat keeps: Solo media, or Solo testo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PurgeMode {
+    MediaOnly,
+    TextOnly,
+}
+
+impl PurgeMode {
+    pub const ALL: [PurgeMode; 2] = [PurgeMode::MediaOnly, PurgeMode::TextOnly];
+
+    /// Its name, as the plug-in's card has it.
+    pub fn name(self) -> &'static str {
+        match self {
+            PurgeMode::MediaOnly => "Media Only",
+            PurgeMode::TextOnly => "Text Only",
+        }
+    }
+
+    /// The other one.
+    pub fn other(self) -> PurgeMode {
+        match self {
+            PurgeMode::MediaOnly => PurgeMode::TextOnly,
+            PurgeMode::TextOnly => PurgeMode::MediaOnly,
+        }
+    }
+}
+
+/// How often a chat's menu offers to run, in minutes: 1, 5, 15 and 30
+/// minutes, an hour, six hours and a day.
+pub const EVERY: [u32; 7] = [1, 5, 15, 30, 60, 360, 1440];
+/// The longest a custom time may be: a week, in minutes.
+pub const MOST_MINUTES: u32 = 7 * 24 * 60;
+
+/// A custom time as written, in whole minutes from 1 to [`MOST_MINUTES`].
+pub fn minutes(written: &str) -> Option<u32> {
+    written
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|minutes| (1..=MOST_MINUTES).contains(minutes))
+}
+
+/// One chat Solo media or Solo testo runs in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoPurgeChat {
+    /// The chat's room id: a Discord channel, thread, DM or group.
+    pub room: String,
+    /// Its name as it was asked for, for the notices.
+    #[serde(default)]
+    pub name: String,
+    pub mode: PurgeMode,
+    /// How often it runs, in minutes.
+    pub every_min: u32,
+    /// The newest message the last whole run read: the next reads only
+    /// those after it. None until a first run read the whole history.
+    #[serde(default)]
+    pub newest: Option<String>,
+    /// When the next run is due, in Unix milliseconds; the first is due at
+    /// once.
+    #[serde(skip)]
+    pub next_ms: u64,
+    /// A run is going on, and how many it deleted so far.
+    #[serde(skip)]
+    pub running: bool,
+    #[serde(skip)]
+    pub deleted: u32,
+}
+
+impl AutoPurgeChat {
+    /// How often it runs, in milliseconds.
+    pub fn every_ms(&self) -> u64 {
+        u64::from(self.every_min.clamp(1, MOST_MINUTES)) * 60_000
+    }
+
+    /// Whether a run is due at `now`.
+    pub fn due(&self, now: u64) -> bool {
+        !self.running && now >= self.next_ms
+    }
+}
+
+/// How a run goes, as the backend tells it: how many it deleted so far,
+/// and once it `ended`, the newest message it read, whether it read all
+/// it was to read, and why it stopped early, if it did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunReport {
+    pub deleted: u32,
+    pub ended: bool,
+    pub newest: Option<String>,
+    pub whole: bool,
+    pub error: Option<String>,
+}
+
+/// The chats asked for, and how each plug-in is set.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AutoPurges {
+    pub chats: Vec<AutoPurgeChat>,
+    pub media_only: bool,
+    pub text_only: bool,
+    /// "Others' too where I may": others' messages are deleted where this
+    /// account may manage messages, for each plug-in.
+    pub media_others: bool,
+    pub text_others: bool,
+    /// Counted up each time what the window keeps of the chats changes.
+    pub version: u64,
+}
+
+impl AutoPurges {
+    /// Whether the plug-in for `mode` is on.
+    pub fn on(&self, mode: PurgeMode) -> bool {
+        match mode {
+            PurgeMode::MediaOnly => self.media_only,
+            PurgeMode::TextOnly => self.text_only,
+        }
+    }
+
+    /// Whether `mode` deletes others' messages where it may.
+    pub fn others(&self, mode: PurgeMode) -> bool {
+        match mode {
+            PurgeMode::MediaOnly => self.media_others,
+            PurgeMode::TextOnly => self.text_others,
+        }
+    }
+
+    /// The chat `room`, if one of them runs there.
+    pub fn of(&self, room: &str) -> Option<&AutoPurgeChat> {
+        self.chats.iter().find(|chat| chat.room == room)
+    }
+
+    /// The chat `room` while its plug-in is on: what its menu offers to
+    /// stop and its header shows.
+    pub fn active(&self, room: &str) -> Option<&AutoPurgeChat> {
+        self.of(room).filter(|chat| self.on(chat.mode))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_custom_time_is_whole_minutes_up_to_a_week() {
+        assert_eq!(minutes(" 45 "), Some(45));
+        assert_eq!(minutes("0"), None);
+        assert_eq!(minutes("1.5"), None);
+        assert_eq!(minutes("10081"), None);
+        assert_eq!(minutes("10080"), Some(MOST_MINUTES));
+    }
+
+    #[test]
+    fn a_chat_is_due_at_once_then_every_so_often() {
+        let mut chat = AutoPurgeChat {
+            room: "discord:1:2".into(),
+            name: String::new(),
+            mode: PurgeMode::MediaOnly,
+            every_min: 5,
+            newest: None,
+            next_ms: 0,
+            running: false,
+            deleted: 0,
+        };
+        assert!(chat.due(1));
+        chat.running = true;
+        assert!(!chat.due(1));
+        chat.running = false;
+        chat.next_ms = 1 + chat.every_ms();
+        assert!(!chat.due(300_000));
+        assert!(chat.due(300_001));
+    }
+
+    #[test]
+    fn what_is_kept_on_disk_leaves_the_run_out() {
+        let chat = AutoPurgeChat {
+            room: "discord:1:2".into(),
+            name: "general".into(),
+            mode: PurgeMode::TextOnly,
+            every_min: 60,
+            newest: Some("9".into()),
+            next_ms: 123,
+            running: true,
+            deleted: 4,
+        };
+        let kept = serde_json::to_string(&chat).unwrap();
+        assert_eq!(
+            kept,
+            r#"{"room":"discord:1:2","name":"general","mode":"text_only","every_min":60,"newest":"9"}"#
+        );
+        let read: AutoPurgeChat = serde_json::from_str(&kept).unwrap();
+        assert_eq!(read.next_ms, 0);
+        assert!(!read.running);
+        assert_eq!(read.newest.as_deref(), Some("9"));
+    }
+}

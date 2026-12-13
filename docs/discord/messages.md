@@ -1761,6 +1761,70 @@ The service's `Discord::delete_own_messages` does the work;
 `discord_text/delete_all.rs` runs it and keeps each run's stop, and the
 core's `application/delete_all.rs` the dialog and the counts.
 
+## Media Only and Text Only
+
+Media Only ("Solo media") and Text Only ("Solo testo") are two plug-ins
+under Messages and chat, both off by default. While one is on, a Discord
+channel's, thread's, DM's or group's menu (a thread's More too) offers
+**Media Only every…** or **Text Only every…**, with 1, 5, 15 and 30
+minutes, 1 hour, 6 hours and 1 day, and the plug-in's own time when its
+dialog has one (1 to 10080 minutes); the chat's own is ticked. A chat runs
+one of them at a time: choosing the other stops the run going on and
+starts the other from the whole history. **Stop Media Only** or **Stop Text
+Only** forgets the chat, and says how many the run going on deleted. The
+chat's header shows which runs and how often. A DM or group that Backy
+Send Trail protects (all DMs, its channel or its person) offers them
+greyed, "Protected in Backy". The chats asked for are kept in
+`layout.json` (`auto_purges`) and run again after a restart; turning a
+plug-in off stops its runs and keeps its chats for when it's on again.
+
+What counts as media is `backcord_discord::purge_kind::has_media`: an
+attachment, a sticker (`sticker_items`), an embed of type `image`,
+`video` or `gifv`, or a forward (`message_snapshots`) carrying one.
+**A message with words and media counts as media**: Media Only keeps it,
+Text Only deletes it. A link's card (`article`, `rich`) and a poll are
+text. Only `DEFAULT` (0) and `REPLY` (19) messages are deleted, never a
+pinned one; a thread's messages are its own channel's, so a run over a
+channel never reaches them, and a thread asked for is a chat of its own.
+By default only this account's messages go; "Others' messages too, where I
+may" deletes others' as well, only in a server channel where the account
+has Manage Messages, never in a DM or group.
+
+The core (`application/auto_purge.rs`) ticks every 15 s while a chat has
+a plug-in on, and starts each run due while Discord is connected and the
+account knows the chat. A run (`Discord::purge_kind`, through
+`discord_text/delete_all.rs`) reads the chat with `GET
+/channels/{id}/messages`: the first time the whole history, 100 at a time
+with `before`, newest first; after that only the messages `after` the
+newest the last whole run read, kept with the chat. It deletes as Cancella
+tutto does, one at a time, waiting for Discord's limits and 250 ms more,
+a 429 or 5xx waiting and asking again, a refusal skipping the message. A
+run stopped early doesn't move the newest message read, so the next one
+reads the same again. The notice says how many each run deleted, or why it
+stopped. Deleting many messages from a user account goes against
+Discord's terms: the dialog says so in red, as Auto-bump's does. There is
+no undo: deleted messages don't come back.
+
+## Henchmen: react with all
+
+While Summon Henchmen is on, a Discord message with reactions has
+**Henchmen: react with all** and **Henchmen: take the reactions back** in
+its menu. Every saved account but this one comes, less those unticked in
+the Summon Henchmen button's menu (`henchmen_skip`), at most 20; they
+needn't be summoned, and the saved accounts are listed first when they
+weren't yet. The open channel gives the message's reactions as Discord's
+API takes them (`name:id` for a custom emoji), super reactions alone left
+out. Each account, all at once, signs in with its saved login over REST
+only (`backcord_discord::hench_react`): it asks `GET /channels/{id}`
+first, and does nothing when it can't see the chat (not in the server or
+the group); without Nitro (`premium_type`) it leaves out every custom
+emoji but the server's own (`GET /guilds/{id}/emojis`), and in a DM every
+custom one. Then it adds, or takes back, each reaction one after another
+with `PUT` or `DELETE /channels/{id}/messages/{id}/reactions/{emoji}/@me`,
+waiting for Discord's limits; a 429 waits as long as Discord says and goes
+again, up to 5 times, and an emoji Discord refuses is skipped. The notice
+says how many of the accounts reacted.
+
 ## Backy's pages: Backy Scanner, Backy Presence Lab, Backy Send Trail, Stalking
 
 Backy's tools are four pages of Settings › PLUGINS, under Plugins and

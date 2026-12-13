@@ -11,6 +11,9 @@
 //! At most [`MOST_HENCHMEN`] come, 0.7 s apart, chosen in the button's
 //! menu; each leaves once the person leaves voice, or stays there when the
 //! menu says so.
+//! A message's menu also has them react with every reaction it has, or
+//! take those back ([`HenchAsk::React`]), summoned or not: each signs in
+//! over REST alone (`backcord_discord::hench_react`), all at once.
 
 /// The most summoned at once.
 pub const MOST_HENCHMEN: usize = 20;
@@ -103,6 +106,15 @@ pub enum HenchAsk {
     },
     /// Those moved come back to follow this account.
     Recall,
+    /// "React with all": each of these saved accounts adds every reaction
+    /// the message `item` of the chat `room` has, all at once, or with
+    /// `add` false takes them back.
+    React {
+        accounts: Vec<String>,
+        room: String,
+        item: String,
+        add: bool,
+    },
 }
 
 /// How one of them stands.
@@ -123,6 +135,24 @@ pub enum HenchAnswer {
         account: String,
         result: Result<(), String>,
     },
+    /// "React with all" ended: how many of the `accounts` asked reacted
+    /// (or took back) at least one of the message's `emojis`.
+    Reacted {
+        add: bool,
+        reacted: u32,
+        accounts: u32,
+        emojis: u32,
+    },
+}
+
+/// "React with all", asked before the saved accounts were listed: it goes
+/// once they are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HenchReact {
+    pub item: String,
+    pub add: bool,
+    /// The saved accounts unticked in the button's menu, who don't come.
+    pub skip: Vec<String>,
 }
 
 /// One of them, as the dock shows it.
@@ -155,6 +185,8 @@ pub struct HenchmenState {
     pub voice_status: bool,
     /// A henchman's profile open in Edit Profile.
     pub editing: Option<ProfileEditing>,
+    /// "React with all" waiting for the saved accounts to be listed.
+    pub reacting: Option<HenchReact>,
 }
 
 impl HenchmenState {

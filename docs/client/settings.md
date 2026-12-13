@@ -521,7 +521,7 @@ switch; a section the search leaves empty isn't shown, and a test fails
 for a card no section names. A click on a section's heading, which shows
 how many cards it has, folds it shut or opens it again; the folded ones
 are kept (`folded_plugin_groups`), and a search opens them all. All of
-them but Anti-Disconnect, Auto Unmute, Auto Voice Status, Custom Activity, Music Rich Presence, Anti Nickname Change, Anti Group Call, Room mode, Summon Henchmen, Auto Delete, Auto-bump, Fake Nitro, Badge Spoofer, Show Me Your Name, Show Roles in Chat, Staff Tags and the ones listed
+them but Anti-Disconnect, Auto Unmute, Auto Voice Status, Custom Activity, Music Rich Presence, Anti Nickname Change, Anti Group Call, Room mode, Summon Henchmen, Media Only, Text Only, Auto Delete, Auto-bump, Fake Nitro, Badge Spoofer, Show Me Your Name, Show Roles in Chat, Staff Tags and the ones listed
 last, from Screen Share Alert on, start on, Message Logger with Log my own
 messages, Silent Typing (not sharing this account's typing) and No Push To
 Talk included, and Stream Proof's button sits in the header bar, with
@@ -549,7 +549,21 @@ Local Blur and Auto Stream Proof on:
   back and the distance, and adds a Freeverb-like room over the call.
   Summon Henchmen (`summon_henchmen`, off by default) shows its button
   beside the soundboard in Discord calls; turned off, those summoned are
-  dismissed (`backcord_core::henchmen`).
+  dismissed (`backcord_core::henchmen`). While it's on, a Discord
+  message with reactions has **Henchmen: react with all** and **Henchmen:
+  take the reactions back** in its menu: see
+  [messages](../discord/messages.md#henchmen-react-with-all).
+  Media Only and Text Only ("Solo media", "Solo testo"; Messages and chat;
+  `auto_purge_on` keys `media_only` and `text_only`, off by default,
+  and `media_only_others` and `text_only_others` for "Others' messages
+  too, where I may", off by default; `auto_purge_text` keys
+  `media_only_minutes` and `text_only_minutes` for a time of one's own,
+  1 to 10080 minutes; `auto_purges`, the chats they run in, as the core
+  keeps them, rewritten each time they change): a chat's menu and a
+  thread's More offer "Media Only every…" and "Text Only every…" with the
+  times, and Stop; the header shows which runs and how often (`auto_purge.rs`,
+  `settings/pages/purge_plugins.rs`). See
+  [messages](../discord/messages.md#media-only-and-text-only).
   Auto Delete (`auto_delete`, off by default, and `auto_delete_after`, the
   place of its dialog's time, 5 minutes unless chosen): see
   [messages](../discord/messages.md#auto-delete).

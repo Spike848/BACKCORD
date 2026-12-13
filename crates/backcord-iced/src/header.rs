@@ -314,6 +314,10 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     } else {
         name
     });
+    // Solo media or Solo testo, while one runs in this chat.
+    if let Some(running) = crate::auto_purge::header_label(ctx) {
+        head = head.push(text(running).size(12).color(theme.muted));
+    }
     // Message Fetch Timer: how long the messages took to come.
     if let Some(took) = crate::settings::tool_plugins::fetch_label(ctx) {
         head = head.push(text(took).size(12).color(theme.muted));

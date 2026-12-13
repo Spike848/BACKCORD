@@ -120,6 +120,7 @@ use backcord_iced_kit::field;
 use backcord_iced_kit::fonts;
 mod anonli;
 mod app_lock;
+mod auto_purge;
 mod custom_icon;
 mod file_hosts;
 mod folder_colour;

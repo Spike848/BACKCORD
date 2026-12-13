@@ -10683,7 +10683,7 @@ That picture is over 10 MB: choose a smaller one.	Quell'immagine supera i 10 MB:
 Discord wants this login location confirmed	Discord vuole che confermi questa posizione di accesso
 This account is suspended	Questo account è sospeso
 📎 {} attachments	📎 {} allegati
-A button in Discord calls, beside the soundboard: your other saved accounts join your voice channel to keep you company, and a press again dismisses them. A right click chooses who comes, and whether they stay, show a camera or go live.	Un pulsante nelle chiamate Discord, accanto alla soundboard: gli altri tuoi account salvati entrano nel tuo canale vocale per farti compagnia, e premendolo di nuovo se ne vanno. Con il clic destro scegli chi viene, e se resta, mostra una videocamera o va in diretta.
+A button in Discord calls, beside the soundboard: your other saved accounts join your voice channel to keep you company, and a press again dismisses them. A right click chooses who comes, and whether they stay, show a camera or go live. In a message's menu they also react with all its reactions at once, or take them back.	Un pulsante nelle chiamate Discord, accanto alla soundboard: gli altri tuoi account salvati entrano nel tuo canale vocale per farti compagnia, e premendolo di nuovo se ne vanno. Con il clic destro scegli chi viene, e se resta, mostra una videocamera o va in diretta. Nel menu di un messaggio possono anche reagire con tutte le sue reazioni insieme, o toglierle.
 DarkMatter's dark glass: your desktop shows through, with a blue accent.	Il vetro scuro di DarkMatter: si vede il desktop, con un accento blu.
 Black Glass lets your desktop show through once BACKCORD restarts; until then it's drawn solid.	Black Glass lascia vedere il desktop dopo il riavvio di BACKCORD; fino ad allora è disegnato opaco.
 How solid Black Glass's grounds are over your desktop. Menus and dialogs stay solid.	Quanto sono pieni gli sfondi di Black Glass sul desktop. Menu e finestre di dialogo restano opachi.
@@ -10735,3 +10735,37 @@ used	ha usato
 @ On	@ Attivo
 @ Off	@ Disattivo
 Members: {}	Membri: {}
+Media Only	Solo media
+Text Only	Solo testo
+In a chat you choose, every so often, deletes the messages of words alone and keeps those with pictures, videos, files, stickers or GIFs. A chat's menu turns it on there, with how often; off until you do.	In una chat che scegli, a intervalli regolari, cancella i messaggi di solo testo e tiene quelli con immagini, video, file, sticker o GIF. Il menu della chat lo attiva lì, scegliendo ogni quanto; è spento finché non lo fai.
+In a chat you choose, every so often, deletes the messages with pictures, videos, files, stickers or GIFs and keeps those of words alone. A chat's menu turns it on there, with how often; off until you do.	In una chat che scegli, a intervalli regolari, cancella i messaggi con immagini, video, file, sticker o GIF e tiene quelli di solo testo. Il menu della chat lo attiva lì, scegliendo ogni quanto; è spento finché non lo fai.
+Others' messages too, where I may	Anche quelli degli altri se ho i permessi
+Off, only your own messages go. On, others' go too, only in server channels where you have Manage Messages; never in DMs and groups.	Spento, vengono cancellati solo i tuoi messaggi. Acceso, anche quelli degli altri, ma solo nei canali dei server dove hai Gestisci messaggi; mai nei messaggi diretti e nei gruppi.
+YOUR OWN TIME (MINUTES)	INTERVALLO PERSONALIZZATO (MINUTI)
+From 1 to 10080 (a week). A chat's menu offers it beside 1, 5, 15 and 30 minutes, 1 hour, 6 hours and 1 day.	Da 1 a 10080 (una settimana). Il menu della chat lo propone accanto a 1, 5, 15 e 30 minuti, 1 ora, 6 ore e 1 giorno.
+The first run reads the chat's whole history, the next ones only what came since. A message with words and a picture counts as media. Pinned messages, system messages and messages in the chat's threads always stay; a thread is a chat of its own. It runs only while BACKCORD is open and connected; deleted messages don't come back.	Il primo giro legge tutta la cronologia della chat, i successivi solo i messaggi arrivati dopo. Un messaggio con testo e un'immagine conta come media. I messaggi fissati, quelli di sistema e quelli nei thread della chat restano sempre; un thread è una chat a sé. Funziona solo mentre BACKCORD è aperto e connesso; i messaggi cancellati non tornano.
+CHATS	CHAT
+Deleting many messages from a user account goes against Discord's terms and may get your account limited or banned. BACKCORD waits for Discord's limits between deletions, but use it at your own risk.	Cancellare molti messaggi da un account utente va contro i termini di Discord e può far limitare o bannare l'account. BACKCORD rispetta i limiti di Discord tra una cancellazione e l'altra, ma usalo a tuo rischio.
+Every minute	Ogni minuto
+Every hour	Ogni ora
+Every {} minutes	Ogni {} minuti
+Every {} hours	Ogni {} ore
+Every {} days	Ogni {} giorni
+Media Only every…	Solo media ogni…
+Text Only every…	Solo testo ogni…
+Protected in Backy	Protetta in Backy
+Stop Media Only	Ferma Solo media
+Stop Text Only	Ferma Solo testo
+Media Only in {}: 1 message deleted.	Solo media in {}: 1 messaggio cancellato.
+Media Only in {}: {} messages deleted.	Solo media in {}: {} messaggi cancellati.
+Text Only in {}: 1 message deleted.	Solo testo in {}: 1 messaggio cancellato.
+Text Only in {}: {} messages deleted.	Solo testo in {}: {} messaggi cancellati.
+Media Only in {} stopped: {}	Solo media in {} si è fermato: {}
+Text Only in {} stopped: {}	Solo testo in {} si è fermato: {}
+Henchmen: react with all	Sgherri: reagisci con tutte
+Henchmen: take the reactions back	Sgherri: togli le reazioni
+Henchmen are reacting…	Gli sgherri stanno reagendo…
+Henchmen are taking their reactions back…	Gli sgherri stanno togliendo le reazioni…
+This message has no reactions for your henchmen to copy.	Questo messaggio non ha reazioni da copiare per i tuoi sgherri.
+{} of {} henchmen reacted.	{} sgherri su {} hanno reagito.
+{} of {} henchmen took their reactions back.	{} sgherri su {} hanno tolto le reazioni.
