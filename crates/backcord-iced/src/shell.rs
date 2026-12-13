@@ -379,7 +379,11 @@ impl App {
                 self.shell.frame = size;
                 self.shell.sized = self.shell.sized.wrapping_add(1);
                 self.fit_zoom();
-                Task::batch([crate::window_bar::read_window_state(self), self.refit()])
+                Task::batch([
+                    crate::window_bar::read_window_state(self),
+                    self.refit(),
+                    crate::mq10::after_resize(self),
+                ])
             }
             Event::Zoom(key, physical) => self.zoom_key(&key, physical).unwrap_or_else(Task::none),
             Event::ZoomStep(step) => self.zoom_step(step),

@@ -495,8 +495,8 @@ pub const BLACK_GLASS: Theme = Theme {
     danger: rgb(0xf23f43),
     danger_hover: rgb(0xff5c5f),
     on_danger: rgb(0xffffff),
-    live: rgb(0xffffff),
-    loud: rgb(0xffffff),
+    live: rgb(0xe6e6e6),
+    loud: rgb(0xe6e6e6),
     link: rgb(0x25ace8),
     button_default: rgb(0x2d3037),
     button_default_hover: rgb(0x393c42),
@@ -1053,7 +1053,7 @@ pub const BUILT_IN: [BuiltIn; 12] = [
         name: "Black Glass",
         description: "DarkMatter's dark glass: your desktop shows through, with a blue accent.",
         theme: BLACK_GLASS,
-        look: glowing(100),
+        look: glowing(85),
     },
 ];
 
@@ -1607,8 +1607,12 @@ mod tests {
         assert_eq!(BLACK_GLASS.muted, Colour::rgb(0x8a8e94));
         assert_eq!(BLACK_GLASS.accent, Colour::rgb(0x25ace8));
         assert_eq!(BLACK_GLASS.link, BLACK_GLASS.accent);
-        assert_eq!(BLACK_GLASS.live, Colour::rgb(0xffffff), "neon white rings");
-        assert_eq!(built_in.look.neon_glow, Some(100));
+        assert_eq!(
+            BLACK_GLASS.live,
+            Colour::rgb(0xe6e6e6),
+            "neon white rings, a touch soft"
+        );
+        assert_eq!(built_in.look.neon_glow, Some(85));
     }
 
     /// Every built-in theme has round corners and avatars, BACKCORD's 100:

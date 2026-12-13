@@ -728,6 +728,20 @@ pub fn material_task(app: &App) -> Task<Message> {
     .discard()
 }
 
+/// After the window was resized (maximized or restored among it): the
+/// backdrop set again while one stretches the frame, so Windows' own
+/// caption buttons, which winit gives back then, stay hidden.
+pub fn after_resize(app: &App) -> Task<Message> {
+    let prefs = &app.layout.prefs;
+    let stretched = material(prefs).is_some()
+        || (glass_theme(&app.themes, app.themes.chosen_id()) && glass_blur(prefs) > 0);
+    if stretched {
+        material_task(app)
+    } else {
+        Task::none()
+    }
+}
+
 /// Black Glass's line in `backcord.log` once the window is open: its
 /// clear colour, backdrop, blur, renderer and how its surface presents.
 pub fn glass_log(app: &App) {
@@ -782,8 +796,8 @@ pub const GLASS_MOST: u8 = 95;
 /// little darker: the rail (and the title bar on it), the channel and DM
 /// lists and the side panels (member list, profile) 26%, seen 80% solid
 /// with the veil, and the conversation's header as they (`glass_header`);
-/// cards (the account's among them), a call's stage and its
-/// tiles without a picture 10%; wells 15%; the chat and the composer's
+/// cards (the account's among them) and a call's stage 10% (its tiles
+/// solid, in their own colours); wells 15%; the chat and the composer's
 /// bar none, the veil alone. Tints laid on one another (a card
 /// on the list) stay short of solid. Menus, popups, tooltips and dialogs,
 /// drawn over the window, stay solid.
@@ -856,21 +870,6 @@ fn banner_through(colour: Color) -> Color {
     Color {
         a: colour.a.min(GLASS_BANNER),
         ..colour
-    }
-}
-
-/// A call tile's own colour (their avatar's or profile's) as Black Glass
-/// shows it: darkened and see-through, so the desktop shows through the
-/// stage; as it is otherwise. Video stays solid.
-pub fn glass_tile(colour: Color) -> Color {
-    if !GLASS_ON.load(Ordering::Relaxed) {
-        return colour;
-    }
-    Color {
-        r: colour.r * 0.4,
-        g: colour.g * 0.4,
-        b: colour.b * 0.4,
-        a: colour.a * 0.45,
     }
 }
 

@@ -1011,10 +1011,7 @@ fn stage_tile(
                 });
                 theme_colours = profile_theme(app, &person.person).map(|[top, bottom]| {
                     let (top, foot) = backcord_core::dominant_colour::tile_theme(top, bottom);
-                    (
-                        crate::mq10::glass_tile(hex(top)),
-                        crate::mq10::glass_tile(hex(foot)),
-                    )
+                    (hex(top), hex(foot))
                 });
                 (
                     content.into(),
@@ -1404,8 +1401,15 @@ pub fn profile_theme(app: &App, user: &str) -> Option<[u32; 2]> {
 /// The plain colour of an avatar tile with no profile theme, as Phoenix's:
 /// their profile's own colour when it has one, else their avatar's. A
 /// profile theme's two colours run down the tile instead (`profile_theme`).
+/// Solid even under Black Glass, whose raised ground (theirs until the
+/// avatar's colour is known, or without one) is see-through.
 pub fn tile_ground(app: &App, user: &str, avatar: Option<&str>) -> Color {
-    crate::mq10::glass_tile(super::lights::ground(app.ctx(), user, avatar))
+    let ground = super::lights::ground(app.ctx(), user, avatar);
+    if ground.a < 1.0 {
+        app.theme_solid.raised
+    } else {
+        ground
+    }
 }
 
 /// What a watched stream's tile says until its first picture.

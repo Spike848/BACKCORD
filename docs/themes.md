@@ -32,7 +32,7 @@ for any it doesn't name, its base now `backdoor`. The window-control command
 | Premium Gold | `premium-gold` | satin gold | gold `#f2c14e`, amber `#e8902a` | 30 |
 | Frost Blue | `frost-blue` | ice blue | icy cyan `#4fd8ff`, pale ice `#9ee8ff` | 45 |
 | Terminal | `terminal` | light grey `#eeeeee` (dark text) | green `#00ff00`, orange `#ff8700` | 0 |
-| Black Glass | `black-glass` | DarkMatter blue `#25ace8` | neon white `#ffffff`, white `#ffffff` | 100 |
+| Black Glass | `black-glass` | DarkMatter blue `#25ace8` | soft neon white `#e6e6e6`, the same | 85 |
 
 Terminal follows endcord's default theme (its xterm-256 colours) and is the
 one built-in theme with square corners and avatars (`Look` 0) and the
@@ -553,7 +553,7 @@ for links, mentions, focus and buttons, `#1d6586` as they're pointed at.
 Its washes are DarkMatter's: white at 7.5% for a pointed item, 5% for a
 pointed row, the accent at 25% for a chosen one, solid over `#161921` in
 an opaque window. The rings and glow of those speaking (`live`, `loud`)
-are neon white, at the strongest glow (100).
+are a soft neon white `#e6e6e6`, glowing at 85.
 
 On Windows 11, drawn with the GPU, its window is glass over the desktop,
 through Window Material's path (`crates/backcord-iced/src/mq10.rs`):
@@ -565,10 +565,10 @@ glass opacity (73% unless set), and every ground on it a tint of the same
 black: the rail (and the title bar on it), the channel and DM lists, the
 side panels (member list, profile) and the conversation's header 26%,
 seen 80% solid with the veil; cards (the account's card, the voice panel
-among them), a call's stage and its tiles without a picture 10%, wells
-15%; the chat and the composer's bar none, the veil alone. A call tile in
-someone's avatar or profile colour is that colour darkened and 45%
-solid; video stays solid. Tints laid on one another (a card on the list)
+among them) and a call's stage 10%, wells 15%; the chat and the
+composer's bar none, the veil alone. A call's tiles stay solid, in
+someone's avatar or profile colour (else the theme's solid raised grey),
+as does video. Tints laid on one another (a card on the list)
 stay short of solid. The theme shown as BACKCORD starts is worked out
 before the window is made, so it's shown again once the window is open
 (`reshow_glass`). Washes, buttons and fields are see-through too: a
