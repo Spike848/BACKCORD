@@ -454,6 +454,7 @@ fn push_to_talks_own_key_types_nothing_in_a_call_and_the_others_do() {
             keyboard::Key::Character(text.into()),
             keyboard::Modifiers::default(),
             key::Physical::Code(code),
+            Some(text.to_owned()),
         ));
     };
     // Other keys type while it's held; its own press doesn't.
@@ -1610,4 +1611,98 @@ fn a_sound_file_waits_to_go_as_a_voice_message() {
         Some(VoiceNote::Recorded { path: waiting, clip: made, .. }) if *waiting == path && *made == clip
     ));
     assert!(!crate::voice_note::offers_file(&app), "one at a time");
+}
+
+/// A letter typed with Caps Lock on: the key as the layout has it
+/// unmodified is in lower case, the text the system writes in capitals.
+fn caps_lock_letter(letter: &str) -> [iced::Event; 2] {
+    let key = keyboard::Key::Character(letter.to_lowercase().into());
+    let modified = keyboard::Key::Character(letter.into());
+    [
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: key.clone(),
+            modified_key: modified.clone(),
+            physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::default(),
+            repeat: false,
+            text: Some(letter.into()),
+        }),
+        iced::Event::Keyboard(keyboard::Event::KeyReleased {
+            key,
+            modified_key: modified,
+            physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::default(),
+        }),
+    ]
+}
+
+/// "CASDF" typed with Caps Lock on, the window drawn again after each
+/// key as it is: the composer keeps the keys as the bars over it come with
+/// the first letter, and what it writes is what was typed.
+#[test]
+fn caps_lock_typing_in_the_composer_keeps_the_capitals() {
+    use iced_runtime::user_interface::{self, UserInterface};
+    let (mut app, _folder) = preview();
+    // Word Suggestions' bar comes over the field with the first letter.
+    app.layout.prefs.word_suggestions = Some(true);
+    let mut renderer = iced::futures::executor::block_on(
+        <iced::Renderer as iced::advanced::renderer::Headless>::new(
+            iced::Font::with_name("Fira Sans"),
+            iced::Pixels(16.0),
+            None,
+        ),
+    )
+    .expect("a renderer");
+    let mut cache = user_interface::Cache::default();
+    for (at, letter) in ["C", "A", "S", "D", "F"].into_iter().enumerate() {
+        let mut ui = UserInterface::build(app.view(), app.shell.frame, cache, &mut renderer);
+        if at == 0 {
+            let mut focus = iced::advanced::widget::operation::focusable::focus(Id::new(COMPOSER));
+            ui.operate(&renderer, &mut focus);
+        }
+        let mut messages = Vec::new();
+        let (_, statuses) = ui.update(
+            &caps_lock_letter(letter),
+            iced::mouse::Cursor::Unavailable,
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        cache = ui.into_cache();
+        for message in messages {
+            let _ = app.update(message);
+        }
+        assert_eq!(
+            statuses[0],
+            iced::event::Status::Captured,
+            "{letter}: the composer has the keys"
+        );
+    }
+    assert_eq!(app.composer.draft.text(), "CASDF");
+}
+
+/// Typed with nothing focused, a letter goes to the composer as the system
+/// writes it, with Caps Lock or Shift: not as the key is unmodified.
+#[test]
+fn caps_lock_typing_with_nothing_focused_keeps_the_capitals() {
+    let (mut app, _folder) = preview();
+    for letter in ["C", "A", "S", "D", "F"] {
+        let _ = app.update(Message::Pressed(
+            keyboard::Key::Character(letter.to_lowercase().into()),
+            keyboard::Modifiers::default(),
+            key::Physical::Unidentified(key::NativeCode::Unidentified),
+            Some(letter.to_owned()),
+        ));
+    }
+    assert_eq!(app.composer.draft.text(), "CASDF");
+    // Shift with Caps Lock writes small letters, as the system says.
+    let _ = app.update(Message::Pressed(
+        keyboard::Key::Character("x".into()),
+        keyboard::Modifiers::SHIFT,
+        key::Physical::Unidentified(key::NativeCode::Unidentified),
+        Some("x".to_owned()),
+    ));
+    assert_eq!(app.composer.draft.text(), "CASDFx");
 }

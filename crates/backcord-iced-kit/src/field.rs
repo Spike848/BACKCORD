@@ -379,14 +379,20 @@ impl Typed {
     /// What a key nothing took writes, if it writes: text without Ctrl
     /// (AltGr's is), Space, Backspace or Delete. Enter isn't one: Discord's
     /// sends the draft, which a stray press after a menu closes shouldn't.
-    pub fn of(key: &key::Key, modifiers: keyboard::Modifiers) -> Option<Self> {
+    /// A letter is the system's `text` for it, as the field writes it:
+    /// `key` is as the layout has it unmodified, without Shift or Caps
+    /// Lock.
+    pub fn of(key: &key::Key, modifiers: keyboard::Modifiers, text: Option<&str>) -> Option<Self> {
         if (modifiers.command() && !modifiers.alt()) || modifiers.logo() {
             return None;
         }
+        let writes = |text: &str| !text.is_empty() && text.chars().all(|c| !c.is_control());
         match key.as_ref() {
-            key::Key::Character(text) if text.chars().all(|c| !c.is_control()) => {
-                Some(Self::Text(text.to_owned()))
-            }
+            key::Key::Character(unmodified) if writes(unmodified) => Some(Self::Text(
+                text.filter(|text| writes(text))
+                    .unwrap_or(unmodified)
+                    .to_owned(),
+            )),
             key::Key::Named(key::Named::Space) => Some(Self::Text(" ".to_owned())),
             key::Key::Named(key::Named::Backspace) => Some(Self::Backspace),
             key::Key::Named(key::Named::Delete) => Some(Self::Delete),

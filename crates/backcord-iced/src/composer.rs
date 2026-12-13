@@ -658,13 +658,15 @@ pub fn refocus(app: &App) -> Task<Message> {
 /// at its caret, as Discord's window hands a paste with no field focused
 /// to its composer (`GLOBAL_CLIPBOARD_PASTE`). Not under a card or a
 /// popup, nor push to talk's own key in a call; stepping through the
-/// messages, only letters, digits and Ctrl+V leave them.
+/// messages, only letters, digits and Ctrl+V leave them. What's written
+/// is the system's `text` for the key, so Shift and Caps Lock count.
 pub fn type_anywhere(
     app: &mut App,
     key: &keyboard::Key,
     modifiers: keyboard::Modifiers,
+    text: Option<&str>,
 ) -> Task<Message> {
-    let typed = field::Typed::of(key, modifiers);
+    let typed = field::Typed::of(key, modifiers, text);
     let tab = *key == keyboard::Key::Named(keyboard::key::Named::Tab)
         && !modifiers.command()
         && !modifiers.alt();
@@ -1519,9 +1521,12 @@ pub fn composer_button(
 
 pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     let look = composer_look(ctx);
+    // The bars over the box come and go (Word Suggestions' and Message
+    // Preview's with the first letter typed), so they're a column of their
+    // own: the box stays the same child, and its field keeps the keys.
     let mut compose = column![];
-    if let Some(title) = &look.request {
-        compose = compose.push(request_bar(ctx, title));
+    let last = if let Some(title) = &look.request {
+        request_bar(ctx, title)
     } else {
         if let Some((item, replies)) = ctx.app.thread_suggestion() {
             compose = compose.push(thread_suggestion(ctx, item, replies));
@@ -1565,14 +1570,15 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         {
             compose = compose.push(buttons);
         }
-        compose = compose.push(if let Some(person) = &look.blocked {
+        if let Some(person) = &look.blocked {
             blocked_bar(ctx, person)
         } else if look.locked {
             locked_bar(ctx)
         } else {
             composer_box(ctx, &look)
-        });
-    }
+        }
+    };
+    let compose = column![compose, last];
     let foot: Element<'a, Message> = if !look.has_foot() {
         Space::new().height(GUTTER).into()
     } else {
@@ -2047,10 +2053,9 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
     } else {
         10.0.into()
     };
-    let mut inside = column![];
-    if let Some(tray) = crate::uploads::tray(ctx) {
-        inside = inside.push(tray);
-    }
+    // The files' tray comes and goes over the field: a column of its own,
+    // so the field stays the same child and keeps the keys.
+    let inside = column![column(crate::uploads::tray(ctx))];
     // The Terminal theme's box is drawn round the whole composer instead.
     let terminal = crate::terminal::on(theme);
     let frame = container(inside.push(line))

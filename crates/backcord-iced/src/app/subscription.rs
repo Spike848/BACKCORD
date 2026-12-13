@@ -21,8 +21,14 @@ impl App {
                 key,
                 modifiers,
                 physical_key,
+                text,
                 ..
-            } => Some(Message::Pressed(key, modifiers, physical_key)),
+            } => Some(Message::Pressed(
+                key,
+                modifiers,
+                physical_key,
+                text.map(|text| text.to_string()),
+            )),
             keyboard::Event::ModifiersChanged(modifiers) => Some(Message::Modifiers(modifiers)),
             _ => None,
         });

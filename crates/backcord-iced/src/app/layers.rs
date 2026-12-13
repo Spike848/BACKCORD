@@ -709,6 +709,17 @@ impl App {
     /// timeline's selection, Escape for the first thing it closes, and
     /// typing and Ctrl+V for the composer.
     pub fn key(&mut self, key: keyboard::Key, modifiers: keyboard::Modifiers) -> Task<Message> {
+        self.key_writing(key, modifiers, None)
+    }
+
+    /// [`App::key`], with `text`, what the system writes for the key, with
+    /// Shift and Caps Lock in it: what typing puts in the composer.
+    pub fn key_writing(
+        &mut self,
+        key: keyboard::Key,
+        modifiers: keyboard::Modifiers,
+        text: Option<&str>,
+    ) -> Task<Message> {
         let named = match &key {
             keyboard::Key::Named(named) => Some(*named),
             _ => None,
@@ -749,7 +760,7 @@ impl App {
         if named == Some(key::Named::Escape) {
             return self.escape();
         }
-        crate::composer::type_anywhere(self, &key, modifiers)
+        crate::composer::type_anywhere(self, &key, modifiers, text)
     }
 
     /// A key for a layer that takes them all: those with keys of their own

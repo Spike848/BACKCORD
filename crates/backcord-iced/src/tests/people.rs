@@ -1528,6 +1528,7 @@ fn select_and_copy(app: &mut App, line: iced::Rectangle) -> (Vec<String>, iced::
             c,
             keyboard::Modifiers::CTRL,
             physical,
+            None,
         ))));
     }
     (written, status)
@@ -1644,7 +1645,12 @@ fn select_line(app: &mut App, bounds: iced::Rectangle) {
 fn ctrl_c(app: &mut App) -> Vec<String> {
     let c = keyboard::Key::Character("c".into());
     let physical = key::Physical::Code(key::Code::KeyC);
-    clipboard_writes(app.update(Message::Pressed(c, keyboard::Modifiers::CTRL, physical)))
+    clipboard_writes(app.update(Message::Pressed(
+        c,
+        keyboard::Modifiers::CTRL,
+        physical,
+        None,
+    )))
 }
 
 #[test]
