@@ -756,7 +756,7 @@ pub(crate) async fn call(
                 &cameras,
                 &call.stats().cameras(),
             );
-            cameras.ask(&mut call, participants.iter().filter(|person| !person.local).count());
+            cameras.ask(&mut call);
             if participants != state.participants {
                 state.participants = participants;
                 snapshots.send_replace(state.clone());

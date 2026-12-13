@@ -1,7 +1,8 @@
 //! Camera video in Discord calls, over the call's own voice connection.
 //! BACKCORD encodes its camera in H264 on the camera's thread and hands each
 //! frame to the call. Everyone else's camera arrives as whole frames, which
-//! one thread decodes into a feed made at the size its tile shows. A camera
+//! one thread decodes into a feed made at the size its tile shows. Every
+//! camera in sight is asked for at the top quality (see [`wants`]). A camera
 //! whose tile is out of sight isn't asked for, and its decoder goes.
 
 use std::{
@@ -47,8 +48,11 @@ const LADDER: [(u8, u32); 9] = [
     (90, 896 * 504),
     (100, 1280 * 720),
 ];
-/// The pixels all the cameras asked for share.
-const BUDGET: u32 = 1280 * 720;
+/// The quality every camera in sight is asked for: the ladder's top.
+const TOP_QUALITY: u8 = LADDER[LADDER.len() - 1].0;
+/// The fewest pixels a camera in sight is asked for: the ladder's top,
+/// 1280×720, even for a small tile.
+const TOP_PIXELS: u32 = LADDER[LADDER.len() - 1].1;
 
 /// This account's camera, filming into the call until dropped or stopped.
 pub(crate) struct Filming {
@@ -301,33 +305,38 @@ impl Watching {
         lock(&self.feeds).get(&user).cloned()
     }
 
-    /// Asks the call for each camera in sight as Discord's desktop app
-    /// does, with `others` in the call besides this account, and for none
-    /// out of sight, when that changed.
-    pub fn ask(&mut self, call: &mut Call, others: usize) {
-        let wants = wants(&lock(&self.feeds), others);
+    /// Asks the call for each camera in sight at the top quality, and for
+    /// none out of sight, when that changed.
+    pub fn ask(&mut self, call: &mut Call) {
+        let wants = wants(&lock(&self.feeds));
         if wants != self.asked {
+            for (user, (quality, pixels)) in &wants {
+                if self.asked.get(user) != Some(&(*quality, *pixels)) {
+                    tracing::info!(user, quality, pixels, "asking for a camera");
+                }
+            }
             self.asked.clone_from(&wants);
             call.want_video(wants);
         }
     }
 }
 
-/// The quality and pixels asked for each camera in sight: by its tile's
-/// size in physical pixels, which the UI gives at the window's scale,
-/// whichever way the camera's frames come. A phone's picture, turned
-/// upright, shows narrower than its tile, so the tile's pixels are at least
-/// what it shows at, never the smaller count of a picture on its side.
-fn wants(feeds: &HashMap<u64, Feed>, others: usize) -> HashMap<u64, (u8, u32)> {
+/// The quality and pixels asked for each camera in sight: always the top
+/// of the ladder, 100 and at least 1280×720, so the sender films and the
+/// server forwards at its best whatever the tile's size, and the picture
+/// is never softer than Discord's own client shows it in focus. A larger
+/// tile (in physical pixels, at the window's scale, a turned phone's
+/// picture counted by its whole tile) asks for its own pixels. Only the
+/// receive limit, when set, asks for less.
+fn wants(feeds: &HashMap<u64, Feed>) -> HashMap<u64, (u8, u32)> {
     feeds
         .iter()
         .filter_map(|(&user, feed)| {
             let (width, height) = feed.shown_at()?;
-            let pixels = width * height;
-            let quality = quality(feeds.len(), others, feed.shown_large(), pixels);
+            let pixels = (width * height).max(TOP_PIXELS);
             Some((
                 user,
-                limited(quality, pixels, crate::voice::receive_limit().height),
+                limited(TOP_QUALITY, pixels, crate::voice::receive_limit().height),
             ))
         })
         .collect()
@@ -351,39 +360,6 @@ fn limited(quality: u8, pixels: u32, height: u32) -> (u8, u32) {
     (quality.min(top), pixels.min(rung))
 }
 
-/// The quality Discord's desktop app asks for a camera when `cameras` film
-/// and `others` are in the call: the tile in focus at 100; in a call with
-/// one other, the step that fills its tile of `pixels`; and otherwise the
-/// largest step all the cameras fit in the budget at.
-fn quality(cameras: usize, others: usize, large: bool, pixels: u32) -> u8 {
-    let level = step(cameras, 0);
-    if large && level != 100 {
-        100
-    } else if others == 1 {
-        step(cameras, pixels)
-    } else {
-        level
-    }
-}
-
-/// The ladder's step for a tile of `pixels`, or of any size for 0: the
-/// first larger than the tile, or failing one, the largest at which all of
-/// `cameras` fit in the budget. Discord's clients look at the tile first,
-/// so it can go one step past that.
-fn step(cameras: usize, pixels: u32) -> u8 {
-    let mut step = LADDER[0].0;
-    for (value, rung) in LADDER {
-        if pixels > 0 && pixels < rung {
-            return value;
-        }
-        if u64::from(rung) * cameras as u64 > u64::from(BUDGET) {
-            break;
-        }
-        step = value;
-    }
-    step
-}
-
 /// Decodes each camera's frames into its feed, at the size it shows. A
 /// camera gets a decoder when its tile is in sight, from a keyframe, which
 /// is asked for while it waits, and loses it when the tile goes.
@@ -398,6 +374,8 @@ fn decode(
     // When each camera's last frame was shown, for the receive limit's
     // rate.
     let mut last_shown: HashMap<u64, Instant> = HashMap::new();
+    // The size each camera's frames last came at, logged when it changes.
+    let mut sizes: HashMap<u64, (u32, u32)> = HashMap::new();
     let mut pruned = Instant::now();
     // What became of each camera's frames, logged every few seconds:
     // (came, out of sight, waiting for a keyframe, shown, failed).
@@ -469,6 +447,17 @@ fn decode(
                 let engine = decoder.engine();
                 match decoder.decode(&frame.data) {
                     Ok(Some(picture)) => {
+                        let size = (picture.width, picture.height);
+                        if sizes.insert(frame.user, size) != Some(size) {
+                            tracing::info!(
+                                user = frame.user,
+                                width = size.0,
+                                height = size.1,
+                                shown_at = ?feed_size(feeds, frame.user),
+                                decoder = engine,
+                                "a camera's frames come at a new size"
+                            );
+                        }
                         crate::video_in::camera_frame(
                             &frame.user.to_string(),
                             engine,
@@ -513,8 +502,14 @@ fn decode(
                     .is_some_and(|feed| feed == shown && feed.shown_at().is_some())
             });
             last_shown.retain(|user, _| decoders.contains_key(user));
+            sizes.retain(|user, _| decoders.contains_key(user));
         }
     }
+}
+
+/// The size `user`'s tile shows at, for the log.
+fn feed_size(feeds: &Mutex<HashMap<u64, Feed>>, user: u64) -> Option<(u32, u32)> {
+    lock(feeds).get(&user).and_then(Feed::shown_at)
 }
 
 /// How often what became of the cameras' frames is logged.
@@ -579,32 +574,30 @@ mod tests {
         assert_eq!(limited(50, 416 * 234, 360), (50, 416 * 234));
     }
 
+    /// Every camera in sight is asked for at the top, 100 and at least
+    /// 1280×720, however small its tile and however many film; one out of
+    /// sight not at all.
     #[test]
-    fn cameras_are_asked_for_as_discords_desktop_app_asks() {
-        // A group call: by how many film, whatever the tile.
-        for (cameras, want) in [(1, 100), (2, 90), (3, 80), (4, 70), (5, 60), (7, 50)] {
-            assert_eq!(
-                quality(cameras, 3, false, 420 * 236),
-                want,
-                "{cameras} cameras"
-            );
+    fn every_camera_in_sight_is_asked_for_at_the_top() {
+        let small = Feed::new();
+        small.show_at(Some((240, 135)));
+        let large = Feed::new();
+        large.show_at(Some((2560, 1440)));
+        large.show_large(true);
+        let hidden = Feed::new();
+        let mut feeds = HashMap::from([(1, small), (2, large), (3, hidden)]);
+        for user in 4..10 {
+            let feed = Feed::new();
+            feed.show_at(Some((420, 236)));
+            feeds.insert(user, feed);
         }
-        // The tile in focus comes in full, unless all do.
-        assert_eq!(quality(3, 3, true, 420 * 236), 100);
-        // With one other, the step past the tile, as far as the cameras fit.
-        assert_eq!(quality(1, 1, false, 420 * 236), 60);
-        assert_eq!(quality(1, 1, false, 1280 * 720), 100);
-        assert_eq!(quality(2, 1, false, 1280 * 720), 90);
-        assert_eq!(
-            quality(2, 1, false, 500_000),
-            100,
-            "Discord looks at the tile first"
-        );
-        assert_eq!(
-            quality(1, 1, true, 320 * 180),
-            40,
-            "one camera goes by its tile, in focus too"
-        );
+        let wants = wants(&feeds);
+        assert_eq!(wants[&1], (100, 1280 * 720), "a small tile");
+        assert_eq!(wants[&2], (100, 2560 * 1440), "a tile larger than 720p");
+        assert!(!wants.contains_key(&3), "out of sight");
+        for user in 4..10 {
+            assert_eq!(wants[&user], (100, 1280 * 720), "nine cameras");
+        }
     }
 
     /// A phone's camera, turned upright in its tile, is asked for by the
@@ -645,9 +638,9 @@ mod tests {
         );
         let feeds = HashMap::from([(7, feed)]);
         assert_eq!(
-            wants(&feeds, 1)[&7],
-            (quality(1, 1, false, 600 * 338), 600 * 338),
-            "the tile's pixels"
+            wants(&feeds)[&7],
+            (100, 1280 * 720),
+            "at the top, the tile being smaller"
         );
     }
 }
