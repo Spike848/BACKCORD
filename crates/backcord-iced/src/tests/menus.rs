@@ -1771,3 +1771,97 @@ fn silent_edit_opens_a_silent_edit_of_ones_own_message() {
     assert!(edit.silent);
     assert_eq!(edit.item, "d:100");
 }
+
+/// The DMs started since this was last asked, by whom they're with.
+fn dms_started(app: &mut App) -> Vec<String> {
+    std::mem::take(&mut app.client.sent)
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::StartDm { id, discord: true } => Some(id),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A right click on a message's author in the inbox's Mentions opens their
+/// menu, though the open channel doesn't know them: its Message closes the
+/// inbox and starts their DM, which opens once Discord lists it.
+#[test]
+fn message_from_the_inbox_mentions_starts_the_persons_dm() {
+    let (mut app, _folder) = super::preview();
+    app.client.app = member_server(&["30"]);
+    app.client.app.state.selected = Some(GENERAL.into());
+    let _ = app.sync();
+    let _ = app.update(Message::Bar(crate::window_bar::Event::Inbox));
+    assert!(app.inbox.is_some());
+    let _ = app.update(Message::Bar(crate::window_bar::Event::InboxPerson(
+        "77".into(),
+    )));
+    assert_eq!(
+        app.win.menu.as_ref().expect("a menu").place.as_deref(),
+        Some("77")
+    );
+    let message = index(&app, "Message");
+    let _ = std::mem::take(&mut app.client.sent);
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(message)));
+    assert!(app.inbox.is_none(), "the inbox gives way to the DM");
+    assert_eq!(dms_started(&mut app), ["77"]);
+}
+
+/// A right click on a mention of someone whose DM is listed, in a server's
+/// channel: Message leaves the server for the DM, and the app shows it.
+#[test]
+fn message_from_a_mention_opens_the_listed_dm() {
+    let (mut app, _folder) = super::preview();
+    app.client.app = member_server(&["30"]);
+    app.client.app.state.selected = Some(GENERAL.into());
+    super::change(&mut app, |state| {
+        let template = (*state.rooms[0]).clone();
+        state
+            .rooms
+            .push(std::sync::Arc::new(backcord_core::chat::ChatRoom {
+                id: "discord:@me:50".into(),
+                name: "Cara".into(),
+                direct: true,
+                person: Some("3".into()),
+                ..template
+            }));
+    });
+    app.timeline.pressed_link = Some(("backcord:user/3".into(), app.pressed.get()));
+    let _ = app.update(Message::Timeline(crate::timeline::Event::RowMenu(
+        "any".into(),
+        Point::new(300.0, 200.0),
+    )));
+    let message = index(&app, "Message");
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(message)));
+    let state = app.client.state();
+    assert_eq!(state.selected.as_deref(), Some("discord:@me:50"));
+    assert_eq!(state.navigation, Navigation::DirectMessages);
+}
+
+/// Someone's menu in a DM, as a mention or a group's member list opens it,
+/// for someone who is neither a friend nor in a server open: Message starts
+/// their DM, where it used to be missing.
+#[test]
+fn message_from_a_dm_starts_a_dm_with_a_stranger() {
+    let (mut app, _folder) = super::preview();
+    app.client.app = member_server(&["30"]);
+    super::change(&mut app, |state| {
+        let template = (*state.rooms[0]).clone();
+        state
+            .rooms
+            .push(std::sync::Arc::new(backcord_core::chat::ChatRoom {
+                id: "discord:@me:50".into(),
+                name: "Cara".into(),
+                direct: true,
+                person: Some("3".into()),
+                ..template
+            }));
+        state.selected = Some("discord:@me:50".into());
+    });
+    let _ = app.update(Message::PersonMenu("88".into(), Point::new(300.0, 200.0)));
+    let message = index(&app, "Message");
+    let _ = std::mem::take(&mut app.client.sent);
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(message)));
+    assert_eq!(dms_started(&mut app), ["88"]);
+}

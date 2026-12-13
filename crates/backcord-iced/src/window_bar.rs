@@ -108,6 +108,9 @@ pub enum Event {
     /// item.
     InboxComplete(String),
     InboxSnooze(String),
+    /// A right click on a message's author in the inbox: their menu, by
+    /// their Discord user id, where the pointer was pressed.
+    InboxPerson(String),
     /// The Mentions' filters button: its list opened or closed; one of
     /// them flipped.
     InboxFilters,
@@ -418,6 +421,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.sync()
         }
         Event::InboxSnooze(item) => crate::reminders::snooze(app, item),
+        Event::InboxPerson(user) => {
+            let at = app.pressed.get();
+            crate::person_menu::open_person_menu(app, &user, at, crate::person_menu::CONTEXT_MENU)
+        }
         Event::InboxFilters => {
             if let Some(inbox) = &mut app.inbox {
                 inbox.filters_open = !inbox.filters_open;
@@ -1963,12 +1970,22 @@ fn inbox_message_to<'a>(
         words
     ]
     .spacing(12);
-    button(line)
+    let shown: Element<'a, Message> = button(line)
         .padding([6, 8])
         .width(Length::Fill)
         .on_press(Message::Bar(open))
         .style(lit_style(None, theme.wash(0.04), 6.0))
-        .into()
+        .into();
+    // A right click opens its author's menu, as on their name in the chat,
+    // so Message takes this account to their DM from here too.
+    if message.author_id.is_empty() {
+        return shown;
+    }
+    let author = message.author_id.clone();
+    crate::widgets::RightPress::new(shown, move |_| {
+        Message::Bar(Event::InboxPerson(author.clone()))
+    })
+    .into()
 }
 
 /// A run of a message's text as the inbox draws it: its weight, slant,

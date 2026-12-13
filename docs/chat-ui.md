@@ -798,8 +798,12 @@ The window follows Discord's arrangement:
   as the people icon does in a server channel's, bright while the list
   shows, and BACKCORD remembers a closed list.
 - A right click on someone, in the member list, on a message author's avatar
-  or name, or in the friends list, opens their menu: Profile, Message to open
-  or start the DM with them, and on Discord Add friend, Accept friend request
+  or name, on a mention, on a message's author in the inbox, or in the
+  friends list, opens their menu: Profile, Message to open or start the DM
+  with them (anyone on Discord, wherever the menu opens, known to the open
+  channel or not; it closes the inbox, a profile card, who reacted, Mod View
+  and a server's settings over the chat, and what Discord refuses shows as a
+  notice), and on Discord Add friend, Accept friend request
   or Cancel friend request, then Copy ID. In a Discord server's channel it's
   their menu as a member, as Discord's: Mention, Call, a note ("Only visible
   to you" under Add note) and nickname,

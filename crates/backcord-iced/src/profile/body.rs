@@ -1738,7 +1738,10 @@ fn age_text(days: u64) -> String {
 
 /// Member Since's dates in one row, as Discord's: the Discord logo and
 /// the account's date, then a bullet, the server's icon and the date of
-/// joining it.
+/// joining it. Each date is a piece that wraps whole: where the card is too
+/// narrow for both, the server's goes under the account's, and where it's
+/// too narrow for one, its words go on under each other, so nothing passes
+/// the card's edge.
 pub(super) fn member_since<'a>(
     ctx: crate::ctx::Ctx<'a>,
     shown: &'a Shown,
@@ -1748,29 +1751,34 @@ pub(super) fn member_since<'a>(
     let profile = shown.look.profile();
     let ink = if plain { inks.ink } else { inks.ink2 };
     let better_dates = plugin_on(ctx, Plugin::BetterJoinedDate);
-    let mut line = row![].spacing(8).align_y(Alignment::Center);
+    let piece = || row![].spacing(8).align_y(Alignment::Center);
+    let mut line = piece();
     if let Some(created) = &profile.created {
+        let mut account = piece();
         if !plain {
-            line = line.push(ctx.look.glyph(Icon::Discord, 16, ink));
+            account = account.push(ctx.look.glyph(Icon::Discord, 16, ink));
         }
-        line = line.push(
+        account = account.push(
             text(backcord_iced_kit::i18n::t(created))
                 .size(14)
                 .color(ink),
         );
         // The account's age, from when its id was made.
         if let Some(age) = account_age(&profile.id) {
-            line = line.push(text(format!("({age})")).size(14).color(ink));
+            account = account.push(text(format!("({age})")).size(14).color(ink));
         }
         // Better Joined Date: how many days ago, exactly.
         if better_dates && let Some(days) = snowflake_ms(&profile.id).and_then(days_since) {
-            line = line.push(text(days_ago(days)).size(14).color(ink));
+            account = account.push(text(days_ago(days)).size(14).color(ink));
         }
-    }
-    if profile.created.is_some() && profile.joined.is_some() {
-        line = line.push(text("\u{2022}").size(14).color(ink));
+        line = line.push(account.wrap().vertical_spacing(2));
     }
     if let Some(joined) = &profile.joined {
+        // The bullet leads the server's piece, so it goes with it.
+        let mut server = piece();
+        if profile.created.is_some() {
+            server = server.push(text("\u{2022}").size(14).color(ink));
+        }
         let icon: Element<'a, Message> = match profile
             .server_icon
             .as_deref()
@@ -1790,14 +1798,15 @@ pub(super) fn member_since<'a>(
                 .into()
             }
         };
-        line = line
+        server = server
             .push(icon)
             .push(text(backcord_iced_kit::i18n::t(joined)).size(14).color(ink));
         if better_dates && let Some(days) = profile.joined_at.and_then(days_since) {
-            line = line.push(text(days_ago(days)).size(14).color(ink));
+            server = server.push(text(days_ago(days)).size(14).color(ink));
         }
+        line = line.push(server.wrap().vertical_spacing(2));
     }
-    line.into()
+    line.wrap().vertical_spacing(4).into()
 }
 
 /// The server whose roles this account may give and take on the profile,

@@ -389,6 +389,22 @@ fn a_members_note_and_dm_need_no_dm_first() {
 }
 
 #[test]
+fn a_member_the_channel_hasnt_loaded_is_messaged_from_any_list() {
+    // Someone in a voice list, a server's settings or a mention whom the open
+    // channel's member list hasn't loaded: their menu offers Message, and it
+    // starts their DM rather than doing nothing.
+    let mut app = staff();
+    assert!(app.state.person("77").is_none());
+    assert!(app.state.person_choices("77").contains(&Message));
+    app.state.profile = Some(Arc::new(ProfileView::default()));
+    assert!(matches!(
+        app.dispatch(Action::MessagePerson("77".into())).as_slice(),
+        [Effect::Backend(Command::StartDm { id, discord: true })] if id == "77"
+    ));
+    assert!(app.state.profile.is_none(), "their card closes");
+}
+
+#[test]
 fn mentioning_a_member_puts_their_name_in_the_draft() {
     let mut app = staff();
     app.dispatch(Action::SetDraft("thanks".into()));

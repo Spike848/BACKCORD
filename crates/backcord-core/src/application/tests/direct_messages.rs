@@ -376,8 +376,8 @@ fn discord_friends_are_listed_and_messaged() {
     app.apply(discord_event(snapshot(&[("30", "2"), ("31", "3")])));
     assert_eq!(app.state.selected.as_deref(), Some("discord:@me:31"));
     assert!(
-        app.dispatch(Action::MessagePerson("9".into())).is_empty(),
-        "only friends"
+        app.dispatch(Action::MessagePerson("1".into())).is_empty(),
+        "not oneself"
     );
 
     // A DM that couldn't start says why.
@@ -386,6 +386,72 @@ fn discord_friends_are_listed_and_messaged() {
     app.dispatch(Action::MessagePerson("2".into()));
     app.apply(Event::DmStarted(Err("Could not start the DM".into())));
     assert_eq!(app.state.notice.as_deref(), Some("Could not start the DM"));
+}
+
+#[test]
+#[cfg(feature = "discord")]
+fn anyone_is_messaged_from_their_menu_wherever_it_opens() {
+    use backcord_discord::service::{Conversation, Snapshot, Status};
+    let snapshot = |dms: &[(&str, &str)]| Snapshot {
+        status: Status::Online,
+        user_id: Some("1".into()),
+        conversations: dms
+            .iter()
+            .map(|(id, person)| Conversation {
+                id: (*id).into(),
+                name: "DM".into(),
+                person: Some((*person).into()),
+                people: 2,
+                ..Default::default()
+            })
+            .map(Arc::new)
+            .collect(),
+        ..Default::default()
+    };
+    let mut app = Application::default();
+    app.apply(discord_event(snapshot(&[("30", "2")])));
+
+    // The inbox's Mentions, over another DM: someone who mentioned this
+    // account in a server, no friend, and known nowhere on screen. Their
+    // profile card closes as their DM starts.
+    app.dispatch(Action::Open("discord:@me:30".into()));
+    app.state.profile = Some(Arc::new(ProfileView::default()));
+    assert!(app.state.person("7").is_none());
+    assert!(app.state.person_choices("7").contains(&MenuChoice::Message));
+    assert!(matches!(
+        app.dispatch(Action::MessagePerson("7".into())).as_slice(),
+        [Effect::Backend(Command::StartDm { id, discord: true })] if id == "7"
+    ));
+    assert!(app.state.profile.is_none());
+    app.apply(Event::DmStarted(Ok("discord:@me:32".into())));
+    app.apply(discord_event(snapshot(&[("30", "2"), ("32", "7")])));
+    assert_eq!(app.state.selected.as_deref(), Some("discord:@me:32"));
+    assert_eq!(app.state.navigation, Navigation::DirectMessages);
+
+    // Once it's listed, it opens from anywhere, the friends' screen too.
+    app.dispatch(Action::OpenDmScreen(DmScreen::Friends));
+    app.dispatch(Action::MessagePerson("7".into()));
+    assert_eq!(app.state.selected.as_deref(), Some("discord:@me:32"));
+    assert_eq!(app.state.dm_screen, None);
+
+    // Not oneself, nor what isn't a Discord user's id.
+    assert!(!app.state.person_choices("1").contains(&MenuChoice::Message));
+    assert!(app.dispatch(Action::MessagePerson("1".into())).is_empty());
+    assert!(
+        app.dispatch(Action::MessagePerson(String::new()))
+            .is_empty()
+    );
+    assert!(app.dispatch(Action::MessagePerson("Bob".into())).is_empty());
+
+    // What Discord refuses is said.
+    app.dispatch(Action::MessagePerson("8".into()));
+    app.apply(Event::DmStarted(Err(
+        "Cannot send messages to this user".into()
+    )));
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("Cannot send messages to this user")
+    );
 }
 
 #[test]
@@ -485,9 +551,9 @@ fn discord_friend_requests_are_sent_answered_and_cancelled() {
         [
             vec![CopyId],
             vec![Message, Block, ReportUser, CopyId],
-            vec![AcceptFriend, Block, ReportUser, CopyId],
-            vec![CancelFriendRequest, Block, ReportUser, CopyId],
-            vec![AddFriend, Block, ReportUser, CopyId],
+            vec![Message, AcceptFriend, Block, ReportUser, CopyId],
+            vec![Message, CancelFriendRequest, Block, ReportUser, CopyId],
+            vec![Message, AddFriend, Block, ReportUser, CopyId],
         ]
     );
     let sent = |effects: Vec<Effect>| -> Option<(String, bool)> {

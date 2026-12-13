@@ -410,7 +410,12 @@ pub fn choose_person(
             user: user.clone(),
             large: true,
         }),
-        MenuChoice::Message => Some(Action::MessagePerson(user.clone())),
+        // Their DM shows in place of what covers the chat: the inbox the
+        // menu may have opened from goes, as opening a channel from it does.
+        MenuChoice::Message => {
+            app.inbox = None;
+            Some(Action::MessagePerson(user.clone()))
+        }
         MenuChoice::FollowVoice => {
             let follow = ticked.unwrap_or(state.following.as_deref() != Some(user.as_str()));
             Some(Action::FollowVoice(follow.then(|| user.clone())))

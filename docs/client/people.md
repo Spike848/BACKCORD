@@ -145,7 +145,8 @@ member list, the DMs, and the lists still to come build on it.
   px, over its banner in the profile's colour, mostly dark, and a note under
   the mutual line that the profile is private and a friend would see more;
   its Member Since has no Discord logo and its mutual line is the faded
-  ink; the header's profile button shows or
+  ink. Member Since's dates wrap whole wherever it shows: where the card is
+  too narrow for both, the server's goes under the account's; the header's profile button shows or
   hides it, kept in `layout.json`. Activities' times and a song's bar
   move each second as they're drawn. A profile's effect (`cosmetic.rs`)
   lies over the card, the docked one and the full

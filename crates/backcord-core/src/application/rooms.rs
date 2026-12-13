@@ -421,16 +421,19 @@ impl AppState {
     }
 
     /// Whether BACKCORD can open a DM with someone: one that's listed, or a new
-    /// one with a Discord friend, a member of the open Discord server's
-    /// channel, or a Matrix user.
+    /// one with a Matrix user or any other Discord user, by their id. Discord
+    /// makes a DM with anyone, wherever their menu opens (a mention in the
+    /// inbox, a voice list, a server's settings) and whether or not the open
+    /// channel knows them; one it refuses to make comes back as a notice.
     pub(super) fn can_message(&self, user: &str) -> bool {
         self.dm_with(user).is_some()
             || (!self.preview
                 && (user.starts_with('@')
-                    || self.discord_friends.iter().any(|friend| friend == user)
-                    || (self.discord_user.is_some()
-                        && self.discord_server_open()
-                        && self.person(user).is_some())))
+                    || self.discord_user.as_deref().is_some_and(|me| {
+                        me != user
+                            && !user.is_empty()
+                            && user.bytes().all(|byte| byte.is_ascii_digit())
+                    })))
     }
 
     /// Whether the open conversation is a Discord server's channel.
@@ -925,14 +928,26 @@ impl Application {
     pub(super) fn message_person(&mut self, user: String) -> Vec<Effect> {
         if let Some(room) = self.state.dm_with(&user) {
             let room = room.id.clone();
+            self.uncover_chat();
             return self.dispatch(Action::Open(room));
         }
         if !self.state.can_message(&user) {
             return vec![];
         }
+        self.uncover_chat();
         self.starting_dm = true;
         let discord = !user.starts_with('@');
         vec![Effect::Backend(Command::StartDm { id: user, discord })]
+    }
+
+    /// What covers the chat goes as a DM opens or starts from someone's menu,
+    /// as in Discord's client: a profile card, who reacted, Mod View and a
+    /// server's settings, which stay only while they hold unsaved changes.
+    fn uncover_chat(&mut self) {
+        self.state.profile = None;
+        self.state.reactions = None;
+        self.state.mod_view = None;
+        self.close_server_settings();
     }
 
     /// DM by User ID: as [`Self::message_person`], for anyone on Discord.

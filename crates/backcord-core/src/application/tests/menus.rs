@@ -292,14 +292,14 @@ fn someones_menu_blocks_and_unblocks_them_but_never_this_account() {
     );
     assert_eq!(
         app.state.person_choices("5"),
-        [AddFriend, Block, ReportUser, CopyId]
+        [Message, AddFriend, Block, ReportUser, CopyId]
     );
     assert_eq!(app.state.person_choices("1"), [CopyId]);
     app.apply(discord_event(snapshot(true)));
     assert_eq!(
         app.state.person_choices("5"),
-        [Unblock, ReportUser, CopyId],
-        "no friend request to someone blocked"
+        [Message, Unblock, ReportUser, CopyId],
+        "no friend request to someone blocked, and their DM opens as Discord's does"
     );
     app.apply(discord_event(snapshot(false)));
 

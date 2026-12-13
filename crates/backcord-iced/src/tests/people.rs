@@ -2110,3 +2110,61 @@ fn a_dm_with_someone_blocked_offers_unblock_in_the_composers_place() {
     let room = app.client.state().selected_room().cloned().expect("the DM");
     assert!(!app.client.state().writable(&room));
 }
+
+/// Member Since's two dates, too long together for the panel beside a DM,
+/// wrap whole: the server's goes under the account's, each date on one
+/// line, and none passes the panel's edge at any window size.
+#[test]
+fn member_since_wraps_its_dates_whole_inside_the_panel() {
+    use iced_test::selector::Candidate;
+    const ACCOUNT: &str = "September 3, 2026";
+    const SERVER: &str = "September 10, 2026";
+    let (mut app, _folder) = preview();
+    app.client
+        .dispatch(Action::Navigate(Navigation::DirectMessages));
+    let _ = app.update(Message::Side(crate::sidebar::Event::Select("riley".into())));
+    assert!(crate::profile::panel_shown(&app));
+    change(&mut app, |state| {
+        let view = Arc::make_mut(state.panel_profile.as_mut().expect("the panel"));
+        view.profile.created = Some(ACCOUNT.into());
+        view.profile.joined = Some(SERVER.into());
+        // 2026-09-10, in milliseconds: Better Joined Date's days after it.
+        view.profile.joined_at = Some(1_789_000_000_000);
+        view.profile.server_name = "Server".into();
+    });
+    for (width, height) in [(1120.0, 760.0), (900.0, 560.0), (1600.0, 1000.0)] {
+        app.shell.frame = iced::Size::new(width, height);
+        app.window = app.shell.frame;
+        let at = format!("{width} by {height}");
+        let mut ui = Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        let mut found = std::collections::HashMap::new();
+        let _ = ui.find(|candidate: Candidate<'_>| {
+            if let Candidate::Text {
+                content, bounds, ..
+            } = candidate
+                && (content == ACCOUNT || content == SERVER)
+            {
+                found.insert(content.to_owned(), bounds);
+            }
+            None::<()>
+        });
+        let date = |words: &str| {
+            *found
+                .get(words)
+                .unwrap_or_else(|| panic!("{at}: no {words:?} in {found:?}"))
+        };
+        let (account, server) = (date(ACCOUNT), date(SERVER));
+        let panel = width - crate::profile::PANEL_WIDTH;
+        for bounds in [account, server] {
+            assert!(
+                bounds.x >= panel - 0.5 && bounds.x + bounds.width <= width + 0.5,
+                "{at}: {bounds:?} passes the panel's edge"
+            );
+            assert!(bounds.height < 24.0, "{at}: {bounds:?} on one line");
+        }
+        assert!(
+            server.y > account.y + account.height - 0.5,
+            "{at}: the server's date {server:?} under the account's {account:?}"
+        );
+    }
+}
