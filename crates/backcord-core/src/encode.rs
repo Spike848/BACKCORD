@@ -76,7 +76,9 @@ unsafe extern "C" {
         fps: c_uint,
         kbps: c_uint,
         threads: c_uint,
-        effort: c_uint,
+        preset: *const std::ffi::c_char,
+        aq: c_uint,
+        keyint: c_uint,
         bt709: c_uint,
     ) -> *mut Raw;
     #[allow(clippy::too_many_arguments, reason = "the C function's parameters")]
@@ -136,8 +138,9 @@ pub const CLOCK: u64 = 90_000;
 
 /// How much work the H264 encoder puts into each frame: x264's superfast
 /// preset, or its faster one, for a sharper picture at about twice the CPU.
-/// A camera's is the faster preset with adaptive quantization, which keeps
-/// a face and a plain wall from going blocky. VP8 takes no effort.
+/// A camera's preset follows its size and the processor, with adaptive
+/// quantization, which keeps a face and a plain wall from going blocky (see
+/// [`X264::choose`]). VP8 takes no effort.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effort {
@@ -145,6 +148,50 @@ pub enum Effort {
     Light,
     High,
     Camera,
+}
+
+/// x264's settings for a stream or a camera, as [`X264::choose`] picks
+/// them; the rest are fixed in native/h264.c: zero latency (no B-frames, no
+/// lookahead, sliced threads), Main profile, ABR with the bitrate peaking at
+/// the target over a second's buffer, and the colours announced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct X264 {
+    pub preset: &'static str,
+    /// Adaptive quantization: a camera's, never a screen's.
+    pub aq: bool,
+    /// The most frames between keyframes.
+    pub keyint: u32,
+}
+
+/// Pixels a second at 1280×720 and 30 frames, and at 1920×1080 and 30.
+const HD30: u64 = 1280 * 720 * 30;
+const FULL_HD30: u64 = 1920 * 1080 * 30;
+
+impl X264 {
+    /// The settings for `effort` at `width` by `height` and `fps`, on a
+    /// processor of `cores`. A screen goes at the effort chosen: superfast,
+    /// or faster with "Higher quality". A camera gets more where it costs
+    /// little: medium up to 720p30 on 8 cores or more (Discord's client
+    /// films 720p30 with a hardware or OpenH264 encoder, which medium x264
+    /// beats at the same bitrate), faster up to 1080p30 on 6 cores or more
+    /// and for 720p30 on fewer, and veryfast beyond, so 1080p60 or the
+    /// camera's 4K never takes the processor from the call. Keyframes come
+    /// at least every 6 s, and whenever someone asks.
+    pub fn choose(effort: Effort, width: u32, height: u32, fps: u32, cores: usize) -> Self {
+        let rate = u64::from(width) * u64::from(height) * u64::from(fps.max(1));
+        let preset = match effort {
+            Effort::Light => "superfast",
+            Effort::High => "faster",
+            Effort::Camera if rate <= HD30 && cores >= 8 => "medium",
+            Effort::Camera if rate <= HD30 || (rate <= FULL_HD30 && cores >= 6) => "faster",
+            Effort::Camera => "veryfast",
+        };
+        Self {
+            preset,
+            aq: effort == Effort::Camera,
+            keyint: fps.max(1) * 6,
+        }
+    }
 }
 
 pub struct Encoder {
@@ -462,16 +509,46 @@ fn open_software(
             backcord_vp8_free,
             "libvpx".into(),
         ),
-        Codec::H264 => (
-            // SAFETY: plain values.
-            unsafe {
-                backcord_h264_new(width, height, fps, kbps, threads, effort as c_uint, bt709)
-            },
-            backcord_h264_encode,
-            backcord_h264_set_bitrate,
-            backcord_h264_free,
-            "x264".into(),
-        ),
+        Codec::H264 => {
+            let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+            let settings = X264::choose(effort, width, height, fps, cores);
+            let preset = std::ffi::CString::new(settings.preset).unwrap_or_default();
+            tracing::info!(
+                width,
+                height,
+                fps,
+                kbps,
+                ?effort,
+                preset = settings.preset,
+                aq = settings.aq,
+                keyint = settings.keyint,
+                threads,
+                cores,
+                bt709 = bt709 != 0,
+                "x264 settings: zero latency, Main profile, ABR with a second's VBV, limited range"
+            );
+            (
+                // SAFETY: plain values, and a terminated string that
+                // outlives the call, which x264 copies.
+                unsafe {
+                    backcord_h264_new(
+                        width,
+                        height,
+                        fps,
+                        kbps,
+                        threads,
+                        preset.as_ptr(),
+                        c_uint::from(settings.aq),
+                        settings.keyint,
+                        bt709,
+                    )
+                },
+                backcord_h264_encode,
+                backcord_h264_set_bitrate,
+                backcord_h264_free,
+                "x264".into(),
+            )
+        }
         Codec::H265 | Codec::Av1 => bail!(
             "{} encodes only on a GPU, and this one has no encoder for it",
             codec.name()
@@ -522,7 +599,16 @@ fn open_hardware(
         tracing::info!(?codec, tried = report, "no GPU encoder opened");
         return None;
     }
-    tracing::debug!(engine = report, ?codec, "encoding on the GPU");
+    tracing::info!(
+        engine = report,
+        ?codec,
+        width,
+        height,
+        fps,
+        kbps,
+        bt709 = bt709 != 0,
+        "encoding on the GPU: low-latency preset, no B-frames, VBR capped at the target, Main profile for H264, limited range"
+    );
     Some((
         raw,
         backcord_hwenc_encode,
@@ -643,6 +729,60 @@ mod tests {
             );
         }
         engine
+    }
+
+    #[test]
+    fn x264_works_harder_on_a_camera_where_the_processor_has_room() {
+        let camera =
+            |width, height, fps, cores| X264::choose(Effort::Camera, width, height, fps, cores);
+        assert_eq!(camera(1280, 720, 30, 8).preset, "medium");
+        assert_eq!(camera(1280, 720, 30, 4).preset, "faster", "few cores");
+        assert_eq!(camera(640, 360, 30, 2).preset, "faster");
+        assert_eq!(camera(1920, 1080, 30, 8).preset, "faster");
+        assert_eq!(camera(1920, 1080, 30, 4).preset, "veryfast");
+        assert_eq!(
+            camera(1280, 720, 60, 16).preset,
+            "faster",
+            "720p60 is 1080p30's pixels"
+        );
+        assert_eq!(camera(1920, 1080, 60, 16).preset, "veryfast");
+        assert_eq!(camera(3840, 2160, 30, 32).preset, "veryfast");
+        assert!(
+            camera(1280, 720, 30, 8).aq,
+            "faces and walls keep their detail"
+        );
+        assert_eq!(camera(1280, 720, 30, 8).keyint, 180);
+        // A screen at the effort chosen, without adaptive quantization,
+        // which blurs text.
+        for (effort, preset) in [(Effort::Light, "superfast"), (Effort::High, "faster")] {
+            for (width, height, fps) in [(1280, 720, 30), (1920, 1080, 60), (3840, 2160, 60)] {
+                let settings = X264::choose(effort, width, height, fps, 16);
+                assert_eq!(settings.preset, preset);
+                assert!(!settings.aq);
+                assert_eq!(settings.keyint, fps * 6);
+            }
+        }
+    }
+
+    /// x264 announces the matrix the picture was converted with, and the
+    /// limited range, which the decoder reads back.
+    #[test]
+    fn h264_says_its_colours() {
+        for colours in [Colours::Bt601, Colours::Bt709] {
+            let mut encoder =
+                Encoder::new(Codec::H264, 64, 36, 30, 500, Effort::Camera, false, colours).unwrap();
+            let rgba = vec![128u8; 64 * 36 * 4];
+            let frame = encoder
+                .encode(&rgba, 0, true)
+                .unwrap()
+                .unwrap()
+                .data
+                .to_vec();
+            let mut decoder = Decoder::new(Codec::H264).unwrap();
+            let picture = decoder.decode(&frame).unwrap().unwrap();
+            assert_eq!(picture.said, Some(colours));
+            assert!(!picture.full_range);
+        }
     }
 
     #[test]

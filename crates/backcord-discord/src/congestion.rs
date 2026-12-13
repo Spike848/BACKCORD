@@ -41,9 +41,13 @@ const SOME_LOSS: u8 = 5;
 /// Each drop takes the target to this share, in hundredths, of what the
 /// server received.
 const BACK_OFF: u64 = 85;
-/// Each rise adds this share, in hundredths: about 17 s from the start to
-/// 1080p's cap, with a report a second.
+/// Each rise adds this share, in hundredths, once it has backed off.
 const RAMP: u64 = 8;
+/// Until it first backs off, each rise adds this share, in hundredths, so a
+/// stream isn't blurry for its first seconds: about 6 reports from the
+/// start to 1080p's cap, where [`RAMP`] took 17. A rate the uplink can't
+/// carry is found as soon, and backed off from as any.
+const STARTUP_RAMP: u64 = 25;
 /// Near the rate it last backed off from, from this share of it in
 /// hundredths, each rise adds a hundredth of that rate instead.
 const NEAR_CAPACITY: u64 = 80;
@@ -140,6 +144,9 @@ pub struct Controller {
     /// out of 256, and the last round trip measured.
     last_lost: Option<u8>,
     last_trip: Option<Duration>,
+    /// Whether it has backed off yet: until then it rises by
+    /// [`STARTUP_RAMP`].
+    backed_off: bool,
 }
 
 /// What a controller knows of the uplink, for the call's details: the
@@ -160,8 +167,15 @@ pub struct Pacing {
 
 impl Controller {
     pub fn new(cap: u64) -> Self {
+        Self::starting_at(cap, start(cap))
+    }
+
+    /// A controller that starts at `start` bit/s, within the cap and no
+    /// lower than [`FLOOR`]: a camera starts at its own bitrate, as it went
+    /// before it had one.
+    pub fn starting_at(cap: u64, start: u64) -> Self {
         Self {
-            target: start(cap),
+            target: start.min(cap).max(FLOOR),
             cap,
             estimate: None,
             trips: VecDeque::new(),
@@ -174,6 +188,7 @@ impl Controller {
             received: None,
             last_lost: None,
             last_trip: None,
+            backed_off: false,
         }
     }
 
@@ -355,6 +370,7 @@ impl Controller {
         if let Some(reason) = drop {
             self.queuing = 0;
             self.held = Some(now + HOLD);
+            self.backed_off = true;
             // Below what the uplink carried, which is what the server got
             // while the queue built, however much more went out: a picture
             // that turned busy at once sends far past it.
@@ -385,6 +401,7 @@ impl Controller {
         }
         let step = match self.capacity {
             Some(capacity) if self.target >= capacity * NEAR_CAPACITY / 100 => capacity / 100,
+            _ if !self.backed_off => self.target * STARTUP_RAMP / 100,
             _ => self.target * RAMP / 100,
         };
         let higher = (self.target + step)
@@ -526,6 +543,34 @@ mod tests {
     }
 
     #[test]
+    fn a_camera_starts_at_its_own_bitrate() {
+        assert_eq!(
+            Controller::starting_at(2_500_000, 2_500_000).target(),
+            2_500_000
+        );
+        assert_eq!(
+            Controller::starting_at(5_000_000, 5_000_000).target(),
+            5_000_000
+        );
+        assert_eq!(
+            Controller::starting_at(2_500_000, 9_000_000).target(),
+            2_500_000,
+            "never past the cap"
+        );
+        assert_eq!(Controller::starting_at(300_000, 300_000).target(), FLOOR);
+        // And backs off on loss as a stream does, then recovers.
+        let mut uplink = Uplink {
+            controller: Controller::starting_at(2_500_000, 2_500_000),
+            ..Uplink::new(2_500_000)
+        };
+        uplink.busy(2, Some(ms(40)), 0);
+        assert_eq!(uplink.busy(1, Some(ms(40)), 60), [Some(Reason::Loss)]);
+        assert!(uplink.target() < 2_500_000);
+        uplink.busy(20, Some(ms(40)), 0);
+        assert_eq!(uplink.target(), 2_500_000, "back at its bitrate");
+    }
+
+    #[test]
     fn starts_below_the_cap() {
         assert_eq!(Controller::new(CAP).target(), 2_500_000);
         assert_eq!(Controller::new(3_500_000).target(), 2_500_000);
@@ -547,7 +592,20 @@ mod tests {
         );
         assert_eq!(
             uplink.target(),
-            2_500_000 * 108 / 100 * 108 / 100 * 108 / 100
+            2_500_000 * 125 / 100 * 125 / 100 * 125 / 100,
+            "quickly at first"
+        );
+        uplink.busy(3, Some(ms(50)), 0);
+        assert_eq!(uplink.target(), CAP, "within 6 s of the start");
+        // Once it has backed off, by the smaller step.
+        uplink.busy(2, Some(ms(300)), 0);
+        let backed = uplink.target();
+        assert!(backed < CAP);
+        uplink.busy(3, Some(ms(50)), 0);
+        let risen = uplink.target();
+        assert!(
+            risen > backed && risen < backed * 125 / 100,
+            "{backed} {risen}"
         );
         uplink.busy(30, Some(ms(50)), 0);
         assert_eq!(uplink.target(), CAP, "within NEAR of the lowest");
@@ -657,7 +715,7 @@ mod tests {
         uplink.busy(3, Some(ms(40)), 0);
         assert_eq!(
             uplink.target(),
-            2_500_000 * 108 / 100 * 108 / 100 * 108 / 100
+            2_500_000 * 125 / 100 * 125 / 100 * 125 / 100
         );
     }
 

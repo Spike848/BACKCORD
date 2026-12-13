@@ -23,18 +23,19 @@ static void set_rate(x264_param_t *param, unsigned kbps) {
 }
 
 /* A realtime encoder, as measured on screen recordings and games (see
- * docs/discord/go-live.md): x264's superfast preset, or faster at `effort`
- * 1 and 2, with zero latency: a frame out for each frame in, no B-frames or
- * lookahead, and a slice for each thread. Main profile, which Discord's own client
- * sends; adaptive quantization off, which kept text sharper and games no
- * worse; parameter sets before each IDR. */
+ * docs/discord/go-live.md): x264's `preset`, which encode.rs chooses by the
+ * effort, the size and the processor, with zero latency: a frame out for
+ * each frame in, no B-frames or lookahead, and a slice for each thread.
+ * Main profile, which Discord's own client sends; adaptive quantization
+ * only with `aq` (a camera's: it blurs a screen's text); a keyframe at
+ * least every `keyint` frames; parameter sets before each IDR. */
 struct backcord_h264 *backcord_h264_new(unsigned width, unsigned height, unsigned fps,
-                                      unsigned kbps, unsigned threads, unsigned effort,
-                                      unsigned bt709) {
+                                      unsigned kbps, unsigned threads, const char *preset,
+                                      unsigned aq, unsigned keyint, unsigned bt709) {
   struct backcord_h264 *h264 = calloc(1, sizeof *h264);
   if (!h264) return NULL;
   x264_param_t *param = &h264->param;
-  if (x264_param_default_preset(param, effort ? "faster" : "superfast", "zerolatency") < 0) {
+  if (x264_param_default_preset(param, preset, "zerolatency") < 0) {
     free(h264);
     return NULL;
   }
@@ -49,15 +50,15 @@ struct backcord_h264 *backcord_h264_new(unsigned width, unsigned height, unsigne
   param->b_vfr_input = 0;
   param->i_threads = (int)threads;
   /* A keyframe at least this often; a new viewer asks for one at once. */
-  param->i_keyint_max = (int)fps * 6;
+  param->i_keyint_max = keyint ? (int)keyint : (int)fps * 6;
   param->b_repeat_headers = 1;
   param->b_annexb = 1;
   param->rc.i_rc_method = X264_RC_ABR;
   set_rate(param, kbps);
-  /* Effort 2 is a camera's: adaptive quantization on, as x264's presets
-   * have it, which keeps faces, skin and walls from going blocky where a
-   * webcam's noise takes the bits; off for screens, whose text it blurs. */
-  if (effort != 2) param->rc.i_aq_mode = X264_AQ_NONE;
+  /* A camera's adaptive quantization, as x264's presets have it, keeps
+   * faces, skin and walls from going blocky where a webcam's noise takes
+   * the bits; off for screens, whose text it blurs. */
+  if (!aq) param->rc.i_aq_mode = X264_AQ_NONE;
   /* The colours the pixels were converted with, in the limited range:
    * BT.601's (6), or BT.709's (1). */
   param->vui.i_colorprim = bt709 ? 1 : 6;

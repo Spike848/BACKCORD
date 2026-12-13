@@ -130,6 +130,8 @@ impl Filming {
         let (sender, started, quality) = (self.sender.clone(), self.started, self.quality);
         let mut encoder: Option<Encoder> = None;
         let mut rate = FrameRate::default();
+        // The frames a second last measured, once two seconds have passed.
+        let mut measured: Option<f64> = None;
         Box::new(move |picture: &I420<'_>| {
             let captured = Instant::now();
             backcord_discord::timing::time("camera: preview", || view(picture));
@@ -142,6 +144,7 @@ impl Filming {
             let target = CameraQuality::bitrate(size.0, size.1, fps);
             if fresh {
                 rate = FrameRate::default();
+                measured = None;
                 encoder = Encoder::new(
                     SEND_CODEC,
                     size.0,
@@ -173,19 +176,24 @@ impl Filming {
             // x264 shares the bitrate among the frames a second it was told
             // of: a camera filming fewer, as a webcam does in the dark or
             // when its mode can't keep the rate asked, would go out with as
-            // much less. The bitrate asked follows the frames that come.
-            if let Some(measured) = rate.tick(captured) {
-                let kbps = paced_bitrate(target, fps, measured);
-                if kbps.abs_diff(encoder.bitrate()) * 10 > encoder.bitrate() {
-                    match encoder.set_bitrate(kbps) {
-                        Ok(()) => tracing::info!(
-                            measured = format_args!("{measured:.1}"),
-                            kbps,
-                            "the camera's bitrate follows its frame rate"
-                        ),
-                        Err(error) => {
-                            tracing::warn!(%error, "could not change the camera's bitrate");
-                        }
+            // much less. The bitrate asked follows the frames that come,
+            // and what the uplink carries.
+            if let Some(now) = rate.tick(captured) {
+                measured = Some(now);
+            }
+            let network = sender.network_kbps();
+            let kbps = camera_bitrate(target, network, fps, measured);
+            if kbps.abs_diff(encoder.bitrate()) * 10 > encoder.bitrate() {
+                match encoder.set_bitrate(kbps) {
+                    Ok(()) => tracing::info!(
+                        measured = measured.map(|fps| format!("{fps:.1}")),
+                        network_kbps = network,
+                        target_kbps = target,
+                        kbps,
+                        "the camera's bitrate follows its frame rate and the uplink"
+                    ),
+                    Err(error) => {
+                        tracing::warn!(%error, "could not change the camera's bitrate");
                     }
                 }
             }
@@ -215,6 +223,14 @@ impl Filming {
 fn camera_kbps(quality: CameraQuality) -> u32 {
     let (width, height, fps) = quality.size();
     CameraQuality::bitrate(width, height, fps)
+}
+
+/// The kbit/s to tell the camera's encoder, told of `fps` frames a second:
+/// its `target`, or what the uplink carries (`network`) when that's less,
+/// paced for the frames `measured` to come.
+fn camera_bitrate(target: u32, network: Option<u32>, fps: u32, measured: Option<f64>) -> u32 {
+    let aim = network.map_or(target, |network| network.min(target));
+    measured.map_or(aim, |measured| paced_bitrate(aim, fps, measured))
 }
 
 /// How often a camera's pictures really come, measured over two seconds
@@ -369,7 +385,7 @@ fn decode(
     feeds: &Mutex<HashMap<u64, Feed>>,
 ) {
     // Each camera's decoder, the feed it writes, and the sink writing it.
-    type Sink = Box<dyn FnMut(&I420<'_>, Turn) + Send>;
+    type Sink = Box<dyn FnMut(&I420<'_>, Turn, Colours) + Send>;
     let mut decoders: HashMap<u64, (Decoder, Feed, Sink)> = HashMap::new();
     // When each camera's last frame was shown, for the receive limit's
     // rate.
@@ -426,7 +442,7 @@ fn decode(
                     // keeps frames of its own.
                     match Decoder::with_threads(frame.codec, 1) {
                         Ok(decoder) => {
-                            let sink = Box::new(feed.turning_sink());
+                            let sink = Box::new(feed.coloured_sink());
                             decoders.insert(frame.user, (decoder, feed, sink));
                         }
                         Err(error) => {
@@ -448,6 +464,7 @@ fn decode(
                 match decoder.decode(&frame.data) {
                     Ok(Some(picture)) => {
                         let size = (picture.width, picture.height);
+                        let colours = Colours::of_camera(picture.said);
                         if sizes.insert(frame.user, size) != Some(size) {
                             tracing::info!(
                                 user = frame.user,
@@ -455,6 +472,9 @@ fn decode(
                                 height = size.1,
                                 shown_at = ?feed_size(feeds, frame.user),
                                 decoder = engine,
+                                said = ?picture.said,
+                                full_range = picture.full_range,
+                                shown_in = ?colours,
                                 "a camera's frames come at a new size"
                             );
                         }
@@ -476,7 +496,7 @@ fn decode(
                         if !early {
                             last_shown.insert(frame.user, Instant::now());
                             count[3] += 1;
-                            sink(&picture.i420(), turn);
+                            sink(&picture.i420(), turn, colours);
                             crate::video_in::camera_shown(&frame.user.to_string());
                         }
                     }
@@ -544,6 +564,18 @@ mod tests {
         // A camera told 60 filming 30.
         assert_eq!(paced_bitrate(2500, 60, 30.0), 5000);
         assert_eq!(paced_bitrate(2500, 30, 0.0), 10_000, "at most four times");
+    }
+
+    #[test]
+    fn the_camera_goes_no_faster_than_the_uplink_carries() {
+        // Before a report or a measure: its own bitrate.
+        assert_eq!(camera_bitrate(2500, None, 30, None), 2500);
+        // The uplink carries less: that, paced for the frames that come.
+        assert_eq!(camera_bitrate(2500, Some(1800), 30, None), 1800);
+        assert_eq!(camera_bitrate(2500, Some(1800), 30, Some(15.0)), 3600);
+        // It carries more: no more than the camera's own.
+        assert_eq!(camera_bitrate(2500, Some(9000), 30, Some(30.0)), 2500);
+        assert_eq!(camera_bitrate(2500, Some(9000), 30, Some(15.0)), 5000);
     }
 
     #[test]

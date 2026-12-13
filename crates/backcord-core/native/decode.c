@@ -23,6 +23,10 @@ struct backcord_decoder {
   AVFrame *frame;
   unsigned char *padded;
   size_t padded_size;
+  /* What the last picture said of its colours: its matrix (1 BT.709, 0
+   * BT.601's, -1 unsaid or another), and whether it's in the full range. */
+  int matrix;
+  int full_range;
 };
 
 struct backcord_picture {
@@ -53,6 +57,7 @@ struct backcord_decoder *backcord_decoder_new(int codec, unsigned threads) {
   struct backcord_decoder *decoder = calloc(1, sizeof *decoder);
   if (!decoder) return NULL;
   decoder->codec = codec;
+  decoder->matrix = -1;
   if (codec == BACKCORD_VP8) {
     vpx_codec_dec_cfg_t config = {.threads = threads};
     if (vpx_codec_dec_init(&decoder->vpx, vpx_codec_vp8_dx(), &config, 0)) {
@@ -96,6 +101,10 @@ int backcord_decoder_decode(struct backcord_decoder *decoder, const unsigned cha
     if (!image) return 0;
     if (image->fmt != VPX_IMG_FMT_I420) return -2;
     if (image->d_w > MAX_SIDE || image->d_h > MAX_SIDE) return -2;
+    decoder->matrix = image->cs == VPX_CS_BT_709 ? 1
+                      : image->cs == VPX_CS_BT_601 || image->cs == VPX_CS_SMPTE_170 ? 0
+                                                                                   : -1;
+    decoder->full_range = image->range == VPX_CR_FULL_RANGE;
     picture->width = (int)image->d_w;
     picture->height = (int)image->d_h;
     picture->y = image->planes[VPX_PLANE_Y];
@@ -126,6 +135,14 @@ int backcord_decoder_decode(struct backcord_decoder *decoder, const unsigned cha
   AVFrame *frame = decoder->frame;
   if (frame->format != AV_PIX_FMT_YUV420P && frame->format != AV_PIX_FMT_YUVJ420P) return -2;
   if (frame->width > MAX_SIDE || frame->height > MAX_SIDE) return -2;
+  switch (frame->colorspace) {
+    case AVCOL_SPC_BT709: decoder->matrix = 1; break;
+    case AVCOL_SPC_BT470BG:
+    case AVCOL_SPC_SMPTE170M: decoder->matrix = 0; break;
+    default: decoder->matrix = -1; break;
+  }
+  decoder->full_range =
+      frame->color_range == AVCOL_RANGE_JPEG || frame->format == AV_PIX_FMT_YUVJ420P;
   picture->width = frame->width;
   picture->height = frame->height;
   picture->y = frame->data[0];
@@ -135,4 +152,11 @@ int backcord_decoder_decode(struct backcord_decoder *decoder, const unsigned cha
   picture->u_stride = frame->linesize[1];
   picture->v_stride = frame->linesize[2];
   return 1;
+}
+/* The colours the last picture said it has, as `struct backcord_decoder`
+ * keeps them. */
+void backcord_decoder_colour(const struct backcord_decoder *decoder, int *matrix,
+                             int *full_range) {
+  *matrix = decoder->matrix;
+  *full_range = decoder->full_range;
 }

@@ -7,7 +7,7 @@ use std::{
     collections::{HashMap, HashSet},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         mpsc as channel,
     },
     time::Duration,
@@ -18,6 +18,7 @@ use serde_json::{Map, Value, json};
 use tokio::{sync::mpsc, time::Instant};
 
 use crate::{
+    congestion::Controller,
     rtp::{self, Assembler, Codec, Orientation, Packetizer},
     stream_connection::{Frame, SEND_CODEC, video_attributes},
     voice_connection::{Connection, send_json},
@@ -29,6 +30,8 @@ const KEYFRAME_REQUESTS: Duration = Duration::from_millis(500);
 const SENDER_REPORTS: Duration = Duration::from_secs(1);
 /// The most packets resent for one NACK.
 const RESENDS: usize = 128;
+/// The sender reports remembered, for the receiver reports that echo them.
+const ECHOED: usize = 4;
 
 /// The camera's frames on their way to the call, and what the call asks of
 /// the encoder.
@@ -41,6 +44,8 @@ pub struct Camera {
     pub(crate) max_bitrate: u32,
     /// What the encoder says of itself, and the frames the queue dropped.
     told: Arc<Told>,
+    /// The kbit/s the uplink carries, as the call measures it; 0 before.
+    network: Arc<AtomicU32>,
 }
 
 /// What the encoder tells the call of itself: its name, the frames it
@@ -57,6 +62,7 @@ pub struct CameraSender {
     frames: mpsc::Sender<Frame>,
     keyframe: Arc<AtomicBool>,
     told: Arc<Told>,
+    network: Arc<AtomicU32>,
 }
 
 impl CameraSender {
@@ -86,6 +92,14 @@ impl CameraSender {
     pub fn take_keyframe_request(&self) -> bool {
         self.keyframe.swap(false, Ordering::Relaxed)
     }
+
+    /// The kbit/s the call's uplink carries the camera at, as its
+    /// receiver reports measure it (see [`congestion`]): lower than the
+    /// camera's own bitrate while packets are lost or a queue builds, so
+    /// its picture softens rather than smears. None before a report.
+    pub fn network_kbps(&self) -> Option<u32> {
+        Some(self.network.load(Ordering::Relaxed)).filter(|&kbps| kbps > 0)
+    }
 }
 
 /// A camera's frames from the encoder to the call: `width` by `height` at
@@ -95,11 +109,13 @@ pub fn camera(width: u32, height: u32, fps: u32, kbps: u32) -> (CameraSender, Ca
     let (frames, receiver) = mpsc::channel(4);
     let keyframe = Arc::new(AtomicBool::new(true));
     let told = Arc::new(Told::default());
+    let network = Arc::new(AtomicU32::new(0));
     (
         CameraSender {
             frames,
             keyframe: keyframe.clone(),
             told: told.clone(),
+            network: network.clone(),
         },
         Camera {
             frames: receiver,
@@ -108,6 +124,7 @@ pub fn camera(width: u32, height: u32, fps: u32, kbps: u32) -> (CameraSender, Ca
             fps,
             max_bitrate: kbps.saturating_mul(1000),
             told,
+            network,
         },
     )
 }
@@ -186,6 +203,19 @@ pub(crate) struct Sending {
     octets: u32,
     reported: Instant,
     counted: Counted,
+    /// How fast the uplink carries the camera, from the receiver reports
+    /// about it, as a stream's (see [`congestion`]).
+    pacing: Controller,
+    /// The last sender reports sent: the middle of each one's NTP time, and
+    /// when it went.
+    echoed: [(u32, std::time::Instant); ECHOED],
+    reports_sent: usize,
+}
+
+/// A camera's uplink control, starting at its own bitrate.
+fn camera_pacing(camera: &Camera) -> Controller {
+    let cap = u64::from(camera.max_bitrate);
+    Controller::starting_at(cap, cap)
 }
 
 /// The camera's frames sent and the keyframes among them, the keyframes
@@ -204,6 +234,9 @@ struct Counted {
 impl Sending {
     pub fn new(camera: Camera, connection: &Connection) -> Self {
         Self {
+            pacing: camera_pacing(&camera),
+            echoed: [(0, std::time::Instant::now()); ECHOED],
+            reports_sent: 0,
             camera,
             ssrc: connection.video,
             packetizer: Packetizer::new(connection.video, SEND_CODEC),
@@ -223,6 +256,8 @@ impl Sending {
     pub async fn replace(&mut self, camera: Camera, connection: &mut Connection) -> Result<()> {
         self.camera = camera;
         self.camera.keyframe.store(true, Ordering::Relaxed);
+        // At a new size, from its own bitrate again.
+        self.pacing = camera_pacing(&self.camera);
         let (ssrc, video, rtx) = (connection.ssrc, connection.video, connection.rtx);
         send_json(
             &mut connection.ws,
@@ -316,6 +351,7 @@ impl Sending {
             self.counted.rate.bytes += (packet.len() - clear) as u64;
             connection.transport.seal(&mut packet, clear)?;
             crate::voice_connection::send(&connection.udp, &packet).await?;
+            self.pacing.sent(std::time::Instant::now(), packet.len());
         }
         crate::timing::record("camera: send", sending.elapsed());
         if let Some(captured) = frame.captured {
@@ -330,19 +366,25 @@ impl Sending {
                 self.packets,
                 self.octets,
             );
+            if let Some(&(_, middle)) = rtp::sender_reports(&report).first() {
+                self.echoed[self.reports_sent % ECHOED] = (middle, std::time::Instant::now());
+                self.reports_sent += 1;
+            }
             connection.transport.seal(&mut report, rtp::RTCP_CLEAR)?;
             crate::voice_connection::send(&connection.udp, &report).await?;
         }
         Ok(())
     }
 
-    /// Answers RTCP about the camera: resends what was lost, and passes a
-    /// keyframe request to the encoder.
+    /// Answers RTCP about the camera: resends what was lost, passes a
+    /// keyframe request to the encoder, and from receiver reports and the
+    /// server's estimate, the bitrate the uplink carries.
     pub async fn feedback(&mut self, connection: &mut Connection, rtcp: &[u8]) -> Result<()> {
         if rtp::wants_keyframe(rtcp) {
             self.counted.keyframe_requests += 1;
             self.camera.keyframe.store(true, Ordering::Relaxed);
         }
+        self.adapt(rtcp, connection.video);
         let nacked = rtp::nacked(rtcp, connection.video);
         self.counted.nacks += nacked.len() as u64;
         for lost in nacked.into_iter().take(RESENDS) {
@@ -356,9 +398,40 @@ impl Sending {
             let clear = rtp::rtp_clear_len(&again).unwrap_or(again.len());
             connection.transport.seal(&mut again, clear)?;
             crate::voice_connection::send(&connection.udp, &again).await?;
+            self.pacing.sent(std::time::Instant::now(), again.len());
             self.counted.resent += 1;
         }
         Ok(())
+    }
+
+    /// Follows what RTCP says of the uplink, and tells the encoder the
+    /// bitrate it carries when that changes.
+    fn adapt(&mut self, rtcp: &[u8], video: u32) {
+        let now = std::time::Instant::now();
+        let mut changed = rtp::bandwidth_estimate(rtcp, video)
+            .and_then(|estimate| self.pacing.set_estimate(estimate))
+            .map(|reason| (reason, None));
+        if let Some(reception) = rtp::reception(rtcp, video) {
+            let trip = self
+                .echoed
+                .iter()
+                .find(|&&(middle, _)| reception.last_report != 0 && middle == reception.last_report)
+                .and_then(|&(_, sent)| rtp::round_trip(sent, now, reception.delay));
+            if let Some(reason) = self.pacing.report(now, trip, &reception) {
+                changed = Some((reason, Some((trip, reception.fraction_lost))));
+            }
+        }
+        let kbps = (self.pacing.target() / 1000).min(u64::from(u32::MAX)) as u32;
+        self.camera.network.store(kbps, Ordering::Relaxed);
+        if let Some((reason, report)) = changed {
+            tracing::debug!(
+                kbps,
+                %reason,
+                round_trip_ms = report.and_then(|(trip, _)| trip).map(|trip| trip.as_millis() as u64),
+                lost = report.map(|(_, lost)| lost),
+                "changing the camera's bitrate"
+            );
+        }
     }
 
     /// Tells the call the camera stopped: no video SSRC, and no streams.

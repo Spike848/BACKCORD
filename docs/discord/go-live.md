@@ -173,8 +173,10 @@ much as the delay it adds.
 
 A stream starts at 2.5 Mbit/s, or its cap when that's lower. Each report
 whose round trip is within 25 ms of the lowest of the last minute, with at
-most 2% of packets lost, raises the target by 8%, up to the cap: about 17 s
-from the start to 1080p's 9 Mbit/s, with a report a second. It doesn't rise
+most 2% of packets lost, raises the target by 25% until it first backs off,
+and by 8% after, up to the cap: about 6 s from the start to 1080p's
+9 Mbit/s, with a report a second, so a stream isn't blurry for its first
+seconds. It doesn't rise
 past 1.5 times what went out over the last half second, video and resends,
 counted in slices of 50 ms, nor before the stream has sent for that long: a
 calm picture sends less than the target, and a target raised over it would
@@ -382,7 +384,8 @@ it drops frames rather than lower their quality, and with frame skipping off
 its rate control runs far past the target.
 
 x264 encodes every frame within the bitrate. `native/h264.c` uses its superfast
-preset, or faster with "Higher quality", tuned for zero latency (a frame out
+preset, or faster with "Higher quality" (`encode::X264::choose`, logged as
+"x264 settings"), tuned for zero latency (a frame out
 for each frame in, no B-frames or lookahead, a slice for each of up to four
 threads), in Main profile, which Discord's client sends (profile-level-id
 `4d0033`). Superfast is the default because it costs little processor time;

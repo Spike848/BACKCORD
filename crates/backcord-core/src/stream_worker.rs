@@ -1392,6 +1392,16 @@ fn watch(
                         report(traffic);
                     }
                 }
+                if decoded_size != Some((picture.width, picture.height)) {
+                    tracing::info!(
+                        width = picture.width,
+                        height = picture.height,
+                        said = ?picture.said,
+                        full_range = picture.full_range,
+                        shown_in = ?Colours::of_stream(picture.height),
+                        "a watched stream's frames come at a new size"
+                    );
+                }
                 decoded_size = Some((picture.width, picture.height));
                 if clip_frame(
                     &sound.clips,

@@ -8,6 +8,8 @@ use std::ffi::{c_int, c_uchar, c_uint};
 use anyhow::{Result, bail};
 use backcord_discord::rtp::Codec;
 
+use crate::picture::Colours;
+
 #[repr(C)]
 struct Raw {
     _private: [u8; 0],
@@ -34,6 +36,7 @@ unsafe extern "C" {
         picture: *mut RawPicture,
     ) -> c_int;
     fn backcord_decoder_free(decoder: *mut Raw);
+    fn backcord_decoder_colour(decoder: *const Raw, matrix: *mut c_int, full_range: *mut c_int);
     fn backcord_av1_new(threads: c_uint) -> *mut Raw;
     fn backcord_av1_decode(
         decoder: *mut Raw,
@@ -86,6 +89,11 @@ pub struct Picture<'a> {
     u: &'a [u8],
     v: &'a [u8],
     strides: [u32; 3],
+    /// The matrix the stream says it was made with, when it says BT.601's
+    /// or BT.709's, and whether it says the full range: VP8 and H264's,
+    /// the others not read yet.
+    pub said: Option<Colours>,
+    pub full_range: bool,
 }
 
 impl Decoder {
@@ -154,6 +162,23 @@ impl Decoder {
         self.codec
     }
 
+    /// What the last picture decoded said of its colours: its matrix, when
+    /// BT.601's or BT.709's, and whether it's in the full range.
+    fn colour(&self) -> (Option<Colours>, bool) {
+        if !matches!(self.codec, Codec::Vp8 | Codec::H264) {
+            return (None, false);
+        }
+        let (mut matrix, mut full_range) = (-1, 0);
+        // SAFETY: a decoder native/decode.c made, still live.
+        unsafe { backcord_decoder_colour(self.raw, &mut matrix, &mut full_range) };
+        let said = match matrix {
+            1 => Some(Colours::Bt709),
+            0 => Some(Colours::Bt601),
+            _ => None,
+        };
+        (said, full_range != 0)
+    }
+
     /// Decodes a whole frame. None while the decoder holds it back.
     pub fn decode(&mut self, frame: &[u8]) -> Result<Option<Picture<'_>>> {
         let mut raw = RawPicture {
@@ -183,6 +208,7 @@ impl Decoder {
                 }
                 let (width, height) = (raw.width as u32, raw.height as u32);
                 let chroma = height.div_ceil(2) as usize;
+                let (said, full_range) = self.colour();
                 // SAFETY: the decoder's planes hold `height` rows of luma and
                 // half as many of each chroma plane, at these strides.
                 let plane = |data: *const c_uchar, stride: c_int, rows: usize| unsafe {
@@ -199,6 +225,8 @@ impl Decoder {
                         raw.u_stride as u32,
                         raw.v_stride as u32,
                     ],
+                    said,
+                    full_range,
                 }))
             }
         }
@@ -278,6 +306,15 @@ mod tests {
         assert!(decoder.decode(b"not video").is_err() || codec != Codec::Vp8);
     }
 
+    /// The recordings' colours as their decoders read them: in the limited
+    /// range, whatever matrix they say.
+    fn check_said(codec: Codec, frame: &[u8]) {
+        let mut decoder = Decoder::new(codec).unwrap();
+        let picture = decoder.decode(frame).unwrap().unwrap();
+        assert!(!picture.full_range, "{codec:?}");
+        eprintln!("{codec:?} says {:?}", picture.said);
+    }
+
     /// The first access unit of an Annex B recording: up to its second
     /// delimiter, whose NAL header starts with `delimiter`.
     fn first_unit(file: &[u8], delimiter: u8) -> &[u8] {
@@ -313,6 +350,7 @@ mod tests {
         let size = u32::from_le_bytes(vp8[header..header + 4].try_into().unwrap()) as usize;
         check(Codec::Vp8, &vp8[header + 12..header + 12 + size]);
         check(Codec::H264, first_unit(&fixture("stream-h264.h264"), 9));
+        check_said(Codec::H264, first_unit(&fixture("stream-h264.h264"), 9));
         // AV1 as it comes, and as DAVE leaves it, the last OBU without its
         // size.
         let unit = first_temporal_unit(&fixture("stream-av1.obu"));

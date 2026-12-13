@@ -62,6 +62,14 @@ pub enum Colours {
 }
 
 impl Colours {
+    /// A camera's: the matrix its stream says, when it says BT.601's or
+    /// BT.709's, as a phone filming HD in BT.709 does; else BT.601's,
+    /// which webcams film in and BACKCORD and Discord's clients send
+    /// unsaid or say.
+    pub fn of_camera(said: Option<Self>) -> Self {
+        said.unwrap_or(Self::Bt601)
+    }
+
     /// A stream's, by its height: BT.709 above 360 lines, BT.601 at or
     /// below, as Discord's client takes them whatever the stream says, so
     /// its viewers see the same colours at every quality.
@@ -585,9 +593,16 @@ impl Feed {
     /// one turned a quarter is scaled into a buffer of the shown size, kept
     /// while pictures come turned, and turned from there into the frame.
     pub fn turning_sink(&self) -> impl FnMut(&I420<'_>, Turn) + Send + 'static {
+        let mut sink = self.coloured_sink();
+        move |picture, turn| sink(picture, turn, Colours::Bt601)
+    }
+
+    /// As [`Self::turning_sink`], each picture in the colours given, as a
+    /// camera's stream says them.
+    pub fn coloured_sink(&self) -> impl FnMut(&I420<'_>, Turn, Colours) + Send + 'static {
         let feed = self.clone();
         let mut turned = vec![];
-        move |picture, turn| {
+        move |picture, turn, colours| {
             let quarter = turn.turns % 2 == 1;
             let (upright_width, upright_height) = turn.upright(picture.width, picture.height);
             let Some((width, height)) = feed.size_for(upright_width, upright_height) else {
@@ -602,10 +617,10 @@ impl Feed {
                 if quarter {
                     // Scaled as it came, on its side, then turned.
                     turned.resize(rgba.len(), 0);
-                    picture.to_rgba(&mut turned, height, width);
+                    picture.to_rgba_as(&mut turned, height, width, colours);
                     turn_quarter(&turned, height, width, turn.turns, rgba);
                 } else {
-                    picture.to_rgba(rgba, width, height);
+                    picture.to_rgba_as(rgba, width, height, colours);
                     if turn.turns == 2 {
                         rgba.as_chunks_mut::<4>().0.reverse();
                     }
@@ -810,6 +825,13 @@ mod tests {
         );
         assert_eq!((y, u, v), ([235, 235, 16, 16], [128], [128]));
         assert_eq!(Colours::of_stream(360), Colours::Bt601);
+        assert_eq!(Colours::of_camera(None), Colours::Bt601, "unsaid");
+        assert_eq!(Colours::of_camera(Some(Colours::Bt601)), Colours::Bt601);
+        assert_eq!(
+            Colours::of_camera(Some(Colours::Bt709)),
+            Colours::Bt709,
+            "an HD phone's"
+        );
         assert_eq!(Colours::of_stream(480), Colours::Bt709);
     }
 

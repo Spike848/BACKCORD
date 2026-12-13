@@ -117,8 +117,15 @@ every other format, the one the encoders announce in the stream. The resolutions
 stream, 144p to 1080p and the source (up to 4K, the camera's own largest),
 at 15, 30 or 60 frames a second. A Discord call is told the size, and the
 picture goes at a bitrate that follows it (`CameraQuality::bitrate`):
-1.5 Mbit/s at 720p and 30 a second, growing with the pixels and, less, the
-frames.
+2.5 Mbit/s at 720p and 30 a second, growing with the pixels and, less, the
+frames. x264 encodes it (`encode::X264::choose`): medium up to 720p30 on 8
+cores or more, faster up to 1080p30, veryfast beyond, with adaptive
+quantization. The receiver reports about the camera drive the same uplink
+control as a stream's (`backcord_discord::congestion`), starting at the
+camera's own bitrate: lost packets or a growing round trip lower the
+encoder's bitrate, so the picture softens rather than smears, and it comes
+back as the uplink clears. A camera received is drawn in the matrix its
+stream says (BT.709 from an HD phone), BT.601 when it says none.
 
 A picture on screen, such as the preview, is a `picture::Feed`: whoever makes
 the frames converts each straight to RGBA at the size it shows, in one of at
