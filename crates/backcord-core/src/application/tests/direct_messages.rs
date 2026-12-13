@@ -1568,15 +1568,43 @@ fn henchmen_react_with_all_once_the_accounts_are_listed() {
         Some((vec!["2".to_owned(), "4".to_owned()], true)),
         "not this account, nor the one unticked"
     );
+    let tally = |reacted, blind, external| crate::henchmen::ReactTally {
+        reacted,
+        blind,
+        external,
+        ..Default::default()
+    };
     app.apply(Event::Henchmen(HenchAnswer::Reacted {
         add: true,
-        reacted: 1,
         accounts: 2,
         emojis: 3,
+        tally: tally(1, 0, 1),
     }));
     assert_eq!(
         app.state.notice.as_deref(),
         Some("1 of 2 henchmen reacted.")
+    );
+    // None reacted: the notice says why. The case seen: every reaction a
+    // custom emoji from another server, and no henchman with Nitro.
+    app.apply(Event::Henchmen(HenchAnswer::Reacted {
+        add: true,
+        accounts: 2,
+        emojis: 2,
+        tally: tally(0, 0, 2),
+    }));
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("No henchman reacted: the reactions are emoji from other servers, which take Nitro.")
+    );
+    app.apply(Event::Henchmen(HenchAnswer::Reacted {
+        add: true,
+        accounts: 2,
+        emojis: 2,
+        tally: tally(0, 2, 0),
+    }));
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("No henchman reacted: none of them can see this channel.")
     );
     // Listed now, it goes at once; and takes them back.
     assert_eq!(
@@ -1585,9 +1613,9 @@ fn henchmen_react_with_all_once_the_accounts_are_listed() {
     );
     app.apply(Event::Henchmen(HenchAnswer::Reacted {
         add: false,
-        reacted: 0,
         accounts: 2,
         emojis: 0,
+        tally: tally(0, 0, 0),
     }));
     assert_eq!(
         app.state.notice.as_deref(),

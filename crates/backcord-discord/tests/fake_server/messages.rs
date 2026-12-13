@@ -1914,6 +1914,7 @@ async fn a_henchman_reacts_with_every_reaction_and_takes_them_back() {
         .unwrap();
     let emojis = vec!["🎉".to_owned(), "👍".to_owned()];
     let reacted = backcord_discord::hench_react::react_all(
+        "alt",
         &token,
         Some(&guild),
         &general,
@@ -1944,6 +1945,7 @@ async fn a_henchman_reacts_with_every_reaction_and_takes_them_back() {
     assert_eq!(mine("🎉").await, 1);
     assert_eq!(mine("👍").await, 1);
     let taken = backcord_discord::hench_react::react_all(
+        "alt",
         &token,
         Some(&guild),
         &general,
@@ -1958,7 +1960,7 @@ async fn a_henchman_reacts_with_every_reaction_and_takes_them_back() {
     assert_eq!(mine("🎉").await, 0);
     // A channel there isn't: nothing, and no error.
     let unseen =
-        backcord_discord::hench_react::react_all(&token, None, "1", &sent.id, &emojis, true)
+        backcord_discord::hench_react::react_all("alt", &token, None, "1", &sent.id, &emojis, true)
             .await
             .unwrap();
     assert_eq!(unseen, None);

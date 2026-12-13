@@ -20,12 +20,18 @@ use crate::api::{Api, Refused};
 const PATIENCE: u32 = 5;
 const BACKOFF: Duration = Duration::from_secs(2);
 
-/// What one henchman did: the reactions that went, and those skipped.
+/// What one henchman did: the reactions that went, those left out as
+/// custom emoji from another server it has no Nitro for, and those Discord
+/// refused.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Reacted {
     pub done: u32,
-    pub skipped: u32,
+    pub external: u32,
+    pub refused: u32,
 }
+
+/// Where the logs of "react with all" go.
+const LOG: &str = "backcord::henchmen";
 
 /// A reaction as Discord's API takes it, `name:id` for a custom emoji,
 /// split into its custom emoji's id, if it is one.
@@ -59,11 +65,12 @@ fn emoji_ids(listed: &Value) -> Vec<String> {
         .collect()
 }
 
-/// The account with `token` adds, or with `add` false takes back, each of
+/// The account with `token` (`who`, for the log) adds, or with `add` false takes back, each of
 /// `emojis` (as Discord's API takes them) on the message `message` of
 /// `channel`, in the server `guild` or a DM. None when it can't see the
 /// channel; an error only when its login no longer works or Discord fails.
 pub async fn react_all(
+    who: &str,
     token: &str,
     guild: Option<&str>,
     channel: &str,
@@ -74,7 +81,10 @@ pub async fn react_all(
     let api = Api::new(token.to_owned())?;
     if let Err(error) = api.channel(channel).await {
         return match refused(&error) {
-            Some(status) if status != 401 => Ok(None),
+            Some(status) if status != 401 => {
+                tracing::info!(target: LOG, who, status, "a henchman can't see the channel");
+                Ok(None)
+            }
             _ => Err(error),
         };
     }
@@ -90,15 +100,38 @@ pub async fn react_all(
                 .guild_emojis(guild)
                 .await
                 .map(|listed| emoji_ids(&listed))
-                .unwrap_or_default(),
+                .unwrap_or_else(|error| {
+                    tracing::info!(
+                        target: LOG,
+                        who,
+                        error = format!("{error:#}"),
+                        "a henchman couldn't list the server's emoji"
+                    );
+                    Vec::new()
+                }),
             _ => Vec::new(),
         };
-        usable(emojis, nitro, &own)
+        let picked = usable(emojis, nitro, &own);
+        let external: Vec<&str> = emojis
+            .iter()
+            .map(String::as_str)
+            .filter(|emoji| !picked.contains(emoji))
+            .collect();
+        tracing::info!(
+            target: LOG,
+            who,
+            nitro,
+            servers_emoji = own.len(),
+            ?picked,
+            ?external,
+            "a henchman picked its reactions"
+        );
+        picked
     } else {
         emojis.iter().map(String::as_str).collect()
     };
     let mut reacted = Reacted {
-        skipped: u32::try_from(emojis.len() - picked.len()).unwrap_or(u32::MAX),
+        external: u32::try_from(emojis.len() - picked.len()).unwrap_or(u32::MAX),
         ..Reacted::default()
     };
     for emoji in picked {
@@ -117,17 +150,22 @@ pub async fn react_all(
                 Err(error)
                     if refused(&error).is_some_and(|status| status != 401 && status != 429) =>
                 {
-                    tracing::debug!(
+                    tracing::info!(
+                        target: LOG,
+                        who,
+                        emoji,
+                        status = refused(&error),
                         error = format!("{error:#}"),
-                        "a henchman skipped a reaction"
+                        "Discord refused a henchman's reaction"
                     );
-                    reacted.skipped += 1;
+                    reacted.refused += 1;
                     break;
                 }
                 Err(error) => return Err(error),
             }
         }
     }
+    tracing::info!(target: LOG, who, ?reacted, "a henchman is done");
     Ok(Some(reacted))
 }
 
@@ -160,6 +198,36 @@ mod tests {
         assert_eq!(
             usable(&emojis, false, &["222".to_owned()]),
             ["👍", "a_party:222"]
+        );
+    }
+
+    /// The case seen: a message whose reactions are all custom emoji from
+    /// other servers (given by someone with Nitro) leaves a henchman
+    /// without Nitro nothing to add, while the server's own and Unicode
+    /// ones, with or without a variation selector, still go.
+    #[test]
+    fn other_servers_emoji_leave_a_henchman_without_nitro_nothing() {
+        let emojis: Vec<String> = [
+            "2blcuore:1508090097411555388",
+            "skull_94:1454464415654215733",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        let listed = serde_json::json!([{"id": "42", "name": "mine", "animated": false}]);
+        assert!(usable(&emojis, false, &emoji_ids(&listed)).is_empty());
+        let mixed: Vec<String> = [
+            "mine:42",
+            "\u{2764}\u{fe0f}",
+            "\u{2764}",
+            "2blcuore:1508090097411555388",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        assert_eq!(
+            usable(&mixed, false, &emoji_ids(&listed)),
+            ["mine:42", "\u{2764}\u{fe0f}", "\u{2764}"]
         );
     }
 

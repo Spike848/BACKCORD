@@ -10769,3 +10769,7 @@ Henchmen are taking their reactions back…	Gli sgherri stanno togliendo le reaz
 This message has no reactions for your henchmen to copy.	Questo messaggio non ha reazioni da copiare per i tuoi sgherri.
 {} of {} henchmen reacted.	{} sgherri su {} hanno reagito.
 {} of {} henchmen took their reactions back.	{} sgherri su {} hanno tolto le reazioni.
+No henchman reacted: the reactions are emoji from other servers, which take Nitro.	Nessuno sgherro ha reagito: le emoji sono di altri server e servono Nitro.
+No henchman reacted: none of them can see this channel.	Nessuno sgherro ha reagito: nessuno vede questo canale.
+No henchman reacted: Discord refused their reactions.	Nessuno sgherro ha reagito: Discord ha rifiutato le reazioni.
+No henchman reacted: their logins didn't work; see the log.	Nessuno sgherro ha reagito: l'accesso non ha funzionato, vedi il log.

@@ -135,14 +135,65 @@ pub enum HenchAnswer {
         account: String,
         result: Result<(), String>,
     },
-    /// "React with all" ended: how many of the `accounts` asked reacted
-    /// (or took back) at least one of the message's `emojis`.
+    /// "React with all" ended: of the `accounts` asked, how many reacted
+    /// (or took back) at least one of the message's `emojis`, and why the
+    /// others didn't.
     Reacted {
         add: bool,
-        reacted: u32,
         accounts: u32,
         emojis: u32,
+        tally: ReactTally,
     },
+}
+
+/// The henchmen of one "react with all", counted by what each did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReactTally {
+    /// Reacted, or took back, at least once.
+    pub reacted: u32,
+    /// Can't see the chat: not in the server or the group.
+    pub blind: u32,
+    /// Had nothing to add: every reaction is a custom emoji from another
+    /// server, which takes Nitro.
+    pub external: u32,
+    /// Discord refused every reaction it tried.
+    pub refused: u32,
+    /// Its login or Discord failed.
+    pub failed: u32,
+}
+
+impl ReactTally {
+    /// The notice when none of them reacted, saying why: the reason most
+    /// of them had, the first listed on a tie; None when some reacted.
+    pub fn why_none(&self) -> Option<&'static str> {
+        if self.reacted > 0 {
+            return None;
+        }
+        let reasons = [
+            (
+                self.external,
+                "No henchman reacted: the reactions are emoji from other servers, which take Nitro.",
+            ),
+            (
+                self.blind,
+                "No henchman reacted: none of them can see this channel.",
+            ),
+            (
+                self.refused,
+                "No henchman reacted: Discord refused their reactions.",
+            ),
+            (
+                self.failed,
+                "No henchman reacted: their logins didn't work; see the log.",
+            ),
+        ];
+        reasons
+            .into_iter()
+            .rev()
+            .filter(|(count, _)| *count > 0)
+            .max_by_key(|(count, _)| *count)
+            .map(|(_, why)| why)
+    }
 }
 
 /// "React with all", asked before the saved accounts were listed: it goes

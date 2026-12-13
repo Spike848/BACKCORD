@@ -454,12 +454,15 @@ impl Application {
         let (summons, account, note) = match answer {
             HenchAnswer::Reacted {
                 add,
-                reacted,
                 accounts,
                 emojis,
+                tally,
             } => {
+                let reacted = tally.reacted;
                 self.state.notice = Some(if emojis == 0 {
                     "This message has no reactions for your henchmen to copy.".to_owned()
+                } else if let Some(why) = tally.why_none().filter(|_| add) {
+                    why.to_owned()
                 } else if add {
                     format!("{reacted} of {accounts} henchmen reacted.")
                 } else {

@@ -12,7 +12,7 @@ use backcord_discord::{
 use tokio::{sync::oneshot, time::Duration};
 
 use super::*;
-use crate::henchmen::{HenchAnswer, HenchAsk, HenchProfile};
+use crate::henchmen::{HenchAnswer, HenchAsk, HenchProfile, ReactTally};
 
 /// The saved login of the account `account`.
 pub(super) async fn login(account: &str) -> anyhow::Result<String> {
@@ -62,6 +62,29 @@ fn written_profile(profile: HenchProfile) -> henchman_profile::Profile {
         pronouns: profile.pronouns,
         tag: profile.tag,
         tags: Vec::new(),
+    }
+}
+
+/// Counts in `tally` what one henchman of "react with all" did: reacted
+/// at least once, or why not.
+fn count(
+    tally: &mut ReactTally,
+    done: anyhow::Result<Option<backcord_discord::hench_react::Reacted>>,
+) {
+    match done {
+        Ok(Some(done)) if done.done > 0 => tally.reacted += 1,
+        Ok(Some(done)) if done.refused > 0 => tally.refused += 1,
+        Ok(Some(done)) if done.external > 0 => tally.external += 1,
+        Ok(Some(_)) => {}
+        Ok(None) => tally.blind += 1,
+        Err(error) => {
+            tracing::warn!(
+                target: "backcord::henchmen",
+                error = format!("{error:#}"),
+                "a henchman didn't react"
+            );
+            tally.failed += 1;
+        }
     }
 }
 
@@ -141,21 +164,35 @@ impl Henchmen {
         events: &UnboundedSender<Event>,
     ) {
         let asked = u32::try_from(accounts.len()).unwrap_or(u32::MAX);
-        let answer = move |reacted: u32, emojis: usize| {
+        let answer = move |tally: ReactTally, emojis: usize| {
             Event::Henchmen(HenchAnswer::Reacted {
                 add,
-                reacted,
                 accounts: asked,
                 emojis: u32::try_from(emojis).unwrap_or(u32::MAX),
+                tally,
             })
         };
         let place = crate::discord::parse_room(room);
         let (Some((guild, channel)), Some((message, emojis))) =
             (place, found.filter(|(_, emojis)| !emojis.is_empty()))
         else {
-            let _ = events.send(answer(0, 0));
+            tracing::info!(
+                target: "backcord::henchmen",
+                room,
+                "react with all: the message isn't loaded or has no reactions"
+            );
+            let _ = events.send(answer(ReactTally::default(), 0));
             return;
         };
+        tracing::info!(
+            target: "backcord::henchmen",
+            room,
+            message,
+            ?emojis,
+            add,
+            henchmen = accounts.len(),
+            "react with all"
+        );
         let guild: Option<Arc<str>> = (guild != crate::discord::DM_GUILD).then(|| guild.into());
         let (channel, message): (Arc<str>, Arc<str>) = (channel.into(), message.into());
         let emojis: Arc<[String]> = emojis.into();
@@ -172,6 +209,7 @@ impl Henchmen {
                 each.spawn(async move {
                     let token = login(&account).await?;
                     backcord_discord::hench_react::react_all(
+                        &account,
                         &token,
                         guild.as_deref(),
                         &channel,
@@ -182,17 +220,15 @@ impl Henchmen {
                     .await
                 });
             }
-            let mut reacted = 0;
+            let mut tally = ReactTally::default();
             while let Some(joined) = each.join_next().await {
-                match joined {
-                    Ok(Ok(Some(done))) if done.done > 0 => reacted += 1,
-                    Ok(Err(error)) => {
-                        tracing::warn!(error = format!("{error:#}"), "a henchman didn't react");
-                    }
-                    _ => {}
-                }
+                count(
+                    &mut tally,
+                    joined.map_err(anyhow::Error::from).and_then(|done| done),
+                );
             }
-            let _ = sent.send(answer(reacted, emojis.len()));
+            tracing::info!(target: "backcord::henchmen", ?tally, "react with all ended");
+            let _ = sent.send(answer(tally, emojis.len()));
         });
     }
 
@@ -380,6 +416,38 @@ impl Henchmen {
 
 #[cfg(test)]
 mod tests {
+    use backcord_discord::hench_react::Reacted;
+
+    use crate::henchmen::ReactTally;
+
+    /// Each henchman counts once, by why it didn't react if it didn't: the
+    /// case seen, all of them left with only other servers' emoji.
+    #[test]
+    fn react_with_all_counts_why_henchmen_did_nothing() {
+        let mut tally = ReactTally::default();
+        for _ in 0..20 {
+            super::count(
+                &mut tally,
+                Ok(Some(Reacted {
+                    external: 2,
+                    ..Reacted::default()
+                })),
+            );
+        }
+        super::count(&mut tally, Ok(None));
+        assert_eq!((tally.reacted, tally.external, tally.blind), (0, 20, 1));
+        assert!(tally.why_none().unwrap().contains("other servers"));
+        super::count(
+            &mut tally,
+            Ok(Some(Reacted {
+                done: 1,
+                external: 1,
+                ..Reacted::default()
+            })),
+        );
+        assert_eq!(tally.why_none(), None);
+    }
+
     /// The fake stream's pictures are H264 keyframes in Annex B, as the
     /// stream's sender takes them.
     #[test]
