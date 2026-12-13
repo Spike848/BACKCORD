@@ -181,15 +181,13 @@ pub(super) fn reactions<'a>(
         .into()
 }
 
-/// Discord's default glow for a super reaction that names no colours.
-use super::burst::DEFAULT as BURST_DEFAULT;
+/// Discord's default colour for a super reaction that names none.
+use super::glow::DEFAULT as BURST_DEFAULT;
 
-/// A super reaction's chip: Discord's burst colours as its edge and a soft
-/// glow round it, its count in the first colour. A click adds this
-/// account's super reaction (Nitro) or takes it back; the glow is a
-/// shadow, so it costs nothing as it's drawn. Its burst plays over it as
-/// a super reaction is added and as the pointer comes onto it
-/// (`burst.rs`).
+/// A super reaction's chip: a wash of Discord's first burst colour, how
+/// many gave it, and a rainbow glow round it that flows while moving
+/// pictures play and Reduce Motion is off (`glow.rs`), still otherwise. A
+/// click adds this account's super reaction (Nitro) or takes it back.
 fn super_chip<'a>(
     ctx: crate::ctx::Ctx<'a>,
     message: &'a ChatMessage,
@@ -198,25 +196,28 @@ fn super_chip<'a>(
     clicks: bool,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
-    let first = super::burst::rgb(
+    let first = super::glow::rgb(
         reaction
             .burst_colors
             .first()
             .copied()
             .unwrap_or(BURST_DEFAULT),
     );
-    let (ground, edge) = (
+    let ground = crate::style::blend(
+        theme.raised,
         Color {
             a: if reaction.burst_mine { 0.28 } else { 0.14 },
             ..first
         },
-        Color { a: 0.9, ..first },
     );
-    let glow = Color { a: 0.55, ..first };
+    // The count in the text's own colour, so it reads whatever the burst
+    // colours are.
     let chip = container(
         row![
             face,
-            text(reaction.burst.to_string()).font(BOLD).color(first)
+            text(reaction.burst.to_string())
+                .font(BOLD)
+                .color(theme.text)
         ]
         .spacing(4)
         .align_y(Alignment::Center),
@@ -224,46 +225,11 @@ fn super_chip<'a>(
     .padding([0, 8])
     .height(CHIP_HEIGHT)
     .align_y(Alignment::Center)
-    .style(move |_| {
-        crate::style::outlined(crate::style::blend(theme.raised, ground), edge, 8.0).shadow(
-            iced::Shadow {
-                color: glow,
-                offset: iced::Vector::ZERO,
-                blur_radius: 8.0,
-            },
-        )
-    });
-    // Its burst, while one plays and moving pictures do.
-    let now = std::time::Instant::now();
-    let chip: Element<'a, Message> = match ctx
-        .lanes
-        .timeline
-        .bursts
-        .began(&message.item, &reaction.key, now)
-        .filter(|_| ctx.plays)
-    {
-        Some(began) => {
-            let colors: &[u32] = if reaction.burst_colors.is_empty() {
-                &[BURST_DEFAULT]
-            } else {
-                &reaction.burst_colors
-            };
-            let seed = format!("{}{}", message.item, reaction.key);
-            super::burst::play(
-                chip.into(),
-                began,
-                colors,
-                8.0 + REACTION_EMOJI as f32 / 2.0,
-                &seed,
-            )
-        }
-        None => chip.into(),
-    };
+    .style(move |_| crate::style::outlined(ground, Color::TRANSPARENT, 8.0));
+    let moving = ctx.plays && !backcord_iced_kit::widgets::motion::reduce_motion();
+    let chip = super::glow::glow(chip.into(), 8.0, moving);
     let nitro = ctx.app.discord_nitro();
-    let mut chip = mouse_area(chip).on_enter(Message::Timeline(crate::timeline::Event::Burst(
-        message.item.clone(),
-        reaction.key.clone(),
-    )));
+    let mut chip = mouse_area(chip);
     if clicks && (nitro || reaction.burst_mine) {
         chip = chip
             .on_press(Message::Menu(crate::menus::Event::SuperReact(

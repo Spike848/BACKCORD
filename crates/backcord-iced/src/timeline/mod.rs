@@ -194,8 +194,6 @@ pub struct Timeline {
     pub linked: crate::message::linked::Linked,
     /// The messages translated, here and in the thread beside.
     pub translations: crate::translate::Translations,
-    /// The super reactions' bursts playing, here and in the thread beside.
-    pub bursts: crate::message::burst::Bursts,
 }
 
 impl Timeline {
@@ -279,7 +277,6 @@ impl Timeline {
             clocks: Clocks::default(),
             linked: Default::default(),
             translations: Default::default(),
-            bursts: Default::default(),
         }
     }
 }
@@ -413,9 +410,6 @@ pub enum Event {
     /// fell due.
     PointReaction(String, String, bool),
     ReactionDue(String, String),
-    /// The pointer came onto a super reaction's chip, by its message's item
-    /// and its key: its burst plays again, as Discord's does.
-    Burst(String, String),
     /// An app's button that asks the app, on a message by item, by the
     /// button's id.
     UseButton(String, String),
@@ -575,14 +569,6 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
         }
         Event::PointReaction(item, key, entered) => app.point_reaction(item, key, entered),
-        Event::Burst(item, key) => {
-            if crate::pictures::plays(app) {
-                app.timeline
-                    .bursts
-                    .start(&item, &key, std::time::Instant::now());
-            }
-            Task::none()
-        }
         Event::ReactionDue(item, key) => {
             if app
                 .pointed

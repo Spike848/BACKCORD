@@ -2927,3 +2927,11 @@ async fn mod_view_finds_how_a_member_joined_and_what_they_wrote() {
         discord::parse_room(&message.room).is_some_and(|(guild, _)| guild == FAKE_GUILD)
     }));
 }
+
+#[test]
+fn a_super_reactions_colours_read_with_or_without_alpha() {
+    assert_eq!(burst_color("#f0ca59"), Some(0xF0_CA_59));
+    assert_eq!(burst_color("#F0CA59FF"), Some(0xF0_CA_59));
+    assert_eq!(burst_color("#fff"), None);
+    assert_eq!(burst_color("nothing"), None);
+}

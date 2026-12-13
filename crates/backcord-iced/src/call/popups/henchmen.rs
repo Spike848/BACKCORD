@@ -31,6 +31,7 @@ fn standing(note: &AltNote) -> String {
         AltNote::InCall(_) => tr("In the call").to_owned(),
         AltNote::Ended(None) => tr("Left").to_owned(),
         AltNote::Ended(Some(why)) => t(why),
+        AltNote::Refused(_, why) => tr(why.label()).to_owned(),
         AltNote::WaitingCall(_) | AltNote::WaitingStream(_) | AltNote::Watching(_) => {
             tr("Connected").to_owned()
         }

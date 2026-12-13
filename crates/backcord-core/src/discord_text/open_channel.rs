@@ -2523,9 +2523,7 @@ impl OpenChannel {
                     burst_colors: reaction
                         .burst_colors
                         .iter()
-                        .filter_map(|color| {
-                            u32::from_str_radix(color.trim_start_matches('#'), 16).ok()
-                        })
+                        .filter_map(|color| burst_color(color))
                         .collect(),
                 })
                 .collect(),
@@ -2994,4 +2992,11 @@ fn watch_upload(
             }
         }
     });
+}
+
+/// A super reaction's colour as `0xRRGGBB`, from Discord's `#RRGGBB` or
+/// `#RRGGBBAA` (its alpha left out).
+pub(super) fn burst_color(color: &str) -> Option<u32> {
+    let hex = color.trim_start_matches('#');
+    u32::from_str_radix(hex.get(..6)?, 16).ok()
 }

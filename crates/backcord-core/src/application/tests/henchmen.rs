@@ -102,6 +102,51 @@ fn all_gone_ends_the_summons() {
     assert!(!app.state.henchmen.on);
 }
 
+/// Once each is in the call or refused, a notice counts those that came and
+/// says why the others didn't; one refused that gets in later updates it.
+#[test]
+fn a_notice_says_who_came_and_why_the_others_didnt() {
+    use crate::badge_farm::JoinRefusal;
+    let mut app = in_call(4);
+    app.dispatch(Action::Henchmen(HenchInput::Toggle {
+        skip: vec![],
+        stay: false,
+        camera: false,
+        live: false,
+        voice_status: false,
+    }));
+    app.state.notice = None;
+    let say = |app: &mut Application, account: &str, note: AltNote| {
+        app.apply(Event::Henchmen(HenchAnswer::Status {
+            summons: app.state.henchmen.summons,
+            account: account.into(),
+            note,
+        }));
+    };
+    say(&mut app, "1", AltNote::InCall("alt 1".into()));
+    say(
+        &mut app,
+        "2",
+        AltNote::Refused("alt 2".into(), JoinRefusal::Full),
+    );
+    // One still on its way: nothing yet.
+    assert_eq!(app.state.notice, None);
+    say(
+        &mut app,
+        "3",
+        AltNote::Refused("alt 3".into(), JoinRefusal::NoPermission),
+    );
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("1 of 3 henchmen joined; alt 2: channel full; alt 3: no permission")
+    );
+    say(&mut app, "2", AltNote::InCall("alt 2".into()));
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("2 of 3 henchmen joined; alt 3: no permission")
+    );
+}
+
 /// A henchman of a dismissed summons may say it ended after the next
 /// summons began: that's the old one's word, and the new one stays on.
 #[test]

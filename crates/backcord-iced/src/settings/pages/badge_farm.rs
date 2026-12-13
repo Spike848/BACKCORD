@@ -342,6 +342,9 @@ impl<'a> Page<'a> {
                 options.push(form::note(theme, tr("The second account left the call.")));
             }
             Some(AltNote::Ended(Some(why))) => options.push(form::error(theme, t(why)).into()),
+            Some(AltNote::Refused(name, why)) => {
+                options.push(form::error(theme, t(format!("{}: {}", name, why.reason()))).into());
+            }
             Some(AltNote::Joining(name)) => {
                 options.push(form::note(
                     theme,

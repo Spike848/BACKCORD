@@ -254,8 +254,46 @@ pub enum AltNote {
     /// Discord asked for a captcha to join it: the name, and the page
     /// where this account's person solves it.
     Captcha(String, String),
+    /// Discord doesn't let it into the call, asked a few times: the name,
+    /// and why. It keeps asking, in case a place frees up.
+    Refused(String, JoinRefusal),
     /// Stopped, with why when it wasn't asked to.
     Ended(Option<String>),
+}
+
+/// Why Discord doesn't let a henchman into the call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JoinRefusal {
+    /// The channel is at its user limit.
+    Full,
+    /// It may not see the channel or connect to it.
+    NoPermission,
+    /// It isn't in the server.
+    NotInServer,
+    /// Discord didn't say why.
+    NoAnswer,
+}
+
+impl JoinRefusal {
+    /// Why, after henchmen's names in a notice.
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::Full => "channel full",
+            Self::NoPermission => "no permission",
+            Self::NotInServer => "not in the server",
+            Self::NoAnswer => "Discord didn't let them in",
+        }
+    }
+
+    /// Why, as a henchman's line in the list shows it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Full => "Channel full",
+            Self::NoPermission => "No permission",
+            Self::NotInServer => "Not in the server",
+            Self::NoAnswer => "Discord didn't let it in",
+        }
+    }
 }
 
 /// What came of it.

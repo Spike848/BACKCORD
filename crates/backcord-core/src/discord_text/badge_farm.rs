@@ -64,6 +64,19 @@ pub(super) fn alt_note(status: backcord_discord::alt_viewer::Status) -> AltNote 
         Status::InCall(name) => AltNote::InCall(name),
         Status::Joining(name) => AltNote::Joining(name),
         Status::Captcha(name, page) => AltNote::Captcha(name, page),
+        Status::Refused(name, why) => {
+            use crate::badge_farm::JoinRefusal;
+            use backcord_discord::alt_viewer::Refusal;
+            AltNote::Refused(
+                name,
+                match why {
+                    Refusal::Full => JoinRefusal::Full,
+                    Refusal::NoPermission => JoinRefusal::NoPermission,
+                    Refusal::NotInServer => JoinRefusal::NotInServer,
+                    Refusal::NoAnswer => JoinRefusal::NoAnswer,
+                },
+            )
+        }
         Status::Ended(why) => AltNote::Ended(why),
     }
 }

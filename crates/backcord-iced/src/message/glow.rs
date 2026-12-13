@@ -1,0 +1,227 @@
+//! Super reactions' glow: the chip of a super reaction is ringed by a
+//! rainbow edge and a soft light whose hue flows round, always on, to set
+//! super reactions apart from the plain ones.
+//!
+//! Every glow takes its hue from one clock ([`phase`]), so all of them
+//! flow together. A chip is wrapped in [`Glow`], which paints its ring
+//! from two quads as it's drawn (no picture is made or uploaded) and asks
+//! for the next frame only while moving pictures play
+//! (`pictures::plays`: Messages' Animate setting, the window's focus,
+//! Game Mode, away), Reduce Motion is off and the chip is in view. Else the
+//! ring holds still: a rainbow edge that doesn't move and asks for nothing.
+
+use std::{
+    f32::consts::TAU,
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
+
+use iced::{
+    Background, Border, Color, Element, Radians, Rectangle, Shadow, Vector,
+    advanced::{Shell, renderer},
+    gradient, window,
+};
+
+use crate::{
+    app::Message,
+    widgets::{At, Hooks, Inner, Wrap},
+};
+
+type Renderer = iced::Renderer;
+
+/// Discord's default super reaction colour, for one that names none.
+pub const DEFAULT: u32 = 0xF0CA59;
+/// How long the hue takes to flow once round.
+pub const CYCLE: Duration = Duration::from_millis(4000);
+/// The wait between frames while it flows (`widgets::paced`).
+const FRAME: Duration = Duration::from_millis(33);
+/// How thick the rainbow edge is, outside the chip.
+const RING: f32 = 1.5;
+/// How far the soft light spreads round it.
+const BLUR: f32 = 10.0;
+/// The hues across the edge: a whole turn of the colour wheel.
+const STOPS: u8 = 7;
+
+/// A colour as `0xRRGGBB`.
+pub fn rgb(color: u32) -> Color {
+    Color::from_rgb8((color >> 16) as u8, (color >> 8) as u8, color as u8)
+}
+
+/// The colour at `turns` round the colour wheel (red at 0, green at a
+/// third, blue at two thirds), at full strength.
+pub fn hue(turns: f32) -> Color {
+    let h = turns.rem_euclid(1.0) * 6.0;
+    let x = 1.0 - ((h % 2.0) - 1.0).abs();
+    let (r, g, b) = match h as u8 {
+        0 => (1.0, x, 0.0),
+        1 => (x, 1.0, 0.0),
+        2 => (0.0, 1.0, x),
+        3 => (0.0, x, 1.0),
+        4 => (x, 0.0, 1.0),
+        _ => (1.0, 0.0, x),
+    };
+    Color::from_rgb(r, g, b)
+}
+
+/// The clock every glow reads: from the first glow drawn.
+fn clock(now: Instant) -> Duration {
+    static START: OnceLock<Instant> = OnceLock::new();
+    let since = now.saturating_duration_since(*START.get_or_init(Instant::now));
+    #[cfg(test)]
+    let since = since + AHEAD.get();
+    since
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How far a test moved the glows' clock on.
+    static AHEAD: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+}
+
+/// Moves the glows' clock on by `by`: what a test steps through time with.
+#[cfg(test)]
+pub fn skip(by: Duration) {
+    AHEAD.set(AHEAD.get() + by);
+}
+
+/// How far round its cycle the glow is at `now`, from 0 to 1; 0 while it
+/// holds still.
+pub fn phase(moving: bool, now: Instant) -> f32 {
+    if !moving {
+        return 0.0;
+    }
+    let cycle = CYCLE.as_millis();
+    (clock(now).as_millis() % cycle) as f32 / cycle as f32
+}
+
+/// When the next frame is due after the one at `now`, for a chip in
+/// `bounds` seen through `viewport`: none while it holds still or is out
+/// of view, so nothing redraws for it.
+pub fn next_frame(
+    moving: bool,
+    bounds: Rectangle,
+    viewport: Rectangle,
+    now: Instant,
+) -> Option<Instant> {
+    let seen = bounds.expand(BLUR).intersects(&viewport);
+    (moving && seen).then(|| now + backcord_iced_kit::widgets::paced(FRAME))
+}
+
+/// `chip`, its corners `radius` round, ringed by its glow, which flows
+/// while `moving`.
+pub fn glow<'a>(chip: Element<'a, Message>, radius: f32, moving: bool) -> Element<'a, Message> {
+    Wrap::new(chip, Glow { radius, moving }).into()
+}
+
+/// A super reaction's chip with its glow (see the module).
+struct Glow {
+    radius: f32,
+    moving: bool,
+}
+
+impl Hooks<Message> for Glow {
+    type State = crate::widgets::Stateless;
+
+    fn update(
+        &mut self,
+        _state: &mut crate::widgets::Stateless,
+        event: &iced::Event,
+        at: At,
+        shell: &mut Shell<'_, Message>,
+        child: &mut Inner<'_, '_, Message>,
+    ) {
+        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
+            && let Some(next) = next_frame(self.moving, at.child, at.viewport, *now)
+        {
+            shell.request_redraw_at(next);
+        }
+        child.update(shell);
+    }
+
+    fn draw(
+        &self,
+        _state: &crate::widgets::Stateless,
+        renderer: &mut Renderer,
+        at: At,
+        child: &mut dyn FnMut(&mut Renderer),
+    ) {
+        use iced::advanced::Renderer as _;
+        let t = phase(self.moving, Instant::now());
+        let ring = at.child.expand(RING);
+        let border = Border::default().rounded(self.radius + RING);
+        // The soft light round it, in the hue of the moment.
+        let light = hue(t);
+        renderer.fill_quad(
+            renderer::Quad {
+                bounds: ring,
+                border,
+                shadow: Shadow {
+                    color: Color { a: 0.55, ..light },
+                    offset: Vector::ZERO,
+                    blur_radius: BLUR,
+                },
+                ..Default::default()
+            },
+            light,
+        );
+        // The rainbow edge, turning as its hues flow.
+        let edge = (0..STOPS).fold(gradient::Linear::new(Radians(t * TAU)), |edge, stop| {
+            let at = f32::from(stop) / f32::from(STOPS - 1);
+            edge.add_stop(at, hue(t + at))
+        });
+        renderer.fill_quad(
+            renderer::Quad {
+                bounds: ring,
+                border,
+                ..Default::default()
+            },
+            Background::Gradient(edge.into()),
+        );
+        child(renderer);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_hue_goes_round_the_colour_wheel() {
+        assert_eq!(hue(0.0), Color::from_rgb(1.0, 0.0, 0.0));
+        assert_eq!(hue(1.0 / 3.0), Color::from_rgb(0.0, 1.0, 0.0));
+        assert_eq!(hue(1.0), hue(0.0));
+        assert_eq!(hue(-0.5), hue(0.5));
+    }
+
+    #[test]
+    fn the_glow_flows_only_while_moving_and_in_view() {
+        let now = Instant::now();
+        assert_eq!(phase(false, now), 0.0, "still: one rainbow");
+        let a = phase(true, now);
+        let b = phase(true, now + CYCLE / 4);
+        assert!((0.0..1.0).contains(&a) && (0.0..1.0).contains(&b));
+        assert!(((b - a).rem_euclid(1.0) - 0.25).abs() < 0.01, "it flows");
+        let chip = Rectangle::new(iced::Point::new(10.0, 10.0), iced::Size::new(50.0, 30.0));
+        let view = Rectangle::new(iced::Point::ORIGIN, iced::Size::new(400.0, 300.0));
+        let far = Rectangle::new(iced::Point::new(0.0, 1000.0), iced::Size::new(400.0, 300.0));
+        let next = next_frame(true, chip, view, now).expect("a frame");
+        assert!(next > now);
+        assert_eq!(next_frame(false, chip, view, now), None, "still");
+        assert_eq!(next_frame(true, chip, far, now), None, "out of view");
+    }
+
+    /// The chip is wrapped whether its glow moves or not, so its tree
+    /// keeps the glow's state either way.
+    #[test]
+    fn a_still_and_a_moving_glow_share_their_tree() {
+        use iced::advanced::widget::Tree;
+        let chip = || -> Element<'static, Message> {
+            iced::widget::container(iced::widget::row![iced::widget::text("x")]).into()
+        };
+        let still = glow(chip(), 8.0, false);
+        let mut kept = Tree::new(&still);
+        let moving = glow(chip(), 8.0, true);
+        kept.diff(&moving);
+        assert_eq!(kept.tag, moving.as_widget().tag());
+    }
+}

@@ -6,7 +6,10 @@
 //! stream's server for no video at all, so nothing is received, decoded or
 //! played: only the gateway and the stream's signalling stay open.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -40,8 +43,27 @@ pub enum Status {
     /// Discord asked for a captcha to join the server: the person solves
     /// it on the page at this address (the name, then the page).
     Captcha(String, String),
+    /// Asked to join its channel a few times, Discord let it in none of
+    /// them: the name, and why as far as the alt can tell. It keeps
+    /// asking, more slowly, in case a place frees up.
+    Refused(String, Refusal),
     /// Stopped, with why when it wasn't asked to.
     Ended(Option<String>),
+}
+
+/// Why Discord doesn't let a henchman into its voice channel. Discord
+/// answers a join it refuses with nothing at all: the alt tells why from
+/// the server as it sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The channel holds as many as its user limit already.
+    Full,
+    /// The account may not see the channel, or not connect to it.
+    NoPermission,
+    /// The account isn't in the channel's server.
+    NotInServer,
+    /// None of those: Discord didn't say why.
+    NoAnswer,
 }
 
 /// What a second account does once it's with the person.
@@ -122,8 +144,160 @@ const LOOK_EVERY: Duration = Duration::from_secs(5);
 const OPEN_FOR: Duration = Duration::from_secs(15);
 /// The wait before watching again after the last try failed.
 const WATCH_AGAIN: Duration = Duration::from_secs(10);
-/// The wait before joining the channel again, as after being disconnected.
-const JOIN_AGAIN: Duration = Duration::from_secs(5);
+/// Joins asked with no voice state from Discord before the alt says it's
+/// refused; it keeps asking after, every [`join_wait`].
+const JOIN_TRIES: u32 = 3;
+
+/// The wait after the `asked`th join asked with no voice state from
+/// Discord before asking again: 5 s, then 7, then 10, then every 30 s.
+fn join_wait(asked: u32) -> Duration {
+    Duration::from_secs(match asked {
+        0 | 1 => 5,
+        2 => 7,
+        3 => 10,
+        _ => 30,
+    })
+}
+
+/// The joins asked since the alt was last in its channel, and when the
+/// last one was.
+#[derive(Debug, Default)]
+struct Asks {
+    count: u32,
+    last: Option<Instant>,
+}
+
+impl Asks {
+    /// Whether to ask to join again: none asked yet, or the wait after the
+    /// last one has passed with no answer.
+    fn due(&self, now: Instant) -> bool {
+        self.last
+            .is_none_or(|at| now.saturating_duration_since(at) >= join_wait(self.count))
+    }
+
+    /// Whether Discord has been asked enough times, with no answer, for
+    /// the alt to say it's refused.
+    fn given_up(&self) -> bool {
+        self.count >= JOIN_TRIES
+    }
+}
+
+/// Why `me`, holding `roles` (when known), isn't let into `channel` of
+/// `server` (none: the alt isn't in it), where `there` others are in voice.
+/// A full channel still takes one who may move members, as in Discord.
+fn refusal(
+    server: Option<&crate::ready::Server>,
+    me: &str,
+    roles: Option<&[String]>,
+    channel: &str,
+    there: usize,
+) -> Refusal {
+    use crate::ready::{Access, permission::MOVE_MEMBERS};
+    let Some(server) = server else {
+        return Refusal::NotInServer;
+    };
+    let Some(found) = server.channel(channel) else {
+        return Refusal::NoPermission;
+    };
+    if found.obfuscated
+        || roles.is_some_and(|roles| server.access(found, me, roles) != Access::Join)
+    {
+        return Refusal::NoPermission;
+    }
+    let limit = usize::try_from(found.user_limit).unwrap_or(usize::MAX);
+    let moves =
+        roles.is_some_and(|roles| server.channel_permissions(found, me, roles) & MOVE_MEMBERS != 0);
+    if limit > 0 && there >= limit && !moves {
+        Refusal::Full
+    } else {
+        Refusal::NoAnswer
+    }
+}
+
+/// Who is in which voice channel, by user id, as (server, channel): from
+/// the voice states of `guild`, a guild object of READY, READY_SUPPLEMENTAL
+/// or GUILD_CREATE.
+fn learn_voices(voices: &mut HashMap<String, (String, String)>, guild: &Value) {
+    let Some(id) = guild["id"].as_str() else {
+        return;
+    };
+    for state in guild["voice_states"].as_array().into_iter().flatten() {
+        if let (Some(user), Some(channel)) =
+            (state["user_id"].as_str(), state["channel_id"].as_str())
+        {
+            voices.insert(user.to_owned(), (id.to_owned(), channel.to_owned()));
+        }
+    }
+}
+
+/// The alt's roles in each of its servers, from READY's `merged_members`,
+/// which lists the members of each guild in the order of `guilds`.
+fn roles_at_ready(ready: &Value, me: &str) -> HashMap<String, Vec<String>> {
+    let guilds = ready["guilds"].as_array().into_iter().flatten();
+    let members = ready["merged_members"].as_array().into_iter().flatten();
+    guilds
+        .zip(members)
+        .filter_map(|(guild, members)| {
+            let member = members
+                .as_array()?
+                .iter()
+                .find(|member| member["user_id"].as_str() == Some(me))?;
+            let roles = member["roles"]
+                .as_array()?
+                .iter()
+                .filter_map(|role| role.as_str().map(str::to_owned))
+                .collect();
+            Some((guild["id"].as_str()?.to_owned(), roles))
+        })
+        .collect()
+}
+
+/// What the alt knows of its servers, to tell why it isn't let in.
+#[derive(Default)]
+struct Seen {
+    servers: HashMap<String, crate::ready::Server>,
+    roles: HashMap<String, Vec<String>>,
+    voices: HashMap<String, (String, String)>,
+}
+
+impl Seen {
+    fn at_ready(ready: &Value, me: &str) -> Self {
+        let mut seen = Self {
+            servers: crate::ready::servers(ready)
+                .into_iter()
+                .map(|server| (server.id.clone(), server))
+                .collect(),
+            roles: roles_at_ready(ready, me),
+            voices: HashMap::new(),
+        };
+        seen.learn_guilds(ready);
+        seen
+    }
+
+    /// The voice states of READY's or READY_SUPPLEMENTAL's guilds.
+    fn learn_guilds(&mut self, data: &Value) {
+        for guild in data["guilds"].as_array().into_iter().flatten() {
+            learn_voices(&mut self.voices, guild);
+        }
+    }
+
+    /// Why `me` isn't let into `channel` of `guild`.
+    fn refusal(&self, me: &str, guild: &str, channel: &str) -> (Refusal, u32, usize) {
+        let there = self
+            .voices
+            .iter()
+            .filter(|(user, (in_guild, in_channel))| {
+                user.as_str() != me && in_guild == guild && in_channel == channel
+            })
+            .count();
+        let server = self.servers.get(guild);
+        let limit = server
+            .and_then(|server| server.channel(channel))
+            .map_or(0, |found| found.user_limit);
+        let roles = self.roles.get(guild).map(Vec::as_slice);
+        (refusal(server, me, roles, channel, there), limit, there)
+    }
+}
 
 /// Where the person is in voice, as the alt sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -658,6 +832,7 @@ async fn follow(
         })
         .or_else(|| spot_at_ready(&ready, streamer));
     let mut guilds = guilds_at_ready(&ready);
+    let mut seen = Seen::at_ready(&ready, &me);
     log_sessions(&name, &session, &ready["sessions"]);
     drop(ready);
     // Invisible and without any activity, said again now the session is up.
@@ -666,7 +841,10 @@ async fn follow(
 
     // The channel the alt is in, as Discord said, and the last join asked.
     let mut here: Option<(String, String)> = None;
-    let mut joined: Option<Instant> = None;
+    // The joins asked with no answer, and why Discord seems to refuse them
+    // once it's been asked enough.
+    let mut asks = Asks::default();
+    let mut refused: Option<Refusal> = None;
     let mut watch: Option<Watch> = None;
     let mut next_watch = Instant::now();
     // A henchman's own stream, and when it may be asked for again.
@@ -775,13 +953,40 @@ async fn follow(
                             tracing::info!(error = format!("{error:#}"), "a henchman's onboarding wasn't answered");
                         }
                     }
-                    // Joins, or there says its camera again as it's turned
-                    // on or off.
+                    // In: what it took is logged, and a refusal said
+                    // before is over.
+                    if in_place && asks.count > 0 {
+                        tracing::info!(
+                            henchman = %name,
+                            asked = asks.count,
+                            "a second account is in its voice channel"
+                        );
+                        // Its last ask kept: a join again after being
+                        // disconnected waits the first wait.
+                        asks.count = 0;
+                        refused = None;
+                    }
+                    // Joins, asked again while Discord doesn't answer, or
+                    // there says its camera again as it's turned on or off.
                     let camera_changed = in_place && camera_said != Some(told.camera);
-                    if camera_changed
-                        || (!in_place && joined.is_none_or(|at| at.elapsed() >= JOIN_AGAIN))
-                    {
-                        joined = Some(Instant::now());
+                    if camera_changed || (!in_place && asks.due(Instant::now())) {
+                        if !in_place {
+                            if asks.given_up() && refused.is_none() {
+                                let (why, limit, there) =
+                                    seen.refusal(&me, &spot.guild, &spot.channel);
+                                tracing::warn!(
+                                    henchman = %name,
+                                    reason = ?why,
+                                    asked = asks.count,
+                                    limit,
+                                    there,
+                                    "Discord doesn't let a second account into its voice channel"
+                                );
+                                refused = Some(why);
+                            }
+                            asks.count += 1;
+                        }
+                        asks.last = Some(Instant::now());
                         camera_said = Some(told.camera);
                         gateway
                             .update_voice_state(
@@ -886,7 +1091,10 @@ async fn follow(
             (None, _) if !with.watch && with.stay && here.is_some() => Status::InCall(name.clone()),
             (None, _) => Status::WaitingCall(name.clone()),
             (Some(_), _) if !with.watch && in_call => Status::InCall(name.clone()),
-            (Some(_), _) if !with.watch => Status::Connecting,
+            (Some(_), _) if !with.watch => match refused {
+                Some(why) => Status::Refused(name.clone(), why),
+                None => Status::Connecting,
+            },
             (Some(_), Some(watching)) if watching.viewer.is_some() => {
                 Status::Watching(name.clone())
             }
@@ -973,8 +1181,10 @@ async fn follow(
                         session = data["session_id"].as_str().unwrap_or(&session).to_owned();
                         spot = spot_at_ready(data, streamer).or(spot.take());
                         guilds = guilds_at_ready(data);
+                        seen = Seen::at_ready(data, &me);
                         here = None;
-                        joined = None;
+                        asks = Asks::default();
+                        refused = None;
                         camera_said = None;
                         if let Some(old) = watch.take() {
                             old.stop();
@@ -985,6 +1195,7 @@ async fn follow(
                     }
                     Event::SessionsReplace => log_sessions(&name, &session, data),
                     Event::ReadySupplemental => {
+                        seen.learn_guilds(data);
                         if spot.is_none() {
                             spot = spot_at_ready(data, streamer);
                         }
@@ -993,6 +1204,10 @@ async fn follow(
                         if let Some(id) = data["id"].as_str() {
                             guilds.insert(id.to_owned());
                         }
+                        if let Some(server) = crate::ready::server(data) {
+                            seen.servers.insert(server.id.clone(), server);
+                        }
+                        learn_voices(&mut seen.voices, data);
                         if spot.is_none() {
                             spot = spot_in(data, streamer);
                         }
@@ -1001,6 +1216,14 @@ async fn follow(
                         let user = data["user_id"].as_str().unwrap_or_default();
                         let guild = data["guild_id"].as_str().unwrap_or(PRIVATE).to_owned();
                         let channel = data["channel_id"].as_str().map(str::to_owned);
+                        match &channel {
+                            Some(channel) => {
+                                seen.voices.insert(user.to_owned(), (guild.clone(), channel.clone()));
+                            }
+                            None => {
+                                seen.voices.remove(user);
+                            }
+                        }
                         if user == streamer {
                             spot = channel.map(|channel| Spot {
                                 guild,
@@ -1107,6 +1330,116 @@ mod tests {
         };
         assert_eq!(unicode.tries(false), ["😀 ciao"]);
         assert!(wanted.holds("ciao") && wanted.holds("ciao 😀") && !wanted.holds("altro"));
+    }
+
+    #[test]
+    fn joins_are_asked_again_with_backoff_then_refused() {
+        let start = Instant::now();
+        let mut asks = Asks::default();
+        // The first join goes at once.
+        assert!(asks.due(start));
+        let mut at = start;
+        let mut sent = vec![];
+        for second in 0..60 {
+            let now = start + Duration::from_secs(second);
+            if asks.due(now) {
+                if asks.given_up() {
+                    break;
+                }
+                asks.count += 1;
+                asks.last = Some(now);
+                at = now;
+                sent.push(second);
+            }
+        }
+        // Asked at once, then after 5 s and 7 s more; refused 10 s after.
+        assert_eq!(sent, [0, 5, 12]);
+        assert!(asks.given_up());
+        assert!(!asks.due(at + Duration::from_secs(9)));
+        assert!(asks.due(at + Duration::from_secs(10)));
+        // Refused, it keeps asking every 30 s.
+        assert_eq!(join_wait(JOIN_TRIES + 1), Duration::from_secs(30));
+        assert_eq!(join_wait(50), Duration::from_secs(30));
+    }
+
+    fn guild() -> Value {
+        json!({
+            "id": "1",
+            "name": "server",
+            "owner_id": "99",
+            "roles": [
+                {"id": "1", "permissions": (crate::ready::permission::VIEW_CHANNEL
+                    | crate::ready::permission::CONNECT).to_string()},
+                {"id": "5", "permissions": crate::ready::permission::MOVE_MEMBERS.to_string()},
+            ],
+            "channels": [
+                {"id": "2", "type": 2, "name": "small", "user_limit": 2},
+                {"id": "3", "type": 2, "name": "closed", "permission_overwrites": [
+                    {"id": "1", "type": 0, "allow": "0",
+                     "deny": crate::ready::permission::CONNECT.to_string()},
+                ]},
+                {"id": "4", "type": 2, "name": "open"},
+            ],
+        })
+    }
+
+    #[test]
+    fn tells_why_a_join_is_refused() {
+        let server = crate::ready::server(&guild()).unwrap();
+        let none: &[String] = &[];
+        // Not in the server at all.
+        assert_eq!(refusal(None, "7", Some(none), "2", 0), Refusal::NotInServer);
+        // A channel it can't see, or may not connect to.
+        assert_eq!(
+            refusal(Some(&server), "7", Some(none), "9", 0),
+            Refusal::NoPermission
+        );
+        assert_eq!(
+            refusal(Some(&server), "7", Some(none), "3", 0),
+            Refusal::NoPermission
+        );
+        // At its user limit, unless it may move members.
+        assert_eq!(
+            refusal(Some(&server), "7", Some(none), "2", 2),
+            Refusal::Full
+        );
+        assert_eq!(refusal(Some(&server), "7", None, "2", 3), Refusal::Full);
+        let mover = ["5".to_owned()];
+        assert_eq!(
+            refusal(Some(&server), "7", Some(&mover), "2", 2),
+            Refusal::NoAnswer
+        );
+        // Room left, and allowed: Discord just didn't answer.
+        assert_eq!(
+            refusal(Some(&server), "7", Some(none), "2", 1),
+            Refusal::NoAnswer
+        );
+        assert_eq!(
+            refusal(Some(&server), "7", Some(none), "4", 40),
+            Refusal::NoAnswer
+        );
+    }
+
+    #[test]
+    fn counts_who_is_in_the_channel_from_ready_and_updates() {
+        let mut ready = json!({
+            "guilds": [guild()],
+            "merged_members": [[{"user_id": "7", "roles": []}]],
+        });
+        ready["guilds"][0]["voice_states"] = json!([
+            {"user_id": "8", "channel_id": "2"},
+            {"user_id": "7", "channel_id": "2"},
+        ]);
+        let mut seen = Seen::at_ready(&ready, "7");
+        assert_eq!(seen.roles.get("1"), Some(&vec![]));
+        // Itself not counted: one other there, of two.
+        assert_eq!(seen.refusal("7", "1", "2"), (Refusal::NoAnswer, 2, 1));
+        learn_voices(
+            &mut seen.voices,
+            &json!({"id": "1", "voice_states": [{"user_id": "6", "channel_id": "2"}]}),
+        );
+        assert_eq!(seen.refusal("7", "1", "2"), (Refusal::Full, 2, 2));
+        assert_eq!(seen.refusal("7", "5", "2").0, Refusal::NotInServer);
     }
 
     #[test]

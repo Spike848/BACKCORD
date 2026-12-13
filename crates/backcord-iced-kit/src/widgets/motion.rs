@@ -92,6 +92,11 @@ pub fn set_reduce_motion(on: bool) {
     STILL.set(on);
 }
 
+/// Whether Reduce Motion is on.
+pub fn reduce_motion() -> bool {
+    STILL.get()
+}
+
 /// Performance's Phoenix animations turned on or off.
 pub fn set_phoenix(on: bool) {
     PHOENIX.set(on);

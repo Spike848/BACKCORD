@@ -29,9 +29,9 @@ use crate::{
 
 mod activity;
 pub mod attachments;
-pub mod burst;
 mod embed;
 mod game_invite;
+pub mod glow;
 pub mod hover_bar;
 mod invite;
 pub mod linked;

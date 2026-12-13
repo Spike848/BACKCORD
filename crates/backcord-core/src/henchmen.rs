@@ -240,6 +240,9 @@ pub struct HenchmenState {
     pub editing: Option<ProfileEditing>,
     /// "React with all" waiting for the saved accounts to be listed.
     pub reacting: Option<HenchReact>,
+    /// The notice last given of who came and who didn't
+    /// ([`join_summary`]), so it's given again only as it changes.
+    pub summary: Option<String>,
 }
 
 impl HenchmenState {
@@ -268,6 +271,72 @@ pub struct HenchStatus {
     pub plain: String,
     /// The voice channels left alone, by id.
     pub excluded: Vec<String>,
+}
+
+/// The notice once every henchman summoned is in the call or kept out of
+/// it: how many came, and who didn't and why. None while some are still on
+/// their way, when all came, or when none is there or refused (all gone).
+/// `full`: the call's channel is at its user limit as this account sees
+/// it, which tells why Discord said nothing.
+pub fn join_summary(members: &[Henchman], full: bool) -> Option<String> {
+    use crate::badge_farm::JoinRefusal;
+    let settled = members.iter().all(|member| {
+        matches!(
+            member.note,
+            AltNote::InCall(_) | AltNote::Refused(..) | AltNote::Ended(_)
+        )
+    });
+    let came = members
+        .iter()
+        .filter(|member| matches!(member.note, AltNote::InCall(_)))
+        .count();
+    let refused = members
+        .iter()
+        .any(|member| matches!(member.note, AltNote::Refused(..)));
+    if !settled || came == members.len() || (came == 0 && !refused) {
+        return None;
+    }
+    // Those kept out, by why, in order of why.
+    fn put<'a>(groups: &mut Vec<(String, Vec<&'a str>)>, why: String, name: &'a str) {
+        match groups.iter_mut().find(|(seen, _)| *seen == why) {
+            Some((_, names)) => names.push(name),
+            None => groups.push((why, vec![name])),
+        }
+    }
+    let mut groups: Vec<(String, Vec<&str>)> = Vec::new();
+    for why in [
+        JoinRefusal::Full,
+        JoinRefusal::NoPermission,
+        JoinRefusal::NotInServer,
+        JoinRefusal::NoAnswer,
+    ] {
+        for member in members {
+            if let AltNote::Refused(_, said) = member.note {
+                let said = if said == JoinRefusal::NoAnswer && full {
+                    JoinRefusal::Full
+                } else {
+                    said
+                };
+                if said == why {
+                    put(&mut groups, why.reason().to_owned(), &member.name);
+                }
+            }
+        }
+    }
+    for member in members {
+        if let AltNote::Ended(Some(why)) = &member.note {
+            put(&mut groups, why.clone(), &member.name);
+        }
+    }
+    let groups: Vec<String> = groups
+        .into_iter()
+        .map(|(why, names)| format!("{}: {why}", names.join(", ")))
+        .collect();
+    Some(format!(
+        "{came} of {} henchmen joined; {}",
+        members.len(),
+        groups.join("; ")
+    ))
 }
 
 /// Colonize: the henchmen `accounts` shared out among the voice channels
@@ -303,6 +372,51 @@ pub fn chosen<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::badge_farm::JoinRefusal;
+
+    fn member(name: &str, note: AltNote) -> Henchman {
+        Henchman {
+            account: name.to_owned(),
+            name: name.to_owned(),
+            note,
+        }
+    }
+
+    #[test]
+    fn says_who_came_and_why_the_others_didnt() {
+        let came = |name: &str| member(name, AltNote::InCall(name.to_owned()));
+        let refused = |name: &str, why| member(name, AltNote::Refused(name.to_owned(), why));
+        // Still on their way: nothing yet.
+        let waiting = [came("a"), member("b", AltNote::Connecting)];
+        assert_eq!(join_summary(&waiting, false), None);
+        // All in: nothing to say.
+        assert_eq!(join_summary(&[came("a"), came("b")], false), None);
+        // All gone: their own notices say why.
+        let gone = [member("a", AltNote::Ended(None))];
+        assert_eq!(join_summary(&gone, false), None);
+        let some = [
+            came("a"),
+            refused("b", JoinRefusal::NoAnswer),
+            refused("c", JoinRefusal::NoPermission),
+            refused("d", JoinRefusal::NoAnswer),
+            member(
+                "e",
+                AltNote::Ended(Some("e isn't in this server".to_owned())),
+            ),
+        ];
+        assert_eq!(
+            join_summary(&some, false).as_deref(),
+            Some(
+                "1 of 5 henchmen joined; c: no permission; b, d: Discord didn't let them in; \
+                 e: e isn't in this server"
+            )
+        );
+        // The call at its user limit tells why Discord said nothing.
+        assert_eq!(
+            join_summary(&some[..4], true).as_deref(),
+            Some("1 of 4 henchmen joined; b, d: channel full; c: no permission")
+        );
+    }
 
     #[test]
     fn at_most_twenty_come_and_not_those_skipped() {

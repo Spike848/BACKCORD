@@ -394,6 +394,7 @@ impl Application {
             .collect();
         self.state.henchmen.on = true;
         self.state.henchmen.members = members;
+        self.state.henchmen.summary = None;
         self.state.henchmen.summons += 1;
         ask(HenchAsk::Summon {
             summons: self.state.henchmen.summons,
@@ -566,6 +567,27 @@ impl Application {
         {
             henchmen.on = false;
         }
+        // Every one in or kept out: how many came, and why the others didn't.
+        let summary = crate::henchmen::join_summary(&self.state.henchmen.members, self.call_full());
+        if let Some(said) =
+            summary.filter(|said| self.state.henchmen.summary.as_ref() != Some(said))
+        {
+            tracing::info!(target: "backcord::henchmen", summary = said, "henchmen summoned");
+            self.state.notice = Some(said.clone());
+            self.state.henchmen.summary = Some(said);
+        }
         effects
+    }
+
+    /// Whether the voice channel this account is in is at its user limit.
+    fn call_full(&self) -> bool {
+        let Some(room) = self.state.voice.room.as_deref() else {
+            return false;
+        };
+        self.state.rooms.iter().any(|known| {
+            known.id == room
+                && known.voice_limit > 0
+                && known.people.len() >= known.voice_limit as usize
+        })
     }
 }

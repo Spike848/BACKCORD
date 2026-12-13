@@ -20,9 +20,9 @@ pub(super) async fn login(account: &str) -> anyhow::Result<String> {
     tokio::task::spawn_blocking(move || backcord_discord::token::saved_login(&account)).await?
 }
 
-/// The wait between one account's sign-in and the next's, so they come
-/// one after another rather than all at once.
-const STAGGER: Duration = Duration::from_millis(700);
+/// The wait between one account's sign-in and the next's, in ms, at
+/// random: they come one after another rather than in a burst.
+const STAGGER: std::ops::RangeInclusive<u64> = 300..=700;
 
 /// A henchman's fake stream: keyframes of a 2 by 2 black picture, two so
 /// their pictures' ids take turns as an encoder's do, H264 in Annex B.
@@ -342,7 +342,7 @@ impl Henchmen {
                 let mut wait = Duration::ZERO;
                 for (place, account) in accounts.into_iter().enumerate() {
                     if place > 0 {
-                        wait += STAGGER;
+                        wait += Duration::from_millis(rand::random_range(STAGGER));
                     }
                     let (stop, stopped) = oneshot::channel();
                     let (control, told) = tokio::sync::watch::channel(Control {

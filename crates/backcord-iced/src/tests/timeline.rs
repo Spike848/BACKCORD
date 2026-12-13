@@ -999,82 +999,49 @@ fn drawn_now(app: &crate::app::App) -> Vec<u8> {
 }
 
 #[test]
-fn a_super_reaction_added_bursts_over_its_chip_and_then_stops() {
+fn a_super_reactions_chip_shows_how_many_gave_it_and_no_empty_twin() {
     let (mut app, _folder) = preview();
     let text = "Yep. I should be free after dinner.";
-    let now = std::time::Instant::now;
-    react_to(&mut app, text, vec![super_reaction("wave", 1)]);
-    assert_eq!(app.timeline.bursts.playing(now()), 1, "it bursts");
-    // Partway through, the burst is drawn over the chip; over, it isn't.
-    app.timeline
-        .bursts
-        .rewind(crate::message::burst::LENGTH / 3);
-    let during = drawn_now(&app);
-    app.timeline.bursts.rewind(crate::message::burst::LENGTH);
-    assert_eq!(app.timeline.bursts.playing(now()), 0, "it stopped");
-    let after = drawn_now(&app);
-    assert_ne!(during, after, "the burst showed");
-    assert_eq!(after, drawn_now(&app), "nothing moves once it's over");
-    // The same count again, as the core makes messages anew, or fewer,
-    // bursts nothing; another one added does.
-    react_to(&mut app, text, vec![super_reaction("wave", 1)]);
-    react_to(&mut app, text, vec![]);
-    assert_eq!(app.timeline.bursts.playing(now()), 0);
-    react_to(&mut app, text, vec![super_reaction("wave", 2)]);
-    assert_eq!(app.timeline.bursts.playing(now()), 1);
-}
-
-#[test]
-fn super_reactions_burst_only_while_animations_play_and_a_few_at_once() {
-    let (mut app, _folder) = preview();
-    let text = "Yep. I should be free after dinner.";
-    let now = std::time::Instant::now;
-    // Messages' Animate set to Never: none bursts.
-    app.layout.prefs.animate = crate::layout::Animate::Never;
-    react_to(&mut app, text, vec![super_reaction("wave", 1)]);
-    assert_eq!(app.timeline.bursts.playing(now()), 0);
-    // Nor while the window is behind others, as Animate's While focused says.
-    app.layout.prefs.animate = crate::layout::Animate::Focused;
-    app.shell.focused = false;
-    react_to(&mut app, text, vec![super_reaction("wave", 2)]);
-    assert_eq!(app.timeline.bursts.playing(now()), 0);
-    // Many at once: only the first few play.
-    app.shell.focused = true;
-    let many = (0..8)
-        .map(|index| super_reaction(&format!("emoji{index}"), 1))
-        .collect();
-    react_to(&mut app, text, many);
-    assert_eq!(
-        app.timeline.bursts.playing(now()),
-        crate::message::burst::MOST
-    );
-}
-
-#[test]
-fn pointing_at_a_super_reaction_plays_its_burst_again() {
-    let (mut app, _folder) = preview();
-    let text = "Yep. I should be free after dinner.";
-    let now = std::time::Instant::now;
-    react_to(&mut app, text, vec![super_reaction("wave", 1)]);
-    app.timeline.bursts.rewind(crate::message::burst::LENGTH);
-    assert_eq!(app.timeline.bursts.playing(now()), 0);
-    let point = |app: &mut crate::app::App| {
-        interact(app, |ui| {
-            let chip = ui.find("wave").expect("the chip");
-            let at = chip.visible_bounds().expect("in view").center();
-            ui.point_at(at);
-            ui.simulate([iced::Event::Mouse(iced::mouse::Event::CursorMoved {
-                position: at,
-            })]);
-        });
+    // Only super reactions: their chip with its count, and no plain chip
+    // with none.
+    react_to(&mut app, text, vec![super_reaction("wave", 47)]);
+    assert!(shows(&app, "47"), "the super reactions' count");
+    assert!(!shows(&app, "0"), "no plain chip with no one on it");
+    // Both kinds: a chip for each, each with its own count.
+    let both = backcord_core::chat::Reaction {
+        count: 18,
+        ..super_reaction("wave", 5)
     };
-    point(&mut app);
-    assert_eq!(app.timeline.bursts.playing(now()), 1, "it plays again");
-    // Not with Animate set to Never.
-    app.timeline.bursts.rewind(crate::message::burst::LENGTH);
+    react_to(&mut app, text, vec![both]);
+    assert!(shows(&app, "5") && shows(&app, "18"));
+}
+
+#[test]
+fn a_super_reactions_glow_flows_while_animations_play() {
+    let (mut app, _folder) = preview();
+    let text = "Yep. I should be free after dinner.";
+    let quarter = crate::message::glow::CYCLE / 4;
+    app.layout.prefs.animate = crate::layout::Animate::Always;
+    react_to(&mut app, text, vec![super_reaction("wave", 1)]);
+    let before = drawn_now(&app);
+    crate::message::glow::skip(quarter);
+    let moved = drawn_now(&app);
+    assert_ne!(before, moved, "its hues flowed on");
+    // Messages' Animate set to Never: a rainbow that holds still, at the
+    // start of its cycle.
     app.layout.prefs.animate = crate::layout::Animate::Never;
-    point(&mut app);
-    assert_eq!(app.timeline.bursts.playing(now()), 0);
+    let still = drawn_now(&app);
+    assert_ne!(still, moved, "a ring all the same, not where it flowed");
+    crate::message::glow::skip(quarter);
+    assert_eq!(still, drawn_now(&app), "nothing moves");
+    // Nor with Reduce Motion on.
+    app.layout.prefs.animate = crate::layout::Animate::Always;
+    backcord_iced_kit::widgets::motion::set_reduce_motion(true);
+    let reduced = drawn_now(&app);
+    crate::message::glow::skip(quarter);
+    let after = drawn_now(&app);
+    backcord_iced_kit::widgets::motion::set_reduce_motion(false);
+    assert_eq!(reduced, after, "Reduce Motion holds it still");
 }
 
 #[test]

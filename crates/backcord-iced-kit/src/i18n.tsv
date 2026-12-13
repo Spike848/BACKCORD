@@ -10770,6 +10770,16 @@ Henchmen are reacting… ({} accounts, {} emoji)	Gli sgherri reagiscono… ({} a
 Henchmen are taking their reactions back… ({} accounts, {} emoji)	Gli sgherri tolgono le reazioni… ({} account, {} emoji)
 This message has no reactions for your henchmen to copy.	Questo messaggio non ha reazioni da copiare per i tuoi sgherri.
 {} of {} henchmen reacted.	{} sgherri su {} hanno reagito.
+{} of {} henchmen joined; {}	{} sgherri su {} sono entrati; {}
+{}; {}	{}; {}
+{}: channel full	{}: canale pieno
+{}: no permission	{}: senza permesso
+{}: not in the server	{}: non nel server
+{}: Discord didn't let them in	{}: Discord non li ha fatti entrare
+Channel full	Canale pieno
+No permission	Senza permesso
+Not in the server	Non nel server
+Discord didn't let it in	Discord non l'ha fatto entrare
 {} of {} henchmen reacted; Discord refused some reactions.	{} sgherri su {} hanno reagito; Discord ha rifiutato alcune reazioni.
 {} of {} henchmen took their reactions back.	{} sgherri su {} hanno tolto le reazioni.
 No henchman reacted: none of them can see this channel.	Nessuno sgherro ha reagito: nessuno vede questo canale.
