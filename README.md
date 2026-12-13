@@ -68,7 +68,7 @@ Discord non vuole che tu faccia, e si accendono con un clic da **Impostazioni �
   camera virtuale, bitrate a piacere, scrittura finta e invisibile, azioni di massa…
 - **Plug-in tuoi**: carica plug-in in Luau scritti da te o da altri.
 
-## 🧰 Tutte le funzioni (609)
+## 🧰 Tutte le funzioni (624)
 
 Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 
@@ -173,6 +173,11 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Messaggi finti** | Messaggi, reazioni, righe di sistema di Discord e tag accanto ai nomi visibili solo sul tuo schermo, scritti con /fake, /fakesystem, /fakereact e /faketag; /fakeclear li toglie. |
 | **Partecipa ai giveaway** | Ti avvisa di ogni giveaway che un bot pubblica nei tuoi server e ci partecipa: preme il suo pulsante 🎉, Enter o Join, oppure aggiunge una 🎉. |
 | **Account bot** | Aggiunge Aggiungi un account bot a Cambia account: il token di un bot diventa un account accanto ai tuoi, segnato BOT, per leggere e scrivere come il bot. |
+| **BadgeFarmer** | Nelle Funzioni aggiuntive: i progressi del tuo account sui badge Tempo di gioco, Varietà di giochi e Streaming. Tempo di gioco fa risultare in corso fino a cinque giochi Windows con gli heartbeat del client desktop di Discord, un'ora ogni ora, e riparte dopo un riavvio; Varietà di giochi registra in pochi secondi giochi mai giocati da questo account. Spento di default. |
+| **Spettatore stream** | Per il badge Streaming di BadgeFarmer: un tuo secondo account salvato entra nella chiamata silenziato e senza audio e guarda la tua diretta, che BACKCORD avvia vuota (2x2 pixel, un fotogramma al secondo, senza catturare nulla) se non sei già in diretta. Non riceve né video né audio, così non consuma quasi banda, CPU o memoria. |
+| **Evoca sgherri** | Un pulsante nelle chiamate, accanto alla soundboard: fino a 20 tuoi account salvati entrano nel tuo canale vocale, anche in un server dove non sono ancora, con il suo invito; premendolo di nuovo se ne vanno. Con il clic destro scegli chi viene, se resta quando esci, se mostra una cam finta o va in diretta, e li dividi in tutti i canali vocali del server (Colonizzazione) o li richiami da te. Spento di default. |
+| **Profili degli sgherri** | Il clic destro su uno sgherro nel menu del pulsante ne modifica il profilo: nome visualizzato, nickname nel server della chiamata, bio, pronomi, avatar e tag del server, ognuno scritto con il suo accesso salvato, o tutto a caso. |
+| **Identità casuale** | Il pulsante in incognito accanto ad Aiuto, nella barra del titolo, rifà il tuo profilo a caso a ogni pressione: nome visualizzato, avatar disegnato da BACKCORD (di nessun altro), bio, pronomi e colore del banner. Con la password cambia anche lo username, con uno libero in stile gamer. |
 
 </details>
 
@@ -262,6 +267,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Firewall delle richieste** | Blocca le richieste di rete verso gli indirizzi che scegli, con il registro dei blocchi e quello di tutte le richieste, aggiornato dal vivo mentre Sicurezza è aperta. |
 | **Fotocamera e microfono** | Permessi per fotocamera, microfono e condivisione schermo, anche solo per un po': spenti, BACKCORD non li apre, e il microfono può restare chiuso fuori dalle chiamate. Anche un limite di tempo al push to talk. |
 | **Link sicuri** | I link non sicuri vengono rifiutati, e quelli che apri vanno nel browser che scegli. |
+| **Proxy https per tutto** | Con un proxy https:// anche il gateway, la voce, Spotify e l'accesso con il codice QR raggiungono Discord attraverso il proxy, non solo messaggi e immagini. |
 
 </details>
 
@@ -423,6 +429,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Rilevatore staff** | Segna proprietario, amministratori e moderatori di un server nei suoi canali vocali, e ti avvisa con un messaggio e un rintocco quando uno entra nel canale vocale in cui sei. |
 | **Condividi permesso di ban** | Le persone che scegli possono usare il tuo comando di ban scrivendolo in chat, poche volte ogni 30 secondi. Spento di default. |
 | **Condividi permessi** | Le persone che scegli possono usare dalla chat i comandi di moderazione che elenchi nelle impostazioni; l'esito compare come reazione ✅ o ❌ e la scheda mostra gli ultimi comandi. Spento di default. |
+| **Uscita sicura dalle impostazioni server** | Con modifiche non salvate, Esc o la X scuotono la barra in basso; un secondo Esc esce senza salvarle, e una bozza che non si può né salvare né annullare non tiene più aperto il pannello. |
 
 </details>
 
@@ -481,6 +488,11 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Skin Messenger** | Una skin in stile messenger: la lista dei messaggi diretti diventa una lista di contatti raggruppati per gruppi di amici e per stato, le conversazioni si aprono in piccole finestre a sé e il trillo fa tremare la finestra del tuo amico con un suono. |
 | **Negozio animato** | Nel Negozio effetti profilo, bundle, decorazioni e targhette si animano davvero, nelle schede e nel dettaglio: le prime animazioni vengono precaricate in background, così partono subito. |
 | **Discord retrò** | Discord com'era tra il 2015 e il 2018: i vecchi grigi e il blurple, icone rotonde, angoli più piccoli e il carattere più simile che BACKCORD ha, come tema da scegliere nei Temi. |
+| **Tema Terminal** | L'aspetto di un client da terminale, come endcord: nero e grigio chiaro con verde e arancione, angoli e avatar squadrati, il carattere monospace del sistema ed emoji in pixel art. |
+| **Temi d'epoca** | Y2K, Frutiger Aero, Windows XP e Windows 7 tra i Temi, ognuno con sfondo, vetro, icone e carattere suoi (Pixelify Sans, Open Sans, PT Sans, Selawik) ed emoji in stile: adesivi pixel, lucide, con contorno e ombra, in un alone di vetro. Un'immagine tua nella cartella sfondi prende il posto dello sfondo del tema. |
+| **Black Glass** | Un tema di vetro nero con i colori di DarkMatter: su Windows 11, disegnato con la GPU, il desktop si vede attraverso tutta la finestra, scurito, mentre il testo resta leggibile e menu e finestre di dialogo restano pieni. |
+| **Vetro regolabile** | Con Black Glass, Aspetto ha Opacità del vetro (dal 5 al 95%) e Sfocatura: a 0 il desktop si vede nitido, sopra 0 lo sfoca l'Acrilico di Windows e il cursore sceglie quanto si vede, fino a un vetro chiaro e smerigliato. |
+| **Sfocatura dei pannelli** | Sopra uno sfondo tuo, vetro smerigliato sotto la lista dei server, quella dei canali e quella dei membri, con la chat nitida; a 0 è spenta. |
 
 </details>
 
@@ -668,6 +680,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Badge dei silenziati** | Sceglie cosa mostrano ancora i canali e i server silenziati: i badge di menzione, il pallino dei non letti di un server silenziato e il suo altoparlante vocale. |
 | **Suoni per persona e luogo** | Un suono di notifica proprio per una persona, un server o un canale, scelto dal suo menu; tutti insieme si condividono come pacchetto, in un solo file. |
 | **Avvisi di stato** | Ti avvisa quando le persone che scegli, o tutti i tuoi amici, vanno online, vanno offline, cambiano stato, iniziano o smettono un'attività come un gioco, o cambiano lo stato personalizzato. |
+| **Risposte dalle notifiche** | Una risposta scritta in una notifica, o inviata dal Server MCP, arriva anche in una chat che non hai aperto, con gli stessi controlli dei messaggi scritti nel compositore. |
 
 </details>
 
@@ -885,6 +898,8 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Specchio in cartella** | I tuoi server e canali come cartelle: un file di testo messo nella cartella di un canale viene inviato lì, ogni altro file come allegato, e i nuovi messaggi si aggiungono al messages.log della cartella. |
 | **Gestione bot** | Esegue i tuoi bot su questo PC da BACKCORD: ognuno con il suo comando, la cartella di lavoro e l'ambiente, avviato a mano o con BACKCORD, riavviato quando va in crash, con l'output salvato in un registro. |
 | **Portale sviluppatori** | Gestisce le tue applicazioni, i loro bot e i tuoi team come il portale sviluppatori di Discord: crea, rinomina, sposta ed elimina applicazioni, rinomina un bot o reimpostane il token, crea team e invita membri. |
+| **Pagina Performance** | Una pagina delle Impostazioni con GPU, Game Mode e memoria, le immagini animate, gli effetti ridisegnati a ogni fotogramma e un interruttore che spegne tutte le sfocature. |
+| **Aggiornamenti nightly** | Propone anche le build nightly, fatte dal codice più recente: hanno per prime le novità e sono meno collaudate. Spento di default. |
 
 </details>
 
