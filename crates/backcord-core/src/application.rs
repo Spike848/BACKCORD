@@ -7375,6 +7375,7 @@ impl Application {
                 ban,
                 banned,
             } => self.server_ban(server, *ban, banned),
+            Event::MemberLeft { server, user } => self.member_left(&server, &user),
             Event::RoleHolders {
                 server,
                 role,

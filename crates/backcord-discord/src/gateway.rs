@@ -486,6 +486,10 @@ impl Gateway {
 
     /// Subscribes to a server while one of its channels is on screen, as the
     /// web client does. Large servers send their messages only to subscribers.
+    /// `member_updates` has Discord send GUILD_MEMBER_ADD, GUILD_MEMBER_UPDATE
+    /// and GUILD_MEMBER_REMOVE for everyone in it rather than only for this
+    /// account and the people it shares a DM with, so who joins, changes and
+    /// leaves shows as it happens.
     /// With `channel`, Discord also sends that channel's member list, its
     /// first [`member_list::ROWS`] rows, as GUILD_MEMBER_LIST_UPDATE.
     pub async fn subscribe(&mut self, guild_id: &str, channel: Option<&str>) -> Result<()> {
@@ -493,6 +497,7 @@ impl Gateway {
             "typing": true,
             "activities": true,
             "threads": true,
+            "member_updates": true,
         });
         if let Some(channel) = channel {
             subscription["channels"] =
@@ -1589,6 +1594,7 @@ mod tests {
 
         let first = peer.command().await;
         assert_eq!(first["d"]["subscriptions"]["a"]["typing"], true);
+        assert_eq!(first["d"]["subscriptions"]["a"]["member_updates"], true);
         let heartbeats = peer.heartbeats;
         let second = peer.command().await;
         assert!(second["d"]["subscriptions"]["b"].is_object());

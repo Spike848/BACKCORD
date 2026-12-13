@@ -1040,6 +1040,14 @@ function collectiblePicture(sku: string, animated: boolean): Uint8Array {
 // GUILD_MEMBER_UPDATE, or GUILD_MEMBER_REMOVE and GUILD_BAN_ADD, and the
 // member list's operations. GET /_control/audit-log lists the reasons given,
 // and POST /_control/members-reset puts everyone back but keeps the log.
+// POST /_control/member-leaves with a user id has that member leave "Server"
+// with GUILD_MEMBER_REMOVE alone, no operation on the member list's rows, as
+// Discord sends it for a list whose rows it isn't sending; POST
+// /_control/member-joins brings them back with GUILD_MEMBER_ADD and the
+// list synced afresh. GET /_control/member-updates lists the servers a
+// session subscribed to with `member_updates`, which Discord takes for
+// sending everyone's GUILD_MEMBER_ADD, GUILD_MEMBER_UPDATE and
+// GUILD_MEMBER_REMOVE rather than only those of people the account knows.
 // Members have server profiles too: Carol a server avatar, Bob a server
 // bio. Alice changes hers as Discord's per-server profile editor does: her
 // nickname and server avatar with PATCH /guilds/{id}/members/@me, which
@@ -1087,6 +1095,9 @@ function serverProfile(id: string) {
 }
 const timeouts = new Map<string, string>();
 const removed = new Set<string>();
+/** The servers a session subscribed to with `member_updates`, for
+ *  /_control/member-updates. */
+const memberUpdateGuilds = new Set<string>();
 /** "Server"'s bans by user id, as Bans lists them: two from before, and
  *  those Alice makes. GET /guilds/{id}/bans pages through them by id, as
  *  Discord does, `/bans/search` finds them by name or id, and DELETE lifts
@@ -5502,6 +5513,7 @@ function gatewayMessage(ws: Socket, text: string) {
       // list is sent when asked for. The list subscribed to before stops,
       // which Discord says with INVALIDATE.
       for (const [guildId, subscription] of Object.entries<any>(d.subscriptions ?? {})) {
+        if (subscription.member_updates === true) memberUpdateGuilds.add(guildId);
         // Subscribing with `threads` syncs the server's active threads Alice
         // may see, with her thread members and each one's newest message.
         if (guildId === GUILD && subscription.threads && !ws.data.threadsSynced) {
@@ -13122,6 +13134,24 @@ const server = Bun.serve<SocketData>({
       }
       return new Response(`${bans.size} bans\n`);
     }
+    if (req.method === "POST" && path === "/_control/member-leaves") {
+      const user = userById.get((await req.text()).trim());
+      if (user === undefined) return new Response("no such member\n", { status: 404 });
+      removed.add(user.id);
+      dispatch("GUILD_MEMBER_REMOVE", { guild_id: GUILD, user: wireUser(user) });
+      return new Response(`${user.username} left\n`);
+    }
+    if (req.method === "POST" && path === "/_control/member-joins") {
+      const user = userById.get((await req.text()).trim());
+      if (user === undefined) return new Response("no such member\n", { status: 404 });
+      removed.delete(user.id);
+      dispatch("GUILD_MEMBER_ADD", { guild_id: GUILD, ...member(user) });
+      // The rows the session has still hold them, as no operation took them
+      // away: the list syncs afresh.
+      dispatch("GUILD_MEMBER_LIST_UPDATE", memberList());
+      return new Response(`${user.username} joined\n`);
+    }
+    if (path === "/_control/member-updates") return Response.json([...memberUpdateGuilds]);
     if (req.method === "POST" && path === "/_control/members-reset") {
       changeMembers(() => {
         const changed = [...memberRoles.keys(), ...memberNicks.keys(), ...timeouts.keys()];

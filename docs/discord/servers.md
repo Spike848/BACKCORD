@@ -144,7 +144,7 @@ member list marks someone who boosts the server with a pink gem after their
 name, whose tooltip says since when ("Server boosting since 3 March 2024");
 Show boost gems in Settings > Messages turns the gem off (`boost_gems` in
 `layout.json`, on by default). BACKCORD keeps the date only for those boosting,
-while it runs. A member who leaves is forgotten. A nickname,
+while it runs. A nickname,
 timeout, kick or ban that fails says why in its dialog; a role says so in a
 notice.
 
@@ -156,6 +156,27 @@ them, or without an `online_count` the sizes of its `groups` other than
 `Snapshot::listed`, a `Listed` with the channel, and the room as
 `ChatRoom::members` and `ChatRoom::online`; a change in either publishes the
 rooms again.
+
+Who joins and leaves shows at once, as in Discord's client. Each server is
+subscribed to (op 37) with `member_updates` beside `typing`, `activities`
+and `threads`, so Discord sends GUILD_MEMBER_ADD, GUILD_MEMBER_UPDATE and
+GUILD_MEMBER_REMOVE for everyone in it, not only for this account and the
+people it shares a DM with. GUILD_MEMBER_ADD teaches Names the member and
+counts them into the server's `member_count`; GUILD_MEMBER_REMOVE forgets
+them, counts them out, takes them out of its voice channels and passes on
+as `Live::ServerMemberLeft`, which takes them off an open Members in the
+server's settings and off the people found by name for mentions. Every
+member list of the server, on screen or kept, leaves them out at once
+(`MemberList::left`), with one fewer in their group and in the counts,
+rather than wait for an operation on their row, which a list Discord no
+longer sends never gets; their row stays until Discord's DELETE, so the
+indexes of its operations still match, and a row Discord sends for them
+again shows them. The list everyone reads (id `everyone`) gives the
+server's `member_count` too, as Discord's client counts it. Presences go to
+the kept lists as well as the one on screen. A session that resumes
+subscribes again to the servers on screen or pointed at, and to the list on
+screen, as a new one does, so they don't go quiet after a dropped
+connection.
 
 Discord's menu also has Invite to listen (Spotify), Apps and Open in
 moderator view, which BACKCORD leaves out for now.

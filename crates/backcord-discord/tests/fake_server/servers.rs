@@ -622,6 +622,57 @@ async fn manages_channels_and_categories() {
     );
 }
 
+/// Someone leaving "Server" goes from its member list, its count and
+/// Members at once, though Discord sends GUILD_MEMBER_REMOVE alone, with no
+/// operation on the list's rows; joining again, they're back.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn who_leaves_or_joins_shows_at_once() {
+    let Fixture {
+        _fake,
+        discord,
+        server,
+        guild,
+        general,
+        ..
+    } = Fixture::start("who_leaves_or_joins_shows_at_once").await;
+    let dave = "1400000000000000004";
+    let mut live = discord.live();
+    discord.view(&guild, Some(&general));
+    let lists_dave = |live: Live| match live {
+        Live::Members { channel, members } if channel == general => {
+            Some(members.iter().any(|member| member.user_id == dave))
+        }
+        _ => None,
+    };
+    live_where(&mut live, |live| lists_dave(live).filter(|listed| *listed)).await;
+    // The subscription asks for everyone's comings and goings.
+    let subscribed: Vec<String> =
+        serde_json::from_str(&control(server, "GET", "/_control/member-updates", "")).unwrap();
+    assert!(subscribed.contains(&guild), "{subscribed:?}");
+    let count = |snapshot: &Snapshot| {
+        snapshot
+            .servers
+            .iter()
+            .find(|server| server.id == guild)
+            .and_then(|server| server.member_count)
+    };
+    let before = count(&discord.snapshots().borrow()).unwrap();
+
+    post_control(server, "/_control/member-leaves", dave);
+    live_where(&mut live, |live| match live {
+        Live::ServerMemberLeft { guild: left, user } if left == guild && user == dave => Some(()),
+        _ => None,
+    })
+    .await;
+    live_where(&mut live, |live| lists_dave(live).filter(|listed| !*listed)).await;
+    snapshot_where(&discord, |snapshot| count(snapshot) == Some(before - 1)).await;
+
+    post_control(server, "/_control/member-joins", dave);
+    live_where(&mut live, |live| lists_dave(live).filter(|listed| *listed)).await;
+    snapshot_where(&discord, |snapshot| count(snapshot) == Some(before)).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
 async fn acts_from_a_members_menu() {

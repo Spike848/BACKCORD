@@ -923,6 +923,13 @@ pub fn live(
         });
         return;
     }
+    if let Ok(Live::ServerMemberLeft { guild, user }) = &event {
+        let _ = events.send(Event::MemberLeft {
+            server: discord::server_id(guild),
+            user: user.clone(),
+        });
+        return;
+    }
     if let Ok(Live::ServerStickers { guild, stickers }) = &event {
         let _ = events.send(Event::ServerStickers {
             server: discord::server_id(guild),

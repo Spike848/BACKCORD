@@ -153,7 +153,7 @@ impl BotMembers {
             Event::PresenceUpdate => {
                 self.presences.insert(user.to_owned(), data.clone());
             }
-            Event::GuildMemberUpdate => match at {
+            Event::GuildMemberAdd | Event::GuildMemberUpdate => match at {
                 Some(at) => self.members[at] = data.clone(),
                 None if self.members.len() < MOST || self.around(user) => {
                     self.members.push(data.clone());

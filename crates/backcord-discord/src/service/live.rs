@@ -152,6 +152,16 @@ pub(super) fn live_events(
             .into_iter()
             .chain(crate::soundboard::reacted(data).map(Live::VoiceEffect))
             .collect(),
+        Event::GuildMemberRemove => data["guild_id"]
+            .as_str()
+            .zip(data["user"]["id"].as_str())
+            .filter(|(_, user)| *user != me)
+            .map(|(guild, user)| Live::ServerMemberLeft {
+                guild: guild.to_owned(),
+                user: user.to_owned(),
+            })
+            .into_iter()
+            .collect(),
         Event::GuildBanAdd | Event::GuildBanRemove => data["guild_id"]
             .as_str()
             .zip(crate::server_settings::parse_banned_user(&data["user"]))
@@ -371,6 +381,20 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn someone_leaving_a_server_passes_on_but_not_this_account() {
+        let names = RwLock::default();
+        let gone = json!({"guild_id": "10", "user": {"id": "2", "username": "bob"}});
+        let live = live_events("1", None, &names, &Event::GuildMemberRemove, &gone, None);
+        assert!(matches!(
+            &live[..],
+            [Live::ServerMemberLeft { guild, user }] if guild == "10" && user == "2"
+        ));
+        // This account leaving goes with GUILD_DELETE.
+        let own = json!({"guild_id": "10", "user": {"id": "1"}});
+        assert!(live_events("1", None, &names, &Event::GuildMemberRemove, &own, None).is_empty());
+    }
 
     #[test]
     fn saved_messages_made_and_taken_away_pass_on() {

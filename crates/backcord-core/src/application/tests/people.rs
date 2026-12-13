@@ -241,6 +241,33 @@ fn members_pages_through_discords_chunks_and_drops_late_answers() {
 }
 
 #[test]
+fn someone_who_leaves_goes_from_members_at_once() {
+    let mut app = discord_server();
+    listing(&mut app, vec![member(1002, 20), member(1001, 10)], Some(2));
+    app.dispatch(Action::Members(MemberInput::Select("1001".into())));
+    // Another server's leaving changes nothing here.
+    app.apply(Event::MemberLeft {
+        server: "discord:99".into(),
+        user: "1001".into(),
+    });
+    assert_eq!(members(&app).members.len(), 2);
+    // GUILD_MEMBER_REMOVE, with nothing asked of Discord again.
+    app.apply(Event::MemberLeft {
+        server: SERVER.into(),
+        user: "1001".into(),
+    });
+    let page = members(&app);
+    let listed: Vec<&str> = page
+        .members
+        .iter()
+        .map(|member| member.person.id.as_str())
+        .collect();
+    assert_eq!(listed, ["1002"]);
+    assert!(page.selected.is_empty());
+    assert_eq!(page.total, Some(1));
+}
+
+#[test]
 fn a_listed_members_menu_acts_in_the_settings_server() {
     let mut app = discord_server();
     let mut boss = member(600, 2);

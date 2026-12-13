@@ -4,7 +4,10 @@
 //! GUILD_MEMBER_LIST_UPDATE events, and keeps them current with operations
 //! on those rows.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use serde_json::Value;
 
@@ -140,6 +143,12 @@ pub struct MemberList {
     online: Option<u64>,
     /// The listed members' roles and presence, by user id.
     people: HashMap<String, Person>,
+    /// Those listed who left the server, as GUILD_MEMBER_REMOVE says, whose
+    /// rows Discord hasn't taken away: [`Self::members`] leaves them out at
+    /// once, while their rows stay so Discord's indexes still match ours.
+    /// Not saved: a list saved is one Discord sent, and sends again.
+    #[serde(skip)]
+    gone: HashSet<String>,
 }
 
 impl MemberList {
@@ -154,6 +163,7 @@ impl MemberList {
             count: None,
             online: None,
             people: HashMap::new(),
+            gone: HashSet::new(),
         }
     }
 
@@ -195,7 +205,49 @@ impl MemberList {
 
     /// Whether it lists `user`.
     pub fn lists(&self, user: &str) -> bool {
-        self.people.contains_key(user)
+        self.people.contains_key(user) && !self.gone.contains(user)
+    }
+
+    /// `user` left `guild`: the list leaves them out at once, and counts
+    /// them out of their group, the members and those online, as Discord's
+    /// operation on their row would. That operation, or the counts of the
+    /// next update, still come and stand: they're Discord's own. Returns
+    /// whether the list changed.
+    pub fn left(&mut self, guild: &str, user: &str) -> bool {
+        if guild != self.guild || !self.lists(user) {
+            return false;
+        }
+        self.gone.insert(user.to_owned());
+        let at = self
+            .rows
+            .iter()
+            .position(|row| matches!(row, Row::Member(listed) if listed == user));
+        let group = at.and_then(|at| {
+            self.rows[..at].iter().rev().find_map(|row| match row {
+                Row::Group(id) => Some(id.clone()),
+                _ => None,
+            })
+        });
+        if let Some(count) = group.as_ref().and_then(|group| self.counts.get_mut(group)) {
+            *count = count.saturating_sub(1);
+        }
+        if let Some(count) = self.count.as_mut() {
+            *count = count.saturating_sub(1);
+        }
+        if group.as_deref() != Some("offline")
+            && let Some(online) = self.online.as_mut()
+        {
+            *online = online.saturating_sub(1);
+        }
+        true
+    }
+
+    /// `user` joined `guild`, maybe again: a row Discord sends for them
+    /// shows. Their row itself comes with Discord's operation.
+    pub fn joined(&mut self, guild: &str, user: &str) {
+        if guild == self.guild {
+            self.gone.remove(user);
+        }
     }
 
     /// Whether Discord has sent the list yet.
@@ -229,6 +281,18 @@ impl MemberList {
                     Some((group["id"].as_str()?.to_owned(), group["count"].as_u64()?))
                 })
                 .collect();
+        }
+        // A row Discord sends for someone who left shows them again: they
+        // came back.
+        if !self.gone.is_empty() {
+            for op in ops {
+                let items = op["items"].as_array().map_or(&[][..], Vec::as_slice);
+                for item in items.iter().chain([&op["item"]]) {
+                    if let Some(user) = item["member"]["user"]["id"].as_str() {
+                        self.gone.remove(user);
+                    }
+                }
+            }
         }
         for op in ops {
             let index = op["index"].as_u64().map(|index| index as usize);
@@ -286,6 +350,8 @@ impl MemberList {
             rows.iter()
                 .any(|row| matches!(row, Row::Member(listed) if listed == user))
         });
+        let people = &self.people;
+        self.gone.retain(|user| people.contains_key(user));
         true
     }
 
@@ -323,6 +389,8 @@ impl MemberList {
         for row in &self.rows {
             match row {
                 Row::Group(id) => group = Some((id, self.heading(id, server))),
+                // Left the server, before Discord took their row away.
+                Row::Member(user) if self.gone.contains(user) => {}
                 Row::Member(user) => {
                     let mut person = self.people.get(user).cloned().unwrap_or_default();
                     // GUILD_MEMBER_UPDATE changes them in Names, without
@@ -456,6 +524,74 @@ mod tests {
 
     fn member(id: &str, name: &str) -> Value {
         json!({"member": {"user": {"id": id, "username": name}, "roles": [], "nick": null}})
+    }
+
+    #[test]
+    fn someone_who_left_goes_at_once_and_discords_own_delete_still_lands() {
+        let mut names = Names::default();
+        let mut list = MemberList::new("10".into(), "11".into(), "everyone".into());
+        list.apply(
+            &json!({
+                "guild_id": "10", "id": "everyone", "member_count": 2, "online_count": 2,
+                "groups": [{"id": "online", "count": 2}],
+                "ops": [{"op": "SYNC", "range": [0, 99], "items": [
+                    {"group": {"id": "online", "count": 2}},
+                    member("2", "bob"),
+                    member("3", "carol"),
+                ]}],
+            }),
+            &mut names,
+        );
+        let shown = |list: &MemberList, names: &Names| -> Vec<String> {
+            list.members(None, names)
+                .into_iter()
+                .map(|member| member.user_id)
+                .collect()
+        };
+        assert!(!list.left("20", "2"), "another server's");
+        // GUILD_MEMBER_REMOVE: Bob goes before any operation on his row.
+        assert!(list.left("10", "2"));
+        assert_eq!(shown(&list, &names), ["3"]);
+        assert_eq!((list.count(), list.online()), (Some(1), Some(1)));
+        assert_eq!(list.members(None, &names)[0].group, "Online — 1");
+        assert!(!list.lists("2"));
+        assert!(!list.left("10", "2"), "counted out once");
+        // Discord's DELETE of his row, at his index, takes his row, not Carol's.
+        list.apply(
+            &json!({
+                "guild_id": "10", "id": "everyone", "member_count": 1, "online_count": 1,
+                "groups": [{"id": "online", "count": 1}],
+                "ops": [{"op": "DELETE", "index": 1}],
+            }),
+            &mut names,
+        );
+        assert_eq!(shown(&list, &names), ["3"]);
+        // Back again, Discord's INSERT shows him.
+        list.joined("10", "2");
+        list.apply(
+            &json!({
+                "guild_id": "10", "id": "everyone", "member_count": 2,
+                "ops": [{"op": "INSERT", "index": 1, "item": member("2", "bob")}],
+            }),
+            &mut names,
+        );
+        assert_eq!(shown(&list, &names), ["2", "3"]);
+    }
+
+    #[test]
+    fn a_row_discord_sends_shows_someone_who_left_and_came_back() {
+        let mut names = Names::default();
+        let mut list = MemberList::new("10".into(), "11".into(), "everyone".into());
+        let sync = json!({
+            "guild_id": "10", "id": "everyone",
+            "ops": [{"op": "SYNC", "range": [0, 99], "items": [member("2", "bob")]}],
+        });
+        list.apply(&sync, &mut names);
+        list.left("10", "2");
+        assert!(list.members(None, &names).is_empty());
+        // Discord never took his row: he rejoined first, and its sync lists him.
+        list.apply(&sync, &mut names);
+        assert_eq!(list.members(None, &names).len(), 1);
     }
 
     #[test]

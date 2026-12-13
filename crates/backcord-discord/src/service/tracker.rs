@@ -744,7 +744,22 @@ impl Tracker {
                 self.learn_member(guild, data);
                 true
             }
-            // A server this account left goes with its GUILD_DELETE.
+            // Someone joined: known by name at once, and counted, as
+            // Discord's client counts the server's members. This account's
+            // own joining comes counted with its GUILD_CREATE.
+            Event::GuildMemberAdd => {
+                let Some(guild) = data["guild_id"].as_str() else {
+                    return false;
+                };
+                self.learn_member(guild, data);
+                if data["user"]["id"].as_str() != Some(self.me.as_str()) {
+                    self.recount(guild, 1);
+                }
+                true
+            }
+            // Someone left, was kicked or was banned: forgotten as a member,
+            // out of the server's count and out of its voice channels at
+            // once. A server this account left goes with its GUILD_DELETE.
             Event::GuildMemberRemove => {
                 let (Some(guild), Some(user)) =
                     (data["guild_id"].as_str(), data["user"]["id"].as_str())
@@ -753,7 +768,12 @@ impl Tracker {
                 };
                 self.write_names().forget_member(guild, user);
                 crate::chat_marks::saw_leave(guild, user);
-                false
+                if user == self.me {
+                    return false;
+                }
+                self.voice.remove(&(guild.to_owned(), user.to_owned()));
+                self.recount(guild, -1);
+                true
             }
             Event::GuildRoleCreate | Event::GuildRoleUpdate | Event::GuildRoleDelete => {
                 let Some(server) = data["guild_id"]
@@ -1017,9 +1037,22 @@ impl Tracker {
                 self.presence(user, data) && self.shows_presence(user)
             }
             // A member list's rows carry presences, which the DMs of those
-            // people show too.
+            // people show too. The list everyone reads counts every member
+            // of the server, as Discord's client takes its count from it.
             Event::GuildMemberListUpdate => {
                 let mut changed = false;
+                if data["id"] == "everyone"
+                    && let (Some(guild), Some(count)) =
+                        (data["guild_id"].as_str(), data["member_count"].as_u64())
+                    && self
+                        .servers
+                        .iter()
+                        .any(|server| server.id == guild && server.member_count != Some(count))
+                    && let Some(server) = self.server_mut(guild)
+                {
+                    server.member_count = Some(count);
+                    changed = true;
+                }
                 for op in data["ops"].as_array().into_iter().flatten() {
                     let items = op["items"].as_array().map_or(&[][..], Vec::as_slice);
                     for member in items
@@ -2050,6 +2083,17 @@ impl Tracker {
             .iter_mut()
             .find(|server| server.id == id)
             .map(Arc::make_mut)
+    }
+
+    /// Counts someone into a server's members, or out of them, while its
+    /// count is known.
+    fn recount(&mut self, guild: &str, by: i64) {
+        if let Some(count) = self
+            .server_mut(guild)
+            .and_then(|server| server.member_count.as_mut())
+        {
+            *count = count.saturating_add_signed(by);
+        }
     }
 
     /// Orders the servers as the account's server list does. Those its
@@ -4519,6 +4563,57 @@ mod tests {
             &json!({"guild_id": "10", "user": {"id": "1"}, "roles": ["20"]}),
         );
         assert_eq!(channels(&mut tracker), ["Lounge", "Staff"]);
+    }
+
+    #[test]
+    fn members_coming_and_going_are_counted_and_leave_voice_at_once() {
+        let ready = json!({
+            "user": {"id": "1"},
+            "guilds": [{"id": "10", "member_count": 5,
+                "properties": {"name": "Test", "owner_id": "9"},
+                "roles": [{"id": "10", "permissions": "1049600"}],
+                "channels": [{"id": "12", "name": "Lounge", "type": 2, "position": 0}]}],
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let count = |tracker: &mut Tracker| tracker.snapshot().servers[0].server.member_count;
+        assert_eq!(count(&mut tracker), Some(5));
+        tracker.apply(
+            &Event::VoiceStateUpdate,
+            &json!({"guild_id": "10", "channel_id": "12", "user_id": "2", "session_id": "a"}),
+        );
+        assert_eq!(tracker.voice_channel_of("10", "2"), Some("12"));
+        // Carol joins.
+        let carol =
+            json!({"guild_id": "10", "user": {"id": "3", "username": "carol"}, "roles": []});
+        assert!(tracker.apply(&Event::GuildMemberAdd, &carol));
+        assert_eq!(count(&mut tracker), Some(6));
+        assert!(tracker.read_names().knows_member("10", "3"));
+        // Bob, in voice, leaves the server: gone from its call and its count,
+        // and the snapshot goes out with it.
+        assert!(tracker.apply(
+            &Event::GuildMemberRemove,
+            &json!({"guild_id": "10", "user": {"id": "2", "username": "bob"}}),
+        ));
+        assert_eq!(count(&mut tracker), Some(5));
+        assert_eq!(tracker.voice_channel_of("10", "2"), None);
+        // This account's own joining comes counted with its GUILD_CREATE.
+        tracker.apply(
+            &Event::GuildMemberAdd,
+            &json!({"guild_id": "10", "user": {"id": "1"}, "roles": []}),
+        );
+        assert_eq!(count(&mut tracker), Some(5));
+        // The list everyone reads gives Discord's own count, which stands.
+        assert!(tracker.apply(
+            &Event::GuildMemberListUpdate,
+            &json!({"guild_id": "10", "id": "everyone", "member_count": 40, "ops": []}),
+        ));
+        assert_eq!(count(&mut tracker), Some(40));
+        // A channel's list with fewer readers doesn't count the server.
+        tracker.apply(
+            &Event::GuildMemberListUpdate,
+            &json!({"guild_id": "10", "id": "3007946959", "member_count": 3, "ops": []}),
+        );
+        assert_eq!(count(&mut tracker), Some(40));
     }
 
     #[test]

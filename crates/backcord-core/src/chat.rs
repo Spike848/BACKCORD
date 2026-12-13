@@ -8114,6 +8114,13 @@ pub enum Event {
         user: String,
         result: Result<(), String>,
     },
+    /// Someone left a server, was kicked or was banned, as
+    /// GUILD_MEMBER_REMOVE says: Members in its settings and the people
+    /// found by name leave them out.
+    MemberLeft {
+        server: String,
+        user: String,
+    },
     /// Someone was banned elsewhere, or unbanned, as GUILD_BAN_ADD and
     /// GUILD_BAN_REMOVE say, for an open Bans to follow.
     ServerBan {

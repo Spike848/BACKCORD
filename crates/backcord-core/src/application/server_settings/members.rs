@@ -446,6 +446,20 @@ impl MembersPage {
         self.page = self.page.min(self.pages() - 1);
     }
 
+    /// `user` left the server: off the page and the selection, and counted
+    /// out of the members Discord matched when they were listed.
+    pub(super) fn forget(&mut self, user: &str) {
+        let before = self.members.len();
+        self.members.retain(|member| member.person.id != user);
+        self.selected.retain(|member| member.person.id != user);
+        if self.members.len() != before
+            && let Some(total) = self.total.as_mut()
+        {
+            *total = total.saturating_sub(1);
+        }
+        self.page = self.page.min(self.pages() - 1);
+    }
+
     /// What to ask for to search for `text`, from the start.
     pub(super) fn search(&mut self, text: String) -> Option<MembersQuery> {
         let text = text.trim().to_owned();

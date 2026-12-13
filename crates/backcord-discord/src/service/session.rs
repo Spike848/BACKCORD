@@ -950,7 +950,7 @@ impl Session<'_> {
                 self.shared.lists.presence(&self.tracker, data);
                 self.bot_members.note(event, data);
             }
-            Event::GuildMemberUpdate | Event::GuildMemberRemove => {
+            Event::GuildMemberAdd | Event::GuildMemberUpdate | Event::GuildMemberRemove => {
                 self.bot_members.note(event, data);
             }
             Event::GuildMemberListUpdate => {
@@ -1081,11 +1081,33 @@ impl Session<'_> {
                     .await?;
             }
         }
+        // Who left goes from the member lists at once, and who joined shows
+        // as Discord lists them.
+        if let (Some(guild), Some(user)) = (data["guild_id"].as_str(), data["user"]["id"].as_str())
+        {
+            match event {
+                Event::GuildMemberRemove => {
+                    if self.shared.lists.member_left(&self.tracker, guild, user) {
+                        self.publisher.changed();
+                    }
+                }
+                Event::GuildMemberAdd => self.shared.lists.member_joined(guild, user),
+                _ => {}
+            }
+        }
         // Names took the change in, so what shows the member follows; and
         // this account's messages its new display name and avatar.
-        if matches!(event, Event::GuildMemberUpdate | Event::GuildMemberRemove) {
+        if matches!(
+            event,
+            Event::GuildMemberAdd | Event::GuildMemberUpdate | Event::GuildMemberRemove
+        ) {
             self.shared.lists.member_changed(&self.tracker, data);
             let _ = self.shared.live.send(Live::Names);
+        }
+        // A resumed session's subscriptions go again, so the servers and the
+        // member list on screen stay live.
+        if *event == Event::Resumed {
+            self.shared.lists.resumed(&mut self.gateway).await?;
         }
         if let Some(before) = nick_before {
             self.keep_nickname(data, before);

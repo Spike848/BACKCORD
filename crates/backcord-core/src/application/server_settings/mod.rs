@@ -818,6 +818,27 @@ impl Application {
         }
     }
 
+    /// Someone left a server, as GUILD_MEMBER_REMOVE says: its open Members
+    /// and the people found by name for mentions leave them out at once.
+    pub(super) fn member_left(&mut self, server: &str, user: &str) {
+        if let Some(settings) = self
+            .state
+            .server_settings
+            .as_mut()
+            .filter(|settings| settings.server == server)
+            && let Some(Page::Members(page)) = settings.page.as_mut()
+        {
+            page.forget(user);
+        }
+        let in_server = self.state.selected.as_deref().is_some_and(|room| {
+            crate::discord::parse_room(room)
+                .is_some_and(|(guild, _)| crate::discord::server_id(guild) == server)
+        });
+        if in_server {
+            self.state.found_members.retain(|member| member.id != user);
+        }
+    }
+
     /// What this account may do on the open settings' Roles.
     fn settings_rules(&self) -> RoleRules {
         self.state

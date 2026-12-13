@@ -75,6 +75,9 @@ events! {
     GuildCreate = "GUILD_CREATE",
     GuildUpdate = "GUILD_UPDATE",
     GuildDelete = "GUILD_DELETE",
+    /// Someone joined a server. With `member_updates` in a server's
+    /// subscription Discord sends it for everyone, else only for this account.
+    GuildMemberAdd = "GUILD_MEMBER_ADD",
     GuildMemberUpdate = "GUILD_MEMBER_UPDATE",
     /// Someone left a server, or was kicked or banned from it.
     GuildMemberRemove = "GUILD_MEMBER_REMOVE",
@@ -228,6 +231,7 @@ mod tests {
             ("GUILD_CREATE", Event::GuildCreate),
             ("GUILD_UPDATE", Event::GuildUpdate),
             ("GUILD_DELETE", Event::GuildDelete),
+            ("GUILD_MEMBER_ADD", Event::GuildMemberAdd),
             ("GUILD_MEMBER_UPDATE", Event::GuildMemberUpdate),
             ("GUILD_MEMBER_REMOVE", Event::GuildMemberRemove),
             ("GUILD_MEMBERS_CHUNK", Event::GuildMembersChunk),

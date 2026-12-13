@@ -122,6 +122,28 @@ impl MemberLists {
             let readers = tracker.readers(&guild, &channel);
             self.take(&guild, &channel, &readers)
         });
+        self.subscribe_viewed(gateway).await?;
+        if let Some(guild) = self.on_screen.clone() {
+            self.ask(gateway, &guild).await?;
+        }
+        self.stale.as_mut().reset(Instant::now() + LIST_FRESH);
+        Ok(())
+    }
+
+    /// A lost connection resumed the session: its subscriptions go again,
+    /// as a new session's do, so the servers on screen or pointed at, and
+    /// the member list on screen, keep coming live rather than stop where
+    /// the connection dropped. Discord answers the list's with a sync, which
+    /// also brings what changed while it was lost.
+    pub(super) async fn resumed(&mut self, gateway: &mut Gateway) -> Result<()> {
+        self.subscribe_viewed(gateway).await?;
+        self.stale.as_mut().reset(Instant::now() + LIST_FRESH);
+        Ok(())
+    }
+
+    /// Subscribes to each server on screen or pointed at this session, the
+    /// one whose list is on screen with that list's channel.
+    async fn subscribe_viewed(&mut self, gateway: &mut Gateway) -> Result<()> {
         self.subscribed.clear();
         for guild in &self.viewing {
             let mut channel = None;
@@ -132,10 +154,6 @@ impl MemberLists {
             }
             gateway.subscribe(guild, channel.as_deref()).await?;
         }
-        if let Some(guild) = self.on_screen.clone() {
-            self.ask(gateway, &guild).await?;
-        }
-        self.stale.as_mut().reset(Instant::now() + LIST_FRESH);
         Ok(())
     }
 
@@ -387,10 +405,43 @@ impl MemberLists {
         counted
     }
 
-    /// Takes in a presence for the list on screen.
+    /// Takes in a presence for the list on screen, and for those kept,
+    /// which show it when their channel is shown again.
     pub(super) fn presence(&mut self, tracker: &Tracker, data: &Value) {
+        for kept in &mut self.kept {
+            kept.presence(data);
+        }
         if self.shown.as_mut().is_some_and(|list| list.presence(data)) {
             self.publish(tracker);
+        }
+    }
+
+    /// Someone left a server, as GUILD_MEMBER_REMOVE says: every list of it,
+    /// on screen or kept, leaves them out at once, as Discord's client does,
+    /// rather than wait for an operation on their row, which a list Discord
+    /// no longer sends never gets. Returns whether the counts on screen
+    /// changed.
+    pub(super) fn member_left(&mut self, tracker: &Tracker, guild: &str, user: &str) -> bool {
+        for kept in &mut self.kept {
+            kept.left(guild, user);
+        }
+        let Some(list) = self.shown.as_mut() else {
+            return false;
+        };
+        let counts = (list.count(), list.online());
+        if !list.left(guild, user) {
+            return false;
+        }
+        let counted = (list.count(), list.online()) != counts;
+        self.publish(tracker);
+        counted
+    }
+
+    /// Someone joined a server, maybe again: the rows Discord sends for
+    /// them show, though they left before.
+    pub(super) fn member_joined(&mut self, guild: &str, user: &str) {
+        for list in self.shown.iter_mut().chain(&mut self.kept) {
+            list.joined(guild, user);
         }
     }
 
@@ -646,6 +697,31 @@ mod tests {
         let taken = lists.take("10", "11", "everyone");
         let members = taken.members(None, &names.read().unwrap());
         assert_eq!(members.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn someone_who_left_leaves_every_list_of_the_server() {
+        let (live, mut shown) = broadcast::channel(8);
+        let names = Arc::<RwLock<Names>>::default();
+        let tracker = Tracker::from_ready("1".into(), &json!({}), names.clone());
+        let mut lists = MemberLists::new(Vec::new(), live, names.clone(), Presence::Online);
+        // A list kept from another channel, and the one on screen.
+        let mut kept = MemberList::new("10".into(), "12".into(), "3007946959".into());
+        kept.apply(&sync("3007946959"), &mut names.write().unwrap());
+        lists.kept.push(kept);
+        lists.shown = Some(MemberList::new("10".into(), "11".into(), "everyone".into()));
+        lists.update(&tracker, &sync("everyone"));
+        while shown.try_recv().is_ok() {}
+        // GUILD_MEMBER_REMOVE for Bob, with no operation on the list's rows.
+        assert!(lists.member_left(&tracker, "10", "2"), "one fewer counted");
+        match shown.try_recv() {
+            Ok(Live::Members { members, .. }) => assert!(members.is_empty()),
+            _ => panic!("the list on screen wasn't shown again"),
+        }
+        assert_eq!(lists.listed().map(|listed| listed.count), Some(0));
+        let kept = lists.take("10", "12", "3007946959");
+        assert!(kept.members(None, &names.read().unwrap()).is_empty());
+        assert!(!lists.member_left(&tracker, "10", "2"), "gone already");
     }
 
     #[tokio::test]

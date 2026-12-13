@@ -1029,6 +1029,12 @@ pub enum Live {
         ban: Box<server_settings::Ban>,
         banned: bool,
     },
+    /// Someone left a server, was kicked or was banned, as
+    /// GUILD_MEMBER_REMOVE says, for what lists its members to leave them out.
+    ServerMemberLeft {
+        guild: String,
+        user: String,
+    },
     /// A server's stickers, as GUILD_STICKERS_UPDATE gives them all, for
     /// Stickers while it's open.
     ServerStickers {
