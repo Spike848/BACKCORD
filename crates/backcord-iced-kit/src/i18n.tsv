@@ -10766,10 +10766,29 @@ Henchmen: react with all	Sgherri: reagisci con tutte
 Henchmen: take the reactions back	Sgherri: togli le reazioni
 Henchmen are reacting…	Gli sgherri stanno reagendo…
 Henchmen are taking their reactions back…	Gli sgherri stanno togliendo le reazioni…
+Henchmen are reacting… ({} accounts, {} emoji)	Gli sgherri reagiscono… ({} account, {} emoji)
+Henchmen are taking their reactions back… ({} accounts, {} emoji)	Gli sgherri tolgono le reazioni… ({} account, {} emoji)
 This message has no reactions for your henchmen to copy.	Questo messaggio non ha reazioni da copiare per i tuoi sgherri.
 {} of {} henchmen reacted.	{} sgherri su {} hanno reagito.
+{} of {} henchmen reacted; Discord refused some reactions.	{} sgherri su {} hanno reagito; Discord ha rifiutato alcune reazioni.
 {} of {} henchmen took their reactions back.	{} sgherri su {} hanno tolto le reazioni.
-No henchman reacted: the reactions are emoji from other servers, which take Nitro.	Nessuno sgherro ha reagito: le emoji sono di altri server e servono Nitro.
 No henchman reacted: none of them can see this channel.	Nessuno sgherro ha reagito: nessuno vede questo canale.
 No henchman reacted: Discord refused their reactions.	Nessuno sgherro ha reagito: Discord ha rifiutato le reazioni.
 No henchman reacted: their logins didn't work; see the log.	Nessuno sgherro ha reagito: l'accesso non ha funzionato, vedi il log.
+Deleting messages: {} of {}…	Eliminazione messaggi: {} di {}…
+Moving members: {} of {}…	Spostamento membri: {} di {}…
+Changing members: {} of {}…	Modifica membri: {} di {}…
+{} of {} messages deleted.	{} di {} messaggi eliminati.
+{} of {} members moved.	{} di {} membri spostati.
+{} of {} members changed.	{} di {} membri modificati.
+{} of {} messages deleted. Not done: {}	{} di {} messaggi eliminati. Non riusciti: {}
+{} of {} members moved. Not done: {}	{} di {} membri spostati. Non riusciti: {}
+{} of {} members changed. Not done: {}	{} di {} membri modificati. Non riusciti: {}
+Stopped: {} of {} messages deleted.	Fermato: {} di {} messaggi eliminati.
+Stopped: {} of {} members moved.	Fermato: {} di {} membri spostati.
+Stopped: {} of {} members changed.	Fermato: {} di {} membri modificati.
+Stopped: {} of {} messages deleted. Not done: {}	Fermato: {} di {} messaggi eliminati. Non riusciti: {}
+Stopped: {} of {} members moved. Not done: {}	Fermato: {} di {} membri spostati. Non riusciti: {}
+Stopped: {} of {} members changed. Not done: {}	Fermato: {} di {} membri modificati. Non riusciti: {}
+{} of {} messages forwarded. {}	{} di {} messaggi inoltrati. {}
+Discord kept asking to slow down.	Discord ha continuato a chiedere di rallentare.

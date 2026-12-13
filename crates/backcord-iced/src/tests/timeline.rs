@@ -132,6 +132,46 @@ fn messages_picked_with_ctrl_are_deleted_together() {
     }
 }
 
+/// While many picked messages are deleted, paced, a banner says how far
+/// it is, and its Stop stops it; the notice after says how many went.
+#[test]
+fn a_paced_deletion_shows_how_far_it_is_and_stops() {
+    use backcord_core::{
+        application::PacedRun,
+        chat::{Command, DiscordCommand, PacedKind},
+    };
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        state.paced = Some(PacedRun {
+            kind: PacedKind::Delete,
+            done: 37,
+            failed: 0,
+            total: 250,
+        });
+        state.paced_jobs = 1;
+    });
+    assert!(shows(&app, "Deleting messages: 37 of 250…"));
+    interact(&mut app, |ui| {
+        ui.click("Stop").expect("the banner's Stop");
+    });
+    assert!(
+        app.client
+            .sent
+            .iter()
+            .any(|command| matches!(command, Command::Discord(DiscordCommand::StopPaced)))
+    );
+    app.client.apply(backcord_core::chat::Event::PacedDone {
+        kind: PacedKind::Delete,
+        done: 38,
+        total: 250,
+        failures: Vec::new(),
+        stopped: true,
+    });
+    let _ = app.sync();
+    assert!(app.client.state().paced.is_none(), "the banner went");
+    assert!(shows(&app, "Stopped: 38 of 250 messages deleted."));
+}
+
 /// "Delete my messages" deletes this account's own of those picked, and
 /// leaves another's.
 #[test]

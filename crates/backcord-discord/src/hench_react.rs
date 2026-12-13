@@ -1,17 +1,19 @@
 //! Summon Henchmen's "react with all": a henchman, one of the person's
 //! other saved accounts, adds or takes back every reaction a message has,
 //! with its own login. It first asks for the channel: an account that
-//! can't see it (not in the server, not in the group) does nothing. A
-//! custom emoji it can't use is left out before asking: without Nitro, any
-//! but the server's own, and in a DM every one. Each reaction waits for
-//! Discord's limits as any request does; a 429 waits as long as Discord
-//! says and goes again, a few times at most, and an emoji Discord refuses
-//! is skipped.
+//! can't see it (not in the server, not in the group) does nothing. Then
+//! it tries every emoji, other servers' custom ones too: Discord lets
+//! anyone add to a reaction already there, Nitro or not. One Discord
+//! refuses is logged and skipped. It goes calmly: one reaction after
+//! another, a pause of 0.8 to 1.5 s between them, at random, as a person
+//! would; a 429 waits as long as Discord says and goes again, a few times
+//! at most. The henchmen start one after another too (`starts`).
 
+use std::ops::Range;
 use std::time::Duration;
 
 use anyhow::Result;
-use serde_json::Value;
+use rand::Rng;
 
 use crate::api::{Api, Refused};
 
@@ -20,59 +22,49 @@ use crate::api::{Api, Refused};
 const PATIENCE: u32 = 5;
 const BACKOFF: Duration = Duration::from_secs(2);
 
-/// What one henchman did: the reactions that went, those left out as
-/// custom emoji from another server it has no Nitro for, and those Discord
+/// The pause between one henchman's reactions, in ms.
+pub const PAUSE_MS: Range<u64> = 800..1_501;
+/// The wait between one henchman's start and the next's, in ms.
+pub const STAGGER_MS: Range<u64> = 500..2_001;
+
+/// What one henchman did: the reactions that went, and those Discord
 /// refused.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Reacted {
     pub done: u32,
-    pub external: u32,
     pub refused: u32,
 }
 
 /// Where the logs of "react with all" go.
 const LOG: &str = "backcord::henchmen";
 
-/// A reaction as Discord's API takes it, `name:id` for a custom emoji,
-/// split into its custom emoji's id, if it is one.
-fn custom_id(emoji: &str) -> Option<&str> {
-    emoji
-        .rsplit_once(':')
-        .map(|(_, id)| id)
-        .filter(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
+/// The pause before a henchman's next reaction: 0.8 to 1.5 s, at random.
+pub fn pause(rng: &mut impl Rng) -> Duration {
+    Duration::from_millis(rng.random_range(PAUSE_MS))
 }
 
-/// The emoji of `emojis` an account may react with: all with `nitro`;
-/// otherwise Unicode ones and the custom ones among `own`, the ids of the
-/// server's emoji.
-pub fn usable<'a>(emojis: &'a [String], nitro: bool, own: &[String]) -> Vec<&'a str> {
-    emojis
-        .iter()
-        .map(String::as_str)
-        .filter(|emoji| {
-            nitro || custom_id(emoji).is_none_or(|id| own.iter().any(|kept| kept == id))
+/// When each of `henchmen` starts, from now: the first at once, each
+/// other 0.5 to 2 s after the one before, at random.
+pub fn starts(henchmen: usize, rng: &mut impl Rng) -> Vec<Duration> {
+    let mut at = Duration::ZERO;
+    (0..henchmen)
+        .map(|place| {
+            if place > 0 {
+                at += Duration::from_millis(rng.random_range(STAGGER_MS));
+            }
+            at
         })
         .collect()
 }
 
-/// The ids of a server's emoji, as `GET /guilds/{id}/emojis` lists them.
-fn emoji_ids(listed: &Value) -> Vec<String> {
-    listed
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|emoji| emoji["id"].as_str().map(str::to_owned))
-        .collect()
-}
-
-/// The account with `token` (`who`, for the log) adds, or with `add` false takes back, each of
-/// `emojis` (as Discord's API takes them) on the message `message` of
-/// `channel`, in the server `guild` or a DM. None when it can't see the
-/// channel; an error only when its login no longer works or Discord fails.
+/// The account with `token` (`who`, for the log) adds, or with `add`
+/// false takes back, each of `emojis` (as Discord's API takes them) on the
+/// message `message` of `channel`, one after another with a pause
+/// between. None when it can't see the channel; an error only when its
+/// login no longer works or Discord fails.
 pub async fn react_all(
     who: &str,
     token: &str,
-    guild: Option<&str>,
     channel: &str,
     message: &str,
     emojis: &[String],
@@ -88,53 +80,14 @@ pub async fn react_all(
             _ => Err(error),
         };
     }
-    // Taking back needs no check: Discord takes back only what it gave.
-    let picked: Vec<&str> = if add {
-        let nitro = api
-            .current_user()
-            .await
-            .map(|me| me["premium_type"].as_u64().unwrap_or(0) > 0)
-            .unwrap_or(false);
-        let own = match guild {
-            Some(guild) if !nitro => api
-                .guild_emojis(guild)
-                .await
-                .map(|listed| emoji_ids(&listed))
-                .unwrap_or_else(|error| {
-                    tracing::info!(
-                        target: LOG,
-                        who,
-                        error = format!("{error:#}"),
-                        "a henchman couldn't list the server's emoji"
-                    );
-                    Vec::new()
-                }),
-            _ => Vec::new(),
-        };
-        let picked = usable(emojis, nitro, &own);
-        let external: Vec<&str> = emojis
-            .iter()
-            .map(String::as_str)
-            .filter(|emoji| !picked.contains(emoji))
-            .collect();
-        tracing::info!(
-            target: LOG,
-            who,
-            nitro,
-            servers_emoji = own.len(),
-            ?picked,
-            ?external,
-            "a henchman picked its reactions"
-        );
-        picked
-    } else {
-        emojis.iter().map(String::as_str).collect()
-    };
-    let mut reacted = Reacted {
-        external: u32::try_from(emojis.len() - picked.len()).unwrap_or(u32::MAX),
-        ..Reacted::default()
-    };
-    for emoji in picked {
+    tracing::info!(target: LOG, who, ?emojis, add, "a henchman starts reacting");
+    let mut reacted = Reacted::default();
+    for (place, emoji) in emojis.iter().map(String::as_str).enumerate() {
+        if place > 0 {
+            // Bound first: the thread's generator can't be held across the wait.
+            let wait = pause(&mut rand::rng());
+            tokio::time::sleep(wait).await;
+        }
         let mut tries = 0;
         loop {
             match api.react(channel, message, emoji, add).await {
@@ -147,9 +100,8 @@ pub async fn react_all(
                     let wait = crate::api::slow_down(&error).unwrap_or(BACKOFF);
                     tokio::time::sleep(wait.min(crate::limits::MAX_WAIT)).await;
                 }
-                Err(error)
-                    if refused(&error).is_some_and(|status| status != 401 && status != 429) =>
-                {
+                // A 429 still there after PATIENCE tries is skipped too.
+                Err(error) if refused(&error).is_some_and(|status| status != 401) => {
                     tracing::info!(
                         target: LOG,
                         who,
@@ -185,55 +137,42 @@ fn refused(error: &anyhow::Error) -> Option<u16> {
 
 #[cfg(test)]
 mod tests {
+    use rand::SeedableRng;
+
     use super::*;
 
+    /// The pause between reactions stays within 0.8 to 1.5 s, and isn't
+    /// always the same.
     #[test]
-    fn without_nitro_only_unicode_and_the_servers_own_emoji_go() {
-        let emojis: Vec<String> = ["👍", "blob:111", "a_party:222", "x:y:333"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        assert_eq!(usable(&emojis, true, &[]).len(), 4);
-        assert_eq!(usable(&emojis, false, &[]), ["👍"]);
-        assert_eq!(
-            usable(&emojis, false, &["222".to_owned()]),
-            ["👍", "a_party:222"]
-        );
+    fn a_henchman_pauses_between_reactions_with_jitter() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(7);
+        let pauses: Vec<Duration> = (0..200).map(|_| pause(&mut rng)).collect();
+        for wait in &pauses {
+            assert!(
+                (Duration::from_millis(800)..=Duration::from_millis(1_500)).contains(wait),
+                "{wait:?}"
+            );
+        }
+        assert!(pauses.iter().any(|wait| *wait != pauses[0]), "jittered");
     }
 
-    /// The case seen: a message whose reactions are all custom emoji from
-    /// other servers (given by someone with Nitro) leaves a henchman
-    /// without Nitro nothing to add, while the server's own and Unicode
-    /// ones, with or without a variation selector, still go.
+    /// The henchmen start one after another: the first at once, each next
+    /// 0.5 to 2 s after the one before.
     #[test]
-    fn other_servers_emoji_leave_a_henchman_without_nitro_nothing() {
-        let emojis: Vec<String> = [
-            "2blcuore:1508090097411555388",
-            "skull_94:1454464415654215733",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-        let listed = serde_json::json!([{"id": "42", "name": "mine", "animated": false}]);
-        assert!(usable(&emojis, false, &emoji_ids(&listed)).is_empty());
-        let mixed: Vec<String> = [
-            "mine:42",
-            "\u{2764}\u{fe0f}",
-            "\u{2764}",
-            "2blcuore:1508090097411555388",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-        assert_eq!(
-            usable(&mixed, false, &emoji_ids(&listed)),
-            ["mine:42", "\u{2764}\u{fe0f}", "\u{2764}"]
-        );
-    }
-
-    #[test]
-    fn a_servers_emoji_ids_are_read_from_its_list() {
-        let listed = serde_json::json!([{"id": "1", "name": "a"}, {"name": "b"}]);
-        assert_eq!(emoji_ids(&listed), ["1"]);
+    fn henchmen_start_staggered() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(11);
+        assert!(starts(0, &mut rng).is_empty());
+        assert_eq!(starts(1, &mut rng), [Duration::ZERO]);
+        let at = starts(20, &mut rng);
+        assert_eq!(at.len(), 20);
+        assert_eq!(at[0], Duration::ZERO);
+        let gaps: Vec<Duration> = at.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        for gap in &gaps {
+            assert!(
+                (Duration::from_millis(500)..=Duration::from_millis(2_000)).contains(gap),
+                "{gap:?}"
+            );
+        }
+        assert!(gaps.iter().any(|gap| *gap != gaps[0]), "jittered");
     }
 }

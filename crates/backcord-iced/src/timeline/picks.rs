@@ -264,9 +264,7 @@ pub fn choose(app: &mut App, pick: MessagePick) -> Task<Message> {
                 .map(|message| message.item.clone())
                 .collect();
             if app.modifiers.shift() {
-                for item in items {
-                    app.client.dispatch(Action::DeleteNow(item));
-                }
+                app.client.dispatch(Action::DeleteManyNow(items));
                 return Task::batch([app.sync(), focus]);
             }
             app.client.dispatch(Action::RequestDeleteMany(items));

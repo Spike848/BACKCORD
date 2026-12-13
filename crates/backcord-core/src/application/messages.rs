@@ -339,7 +339,8 @@ impl Application {
         for item in more {
             effects.extend(self.delete_message(item));
         }
-        effects
+        // Several go as one paced job, so none is lost to Discord's limits.
+        self.pace(effects)
     }
 
     fn delete_message(&mut self, item: String) -> Vec<Effect> {

@@ -2619,85 +2619,7 @@ fn change_person(
             } => {
                 let guild = discord::parse_server(&server).unwrap_or_default();
                 let dialog = from_dialog(&change);
-                let (result, what) = match change {
-                    MemberChange::Nickname(nick) => (
-                        discord
-                            .stepping_up(|| discord.set_member_nick(guild, &user, &nick))
-                            .await,
-                        "change the nickname",
-                    ),
-                    MemberChange::Role { role, add } => (
-                        discord
-                            .stepping_up(|| discord.member_role(guild, &user, &role, add))
-                            .await,
-                        if add {
-                            "give the role"
-                        } else {
-                            "take the role away"
-                        },
-                    ),
-                    MemberChange::Timeout { until_ms, reason } => (
-                        discord
-                            .stepping_up(|| discord.time_out(guild, &user, until_ms, &reason))
-                            .await,
-                        if until_ms.is_some() {
-                            "time them out"
-                        } else {
-                            "remove the timeout"
-                        },
-                    ),
-                    MemberChange::Kick { reason } => (
-                        discord
-                            .stepping_up(|| discord.kick(guild, &user, &reason))
-                            .await,
-                        "kick them",
-                    ),
-                    MemberChange::Ban {
-                        delete_seconds,
-                        reason,
-                    } => (
-                        discord
-                            .stepping_up(|| discord.ban(guild, &user, delete_seconds, &reason))
-                            .await,
-                        "ban them",
-                    ),
-                    MemberChange::ServerMute(mute) => (
-                        discord
-                            .stepping_up(|| discord.server_mute(guild, &user, mute))
-                            .await,
-                        if mute {
-                            "server mute them"
-                        } else {
-                            "unmute them"
-                        },
-                    ),
-                    MemberChange::ServerDeafen(deaf) => (
-                        discord
-                            .stepping_up(|| discord.server_deafen(guild, &user, deaf))
-                            .await,
-                        if deaf {
-                            "server deafen them"
-                        } else {
-                            "undeafen them"
-                        },
-                    ),
-                    MemberChange::Move(to) => {
-                        let channel = to
-                            .as_deref()
-                            .and_then(discord::parse_room)
-                            .map(|(_, channel)| channel);
-                        (
-                            discord
-                                .stepping_up(|| discord.move_member(guild, &user, channel))
-                                .await,
-                            if to.is_some() {
-                                "move them"
-                            } else {
-                                "disconnect them"
-                            },
-                        )
-                    }
-                };
+                let (result, what) = member_change(&discord, guild, &user, change).await;
                 if !dialog {
                     (result, what)
                 } else {
@@ -2874,6 +2796,97 @@ fn change_person(
             let _ = events.send(Event::Error(format!("Could not {what}: {error}")));
         }
     });
+}
+
+/// Makes one change to a member of the server `guild`, confirmed with
+/// two-factor authentication when the server asks for it; what it was
+/// doing, for an error to say. A paced bulk action
+/// ([`super::paced`]) makes its changes through it too.
+pub(super) async fn member_change(
+    discord: &Discord,
+    guild: &str,
+    user: &str,
+    change: MemberChange,
+) -> (anyhow::Result<()>, &'static str) {
+    match change {
+        MemberChange::Nickname(nick) => (
+            discord
+                .stepping_up(|| discord.set_member_nick(guild, user, &nick))
+                .await,
+            "change the nickname",
+        ),
+        MemberChange::Role { role, add } => (
+            discord
+                .stepping_up(|| discord.member_role(guild, user, &role, add))
+                .await,
+            if add {
+                "give the role"
+            } else {
+                "take the role away"
+            },
+        ),
+        MemberChange::Timeout { until_ms, reason } => (
+            discord
+                .stepping_up(|| discord.time_out(guild, user, until_ms, &reason))
+                .await,
+            if until_ms.is_some() {
+                "time them out"
+            } else {
+                "remove the timeout"
+            },
+        ),
+        MemberChange::Kick { reason } => (
+            discord
+                .stepping_up(|| discord.kick(guild, user, &reason))
+                .await,
+            "kick them",
+        ),
+        MemberChange::Ban {
+            delete_seconds,
+            reason,
+        } => (
+            discord
+                .stepping_up(|| discord.ban(guild, user, delete_seconds, &reason))
+                .await,
+            "ban them",
+        ),
+        MemberChange::ServerMute(mute) => (
+            discord
+                .stepping_up(|| discord.server_mute(guild, user, mute))
+                .await,
+            if mute {
+                "server mute them"
+            } else {
+                "unmute them"
+            },
+        ),
+        MemberChange::ServerDeafen(deaf) => (
+            discord
+                .stepping_up(|| discord.server_deafen(guild, user, deaf))
+                .await,
+            if deaf {
+                "server deafen them"
+            } else {
+                "undeafen them"
+            },
+        ),
+        MemberChange::Move(to) => {
+            let channel = to
+                .as_deref()
+                .and_then(discord::parse_room)
+                .map(|(_, channel)| channel);
+            (
+                discord
+                    .stepping_up(|| discord.move_member(guild, user, channel))
+                    .await,
+                if to.is_some() {
+                    "move them"
+                } else {
+                    "disconnect them"
+                },
+            )
+        }
+    }
 }
 
 /// Forum posts' first messages from Discord, by room id, as their cards

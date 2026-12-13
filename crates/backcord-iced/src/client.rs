@@ -52,6 +52,10 @@ pub struct Client {
     /// signing in starts one: the window hands the core what this device
     /// kept for it.
     pub started: bool,
+    /// While a bulk action on many picked goes out, the deletions and
+    /// changes to members it makes, held to go as paced jobs
+    /// ([`Client::end_paced`]).
+    pacing: Option<Vec<Effect>>,
     /// What the core sent its backend, for the tests to read.
     #[cfg(test)]
     pub sent: Vec<backcord_core::chat::Command>,
@@ -77,6 +81,7 @@ impl Client {
             shown: None,
             copied_picture: None,
             share_typing: false,
+            pacing: None,
             #[cfg(test)]
             sent: Vec::new(),
         }
@@ -119,6 +124,21 @@ impl Client {
             .flatten()
         {
             let effects = self.app.dispatch(action);
+            self.execute(effects);
+        }
+    }
+
+    /// Starts holding the deletions and changes to members that actions
+    /// make, until [`Client::end_paced`] sends them as paced jobs: a bulk
+    /// action on many picked, so Discord takes every one.
+    pub fn begin_paced(&mut self) {
+        self.pacing.get_or_insert_with(Vec::new);
+    }
+
+    /// Sends what was held since [`Client::begin_paced`], paced.
+    pub fn end_paced(&mut self) {
+        if let Some(held) = self.pacing.take() {
+            let effects = self.app.pace(held);
             self.execute(effects);
         }
     }
@@ -199,6 +219,14 @@ impl Client {
                 }
                 Effect::Backend(backcord_core::chat::Command::Typing { .. })
                     if !self.share_typing => {}
+                Effect::Backend(command)
+                    if self.pacing.is_some()
+                        && backcord_core::application::paced_step(&command).is_some() =>
+                {
+                    if let Some(held) = &mut self.pacing {
+                        held.push(Effect::Backend(command));
+                    }
+                }
                 Effect::Backend(command) => {
                     #[cfg(test)]
                     self.sent.push(command.clone());

@@ -2451,6 +2451,21 @@ impl Api {
         }
     }
 
+    /// Deletes 2 to 100 messages of one server channel at once, none of
+    /// them older than two weeks: Discord takes it from a bot with Manage
+    /// Messages there, and refuses it otherwise.
+    pub async fn bulk_delete(&self, channel: &str, messages: &[String]) -> Result<()> {
+        let path = format!("/channels/{channel}/messages/bulk-delete");
+        let body = json!({ "messages": messages });
+        self.empty(with_json(self.request(Method::POST, &path), &body))
+            .await
+    }
+
+    /// Whether this login is a bot's.
+    pub fn bot_login(&self) -> bool {
+        crate::botlogin::is_bot(&self.token())
+    }
+
     /// Marks a channel read up to `message`, as the official client does
     /// when a channel is on screen.
     pub async fn ack(&self, channel: &str, message: &str) -> Result<()> {

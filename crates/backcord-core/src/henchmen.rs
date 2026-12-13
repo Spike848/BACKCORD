@@ -135,6 +135,13 @@ pub enum HenchAnswer {
         account: String,
         result: Result<(), String>,
     },
+    /// "React with all" started: `accounts` henchmen, one after another,
+    /// each with the message's `emojis` reactions.
+    Started {
+        add: bool,
+        accounts: u32,
+        emojis: u32,
+    },
     /// "React with all" ended: of the `accounts` asked, how many reacted
     /// (or took back) at least one of the message's `emojis`, and why the
     /// others didn't.
@@ -153,9 +160,8 @@ pub struct ReactTally {
     pub reacted: u32,
     /// Can't see the chat: not in the server or the group.
     pub blind: u32,
-    /// Had nothing to add: every reaction is a custom emoji from another
-    /// server, which takes Nitro.
-    pub external: u32,
+    /// Reacted, but Discord refused some of its reactions.
+    pub partly: u32,
     /// Discord refused every reaction it tried.
     pub refused: u32,
     /// Its login or Discord failed.
@@ -170,10 +176,6 @@ impl ReactTally {
             return None;
         }
         let reasons = [
-            (
-                self.external,
-                "No henchman reacted: the reactions are emoji from other servers, which take Nitro.",
-            ),
             (
                 self.blind,
                 "No henchman reacted: none of them can see this channel.",

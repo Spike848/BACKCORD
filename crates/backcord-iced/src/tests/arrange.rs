@@ -276,6 +276,7 @@ fn someone_dragged_onto_another_voice_channel_moves_as_move_to_does() {
 #[test]
 fn one_of_several_picked_dragged_takes_them_all() {
     let (mut app, _folder) = voice_server(&["30"]);
+    app.client.app.state.discord_online = true;
     for user in ["4", "1"] {
         app.client.dispatch(Action::Pick {
             place: LOUNGE.into(),
@@ -290,6 +291,24 @@ fn one_of_several_picked_dragged_takes_them_all() {
     drop_on(&mut app, DEN);
     assert!(app.sidebar.moving_person.is_none());
     assert!(app.client.state().picked.is_empty(), "the picking ends");
+    // Held while the moves were made, Dave's went once they were: Alice
+    // joins Den herself, so his alone goes, as it was, not as a paced job.
+    use backcord_core::chat::{Command, DiscordCommand, MemberChange};
+    let moved: Vec<&str> = app
+        .client
+        .sent
+        .iter()
+        .filter_map(|command| match command {
+            Command::Discord(DiscordCommand::Member {
+                user,
+                change: MemberChange::Move(Some(to)),
+                ..
+            }) if to == DEN => Some(user.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(moved, ["4"], "{:?}", app.client.sent.len());
+    assert!(app.client.state().paced.is_none(), "no job for one");
 }
 
 /// Pressed on someone in voice and moved sideways first, as a drag toward

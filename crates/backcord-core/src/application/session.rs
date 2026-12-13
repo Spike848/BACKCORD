@@ -96,6 +96,9 @@ impl Application {
             Command::Discord(DiscordCommand::PurgeSent { .. }) => {
                 self.purged_sent(0, 0, true, Some(STOPPED.into()));
             }
+            Command::Discord(DiscordCommand::Paced { kind, steps }) => {
+                self.paced_done(*kind, 0, steps.len(), &[STOPPED.into()], false);
+            }
             Command::Discord(DiscordCommand::AutoPurge { room, mode, .. }) => {
                 self.auto_purged(
                     room,

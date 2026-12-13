@@ -452,6 +452,20 @@ impl Application {
 
     pub(super) fn henchmen_answered(&mut self, answer: HenchAnswer) -> Vec<Effect> {
         let (summons, account, note) = match answer {
+            HenchAnswer::Started {
+                add,
+                accounts,
+                emojis,
+            } => {
+                self.state.notice = Some(if add {
+                    format!("Henchmen are reacting… ({accounts} accounts, {emojis} emoji)")
+                } else {
+                    format!(
+                        "Henchmen are taking their reactions back… ({accounts} accounts, {emojis} emoji)"
+                    )
+                });
+                return vec![];
+            }
             HenchAnswer::Reacted {
                 add,
                 accounts,
@@ -463,6 +477,10 @@ impl Application {
                     "This message has no reactions for your henchmen to copy.".to_owned()
                 } else if let Some(why) = tally.why_none().filter(|_| add) {
                     why.to_owned()
+                } else if add && tally.partly > 0 {
+                    format!(
+                        "{reacted} of {accounts} henchmen reacted; Discord refused some reactions."
+                    )
                 } else if add {
                     format!("{reacted} of {accounts} henchmen reacted.")
                 } else {

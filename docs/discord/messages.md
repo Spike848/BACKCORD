@@ -1814,16 +1814,20 @@ the Summon Henchmen button's menu (`henchmen_skip`), at most 20; they
 needn't be summoned, and the saved accounts are listed first when they
 weren't yet. The open channel gives the message's reactions as Discord's
 API takes them (`name:id` for a custom emoji), super reactions alone left
-out. Each account, all at once, signs in with its saved login over REST
+out. The accounts start one after another, each 0.5 to 2 s after the one
+before at random (`hench_react::starts`), and the notice says how many
+come with how many emoji. Each signs in with its saved login over REST
 only (`backcord_discord::hench_react`): it asks `GET /channels/{id}`
 first, and does nothing when it can't see the chat (not in the server or
-the group); without Nitro (`premium_type`) it leaves out every custom
-emoji but the server's own (`GET /guilds/{id}/emojis`), and in a DM every
-custom one. Then it adds, or takes back, each reaction one after another
-with `PUT` or `DELETE /channels/{id}/messages/{id}/reactions/{emoji}/@me`,
-waiting for Discord's limits; a 429 waits as long as Discord says and goes
-again, up to 5 times, and an emoji Discord refuses is skipped. The notice
-says how many of the accounts reacted.
+the group). Then it tries every reaction, other servers' custom emoji
+too, since Discord lets anyone add to a reaction already on a message
+without Nitro: it adds, or takes back, each one after another with `PUT`
+or `DELETE /channels/{id}/messages/{id}/reactions/{emoji}/@me`, a pause
+of 0.8 to 1.5 s at random between them (`hench_react::pause`), waiting
+for Discord's limits; a 429 waits as long as Discord says and goes again,
+up to 5 times, and an emoji Discord refuses (an unknown emoji, a missing
+permission) is logged and skipped. The last notice says how many of the
+accounts reacted, and whether Discord refused some reactions.
 
 ## Backy's pages: Backy Scanner, Backy Presence Lab, Backy Send Trail, Stalking
 

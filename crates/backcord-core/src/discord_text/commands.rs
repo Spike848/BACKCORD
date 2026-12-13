@@ -164,6 +164,9 @@ pub fn command(
     let Some(command) = super::delete_all::command(command, discord, events) else {
         return;
     };
+    let Some(command) = super::paced::command(command, discord, done, events) else {
+        return;
+    };
     let Some(command) = super::export::command(command, discord, events) else {
         return;
     };
@@ -1210,20 +1213,37 @@ fn forward(
             },
             None => target,
         };
-        // One after another, so they arrive in the order they were written.
-        let mut result = Ok(());
-        for id in &ids {
-            result = discord
-                .forward((guild, channel, id), (target_guild, target), silent)
-                .await
-                .map_err(|error| {
-                    tracing::warn!(error = format!("{error:#}"), "could not forward a message");
-                    ForwardFailure::Forward(error.to_string())
-                });
-            if result.is_err() {
-                break;
+        // One after another, so they arrive in the order they were written,
+        // a little apart; a limit or a failure of Discord's own is waited
+        // out and tried again, and one refused doesn't hold back the rest.
+        let pace = super::paced::Pace::FORWARD;
+        let mut failures = Vec::new();
+        for (index, id) in ids.iter().enumerate() {
+            if index > 0 {
+                tokio::time::sleep(pace.wait()).await;
+            }
+            let went = super::paced::attempt(&pace, &|| false, || async {
+                discord
+                    .forward((guild, channel, id), (target_guild, target), silent)
+                    .await
+                    .map_err(|error| super::paced::classify(&error))
+            })
+            .await;
+            if let Err(why) = went {
+                let why = why.unwrap_or_default();
+                tracing::warn!(error = %why, "could not forward a message");
+                failures.push(why);
             }
         }
+        let mut result = match failures.first() {
+            None => Ok(()),
+            Some(why) if ids.len() == 1 => Err(ForwardFailure::Forward(why.clone())),
+            Some(why) => Err(ForwardFailure::Forward(format!(
+                "{} of {} messages forwarded. {why}",
+                ids.len() - failures.len(),
+                ids.len()
+            ))),
+        };
         if let (Ok(()), Some(note)) = (&result, note) {
             result = discord
                 .send_forward_note((target_guild, target), &note, silent)

@@ -1888,8 +1888,8 @@ async fn solo_media_and_solo_testo_delete_what_a_chat_does_not_keep() {
 }
 
 /// Henchmen's "react with all": an account adds every reaction a message
-/// has, then takes them back; one in a DM leaves custom emoji out without
-/// Nitro, and a channel it can't see does nothing.
+/// has, one after another, then takes them back; a channel it can't see
+/// does nothing.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
 async fn a_henchman_reacts_with_every_reaction_and_takes_them_back() {
@@ -1913,18 +1913,11 @@ async fn a_henchman_reacts_with_every_reaction_and_takes_them_back() {
         .await
         .unwrap();
     let emojis = vec!["🎉".to_owned(), "👍".to_owned()];
-    let reacted = backcord_discord::hench_react::react_all(
-        "alt",
-        &token,
-        Some(&guild),
-        &general,
-        &sent.id,
-        &emojis,
-        true,
-    )
-    .await
-    .unwrap()
-    .expect("it sees #general");
+    let reacted =
+        backcord_discord::hench_react::react_all("alt", &token, &general, &sent.id, &emojis, true)
+            .await
+            .unwrap()
+            .expect("it sees #general");
     assert_eq!(reacted.done, 2);
     let mine = |emoji: &str| {
         let (discord, guild, general, id) = (
@@ -1944,23 +1937,16 @@ async fn a_henchman_reacts_with_every_reaction_and_takes_them_back() {
     };
     assert_eq!(mine("🎉").await, 1);
     assert_eq!(mine("👍").await, 1);
-    let taken = backcord_discord::hench_react::react_all(
-        "alt",
-        &token,
-        Some(&guild),
-        &general,
-        &sent.id,
-        &emojis,
-        false,
-    )
-    .await
-    .unwrap()
-    .expect("it sees #general");
+    let taken =
+        backcord_discord::hench_react::react_all("alt", &token, &general, &sent.id, &emojis, false)
+            .await
+            .unwrap()
+            .expect("it sees #general");
     assert_eq!(taken.done, 2);
     assert_eq!(mine("🎉").await, 0);
     // A channel there isn't: nothing, and no error.
     let unseen =
-        backcord_discord::hench_react::react_all("alt", &token, None, "1", &sent.id, &emojis, true)
+        backcord_discord::hench_react::react_all("alt", &token, "1", &sent.id, &emojis, true)
             .await
             .unwrap();
     assert_eq!(unseen, None);

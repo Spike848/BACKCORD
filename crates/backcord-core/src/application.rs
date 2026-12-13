@@ -69,6 +69,7 @@ mod mod_view;
 mod new_post;
 mod notification_settings;
 mod oauth;
+mod paced;
 mod permissions_viewer;
 mod picks;
 mod place_search;
@@ -175,6 +176,7 @@ pub use new_server::{
 };
 pub use notification_settings::NotificationPlace;
 pub use oauth::OAuthDialog;
+pub use paced::{PacedRun, paced_step};
 pub use permissions_viewer::{
     PermissionRow, PermissionSource, PermissionsGroup, PermissionsOf, PermissionsView,
 };
@@ -1072,6 +1074,10 @@ pub struct AppState {
     pub online: bool,
     pub storage: Option<&'static str>,
     pub notice: Option<String>,
+    /// The paced bulk action going on, for its banner, and how many are
+    /// going on or waiting.
+    pub paced: Option<PacedRun>,
+    pub paced_jobs: usize,
     /// Shared with the networks' lists they're shown from.
     pub rooms: Vec<Arc<ChatRoom>>,
     pub servers: Vec<Arc<ChatServer>>,
@@ -2356,6 +2362,11 @@ pub enum Action {
     /// Delete a message without asking first, as Shift and a click on its
     /// Delete do in Discord's client.
     DeleteNow(String),
+    /// Delete several messages picked together without asking first, as
+    /// Shift does: those this account may delete, paced.
+    DeleteManyNow(Vec<String>),
+    /// Stop the paced bulk actions going on and waiting.
+    StopPaced,
     /// Vote for these answers of a Discord message's poll, by item, in
     /// place of this account's vote; none takes it back.
     Vote {
@@ -5206,6 +5217,8 @@ impl Application {
             Action::RequestDelete(item) => self.request_delete(item),
             Action::RequestDeleteMany(items) => self.request_delete_many(items),
             Action::DeleteNow(item) => self.delete_now(item),
+            Action::DeleteManyNow(items) => self.delete_many_now(items),
+            Action::StopPaced => self.stop_paced(),
             Action::Vote { item, answers } => self.vote(item, answers),
             Action::OpenPollDraft => self.open_poll_draft(),
             Action::EditPoll(edit) => self.edit_poll(edit),
@@ -7219,6 +7232,19 @@ impl Application {
             Event::Left { place, result } => self.left(place, result),
             Event::GroupsLeft(result) => self.groups_left(result),
             Event::MassDone { done, failed } => self.mass_done(done, failed),
+            Event::PacedProgress {
+                kind,
+                done,
+                failed,
+                total,
+            } => self.paced_progress(kind, done, failed, total),
+            Event::PacedDone {
+                kind,
+                done,
+                total,
+                failures,
+                stopped,
+            } => self.paced_done(kind, done, total, &failures, stopped),
             Event::ClosedFound { hits, ended } => self.closed_found(hits, ended),
             Event::ExpressionsCopied { added, failed } => self.expressions_copied(added, failed),
             Event::GroupMemberChanged { room, user, result } => {

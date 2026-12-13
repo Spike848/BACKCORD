@@ -32,6 +32,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> impl Iterator<Item = Element<'a, Me
         update_banner(ctx),
         view_as_banner(ctx),
         notice_banner(ctx),
+        paced_banner(ctx),
         spot_banner(ctx),
         crate::sysplus_safe::banner(ctx),
     ]
@@ -51,6 +52,7 @@ pub fn height(ctx: crate::ctx::Ctx<'_>) -> f32 {
         update_banner(ctx).is_some(),
         view_as_banner(ctx).is_some(),
         notice_banner(ctx).is_some(),
+        paced_banner(ctx).is_some(),
         spot_banner(ctx).is_some(),
         crate::sysplus_safe::shows_banner(ctx),
     ]
@@ -224,6 +226,26 @@ pub fn notice_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message
         backcord_iced_kit::i18n::t(notice),
         [wait.into(), dismiss(ctx, Message::DismissNotice)],
     ))
+}
+
+/// While a bulk action on many picked goes, how far it is, with Stop.
+pub fn paced_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
+    use backcord_core::chat::PacedKind;
+    let run = ctx.state.paced.as_ref()?;
+    let gone = run.done + run.failed;
+    let words = backcord_iced_kit::i18n::t(match run.kind {
+        PacedKind::Delete => format!("Deleting messages: {gone} of {}…", run.total),
+        PacedKind::Move => format!("Moving members: {gone} of {}…", run.total),
+        PacedKind::Members => format!("Changing members: {gone} of {}…", run.total),
+    });
+    let stop = action(
+        ctx.look.theme,
+        backcord_iced_kit::i18n::tr("Stop"),
+        Kind::Ghost,
+        Some(Message::StopPaced),
+    )
+    .small();
+    Some(line(ctx, Icon::Clock, words, [stop.into()]))
 }
 
 /// While a full voice channel is waited on for a spot, which one, with

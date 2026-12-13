@@ -72,9 +72,13 @@ fn count(
     done: anyhow::Result<Option<backcord_discord::hench_react::Reacted>>,
 ) {
     match done {
-        Ok(Some(done)) if done.done > 0 => tally.reacted += 1,
+        Ok(Some(done)) if done.done > 0 => {
+            tally.reacted += 1;
+            if done.refused > 0 {
+                tally.partly += 1;
+            }
+        }
         Ok(Some(done)) if done.refused > 0 => tally.refused += 1,
-        Ok(Some(done)) if done.external > 0 => tally.external += 1,
         Ok(Some(_)) => {}
         Ok(None) => tally.blind += 1,
         Err(error) => {
@@ -153,9 +157,10 @@ impl Henchmen {
     /// "React with all": each of `accounts` signs in with its saved login,
     /// over REST alone, and adds or takes back `found`'s reactions (the
     /// message's id, and its reactions as Discord's API takes them) in the
-    /// chat `room`, every account at once
-    /// (`backcord_discord::hench_react`). Those that can't see the chat
-    /// are skipped; the answer counts those that reacted.
+    /// chat `room` (`backcord_discord::hench_react`). They start one after
+    /// another, 0.5 to 2 s apart at random, and each reacts calmly; a
+    /// first answer says they started. Those that can't see the chat are
+    /// skipped; the last answer counts those that reacted.
     pub(super) fn react(
         accounts: Vec<String>,
         room: &str,
@@ -173,7 +178,7 @@ impl Henchmen {
             })
         };
         let place = crate::discord::parse_room(room);
-        let (Some((guild, channel)), Some((message, emojis))) =
+        let (Some((_, channel)), Some((message, emojis))) =
             (place, found.filter(|(_, emojis)| !emojis.is_empty()))
         else {
             tracing::info!(
@@ -193,29 +198,25 @@ impl Henchmen {
             henchmen = accounts.len(),
             "react with all"
         );
-        let guild: Option<Arc<str>> = (guild != crate::discord::DM_GUILD).then(|| guild.into());
+        let _ = events.send(Event::Henchmen(HenchAnswer::Started {
+            add,
+            accounts: asked,
+            emojis: u32::try_from(emojis.len()).unwrap_or(u32::MAX),
+        }));
+        // Bound before the task: the thread's generator isn't Send.
+        let starts = backcord_discord::hench_react::starts(accounts.len(), &mut rand::rng());
         let (channel, message): (Arc<str>, Arc<str>) = (channel.into(), message.into());
         let emojis: Arc<[String]> = emojis.into();
         let sent = events.clone();
         tokio::spawn(async move {
             let mut each = tokio::task::JoinSet::new();
-            for account in accounts {
-                let (guild, channel, message, emojis) = (
-                    guild.clone(),
-                    channel.clone(),
-                    message.clone(),
-                    emojis.clone(),
-                );
+            for (account, start) in accounts.into_iter().zip(starts) {
+                let (channel, message, emojis) = (channel.clone(), message.clone(), emojis.clone());
                 each.spawn(async move {
+                    tokio::time::sleep(start).await;
                     let token = login(&account).await?;
                     backcord_discord::hench_react::react_all(
-                        &account,
-                        &token,
-                        guild.as_deref(),
-                        &channel,
-                        &message,
-                        &emojis,
-                        add,
+                        &account, &token, &channel, &message, &emojis, add,
                     )
                     .await
                 });
@@ -420,8 +421,8 @@ mod tests {
 
     use crate::henchmen::ReactTally;
 
-    /// Each henchman counts once, by why it didn't react if it didn't: the
-    /// case seen, all of them left with only other servers' emoji.
+    /// Each henchman counts once, by why it didn't react if it didn't; one
+    /// that reacted with some but not all counts as partly refused.
     #[test]
     fn react_with_all_counts_why_henchmen_did_nothing() {
         let mut tally = ReactTally::default();
@@ -429,22 +430,22 @@ mod tests {
             super::count(
                 &mut tally,
                 Ok(Some(Reacted {
-                    external: 2,
+                    refused: 2,
                     ..Reacted::default()
                 })),
             );
         }
         super::count(&mut tally, Ok(None));
-        assert_eq!((tally.reacted, tally.external, tally.blind), (0, 20, 1));
-        assert!(tally.why_none().unwrap().contains("other servers"));
+        assert_eq!((tally.reacted, tally.refused, tally.blind), (0, 20, 1));
+        assert!(tally.why_none().unwrap().contains("refused"));
         super::count(
             &mut tally,
             Ok(Some(Reacted {
                 done: 1,
-                external: 1,
-                ..Reacted::default()
+                refused: 1,
             })),
         );
+        assert_eq!((tally.reacted, tally.partly), (1, 1));
         assert_eq!(tally.why_none(), None);
     }
 

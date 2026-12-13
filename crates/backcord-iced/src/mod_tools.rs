@@ -115,9 +115,12 @@ pub fn voice_changes(core: &Application, which: VoiceAll, room: &str) -> Vec<Act
 
 /// One of Voice Chat Utilities' rows was chosen.
 pub fn voice_all(app: &mut App, which: VoiceAll, room: &str) -> Task<Message> {
+    // One at a time, paced, so Discord takes every one.
+    app.client.begin_paced();
     for action in voice_changes(&app.client.app, which, room) {
         app.client.dispatch(action);
     }
+    app.client.end_paced();
     app.sync()
 }
 

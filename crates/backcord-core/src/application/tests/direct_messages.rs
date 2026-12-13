@@ -1568,12 +1568,22 @@ fn henchmen_react_with_all_once_the_accounts_are_listed() {
         Some((vec!["2".to_owned(), "4".to_owned()], true)),
         "not this account, nor the one unticked"
     );
-    let tally = |reacted, blind, external| crate::henchmen::ReactTally {
+    let tally = |reacted, blind, refused| crate::henchmen::ReactTally {
         reacted,
         blind,
-        external,
+        refused,
         ..Default::default()
     };
+    // Started: how many come, with how many emoji.
+    app.apply(Event::Henchmen(HenchAnswer::Started {
+        add: true,
+        accounts: 2,
+        emojis: 3,
+    }));
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("Henchmen are reacting… (2 accounts, 3 emoji)")
+    );
     app.apply(Event::Henchmen(HenchAnswer::Reacted {
         add: true,
         accounts: 2,
@@ -1584,8 +1594,22 @@ fn henchmen_react_with_all_once_the_accounts_are_listed() {
         app.state.notice.as_deref(),
         Some("1 of 2 henchmen reacted.")
     );
-    // None reacted: the notice says why. The case seen: every reaction a
-    // custom emoji from another server, and no henchman with Nitro.
+    // Some reactions refused: the notice says so.
+    app.apply(Event::Henchmen(HenchAnswer::Reacted {
+        add: true,
+        accounts: 2,
+        emojis: 3,
+        tally: crate::henchmen::ReactTally {
+            reacted: 2,
+            partly: 1,
+            ..Default::default()
+        },
+    }));
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("2 of 2 henchmen reacted; Discord refused some reactions.")
+    );
+    // None reacted: the notice says why.
     app.apply(Event::Henchmen(HenchAnswer::Reacted {
         add: true,
         accounts: 2,
@@ -1594,7 +1618,7 @@ fn henchmen_react_with_all_once_the_accounts_are_listed() {
     }));
     assert_eq!(
         app.state.notice.as_deref(),
-        Some("No henchman reacted: the reactions are emoji from other servers, which take Nitro.")
+        Some("No henchman reacted: Discord refused their reactions.")
     );
     app.apply(Event::Henchmen(HenchAnswer::Reacted {
         add: true,

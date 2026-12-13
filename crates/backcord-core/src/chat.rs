@@ -4891,6 +4891,17 @@ pub enum DiscordCommand {
     },
     /// Stop the selective purge going on, after the deletion going on.
     StopPurgeSent,
+    /// A bulk action on many picked things, as one job: its steps one at a
+    /// time, paced for `kind` and waiting out Discord's limits, none of
+    /// them dropped; jobs asked for while one runs wait their turn.
+    /// [`Event::PacedProgress`] follows each step, [`Event::PacedDone`]
+    /// the end.
+    Paced {
+        kind: PacedKind,
+        steps: Vec<PacedStep>,
+    },
+    /// Stop the paced jobs, the one going on and those waiting.
+    StopPaced,
     /// Solo media or Solo testo: one run over the chat `room` that
     /// deletes what `mode` doesn't keep, reading only the messages after
     /// `after` when there is one, others' messages too with `others`;
@@ -7275,6 +7286,37 @@ pub enum MemberChange {
     Move(Option<String>),
 }
 
+/// What a paced bulk action ([`DiscordCommand::Paced`]) does, which sets
+/// how far apart its steps go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PacedKind {
+    /// Deletes messages.
+    Delete,
+    /// Moves members to another voice channel.
+    Move,
+    /// Changes members otherwise: mutes, deafens, disconnects them, ends
+    /// their timeouts.
+    Members,
+}
+
+/// One step of a paced bulk action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PacedStep {
+    /// Delete a Discord message, by its room and item; `scrub` edits it to
+    /// a dot first, as Clean Delete does.
+    Delete {
+        room: String,
+        item: String,
+        scrub: bool,
+    },
+    /// Change a member of a Discord server, by its server id.
+    Member {
+        server: String,
+        user: String,
+        change: MemberChange,
+    },
+}
+
 /// How long a Discord DM, server, channel or category stays muted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Muting {
@@ -8228,6 +8270,23 @@ pub enum Event {
         skipped: u32,
         ended: bool,
         error: Option<String>,
+    },
+    /// How a paced bulk action ([`DiscordCommand::Paced`]) goes: of its
+    /// `total` steps, how many went and how many failed so far.
+    PacedProgress {
+        kind: PacedKind,
+        done: usize,
+        failed: usize,
+        total: usize,
+    },
+    /// A paced bulk action ended: how many of its `total` steps went, why
+    /// each that failed did, and whether Stop ended it early.
+    PacedDone {
+        kind: PacedKind,
+        done: usize,
+        total: usize,
+        failures: Vec<String>,
+        stopped: bool,
     },
     /// How Export Chat goes in a room: how many messages came so far, and
     /// once it ended, how.

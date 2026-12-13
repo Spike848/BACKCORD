@@ -152,6 +152,8 @@ pub fn choose(app: &mut App, choice: MenuChoice, ticked: Option<bool>) -> Task<M
         picked
     };
     let mut tasks = Vec::new();
+    // Discord gets their changes one at a time, paced, so none is lost.
+    app.client.begin_paced();
     for pick in picked {
         tasks.push(match choice {
             _ if checkbox || choice == MenuChoice::Disconnect => {
@@ -179,6 +181,7 @@ pub fn choose(app: &mut App, choice: MenuChoice, ticked: Option<bool>) -> Task<M
             ),
         });
     }
+    app.client.end_paced();
     if !checkbox {
         app.client.dispatch(Action::ClearPicks);
     }
@@ -188,9 +191,12 @@ pub fn choose(app: &mut App, choice: MenuChoice, ticked: Option<bool>) -> Task<M
 
 /// Everyone picked moved to the voice channel `to`, then the picking ends.
 pub fn move_picked(app: &mut App, to: &str) -> Task<Message> {
+    // One at a time, paced, so Discord moves every one.
+    app.client.begin_paced();
     for action in app.client.app.move_picked(to) {
         app.client.dispatch(action);
     }
+    app.client.end_paced();
     app.client.dispatch(Action::ClearPicks);
     app.sync()
 }

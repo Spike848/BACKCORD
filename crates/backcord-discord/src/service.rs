@@ -3160,6 +3160,18 @@ impl Discord {
         self.api.delete(channel, id).await
     }
 
+    /// Deletes 2 to 100 messages of a server channel at once; see
+    /// [`crate::api::Api::bulk_delete`].
+    pub async fn bulk_delete(&self, channel: &str, ids: &[String]) -> Result<()> {
+        self.api.bulk_delete(channel, ids).await
+    }
+
+    /// Whether this account signed in as a bot, which alone may delete
+    /// messages in bulk.
+    pub fn bot_login(&self) -> bool {
+        self.api.bot_login()
+    }
+
     /// Pins a message, or unpins it. The gateway's MESSAGE_UPDATE says so too.
     pub async fn pin(&self, channel: &str, id: &str, pinned: bool) -> Result<()> {
         self.api.pin(channel, id, pinned).await

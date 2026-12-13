@@ -70,6 +70,7 @@ mod open_channel;
 mod overwrites;
 mod own_profile;
 mod ownership;
+mod paced;
 mod people;
 mod quests;
 mod reaction_notices;

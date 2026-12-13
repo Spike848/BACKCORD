@@ -51,6 +51,8 @@ pub enum Message {
     Timeline(crate::timeline::Event),
     /// The core's notice over the conversation, dismissed.
     DismissNotice,
+    /// Stop on the banner of a bulk action on many picked (`banners.rs`).
+    StopPaced,
     /// Wait for a spot in a full voice channel, or stop waiting
     /// (`banners.rs`).
     WaitForSpot(Option<backcord_core::application::SpotWait>),
