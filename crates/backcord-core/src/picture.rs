@@ -25,6 +25,18 @@ pub(crate) struct RawPicture {
 }
 
 unsafe extern "C" {
+    #[allow(clippy::too_many_arguments, reason = "the C function's parameters")]
+    fn backcord_i420_scale(
+        picture: *const RawPicture,
+        y: *mut c_uchar,
+        y_stride: c_int,
+        u: *mut c_uchar,
+        u_stride: c_int,
+        v: *mut c_uchar,
+        v_stride: c_int,
+        width: c_int,
+        height: c_int,
+    );
     #[cfg(test)]
     fn backcord_i420_to_rgba(
         picture: *const RawPicture,
@@ -178,7 +190,6 @@ impl<'a> I420<'a> {
         })
     }
 
-    #[cfg(test)]
     pub(crate) fn raw(&self) -> RawPicture {
         RawPicture {
             width: self.width as c_int,
@@ -189,6 +200,49 @@ impl<'a> I420<'a> {
             y_stride: self.strides[0] as c_int,
             u_stride: self.strides[1] as c_int,
             v_stride: self.strides[2] as c_int,
+        }
+    }
+
+    /// The picture scaled to `width` by `height` (each at least 1), averaging
+    /// the pixels each covers, into `buffer`, which keeps its allocation
+    /// from one picture to the next.
+    pub fn scaled<'b>(&self, buffer: &'b mut Vec<u8>, width: u32, height: u32) -> I420<'b> {
+        let (w, h) = (self.width as usize, self.height as usize);
+        let rows = [h, h.div_ceil(2), h.div_ceil(2)];
+        let widths = [w, w.div_ceil(2), w.div_ceil(2)];
+        for (index, plane) in [self.y, self.u, self.v].into_iter().enumerate() {
+            let stride = self.strides[index] as usize;
+            assert!(stride >= widths[index] && plane.len() >= stride * rows[index]);
+        }
+        let (width, height) = (width.max(1), height.max(1));
+        let luma = width as usize * height as usize;
+        let chroma_width = width.div_ceil(2);
+        let chroma = chroma_width as usize * height.div_ceil(2) as usize;
+        buffer.resize(luma + 2 * chroma, 0);
+        let (y, rest) = buffer.split_at_mut(luma);
+        let (u, v) = rest.split_at_mut(chroma);
+        // SAFETY: the source's planes hold its rows at its strides, as
+        // checked; each plane written holds its rows at the stride given.
+        unsafe {
+            backcord_i420_scale(
+                &self.raw(),
+                y.as_mut_ptr(),
+                width as c_int,
+                u.as_mut_ptr(),
+                chroma_width as c_int,
+                v.as_mut_ptr(),
+                chroma_width as c_int,
+                width as c_int,
+                height as c_int,
+            );
+        }
+        I420 {
+            width,
+            height,
+            y,
+            u,
+            v,
+            strides: [width, chroma_width, chroma_width],
         }
     }
 
@@ -752,6 +806,32 @@ mod tests {
             pixels.fill(5);
         });
         assert_eq!(feed.take(|buffer| buffer.size()), Some((4, 2)));
+    }
+
+    #[test]
+    fn scales_a_picture_averaging_what_each_pixel_covers() {
+        // 8 by 4: the left half dark, the right light; chroma mid.
+        let y: Vec<u8> = (0..32)
+            .map(|index| if index % 8 < 4 { 40 } else { 200 })
+            .collect();
+        let (u, v) = ([100u8; 8], [150u8; 8]);
+        let picture = I420 {
+            width: 8,
+            height: 4,
+            y: &y,
+            u: &u,
+            v: &v,
+            strides: [8, 4, 4],
+        };
+        let mut buffer = vec![];
+        let half = picture.scaled(&mut buffer, 4, 2);
+        assert_eq!((half.width, half.height, half.strides), (4, 2, [4, 2, 2]));
+        assert_eq!(half.y, &[40, 40, 200, 200, 40, 40, 200, 200]);
+        assert_eq!((half.u, half.v), (&[100u8, 100][..], &[150u8, 150][..]));
+        // The buffer is kept for the next picture.
+        let capacity = buffer.capacity();
+        let _ = picture.scaled(&mut buffer, 2, 2);
+        assert_eq!(buffer.capacity(), capacity);
     }
 
     #[test]

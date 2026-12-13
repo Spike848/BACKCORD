@@ -130,13 +130,26 @@ impl Filming {
         let (sender, started, quality) = (self.sender.clone(), self.started, self.quality);
         let mut encoder: Option<Encoder> = None;
         let mut rate = FrameRate::default();
+        // The picture sent smaller while the uplink can't carry its own
+        // size well, and the buffer it's scaled into.
+        let mut degrade = Degrade::default();
+        let mut scaled = Vec::new();
         // The frames a second last measured, once two seconds have passed.
         let mut measured: Option<f64> = None;
         Box::new(move |picture: &I420<'_>| {
             let captured = Instant::now();
             backcord_discord::timing::time("camera: preview", || view(picture));
             // The encoder takes even sizes, and starts again at a new one.
-            let size = (picture.width & !1, picture.height & !1);
+            let filmed = (picture.width & !1, picture.height & !1);
+            let network = sender.network_kbps();
+            let size = degrade.size(captured, filmed, network);
+            let picture = if size == filmed {
+                *picture
+            } else {
+                backcord_discord::timing::time("camera: scale", || {
+                    picture.scaled(&mut scaled, size.0, size.1)
+                })
+            };
             let fresh = encoder
                 .as_ref()
                 .is_none_or(|encoder| encoder.size() != size);
@@ -168,6 +181,9 @@ impl Filming {
                     engine = encoder.engine(),
                     width = size.0,
                     height = size.1,
+                    filmed_width = filmed.0,
+                    filmed_height = filmed.1,
+                    network_kbps = network,
                     fps,
                     kbps = target,
                     "encoding the camera"
@@ -181,7 +197,6 @@ impl Filming {
             if let Some(now) = rate.tick(captured) {
                 measured = Some(now);
             }
-            let network = sender.network_kbps();
             let kbps = camera_bitrate(target, network, fps, measured);
             if kbps.abs_diff(encoder.bitrate()) * 10 > encoder.bitrate() {
                 match encoder.set_bitrate(kbps) {
@@ -200,7 +215,7 @@ impl Filming {
             let keyframe = sender.take_keyframe_request() || fresh;
             let pts = started.elapsed().as_micros() as u64 * CLOCK / 1_000_000;
             let encoded = backcord_discord::timing::time("camera: encode", || {
-                encoder.encode_picture(picture, pts, keyframe)
+                encoder.encode_picture(&picture, pts, keyframe)
             });
             match encoded {
                 Ok(Some(frame)) => sender.send(Frame {
@@ -231,6 +246,110 @@ fn camera_kbps(quality: CameraQuality) -> u32 {
 fn camera_bitrate(target: u32, network: Option<u32>, fps: u32, measured: Option<f64>) -> u32 {
     let aim = network.map_or(target, |network| network.min(target));
     measured.map_or(aim, |measured| paced_bitrate(aim, fps, measured))
+}
+
+/// libwebrtc's bitrate limits for one layer of video
+/// (`EncoderInfoSettings::GetDefaultSinglecastBitrateLimits`): the pixels
+/// of a resolution, and the least kbit/s it starts at, below which libwebrtc
+/// sends a camera smaller.
+const START_LIMITS: [(u32, u32); 5] = [
+    (320 * 180, 0),
+    (480 * 270, 300),
+    (640 * 360, 500),
+    (960 * 540, 800),
+    (1280 * 720, 1500),
+];
+/// The smallest a camera is sent, as libwebrtc's `kDefaultMinPixelsPerFrame`.
+const FEWEST_PIXELS: u32 = 320 * 180;
+/// The steps a camera is sent smaller by, as libwebrtc's video adapter
+/// alternates 3/4 and 2/3 of the side: 720p, 540p, 360p, 270p, 180p.
+const STEPS: [(u32, u32); 5] = [(1, 1), (3, 4), (1, 2), (3, 8), (1, 4)];
+/// How long the uplink stays under a size's limit before the camera goes a
+/// step smaller, and over the next size's limit, by [`UP_MARGIN`], before
+/// it goes a step back up, also the least time between two steps.
+const DOWN_AFTER: Duration = Duration::from_secs(2);
+const UP_AFTER: Duration = Duration::from_secs(5);
+/// The share, in hundredths, of the larger size's limit the uplink carries
+/// before the camera goes back up to it, so it doesn't go back and forth.
+const UP_MARGIN: u32 = 120;
+
+/// The least kbit/s a camera of `pixels` starts at, as libwebrtc's limits
+/// say; above 720p, which they leave out, growing with the pixels as the
+/// camera's bitrate does ([`CameraQuality::bitrate`]).
+fn start_limit(pixels: u32) -> u32 {
+    START_LIMITS
+        .iter()
+        .find(|&&(most, _)| pixels <= most)
+        .map_or_else(
+            || (1500.0 * (f64::from(pixels) / f64::from(1280 * 720)).powf(0.75)) as u32,
+            |&(_, kbps)| kbps,
+        )
+}
+
+/// libwebrtc's camera degradation, "maintain framerate": while the uplink
+/// carries less than the camera's size starts at, it's sent a step smaller
+/// at the same frame rate, which looks sharper than as many pixels starved
+/// of bits; back up once the uplink carries the larger size again.
+#[derive(Default)]
+struct Degrade {
+    step: usize,
+    /// The step it's heading to, and since when.
+    heading: Option<(usize, Instant)>,
+    changed: Option<Instant>,
+}
+
+impl Degrade {
+    /// The size to send a picture filmed at `filmed` at, `now`, while the
+    /// uplink carries `network` kbit/s; as filmed while unknown.
+    fn size(&mut self, now: Instant, filmed: (u32, u32), network: Option<u32>) -> (u32, u32) {
+        let at = |step: usize| {
+            let (times, over) = STEPS[step];
+            let side = |length: u32| (length * times / over).max(2) & !1;
+            (side(filmed.0), side(filmed.1))
+        };
+        let pixels = |(width, height): (u32, u32)| width * height;
+        let Some(network) = network else {
+            self.heading = None;
+            return at(self.step);
+        };
+        self.step = self.step.min(STEPS.len() - 1);
+        let smaller = self.step + 1 < STEPS.len() && pixels(at(self.step + 1)) >= FEWEST_PIXELS;
+        let next = if smaller && network < start_limit(pixels(at(self.step))) {
+            Some(self.step + 1)
+        } else if self.step > 0
+            && u64::from(network) * 100
+                >= u64::from(start_limit(pixels(at(self.step - 1)))) * u64::from(UP_MARGIN)
+        {
+            Some(self.step - 1)
+        } else {
+            None
+        };
+        let Some(next) = next else {
+            self.heading = None;
+            return at(self.step);
+        };
+        let since = match self.heading {
+            Some((heading, since)) if heading == next => since,
+            _ => {
+                self.heading = Some((next, now));
+                now
+            }
+        };
+        let wait = if next > self.step {
+            DOWN_AFTER
+        } else {
+            UP_AFTER
+        };
+        let settled = self
+            .changed
+            .is_none_or(|changed| now.duration_since(changed) >= wait);
+        if now.duration_since(since) >= wait && settled {
+            self.step = next;
+            self.heading = None;
+            self.changed = Some(now);
+        }
+        at(self.step)
+    }
 }
 
 /// How often a camera's pictures really come, measured over two seconds
@@ -545,6 +664,70 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 mod tests {
     use super::*;
     use crate::voice::Resolution;
+
+    /// Seconds of an uplink carrying `kbps`, a picture a tenth of a second,
+    /// from `at`: the size sent at the end.
+    fn carry(
+        degrade: &mut Degrade,
+        at: &mut Instant,
+        seconds: u64,
+        kbps: Option<u32>,
+    ) -> (u32, u32) {
+        let mut size = (0, 0);
+        for _ in 0..seconds * 10 {
+            *at += Duration::from_millis(100);
+            size = degrade.size(*at, (1280, 720), kbps);
+        }
+        size
+    }
+
+    #[test]
+    fn the_camera_goes_smaller_while_the_uplink_cant_carry_it_as_libwebrtc_does() {
+        let mut degrade = Degrade::default();
+        let mut at = Instant::now();
+        assert_eq!(
+            carry(&mut degrade, &mut at, 10, None),
+            (1280, 720),
+            "unknown"
+        );
+        assert_eq!(carry(&mut degrade, &mut at, 10, Some(2500)), (1280, 720));
+        // Under 720p's 1.5 Mbit/s: a moment of it changes nothing...
+        assert_eq!(carry(&mut degrade, &mut at, 1, Some(1200)), (1280, 720));
+        assert_eq!(carry(&mut degrade, &mut at, 1, Some(2000)), (1280, 720));
+        // ...two seconds of it, 540p, whose 800 kbit/s it carries.
+        assert_eq!(carry(&mut degrade, &mut at, 3, Some(1200)), (960, 540));
+        assert_eq!(carry(&mut degrade, &mut at, 10, Some(1200)), (960, 540));
+        // A collapse: a step each two seconds, down to 180p and no lower.
+        assert_eq!(carry(&mut degrade, &mut at, 3, Some(200)), (640, 360));
+        assert_eq!(carry(&mut degrade, &mut at, 2, Some(200)), (480, 270));
+        assert_eq!(carry(&mut degrade, &mut at, 2, Some(200)), (320, 180));
+        assert_eq!(carry(&mut degrade, &mut at, 10, Some(100)), (320, 180));
+        // Back up only past a fifth over the larger size's limit, a step
+        // each five seconds.
+        assert_eq!(carry(&mut degrade, &mut at, 10, Some(320)), (320, 180));
+        assert_eq!(carry(&mut degrade, &mut at, 4, Some(1000)), (320, 180));
+        assert_eq!(carry(&mut degrade, &mut at, 2, Some(1000)), (480, 270));
+        assert_eq!(carry(&mut degrade, &mut at, 5, Some(1000)), (640, 360));
+        assert_eq!(
+            carry(&mut degrade, &mut at, 10, Some(1000)),
+            (960, 540),
+            "1.8 Mbit/s not carried"
+        );
+        assert_eq!(carry(&mut degrade, &mut at, 6, Some(1800)), (1280, 720));
+        assert_eq!(carry(&mut degrade, &mut at, 10, Some(1800)), (1280, 720));
+    }
+
+    #[test]
+    fn libwebrtcs_limits_and_beyond() {
+        assert_eq!(start_limit(1280 * 720), 1500);
+        assert_eq!(start_limit(640 * 360), 500);
+        assert_eq!(start_limit(320 * 180), 0);
+        assert!(
+            (2700..2800).contains(&start_limit(1920 * 1080)),
+            "{}",
+            start_limit(1920 * 1080)
+        );
+    }
 
     #[test]
     fn the_camera_goes_at_discords_bitrate_and_follows_its_frames() {

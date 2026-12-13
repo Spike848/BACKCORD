@@ -431,8 +431,30 @@ streams. BACKCORD offers H264 to encode, as for Go Live, and both H264 and VP8 t
 decode. The camera's pictures go to x264 on the camera's own thread, at Go
 Live's lighter effort and 1.5 Mbit/s, and each frame to the call's thread, which encrypts it with DAVE
 and sends it as Go Live's packetizer does: sender reports, a resend from RTX
-for each NACK, and a keyframe when someone asks with a PLI. A frame the
+for each NACK, and a keyframe when someone asks with a PLI. Its packets
+leave out the screen content type (extension 7) a stream's carry, as
+libwebrtc leaves out a camera's unspecified one, and go out paced as a
+stream's do: a frame's first 8 at once, the rest at 2.5 times the camera's
+target, or faster when that wouldn't send the frame within two frames'
+time, from a branch of the call's loop of their own, so the call's sound and
+RTCP go on meanwhile; the next frame is taken once they're out. A frame the
 call's thread can't take in time is dropped, and the next one is a keyframe.
+The camera's bitrate follows the uplink as a stream's does ([Go
+Live](go-live.md)), the server's transport feedback included.
+
+While the uplink carries less than the camera's size starts at, the camera
+is sent smaller at the same frame rate, as libwebrtc's "maintain framerate"
+degradation sends a camera (`Degrade` in `discord_video.rs`): libwebrtc's
+bitrate limits for one layer (`EncoderInfoSettings`) say 720p starts at
+1.5 Mbit/s, 540p at 800 kbit/s, 360p at 500, 270p at 300 and 180p at any
+(above 720p, growing with the pixels as the camera's bitrate does). Two
+seconds under the size's limit take it a step smaller, as libwebrtc's
+adapter alternates 3/4 and 2/3 of the side (720p, 540p, 360p, 270p, 180p, no
+smaller); five seconds at a fifth over the next size's limit take it a step
+back up. The picture is scaled with libyuv's box filter into a buffer the
+camera keeps, and the encoder starts again at the new size with a keyframe,
+which receivers decode as any change of size; op 12 still announces the
+camera's own size, the most it sends.
 
 The others' cameras arrive the same way round. Op 12 says who films on which
 SSRC; told again of a camera already known on the same SSRC, as its video
@@ -478,6 +500,35 @@ sides.
 `talks_to_the_fake_server` checks cameras both ways in a server's voice channel
 and in a DM call, against the fake's. `testing/measure_discord_cameras.py`
 measures a call with cameras; see [measurements](../measurements/README.md).
+
+### Compared with Discord's client
+
+What Discord's desktop client does for video, from
+[docs.discord.food's Voice Connections](https://docs.discord.food/topics/voice-connections),
+a Select Protocol a client sent
+([Discord-video-stream#70](https://github.com/dank074/Discord-video-stream/issues/70)),
+Discord's posts on [voice with WebRTC](https://discord.com/blog/how-discord-handles-two-and-half-million-concurrent-voice-users-using-webrtc)
+and [Go Live](https://discord.com/blog/how-it-all-goes-live-an-overview-of-discords-streaming-technology),
+and libwebrtc's defaults, which its engine is built on
+([`webrtc_video_engine.cc`](https://webrtc.googlesource.com/src/+/refs/heads/main/media/engine/webrtc_video_engine.cc)),
+beside BACKCORD:
+
+| | Discord's client | BACKCORD |
+|---|---|---|
+| Codecs | AV1, H265, H264, VP8, VP9, each with RTX; payload types differ between versions | H264 (Go Live: AV1, H265 first on the GPU); VP8 decoded |
+| Extensions | 1 audio level, 3 abs-send-time, 4 orientation, 5 transport-wide sequence, 6 playout delay, 7 content type, 11/12 rid | 5, 7 on a stream only, 11/12; 4 read |
+| Feedback | NACK, PLI, FIR, REMB, transport-wide (205/15) | the same; transport-wide read by a sender |
+| Resends | RTX | RTX |
+| FEC | none for video found | none |
+| Camera layers | usually two, rid 100 and 50 | one, rid 100 |
+| Bandwidth | GCC: trendline on transport feedback, loss | trendline on transport feedback, round trip and loss from receiver reports, REMB |
+| Degradation | camera keeps its frame rate, a screen its resolution | the same |
+| Pacing | libwebrtc's pacer | a frame's first 8 packets, then 2.5 times the target |
+| Keyframes | as asked; `keyframe_interval` in op 4 and 14 | as asked, and every 6 s (x264) |
+| Receiving | libwebrtc's jitter buffer, timed rendering | reordering, NACK, frames shown as they're whole |
+
+Not confirmed anywhere public: the quality 50 layer's size and bitrate, the
+quality ladder op 15 maps to, and the playout delay Discord's clients send.
 
 ## Stages
 

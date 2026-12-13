@@ -4,7 +4,7 @@
 //! resending on NACK, reassembly and keyframe requests, and DAVE.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
@@ -20,7 +20,8 @@ use tokio::{sync::mpsc, time::Instant};
 use crate::{
     congestion::Controller,
     rtp::{self, Assembler, Codec, Orientation, Packetizer},
-    stream_connection::{Frame, SEND_CODEC, video_attributes},
+    stream_connection::{Frame, SEND_CODEC, pacing_rate, schedule, video_attributes},
+    transport_cc::{self, Detector},
     voice_connection::{Connection, send_json},
 };
 
@@ -210,6 +211,14 @@ pub(crate) struct Sending {
     /// when it went.
     echoed: [(u32, std::time::Instant); ECHOED],
     reports_sent: usize,
+    /// The packets of the frame going out, each with when it's due, as a
+    /// stream's go out (libwebrtc paces a camera's as a screen's), the RTP
+    /// timestamp of its frame, and when its picture was taken.
+    pending: VecDeque<(Instant, Vec<u8>)>,
+    pending_timestamp: u32,
+    pending_captured: Option<std::time::Instant>,
+    /// libwebrtc's delay-based detector, on the server's transport feedback.
+    delay: Detector,
 }
 
 /// A camera's uplink control, starting at its own bitrate.
@@ -239,12 +248,16 @@ impl Sending {
             reports_sent: 0,
             camera,
             ssrc: connection.video,
-            packetizer: Packetizer::new(connection.video, SEND_CODEC),
+            packetizer: Packetizer::camera(connection.video, SEND_CODEC),
             history: rtp::History::default(),
             packets: 0,
             octets: 0,
             reported: Instant::now() - SENDER_REPORTS,
             counted: Counted::default(),
+            pending: VecDeque::new(),
+            pending_timestamp: 0,
+            pending_captured: None,
+            delay: Detector::default(),
         }
     }
 
@@ -280,7 +293,8 @@ impl Sending {
     pub async fn announce(&mut self, connection: &mut Connection) -> Result<()> {
         if self.ssrc != connection.video {
             self.ssrc = connection.video;
-            self.packetizer = Packetizer::new(connection.video, SEND_CODEC);
+            self.packetizer = Packetizer::camera(connection.video, SEND_CODEC);
+            self.pending.clear();
         }
         self.camera.keyframe.store(true, Ordering::Relaxed);
         let (ssrc, video, rtx) = (connection.ssrc, connection.video, connection.rtx);
@@ -329,6 +343,14 @@ impl Sending {
         self.camera.frames.recv().await
     }
 
+    /// When the next of a frame's packets is due, while one goes out; the
+    /// next frame is taken only after.
+    pub fn due(&self) -> Option<Instant> {
+        self.pending.front().map(|&(due, _)| due)
+    }
+
+    /// Queues a frame's packets, the first few to go at once and the rest
+    /// paced as a stream's ([`schedule`]), and sends those due.
     pub async fn send(&mut self, connection: &mut Connection, frame: Frame) -> Result<()> {
         let encrypting = std::time::Instant::now();
         let Some(payload) = connection.dave.encrypt(SEND_CODEC, &frame.data) else {
@@ -341,28 +363,56 @@ impl Sending {
         let packets = self
             .packetizer
             .packets(&payload, frame.timestamp, frame.keyframe);
+        crate::timing::record("camera: packetize", packetizing.elapsed());
+        // A frame still going out goes at once: the next one follows it.
+        for (due, _) in &mut self.pending {
+            *due = Instant::now();
+        }
+        self.flush(connection).await?;
+        let bytes: usize = packets.iter().map(Vec::len).sum();
+        let rate = pacing_rate(self.pacing.target(), bytes, self.camera.fps);
+        self.pending.extend(schedule(Instant::now(), packets, rate));
+        self.pending_timestamp = frame.timestamp;
+        self.pending_captured = frame.captured;
+        self.flush(connection).await
+    }
+
+    /// Sends the packets due, and once the frame is out, a sender report
+    /// when one is due.
+    pub async fn flush(&mut self, connection: &mut Connection) -> Result<()> {
+        let now = Instant::now();
         let sending = std::time::Instant::now();
-        crate::timing::record("camera: packetize", sending - packetizing);
-        for mut packet in packets {
+        while self.pending.front().is_some_and(|&(due, _)| due <= now)
+            && let Some((_, mut packet)) = self.pending.pop_front()
+        {
             self.history.remember(&packet);
             let clear = rtp::rtp_clear_len(&packet).unwrap_or(packet.len());
             self.packets = self.packets.wrapping_add(1);
             self.octets = self.octets.wrapping_add((packet.len() - clear) as u32);
             self.counted.rate.bytes += (packet.len() - clear) as u64;
+            let sequence = rtp::transport_sequence(&packet);
             connection.transport.seal(&mut packet, clear)?;
             crate::voice_connection::send(&connection.udp, &packet).await?;
-            self.pacing.sent(std::time::Instant::now(), packet.len());
+            let sent = std::time::Instant::now();
+            self.pacing.sent(sent, packet.len());
+            if let Some(sequence) = sequence {
+                self.delay.sent(sequence, sent, packet.len());
+            }
         }
         crate::timing::record("camera: send", sending.elapsed());
-        if let Some(captured) = frame.captured {
+        if !self.pending.is_empty() {
+            return Ok(());
+        }
+        if let Some(captured) = self.pending_captured.take() {
             crate::timing::spread("camera: picture to sent", captured.elapsed());
         }
+        let timestamp = self.pending_timestamp;
         if self.reported.elapsed() >= SENDER_REPORTS {
             self.reported = Instant::now();
             let mut report = rtp::sender_report(
                 connection.video,
                 std::time::SystemTime::now(),
-                frame.timestamp,
+                timestamp,
                 self.packets,
                 self.octets,
             );
@@ -396,9 +446,14 @@ impl Sending {
                 continue;
             };
             let clear = rtp::rtp_clear_len(&again).unwrap_or(again.len());
+            let sequence = rtp::transport_sequence(&again);
             connection.transport.seal(&mut again, clear)?;
             crate::voice_connection::send(&connection.udp, &again).await?;
-            self.pacing.sent(std::time::Instant::now(), again.len());
+            let sent = std::time::Instant::now();
+            self.pacing.sent(sent, again.len());
+            if let Some(sequence) = sequence {
+                self.delay.sent(sequence, sent, again.len());
+            }
             self.counted.resent += 1;
         }
         Ok(())
@@ -411,6 +466,14 @@ impl Sending {
         let mut changed = rtp::bandwidth_estimate(rtcp, video)
             .and_then(|estimate| self.pacing.set_estimate(estimate))
             .map(|reason| (reason, None));
+        for feedback in transport_cc::feedback(rtcp) {
+            if let Some(usage) = self.delay.feedback(&feedback)
+                && transport_cc::enabled()
+                && let Some(reason) = self.pacing.delay(now, usage, self.delay.acked())
+            {
+                changed = Some((reason, None));
+            }
+        }
         if let Some(reception) = rtp::reception(rtcp, video) {
             let trip = self
                 .echoed

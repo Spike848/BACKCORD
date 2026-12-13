@@ -164,8 +164,25 @@ game's ping climbs to hundreds of milliseconds and stays there while the
 stream lasts. Discord's client runs libwebrtc's delay-based control on
 transport-wide feedback (RTCP 205/15, about the sequence numbers of
 extension 5), which Discord's stream server sends a sender on its UDP
-connection too, about 9 a second. BACKCORD doesn't read that feedback yet; it
-measures the round trip from the receiver reports the server sends about the
+connection too, about 9 a second. BACKCORD reads it too
+(`backcord_discord::transport_cc`): each video packet sent, resends too, is
+remembered by its transport sequence number with when it went and its size,
+and each feedback message, put in the order the packets arrived, runs
+through libwebrtc's delay-based detector with its constants: packets sent
+within 5 ms of each other form a group, bursts included
+(`inter_arrival_delta.cc`), and the trendline filter takes the slope of the
+smoothed, accumulated delay between groups over 20 of them against a
+threshold that adapts to it (`trendline_estimator.cc`). When it says a queue
+is building (overuse), the target drops at once to 85% of what arrived over
+the last half second of arrivals, as libwebrtc's AIMD control does, and holds
+as after any back-off; another back-off follows no sooner than 300 ms
+after, unless what arrived fell under half the target. Rising stays with
+the receiver reports below. `BACKCORD_DELAY_BWE=0` turns the feedback's
+back-offs off, leaving the receiver reports alone. With `BACKCORD_LOG=debug`,
+`stream sent` adds what arrived (`acked_kbps`), the packets the feedback
+reported and lost, and what the detector says (`usage`).
+
+BACKCORD also measures the round trip from the receiver reports the server sends about the
 video, about two a second, which echo the last sender report (`lsr`) with
 the delay since (`dlsr`), as RFC 3550 describes, and reads the share of
 packets lost from them. A queue at the router lengthens the round trip as
@@ -191,7 +208,8 @@ the size of the packets sent lately. While a queue builds that's what the
 uplink carries, however much more went out, so when a calm picture turns
 busy at once and sends far past it, one back-off takes the target under
 it. Without a count, as before the second report, it backs off from what
-went out over the last half second. From
+went out over the last half second; with transport feedback, from what it
+said arrived. From
 80% of the rate it backed off from, each rise adds a hundredth of that rate,
 so it comes back to where the queue built slowly and stays there longer
 before the next back-off; past 115% of it the uplink carries more than it
@@ -281,8 +299,11 @@ sharing stops. `its_sound_reaches_a_shared_screen` and
 `mixes_backcords_media_but_not_the_call` check it.
 
 Each video packet carries the one-byte extensions a Discord client sends: a
-transport-wide sequence number (id 5), playout delay (6), screen content
-type (7) and the stream id `100` (11). The stream id is what ties a packet to
+transport-wide sequence number (id 5), screen content type (7) and the
+stream id `100` (11); Discord's clients also send playout delay (6), which
+BACKCORD leaves out, as Discord's iOS app showed BACKCORD's stream black with
+it. A call's camera leaves out the content type, as libwebrtc leaves out an
+unspecified one ([Camera video](voice.md#camera-video)). The stream id is what ties a packet to
 the stream op 12 declared. These ids aren't the ones in Discord's WebRTC
 SDP, where 5 is playout delay: with only playout delay as id 5, Discord's
 server drops every packet, and viewers time out with error 2012.

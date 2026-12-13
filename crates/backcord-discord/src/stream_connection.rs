@@ -25,6 +25,7 @@ use crate::{
     congestion::{self, Controller},
     rtp::{self, Assembler, Codec, Packetizer},
     stream::{self, StreamServer},
+    transport_cc,
     voice_connection::{Closed, Connection, Identity, lock, receive, send_json},
 };
 
@@ -64,14 +65,14 @@ const RESUMES: u32 = 2;
 /// at `target` bit/s: 2.5 times the target, as libwebrtc's pacer, but fast
 /// enough to send the frame within two frames' time, so a keyframe doesn't
 /// hold the frames after it until the queue before the encoder drops them.
-fn pacing_rate(target: u64, bytes: usize, fps: u32) -> u64 {
+pub(crate) fn pacing_rate(target: u64, bytes: usize, fps: u32) -> u64 {
     let within = bytes as u64 * 8 * u64::from(fps.max(1)) / 2;
     (target * 5 / 2).max(within).max(1)
 }
 
 /// When each of a frame's packets is due, from `started`: the first
 /// [`BURST`] at once, then the rest at `rate` bit/s.
-fn schedule(
+pub(crate) fn schedule(
     started: Instant,
     packets: Vec<Vec<u8>>,
     rate: u64,
@@ -885,6 +886,8 @@ async fn sending(
     let mut size = *lock(&shared.size);
     let mut pacing = Controller::new(max_bitrate(size.1).into());
     shared.target.store(pacing.target(), Ordering::Relaxed);
+    // libwebrtc's delay-based detector, on the server's transport feedback.
+    let mut delay = transport_cc::Detector::default();
     // When the last video sender reports went out, by the time in them.
     let mut echoed = [(0u32, std::time::Instant::now()); ECHOED];
     let mut reports_sent = 0usize;
@@ -1001,10 +1004,15 @@ async fn sending(
                     let clear = rtp::rtp_clear_len(&packet).unwrap_or(packet.len());
                     packets = packets.wrapping_add(1);
                     octets = octets.wrapping_add((packet.len() - clear) as u32);
+                    let sequence = rtp::transport_sequence(&packet);
                     connection.transport.seal(&mut packet, clear)?;
                     crate::voice_connection::send(&connection.udp, &packet).await?;
                     shared.video_bytes.fetch_add(packet.len() as u64, Ordering::Relaxed);
-                    pacing.sent(std::time::Instant::now(), packet.len());
+                    let at = std::time::Instant::now();
+                    pacing.sent(at, packet.len());
+                    if let Some(sequence) = sequence {
+                        delay.sent(sequence, at, packet.len());
+                    }
                 }
                 crate::timing::record("send", sending.elapsed());
                 if pending.is_empty()
@@ -1129,6 +1137,14 @@ async fn sending(
                 {
                     retarget(shared, &pacing, reason, None);
                 }
+                for feedback in transport_cc::feedback(&rtcp) {
+                    if let Some(usage) = delay.feedback(&feedback)
+                        && transport_cc::enabled()
+                        && let Some(reason) = pacing.delay(std::time::Instant::now(), usage, delay.acked())
+                    {
+                        retarget(shared, &pacing, reason, None);
+                    }
+                }
                 if let Some(reception) = rtp::reception(&rtcp, video) {
                     let now = std::time::Instant::now();
                     let trip = echoed
@@ -1149,10 +1165,15 @@ async fn sending(
                         continue;
                     };
                     let clear = rtp::rtp_clear_len(&again).unwrap_or(again.len());
+                    let sequence = rtp::transport_sequence(&again);
                     connection.transport.seal(&mut again, clear)?;
                     crate::voice_connection::send(&connection.udp, &again).await?;
                     shared.video_bytes.fetch_add(again.len() as u64, Ordering::Relaxed);
-                    pacing.sent(std::time::Instant::now(), again.len());
+                    let at = std::time::Instant::now();
+                    pacing.sent(at, again.len());
+                    if let Some(sequence) = sequence {
+                        delay.sent(sequence, at, again.len());
+                    }
                     shared.resent.fetch_add(1, Ordering::Relaxed);
                     sent.resent += 1;
                 }
@@ -1161,7 +1182,9 @@ async fn sending(
                 let target_kbps = pacing.target() / 1000;
                 let sending_kbps = pacing.sending(std::time::Instant::now()).map(|sending| sending / 1000);
                 let received_kbps = pacing.received().map(|received| received / 1000);
-                tracing::debug!(?sent, packets, octets, target_kbps, sending_kbps, received_kbps, "stream sent");
+                let acked_kbps = delay.acked().map(|acked| acked / 1000);
+                let (feedback_reported, feedback_lost, usage) = (delay.reported, delay.lost, delay.usage());
+                tracing::debug!(?sent, packets, octets, target_kbps, sending_kbps, received_kbps, acked_kbps, feedback_reported, feedback_lost, ?usage, "stream sent");
                 sent = Sent::default();
             }
         }

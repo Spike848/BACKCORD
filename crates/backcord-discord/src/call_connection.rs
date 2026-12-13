@@ -604,6 +604,9 @@ impl Media {
             }
             self.watching.ask(connection).await?;
             loop {
+                // While a camera frame goes out paced, when its next packet
+                // is due; the next frame waits for it, as a stream's does.
+                let due = self.filming.as_ref().and_then(call_video::Sending::due);
                 tokio::select! {
                     order = orders.recv() => match order {
                         None | Some(Order::Leave) => return Ok(Ended::Left),
@@ -633,7 +636,7 @@ impl Media {
                             Some(filming) => filming.next().await,
                             None => std::future::pending().await,
                         }
-                    } => match (frame, self.filming.as_mut()) {
+                    }, if due.is_none() => match (frame, self.filming.as_mut()) {
                         (Some(frame), Some(filming)) => filming.send(connection, frame).await?,
                         // The camera closed.
                         _ => {
@@ -641,6 +644,11 @@ impl Media {
                             call_video::Sending::clear(connection).await?;
                         }
                     },
+                    () = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
+                        if let Some(filming) = self.filming.as_mut() {
+                            filming.flush(connection).await?;
+                        }
+                    }
                     due = ticks.tick() => {
                         let turn = std::time::Instant::now();
                         crate::timing::late("20 ms audio tick", due.elapsed());

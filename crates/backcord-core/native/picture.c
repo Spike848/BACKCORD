@@ -50,6 +50,17 @@ void backcord_i420_to_rgba(const struct backcord_picture *picture, unsigned char
                          kFilterBilinear);
 }
 
+/* Scales `picture` to `width` by `height` into planes the caller keeps,
+ * averaging every pixel each covers: a camera sent smaller than it films,
+ * as libwebrtc's video adapter scales it. */
+void backcord_i420_scale(const struct backcord_picture *picture, unsigned char *y, int y_stride,
+                         unsigned char *u, int u_stride, unsigned char *v, int v_stride,
+                         int width, int height) {
+  I420Scale(picture->y, picture->y_stride, picture->u, picture->u_stride, picture->v,
+            picture->v_stride, picture->width, picture->height, y, y_stride, u, u_stride, v,
+            v_stride, width, height, kFilterBox);
+}
+
 /* BT.709's luma of a pixel, B, G, R in memory, in the limited range. */
 static inline unsigned char luma709(const unsigned char *pixel) {
   return (unsigned char)((47 * pixel[2] + 157 * pixel[1] + 16 * pixel[0] + (16 << 8) + 128) >> 8);

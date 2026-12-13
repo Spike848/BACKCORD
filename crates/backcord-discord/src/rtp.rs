@@ -121,6 +121,10 @@ pub struct Packetizer {
     /// Counts every packet sent, for Discord's congestion control.
     transport: u16,
     picture: u16,
+    /// Whether it's a screen, which the content type extension says. A
+    /// camera's packets leave it out, as libwebrtc leaves out an
+    /// unspecified content type.
+    screen: bool,
 }
 
 impl Packetizer {
@@ -132,6 +136,16 @@ impl Packetizer {
             rtx_sequence: rand::random(),
             transport: 1,
             picture: rand::random::<u16>() & 0x7fff,
+            screen: true,
+        }
+    }
+
+    /// A camera's packetizer: as a screen's, without the screen content
+    /// type.
+    pub fn camera(ssrc: u32, codec: Codec) -> Self {
+        Self {
+            screen: false,
+            ..Self::new(ssrc, codec)
         }
     }
 
@@ -222,8 +236,9 @@ impl Packetizer {
             packet.extend_from_slice(value);
         };
         extension(TRANSPORT_SEQUENCE, &self.transport.to_be_bytes());
-        // Screen content.
-        extension(CONTENT_TYPE, &[1]);
+        if self.screen {
+            extension(CONTENT_TYPE, &[1]);
+        }
         extension(rid, STREAM_RID.as_bytes());
         packet.resize(HEADER + EXTENSIONS, 0);
         packet.extend_from_slice(payload);
@@ -1269,6 +1284,18 @@ pub fn nacked(mut rtcp: &[u8], media: u32) -> Vec<u16> {
     lost
 }
 
+/// The transport sequence number of a packet a [`Packetizer`] made, before
+/// it's sealed: the first element of its one-byte extensions.
+pub fn transport_sequence(packet: &[u8]) -> Option<u16> {
+    let first = *packet.first()?;
+    if first & 0x10 == 0 || first & 0x0f != 0 {
+        return None;
+    }
+    let block = packet.get(HEADER..HEADER + 7)?;
+    (block[..2] == [0xbe, 0xde] && block[4] == TRANSPORT_SEQUENCE << 4 | 1)
+        .then(|| u16::from_be_bytes([block[5], block[6]]))
+}
+
 /// Whether a datagram is RTCP rather than RTP, by its packet type.
 pub fn is_rtcp(packet: &[u8]) -> bool {
     packet.get(1).is_some_and(|kind| (192..=223).contains(kind))
@@ -1785,6 +1812,30 @@ mod tests {
         let picture = |packet: &Vec<u8>| u16::from_be_bytes([packet[30], packet[31]]) & 0x7fff;
         let next = packetizer.packets(&[1], 12000, false);
         assert_eq!(picture(&next[0]), (picture(&packets[0]) + 1) & 0x7fff);
+    }
+
+    /// A camera's packets carry no content type, as libwebrtc leaves an
+    /// unspecified one out, and every packet its transport sequence number,
+    /// resends too.
+    #[test]
+    fn a_cameras_packets_say_no_screen() {
+        let mut packetizer = Packetizer::camera(77, Codec::H264);
+        let packets = packetizer.packets(&[0, 0, 0, 1, 0x65, 1, 2, 3], 9000, true);
+        assert_eq!(packets.len(), 1);
+        assert_eq!(
+            &packets[0][12..28],
+            &[
+                0xbe, 0xde, 0, 3, 0x51, 0, 1, 0xb2, b'1', b'0', b'0', 0, 0, 0, 0, 0
+            ]
+        );
+        assert_eq!(parse(&packets[0]).unwrap().payload, &[0x65, 1, 2, 3]);
+        assert_eq!(transport_sequence(&packets[0]), Some(1));
+        let again = packetizer.retransmit(&packets[0], 78).unwrap();
+        assert_eq!(transport_sequence(&again), Some(2));
+        let screen = Packetizer::new(77, Codec::H264).packets(&[0, 0, 0, 1, 0x65, 1], 0, true);
+        assert_eq!(&screen[0][19..21], &[0x70, 1], "a screen's say so");
+        assert_eq!(transport_sequence(&screen[0]), Some(1));
+        assert_eq!(transport_sequence(&opus_packet(1, 2, 3, false, &[1])), None);
     }
 
     #[test]

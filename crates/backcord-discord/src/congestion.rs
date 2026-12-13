@@ -12,6 +12,11 @@
 //! the rate it last backed off from it rises slowly. The cap is Discord's
 //! for the stream's height, or the server's estimate (REMB) when that's
 //! lower.
+//!
+//! Transport-wide feedback, where the server sends it, adds libwebrtc's
+//! delay-based detector ([`crate::transport_cc`]): when it finds a queue
+//! building, the target drops at once below what arrived, without waiting
+//! for two receiver reports.
 
 use std::{
     collections::VecDeque,
@@ -88,6 +93,8 @@ pub enum Reason {
     Loss,
     /// The cap or Discord's estimate fell below the target.
     Cap,
+    /// Transport feedback said packets arrive later and later.
+    Delay,
 }
 
 impl fmt::Display for Reason {
@@ -97,6 +104,7 @@ impl fmt::Display for Reason {
             Self::Queuing => "the round trip grew: the uplink is queuing",
             Self::Loss => "packets were lost",
             Self::Cap => "the cap or Discord's estimate is lower",
+            Self::Delay => "transport feedback: packets arrive later and later",
         })
     }
 }
@@ -147,6 +155,10 @@ pub struct Controller {
     /// Whether it has backed off yet: until then it rises by
     /// [`STARTUP_RAMP`].
     backed_off: bool,
+    /// When it last backed off, and the bit/s transport feedback last said
+    /// arrived.
+    dropped_at: Option<Instant>,
+    acked: Option<u64>,
 }
 
 /// What a controller knows of the uplink, for the call's details: the
@@ -189,6 +201,8 @@ impl Controller {
             last_lost: None,
             last_trip: None,
             backed_off: false,
+            dropped_at: None,
+            acked: None,
         }
     }
 
@@ -368,22 +382,7 @@ impl Controller {
             None
         };
         if let Some(reason) = drop {
-            self.queuing = 0;
-            self.held = Some(now + HOLD);
-            self.backed_off = true;
-            // Below what the uplink carried, which is what the server got
-            // while the queue built, however much more went out: a picture
-            // that turned busy at once sends far past it.
-            let carried = self
-                .received
-                .or(self.sending(now))
-                .map_or(self.target, |carried| carried.min(self.target));
-            self.capacity = Some(carried);
-            let lower = (carried * BACK_OFF / 100).max(FLOOR);
-            return (lower < self.target).then(|| {
-                self.target = lower;
-                reason
-            });
+            return self.back_off(now, reason);
         }
         // Rising only on a round trip measured: without one, sending more
         // could fill the queue unseen.
@@ -411,6 +410,56 @@ impl Controller {
             self.target = higher;
             Reason::Ramp
         })
+    }
+
+    /// Lowers the target below what the uplink carried, and holds it.
+    fn back_off(&mut self, now: Instant, reason: Reason) -> Option<Reason> {
+        self.queuing = 0;
+        self.held = Some(now + HOLD);
+        self.backed_off = true;
+        self.dropped_at = Some(now);
+        // Below what the uplink carried, which is what arrived while the
+        // queue built, however much more went out: a picture that turned
+        // busy at once sends far past it. Transport feedback says that
+        // best; else the receiver reports' count, else what went out.
+        let carried = self
+            .acked
+            .or(self.received)
+            .or(self.sending(now))
+            .map_or(self.target, |carried| carried.min(self.target));
+        self.capacity = Some(carried);
+        let lower = (carried * BACK_OFF / 100).max(FLOOR);
+        (lower < self.target).then(|| {
+            self.target = lower;
+            reason
+        })
+    }
+
+    /// Takes what transport feedback said, `now`: what libwebrtc's
+    /// delay-based detector makes of the path, and the bit/s that arrived.
+    /// Overuse backs off as a queue seen in the round trip does, at most
+    /// every [`crate::transport_cc::REDUCE_AGAIN`] unless what arrived fell
+    /// under half the target. Rising stays with the receiver reports.
+    pub fn delay(
+        &mut self,
+        now: Instant,
+        usage: crate::transport_cc::Usage,
+        acked: Option<u64>,
+    ) -> Option<Reason> {
+        if acked.is_some() {
+            self.acked = acked;
+        }
+        if usage != crate::transport_cc::Usage::Overusing {
+            return None;
+        }
+        let lately = self
+            .dropped_at
+            .is_some_and(|at| now.duration_since(at) < crate::transport_cc::REDUCE_AGAIN);
+        let collapsed = acked.is_some_and(|acked| acked < self.target / 2);
+        if lately && !collapsed {
+            return None;
+        }
+        self.back_off(now, Reason::Delay)
     }
 }
 
@@ -826,5 +875,79 @@ mod tests {
             Some(ms(150)),
             "the path changed"
         );
+    }
+
+    #[test]
+    fn transport_feedback_backs_off_below_what_arrived_at_once() {
+        use crate::transport_cc::Usage;
+        let mut uplink = Uplink::new(CAP);
+        uplink.seconds(3, 2_500_000, Some(ms(40)), 0);
+        let before = uplink.target();
+        let at = uplink.at;
+        // Normal and underuse change nothing.
+        assert_eq!(
+            uplink.controller.delay(at, Usage::Normal, Some(2_000_000)),
+            None
+        );
+        assert_eq!(
+            uplink
+                .controller
+                .delay(at, Usage::Underusing, Some(2_000_000)),
+            None
+        );
+        assert_eq!(uplink.target(), before);
+        // Overuse: 85% of what arrived.
+        assert_eq!(
+            uplink
+                .controller
+                .delay(at, Usage::Overusing, Some(2_000_000)),
+            Some(Reason::Delay)
+        );
+        assert_eq!(uplink.target(), 1_700_000);
+        // Not again so soon, unless what arrived collapsed.
+        let soon = at + ms(100);
+        assert_eq!(
+            uplink
+                .controller
+                .delay(soon, Usage::Overusing, Some(1_600_000)),
+            None
+        );
+        assert_eq!(
+            uplink
+                .controller
+                .delay(soon, Usage::Overusing, Some(800_000)),
+            Some(Reason::Delay)
+        );
+        assert_eq!(uplink.target(), 680_000);
+        let later = soon + crate::transport_cc::REDUCE_AGAIN;
+        assert_eq!(
+            uplink
+                .controller
+                .delay(later, Usage::Overusing, Some(700_000)),
+            Some(Reason::Delay)
+        );
+        // Below the target, when more arrived than it.
+        assert_eq!(uplink.target(), 680_000 * 85 / 100);
+        // And it holds, as after a queue the round trip showed.
+        uplink.at = later;
+        assert_eq!(
+            uplink.seconds(2, uplink.target(), Some(ms(40)), 0),
+            vec![None, None]
+        );
+    }
+
+    #[test]
+    fn transport_feedback_says_what_a_round_trip_back_off_falls_under() {
+        use crate::transport_cc::Usage;
+        let mut uplink = Uplink::new(CAP);
+        uplink.seconds(3, 2_500_000, Some(ms(40)), 0);
+        let at = uplink.at;
+        assert_eq!(
+            uplink.controller.delay(at, Usage::Normal, Some(1_000_000)),
+            None
+        );
+        // Lost packets back off from what transport feedback said arrived.
+        assert_eq!(uplink.report(Some(ms(40)), 60), Some(Reason::Loss));
+        assert_eq!(uplink.target(), 850_000);
     }
 }
