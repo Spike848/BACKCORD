@@ -722,15 +722,16 @@ pub fn material_task(app: &App) -> Task<Message> {
     } else {
         NO_BACKDROP
     });
+    let own_title_bar = app.shell.own_title_bar;
     iced::window::run(id, move |window| {
-        crate::desktop::desktop().window_material(window, backdrop, dark);
+        crate::desktop::desktop().window_material(window, backdrop, dark, own_title_bar);
     })
     .discard()
 }
 
 /// After the window was resized (maximized or restored among it): the
-/// backdrop set again while one stretches the frame, so Windows' own
-/// caption buttons, which winit gives back then, stay hidden.
+/// backdrop set again while one stretches the frame, which Windows may
+/// have dropped with the frame's change.
 pub fn after_resize(app: &App) -> Task<Message> {
     let prefs = &app.layout.prefs;
     let stretched = material(prefs).is_some()

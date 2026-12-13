@@ -328,8 +328,17 @@ pub trait Desktop: Send + Sync {
     }
     /// Window Material and Black Glass: Windows 11's system backdrop
     /// `material` (1 none, 2 Mica, 3 Acrylic, 4 Tabbed), dark or light,
-    /// behind a window made see-through (`mq10.rs`).
-    fn window_material(&self, _window: &dyn iced::window::Window, _material: u8, _dark: bool) {}
+    /// behind a window made see-through (`mq10.rs`); with BACKCORD's own
+    /// title bar (`own_title_bar`), Windows' caption buttons kept from
+    /// showing under it while the backdrop stretches the frame.
+    fn window_material(
+        &self,
+        _window: &dyn iced::window::Window,
+        _material: u8,
+        _dark: bool,
+        _own_title_bar: bool,
+    ) {
+    }
     /// Asks where the pointer is over `window`, whose physical pixels are
     /// `scale` of its logical ones; none where the platform says itself
     /// (Wayland) or won't.

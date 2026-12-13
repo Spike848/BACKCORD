@@ -8,15 +8,21 @@
 //! Windows 11 22H2 the backdrop attribute isn't there and the window
 //! stays as it was.
 
-use std::ffi::c_void;
+use std::{
+    ffi::c_void,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use windows_sys::Win32::{
-    Foundation::HWND,
+    Foundation::{HWND, LPARAM, LRESULT, WPARAM},
     Graphics::Dwm::DwmSetWindowAttribute,
-    UI::WindowsAndMessaging::{
-        GWL_STYLE, GetWindowLongPtrW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-        SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WS_CAPTION,
-        WS_SYSMENU,
+    UI::{
+        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+        WindowsAndMessaging::{
+            GWL_STYLE, GetWindowLongPtrW, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+            SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW,
+            SetWindowPos, WM_NCDESTROY, WM_STYLECHANGING, WS_SYSMENU,
+        },
     },
 };
 
@@ -47,9 +53,9 @@ const NONE: u8 = 1;
 /// window going from Acrylic to none shows the desktop itself. Windows'
 /// own caption buttons stay hidden under BACKCORD's title bar
 /// ([`caption_buttons`]).
-pub fn set(window: HWND, kind: u8, dark: bool) {
+pub fn set(window: HWND, kind: u8, dark: bool, own_title_bar: bool) {
     let over = if kind == NONE { 0 } else { -1 };
-    caption_buttons(window, kind == NONE);
+    caption_buttons(window, kind == NONE || !own_title_bar);
     let kind = i32::from(kind);
     let dark = i32::from(dark);
     let margins = Margins {
@@ -81,27 +87,44 @@ pub fn set(window: HWND, kind: u8, dark: bool) {
     }
 }
 
-/// On a window with BACKCORD's own title bar (no `WS_CAPTION`), the
-/// frame stretched over it has Windows draw its own minimise, maximise and
-/// close buttons in the top corner, under BACKCORD's: they show while
-/// `WS_SYSMENU` does. So it's taken off while the frame is stretched and
-/// put back after (winit puts it back as the window is maximized or
-/// restored, so it's set again then: `mq10::after_resize`). A window with
-/// Windows' own title bar keeps its buttons.
+/// The window's style was logged once.
+static STYLE_LOGGED: AtomicBool = AtomicBool::new(false);
+
+/// The id of the subclass keeping Windows' caption buttons hidden.
+const SUBCLASS: usize = 0xBC1A;
+
+/// On a window with BACKCORD's own title bar, the frame stretched over it
+/// has Windows draw its own minimise, maximise and close buttons in the top
+/// corner, under BACKCORD's: winit keeps `WS_CAPTION` and `WS_SYSMENU` on
+/// such a window (it only hides the frame, in `WM_NCCALCSIZE`), and the
+/// buttons show while `WS_SYSMENU` does. So it's taken off while the frame
+/// is stretched under BACKCORD's own title bar and put back otherwise
+/// (`shown`). winit sets the whole style again as the window is shown,
+/// maximized, restored or minimized: a subclass of the window ([`keep`])
+/// takes `WS_SYSMENU` out of each new style while the buttons are
+/// hidden. The style is logged as it changes, and the first time.
 fn caption_buttons(window: HWND, shown: bool) {
-    // SAFETY: the handle is the window's, alive while iced runs this; its
-    // style is read and written whole, and the frame told it changed.
+    // SAFETY: the handle is the window's, alive while iced runs this, on
+    // the window's thread; its style is read and written whole, and the
+    // frame told it changed. Setting the subclass again only changes
+    // whether it hides the buttons.
     unsafe {
+        SetWindowSubclass(window, Some(keep), SUBCLASS, usize::from(!shown));
         let style = GetWindowLongPtrW(window, GWL_STYLE) as u32;
-        if style & WS_CAPTION == WS_CAPTION {
-            return;
-        }
         let wanted = if shown {
             style | WS_SYSMENU
         } else {
             style & !WS_SYSMENU
         };
+        let first = !STYLE_LOGGED.swap(true, Ordering::Relaxed);
         if wanted == style {
+            if first {
+                tracing::info!(
+                    style = format!("{style:#010x}"),
+                    caption_buttons = shown,
+                    "the window's style, kept"
+                );
+            }
             return;
         }
         SetWindowLongPtrW(window, GWL_STYLE, wanted as isize);
@@ -119,5 +142,38 @@ fn caption_buttons(window: HWND, shown: bool) {
                 | SWP_NOOWNERZORDER
                 | SWP_NOACTIVATE,
         );
+        let now = GetWindowLongPtrW(window, GWL_STYLE) as u32;
+        tracing::info!(
+            before = format!("{style:#010x}"),
+            after = format!("{now:#010x}"),
+            caption_buttons = now & WS_SYSMENU != 0,
+            "the window's style set: Windows' own caption buttons shown only with WS_SYSMENU"
+        );
     }
+}
+
+/// The window's subclass: while `hidden` says so, the style winit sets
+/// keeps `WS_SYSMENU` out ([`caption_buttons`]).
+unsafe extern "system" fn keep(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    hidden: usize,
+) -> LRESULT {
+    match message {
+        WM_STYLECHANGING if hidden != 0 && wparam as i32 == GWL_STYLE => {
+            // SAFETY: Windows passes the styles being set, to change.
+            let styles = unsafe { &mut *(lparam as *mut STYLESTRUCT) };
+            styles.styleNew &= !WS_SYSMENU;
+        }
+        WM_NCDESTROY => {
+            // SAFETY: the window's own subclass, on its thread.
+            unsafe { RemoveWindowSubclass(window, Some(keep), SUBCLASS) };
+        }
+        _ => {}
+    }
+    // SAFETY: the message as Windows passed it, on to the window.
+    unsafe { DefSubclassProc(window, message, wparam, lparam) }
 }
