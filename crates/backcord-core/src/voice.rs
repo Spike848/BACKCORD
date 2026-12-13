@@ -250,13 +250,14 @@ impl CameraQuality {
     }
 
     /// The bitrate a camera's `width` by `height` pictures go at, `fps` a
-    /// second, in kbit/s: 1.5 Mbit/s at 720p and 30 a second, about what
-    /// Discord's clients send, growing with the pixels and, less, with the
-    /// frames.
+    /// second, in kbit/s: 2.5 Mbit/s at 720p and 30 a second, the most
+    /// Discord's desktop client sends a camera at, growing with the pixels
+    /// and, less, with the frames. 1.5 Mbit/s left a webcam's picture
+    /// blocky.
     pub fn bitrate(width: u32, height: u32, fps: u32) -> u32 {
         let pixels = f64::from(width * height) / f64::from(1280 * 720);
         let frames = (f64::from(fps) / 30.0).sqrt();
-        ((1500.0 * pixels.powf(0.75) * frames) as u32).clamp(150, 6000)
+        ((2500.0 * pixels.powf(0.75) * frames) as u32).clamp(150, 8000)
     }
 }
 
@@ -1383,9 +1384,11 @@ mod tests {
         assert_eq!(quality(Resolution::P144, 15).size(), (256, 144, 15));
         assert_eq!(quality(Resolution::P480, 30).size(), (854, 480, 30));
         assert_eq!(quality(Resolution::Source, 60).size(), (3840, 2160, 60));
-        assert_eq!(CameraQuality::bitrate(1280, 720, 30), 1500);
+        assert_eq!(CameraQuality::bitrate(1280, 720, 30), 2500);
+        assert!(CameraQuality::bitrate(1920, 1080, 30) > 4000);
         assert!(CameraQuality::bitrate(1920, 1080, 60) > CameraQuality::bitrate(1920, 1080, 30));
-        assert_eq!(CameraQuality::bitrate(256, 144, 15), 150);
+        assert_eq!(CameraQuality::bitrate(256, 144, 15), 158);
+        assert_eq!(CameraQuality::bitrate(16, 16, 15), 150);
     }
 
     #[test]

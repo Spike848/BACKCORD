@@ -33,6 +33,22 @@ struct backcord_picture {
 
 typedef void (*backcord_camera_frame)(void *user, const struct backcord_picture *picture);
 
+/* One of a device's modes, as camera.rs chooses among them: its size, its
+ * most frames a second (0 when the device doesn't say), whether it comes
+ * as MJPEG, and its format's name. */
+struct backcord_camera_mode {
+  int width;
+  int height;
+  int fps;
+  int mjpeg;
+  const char *format;
+};
+
+/* Picks the mode to film at from `count` of them, for at most `width` by
+ * `height` at `fps`: its index, or -1 for none. */
+typedef int (*backcord_camera_choose)(const struct backcord_camera_mode *modes, int count,
+                                      int width, int height, int fps);
+
 }  // extern "C"
 
 namespace {
@@ -133,63 +149,21 @@ class Sink : public webrtc::RawVideoSinkInterface {
   Planes scaled_;
 };
 
-/* The device's mode to film `wanted` at: the smallest as tall as asked at
- * the frame rate asked, scaled down to it, so what goes out has the lines
- * chosen rather than the nearest mode's fewer; a raw format over MJPEG at
- * the same size. A device that can't film so tall gives its tallest, at the
- * rate if it can. One that lists no modes takes what was asked. */
-webrtc::VideoCaptureCapability choose(webrtc::VideoCaptureModule::DeviceInfo &info,
-                                      const char *id,
-                                      const webrtc::VideoCaptureCapability &wanted) {
-  int32_t count = info.NumberOfCapabilities(id);
-  std::vector<webrtc::VideoCaptureCapability> modes;
-  for (int32_t index = 0; index < count; index++) {
-    webrtc::VideoCaptureCapability mode;
-    if (info.GetCapability(id, index, mode) == 0 && mode.width > 0 && mode.height > 0) {
-      modes.push_back(mode);
-    }
+/* A name for a capture format, for the log. */
+const char *format_name(webrtc::VideoType type) {
+  switch (type) {
+    case webrtc::VideoType::kI420: return "I420";
+    case webrtc::VideoType::kIYUV: return "IYUV";
+    case webrtc::VideoType::kNV12: return "NV12";
+    case webrtc::VideoType::kYUY2: return "YUY2";
+    case webrtc::VideoType::kUYVY: return "UYVY";
+    case webrtc::VideoType::kYV12: return "YV12";
+    case webrtc::VideoType::kMJPEG: return "MJPEG";
+    case webrtc::VideoType::kRGB24: return "RGB24";
+    case webrtc::VideoType::kARGB: return "ARGB";
+    case webrtc::VideoType::kBGRA: return "BGRA";
+    default: return "other";
   }
-  if (modes.empty()) return wanted;
-  auto fast = [&](const webrtc::VideoCaptureCapability &mode) {
-    return mode.maxFPS <= 0 || mode.maxFPS >= wanted.maxFPS;
-  };
-  auto tall = [&](const webrtc::VideoCaptureCapability &mode) {
-    return mode.height >= wanted.height;
-  };
-  auto pixels = [](const webrtc::VideoCaptureCapability &mode) {
-    return (int64_t)mode.width * mode.height;
-  };
-  auto raw = [](const webrtc::VideoCaptureCapability &mode) {
-    return mode.videoType != webrtc::VideoType::kMJPEG;
-  };
-  // The best of each kind: smaller, then raw, then faster.
-  auto smaller = [&](const webrtc::VideoCaptureCapability &a,
-                     const webrtc::VideoCaptureCapability &b) {
-    if (pixels(a) != pixels(b)) return pixels(a) < pixels(b);
-    if (raw(a) != raw(b)) return raw(a);
-    return a.maxFPS > b.maxFPS;
-  };
-  const webrtc::VideoCaptureCapability *best = nullptr;
-  for (const auto &mode : modes) {
-    if (tall(mode) && fast(mode) && (!best || smaller(mode, *best))) best = &mode;
-  }
-  if (best) return *best;
-  for (const auto &mode : modes) {
-    if (tall(mode) && (!best || mode.maxFPS > best->maxFPS ||
-                       (mode.maxFPS == best->maxFPS && smaller(mode, *best)))) {
-      best = &mode;
-    }
-  }
-  if (best) return *best;
-  // Not so tall: its tallest, at the rate where it can.
-  for (const auto &mode : modes) {
-    if (!best || fast(mode) > fast(*best) ||
-        (fast(mode) == fast(*best) &&
-         (pixels(mode) > pixels(*best) || (pixels(mode) == pixels(*best) && raw(mode) && !raw(*best))))) {
-      best = &mode;
-    }
-  }
-  return *best;
 }
 
 }  // namespace
@@ -220,17 +194,35 @@ void backcord_camera_list(backcord_camera_each each, void *user) {
 }
 
 /* Opens the camera with `id` and calls `frame` with each picture, at most
- * `width` by `height` and `fps` a second, until backcord_camera_close. */
+ * `width` by `height` and `fps` a second, until backcord_camera_close. The
+ * mode it films in is the one `choose` picks from the device's; a device
+ * that lists none, or none picked, is asked for `width` by `height`. */
 struct backcord_camera *backcord_camera_open(const char *id, int width, int height, int fps,
-                                     backcord_camera_frame frame, void *user) {
+                                             backcord_camera_choose choose,
+                                             backcord_camera_frame frame, void *user) {
   std::unique_ptr<webrtc::VideoCaptureModule::DeviceInfo> info(
       webrtc::VideoCaptureFactory::CreateDeviceInfo());
   if (!info) return nullptr;
-  webrtc::VideoCaptureCapability wanted;
-  wanted.width = width;
-  wanted.height = height;
-  wanted.maxFPS = fps;
-  webrtc::VideoCaptureCapability chosen = choose(*info, id, wanted);
+  webrtc::VideoCaptureCapability chosen;
+  chosen.width = width;
+  chosen.height = height;
+  chosen.maxFPS = fps;
+  std::vector<webrtc::VideoCaptureCapability> modes;
+  std::vector<backcord_camera_mode> listed;
+  int32_t count = info->NumberOfCapabilities(id);
+  for (int32_t index = 0; index < count; index++) {
+    webrtc::VideoCaptureCapability mode;
+    if (info->GetCapability(id, index, mode) == 0 && mode.width > 0 && mode.height > 0) {
+      modes.push_back(mode);
+      listed.push_back(backcord_camera_mode{mode.width, std::abs(mode.height), mode.maxFPS,
+                                            mode.videoType == webrtc::VideoType::kMJPEG,
+                                            format_name(mode.videoType)});
+    }
+  }
+  if (!modes.empty()) {
+    int picked = choose(listed.data(), (int)listed.size(), width, height, fps);
+    if (picked >= 0 && picked < (int)modes.size()) chosen = modes[(size_t)picked];
+  }
   chosen.maxFPS = std::min(chosen.maxFPS > 0 ? chosen.maxFPS : fps, fps);
 
   auto camera = std::make_unique<backcord_camera>();

@@ -91,7 +91,7 @@ impl Filming {
     /// Tells the call it films at `quality`, for the pictures to go to.
     fn sender(call: &mut Call, quality: CameraQuality) -> Arc<CameraSender> {
         let (width, height, fps) = quality.size();
-        Arc::new(call.film(width, height, fps))
+        Arc::new(call.film(width, height, fps, camera_kbps(quality)))
     }
 
     /// Opens the camera `id`, or the first, off the call's loop, once the
@@ -125,6 +125,7 @@ impl Filming {
         let mut view = self.feed.mirrored_sink();
         let (sender, started, quality) = (self.sender.clone(), self.started, self.quality);
         let mut encoder: Option<Encoder> = None;
+        let mut rate = FrameRate::default();
         Box::new(move |picture: &I420<'_>| {
             let captured = Instant::now();
             backcord_discord::timing::time("camera: preview", || view(picture));
@@ -133,15 +134,17 @@ impl Filming {
             let fresh = encoder
                 .as_ref()
                 .is_none_or(|encoder| encoder.size() != size);
+            let fps = quality.size().2;
+            let target = CameraQuality::bitrate(size.0, size.1, fps);
             if fresh {
-                let fps = quality.size().2;
+                rate = FrameRate::default();
                 encoder = Encoder::new(
                     SEND_CODEC,
                     size.0,
                     size.1,
                     fps,
-                    CameraQuality::bitrate(size.0, size.1, fps),
-                    Effort::Light,
+                    target,
+                    Effort::Camera,
                     false,
                     // camera.cc converts with BT.601's colours.
                     Colours::Bt601,
@@ -154,6 +157,33 @@ impl Filming {
             };
             if fresh {
                 sender.set_engine(encoder.engine());
+                tracing::info!(
+                    engine = encoder.engine(),
+                    width = size.0,
+                    height = size.1,
+                    fps,
+                    kbps = target,
+                    "encoding the camera"
+                );
+            }
+            // x264 shares the bitrate among the frames a second it was told
+            // of: a camera filming fewer, as a webcam does in the dark or
+            // when its mode can't keep the rate asked, would go out with as
+            // much less. The bitrate asked follows the frames that come.
+            if let Some(measured) = rate.tick(captured) {
+                let kbps = paced_bitrate(target, fps, measured);
+                if kbps.abs_diff(encoder.bitrate()) * 10 > encoder.bitrate() {
+                    match encoder.set_bitrate(kbps) {
+                        Ok(()) => tracing::info!(
+                            measured = format_args!("{measured:.1}"),
+                            kbps,
+                            "the camera's bitrate follows its frame rate"
+                        ),
+                        Err(error) => {
+                            tracing::warn!(%error, "could not change the camera's bitrate");
+                        }
+                    }
+                }
             }
             let keyframe = sender.take_keyframe_request() || fresh;
             let pts = started.elapsed().as_micros() as u64 * CLOCK / 1_000_000;
@@ -173,6 +203,50 @@ impl Filming {
             }
         })
     }
+}
+
+/// The most kbit/s a camera filming at `quality` goes at, as op 12
+/// announces it: what its encoder aims for at that size, 2.5 Mbit/s at
+/// 720p and 30 a second, as Discord's client announces its camera.
+fn camera_kbps(quality: CameraQuality) -> u32 {
+    let (width, height, fps) = quality.size();
+    CameraQuality::bitrate(width, height, fps)
+}
+
+/// How often a camera's pictures really come, measured over two seconds
+/// at a time.
+#[derive(Default)]
+struct FrameRate {
+    since: Option<Instant>,
+    frames: u32,
+}
+
+impl FrameRate {
+    const SPAN: Duration = Duration::from_secs(2);
+
+    /// Counts a picture at `now`: the frames a second once a span is over.
+    fn tick(&mut self, now: Instant) -> Option<f64> {
+        let Some(since) = self.since else {
+            self.since = Some(now);
+            return None;
+        };
+        self.frames += 1;
+        let span = now.duration_since(since);
+        if span < Self::SPAN {
+            return None;
+        }
+        let measured = f64::from(self.frames) / span.as_secs_f64();
+        (self.since, self.frames) = (Some(now), 0);
+        Some(measured)
+    }
+}
+
+/// The kbit/s to tell an encoder told of `fps` frames a second, for
+/// `target` kbit/s to go out at `measured` frames a second: no less than
+/// the target, and no more than four times it.
+fn paced_bitrate(target: u32, fps: u32, measured: f64) -> u32 {
+    let scale = f64::from(fps) / measured.max(1.0);
+    (f64::from(target) * scale.clamp(1.0, 4.0)) as u32
 }
 
 /// Everyone else's cameras, by Discord user id: a feed for each who films,
@@ -455,6 +529,41 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::voice::Resolution;
+
+    #[test]
+    fn the_camera_goes_at_discords_bitrate_and_follows_its_frames() {
+        let quality = CameraQuality::default();
+        assert_eq!(quality.size(), (1280, 720, 30));
+        assert_eq!(camera_kbps(quality), 2500);
+        let hd = CameraQuality {
+            resolution: Resolution::P1080,
+            fps: 30,
+        };
+        assert!(camera_kbps(hd) > camera_kbps(quality));
+        // Filming as fast as told: the bitrate as it is.
+        assert_eq!(paced_bitrate(2500, 30, 30.0), 2500);
+        assert_eq!(paced_bitrate(2500, 30, 31.0), 2500);
+        // Half the frames: twice the bits each, for the same 2.5 Mbit/s.
+        assert_eq!(paced_bitrate(2500, 30, 15.0), 5000);
+        // A camera told 60 filming 30.
+        assert_eq!(paced_bitrate(2500, 60, 30.0), 5000);
+        assert_eq!(paced_bitrate(2500, 30, 0.0), 10_000, "at most four times");
+    }
+
+    #[test]
+    fn a_cameras_frame_rate_is_measured_over_two_seconds() {
+        let mut rate = FrameRate::default();
+        let start = Instant::now();
+        assert_eq!(rate.tick(start), None);
+        let mut measured = None;
+        for frame in 1..=30 {
+            // 15 a second.
+            measured = measured.or(rate.tick(start + Duration::from_millis(frame * 1000 / 15)));
+        }
+        let measured = measured.expect("measured after two seconds");
+        assert!((measured - 15.0).abs() < 0.5, "{measured}");
+    }
 
     #[test]
     fn a_receive_limit_asks_for_no_taller_a_step() {

@@ -680,6 +680,7 @@ pub(crate) fn video_attributes(
     rtx: u32,
     (width, height): (u32, u32),
     fps: u32,
+    max_bitrate: u32,
 ) -> Value {
     json!({
         "audio_ssrc": ssrc,
@@ -692,7 +693,7 @@ pub(crate) fn video_attributes(
             "active": true,
             "quality": 100,
             "rtx_ssrc": rtx,
-            "max_bitrate": max_bitrate(height),
+            "max_bitrate": max_bitrate,
             "max_framerate": fps,
             "max_resolution": {"type": "fixed", "width": width, "height": height},
         }],
@@ -859,7 +860,7 @@ async fn announce(connection: &mut Connection, size: (u32, u32), fps: u32) -> Re
     send_json(
         &mut connection.ws,
         12,
-        video_attributes(ssrc, video, rtx, size, fps),
+        video_attributes(ssrc, video, rtx, size, fps, max_bitrate(size.1)),
     )
     .await?;
     send_json(
@@ -943,7 +944,7 @@ async fn sending(
                 let wanted = *lock(&shared.size);
                 if wanted != size {
                     size = wanted;
-                    if let Err(error) = send_json(&mut connection.ws, 12, video_attributes(ssrc, video, rtx, size, fps)).await {
+                    if let Err(error) = send_json(&mut connection.ws, 12, video_attributes(ssrc, video, rtx, size, fps, max_bitrate(size.1))).await {
                         dropped = Some(error);
                     }
                     if let Some(reason) = pacing.set_cap(max_bitrate(size.1).into()) {

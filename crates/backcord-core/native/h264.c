@@ -24,7 +24,7 @@ static void set_rate(x264_param_t *param, unsigned kbps) {
 
 /* A realtime encoder, as measured on screen recordings and games (see
  * docs/discord/go-live.md): x264's superfast preset, or faster at `effort`
- * 1, with zero latency: a frame out for each frame in, no B-frames or
+ * 1 and 2, with zero latency: a frame out for each frame in, no B-frames or
  * lookahead, and a slice for each thread. Main profile, which Discord's own client
  * sends; adaptive quantization off, which kept text sharper and games no
  * worse; parameter sets before each IDR. */
@@ -54,7 +54,10 @@ struct backcord_h264 *backcord_h264_new(unsigned width, unsigned height, unsigne
   param->b_annexb = 1;
   param->rc.i_rc_method = X264_RC_ABR;
   set_rate(param, kbps);
-  param->rc.i_aq_mode = X264_AQ_NONE;
+  /* Effort 2 is a camera's: adaptive quantization on, as x264's presets
+   * have it, which keeps faces, skin and walls from going blocky where a
+   * webcam's noise takes the bits; off for screens, whose text it blurs. */
+  if (effort != 2) param->rc.i_aq_mode = X264_AQ_NONE;
   /* The colours the pixels were converted with, in the limited range:
    * BT.601's (6), or BT.709's (1). */
   param->vui.i_colorprim = bt709 ? 1 : 6;

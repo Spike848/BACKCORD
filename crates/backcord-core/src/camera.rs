@@ -211,6 +211,71 @@ mod native {
 
     type RawEach = extern "C" fn(user: *mut c_void, name: *const c_char, id: *const c_char);
 
+    /// camera.cc's `backcord_camera_mode`.
+    #[repr(C)]
+    struct RawMode {
+        width: c_int,
+        height: c_int,
+        fps: c_int,
+        mjpeg: c_int,
+        format: *const c_char,
+    }
+
+    type RawChoose = extern "C" fn(
+        modes: *const RawMode,
+        count: c_int,
+        width: c_int,
+        height: c_int,
+        fps: c_int,
+    ) -> c_int;
+
+    /// Picks the device's mode with [`super::choose_mode`], and logs it.
+    extern "C" fn choose(
+        modes: *const RawMode,
+        count: c_int,
+        width: c_int,
+        height: c_int,
+        fps: c_int,
+    ) -> c_int {
+        if modes.is_null() || count <= 0 {
+            return -1;
+        }
+        // SAFETY: camera.cc passes `count` modes, whose format names are
+        // static strings, for this call.
+        let raw = unsafe { std::slice::from_raw_parts(modes, count as usize) };
+        let listed: Vec<super::Mode> = raw
+            .iter()
+            .map(|mode| super::Mode {
+                width: mode.width.max(0) as u32,
+                height: mode.height.max(0) as u32,
+                fps: mode.fps.max(0) as u32,
+                mjpeg: mode.mjpeg != 0,
+            })
+            .collect();
+        let wanted = (width.max(0) as u32, height.max(0) as u32, fps.max(0) as u32);
+        let Some(index) = super::choose_mode(&listed, wanted) else {
+            return -1;
+        };
+        let mode = &listed[index];
+        let format = raw[index].format;
+        let format = if format.is_null() {
+            "?".into()
+        } else {
+            // SAFETY: a static, terminated string, as above.
+            unsafe { CStr::from_ptr(format) }.to_string_lossy()
+        };
+        tracing::info!(
+            width = mode.width,
+            height = mode.height,
+            fps = mode.fps,
+            %format,
+            modes = listed.len(),
+            asked = ?wanted,
+            "camera capture format"
+        );
+        index as c_int
+    }
+
     unsafe extern "C" {
         fn backcord_camera_list(each: RawEach, user: *mut c_void);
         fn backcord_camera_open(
@@ -218,6 +283,7 @@ mod native {
             width: c_int,
             height: c_int,
             fps: c_int,
+            choose: RawChoose,
             frame: RawSink,
             user: *mut c_void,
         ) -> *mut RawCamera;
@@ -281,6 +347,7 @@ mod native {
                     width as c_int,
                     height as c_int,
                     fps as c_int,
+                    choose,
                     deliver,
                     user,
                 )
@@ -299,6 +366,59 @@ mod native {
             unsafe { backcord_camera_close(self.raw) };
         }
     }
+}
+
+/// One of a camera's modes: its size, its most frames a second (0 when
+/// the device doesn't say), and whether it comes as MJPEG.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Mode {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub mjpeg: bool,
+}
+
+/// The mode to film `wanted` (most width, height, frames a second) in, by
+/// its index: the sharpest picture first, as Discord's client films. A mode
+/// films smoothly at 30 a second, or at the rate asked when that's less;
+/// among those, the most lines up to those asked, then the most frames up
+/// to those asked, then the most pixels once scaled down to fit (so
+/// 1280×720 over a 4:3 960×720), then the fewest before (the least to scale
+/// away), then a
+/// raw format over MJPEG, which a webcam compresses. So a camera asked for
+/// 1080p at 60 that films 60 only at 640×480 films 1080p at 30 rather than
+/// a blurry picture oftener. None of no modes.
+pub(crate) fn choose_mode(modes: &[Mode], (width, height, fps): Size) -> Option<usize> {
+    let fps = fps.max(1);
+    let smooth = fps.min(30);
+    let rank = |mode: &Mode| {
+        let rate = if mode.fps == 0 {
+            fps
+        } else {
+            mode.fps.min(fps)
+        };
+        let pixels = u64::from(mode.width) * u64::from(mode.height);
+        // What's left once scaled down to fit, as camera.cc scales.
+        let scale = (f64::from(width) / f64::from(mode.width))
+            .min(f64::from(height) / f64::from(mode.height))
+            .min(1.0);
+        let fitted =
+            (f64::from(mode.width) * scale) as u64 * (f64::from(mode.height) * scale) as u64;
+        (
+            rate >= smooth,
+            mode.height.min(height),
+            rate,
+            fitted,
+            std::cmp::Reverse(pixels),
+            !mode.mjpeg,
+        )
+    };
+    modes
+        .iter()
+        .enumerate()
+        .filter(|(_, mode)| mode.width > 0 && mode.height > 0)
+        .max_by_key(|(_, mode)| rank(mode))
+        .map(|(index, _)| index)
 }
 
 /// A camera filming until dropped.
@@ -524,6 +644,51 @@ impl Drop for Camera {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn mode(width: u32, height: u32, fps: u32, mjpeg: bool) -> Mode {
+        Mode {
+            width,
+            height,
+            fps,
+            mjpeg,
+        }
+    }
+
+    #[test]
+    fn a_camera_films_720p_at_30_when_it_can() {
+        // A typical USB webcam: raw only small, MJPEG up to 1080p.
+        let modes = [
+            mode(640, 480, 30, false),
+            mode(1280, 720, 10, false),
+            mode(640, 480, 60, true),
+            mode(960, 720, 30, true),
+            mode(1280, 720, 30, true),
+            mode(1920, 1080, 30, true),
+        ];
+        let chosen = |wanted| choose_mode(&modes, wanted).map(|index| modes[index]);
+        assert_eq!(chosen((1280, 720, 30)), Some(mode(1280, 720, 30, true)));
+        // 60 a second only at 480p: 720p's sharpness wins over the rate.
+        assert_eq!(chosen((1280, 720, 60)), Some(mode(1280, 720, 30, true)));
+        // The source at 60, as saved: the tallest that films smoothly.
+        assert_eq!(chosen((3840, 2160, 60)), Some(mode(1920, 1080, 30, true)));
+        assert_eq!(chosen((1920, 1080, 30)), Some(mode(1920, 1080, 30, true)));
+        // Smaller asked: the widest picture once scaled down to fit.
+        assert_eq!(chosen((854, 480, 30)), Some(mode(1280, 720, 30, true)));
+        assert_eq!(chosen((640, 480, 30)), Some(mode(640, 480, 30, false)));
+        assert_eq!(choose_mode(&[], (1280, 720, 30)), None);
+    }
+
+    #[test]
+    fn a_raw_mode_wins_over_mjpeg_at_the_same_size_and_rate() {
+        let modes = [mode(1280, 720, 30, true), mode(1280, 720, 30, false)];
+        assert_eq!(choose_mode(&modes, (1280, 720, 30)), Some(1));
+        // A camera that can't film 720p smoothly films its sharpest smooth mode.
+        let modes = [mode(1280, 720, 5, false), mode(640, 360, 30, false)];
+        assert_eq!(choose_mode(&modes, (1280, 720, 30)), Some(1));
+        // One that doesn't say its rate is taken at the rate asked.
+        let modes = [mode(640, 360, 30, false), mode(1280, 720, 0, false)];
+        assert_eq!(choose_mode(&modes, (1280, 720, 30)), Some(1));
+    }
 
     #[test]
     fn the_test_pattern_films_until_dropped() {

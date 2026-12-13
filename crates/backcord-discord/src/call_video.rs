@@ -37,6 +37,8 @@ pub struct Camera {
     pub(crate) keyframe: Arc<AtomicBool>,
     pub(crate) size: (u32, u32),
     pub(crate) fps: u32,
+    /// The most bit/s it goes at, as op 12 announces it.
+    pub(crate) max_bitrate: u32,
     /// What the encoder says of itself, and the frames the queue dropped.
     told: Arc<Told>,
 }
@@ -87,8 +89,8 @@ impl CameraSender {
 }
 
 /// A camera's frames from the encoder to the call: `width` by `height` at
-/// `fps`, in [`SEND_CODEC`].
-pub fn camera(width: u32, height: u32, fps: u32) -> (CameraSender, Camera) {
+/// `fps`, in [`SEND_CODEC`], at most `kbps` kbit/s.
+pub fn camera(width: u32, height: u32, fps: u32, kbps: u32) -> (CameraSender, Camera) {
     // A few frames of slack; beyond that the network can't keep up.
     let (frames, receiver) = mpsc::channel(4);
     let keyframe = Arc::new(AtomicBool::new(true));
@@ -104,6 +106,7 @@ pub fn camera(width: u32, height: u32, fps: u32) -> (CameraSender, Camera) {
             keyframe,
             size: (width, height),
             fps,
+            max_bitrate: kbps.saturating_mul(1000),
             told,
         },
     )
@@ -224,7 +227,14 @@ impl Sending {
         send_json(
             &mut connection.ws,
             12,
-            video_attributes(ssrc, video, rtx, self.camera.size, self.camera.fps),
+            video_attributes(
+                ssrc,
+                video,
+                rtx,
+                self.camera.size,
+                self.camera.fps,
+                self.camera.max_bitrate,
+            ),
         )
         .await
     }
@@ -242,7 +252,14 @@ impl Sending {
         send_json(
             &mut connection.ws,
             12,
-            video_attributes(ssrc, video, rtx, self.camera.size, self.camera.fps),
+            video_attributes(
+                ssrc,
+                video,
+                rtx,
+                self.camera.size,
+                self.camera.fps,
+                self.camera.max_bitrate,
+            ),
         )
         .await
     }
@@ -744,6 +761,22 @@ impl Receiving {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// This account's camera is announced as Discord's desktop client
+    /// announces its own: one video stream at the size, rate and bitrate
+    /// it films at, 2.5 Mbit/s at 720p and 30 a second.
+    #[test]
+    fn a_camera_is_announced_at_its_own_size_and_bitrate() {
+        let (_, camera) = camera(1280, 720, 30, 2500);
+        let said = video_attributes(1, 2, 3, camera.size, camera.fps, camera.max_bitrate);
+        assert_eq!(
+            said["streams"],
+            json!([{"type": "video", "rid": rtp::STREAM_RID, "ssrc": 2, "active": true,
+                    "quality": 100, "rtx_ssrc": 3, "max_bitrate": 2_500_000,
+                    "max_framerate": 30,
+                    "max_resolution": {"type": "fixed", "width": 1280, "height": 720}}])
+        );
+    }
 
     #[test]
     fn learns_cameras_from_op_12_and_forgets_stopped_ones() {
