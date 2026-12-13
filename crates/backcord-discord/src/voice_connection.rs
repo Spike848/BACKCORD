@@ -3,7 +3,11 @@
 //! with Discord's transport encryption; and DAVE for what's end-to-end
 //! encrypted. `call_connection.rs` and `stream_connection.rs` run the media.
 
-use std::{net::IpAddr, sync::Mutex, time::Duration};
+use std::{
+    net::IpAddr,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use anyhow::{Context, Result, anyhow, bail};
 use futures_util::{SinkExt, StreamExt};
@@ -287,6 +291,137 @@ fn binary(bytes: &[u8]) -> Result<(u64, Event)> {
     Ok((u64::from(u16::from_be_bytes(*number)), event))
 }
 
+/// The receive buffer a connection's socket asks for. Windows gives a UDP
+/// socket 64 KB, less than one 720p keyframe: a camera's frame comes as a
+/// burst of packets, and the more it moves the bigger the burst, so while
+/// the media loop was busy the end of one overflowed the buffer and was
+/// dropped before BACKCORD saw it. Those packets looked lost on the
+/// network, and the transport feedback telling the server so had it lower
+/// the camera's bitrate just when movement needed more.
+const RECEIVE_BUFFER: usize = 4 << 20;
+
+/// A datagram, and when the reader took it off the socket.
+pub(crate) struct Arrived {
+    pub data: Vec<u8>,
+    pub at: std::time::Instant,
+}
+
+/// A connection's datagrams, read on a thread of their own the moment they
+/// come, each with its arrival time. The media loop also encodes, decrypts
+/// and plays, and packets waiting for it were noted as arriving when it got
+/// to them: in transport feedback a busy moment looked like a queue
+/// growing on the network, and the server's delay-based estimate fell.
+pub(crate) struct Inbox {
+    arrived: tokio::sync::mpsc::UnboundedReceiver<std::io::Result<Arrived>>,
+}
+
+impl Inbox {
+    /// Hands `udp` to a reader thread, with a larger receive buffer: the
+    /// same socket back to send on, and what it reads. The thread stops
+    /// when the inbox goes.
+    pub(crate) async fn start(udp: UdpSocket) -> Result<(Arc<UdpSocket>, Self)> {
+        let udp = udp.into_std()?;
+        widen(&udp);
+        let (give, given) = tokio::sync::oneshot::channel();
+        let (arrive, arrived) = tokio::sync::mpsc::unbounded_channel();
+        std::thread::Builder::new()
+            .name("backcord-discord-udp".into())
+            .spawn(move || {
+                let runtime = match tokio::runtime::Builder::new_current_thread()
+                    .enable_io()
+                    .build()
+                {
+                    Ok(runtime) => runtime,
+                    Err(error) => {
+                        let _ = give.send(Err(error));
+                        return;
+                    }
+                };
+                runtime.block_on(async move {
+                    // Registered here, with this thread's reactor, which
+                    // keeps polling it however busy the media loop is;
+                    // the loop's sends on it are woken from here too.
+                    let udp = match UdpSocket::from_std(udp) {
+                        Ok(udp) => Arc::new(udp),
+                        Err(error) => {
+                            let _ = give.send(Err(error));
+                            return;
+                        }
+                    };
+                    if give.send(Ok(udp.clone())).is_ok() {
+                        read(&udp, &arrive).await;
+                    }
+                });
+            })?;
+        let udp = given.await.context("the voice socket's reader stopped")??;
+        Ok((udp, Self { arrived }))
+    }
+
+    /// The next datagram; an error ends the connection.
+    pub(crate) async fn recv(&mut self) -> std::io::Result<Arrived> {
+        match self.arrived.recv().await {
+            Some(arrived) => arrived,
+            None => Err(reader_gone()),
+        }
+    }
+
+    /// A datagram already read, if any.
+    pub(crate) fn try_recv(&mut self) -> Option<std::io::Result<Arrived>> {
+        match self.arrived.try_recv() {
+            Ok(arrived) => Some(arrived),
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty) => None,
+            Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => Some(Err(reader_gone())),
+        }
+    }
+}
+
+fn reader_gone() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::BrokenPipe,
+        "the voice socket's reader stopped",
+    )
+}
+
+/// Asks for [`RECEIVE_BUFFER`], and logs what the system gave.
+fn widen(udp: &std::net::UdpSocket) {
+    let socket = socket2::SockRef::from(udp);
+    let before = socket.recv_buffer_size().unwrap_or_default();
+    if let Err(error) = socket.set_recv_buffer_size(RECEIVE_BUFFER) {
+        tracing::warn!(%error, "couldn't enlarge the voice socket's receive buffer");
+    }
+    tracing::info!(
+        before_kb = before / 1024,
+        now_kb = socket.recv_buffer_size().unwrap_or_default() / 1024,
+        "the voice socket's receive buffer"
+    );
+}
+
+/// Reads `udp` until the inbox goes, or a receive fails for good.
+async fn read(
+    udp: &UdpSocket,
+    arrive: &tokio::sync::mpsc::UnboundedSender<std::io::Result<Arrived>>,
+) {
+    // Room for any datagram: Windows fails a receive that doesn't fit.
+    let mut buffer = vec![0u8; 2048];
+    loop {
+        tokio::select! {
+            () = arrive.closed() => return,
+            result = udp.recv(&mut buffer) => {
+                let at = std::time::Instant::now();
+                let arrived = match received(result) {
+                    Ok(Some(length)) => Ok(Arrived { data: buffer[..length].to_vec(), at }),
+                    Ok(None) => continue,
+                    Err(error) => Err(error),
+                };
+                let failed = arrived.is_err();
+                if arrive.send(arrived).is_err() || failed {
+                    return;
+                }
+            }
+        }
+    }
+}
+
 /// How long address discovery waits for an answer before it asks again,
 /// and how many times it asks. One lost packet, on the way there or back,
 /// no longer ends the connection; a voice server that never answers still
@@ -405,7 +540,9 @@ pub(crate) struct Identity {
 /// A connection after its handshake.
 pub(crate) struct Connection {
     pub ws: Socket,
-    pub udp: UdpSocket,
+    /// The socket to send on; what arrives comes through [`Self::inbox`].
+    pub udp: Arc<UdpSocket>,
+    pub inbox: Inbox,
     /// Voice Relay's pump, while the call goes through it.
     pub relay: Option<crate::mr1_relay::Relay>,
     pub transport: Transport,
@@ -574,6 +711,7 @@ impl Connection {
                 dave.recognise(user);
             }
         }
+        let (udp, inbox) = Inbox::start(udp).await?;
         send_out(&mut ws, dave.start(version)).await?;
         for event in dave_early {
             send_out(&mut ws, dave.handle(event)).await?;
@@ -588,6 +726,7 @@ impl Connection {
         Ok(Self {
             ws,
             udp,
+            inbox,
             relay,
             transport,
             dave,
@@ -816,6 +955,60 @@ mod tests {
         let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         udp.connect(server).await.unwrap();
         udp
+    }
+
+    /// What reaches a connection's socket comes through its inbox, timed
+    /// when it was read rather than when the media loop got to it; the
+    /// socket handed back still sends, with a larger receive buffer; and
+    /// the reader lets go of it when the inbox goes.
+    #[tokio::test]
+    async fn the_inbox_times_datagrams_as_they_come_off_the_socket() {
+        let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let udp = client(peer.local_addr().unwrap()).await;
+        let address = udp.local_addr().unwrap();
+        let before = socket2::SockRef::from(&udp).recv_buffer_size().unwrap();
+        let (udp, mut inbox) = Inbox::start(udp).await.unwrap();
+        let widened = socket2::SockRef::from(&*udp).recv_buffer_size().unwrap();
+        assert!(widened >= before, "{widened} < {before}");
+
+        let sent = std::time::Instant::now();
+        for datagram in [&b"one"[..], b"two", b"three"] {
+            peer.send_to(datagram, address).await.unwrap();
+        }
+        // The media loop is busy meanwhile.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let busy = std::time::Instant::now();
+        for datagram in [&b"one"[..], b"two", b"three"] {
+            let arrived = timeout(Duration::from_secs(5), inbox.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(arrived.data, datagram);
+            assert!(arrived.at >= sent);
+            assert!(
+                busy.duration_since(arrived.at) >= Duration::from_millis(150),
+                "timed when read, not when taken"
+            );
+        }
+        assert!(inbox.try_recv().is_none());
+
+        send(&udp, b"back").await.unwrap();
+        let mut answer = [0u8; 16];
+        let (length, from) = timeout(Duration::from_secs(5), peer.recv_from(&mut answer))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((&answer[..length], from), (&b"back"[..], address));
+
+        drop(inbox);
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while Arc::strong_count(&udp) > 1 {
+            assert!(
+                std::time::Instant::now() < until,
+                "the reader kept the socket"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     #[tokio::test]

@@ -515,11 +515,25 @@ fn decode(
     // What became of each camera's frames, logged every few seconds:
     // (came, out of sight, waiting for a keyframe, shown, failed).
     let mut counts: HashMap<u64, [u32; 5]> = HashMap::new();
+    // The longest one frame took to decode and show, by camera: past a
+    // frame's time at 30 a second the queue to this thread fills, and the
+    // frames that don't fit are dropped until a keyframe.
+    let mut slowest: HashMap<u64, Duration> = HashMap::new();
     let mut reported = Instant::now();
     loop {
         if reported.elapsed() >= REPORT_EVERY {
             reported = Instant::now();
             for (user, [came, hidden, waiting, shown, failed]) in counts.drain() {
+                let slowest_ms = slowest.remove(&user).unwrap_or_default().as_millis() as u64;
+                if slowest_ms >= SLOW_FRAME_MS {
+                    tracing::info!(
+                        user,
+                        came,
+                        shown,
+                        slowest_ms,
+                        "a camera's frames decode slowly"
+                    );
+                }
                 tracing::debug!(
                     user,
                     came,
@@ -527,6 +541,7 @@ fn decode(
                     waiting,
                     shown,
                     failed,
+                    slowest_ms,
                     "a camera's frames over the last 5 s"
                 );
             }
@@ -580,6 +595,7 @@ fn decode(
                 };
                 let bytes = frame.data.len();
                 let engine = decoder.engine();
+                let started = Instant::now();
                 match decoder.decode(&frame.data) {
                     Ok(Some(picture)) => {
                         let size = (picture.width, picture.height);
@@ -618,6 +634,9 @@ fn decode(
                             sink(&picture.i420(), turn, colours);
                             crate::video_in::camera_shown(&frame.user.to_string());
                         }
+                        let took = started.elapsed();
+                        let most = slowest.entry(frame.user).or_default();
+                        *most = (*most).max(took);
                     }
                     Ok(None) => {}
                     Err(error) => {
@@ -653,6 +672,9 @@ fn feed_size(feeds: &Mutex<HashMap<u64, Feed>>, user: u64) -> Option<(u32, u32)>
 
 /// How often what became of the cameras' frames is logged.
 const REPORT_EVERY: Duration = Duration::from_secs(5);
+/// A frame that took this long to decode and show, a frame's time at 30 a
+/// second, is logged.
+const SLOW_FRAME_MS: u64 = 33;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex

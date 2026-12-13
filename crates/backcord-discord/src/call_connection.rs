@@ -605,7 +605,6 @@ impl Media {
         // second each way; delaying them sent and played two thirds of that.
         ticks.set_missed_tick_behavior(MissedTickBehavior::Burst);
         let mut keepalive = tokio::time::interval(KEEPALIVE);
-        let mut datagram = vec![0u8; 2048];
         let result: Result<Ended> = async {
             // A new connection hears about the camera again, and what's
             // wanted of others'.
@@ -681,15 +680,11 @@ impl Media {
                         let started = std::time::Instant::now();
                         let mut read = 0;
                         while catches_up(read, started.elapsed()) {
-                            let result = connection.udp.try_recv(&mut datagram);
-                            if matches!(&result, Err(error) if error.kind() == std::io::ErrorKind::WouldBlock) {
+                            let Some(arrived) = connection.inbox.try_recv() else {
                                 break;
-                            }
-                            // An ICMP error from earlier passes, as in the
-                            // select's own receive.
-                            if let Some(length) = crate::voice_connection::received(result)? {
-                                self.receive(connection, &datagram[..length]).await?;
-                            }
+                            };
+                            let arrived = arrived?;
+                            self.receive(connection, &arrived.data, arrived.at).await?;
                             read += 1;
                         }
                         self.diagnostics.read(read, started.elapsed());
@@ -748,11 +743,10 @@ impl Media {
                         }
                         crate::timing::record("voice gateway message", turn.elapsed());
                     }
-                    length = connection.udp.recv(&mut datagram) => {
+                    arrived = connection.inbox.recv() => {
                         let turn = std::time::Instant::now();
-                        if let Some(length) = crate::voice_connection::received(length)? {
-                            self.receive(connection, &datagram[..length]).await?;
-                        }
+                        let arrived = arrived?;
+                        self.receive(connection, &arrived.data, arrived.at).await?;
                         crate::timing::record("receive packet", turn.elapsed());
                     }
                 }
@@ -1007,8 +1001,14 @@ impl Media {
 
     /// Queues a received Opus packet for its speaker, hands a camera's
     /// packet on, and reads RTCP about this account's packets: their loss,
-    /// and what the camera's viewers ask of it.
-    async fn receive(&mut self, connection: &mut Connection, datagram: &[u8]) -> Result<()> {
+    /// and what the camera's viewers ask of it. `at` is when it came off
+    /// the socket.
+    async fn receive(
+        &mut self,
+        connection: &mut Connection,
+        datagram: &[u8],
+        at: std::time::Instant,
+    ) -> Result<()> {
         if rtp::is_rtcp(datagram) {
             let Some(rtcp) = connection.transport.open(datagram, rtp::RTCP_CLEAR) else {
                 self.tally.undecryptable += 1;
@@ -1034,14 +1034,14 @@ impl Media {
             return Ok(());
         };
         if let Some(sequence) = rtp::received_transport_sequence(&plain) {
-            self.receipts.arrived(sequence, std::time::Instant::now());
+            self.receipts.arrived(sequence, at);
             self.receipts_media = u32::from_be_bytes([plain[8], plain[9], plain[10], plain[11]]);
         }
         let Some(packet) = rtp::parse(&plain) else {
             return Ok(());
         };
         if packet.payload_type != rtp::OPUS {
-            self.watching.receive(connection, &packet).await?;
+            self.watching.receive(connection, &packet, at).await?;
             return Ok(());
         }
         // DAVE keys each sender's frames by who they are, which only the

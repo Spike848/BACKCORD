@@ -537,6 +537,20 @@ estimate this end's downlink from. A Go Live viewer sends the same
 feedback. The call logs "telling the voice server what arrives" with
 the first message.
 
+What arrives is read on a thread of its own (`voice_connection::Inbox`),
+each datagram timed as it comes off the socket, whose receive buffer asks
+for 4 MB rather than Windows' 64 KB. The media loop also encodes, decrypts
+and plays: a camera's frame comes as a burst of packets, bigger the more
+it moves, and while the loop was busy the end of one overflowed the
+buffer, and packets waiting for it were timed late. Both told the server
+of a congested downlink exactly when movement needed more bitrate. A gap
+in a camera's numbering is asked for again (NACK) when the packet after it
+arrives, not at the next 20 ms tick; the frame waits for the resend up to
+300 ms and is never decoded with a hole. Each camera's 5-second report,
+with its kbit/s and largest frame, is logged at the info level when
+packets went missing or were dropped, and the decoding thread logs a frame
+that took longer than 33 ms.
+
 Not confirmed anywhere public: the quality 50 layer's size and bitrate, the
 quality ladder op 15 maps to, and the playout delay Discord's clients send.
 

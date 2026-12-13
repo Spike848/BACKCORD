@@ -911,7 +911,6 @@ async fn sending(
     let mut heartbeat = tokio::time::interval_at(Instant::now() + interval, interval);
     // What dropped the voice gateway, which is then resumed.
     let mut dropped: Option<anyhow::Error> = None;
-    let mut datagram = vec![0u8; 1500];
     // For RTCP sender reports: packets and payload bytes sent so far.
     let (mut packets, mut octets) = (0u32, 0u32);
     let mut reported = Instant::now() - SENDER_REPORTS;
@@ -1108,11 +1107,9 @@ async fn sending(
                     crate::voice_connection::send(&connection.udp, &report).await?;
                 }
             }
-            received = connection.udp.recv(&mut datagram) => {
-                let Some(length) = crate::voice_connection::received(received)? else {
-                    continue;
-                };
-                let packet = &datagram[..length];
+            arrived = connection.inbox.recv() => {
+                let arrived = arrived?;
+                let packet = &arrived.data[..];
                 if !rtp::is_rtcp(packet) {
                     sent.rtp_back += 1;
                     continue;
@@ -1458,7 +1455,6 @@ pub(crate) async fn idle_view(
     let interval = connection.interval;
     let mut heartbeat = tokio::time::interval_at(Instant::now() + interval, interval);
     let mut keepalive = tokio::time::interval(Duration::from_secs(5));
-    let mut datagram = vec![0u8; 2048];
     loop {
         tokio::select! {
             _ = &mut stopped => {
@@ -1478,8 +1474,8 @@ pub(crate) async fn idle_view(
                     send_json(&mut connection.ws, 15, json!({"any": 0})).await?;
                 }
             }
-            length = connection.udp.recv(&mut datagram) => {
-                crate::voice_connection::received(length)?;
+            arrived = connection.inbox.recv() => {
+                arrived?;
             }
         }
     }
@@ -1529,7 +1525,6 @@ async fn receiving(
     // The streamer's last sender report, as its NTP time's middle and when
     // it came, which receiver reports echo for the round trip.
     let mut last_report: Option<(u32, std::time::Instant)> = None;
-    let mut datagram = vec![0u8; 2048];
     let mut received = Received::default();
     let mut inbound = crate::inbound::Inbound::default();
     let mut log = tokio::time::interval_at(Instant::now() + LOG_EVERY, LOG_EVERY);
@@ -1635,11 +1630,9 @@ async fn receiving(
                     crate::voice_connection::send(&connection.udp, &request).await?;
                 }
             }
-            length = connection.udp.recv(&mut datagram) => {
-                let Some(length) = crate::voice_connection::received(length)? else {
-                    continue;
-                };
-                let packet = &datagram[..length];
+            arrived = connection.inbox.recv() => {
+                let arrived = arrived?;
+                let packet = &arrived.data[..];
                 received.packets += 1;
                 if rtp::is_rtcp(packet) {
                     received.rtcp += 1;
@@ -1660,7 +1653,7 @@ async fn receiving(
                     continue;
                 };
                 if let Some(sequence) = rtp::received_transport_sequence(&plain) {
-                    receipts.arrived(sequence, std::time::Instant::now());
+                    receipts.arrived(sequence, arrived.at);
                     receipts_media = u32::from_be_bytes([plain[8], plain[9], plain[10], plain[11]]);
                 }
                 let Some(packet) = rtp::parse(&plain) else {
@@ -1713,9 +1706,8 @@ async fn receiving(
                 if video.assembler.codec() != codec {
                     video.assembler = Assembler::new(codec);
                 }
-                let now = std::time::Instant::now();
-                inbound.packet(now, held.timestamp, held.payload.len(), resent);
-                match video.reorder.insert(held, now) {
+                inbound.packet(arrived.at, held.timestamp, held.payload.len(), resent);
+                match video.reorder.insert(held, arrived.at) {
                     rtp::Arrival::New if !resent => {}
                     rtp::Arrival::New | rtp::Arrival::Recovered if resent => received.recovered += 1,
                     rtp::Arrival::New | rtp::Arrival::Recovered => received.reordered += 1,

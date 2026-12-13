@@ -646,6 +646,7 @@ dependencies = [
  "serde_json",
  "serenity-voice-model",
  "sha2 0.10.9",
+ "socket2",
  "sysinfo",
  "tempfile",
  "tokio",

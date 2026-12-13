@@ -538,11 +538,28 @@ struct Incoming {
 #[derive(Default)]
 struct Counts {
     packets: u32,
+    /// Payload bytes, for the bitrate the sender's encoder gives.
+    bytes: u64,
     frames: u32,
+    /// The largest frame, in bytes.
+    largest: usize,
     keyframes: u32,
     undecryptable: u32,
     behind: u32,
     keyframes_asked: u32,
+    /// Missing packets asked for again, those that came, and those given
+    /// up on.
+    nacked: u32,
+    recovered: u32,
+    given_up: u64,
+}
+
+impl Counts {
+    /// Something went missing or was dropped: the report is worth a line in
+    /// the log at the info level, as a calm one isn't.
+    fn troubled(&self) -> bool {
+        self.nacked > 0 || self.given_up > 0 || self.behind > 0 || self.undecryptable > 0
+    }
 }
 
 /// How often what came of each camera is logged.
@@ -733,11 +750,16 @@ impl Receiving {
         Ok(())
     }
 
-    /// Takes a received video packet, if it's a camera's.
+    /// Takes a received video packet, if it's a camera's, which came off
+    /// the socket `at`. A packet that shows others missing asks for them
+    /// at once, as libwebrtc's receiver does, rather than at the next tick:
+    /// the frame waiting on them is shown sooner, and a resend that comes
+    /// in time keeps the decoder from waiting for a keyframe.
     pub async fn receive(
         &mut self,
-        connection: &Connection,
+        connection: &mut Connection,
         packet: &rtp::Packet<'_>,
+        at: std::time::Instant,
     ) -> Result<bool> {
         // The camera whose retransmissions come on this SSRC, if any.
         let resent_of = self
@@ -772,12 +794,16 @@ impl Receiving {
         {
             incoming.assembler = Some(Assembler::new(codec));
         }
+        let ssrc = held.ssrc;
         incoming.counts.packets += 1;
-        let now = std::time::Instant::now();
+        incoming.counts.bytes += held.payload.len() as u64;
         incoming
             .inbound
-            .packet(now, held.timestamp, held.payload.len(), resent);
-        incoming.reorder.insert(held, now);
+            .packet(at, held.timestamp, held.payload.len(), resent);
+        if incoming.reorder.insert(held, at) == rtp::Arrival::Recovered {
+            incoming.counts.recovered += 1;
+        }
+        ask_missing(connection, ssrc, incoming, std::time::Instant::now()).await?;
         Ok(true)
     }
 
@@ -792,20 +818,38 @@ impl Receiving {
                 if !incoming.wanted && counts.packets == 0 {
                     continue;
                 }
-                tracing::debug!(
-                    user = incoming.user,
-                    ssrc,
-                    wanted = incoming.wanted,
-                    awaiting_key = incoming.awaiting_key,
-                    packets = counts.packets,
-                    frames = counts.frames,
-                    keyframes = counts.keyframes,
-                    undecryptable = counts.undecryptable,
-                    behind = counts.behind,
-                    keyframes_asked = counts.keyframes_asked,
-                    unreadable = ?connection.dave.unreadable.as_deref(),
-                    "a camera over the last 5 s"
-                );
+                // The bitrate and the largest frame tell what the sender's
+                // encoder gives; the rest, what was lost on the way.
+                let kbps = counts.bytes * 8 / REPORT_EVERY.as_millis() as u64;
+                macro_rules! report {
+                    ($level:expr) => {
+                        tracing::event!(
+                            $level,
+                            user = incoming.user,
+                            ssrc,
+                            wanted = incoming.wanted,
+                            awaiting_key = incoming.awaiting_key,
+                            packets = counts.packets,
+                            kbps,
+                            frames = counts.frames,
+                            largest_kb = counts.largest / 1024,
+                            keyframes = counts.keyframes,
+                            nacked = counts.nacked,
+                            recovered = counts.recovered,
+                            given_up = counts.given_up,
+                            undecryptable = counts.undecryptable,
+                            behind = counts.behind,
+                            keyframes_asked = counts.keyframes_asked,
+                            unreadable = ?connection.dave.unreadable.as_deref(),
+                            "a camera over the last 5 s"
+                        )
+                    };
+                }
+                if counts.troubled() {
+                    report!(tracing::Level::INFO);
+                } else {
+                    report!(tracing::Level::DEBUG);
+                }
             }
         }
         let mut want_again = false;
@@ -834,6 +878,7 @@ impl Receiving {
             let mut lost = self.keyframes.take(incoming.user) && incoming.wanted;
             let (ready, skipped) = incoming.reorder.ready(now);
             incoming.inbound.lost += skipped;
+            incoming.counts.given_up += skipped;
             for held in ready {
                 // It rides on a frame's last packet, so it's known by the
                 // time the frame is whole.
@@ -845,6 +890,7 @@ impl Receiving {
                 incoming.inbound.dropped += u64::from(pushed.lost);
                 let Some(frame) = pushed.frame else { continue };
                 incoming.counts.frames += 1;
+                incoming.counts.largest = incoming.counts.largest.max(frame.data.len());
                 incoming.inbound.frame(frame.keyframe);
                 if frame.keyframe {
                     incoming.counts.keyframes += 1;
@@ -876,14 +922,7 @@ impl Receiving {
                     lost = true;
                 }
             }
-            let missing = incoming.reorder.to_ask(now);
-            if !missing.is_empty() {
-                incoming.inbound.nacks += 1;
-                incoming.inbound.nacked += missing.len() as u64;
-                let mut request = rtp::nack(connection.ssrc, ssrc, &missing);
-                connection.transport.seal(&mut request, rtp::RTCP_CLEAR)?;
-                crate::voice_connection::send(&connection.udp, &request).await?;
-            }
+            ask_missing(connection, ssrc, incoming, now).await?;
             // Until the first keyframe comes, it's asked for again.
             let first = incoming.wanted
                 && incoming.awaiting_key
@@ -925,6 +964,27 @@ impl Receiving {
         }
         Ok(())
     }
+}
+
+/// Asks again for the packets of `incoming`, on `ssrc`, that are missing
+/// now (NACK).
+async fn ask_missing(
+    connection: &mut Connection,
+    ssrc: u32,
+    incoming: &mut Incoming,
+    now: std::time::Instant,
+) -> Result<()> {
+    let missing = incoming.reorder.to_ask(now);
+    if missing.is_empty() {
+        return Ok(());
+    }
+    incoming.counts.nacked += missing.len() as u32;
+    incoming.inbound.nacks += 1;
+    incoming.inbound.nacked += missing.len() as u64;
+    let mut request = rtp::nack(connection.ssrc, ssrc, &missing);
+    connection.transport.seal(&mut request, rtp::RTCP_CLEAR)?;
+    crate::voice_connection::send(&connection.udp, &request).await?;
+    Ok(())
 }
 
 #[cfg(test)]
