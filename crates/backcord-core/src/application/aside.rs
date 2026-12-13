@@ -123,6 +123,16 @@ impl AppState {
         }
     }
 
+    /// The room of the composer an action names: the thread's beside, when
+    /// `aside`, else the selected room's.
+    pub fn composer_room(&self, aside: bool) -> Option<String> {
+        if aside {
+            self.aside.as_ref().map(|aside| aside.room.clone())
+        } else {
+            self.selected.clone()
+        }
+    }
+
     /// Whether the composer of a room on screen can send what it holds.
     pub fn can_send_in(&self, room: &str) -> bool {
         let draft = self.drafts.get(room).map_or("", String::as_str);

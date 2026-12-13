@@ -150,21 +150,15 @@ impl<'a> Stage<'a> {
         Some(self.before() + at)
     }
 
-    /// Where `focus` is: a stream without a tile of its own shows in its
-    /// streamer's.
+    /// Where `focus` is: every stream of another has a tile of its own.
     pub fn slot(&self, focus: &Focus) -> Option<usize> {
         match focus {
             Focus::OwnScreen => self.sharing.then_some(0),
             Focus::Person(id) => self.person_slot(self.index(id)?),
             Focus::Stream(id) => {
                 let person = self.index(id)?;
-                match self.streams().position(|stream| stream == person) {
-                    Some(stream) => Some(usize::from(self.sharing) + stream),
-                    None => (self.participants[person].streaming
-                        && !self.participants[person].local)
-                        .then(|| self.person_slot(person))
-                        .flatten(),
-                }
+                let stream = self.streams().position(|stream| stream == person)?;
+                Some(usize::from(self.sharing) + stream)
             }
         }
     }
@@ -412,20 +406,15 @@ pub fn shown_at(bounds: Rectangle, scrolled: f32, height: f32, scale: f32) -> Op
         .then(|| (pixels(bounds.width), pixels(bounds.height)))
 }
 
-/// How someone shows in their tile: what they're doing, or what's wrong.
-pub fn status(person: &Participant) -> &str {
+/// What's wrong with someone, as their tile notes it: their problem, or
+/// a lost connection; nothing while all is well.
+pub fn problem(person: &Participant) -> Option<&str> {
     if let Some(problem) = &person.problem {
-        problem
+        Some(problem)
     } else if !person.connected {
-        backcord_iced_kit::i18n::tr("Connection lost")
-    } else if person.deafened {
-        "Deafened"
-    } else if person.muted {
-        "Muted"
-    } else if person.speaking {
-        "Speaking"
+        Some(backcord_iced_kit::i18n::tr("Connection lost"))
     } else {
-        backcord_iced_kit::i18n::tr("Listening")
+        None
     }
 }
 

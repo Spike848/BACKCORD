@@ -224,15 +224,7 @@ pub fn endpoint(id: Option<&str>, output: bool) -> String {
     let Ok(device) = device(id, flow).or_else(|_| device(None, flow)) else {
         return String::new();
     };
-    // SAFETY: GetId lends a string the caller frees.
-    unsafe {
-        let Ok(name) = device.GetId() else {
-            return String::new();
-        };
-        let id = name.to_string().unwrap_or_default();
-        windows::Win32::System::Com::CoTaskMemFree(Some(name.0 as *const _));
-        id
-    }
+    endpoint_id(&device).unwrap_or_default()
 }
 
 fn wave_format(format: Format) -> WAVEFORMATEXTENSIBLE {
@@ -1290,7 +1282,13 @@ mod others {
                 let length = entry.szExeFile.iter().position(|&unit| unit == 0);
                 let name = String::from_utf16_lossy(&entry.szExeFile[..length.unwrap_or(260)]);
                 let name = match name.len().checked_sub(4) {
-                    Some(stem) if name[stem..].eq_ignore_ascii_case(".exe") => {
+                    // By byte, so a name ending in a wider character is
+                    // left as it is rather than cut inside it.
+                    Some(stem)
+                        if name
+                            .get(stem..)
+                            .is_some_and(|end| end.eq_ignore_ascii_case(".exe")) =>
+                    {
                         name[..stem].to_string()
                     }
                     _ => name,

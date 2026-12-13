@@ -696,6 +696,11 @@ impl OpenChannel {
             .or_else(|| self.latest.as_ref()?.messages.get(&order))
     }
 
+    /// The loaded message a timeline item of Discord's is.
+    fn sent_message(&self, item: &str) -> Option<&Message> {
+        sent_id(item).and_then(|id| self.message(id.parse().unwrap_or_default()))
+    }
+
     /// Applies a gateway event; returns whether the shown messages changed.
     pub fn live(&mut self, event: &Live) -> bool {
         if let Live::Deleted { channel, id } = event
@@ -1279,9 +1284,7 @@ impl OpenChannel {
         key: &str,
         burst: bool,
     ) {
-        let Some(message) =
-            sent_id(item).and_then(|id| self.message(id.parse().unwrap_or_default()))
-        else {
+        let Some(message) = self.sent_message(item) else {
             return;
         };
         // A custom emoji picked comes as `name:id`, which a reaction shown has
@@ -1335,9 +1338,7 @@ impl OpenChannel {
         key: &str,
         user: String,
     ) {
-        let Some(message) =
-            sent_id(item).and_then(|id| self.message(id.parse().unwrap_or_default()))
-        else {
+        let Some(message) = self.sent_message(item) else {
             return;
         };
         let Some(emoji) = message
@@ -1369,9 +1370,7 @@ impl OpenChannel {
         item: &str,
         key: Option<&str>,
     ) {
-        let Some(message) =
-            sent_id(item).and_then(|id| self.message(id.parse().unwrap_or_default()))
-        else {
+        let Some(message) = self.sent_message(item) else {
             return;
         };
         let emoji = match key {
@@ -1402,9 +1401,7 @@ impl OpenChannel {
 
     /// Removes `item`'s embeds for everyone.
     pub fn suppress_embeds(&self, discord: &Discord, done: &UnboundedSender<Done>, item: &str) {
-        let Some(message) =
-            sent_id(item).and_then(|id| self.message(id.parse().unwrap_or_default()))
-        else {
+        let Some(message) = self.sent_message(item) else {
             return;
         };
         let (discord, done) = (discord.clone(), done.clone());
@@ -1435,15 +1432,13 @@ impl OpenChannel {
         after: Option<String>,
         limit: u32,
     ) {
-        let emoji = sent_id(&item)
-            .and_then(|id| self.message(id.parse().unwrap_or_default()))
-            .and_then(|message| {
-                let reaction = message
-                    .reactions
-                    .iter()
-                    .find(|reaction| reaction.key == key)?;
-                Some((message.id.clone(), reaction.emoji.clone()))
-            });
+        let emoji = self.sent_message(&item).and_then(|message| {
+            let reaction = message
+                .reactions
+                .iter()
+                .find(|reaction| reaction.key == key)?;
+            Some((message.id.clone(), reaction.emoji.clone()))
+        });
         let room = self.room.clone();
         let Some((id, emoji)) = emoji else {
             let _ = events.send(Event::Reactors {
@@ -1568,8 +1563,7 @@ impl OpenChannel {
 
     /// The loaded message `item` names, when it has a poll.
     fn poll_message(&self, item: &str) -> Option<&Message> {
-        sent_id(item)
-            .and_then(|id| self.message(id.parse().unwrap_or_default()))
+        self.sent_message(item)
             .filter(|message| message.poll.is_some())
     }
 
@@ -1792,8 +1786,7 @@ impl OpenChannel {
         item: &str,
         index: usize,
     ) -> Option<&backcord_discord::message::Attachment> {
-        sent_id(item)
-            .and_then(|id| self.message(id.parse().unwrap_or_default()))
+        self.sent_message(item)
             .and_then(|message| message.attachments.get(index))
     }
 
@@ -1821,12 +1814,7 @@ impl OpenChannel {
         };
         let (discord, done) = (discord.clone(), done.clone());
         tokio::spawn(async move {
-            let result = match discord.download_now(&url, MAX_SAVE_BYTES).await {
-                Ok(data) => tokio::fs::write(&path, data)
-                    .await
-                    .map_err(|_| "Could not write the file. Choose another folder."),
-                Err(_) => Err("Could not download the file from Discord. Try again."),
-            };
+            let result = download_to(&discord, &url, &path).await;
             let _ = done.send(Done::Saved { room, name, result });
         });
     }
@@ -2781,7 +2769,9 @@ async fn send_once(
 
 /// Files to add to a message, read as a new message's are: each under the
 /// name it goes by, a spoiler's marked, with its description.
-async fn read_files(files: &[OutgoingFile]) -> Result<Vec<backcord_discord::api::NewFile>, String> {
+pub(super) async fn read_files(
+    files: &[OutgoingFile],
+) -> Result<Vec<backcord_discord::api::NewFile>, String> {
     let mut read = Vec::with_capacity(files.len());
     for file in files {
         let own = file
@@ -2801,6 +2791,22 @@ async fn read_files(files: &[OutgoingFile]) -> Result<Vec<backcord_discord::api:
         });
     }
     Ok(read)
+}
+
+/// Downloads the file at `url` from Discord into `path`, as Save does:
+/// at most [`MAX_SAVE_BYTES`], with what went wrong said as the person
+/// reads it.
+pub(super) async fn download_to(
+    discord: &Discord,
+    url: &str,
+    path: &std::path::Path,
+) -> Result<(), &'static str> {
+    match discord.download_now(url, MAX_SAVE_BYTES).await {
+        Ok(data) => tokio::fs::write(path, data)
+            .await
+            .map_err(|_| "Could not write the file. Choose another folder."),
+        Err(_) => Err("Could not download the file from Discord. Try again."),
+    }
 }
 
 pub(super) fn upload_name(name: &str, spoiler: bool) -> String {

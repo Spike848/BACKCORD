@@ -65,11 +65,10 @@ pub(crate) struct Filming {
 impl Filming {
     /// Sends a camera to the call, once [`Self::open`] has opened one.
     pub fn start(call: &mut Call, quality: CameraQuality) -> Self {
-        let (width, height, fps) = quality.size();
         Self {
             feed: Feed::new(),
             camera: None,
-            sender: Arc::new(call.film(width, height, fps)),
+            sender: Self::sender(call, quality),
             quality,
             started: Instant::now(),
         }
@@ -84,10 +83,15 @@ impl Filming {
         quality: CameraQuality,
         id: Option<&str>,
     ) -> impl Future<Output = Result<Camera>> + use<> {
-        let (width, height, fps) = quality.size();
         self.quality = quality;
-        self.sender = Arc::new(call.film(width, height, fps));
+        self.sender = Self::sender(call, quality);
         self.open(id)
+    }
+
+    /// Tells the call it films at `quality`, for the pictures to go to.
+    fn sender(call: &mut Call, quality: CameraQuality) -> Arc<CameraSender> {
+        let (width, height, fps) = quality.size();
+        Arc::new(call.film(width, height, fps))
     }
 
     /// Opens the camera `id`, or the first, off the call's loop, once the
@@ -130,12 +134,13 @@ impl Filming {
                 .as_ref()
                 .is_none_or(|encoder| encoder.size() != size);
             if fresh {
+                let fps = quality.size().2;
                 encoder = Encoder::new(
                     SEND_CODEC,
                     size.0,
                     size.1,
-                    quality.size().2,
-                    CameraQuality::bitrate(size.0, size.1, quality.size().2),
+                    fps,
+                    CameraQuality::bitrate(size.0, size.1, fps),
                     Effort::Light,
                     false,
                     // camera.cc converts with BT.601's colours.
@@ -369,7 +374,7 @@ fn decode(
                     // keeps frames of its own.
                     match Decoder::with_threads(frame.codec, 1) {
                         Ok(decoder) => {
-                            let sink = Box::new(feed.turning_sink(false));
+                            let sink = Box::new(feed.turning_sink());
                             decoders.insert(frame.user, (decoder, feed, sink));
                         }
                         Err(error) => {
@@ -500,7 +505,7 @@ mod tests {
         let feed = Feed::new();
         // A 400 by 225 point tile at a scale of 1.5.
         feed.show_at(Some((600, 338)));
-        let mut sink = feed.turning_sink(false);
+        let mut sink = feed.turning_sink();
         // 8 by 4, sent on its side: upright it's 4 by 8.
         let (y, u, v) = ([128u8; 32], [128u8; 8], [128u8; 8]);
         let picture = I420 {

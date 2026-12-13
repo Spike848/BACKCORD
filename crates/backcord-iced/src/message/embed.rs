@@ -90,6 +90,17 @@ pub(super) fn embed<'a>(
         + crate::piece::PartNo::try_from(place * 16)
             .unwrap_or(0)
             .min(EMBED_PARTS - 16);
+    // Each body (the description, each field's name and value) numbers its
+    // parts on from the one before, so selecting in one highlights none of
+    // the others; past the embed's 16 the rest share its last.
+    let next = std::cell::Cell::new(first);
+    let numbered = |body: &crate::markdown::Body| {
+        let at = next.get().min(first + 15);
+        let count =
+            crate::piece::PartNo::try_from(body.parts.len()).unwrap_or(crate::piece::PartNo::MAX);
+        next.set(next.get().saturating_add(count));
+        at
+    };
     let mut card = column![].spacing(8).width(Length::Fill);
     if !embed.provider.is_empty() {
         card = card.push(
@@ -131,7 +142,12 @@ pub(super) fn embed<'a>(
         );
     }
     if !laid.description.parts.is_empty() && !embed.description.is_empty() {
-        card = card.push(ctx.body_view(&laid.description, index, first, small(14.0, theme.text)));
+        card = card.push(ctx.body_view(
+            &laid.description,
+            index,
+            numbered(&laid.description),
+            small(14.0, theme.text),
+        ));
     }
     // Inline fields share a row, up to three; others have one each.
     let mut fields = column![].spacing(8);
@@ -139,8 +155,8 @@ pub(super) fn embed<'a>(
     let mut in_row = 0;
     for ((name, value), field) in laid.fields.iter().zip(&embed.fields) {
         let cell = column![
-            ctx.body_view(name, index, first, small(14.0, theme.text)),
-            ctx.body_view(value, index, first, small(14.0, theme.text)),
+            ctx.body_view(name, index, numbered(name), small(14.0, theme.text)),
+            ctx.body_view(value, index, numbered(value), small(14.0, theme.text)),
         ]
         .spacing(2)
         .width(Length::Fill);
@@ -214,42 +230,27 @@ pub(super) fn embed<'a>(
             ctx, index, message, at, shot,
         ));
     }
-    // Discord's dark card has a 1px line round it, in a step above its
-    // ground, that its bar covers on the left.
-    let (bar_ink, ground, line) = (
-        embed.color.map_or(theme.edge, hex),
-        crate::mq10::glass_card(theme, theme.sidebar),
-        None,
-    );
+    let bar_ink = embed.color.map_or(theme.edge, hex);
+    let ground = crate::mq10::glass_card(theme, theme.sidebar);
     // Under Black Glass the card's glass is laid once, not again round it.
     let edge_ground = if crate::mq10::is_glass(theme) {
         Color::TRANSPARENT
     } else {
         ground
     };
-    let inset = if line.is_some() { 1.0 } else { 0.0 };
-    let body = container(
-        container(beside)
-            .padding(Padding {
-                top: 10.0,
-                bottom: 16.0,
-                left: 12.0,
-                right: 16.0,
-            })
-            .style(move |_| rounded(ground, 0)),
-    )
-    .padding(Padding {
-        top: inset,
-        bottom: inset,
-        right: inset,
-        left: 0.0,
-    });
+    let body = container(beside)
+        .padding(Padding {
+            top: 10.0,
+            bottom: 16.0,
+            left: 12.0,
+            right: 16.0,
+        })
+        .style(move |_| rounded(ground, 0));
     let shown = row![controls::bar(bar_ink, EMBED_BAR, Length::Fill), body].height(Length::Shrink);
-    let edge = line.unwrap_or(edge_ground);
     let card: Element<'a, Message> = container(shown)
         .max_width(EMBED_WIDTH)
         .clip(true)
-        .style(move |_| rounded(edge, 4))
+        .style(move |_| rounded(edge_ground, 4))
         .into();
     // The author, or a moderator, may remove its embeds: an X at its top
     // right while the pointer is on it, as in Discord.

@@ -288,22 +288,11 @@ impl<'a> Page<'a> {
             .folder()
             .map(|folder| folder.display().to_string())
             .unwrap_or_default();
-        let keys = self
-            .cx
-            .layout
-            .keybinds
-            .iter()
-            .find(|binding| binding.action == keybinds::Action::SaveClip)
-            .and_then(|binding| binding.keys.as_ref())
-            .map(|keys| keys.name());
-        let shot_keys = self
-            .cx
-            .layout
-            .keybinds
-            .iter()
-            .find(|binding| binding.action == keybinds::Action::SaveScreenshot)
-            .and_then(|binding| binding.keys.as_ref())
-            .map(|keys| keys.name());
+        // The keybinds that work: a disabled one's keys do nothing.
+        let keys =
+            crate::clips::keybind(self.cx).map(|keys| crate::settings::keybinds::shown_keys(&keys));
+        let shot_keys = crate::clips::screenshot_keybind(self.cx)
+            .map(|keys| crate::settings::keybinds::shown_keys(&keys));
         let mode = usize::from(prefs.enabled) + usize::from(prefs.enabled && prefs.auto);
         let modes = [tr("Clips Off"), tr("Manual"), tr("Auto & Manual")];
         let mode_help = match (mode, &keys) {

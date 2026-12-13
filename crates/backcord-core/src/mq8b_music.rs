@@ -88,6 +88,14 @@ pub fn envelope(at: usize, fade: usize, stopped_at: Option<usize>) -> f32 {
     rising.min(falling)
 }
 
+/// The frame a song of `frames` starts at, `start` seconds in: the
+/// beginning when that's at or past its end.
+#[cfg(any(feature = "discord", test))]
+fn start_frame(start: f32, frames: usize) -> usize {
+    let first = (start.max(0.0) * crate::audio_io::RATE as f32) as usize;
+    if first >= frames { 0 } else { first }
+}
+
 #[cfg(feature = "discord")]
 fn play(
     samples: &[i16],
@@ -100,7 +108,9 @@ fn play(
     let mut output = Output::<i16>::open_or_default(speaker, "Profile Music", RATE, 2, None)
         .context("could not open the speakers")?;
     let frames = samples.len() / 2;
-    let first = ((settings.start.max(0.0) * RATE as f32) as usize).min(frames.saturating_sub(1));
+    // A start at or past the song's end plays it from the beginning, rather
+    // than its last frame over and over.
+    let first = start_frame(settings.start, frames);
     let fade = (settings.fade.clamp(0.0, 30.0) * RATE as f32) as usize;
     let mut chunk = vec![0i16; RATE as usize / 50 * 2];
     // Frames played since it began, and where it began stopping.
@@ -145,6 +155,15 @@ fn play(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_start_past_the_end_plays_from_the_beginning() {
+        let frames = 48_000 * 3;
+        assert_eq!(start_frame(1.0, frames), 48_000);
+        assert_eq!(start_frame(-2.0, frames), 0);
+        assert_eq!(start_frame(3.0, frames), 0, "at its end");
+        assert_eq!(start_frame(99.0, frames), 0, "past its end");
+    }
 
     #[test]
     fn it_fades_in_and_out() {

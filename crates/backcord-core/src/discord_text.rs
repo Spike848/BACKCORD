@@ -628,11 +628,16 @@ impl Chat {
                 if !online && self.online {
                     self.channels.missed();
                 }
-                if online
-                    && !self.online
-                    && let Some(channel) = &mut self.channels.open
-                {
-                    channel.refresh(&self.discord, &self.done);
+                // The thread open beside it missed them too.
+                if online && !self.online {
+                    for channel in self
+                        .channels
+                        .open
+                        .iter_mut()
+                        .chain(&mut self.channels.aside)
+                    {
+                        channel.refresh(&self.discord, &self.done);
+                    }
                 }
                 // Bot Accounts: a bot has no quests.
                 let bot = backcord_discord::botlogin::active();

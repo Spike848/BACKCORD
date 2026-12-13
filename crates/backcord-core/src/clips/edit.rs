@@ -99,10 +99,10 @@ impl Clip {
             .collect()
     }
 
-    /// Whether the pictures can be drawn on: not AV1, which this can't
-    /// decode from a file.
+    /// Whether the pictures can be drawn on: every codec a clip is saved
+    /// in decodes from the file.
     pub fn can_redraw(&self) -> bool {
-        self.movie.shape.codec != Codec::Av1
+        true
     }
 
     /// The first picture that is shown at or after `ms`, and the
@@ -136,14 +136,12 @@ impl Clip {
         let mut decoder = crate::decode::Decoder::with_threads(self.movie.shape.codec, 1)?;
         let (width, height) = self.size();
         let colours = crate::encode::Colours::of_stream(height);
-        let (mut rgba, mut scratch) = (vec![0u8; width as usize * height as usize * 4], vec![]);
+        let mut rgba = vec![0u8; width as usize * height as usize * 4];
         let mut got = false;
         for index in key..=shown {
             let data = self.decodable(index)?;
             if let Some(picture) = decoder.decode(&data)? {
-                picture
-                    .i420()
-                    .to_rgba_as(&mut scratch, &mut rgba, width, height, colours);
+                picture.i420().to_rgba_as(&mut rgba, width, height, colours);
                 got = true;
             }
         }
@@ -172,8 +170,8 @@ impl Clip {
         let length_size = match self.movie.shape.codec {
             Codec::H264 => usize::from(self.movie.config.get(12).map_or(3, |byte| byte & 3)) + 1,
             Codec::H265 => usize::from(self.movie.config.get(29).map_or(3, |byte| byte & 3)) + 1,
-            Codec::Vp8 => return Ok(data.to_vec()),
-            Codec::Av1 => bail!("BACKCORD can't draw on an AV1 clip"),
+            // AV1's OBUs are kept with their sizes, as dav1d takes them.
+            Codec::Vp8 | Codec::Av1 => return Ok(data.to_vec()),
         };
         let mut out = Vec::with_capacity(data.len() + 16);
         let mut rest = data;
@@ -209,11 +207,10 @@ impl Clip {
         if stop <= key {
             bail!("The clip has nothing between its start and end");
         }
-        let Some(folder) = to.parent() else {
+        // write_with makes the folder.
+        if to.parent().is_none() {
             bail!("No folder to save in");
-        };
-        std::fs::create_dir_all(folder)
-            .with_context(|| format!("could not make {}", folder.display()))?;
+        }
         super::write_with(to, |out| {
             if edit.redraws() {
                 self.redrawn(edit, (edit.start_ms, end), &keep)
@@ -253,7 +250,7 @@ impl Clip {
         let colours = Colours::of_stream(height);
         let base = Instant::now();
         let at = |ms: u64| base + Duration::from_millis(ms);
-        let (mut rgba, mut scratch) = (vec![0u8; width as usize * height as usize * 4], vec![]);
+        let mut rgba = vec![0u8; width as usize * height as usize * 4];
         let mut frames: Vec<Frame> = vec![];
         let mut last_key: Option<u64> = None;
         let mut first_shown = None;
@@ -267,9 +264,7 @@ impl Clip {
             if self.movie.ms_at(index + 1) <= start {
                 continue;
             }
-            picture
-                .i420()
-                .to_rgba_as(&mut scratch, &mut rgba, width, height, colours);
+            picture.i420().to_rgba_as(&mut rgba, width, height, colours);
             let (w, h, mut drawn) = cropped(&rgba, width, height, edit.crop);
             if (w, h) != (out_width, out_height) {
                 drawn = trimmed(&drawn, (w, h), (out_width, out_height));
@@ -280,7 +275,7 @@ impl Clip {
             let first = *first_shown.get_or_insert(shown_ms);
             let elapsed = shown_ms - first;
             let keyframe = last_key.is_none_or(|last| elapsed >= last + 2000);
-            let pts = elapsed * u64::from(super::mp4::VIDEO_CLOCK) / 1000;
+            let pts = elapsed * u64::from(super::mp4::VIDEO_SCALE) / 1000;
             let Some(encoded) = encoder.encode(&drawn, pts, keyframe)? else {
                 continue;
             };
@@ -315,7 +310,7 @@ impl Clip {
                     .skip(from)
                     .filter_map(|(slot, &(place, size))| {
                         let packet = self.movie.bytes.get(place..place + size as usize)?;
-                        (packet != super::mp4::SILENCE_PACKET)
+                        (packet != super::mp4::SILENCE.as_slice())
                             .then(|| (at((slot - from) as u64 * 20), Arc::<[u8]>::from(packet)))
                     })
                     .collect(),

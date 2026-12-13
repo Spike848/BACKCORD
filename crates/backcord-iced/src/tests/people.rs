@@ -482,34 +482,34 @@ fn the_full_profiles_tabs_and_dates_are_discords() {
     // Anyone else's card and full profile name what the account shares with
     // them, as the client words it, and when they became friends.
     let other = look(&view("7"));
-    assert_eq!(other.mutual_friends, "1 Amico in Comune");
-    assert_eq!(other.mutual_servers, "1 Server in Comune");
-    assert_eq!(other.friends_label, "1 Amico in Comune");
-    assert_eq!(other.servers_label, "1 Server in Comune");
+    assert_eq!(other.mutual_friends, "1 Mutual Friend");
+    assert_eq!(other.mutual_servers, "1 Mutual Server");
+    assert_eq!(other.friends_label, "1 Mutual Friend");
+    assert_eq!(other.servers_label, "1 Mutual Server");
     assert!(other.mutuals_known);
     assert_eq!(other.tabs, [Tab::Activity, Tab::Friends, Tab::Servers]);
     assert_eq!(other.friends_since, "Mar 3, 2025");
     assert!(!other.own);
 
-    // The tabs say "Amici in Comune" till Discord has said, then "No Mutual
+    // The tabs say "Mutual Friends" till Discord has said, then "No Mutual
     // Friends" for none.
     let mut loading = view("7");
     loading.loading = true;
     let loading = look(&loading);
     assert!(!loading.mutuals_known);
-    assert_eq!(loading.friends_label, "Amici in Comune");
+    assert_eq!(loading.friends_label, "Mutual Friends");
     let mut none = view("7");
     none.profile.friends.clear();
     none.profile.servers.clear();
     let none = look(&none);
-    assert_eq!(none.friends_label, "Nessun Amico in Comune");
-    assert_eq!(none.servers_label, "Nessun Server in Comune");
+    assert_eq!(none.friends_label, "No Mutual Friends");
+    assert_eq!(none.servers_label, "No Mutual Servers");
     // A profile Discord didn't give says nothing of who's shared.
     let mut failed = view("7");
     failed.note = Some("Discord didn't share the rest of this profile.".into());
     let failed = look(&failed);
     assert!(!failed.mutuals_known);
-    assert_eq!(failed.friends_label, "Amici in Comune");
+    assert_eq!(failed.friends_label, "Mutual Friends");
 
     // A bot's full profile has Mutual Servers alone, as the client's bot
     // profile does.

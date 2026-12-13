@@ -507,6 +507,46 @@ fn the_recovery_screens_show_what_discord_asks_for() {
         "One message.".into(),
     )));
     let _ = app.update(Message::SignIn(signin::Event::ReviewSend));
+    assert!(app.sign_in.review_sent, "on its way");
+    let answered = |notice: Option<&str>, error: Option<&str>, appeal| {
+        Progress::Suspended(Suspension {
+            token: Secret::new("suspended-token"),
+            standing: Some(Standing {
+                state: StandingState::Suspended,
+                violations: vec![Violation {
+                    id: "9".into(),
+                    description: "Spam".into(),
+                    server: None,
+                    explainer: None,
+                    actions: vec!["Account suspended".into()],
+                    at: None,
+                    expires: None,
+                    appeal,
+                }],
+            }),
+            notice: notice.map(str::to_owned),
+            error: error.map(str::to_owned),
+        })
+    };
+    // Refused: the form stays as written, to send again.
+    let _ = app.update(Message::Linking(answered(
+        None,
+        Some("Try again."),
+        Appeal::InApp,
+    )));
+    assert!(!app.sign_in.review_sent);
+    assert_eq!(app.sign_in.review.as_deref(), Some("9"));
+    assert_eq!(
+        (app.sign_in.signal, app.sign_in.note.as_str()),
+        (Some(2), "One message.")
+    );
+    // Taken: the form goes.
+    let _ = app.update(Message::SignIn(signin::Event::ReviewSend));
+    let _ = app.update(Message::Linking(answered(
+        Some("We have received your request."),
+        None,
+        Appeal::Pending,
+    )));
     assert!(app.sign_in.review.is_none() && app.sign_in.note.is_empty());
 }
 

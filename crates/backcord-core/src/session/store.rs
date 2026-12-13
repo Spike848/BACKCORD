@@ -188,6 +188,24 @@ impl SessionStore {
         )
     }
 
+    /// Removes the store and store key a sign-in that failed made: it never
+    /// had a session, so it holds no history keys.
+    pub fn discard_unused(&self, id: Uuid, storage: SecretStorage) -> Result<()> {
+        if matches!(storage, SecretStorage::Keyring) {
+            match Entry::new(SERVICE, &format!("{id}-store-key"))
+                .and_then(|entry| entry.delete_credential())
+            {
+                Ok(()) | Err(keyring::Error::NoEntry) => {}
+                Err(_) => bail!("could not remove the store key from the OS credential store"),
+            }
+        }
+        match fs::remove_dir_all(self.sdk_path(id)) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error).context("could not remove the unused store"),
+        }
+    }
+
     /// Keep encrypted SDK stores. Logging out must never silently delete history keys.
     pub fn clear(&self, id: Uuid, storage: SecretStorage) -> Result<()> {
         // Remove credentials first so a failed deletion can be retried using metadata.

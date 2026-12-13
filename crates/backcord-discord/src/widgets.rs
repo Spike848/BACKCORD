@@ -114,7 +114,7 @@ pub fn parse_games(value: &Value) -> Vec<Game> {
             // are read from: the first game of each answer, for the log.
             if index == 0 {
                 let mut said = media.to_string();
-                said.truncate(600);
+                said.truncate(said.floor_char_boundary(600));
                 tracing::debug!(id, media = %said, "a game's pictures as Discord gives them");
             }
             Some(Game {

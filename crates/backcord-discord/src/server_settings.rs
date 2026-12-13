@@ -151,6 +151,7 @@ pub fn parse_guild(guild: &Value) -> GuildSettings {
         found => found,
     };
     let text = |key: &str| field(key).as_str().map(str::to_owned);
+    let incidents = parse_incidents(field("incidents_data"));
     GuildSettings {
         system_channel: text("system_channel_id"),
         system_flags: field("system_channel_flags").as_u64().unwrap_or_default(),
@@ -176,8 +177,8 @@ pub fn parse_guild(guild: &Value) -> GuildSettings {
             .as_u64()
             .unwrap_or_default() as u8,
         mfa_level: field("mfa_level").as_u64().unwrap_or_default() as u8,
-        invites_paused_until: parse_incidents(field("incidents_data")).0,
-        dms_paused_until: parse_incidents(field("incidents_data")).1,
+        invites_paused_until: incidents.0,
+        dms_paused_until: incidents.1,
         extra_emoji_slots: field("premium_features")["additional_emoji_slots"]
             .as_u64()
             .map(|slots| u16::try_from(slots).unwrap_or(u16::MAX)),

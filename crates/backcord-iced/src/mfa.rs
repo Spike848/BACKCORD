@@ -53,11 +53,11 @@ pub struct Wait {
     pub left: u32,
 }
 
-/// What the window keeps of the core's prompts: the one shown, by its id
-/// and method, and its warning's wait.
+/// What the window keeps of the core's prompts: the one shown, by its id,
+/// method and whether its warning shows, and its warning's wait.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Mfa {
-    shown: Option<(u64, Option<MfaMethod>)>,
+    shown: Option<(u64, Option<MfaMethod>, bool)>,
     pub wait: Wait,
     /// The counts started, numbered: the ticks of one stopped (its
     /// warning left and shown again) count for nothing, so two don't run
@@ -97,7 +97,8 @@ impl Mfa {
             return Task::none();
         };
         let mut tasks = Vec::new();
-        let shown = (prompt.id, prompt.method);
+        // The warning confirmed shows the field: it takes the keys then.
+        let shown = (prompt.id, prompt.method, prompt.warning());
         if self.shown != Some(shown) {
             self.shown = Some(shown);
             tasks.push(if prompt.method.is_some() && !prompt.warning() {

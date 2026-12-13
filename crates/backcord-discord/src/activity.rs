@@ -689,8 +689,16 @@ pub fn small_picture(url: &str) -> Cow<'_, str> {
     {
         return format!("https://i.ytimg.com/vi/{video}/default.jpg").into();
     }
-    if url.starts_with(ready::media()) && !url.contains('?') {
-        return format!("{url}?width=96&height=96").into();
+    if url.starts_with(ready::media()) {
+        if !url.contains('?') {
+            return format!("{url}?width=96&height=96").into();
+        }
+        // [`asset`] asks the media proxy for 256px.
+        if url.contains("width=256&height=256") {
+            return url
+                .replacen("width=256&height=256", "width=96&height=96", 1)
+                .into();
+        }
     }
     url.into()
 }
@@ -803,6 +811,12 @@ mod tests {
         assert_eq!(
             small_picture(&proxied),
             format!("{proxied}?width=96&height=96")
+        );
+        // As [`asset`] gives an `mp:` picture.
+        let asked = format!("{}/external/a/b.png?width=256&height=256", ready::media());
+        assert_eq!(
+            small_picture(&asked),
+            format!("{}/external/a/b.png?width=96&height=96", ready::media())
         );
         let icon = "https://cdn.discordapp.com/app-icons/42/abc.png?size=256";
         assert_eq!(small_picture(icon), icon);

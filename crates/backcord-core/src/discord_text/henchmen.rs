@@ -15,7 +15,7 @@ use super::*;
 use crate::henchmen::{HenchAnswer, HenchAsk, HenchProfile};
 
 /// The saved login of the account `account`.
-async fn login(account: &str) -> anyhow::Result<String> {
+pub(super) async fn login(account: &str) -> anyhow::Result<String> {
     let account = account.to_owned();
     tokio::task::spawn_blocking(move || backcord_discord::token::saved_login(&account)).await?
 }
@@ -264,13 +264,7 @@ impl Henchmen {
                         let login = tokio::select! {
                             login = async {
                                 tokio::time::sleep(wait).await;
-                                let account = account.clone();
-                                tokio::task::spawn_blocking(move || {
-                                    backcord_discord::token::saved_login(&account)
-                                })
-                                .await
-                                .map_err(anyhow::Error::from)
-                                .and_then(|login| login)
+                                login(&account).await
                             } => login,
                             _ = &mut stopped => return,
                         };

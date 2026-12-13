@@ -46,7 +46,14 @@ pub struct State {
 #[derive(Debug)]
 pub struct Scan {
     pub files: Vec<(String, Option<Result<Report, String>>)>,
+    /// This scan's number: a scan closed or replaced may still answer.
+    pub round: u64,
+    /// Its reads, stopped when the dialog closes or another scan replaces it.
+    _reads: iced::task::Handle,
 }
+
+/// The scans started, numbered.
+static SCANS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -56,7 +63,8 @@ pub enum Event {
     Font(String, Result<Arc<Vec<Vec<u8>>>, String>),
     /// Scan Metadata on the message `item`.
     Scan(String),
-    Scanned(usize, Result<Report, String>),
+    /// A file's report, by the scan's number and the file's place.
+    Scanned(u64, usize, Result<Report, String>),
     CloseScan,
     Copy(String),
     /// Custom Folder Icons: a picture asked for a folder, and the one picked.
@@ -190,23 +198,28 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             if files.is_empty() {
                 return Task::none();
             }
+            let round = SCANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
             let tasks: Vec<_> = files
                 .iter()
                 .enumerate()
                 .map(|(at, (_, url))| {
                     Task::perform(
                         backcord_core::look_tools::scan_url(url.to_string()),
-                        move |report| message(Event::Scanned(at, report)),
+                        move |report| message(Event::Scanned(round, at, report)),
                     )
                 })
                 .collect();
+            let (reads, handle) = Task::batch(tasks).abortable();
             app.look.scan = Some(Scan {
                 files: files.into_iter().map(|(name, _)| (name, None)).collect(),
+                round,
+                _reads: handle.abort_on_drop(),
             });
-            Task::batch(tasks)
+            reads
         }
-        Event::Scanned(at, report) => {
+        Event::Scanned(round, at, report) => {
             if let Some(scan) = &mut app.look.scan
+                && scan.round == round
                 && let Some((_, slot)) = scan.files.get_mut(at)
             {
                 *slot = Some(report);
@@ -218,17 +231,17 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::none()
         }
         Event::Copy(copied) => iced::clipboard::write(copied),
-        Event::PickFolderIcon(folder) => Task::perform(
-            async {
-                rfd::AsyncFileDialog::new()
-                    .set_title(tr("Choose a Picture"))
-                    .add_filter("PNG, JPEG, WebP", &["png", "jpg", "jpeg", "webp"])
-                    .pick_file()
-                    .await
-                    .map(|file| file.path().to_owned())
-            },
-            move |path| message(Event::FolderIcon(folder, path)),
-        ),
+        // A cancelled dialog changes nothing: `FolderIcon` with no picture
+        // is Remove, which would drop the folder's picture.
+        Event::PickFolderIcon(folder) => Task::future(async {
+            rfd::AsyncFileDialog::new()
+                .set_title(tr("Choose a Picture"))
+                .add_filter("PNG, JPEG, WebP", &["png", "jpg", "jpeg", "webp"])
+                .pick_file()
+                .await
+                .map(|file| file.path().to_owned())
+        })
+        .and_then(move |path| Task::done(message(Event::FolderIcon(folder.clone(), Some(path))))),
         Event::FolderIcon(folder, path) => {
             let key = format!("{FOLDER_ICON}{folder}");
             match path {

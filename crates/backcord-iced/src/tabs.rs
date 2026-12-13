@@ -282,7 +282,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::CloseActive => {
             let active = tabs.active;
-            let front = tabs.shown().then(|| tabs.close(active)).flatten();
+            let front = tabs.close(active);
             show(app, front)
         }
         Event::TogglePin(index) => {
@@ -334,13 +334,15 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             let tabs = &mut app.layout.channel_tabs;
             let count = tabs.open.len();
-            if count >= 2 {
-                tabs.active = if forward {
-                    (tabs.active + 1) % count
-                } else {
-                    (tabs.active + count - 1) % count
-                };
+            // One tab left is hidden with the bar: nothing to go to.
+            if count < 2 {
+                return Task::none();
             }
+            tabs.active = if forward {
+                (tabs.active + 1) % count
+            } else {
+                (tabs.active + count - 1) % count
+            };
             show_active(app)
         }
         Event::Menu(index, at) => {

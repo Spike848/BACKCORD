@@ -595,7 +595,9 @@ fn violation_card<'a>(
                         theme,
                         tr("Submit"),
                         Kind::Primary,
-                        form.signal.map(|_| Message::SignIn(Event::ReviewSend)),
+                        form.signal
+                            .filter(|_| !form.review_sent)
+                            .map(|_| Message::SignIn(Event::ReviewSend)),
                     )
                     .wide(40.0),
                 );

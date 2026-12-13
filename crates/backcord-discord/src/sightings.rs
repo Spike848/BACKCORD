@@ -54,14 +54,6 @@ pub fn hear(name: &'static str, hook: Option<Hears>) {
     }
 }
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| {
-            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
-        })
-}
-
 /// Learns from a presence's status whether `user` is online at `at`: going
 /// offline keeps when they were last seen online; never seen online, an
 /// offline status says nothing.
@@ -115,7 +107,7 @@ pub(crate) fn saw(user: Option<&str>, presence: &Value) {
     let Some(user) = user else {
         return;
     };
-    saw_status(user, presence["status"].as_str(), now_ms());
+    saw_status(user, presence["status"].as_str(), crate::service::now_ms());
     for (_, hook) in ON_SAW
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -130,7 +122,8 @@ pub(crate) fn saw(user: Option<&str>, presence: &Value) {
         seen.remove(user);
         return;
     }
-    if seen.len() >= MOST {
+    // Only someone new makes room: one already known replaces their own.
+    if seen.len() >= MOST && !seen.contains_key(user) {
         seen.clear();
     }
     seen.insert(user.to_owned(), (line, activities));

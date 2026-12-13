@@ -74,7 +74,8 @@ pub(super) fn reactions<'a>(
     message: &'a ChatMessage,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
-    let clicks = message.can_react && reacts(ctx, index) != Reacts::None;
+    let may = reacts(ctx, index);
+    let clicks = message.can_react && may != Reacts::None;
     let mut chips = Vec::with_capacity(message.reactions.len());
     // Sort Reactions: the most used first, ties as Discord ordered them.
     let mut reactions: Vec<&backcord_core::chat::Reaction> = message.reactions.iter().collect();
@@ -170,7 +171,7 @@ pub(super) fn reactions<'a>(
         );
     }
     // Discord's button after the last reaction, which adds another.
-    if message.can_react && reacts(ctx, index) == Reacts::Any {
+    if message.can_react && may == Reacts::Any {
         chips.push(add_chip(ctx, index, message));
     }
     Row::from_vec(chips)

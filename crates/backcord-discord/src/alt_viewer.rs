@@ -573,9 +573,7 @@ async fn onboard(api: &crate::api::Api, guild: &str, channel: &str) -> Result<()
         }
         chosen
     };
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis() as u64);
+    let now = crate::service::now_ms();
     api.onboarding_responses(
         guild,
         &crate::membership::responses(&onboarding, &chosen, now),
@@ -859,10 +857,11 @@ async fn follow(
         // whose own client keeps theirs: on coming, as it's changed, and
         // when someone sets another; not past five times a minute.
         let apart_in = told.parked.as_ref().filter(|(guild, channel)| {
-            here.as_ref() == Some(&(guild.clone(), channel.clone()))
-                && spot
-                    .as_ref()
-                    .is_none_or(|person| person.guild != *guild || person.channel != *channel)
+            here.as_ref().is_some_and(|(here_guild, here_channel)| {
+                here_guild == guild && here_channel == channel
+            }) && spot
+                .as_ref()
+                .is_none_or(|person| person.guild != *guild || person.channel != *channel)
         });
         match (apart_in, told.status.as_ref()) {
             (Some((_, channel)), Some(wanted)) if !wanted.excluded.contains(channel) => {

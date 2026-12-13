@@ -58,7 +58,12 @@ impl Offer {
     /// Friends opens their menu, a request sent waits, Accept and Add
     /// befriend; none with nothing to offer.
     pub fn button(self, id: &str) -> Option<(Icon, &'static str, Option<Message>)> {
-        let befriend = || Some(Message::Profile(Event::Befriend(id.to_owned())));
+        let befriend = || {
+            Some(Message::Profile(Event::Relate(
+                id.to_owned(),
+                super::Relate::Befriend,
+            )))
+        };
         Some(match self {
             Offer::None => return None,
             Offer::Friends => (
@@ -257,10 +262,10 @@ impl Look {
             } else {
                 String::new()
             },
-            mutual_friends: mutual_count(profile.friends.len(), ("Amico", "Amici")),
-            mutual_servers: mutual_count(profile.servers.len(), ("Server", "Server")),
-            friends_label: mutual_label(mutuals_known, profile.friends.len(), ("Amico", "Amici")),
-            servers_label: mutual_label(mutuals_known, profile.servers.len(), ("Server", "Server")),
+            mutual_friends: mutual_count(profile.friends.len(), true),
+            mutual_servers: mutual_count(profile.servers.len(), false),
+            friends_label: mutual_label(mutuals_known, profile.friends.len(), true),
+            servers_label: mutual_label(mutuals_known, profile.servers.len(), false),
             mutuals_known,
             tabs,
             recent_known: !discord || state.preview || profile.recent_came,
@@ -449,20 +454,28 @@ pub(crate) fn activity_look(activity: &Activity) -> ActivityLook {
     }
 }
 
-/// "1 Mutual Friend" or "5 Mutual Servers", as the card's line says it.
-fn mutual_count(count: usize, (one, many): (&str, &str)) -> String {
-    let what = if count == 1 { one } else { many };
-    format!("{count} {what} in Comune")
+/// "1 Mutual Friend" or "5 Mutual Servers", as the card's line says it:
+/// friends when `friends`, else servers.
+fn mutual_count(count: usize, friends: bool) -> String {
+    let english = match (friends, count) {
+        (true, 1) => "1 Mutual Friend".to_owned(),
+        (true, count) => format!("{count} Mutual Friends"),
+        (false, 1) => "1 Mutual Server".to_owned(),
+        (false, count) => format!("{count} Mutual Servers"),
+    };
+    backcord_iced_kit::i18n::t(english)
 }
 
 /// A mutual tab's name, as the client's: none till Discord has said, then
 /// how many.
-fn mutual_label(known: bool, count: usize, (one, many): (&str, &str)) -> String {
-    match (known, count) {
-        (false, _) => format!("{many} in Comune"),
-        (true, 0) => format!("Nessun {one} in Comune"),
-        (true, 1) => format!("1 {one} in Comune"),
-        (true, count) => format!("{count} {many} in Comune"),
+fn mutual_label(known: bool, count: usize, friends: bool) -> String {
+    use backcord_iced_kit::i18n::tr;
+    match (known, count, friends) {
+        (false, _, true) => tr("Mutual Friends").to_owned(),
+        (false, _, false) => tr("Mutual Servers").to_owned(),
+        (true, 0, true) => tr("No Mutual Friends").to_owned(),
+        (true, 0, false) => tr("No Mutual Servers").to_owned(),
+        (true, count, _) => mutual_count(count, friends),
     }
 }
 
@@ -471,9 +484,9 @@ pub fn time_ago(at: u64) -> String {
     let minutes = backcord_core::clock::now_ms().saturating_sub(at) / 60_000;
     match minutes {
         0 => backcord_iced_kit::i18n::tr("Just now").to_owned(),
-        1..60 => format!("{minutes}m fa"),
-        60..1440 => format!("{}h fa", minutes / 60),
-        _ => format!("{}g fa", minutes / 1440),
+        1..60 => backcord_iced_kit::i18n::t(format!("{minutes}m ago")),
+        60..1440 => backcord_iced_kit::i18n::t(format!("{}h ago", minutes / 60)),
+        _ => backcord_iced_kit::i18n::t(format!("{}d ago", minutes / 1440)),
     }
 }
 

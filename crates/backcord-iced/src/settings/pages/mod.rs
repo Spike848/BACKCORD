@@ -2236,29 +2236,23 @@ impl Settings {
                 prefs.quick_reactions = Some(list.clone());
                 cx.keep("quick_reactions", list);
             }
+            // A list changed: kept, handed to the core as its switch
+            // does, and the messages shown drawn again with it.
             Pref::ContentWarned(list) => {
-                backcord_core::extras::set_content_warning(
-                    prefs.content_warning.unwrap_or(false),
-                    &list,
-                );
                 prefs.content_warned = Some(list.clone());
+                TcSwitch::ContentWarning.apply(prefs);
                 cx.keep("content_warned", list);
+                cx.request(Request::Changed(Shown::Rows));
             }
             Pref::EmojiWhitelist(list) => {
-                backcord_core::extras::set_emoji_whitelist(
-                    prefs.emoji_whitelist_on.unwrap_or(false),
-                    &list,
-                );
                 prefs.emoji_whitelist = Some(list.clone());
+                TcSwitch::WhitelistedEmojis.apply(prefs);
                 cx.keep("emoji_whitelist", list);
                 cx.request(Request::Changed(Shown::Rows));
             }
             Pref::UrlPatterns(list) => {
-                backcord_core::extras::set_url_patterns(
-                    prefs.url_highlighter.unwrap_or(false),
-                    &list,
-                );
                 prefs.url_patterns = Some(list.clone());
+                TcSwitch::UrlHighlighter.apply(prefs);
                 cx.keep("url_patterns", list);
                 cx.request(Request::Changed(Shown::Rows));
             }

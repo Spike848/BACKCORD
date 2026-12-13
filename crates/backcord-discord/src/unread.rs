@@ -110,13 +110,8 @@ fn snowflake(value: &Value) -> Option<u64> {
     value.as_str()?.parse().ok()
 }
 
-/// Now, in Unix milliseconds, for whether a mute is still in force.
-fn now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
-}
+// Now, in Unix milliseconds, for whether a mute is still in force.
+use crate::service::now_ms as now;
 
 impl Unreads {
     pub fn from_ready(ready: &Value) -> Self {
@@ -356,6 +351,10 @@ impl Unreads {
                         });
                         count.messages = count.messages.saturating_add(1);
                         counted = true;
+                    } else if !counts() {
+                        // Uncounted while the badge is off: a count kept
+                        // from before would read as exact once it's back on.
+                        self.counts.remove(channel);
                     }
                 }
                 counted || before != self.state(guild, channel)
@@ -828,6 +827,22 @@ mod tests {
         set_counts(false);
         send(&mut unreads, "606", "12", "2");
         assert_eq!(unreads.count("12"), Count::default());
+        // A count from before the badge went off isn't exact once it's back.
+        set_counts(true);
+        send(&mut unreads, "607", "11", "2");
+        set_counts(false);
+        send(&mut unreads, "608", "11", "2");
+        set_counts(true);
+        assert_eq!(unreads.count("11"), Count::default());
+        send(&mut unreads, "609", "11", "2");
+        assert_eq!(
+            unreads.count("11"),
+            Count {
+                messages: 1,
+                more: true
+            }
+        );
+        set_counts(false);
     }
 
     #[test]

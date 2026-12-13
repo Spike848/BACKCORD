@@ -156,10 +156,11 @@ impl Table {
         if self.is_empty() {
             return found;
         }
-        let mut at = 0;
         for word in text.split(char::is_whitespace) {
-            let start = at;
-            at += word.len() + 1;
+            // A space can be more than one byte (a no-break space is two,
+            // an ideographic one three), so the word's place is read from
+            // where it sits in `text` rather than counted.
+            let start = word.as_ptr() as usize - text.as_ptr() as usize;
             if word.is_empty() {
                 continue;
             }
@@ -597,6 +598,17 @@ mod tests {
         let places: Vec<_> = found.iter().map(|(at, _)| at.clone()).collect();
         assert_eq!(places, [3..7, 10..14, 16..18]);
         assert!(Table::default().found("KEKW").is_empty());
+    }
+
+    #[test]
+    fn an_emote_after_a_wide_space_is_found_where_it_is() {
+        let table = Table::new(vec![emote("KEKW", Source::SevenTv)], true, true);
+        let text = "hi\u{A0}KEKW\u{3000}KEKW";
+        let found: Vec<_> = table.found(text).iter().map(|(at, _)| at.clone()).collect();
+        assert_eq!(found, [4..8, 11..15]);
+        for at in found {
+            assert_eq!(&text[at], "KEKW");
+        }
     }
 
     #[test]

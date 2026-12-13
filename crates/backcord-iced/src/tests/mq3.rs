@@ -458,3 +458,33 @@ fn a_group_that_goes_is_saved_with_its_loaded_messages() {
     assert!(!mq3::open(&app.mq3));
     assert!(crate::mq3_groups::saved(folder.path()).is_empty());
 }
+
+/// Saved Groups' card lists the copies kept with the plug-in off as well.
+#[test]
+fn saved_groups_are_listed_with_the_plugin_off() {
+    let folder = tempfile::tempdir_in(super::local()).expect("test folder");
+    let kept = [crate::mq3_groups::Saved {
+        account: String::new(),
+        id: "g1".into(),
+        name: "Hikers".into(),
+        members: 3,
+        at: 0,
+        lines: Vec::new(),
+    }];
+    std::fs::write(
+        folder.path().join(crate::mq3_groups::FILE),
+        serde_json::to_vec(&kept).expect("written"),
+    )
+    .expect("the file");
+    let mut app = super::start(&folder, true);
+    let _ = app.sync();
+    open(&mut app, Section::Extras);
+    let _ = app.update(Message::Settings(Event::PluginSearch(
+        "Saved Groups".into(),
+    )));
+    let _ = app.update(Message::Settings(Event::Extra(Some(
+        crate::settings::Extra::Mq3(Mq3::SavedGroups),
+    ))));
+    assert!(shows(&app, "Hikers"));
+    assert!(!shows(&app, "No group saved yet."));
+}

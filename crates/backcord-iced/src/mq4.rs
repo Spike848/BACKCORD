@@ -57,8 +57,9 @@ pub enum Event {
     AnimeCame(Result<Vec<Found>, String>),
     /// Words to the clipboard.
     Copy(String),
-    /// Aurora took the state, or didn't.
+    /// Aurora took the state, or didn't; the wait after it didn't is over.
     AuroraSent(Result<(), String>),
+    AuroraRetry,
     /// DM by User ID's Open DM.
     OpenDm,
     /// Image Text (OCR): the text read of a picture, or why not.
@@ -160,13 +161,20 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Copy(words) => iced::clipboard::write(words),
         Event::AuroraSent(sent) => {
-            app.mq4.aurora_sending = false;
             let said = match sent {
                 Ok(()) => "Aurora took it.".to_owned(),
-                Err(error) => error,
+                Err(error) => {
+                    say(app, AURORA_SAID, error);
+                    return aurora_failed(&mut app.mq4);
+                }
             };
+            app.mq4.aurora_sending = false;
             say(app, AURORA_SAID, said);
             // What changed meanwhile goes now.
+            aurora_sync(app)
+        }
+        Event::AuroraRetry => {
+            app.mq4.aurora_sending = false;
             aurora_sync(app)
         }
         Event::OcrCame(came) => {
@@ -525,6 +533,21 @@ fn aurora_sync(app: &mut App) -> Task<Message> {
     })
 }
 
+/// Aurora didn't take the state: it isn't noted as sent, and it's sent
+/// again after [`AURORA_RETRY`], which may find Aurora started since. No
+/// other post goes meanwhile.
+fn aurora_failed(state: &mut State) -> Task<Message> {
+    state.aurora = None;
+    state.aurora_sending = true;
+    // The timer is made on the runtime, as the task runs.
+    Task::perform(async { tokio::time::sleep(AURORA_RETRY).await }, |()| {
+        Message::Mq4(Event::AuroraRetry)
+    })
+}
+
+/// How long Aurora's state waits to be sent again after a send failed.
+const AURORA_RETRY: Duration = Duration::from_secs(15);
+
 // Image Text (OCR).
 
 /// Read Text in a picture's menu, with the plugin on.
@@ -711,6 +734,20 @@ mod tests {
         assert!(jikan_found(b"{\"status\":429}").is_err());
         let long = "word ".repeat(200);
         assert_eq!(synopsis(&long).chars().count(), SYNOPSIS_MOST + 1);
+    }
+
+    /// A state Aurora didn't take isn't kept as sent, and no other post
+    /// goes until it's sent again.
+    #[test]
+    fn a_state_aurora_didnt_take_is_sent_again() {
+        let mut state = State {
+            aurora: Some((9088, "{}".to_owned())),
+            aurora_sending: true,
+            ..State::default()
+        };
+        let _ = aurora_failed(&mut state);
+        assert_eq!(state.aurora, None);
+        assert!(state.aurora_sending, "waiting to send again");
     }
 
     #[test]

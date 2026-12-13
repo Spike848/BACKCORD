@@ -660,6 +660,10 @@ async fn rewrite(api: &Api, job: &Rewrite) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The most characters a message has without Nitro, and with it.
+const SHORT_LIMIT: usize = 2000;
+const LONG_LIMIT: usize = 4000;
+
 /// Rewrites one message, and edits it if that changed it.
 async fn soften_one(api: &Api, job: &Rewrite, message: &str, text: &str) {
     lock(&PROGRESS).looked += 1;
@@ -678,11 +682,26 @@ async fn soften_one(api: &Api, job: &Rewrite, message: &str, text: &str) {
             }
         }
     }
-    let new: String = new.trim().chars().take(2000).collect();
+    // Compared whole: cut first, a Nitro message past 2000 characters
+    // always differed from its cut copy and was edited down to it.
+    let new = new.trim();
     if new.is_empty() || new == text.trim() {
         return;
     }
-    match api.edit(&job.channel, message, &new, None).await {
+    // Discord's own limit for this account: a message already past 2000
+    // characters says it has Nitro's. A rewrite past it isn't cut, which
+    // would lose its end, but left undone.
+    let limit = if text.trim().chars().count() > SHORT_LIMIT {
+        LONG_LIMIT
+    } else {
+        SHORT_LIMIT
+    };
+    if new.chars().count() > limit {
+        tracing::warn!("Soften Messages: the rewrite is longer than Discord takes");
+        lock(&PROGRESS).failed += 1;
+        return;
+    }
+    match api.edit(&job.channel, message, new, None).await {
         Ok(_) => lock(&PROGRESS).changed += 1,
         Err(error) => {
             tracing::warn!(%error, "Soften Messages: Discord refused the edit");

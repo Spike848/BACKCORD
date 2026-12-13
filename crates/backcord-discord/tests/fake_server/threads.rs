@@ -352,7 +352,11 @@ async fn posts_in_a_forum_as_discords_client_does() {
             "Crash when dragging",
             std::slice::from_ref(&bug),
             "It closes.",
-            vec![("notes.txt".into(), b"steps".to_vec())],
+            vec![backcord_discord::api::NewFile {
+                name: "notes.txt".into(),
+                data: b"steps".to_vec(),
+                description: None,
+            }],
         )
         .await
         .unwrap();

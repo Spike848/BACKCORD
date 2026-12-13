@@ -44,6 +44,9 @@ pub(crate) const FILE: &str = "backdrop";
 #[derive(Default)]
 pub struct Backdrop {
     shown: Option<Shown>,
+    /// The file that couldn't be read as a picture, so its preview says so
+    /// instead of loading for ever.
+    unreadable: Option<String>,
     /// The pointer over the preview, and where a drag started with the
     /// focus then.
     pointer: Option<Point>,
@@ -941,6 +944,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             crate::layout::store(&root, "backdrop_y", None::<u8>);
             // The old picture goes: the new one has the same name.
             app.backdrop.shown = None;
+            app.backdrop.unreadable = None;
             app.backdrop.panel_glass = None;
             let blur = prefs.backdrop_blur.unwrap_or(BLUR);
             return Task::batch([make(file, blur), make_panel(app)]);
@@ -1029,6 +1033,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 if made.is_none() {
                     tracing::warn!("could not read the background picture");
                 }
+                app.backdrop.unreadable = made.is_none().then(|| file.clone());
                 app.backdrop.shown = made;
                 refresh(app);
                 return retake(app);
@@ -1563,9 +1568,13 @@ pub fn background_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Mess
         ]
         .into(),
         None => container(
-            text(backcord_iced_kit::i18n::tr("Loading..."))
-                .size(14)
-                .color(theme.muted),
+            text(if ctx.backdrop.unreadable.as_deref() == Some(chosen.file) {
+                backcord_iced_kit::i18n::tr("Couldn't read this picture.")
+            } else {
+                backcord_iced_kit::i18n::tr("Loading...")
+            })
+            .size(14)
+            .color(theme.muted),
         )
         .center(Length::Fill)
         .into(),

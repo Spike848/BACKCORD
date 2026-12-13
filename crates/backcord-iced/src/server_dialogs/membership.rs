@@ -40,12 +40,8 @@ const EMOJI: u32 = 24;
 
 impl<'a> View<'a> {
     pub(super) fn membership_view(self) -> Option<Element<'a, Message>> {
-        let dialog = self
-            .cx
-            .state
-            .membership
-            .as_ref()
-            .filter(|dialog| dialog.shown())?;
+        // `open` draws this only while the dialog is shown.
+        let dialog = self.cx.state.membership.as_ref()?;
         let theme = self.cx.look.theme;
         let close = message(Event::CloseMembership);
         let name = if dialog.name.is_empty() {

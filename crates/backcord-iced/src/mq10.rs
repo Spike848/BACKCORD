@@ -309,6 +309,9 @@ pub enum Event {
     /// picture.
     WallDue,
     WallCame(PathBuf, Option<u32>),
+    /// The desktop's wallpaper and its time, looked up off the window's
+    /// thread.
+    WallFound(Option<(PathBuf, Option<SystemTime>)>),
     /// Controller Navigation: buttons just pressed, as XInput's bits.
     Pad(u16),
 }
@@ -589,9 +592,10 @@ pub fn tonal(theme: Theme, seed: u32) -> Theme {
     theme.worked_out()
 }
 
-/// Window Material's grounds, how solid, while it's on.
+/// Window Material's grounds, how solid, while it's on and the window was
+/// made see-through (else nothing would show through them).
 fn material_solid(prefs: &Prefs) -> Option<f32> {
-    if !is_on(prefs, Mq10::WindowMaterial) {
+    if !is_on(prefs, Mq10::WindowMaterial) || !made_clear() {
         return None;
     }
     let percent: f32 = text_of(prefs, plugins::MATERIAL_SOLID)
@@ -1205,16 +1209,25 @@ pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
 }
 
 /// The picture Wallpaper Colours reads: the one written, else
-/// Appearance's background, else the desktop's wallpaper.
-fn wall_source(prefs: &Prefs) -> Option<PathBuf> {
+/// Appearance's background; with neither, the desktop's wallpaper
+/// ([`desktop_wallpaper`]), looked up off the window's thread.
+fn wall_written(prefs: &Prefs) -> Option<PathBuf> {
     let written = text_of(prefs, plugins::WALL_SOURCE).trim();
     if !written.is_empty() {
         return Some(PathBuf::from(written));
     }
-    if let Some(file) = prefs.backdrop.as_deref().filter(|file| !file.is_empty()) {
-        return Some(PathBuf::from(file));
-    }
-    desktop_wallpaper()
+    prefs
+        .backdrop
+        .as_deref()
+        .filter(|file| !file.is_empty())
+        .map(PathBuf::from)
+}
+
+/// When the file at `path` last changed.
+fn modified(path: &std::path::Path) -> Option<SystemTime> {
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
 }
 
 /// The desktop's wallpaper: the copy Windows keeps of it, or GNOME's.
@@ -1239,13 +1252,40 @@ fn desktop_wallpaper() -> Option<PathBuf> {
                 return None;
             };
             let said = String::from_utf8_lossy(&out.stdout);
-            let path = said.trim().trim_matches('\'').trim_start_matches("file://");
-            if !path.is_empty() && std::path::Path::new(path).is_file() {
-                return Some(PathBuf::from(path));
+            let path = PathBuf::from(
+                <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(uri_path(&said)),
+            );
+            if !path.as_os_str().is_empty() && path.is_file() {
+                return Some(path);
             }
         }
         None
     }
+}
+
+/// The path in gsettings' answer for a picture: quoted, `file://` before
+/// it, and its spaces and other characters percent-encoded, as bytes.
+#[cfg(not(windows))]
+fn uri_path(said: &str) -> Vec<u8> {
+    let path = said.trim().trim_matches('\'').trim_start_matches("file://");
+    let bytes = path.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let escaped = (bytes[at] == b'%')
+            .then(|| path.get(at + 1..at + 3))
+            .flatten()
+            .filter(|hex| hex.bytes().all(|digit| digit.is_ascii_hexdigit()))
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        if let Some(byte) = escaped {
+            out.push(byte);
+            at += 3;
+        } else {
+            out.push(bytes[at]);
+            at += 1;
+        }
+    }
+    out
 }
 
 /// Asks for the picture's colour again when it's another picture, or it
@@ -1269,12 +1309,29 @@ fn wall_look(app: &mut App, again: bool) -> Task<Message> {
         return Task::none();
     }
     app.mq10.wall_key = Some(key);
-    let Some(source) = wall_source(prefs) else {
-        return Task::none();
-    };
-    let modified = std::fs::metadata(&source)
-        .and_then(|meta| meta.modified())
-        .ok();
+    if let Some(source) = wall_written(prefs) {
+        let modified = modified(&source);
+        return wall_ask(app, source, modified);
+    }
+    // The desktop's: gsettings runs off the window's thread.
+    Task::perform(
+        async {
+            tokio::task::spawn_blocking(|| {
+                let found = desktop_wallpaper()?;
+                let modified = modified(&found);
+                Some((found, modified))
+            })
+            .await
+            .ok()
+            .flatten()
+        },
+        |found| Message::Mq10(Event::WallFound(found)),
+    )
+}
+
+/// Asks for the colour of `source`, changed at `modified`, unless it was
+/// the picture last asked for.
+fn wall_ask(app: &mut App, source: PathBuf, modified: Option<SystemTime>) -> Task<Message> {
     let asked = Some((source.clone(), modified));
     if app.mq10.wall_asked == asked {
         return Task::none();
@@ -1328,6 +1385,19 @@ pub fn matugen_primary(bytes: &[u8], dark: bool) -> Option<u32> {
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::WallDue => wall_look(app, true),
+        Event::WallFound(found) => {
+            // Still the desktop's that's wanted: on, and nothing written
+            // or chosen since.
+            let prefs = &app.layout.prefs;
+            match found {
+                Some((source, modified))
+                    if is_on(prefs, Mq10::WallpaperColours) && wall_written(prefs).is_none() =>
+                {
+                    wall_ask(app, source, modified)
+                }
+                _ => Task::none(),
+            }
+        }
         Event::WallCame(source, colour) => {
             let current = app.mq10.wall_asked.as_ref().map(|(path, _)| path);
             if current == Some(&source)
@@ -1413,6 +1483,35 @@ mod tests {
             let back = (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b);
             assert_eq!(back, colour);
         }
+    }
+
+    /// GNOME's wallpaper address is read as the file's path, its escapes
+    /// undone.
+    #[cfg(not(windows))]
+    #[test]
+    fn gnome_wallpaper_addresses_are_percent_decoded() {
+        assert_eq!(
+            uri_path("'file:///home/a/My%20Walls/caf%C3%A9.jpg'\n"),
+            "/home/a/My Walls/café.jpg".as_bytes()
+        );
+        assert_eq!(uri_path("'/plain/path.png'"), b"/plain/path.png");
+        assert_eq!(
+            uri_path("'file:///odd%2'"),
+            b"/odd%2",
+            "a broken escape stays"
+        );
+    }
+
+    /// Window Material's grounds stay solid while the window wasn't made
+    /// see-through, as nothing would show through them.
+    #[test]
+    fn window_material_leaves_the_grounds_solid_in_an_opaque_window() {
+        let mut prefs = Prefs::default();
+        prefs
+            .mq10_on
+            .insert(Mq10::WindowMaterial.key().to_owned(), true);
+        assert!(!made_clear(), "tests draw an opaque window");
+        assert_eq!(material_solid(&prefs), None);
     }
 
     #[test]

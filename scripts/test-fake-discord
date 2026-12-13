@@ -5,7 +5,8 @@
 # test (application::tests::discord_account), against testing/fake_discord.ts, then
 # crates/backcord-discord/tests/fake_env.rs against it with an environment.
 # Usage: scripts/test-fake-discord [FILTER…], test names or parts of them
-# (`scripts/test-fake-discord forum`), passed to each test binary.
+# (`scripts/test-fake-discord forum`), passed to each test binary; in
+# backcord-core they pick among the Discord tests above alone.
 # Each fake_server test starts a fake of its own, logging to
 # target/fake-discord-TEST.log; `grep -rn '^async fn'
 # crates/backcord-discord/tests/fake_server` lists them. cargo nextest
@@ -68,14 +69,50 @@ else
   cargo test --locked --profile fast -p backcord-discord --test fake_interactions -- --ignored "$@"
   cargo test --locked --profile fast -p backcord-discord --test fake_commands -- --ignored "$@"
 fi
+# Among backcord-core's ignored tests ($listed), those whose names start
+# with the pattern given first and hold any FILTER, one per line. libtest
+# runs a test that matches any of its filters, so a FILTER passed beside the
+# module names would add every other ignored test holding it (the camera's,
+# the Matrix ones) rather than narrow these.
+core_tests() {
+  local pattern=$1
+  shift
+  local filters=()
+  for filter in "$@"; do
+    filters+=(-e "$filter")
+  done
+  sed -n 's/: test$//p' <<<"$listed" | grep -E "$pattern" | grep -F "${filters[@]}" || true
+}
+
+# Listed here rather than in core_tests, whose output is read through a
+# subshell that a failed build wouldn't stop.
+if (($#)); then
+  listed=$(cargo test --locked --profile fast -p backcord-core --lib -- --ignored --list)
+fi
 # The shared core's Discord side, against a fake of its own.
 start_fake target/fake-discord.log
-BACKCORD_DISCORD_TEST_SERVER=$server \
-  cargo test --locked --profile fast -p backcord-core -- --ignored discord_text::tests discord_voice::tests discord_link::tests "$@"
+if (($# == 0)); then
+  BACKCORD_DISCORD_TEST_SERVER=$server \
+    cargo test --locked --profile fast -p backcord-core -- --ignored discord_text::tests discord_voice::tests discord_link::tests
+else
+  mapfile -t picked < <(core_tests '^(discord_text|discord_voice|discord_link)::tests::' "$@")
+  if ((${#picked[@]})); then
+    BACKCORD_DISCORD_TEST_SERVER=$server \
+      cargo test --locked --profile fast -p backcord-core --lib -- --ignored --exact "${picked[@]}"
+  fi
+fi
 # Switch Accounts unlinks and links again the login the others' sessions
-# share, so it runs alone.
-BACKCORD_DISCORD_TEST_SERVER=$server \
-  cargo test --locked --profile fast -p backcord-core -- --ignored application::tests::discord_account
+# share, so it runs alone, and only when no FILTER leaves it out.
+if (($# == 0)); then
+  BACKCORD_DISCORD_TEST_SERVER=$server \
+    cargo test --locked --profile fast -p backcord-core -- --ignored application::tests::discord_account
+else
+  mapfile -t picked < <(core_tests '^application::tests::discord_account' "$@")
+  if ((${#picked[@]})); then
+    BACKCORD_DISCORD_TEST_SERVER=$server \
+      cargo test --locked --profile fast -p backcord-core --lib -- --ignored --exact "${picked[@]}"
+  fi
+fi
 # The example environment, in a fake of its own.
 start_fake target/fake-discord-env.log --env testing/envs/example.json
 BACKCORD_DISCORD_TEST_SERVER=$server \

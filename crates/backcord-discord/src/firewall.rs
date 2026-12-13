@@ -51,12 +51,14 @@ pub const BLOCKED_PATTERNS: [&str; 8] = [
     "analytics",
     "doubleclick",
 ];
-pub const ALLOWED_PATTERNS: [&str; 6] = [
+pub const ALLOWED_PATTERNS: [&str; 7] = [
     "videoplayback",
     "discord-attachments",
     "googleapis",
     "search",
     "api.spotify",
+    // Media Presence's stats.fm source, which `stats` would block.
+    r"api\.stats\.fm",
     "discord.com/assets/sentry.",
 ];
 
@@ -118,6 +120,9 @@ pub struct Rules {
     pub record_blocks: bool,
     pub record_requests: bool,
     allowed_urls: HashSet<String>,
+    /// The origins (`scheme://host:port`) of `allowed_urls`, for the
+    /// connection hook, which sees no path.
+    allowed_origins: HashSet<String>,
     blocked_urls: HashSet<String>,
     wildcards: Vec<(String, Regex)>,
     blocked: Vec<(String, Regex)>,
@@ -151,11 +156,14 @@ impl Rules {
                 .filter_map(exact)
                 .collect()
         };
+        let allowed_urls = exact(&settings.allowed_urls);
+        let allowed_origins = allowed_urls.iter().filter_map(|url| origin(url)).collect();
         Self {
             firewall: settings.firewall,
             record_blocks: settings.record_blocks,
             record_requests: settings.record_requests,
-            allowed_urls: exact(&settings.allowed_urls),
+            allowed_urls,
+            allowed_origins,
             blocked_urls: exact(&settings.blocked_urls),
             wildcards: written(&settings.wildcards, &WILDCARDS)
                 .into_iter()
@@ -196,6 +204,40 @@ impl Rules {
         }
         Verdict::Allowed
     }
+
+    /// What the firewall says of a connection to `url`, which the hook
+    /// sees as `scheme://host/` only: allowed when an address of the
+    /// allowed list is on that host, else as [`Self::verdict`] says. Without
+    /// this, a pattern matching the host blocked the connection of a request
+    /// the allowed list let through.
+    pub fn connection_verdict(&self, url: &str) -> Verdict {
+        if self.firewall && origin(url).is_some_and(|origin| self.allowed_origins.contains(&origin))
+        {
+            return Verdict::Allowed;
+        }
+        self.verdict(url)
+    }
+
+    /// What the firewall says of a WebSocket to `url`: only the exact lists
+    /// apply, as their `ws` and `wss` lines are for these. The patterns
+    /// stay for requests, where they always applied.
+    pub fn socket_verdict(&self, url: &str) -> Verdict {
+        if !self.firewall {
+            return Verdict::Allowed;
+        }
+        let exact = exact(url).unwrap_or_default();
+        if !self.allowed_urls.contains(&exact) && self.blocked_urls.contains(&exact) {
+            return Verdict::Blocked(Kind::Url, exact);
+        }
+        Verdict::Allowed
+    }
+}
+
+/// `url`'s origin, `scheme://host:port`.
+fn origin(url: &str) -> Option<String> {
+    let parsed = url::Url::parse(url.trim()).ok()?;
+    parsed.host_str()?;
+    Some(parsed.origin().ascii_serialization())
 }
 
 /// `url` as the exact lists compare it: without its query or fragment.
@@ -283,7 +325,8 @@ pub struct Seen {
     /// "GET", "POST"…, or none when only the connection was seen.
     pub method: Option<String>,
     pub blocked: bool,
-    /// What made it: "Discord API", "Discord files" or "Connection".
+    /// What made it: "Discord API", "Discord files", "Connection" or
+    /// "WebSocket".
     pub source: &'static str,
     /// When, in ms since 1970.
     pub at: u64,
@@ -397,6 +440,21 @@ pub fn hooked() -> bool {
 /// Whether `url` may go, as the firewall says; noted in the logs as they
 /// ask.
 pub fn check(method: Option<&str>, url: &url::Url, source: &'static str) -> bool {
+    judge(method, url, source, Rules::verdict)
+}
+
+/// [`check`] for a WebSocket about to open; see [`Rules::socket_verdict`].
+pub(crate) fn check_socket(url: &url::Url) -> bool {
+    judge(None, url, "WebSocket", Rules::socket_verdict)
+}
+
+/// [`check`] with `verdict` as the rule that decides.
+fn judge(
+    method: Option<&str>,
+    url: &url::Url,
+    source: &'static str,
+    verdict: impl FnOnce(&Rules, &str) -> Verdict,
+) -> bool {
     let rules = RULES
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -411,7 +469,7 @@ pub fn check(method: Option<&str>, url: &url::Url, source: &'static str) -> bool
     let verdict = if crate::badge_farm::tracking_allowed(url.as_str()) {
         Verdict::Allowed
     } else {
-        rules.verdict(url.as_str())
+        verdict(rules, url.as_str())
     };
     let now = now_ms();
     let blocked = verdict != Verdict::Allowed;
@@ -443,7 +501,8 @@ pub fn check(method: Option<&str>, url: &url::Url, source: &'static str) -> bool
 /// rest none, so the real proxy (if any) or a straight connection is used.
 pub(crate) fn proxy() -> reqwest::Proxy {
     reqwest::Proxy::custom(|url| {
-        (!check(None, url, "Connection")).then(|| url::Url::parse(DEAD).expect("a fixed address"))
+        (!judge(None, url, "Connection", Rules::connection_verdict))
+            .then(|| url::Url::parse(DEAD).expect("a fixed address"))
     })
 }
 
@@ -536,6 +595,49 @@ mod tests {
         // Off, nothing is blocked.
         let off = Rules::new(&Settings::default());
         assert!(!blocked(&off, "https://discord.com/api/v9/science"));
+    }
+
+    #[test]
+    fn media_presence_sources_go_through_the_defaults() {
+        let rules = rules(Settings::default());
+        assert!(!blocked(
+            &rules,
+            "https://api.stats.fm/api/v1/users/x/streams/current"
+        ));
+        assert!(blocked(&rules, "https://stats.example.com/collect"));
+    }
+
+    #[test]
+    fn an_allowed_address_lets_its_host_connect_and_sockets_see_the_exact_lists() {
+        let rules = rules(Settings {
+            allowed_urls: "https://api.stats.example/v1/now".into(),
+            blocked_urls: "wss://gateway.discord.gg/".into(),
+            ..Settings::default()
+        });
+        // The hook sees the host alone: allowed for that address's sake.
+        assert_eq!(
+            rules.connection_verdict("https://api.stats.example/"),
+            Verdict::Allowed
+        );
+        assert!(rules.verdict("https://api.stats.example/") != Verdict::Allowed);
+        assert!(rules.connection_verdict("https://other.stats.example/") != Verdict::Allowed);
+        // A WebSocket: the exact lists, not the patterns.
+        assert_eq!(
+            rules.socket_verdict("wss://gateway.discord.gg/?v=9&encoding=json"),
+            Verdict::Blocked(Kind::Url, "wss://gateway.discord.gg/".into())
+        );
+        assert_eq!(
+            rules.socket_verdict("wss://dealer.spotify.com/"),
+            Verdict::Allowed
+        );
+        let off = Rules::new(&Settings {
+            blocked_urls: "wss://gateway.discord.gg/".into(),
+            ..Settings::default()
+        });
+        assert_eq!(
+            off.socket_verdict("wss://gateway.discord.gg/"),
+            Verdict::Allowed
+        );
     }
 
     #[test]

@@ -184,5 +184,18 @@ impl Application {
         state.hide_message_links = kept.hide_message_links;
         state.badge_spoofer = kept.badge_spoofer;
         state.voice_tuning = kept.voice_tuning;
+        // The stickers this device sent and keeps are the device's too, as
+        // the reactions it used are.
+        state.stickers.uses = kept.stickers.uses;
+        state.stickers.favorites = kept.stickers.favorites;
+        // BadgeFarmer stays on, as its setting in Extra Features does, and
+        // reads the next account's badges once Discord is online for it.
+        if kept.badge_farm.on {
+            state.badge_farm = BadgeFarmState {
+                on: true,
+                reload: true,
+                ..BadgeFarmState::default()
+            };
+        }
     }
 }

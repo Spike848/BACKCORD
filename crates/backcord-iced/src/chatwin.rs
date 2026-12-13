@@ -575,6 +575,18 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             OWN.with_borrow_mut(|own| own.on_top = on_top);
             keeps_placement(app);
+            // Maximized, full screen or too small, the window's place isn't
+            // kept, but Stay on Top is, with the place last kept.
+            let changed = OWN.with_borrow_mut(|own| match &mut own.place {
+                Some(place) if place.on_top != on_top => {
+                    place.on_top = on_top;
+                    Some(*place)
+                }
+                _ => None,
+            });
+            if let (Some(place), Some(room)) = (changed, child_room()) {
+                keep_later(app.client.root(), room, place);
+            }
             match app.shell.window {
                 Some(id) => window::set_level(id, level(on_top)),
                 None => Task::none(),

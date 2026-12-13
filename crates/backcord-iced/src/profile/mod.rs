@@ -96,7 +96,6 @@ pub enum Event {
     /// DM's panel.
     Enlarge(Option<Tab>, bool),
     Close,
-    Befriend(String),
     /// What a one-to-one DM's opening does about its person, by their id.
     Relate(String, Relate),
     Message(String),
@@ -362,7 +361,6 @@ impl Profiles {
                 self.card = None;
                 cx.request(Request::Focus(Focus::Default));
             }
-            Event::Befriend(user) => cx.dispatch(Action::Befriend(user)),
             Event::Relate(user, relate) => {
                 use backcord_core::{application::PersonAsk, chat::RelationshipChange};
                 let location = crate::person_menu::CONTEXT_MENU;

@@ -113,6 +113,14 @@ impl<'a> Page<'a> {
                         ),
                     ),
                     form::buttons([
+                        // Cancel changes nothing: the switch stays as it is.
+                        action(
+                            theme,
+                            backcord_iced_kit::i18n::tr("Cancel"),
+                            Kind::Plain,
+                            Some(message(PrivacyEvent::AnswerDms(None))),
+                        )
+                        .into(),
                         action(
                             theme,
                             backcord_iced_kit::i18n::tr("No"),

@@ -295,6 +295,16 @@ fn an_animation_edits_its_message_frame_by_frame() {
     enter(&mut app, &signed);
     let _ = app.update(Message::Mp1(crate::mp1::Event::Step));
     assert_eq!((sent(&app, &signed), sent(&app, "due")), (0, 1));
+    // An older message saying its first frame is left alone while the new
+    // one isn't there yet (held by Undo Send, say), and the new one is
+    // edited once it is.
+    let mut text = "/animate three | four".to_owned();
+    crate::mp1::rewrite(&mut app, &mut text);
+    let _ = app.update(Message::Mp1(crate::mp1::Event::Step));
+    assert_eq!((sent(&app, "three"), sent(&app, "four")), (1, 0));
+    enter(&mut app, &text);
+    let _ = app.update(Message::Mp1(crate::mp1::Event::Step));
+    assert_eq!((sent(&app, "three"), sent(&app, "four")), (1, 1));
 }
 
 #[test]

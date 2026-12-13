@@ -96,6 +96,10 @@ struct Animation {
     /// What went as its first frame, as the other plug-ins left it (a
     /// signature under it, a translation): none until it goes.
     sent: Option<String>,
+    /// The newest message there as it began, by its row key, which stays
+    /// as Discord takes a message: its message is one after it, never an
+    /// older one saying the same (a second `/eyes`).
+    after: Option<String>,
     started: Instant,
 }
 
@@ -921,12 +925,19 @@ pub fn rewrite(app: &mut App, text: &mut String) {
         && let Some(room) = app.client.state().selected.clone()
     {
         text.clone_from(&frames[0]);
+        let after = app
+            .client
+            .state()
+            .messages
+            .last()
+            .map(|message| message.id.clone());
         app.mp1.animation = Some(Animation {
             room,
             frames,
             next: 1,
             item: None,
             sent: None,
+            after,
             started: Instant::now(),
         });
     }
@@ -960,9 +971,18 @@ fn step(app: &mut App) -> bool {
     if animation.item.is_none() {
         // The message Discord has by now: this account's newest saying
         // what went as the first frame.
+        // Only those after the newest as it began; with that one no longer
+        // loaded, none.
         let first = animation.sent.as_deref().unwrap_or(&animation.frames[0]);
-        animation.item = state
-            .messages
+        let messages = state.messages.as_slice();
+        let since = match &animation.after {
+            None => Some(0),
+            Some(after) => messages
+                .iter()
+                .rposition(|message| message.id == *after)
+                .map(|at| at + 1),
+        };
+        animation.item = messages[since.unwrap_or(messages.len())..]
             .iter()
             .rev()
             .find(|message| {

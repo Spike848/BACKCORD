@@ -40,11 +40,13 @@ fn client() -> Option<&'static Client> {
 
 /// A multipart form's body with these text fields and the file last, and
 /// its content type.
+#[cfg(test)]
 fn form(boundary: &str, fields: &[(&str, &str)], name: &str, data: &[u8]) -> Vec<u8> {
     form_with(boundary, fields, "fileToUpload", name, data)
 }
 
 /// [`form`] with the file under the field `file_field`.
+#[cfg(test)]
 fn form_with(
     boundary: &str,
     fields: &[(&str, &str)],
@@ -53,6 +55,52 @@ fn form_with(
     data: &[u8],
 ) -> Vec<u8> {
     let mut body = Vec::with_capacity(data.len() + 512);
+    form_head(&mut body, boundary, fields, file_field, name);
+    body.extend_from_slice(data);
+    form_tail(&mut body, boundary);
+    body
+}
+
+/// [`form_with`] for the file at `path`, of `size` bytes, read straight
+/// into the body: a large upload is in memory once, not twice.
+async fn form_from(
+    boundary: &str,
+    fields: &[(&str, &str)],
+    file_field: &str,
+    path: &Path,
+    size: u64,
+) -> Result<Vec<u8>, String> {
+    use tokio::io::AsyncReadExt as _;
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".into());
+    let mut body = Vec::new();
+    body.try_reserve_exact(
+        usize::try_from(size)
+            .unwrap_or(usize::MAX)
+            .saturating_add(512),
+    )
+    .map_err(|_| "BACKCORD couldn't read the file.")?;
+    form_head(&mut body, boundary, fields, file_field, &name);
+    tokio::fs::File::open(path)
+        .await
+        .map_err(|_| "BACKCORD couldn't read the file.")?
+        .read_to_end(&mut body)
+        .await
+        .map_err(|_| "BACKCORD couldn't read the file.")?;
+    form_tail(&mut body, boundary);
+    Ok(body)
+}
+
+/// A form's text fields and the file's part up to its bytes.
+fn form_head(
+    body: &mut Vec<u8>,
+    boundary: &str,
+    fields: &[(&str, &str)],
+    file_field: &str,
+    name: &str,
+) {
     for (field, value) in fields {
         body.extend_from_slice(
             format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"\r\n\r\n{value}\r\n")
@@ -75,9 +123,20 @@ fn form_with(
         )
         .as_bytes(),
     );
-    body.extend_from_slice(data);
+}
+
+/// What closes a form after the file's bytes.
+fn form_tail(body: &mut Vec<u8>, boundary: &str) {
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
-    body
+}
+
+/// A form's boundary for a file of `size` bytes, unlikely to be in it.
+fn boundary(size: u64) -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_nanos())
+        .unwrap_or_default();
+    format!("----BACKCORDformboundary{nanos:x}{size:x}")
 }
 
 /// Whether the host's answer is a link it gave: on its own domain.
@@ -106,23 +165,12 @@ pub async fn upload(host: usize, path: &Path) -> Result<String, String> {
             largest / 1024 / 1024
         ));
     }
-    let data = tokio::fs::read(path)
-        .await
-        .map_err(|_| "BACKCORD couldn't read the file.")?;
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "file".into());
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|since| since.as_nanos())
-        .unwrap_or_default();
-    let boundary = format!("----BACKCORDformboundary{nanos:x}{size:x}");
+    let boundary = boundary(size);
     let mut fields = vec![("reqtype", "fileupload")];
     if let Some(time) = time {
         fields.push(("time", time));
     }
-    let body = form(&boundary, &fields, &name, &data);
+    let body = form_from(&boundary, &fields, "fileToUpload", path, size).await?;
     let answer = client
         .post(if time.is_some() { LITTERBOX } else { CATBOX })
         .header(
@@ -202,23 +250,12 @@ pub async fn upload_custom(host: &CustomHost, path: &Path) -> Result<String, Str
     if size > CUSTOM_LARGEST {
         return Err("The file is larger than 2 GB.".to_owned());
     }
-    let data = tokio::fs::read(path)
-        .await
-        .map_err(|_| "BACKCORD couldn't read the file.")?;
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "file".into());
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|since| since.as_nanos())
-        .unwrap_or_default();
-    let boundary = format!("----BACKCORDformboundary{nanos:x}{size:x}");
+    let boundary = boundary(size);
     let field = match host.field.trim() {
         "" => CUSTOM_FIELD,
         field => field,
     };
-    let body = form_with(&boundary, &[], field, &name, &data);
+    let body = form_from(&boundary, &[], field, path, size).await?;
     let mut request = client
         .post(url)
         .header(
@@ -284,5 +321,19 @@ mod tests {
         assert_eq!(link_in("not json", "url"), None);
         let body = String::from_utf8(form_with("b", &[], "file", "a.png", b"D")).unwrap();
         assert!(body.contains("name=\"file\"; filename=\"a.png\""));
+    }
+
+    #[tokio::test]
+    async fn a_file_read_into_the_form_is_the_same_form() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.png");
+        std::fs::write(&path, b"DATA").unwrap();
+        let read = form_from("b", &[("reqtype", "fileupload")], "file", &path, 4)
+            .await
+            .unwrap();
+        assert_eq!(
+            read,
+            form_with("b", &[("reqtype", "fileupload")], "file", "a.png", b"DATA")
+        );
     }
 }

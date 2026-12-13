@@ -333,12 +333,21 @@ impl Part {
 }
 
 /// A part's runs, and each of its table's cells'.
-fn each_runs(part: &mut Part) -> impl Iterator<Item = &mut Vec<Run>> {
+pub(crate) fn each_runs(part: &mut Part) -> impl Iterator<Item = &mut Vec<Run>> {
     let cells = part
         .table
         .iter_mut()
         .flat_map(|table| table.rows.iter_mut().flatten());
     std::iter::once(&mut part.runs).chain(cells)
+}
+
+/// Every run of a part, its table's cells' included, to read.
+pub(crate) fn every_run(part: &Part) -> impl Iterator<Item = &Run> {
+    let cells = part
+        .table
+        .iter()
+        .flat_map(|table| table.rows.iter().flatten());
+    std::iter::once(&part.runs).chain(cells).flatten()
 }
 
 /// A message's or topic's text, laid out.
@@ -395,30 +404,19 @@ pub fn parse(
                 .first()
                 .map_or("", |run| fence_language(markdown, run.start));
             if language.eq_ignore_ascii_case("ansi") && crate::mp2_text::ansi_on() {
-                parts.push(Part {
-                    shape: Shape::Code,
-                    quoted: block.quoted,
-                    quote_start: block.quoted && !(index > 0 && split[index - 1].quoted),
-                    quote_end: block.quoted
-                        && !split.get(index + 1).is_some_and(|next| next.quoted),
-                    margin: spacing(&split, index).0,
-                    padding: spacing(&split, index).1,
-                    runs: crate::mp2_text::ansi_runs(&typed),
-                    table: None,
-                    regex: false,
-                });
-                continue;
+                crate::mp2_text::ansi_runs(&typed)
+            } else {
+                regex = backcord_core::mq5_regex::is_regex(language);
+                crate::highlight::stretches(language, &typed)
+                    .into_iter()
+                    .map(|(range, tint)| Run {
+                        text: typed[range].to_owned(),
+                        code: true,
+                        tint,
+                        ..Run::default()
+                    })
+                    .collect()
             }
-            regex = backcord_core::mq5_regex::is_regex(language);
-            crate::highlight::stretches(language, &typed)
-                .into_iter()
-                .map(|(range, tint)| Run {
-                    text: typed[range].to_owned(),
-                    code: true,
-                    tint,
-                    ..Run::default()
-                })
-                .collect()
         } else {
             // The mentions in this block, at their places in its text.
             let here: Vec<Mentioned> = mentions
@@ -486,7 +484,8 @@ fn fence_language(markdown: &str, start: usize) -> &str {
     let Some(fence) = before.rfind("```") else {
         return "";
     };
-    let named = before[fence + 3..].trim_end_matches('\n');
+    // Only the fence's line: in a quote, the next line's `> ` follows it.
+    let named = before[fence + 3..].split('\n').next().unwrap_or_default();
     if named
         .bytes()
         .all(|byte| byte.is_ascii_alphanumeric() || b"_+-.#".contains(&byte))
@@ -1686,6 +1685,23 @@ const QUOTE_INSET: f32 = 12.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fence in a quote names its language as one out of a quote does,
+    /// though the quote's `> ` follows the fence's line.
+    #[test]
+    fn a_quoted_fence_names_its_language() {
+        for markdown in ["```regex\na+b\n```", "> ```regex\n> a+b\n> ```"] {
+            let body = parse(markdown, &[], 0x00a8fc, "m", |_| false);
+            let code = body
+                .parts
+                .iter()
+                .find(|part| part.shape == Shape::Code)
+                .expect("the code block");
+            assert!(code.regex, "{markdown:?} is a regex block");
+        }
+        assert_eq!(fence_language("> ```rust\n> fn", 12), "rust");
+        assert_eq!(fence_language("```\nfn", 4), "");
+    }
 
     fn runs(markdown: &str) -> Vec<Run> {
         parse(markdown, &[], 0x00a8fc, "m", |_| false)

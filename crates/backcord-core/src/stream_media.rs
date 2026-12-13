@@ -40,7 +40,7 @@ const HEADER: usize = 64;
 /// Samples a lane holds: 250 ms of stereo, past the 200 ms the mixer keeps
 /// and the 100 ms a player queues for its speakers at once.
 const CAPACITY: usize = RATE as usize / 4 * 2;
-const LANES: usize = 2;
+const LANES: usize = 3;
 
 /// Which player writes into a lane: one of each plays at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +48,9 @@ pub enum Lane {
     /// The video playing in the conversation view.
     Video = 0,
     VoiceMessage = 1,
+    /// A video file shared as the screen, played by the sharing worker
+    /// itself while a video in the conversation view may play too.
+    SharedFile = 2,
 }
 
 #[repr(C)]
@@ -360,6 +363,26 @@ pub(crate) mod tests {
             counts.written.load(Ordering::Relaxed),
             FRAME as u64 * 2,
             "nothing's written while it doesn't listen"
+        );
+    }
+
+    #[test]
+    fn a_shared_file_and_a_video_in_the_chat_write_lanes_of_their_own() {
+        let _sharing = sharing();
+        let published = Published::create().unwrap();
+        let mix = Arc::new(Mix::open(&published.path()).unwrap());
+        let mut reader = Reader::new(mix.clone());
+        mix.push(Lane::Video, std::iter::repeat_n(0.5, FRAME * 2));
+        mix.push(Lane::SharedFile, std::iter::repeat_n(0.25, FRAME * 2));
+        let (video, _) = mix.lane(Lane::Video as usize);
+        let (file, _) = mix.lane(Lane::SharedFile as usize);
+        assert_eq!(video.written.load(Ordering::Relaxed), FRAME as u64 * 2);
+        assert_eq!(file.written.load(Ordering::Relaxed), FRAME as u64 * 2);
+        let mut out = vec![0.0; FRAME];
+        assert!(reader.mix_into(&mut out, FRAME * 2, FRAME * 10));
+        assert!(
+            out.iter().all(|&sample| sample == 0.75),
+            "neither overwrote the other"
         );
     }
 

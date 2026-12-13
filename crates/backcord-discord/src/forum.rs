@@ -20,9 +20,6 @@ const PINNED: u64 = 1 << 1;
 const CREATION_DATE: u64 = 1;
 /// Its `default_forum_layout` that shows posts as tiles.
 const GALLERY: u64 = 2;
-/// The most tags a forum has, and the longest a tag's name may be.
-pub const MAX_TAGS: usize = 20;
-pub const TAG_NAME: usize = 50;
 
 /// What a forum channel has that a text channel doesn't.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

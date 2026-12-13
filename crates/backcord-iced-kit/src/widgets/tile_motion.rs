@@ -126,18 +126,22 @@ impl<M> Widget<M, Theme, Renderer> for Placeholder {
         &mut self,
         tree: &mut Tree,
         event: &iced::Event,
-        _layout: Layout<'_>,
+        layout: Layout<'_>,
         _cursor: mouse::Cursor,
         _renderer: &Renderer,
         _clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, M>,
-        _viewport: &Rectangle,
+        viewport: &Rectangle,
     ) {
         if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
             let since = tree.state.downcast_mut::<Since>();
             since.0.get_or_insert(*now);
-            // The cubes go round while it shows.
-            shell.request_redraw();
+            // The cubes go round while it shows, a frame at the pace Game
+            // Mode allows, as the flames do; scrolled out of view, they
+            // ask for none.
+            if viewport.intersects(&layout.bounds()) {
+                shell.request_redraw_at(*now + super::paced(super::flames::FRAME));
+            }
         }
     }
 

@@ -48,7 +48,8 @@ fn others(
 
 /// As the popup opens: those not placed yet go in a row ahead, spread
 /// from left to right, and are kept there.
-pub(super) fn place_newcomers(app: &mut App) {
+/// Says whether it placed (and kept) anyone.
+pub(super) fn place_newcomers(app: &mut App) -> bool {
     let people: Vec<String> = others(&app.client.state().voice.participants)
         .map(|person| person.person.clone())
         .collect();
@@ -58,7 +59,7 @@ pub(super) fn place_newcomers(app: &mut App) {
         .filter(|person| !kept.contains_key(*person))
         .collect();
     if new.is_empty() {
-        return;
+        return false;
     }
     let count = new.len();
     for (index, person) in new.into_iter().enumerate() {
@@ -72,6 +73,7 @@ pub(super) fn place_newcomers(app: &mut App) {
         kept.insert(person.clone(), place);
     }
     crate::layout::store(app.client.root(), "room_places", &*kept);
+    true
 }
 
 /// Someone taken, moved to `at` on the square, or let go (kept).
@@ -109,13 +111,14 @@ pub(in crate::call) fn room_event(app: &mut App, event: RoomEvent) {
                 backcord_core::room::set_place(&person, 0.0, 0.0);
             }
             app.layout.voice.room_places.clear();
-            place_newcomers(app);
             // Kept even with no one else to place.
-            crate::layout::store(
-                app.client.root(),
-                "room_places",
-                &app.layout.voice.room_places,
-            );
+            if !place_newcomers(app) {
+                crate::layout::store(
+                    app.client.root(),
+                    "room_places",
+                    &app.layout.voice.room_places,
+                );
+            }
         }
     }
 }

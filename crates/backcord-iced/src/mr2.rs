@@ -106,10 +106,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::PageCame(link, came) => {
             PAGES.with_borrow_mut(|pages| {
-                // Closed while it was read.
-                if !pages.contains_key(&link) {
-                    return;
-                }
+                // Its `Reading` entry is still there: none is let go while
+                // it's read.
                 let shown = match came {
                     Ok(page) => Shown::Read(Arc::new(page)),
                     Err(error) => Shown::Failed(error),

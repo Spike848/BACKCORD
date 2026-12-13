@@ -392,10 +392,8 @@ impl App {
     /// the server left last.
     fn previous_server(&mut self) -> Task<Message> {
         match self.client.state().navigation.clone() {
-            Navigation::Server(id) => {
-                self.last_server = Some(id);
-                self.go_to(None)
-            }
+            // `go_to` keeps the server left as the last one.
+            Navigation::Server(_) => self.go_to(None),
             Navigation::DirectMessages | Navigation::Favorites => match self.last_server.clone() {
                 Some(id)
                     if self

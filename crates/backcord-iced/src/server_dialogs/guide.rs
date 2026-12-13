@@ -54,7 +54,14 @@ impl<'a> View<'a> {
             ..iced::Padding::ZERO
         });
         if !guide.welcome.is_empty() {
-            let you = self.cx.state.discord_user.clone().unwrap_or_default();
+            // The account's name, as Discord greets with; its id only
+            // when the name isn't known yet.
+            let state = &self.cx.state;
+            let you = state
+                .account_name
+                .clone()
+                .or_else(|| state.discord_user.clone())
+                .unwrap_or_default();
             parts = parts.push(form::note(
                 theme,
                 guide.welcome.replace("[@username]", &you),

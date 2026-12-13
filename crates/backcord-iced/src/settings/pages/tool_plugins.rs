@@ -569,6 +569,8 @@ pub enum Job {
     FetchPlugin,
     PluginFetched(Result<plugin_url::Fetched, String>),
     InstallPlugin,
+    /// Plugin from URL's Cancel: the download is let go, the dialog empty.
+    CancelPlugin,
     /// Search Utility: the words searched where, by its place in
     /// [`SEARCH_PLACES`].
     Search(usize),
@@ -796,6 +798,12 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
             app.layout.prefs.tools_text.remove("~plugin_url");
             Task::done(Message::RiskyNotice(words))
         }
+        Job::CancelPlugin => {
+            *FETCHED.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            app.layout.prefs.tools_text.remove("~plugin_url");
+            app.layout.prefs.tools_text.remove("~plugin_status");
+            app.sync()
+        }
         Job::Search(place) => {
             if !is_on(prefs, Tool::SearchUtility) {
                 return Task::none();
@@ -830,6 +838,9 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
         }
         Job::Tick => {
             if !is_on(prefs, Tool::Calendar) {
+                // Turned back on, it looks from then: what fell due while
+                // it was off isn't sent in a burst.
+                *CALENDAR_LOOKED.lock().unwrap_or_else(|p| p.into_inner()) = None;
                 return Task::none();
             }
             let now = calendar::now();
@@ -1237,7 +1248,8 @@ impl<'a> Page<'a> {
                         theme,
                         tr("Copy JSON"),
                         Kind::Primary,
-                        (!built.is_empty()).then(|| Message::Settings(Event::CopyText(json))),
+                        (!built.is_empty())
+                            .then(|| Message::Settings(Event::CopyText(json, "Copied"))),
                     )
                     .into(),
                     action(
@@ -1247,6 +1259,7 @@ impl<'a> Page<'a> {
                         (!built.is_empty()).then(|| {
                             Message::Settings(Event::CopyText(
                                 serde_json::to_string_pretty(&built.json()).unwrap_or_default(),
+                                "Copied",
                             ))
                         }),
                     )
@@ -1285,7 +1298,7 @@ impl<'a> Page<'a> {
                 );
                 let said = text_of(prefs, "~cal_status");
                 if !said.is_empty() {
-                    options.push(small(tr_owned(said)));
+                    options.push(small(t(said)));
                 }
                 options.push(form::heading(theme, tr("REMIND ME")));
                 options.push(
@@ -1540,8 +1553,9 @@ impl<'a> Page<'a> {
                         theme,
                         tr("Copy Token"),
                         Kind::Plain,
-                        (!token.is_empty())
-                            .then(|| Message::Settings(Event::CopyText(token.to_owned()))),
+                        (!token.is_empty()).then(|| {
+                            Message::Settings(Event::CopyText(token.to_owned(), "Copied"))
+                        }),
                     )
                     .into(),
                 );
@@ -1661,11 +1675,18 @@ impl<'a> Page<'a> {
                 if !said.is_empty() {
                     options.push(small(said.to_owned()));
                 }
-                let fetched = FETCHED.lock().unwrap_or_else(|p| p.into_inner()).clone();
-                if let Some(fetched) = fetched {
+                // Only what shows is copied, not the whole download.
+                let fetched = FETCHED
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .as_ref()
+                    .map(|fetched| {
+                        let shown: String = fetched.preview.chars().take(60_000).collect();
+                        (fetched.address.clone(), shown)
+                    });
+                if let Some((address, shown)) = fetched {
                     options.push(form::heading(theme, tr("CODE")));
-                    options.push(small(fetched.address.clone()));
-                    let shown: String = fetched.preview.chars().take(60_000).collect();
+                    options.push(small(address));
                     options.push(
                         container(text(shown).size(12).color(theme.text))
                             .padding(10)
@@ -1679,7 +1700,7 @@ impl<'a> Page<'a> {
                             theme,
                             tr("Cancel"),
                             Kind::Plain,
-                            Some(set(Setting::Text("~plugin_url", String::new()))),
+                            Some(Message::ToolJob(Job::CancelPlugin)),
                         )
                         .into(),
                     ]));
@@ -1689,11 +1710,6 @@ impl<'a> Page<'a> {
         }
         (tr(tool.name()), tr(tool.about()), options)
     }
-}
-
-/// A status kept in English, shown translated.
-fn tr_owned(words: &str) -> String {
-    t(words)
 }
 
 #[cfg(test)]

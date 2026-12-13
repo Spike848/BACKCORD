@@ -4,7 +4,7 @@
 //! question.
 
 use backcord_core::{
-    application::{SOUND_NAME_LIMIT, ServerSettings, SoundForm, SoundInput, SoundsPage},
+    application::{ServerSettings, SoundForm, SoundInput, SoundsPage},
     chat::ServerSound,
 };
 use iced::{
@@ -188,13 +188,9 @@ impl<'a> View<'a> {
                 backcord_iced_kit::i18n::tr("Sound Name"),
             ))
             .push(
-                form::entry(theme, "sound-name", "", &draft.name).on_input_maybe(ready.then_some(
-                    |name: String| {
-                        sound(SoundInput::Name(
-                            name.chars().take(SOUND_NAME_LIMIT).collect(),
-                        ))
-                    },
-                )),
+                // The core cuts the name to its limit.
+                form::entry(theme, "sound-name", "", &draft.name)
+                    .on_input_maybe(ready.then_some(|name: String| sound(SoundInput::Name(name)))),
             )
             .push(form::heading(
                 theme,

@@ -188,7 +188,7 @@ pub struct Overlay {
 impl Overlay {
     /// Closed, keeping the count of notifications: an Expire of one shown
     /// before can't close a new one.
-    fn fresh(&self) -> Overlay {
+    pub(crate) fn fresh(&self) -> Overlay {
         Overlay {
             counted: self.counted,
             ..Overlay::default()

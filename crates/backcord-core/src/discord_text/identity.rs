@@ -90,14 +90,18 @@ async fn pinterest_avatar() -> anyhow::Result<Vec<u8>> {
                 .error_for_status()?
                 .bytes()
                 .await?;
-            let square = image::load_from_memory(&bytes)?.resize_to_fill(
-                PFP_SIDE,
-                PFP_SIDE,
-                image::imageops::FilterType::Lanczos3,
-            );
-            let mut png = std::io::Cursor::new(Vec::new());
-            square.write_to(&mut png, image::ImageFormat::Png)?;
-            anyhow::Ok(png.into_inner())
+            // Decoding and resizing are slow work, kept off the async workers.
+            tokio::task::spawn_blocking(move || {
+                let square = image::load_from_memory(&bytes)?.resize_to_fill(
+                    PFP_SIDE,
+                    PFP_SIDE,
+                    image::imageops::FilterType::Lanczos3,
+                );
+                let mut png = std::io::Cursor::new(Vec::new());
+                square.write_to(&mut png, image::ImageFormat::Png)?;
+                anyhow::Ok(png.into_inner())
+            })
+            .await?
         }
         .await;
         match picture {
@@ -157,7 +161,10 @@ pub(super) fn command(ask: IdentityAsk, discord: &Discord, events: &UnboundedSen
                 }
             }
             match free {
-                Some(name) => match discord.change_username(&name, &password).await {
+                Some(name) => match discord
+                    .stepping_up(|| discord.change_username(&name, &password))
+                    .await
+                {
                     Ok(()) => done.username = Some(name),
                     Err(error) => done
                         .notes

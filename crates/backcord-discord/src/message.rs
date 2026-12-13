@@ -929,7 +929,8 @@ const SERVER: &str = "{server}";
 /// it after its author's name, and what it tells of; `None` for a kind
 /// BACKCORD doesn't show.
 fn notice_of(kind: u64, value: &Value) -> Option<(String, Notice)> {
-    let content = value["content"].as_str().unwrap_or_default();
+    let content = inert(value["content"].as_str().unwrap_or_default());
+    let content = content.as_str();
     let named = || {
         let user = &value["mentions"][0];
         Some(Named {
@@ -1033,7 +1034,8 @@ fn notice_of(kind: u64, value: &Value) -> Option<(String, Notice)> {
                 .into_iter()
                 .flatten()
                 .find(|field| field["name"] == "rule_name")
-                .and_then(|field| field["value"].as_str());
+                .and_then(|field| field["value"].as_str())
+                .map(inert);
             (
                 match rule {
                     Some(rule) => {
@@ -1046,7 +1048,7 @@ fn notice_of(kind: u64, value: &Value) -> Option<(String, Notice)> {
         }
         ROLE_SUBSCRIPTION_PURCHASE => {
             let data = &value["role_subscription_data"];
-            let tier = data["tier_name"].as_str()?;
+            let tier = inert(data["tier_name"].as_str()?);
             let months = data["total_months_subscribed"].as_u64().unwrap_or_default();
             let renewed = data["is_renewal"].as_bool().unwrap_or(false);
             let month = if months == 1 { "month" } else { "months" };
@@ -1076,9 +1078,11 @@ fn notice_of(kind: u64, value: &Value) -> Option<(String, Notice)> {
         APPLICATION_PREMIUM => (
             format!(
                 "upgraded {} to premium for this server!",
-                value["application"]["name"]
-                    .as_str()
-                    .unwrap_or("a deleted application")
+                inert(
+                    value["application"]["name"]
+                        .as_str()
+                        .unwrap_or("a deleted application")
+                )
             ),
             Notice::Upgraded,
         ),
@@ -1096,16 +1100,31 @@ fn notice_of(kind: u64, value: &Value) -> Option<(String, Notice)> {
         PURCHASE_NOTIFICATION => (
             format!(
                 "has purchased {}!",
-                value["purchase_notification"]["guild_product_purchase"]["product_name"]
-                    .as_str()?
+                inert(
+                    value["purchase_notification"]["guild_product_purchase"]["product_name"]
+                        .as_str()?
+                )
             ),
             Notice::Purchased,
         ),
         // Its author is the poll's.
-        POLL_RESULT => (poll_result(&value["embeds"][0]), Notice::PollResult),
+        POLL_RESULT => (
+            inert(&poll_result(&value["embeds"][0])),
+            Notice::PollResult,
+        ),
         HD_STREAMING_UPGRADED => ("activated HD Splash Potion".to_owned(), Notice::Upgraded),
         _ => return None,
     })
+}
+
+/// People's text in a notice (a group's or thread's name, a Stage's topic,
+/// a rule's, a tier's), kept from reading as the notice's own words: a word
+/// joiner, which doesn't show, breaks [`NAMED`], [`SERVER`] and "the
+/// group" in it, which [`Message::notice_words`] and [`Message::said`]
+/// replace.
+fn inert(text: &str) -> String {
+    text.replace('{', "{\u{2060}")
+        .replace("the group", "the\u{2060} group")
 }
 
 /// Where a notice is read: the name of the server it's in, if any (a
@@ -3369,6 +3388,18 @@ mod tests {
         let said = |kind: u64, extra: Value, reader: &Reader<'_>| {
             notice(kind, extra).and_then(|message| message.said("Bob", None, reader))
         };
+        // A name of people's own isn't read as the notice's words.
+        let renamed = said(
+            4,
+            json!({"content": "{} and {server} in the group"}),
+            &server,
+        )
+        .expect("a renamed thread")
+        .replace('\u{2060}', "");
+        assert_eq!(
+            renamed,
+            "Bob changed the channel name: {} and {server} in the group."
+        );
         let carol = json!({"mentions": [{"id": "3", "username": "carol", "global_name": "Carol"}]});
         assert_eq!(
             said(1, carol.clone(), &group).as_deref(),

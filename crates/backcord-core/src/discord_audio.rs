@@ -122,7 +122,10 @@ impl Hearing {
         };
         let mut sounding = self.sounding.lock().unwrap();
         sounding.retain(|_, until| *until > now);
+        // Someone talking while their soundboard sound plays counts once.
         speaking.extend(sounding.keys().copied());
+        speaking.sort_unstable();
+        speaking.dedup();
         speaking
     }
 
@@ -141,10 +144,15 @@ impl Hearing {
 impl Listener for Hearing {
     fn tick(&self, voices: &[(u64, &[i16])]) {
         let now = Instant::now();
+        // Each voice's level, measured once for all that ask below.
+        let loud: Vec<bool> = voices
+            .iter()
+            .map(|(_, samples)| decibels(samples) > SPEAKING_FLOOR)
+            .collect();
         {
             let mut heard = self.heard.lock().unwrap();
-            for (user, samples) in voices {
-                if decibels(samples) > SPEAKING_FLOOR {
+            for ((user, _), loud) in voices.iter().zip(&loud) {
+                if *loud {
                     heard.insert(*user, now);
                 }
             }
@@ -159,9 +167,10 @@ impl Listener for Hearing {
         // Someone speaking with Priority Speaker, this account or another,
         // turns down the rest, as Discord's clients do.
         let ducking = backcord_discord::priority::transmitting()
-            || voices.iter().any(|(user, samples)| {
-                backcord_discord::priority::is_priority(*user) && decibels(samples) > SPEAKING_FLOOR
-            });
+            || voices
+                .iter()
+                .zip(&loud)
+                .any(|((user, _), loud)| *loud && backcord_discord::priority::is_priority(*user));
         // Stereo Guard: who sent stereo lately stays silent for 3 s.
         let guarded = {
             let mut guarded = self.guarded.lock().unwrap();
@@ -186,8 +195,9 @@ impl Listener for Hearing {
             let heard: Vec<u64> = voices.iter().map(|(user, _)| *user).collect();
             let loud: Vec<u64> = voices
                 .iter()
-                .filter(|(_, samples)| decibels(samples) > SPEAKING_FLOOR)
-                .map(|(user, _)| *user)
+                .zip(&loud)
+                .filter(|(_, loud)| **loud)
+                .map(|((user, _), _)| *user)
                 .collect();
             self.mq6_duck.lock().unwrap().frame(&heard, &loud, now)
         } else {
@@ -1278,17 +1288,11 @@ impl Processing {
             .zip(speech)
             .zip(&mut self.sent_by)
         {
-            for (sample, value) in block.iter_mut().zip(samples.iter()) {
-                *sample = value.clamp(-32768.0, 32767.0) as i16;
-            }
             // The gate hears the voice at its volume, as it's sent, but
-            // before the volume's ramp.
+            // before the volume's ramp. `samples` hold `block` as it is.
             let volume = crate::volume::microphone();
             let level = decibels(block) + 20.0 * volume.log10();
             self.level = level;
-            for (value, sample) in samples.iter_mut().zip(block.iter()) {
-                *value = f32::from(*sample);
-            }
             self.volume.process(samples, volume);
             for (sample, value) in block.iter_mut().zip(samples.iter()) {
                 *sample = value.clamp(-32768.0, 32767.0) as i16;

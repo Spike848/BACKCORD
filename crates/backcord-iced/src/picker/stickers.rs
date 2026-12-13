@@ -61,11 +61,25 @@ pub struct Stickers {
     headings: std::collections::HashMap<usize, usize>,
     /// The pictures last asked for.
     asked: Vec<String>,
+    /// Each section's collection id, in the rail's order, so a click on
+    /// the rail finds its collection again once a search is cleared.
+    ids: Vec<String>,
 }
 
 impl Stickers {
     pub fn section_top(&self, index: usize) -> Option<f32> {
         self.grid.sections.get(index).map(|section| section.top)
+    }
+
+    /// The collection id of the rail's section at `index`.
+    pub fn section_id(&self, index: usize) -> Option<&str> {
+        self.ids.get(index).map(String::as_str)
+    }
+
+    /// The top of the section showing collection `id`.
+    pub fn top_of(&self, id: &str) -> Option<f32> {
+        let index = self.ids.iter().position(|known| known == id)?;
+        self.section_top(index)
     }
 
     /// The servers' icons the rail and headings show, from the app's
@@ -132,6 +146,7 @@ impl Picker {
         let favorites = &picker_state.favorites;
         let mut grid = Grid::default();
         let mut headings = std::collections::HashMap::new();
+        let mut ids = Vec::new();
         let mut top = 0.0;
         for collection in listed {
             let shown: Vec<_> = collection
@@ -162,10 +177,16 @@ impl Picker {
                     ),
                 }
             };
+            // The core's own two collections are named in English; a
+            // server's or a pack's name is shown as it is.
+            let name: String = match collection.id {
+                "favorites" | "frequent" => backcord_iced_kit::i18n::t(collection.name),
+                _ => collection.name.to_owned(),
+            };
             headings.insert(grid.tiles.len(), grid.sections.len());
             grid.place(
                 Rectangle::new(iced::Point::new(0.0, top), Size::new(width, HEADING)),
-                Item::Heading(collection.name.to_owned()),
+                Item::Heading(name.clone()),
             );
             top += HEADING;
             for (index, (sticker, usable)) in shown.iter().copied().enumerate() {
@@ -192,12 +213,14 @@ impl Picker {
                 top: start,
                 end: top,
                 mark,
-                name: collection.name.to_owned(),
+                name,
             });
+            ids.push(collection.id.to_owned());
         }
         grid.height = top;
         tab.grid = grid;
         tab.headings = headings;
+        tab.ids = ids;
         picker.hover = None;
     }
 
@@ -401,13 +424,18 @@ impl<'a> View<'a> {
                 }
             });
         let grid: Element<'a, Message> = if tab.grid.tiles.is_empty() {
-            let words = state.stickers.error.clone().unwrap_or_else(|| {
-                if state.stickers.query.trim().is_empty() {
-                    String::new()
-                } else {
-                    backcord_iced_kit::i18n::tr("No stickers match your search.").into()
-                }
-            });
+            let words = state
+                .stickers
+                .error
+                .as_deref()
+                .map(backcord_iced_kit::i18n::t)
+                .unwrap_or_else(|| {
+                    if state.stickers.query.trim().is_empty() {
+                        String::new()
+                    } else {
+                        backcord_iced_kit::i18n::tr("No stickers match your search.").into()
+                    }
+                });
             kit::note(words, theme)
         } else {
             kit::grid(rows, theme)

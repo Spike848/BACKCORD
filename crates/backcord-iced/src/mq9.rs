@@ -539,7 +539,7 @@ pub fn does(written: &str, fill: &Fill) -> Does {
 
 /// Sends `words` in the open conversation, as a reply to `item` with
 /// one, keeping what the message box held.
-fn send_now(app: &mut App, words: String, reply: Option<String>) {
+pub(crate) fn send_now(app: &mut App, words: String, reply: Option<String>) {
     let kept = app.client.state().draft().to_owned();
     if let Some(item) = reply {
         app.client.dispatch(Action::Reply(item));
@@ -815,6 +815,10 @@ pub fn matches(plugins: &[String], switches: &[String]) -> Vec<usize> {
 pub fn css_colour(value: &str) -> Option<String> {
     let value = value.trim().trim_end_matches("!important").trim();
     if let Some(hex) = value.strip_prefix('#') {
+        // Hex digits only, so the slice below stays within characters.
+        if !hex.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+            return None;
+        }
         let hex: String = match hex.len() {
             3 | 4 => hex.chars().take(3).flat_map(|c| [c, c]).collect(),
             6 | 8 => hex[..6].to_owned(),
@@ -982,6 +986,18 @@ mod tests {
             does("note: {server_id}", &fill),
             Does::Write("note: 7".into())
         );
+    }
+
+    /// A colour with something other than hex digits after `#` isn't one,
+    /// and reading it doesn't panic.
+    #[test]
+    fn a_hex_colour_takes_hex_digits_only() {
+        assert_eq!(css_colour("#1E1E2E"), Some("#1e1e2e".to_owned()));
+        assert_eq!(css_colour("#abc"), Some("#aabbcc".to_owned()));
+        assert_eq!(css_colour("#1e1e2eff"), Some("#1e1e2e".to_owned()));
+        assert_eq!(css_colour("#12345é"), None);
+        assert_eq!(css_colour("#é1234"), None);
+        assert_eq!(css_colour("#+abcde"), None);
     }
 
     #[test]

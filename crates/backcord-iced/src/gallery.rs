@@ -20,7 +20,8 @@ const ACROSS: usize = 5;
 pub enum Event {
     Open,
     Close,
-    /// A tile: the viewer opens on its message's attachment.
+    /// A tile: the viewer opens on its message's picture; a video's tile
+    /// jumps to its message, where it plays.
     Show(String, usize),
 }
 
@@ -37,6 +38,19 @@ impl App {
             }
             Event::Show(item, index) => {
                 self.gallery_open = false;
+                let video = self
+                    .client
+                    .state()
+                    .message(&item)
+                    .and_then(|message| message.attachments.get(index))
+                    .is_some_and(|attachment| !attachment.image);
+                if video {
+                    // The viewer shows only pictures: a video plays in its
+                    // message, which the timeline brings into view.
+                    self.client
+                        .dispatch(backcord_core::application::Action::Jump(item));
+                    return self.sync();
+                }
                 self.image_event(crate::image_viewer::Event::Open(item, index))
             }
         }

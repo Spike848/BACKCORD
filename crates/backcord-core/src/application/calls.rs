@@ -360,6 +360,9 @@ impl Application {
             return vec![];
         }
         if self.state.voice_full(&id) {
+            // A video call refused doesn't turn the camera on at a later
+            // join of the room.
+            self.state.pending_camera = None;
             self.state.notice = Some(FULL_VOICE_NOTICE.into());
             self.state.full_voice = Some(id);
             return vec![];
@@ -752,10 +755,12 @@ impl Application {
         };
         if !self.state.can_join_voice(&id) {
             self.state.pending_watch = None;
+            self.state.pending_camera = None;
             return vec![];
         }
         if self.state.voice_full(&id) {
             self.state.pending_watch = None;
+            self.state.pending_camera = None;
             self.state.notice = Some(FULL_VOICE_NOTICE.into());
             self.state.full_voice = Some(id);
             return vec![];

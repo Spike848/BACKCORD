@@ -1334,10 +1334,10 @@ fn an_in_app_notification_shows_for_another_conversation_and_opens_it() {
     app.shell.window = Some(window::Id::unique());
     app.shell.focused = true;
     change(&mut app, |state| state.selected = Some("games".into()));
-    app.client.raise(message_alert("games"));
+    app.client.notify(message_alert("games"));
     let _ = app.shell_sync();
     assert!(app.shell.notices.rooms().is_empty(), "it's being read");
-    app.client.raise(message_alert("riley"));
+    app.client.notify(message_alert("riley"));
     let _ = app.shell_sync();
     assert_eq!(app.shell.notices.rooms(), ["riley"]);
     assert!(shows(&app, "Are you coming tonight?"));
@@ -1347,7 +1347,7 @@ fn an_in_app_notification_shows_for_another_conversation_and_opens_it() {
     assert!(app.shell.notices.rooms().is_empty());
     assert_eq!(app.client.state().selected.as_deref(), Some("riley"));
     app.layout.prefs.focus_mode = true;
-    app.client.raise(message_alert("games"));
+    app.client.notify(message_alert("games"));
     let _ = app.shell_sync();
     assert!(
         app.shell.notices.rooms().is_empty(),
@@ -1356,14 +1356,14 @@ fn an_in_app_notification_shows_for_another_conversation_and_opens_it() {
     // So does Stream Proof, unless told not to.
     app.layout.prefs.focus_mode = false;
     app.stream_proof.active = true;
-    app.client.raise(message_alert("games"));
+    app.client.notify(message_alert("games"));
     let _ = app.shell_sync();
     assert!(
         app.shell.notices.rooms().is_empty(),
         "Stream Proof holds it back"
     );
     app.layout.prefs.stream_proof_quiet = Some(false);
-    app.client.raise(message_alert("games"));
+    app.client.notify(message_alert("games"));
     let _ = app.shell_sync();
     assert_eq!(app.shell.notices.rooms(), ["games"]);
 }

@@ -11,6 +11,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_FILES = ("Cargo.toml", "Cargo.lock", "build.rs", "rust-toolchain.toml", "README.md", "LICENSE", ".gitignore")
 SOURCE_DIRECTORIES = (".cargo", "src", "ui", "packaging", "crates", "scripts", "nix", "vendor", "testing", "docs")
+# The Cargo features of each flavour: discord is the release, full adds
+# Matrix as a separate preview. scripts/build-windows builds with these, and
+# the packagers' cargo metadata, which lists the dependencies' licenses, must
+# see the same ones.
+FEATURES = {
+    "discord": ["--no-default-features", "--features", "desktop,discord"],
+    "full": ["--features", "matrix"],
+}
 # What BUILD.json says of the window's toolkit and renderers, in every package.
 RENDERING = {
     "ui_framework": "iced 0.14, with the patches in vendor/iced_runtime, vendor/iced_wgpu and "

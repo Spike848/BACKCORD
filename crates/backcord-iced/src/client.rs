@@ -149,18 +149,13 @@ impl Client {
         std::mem::take(&mut self.sounds)
     }
 
-    /// The new messages to tell of since this was last asked.
-    /// An alert, as the core raises one, for tests.
-    #[cfg(test)]
-    pub fn raise(&mut self, alert: backcord_core::chat::Alert) {
-        self.alerts.push(alert);
-    }
-
-    /// A notification of the window's own, as a custom plug-in's.
+    /// A notification of the window's own, as a custom plug-in's; the
+    /// tests raise the core's alerts with it too.
     pub fn notify(&mut self, alert: backcord_core::chat::Alert) {
         self.alerts.push(alert);
     }
 
+    /// The new messages to tell of since this was last asked.
     pub fn take_alerts(&mut self) -> Vec<backcord_core::chat::Alert> {
         std::mem::take(&mut self.alerts)
     }
@@ -218,42 +213,35 @@ impl Client {
                 Effect::LinkDiscord => self.link_discord(None),
                 Effect::LinkDiscordToken(token) => self.link_discord(Some(token)),
                 Effect::LinkDiscordPassword { login, password } => {
-                    let (task, progress) =
-                        backcord_core::discord_link::start_password(&self.runtime, login, password);
-                    self.linking = Some(task);
-                    self.link_progress = Some(progress);
+                    self.start_linking(backcord_core::discord_link::start_password(
+                        &self.runtime,
+                        login,
+                        password,
+                    ));
                 }
                 Effect::LinkDiscordMfa {
                     ticket,
                     passkey,
                     code,
                 } => {
-                    let (task, progress) = backcord_core::discord_link::start_mfa(
+                    self.start_linking(backcord_core::discord_link::start_mfa(
                         &self.runtime,
                         ticket,
                         passkey,
                         code,
-                    );
-                    self.linking = Some(task);
-                    self.link_progress = Some(progress);
+                    ));
                 }
                 Effect::LinkDiscordPasskey => {
-                    let (task, progress) =
-                        backcord_core::discord_link::start_passkey(&self.runtime);
-                    self.linking = Some(task);
-                    self.link_progress = Some(progress);
+                    self.start_linking(backcord_core::discord_link::start_passkey(&self.runtime));
                 }
                 Effect::LinkDiscordStep(step) => {
-                    let (task, progress) =
-                        backcord_core::discord_link::start_step(&self.runtime, step);
-                    self.linking = Some(task);
-                    self.link_progress = Some(progress);
+                    self.start_linking(backcord_core::discord_link::start_step(
+                        &self.runtime,
+                        step,
+                    ));
                 }
                 Effect::LinkDiscordSaved(id) => {
-                    let (task, progress) =
-                        backcord_core::discord_link::start_saved(&self.runtime, id);
-                    self.linking = Some(task);
-                    self.link_progress = Some(progress);
+                    self.start_linking(backcord_core::discord_link::start_saved(&self.runtime, id));
                 }
                 // The credential store answers at once.
                 Effect::ListSavedAccounts => {
@@ -296,7 +284,15 @@ impl Client {
     /// in place of any linking under way. The work runs on the backend's
     /// runtime.
     fn link_discord(&mut self, token: Option<String>) {
-        let (task, progress) = backcord_core::discord_link::start(&self.runtime, token);
+        self.start_linking(backcord_core::discord_link::start(&self.runtime, token));
+    }
+
+    /// A linking started: it replaces the one going, and its steps come
+    /// through [`Client::take_linking`].
+    fn start_linking(
+        &mut self,
+        (task, progress): (BackgroundTask<()>, UnboundedReceiver<Progress>),
+    ) {
         self.linking = Some(task);
         self.link_progress = Some(progress);
     }

@@ -594,7 +594,7 @@ fn chat<'a>(ctx: Ctx<'a>, t: &Theme) -> Element<'a, Message> {
 /// Messages: one under the pointer with a word a search found, one that
 /// mentions you replying to it, one being replied to, and a quote.
 fn messages<'a>(ctx: Ctx<'a>, t: &Theme) -> Element<'a, Message> {
-    let found = container(words("theme", 12.0, t.text)).style({
+    let found = container(words(backcord_iced_kit::i18n::tr("theme"), 12.0, t.text)).style({
         let marker = t.search_highlight;
         move |_| crate::style::rounded(marker, 2.0)
     });
@@ -619,7 +619,7 @@ fn messages<'a>(ctx: Ctx<'a>, t: &Theme) -> Element<'a, Message> {
                     "Sam",
                     SAM,
                     row![
-                        words("The new", 12.0, t.text),
+                        words(backcord_iced_kit::i18n::tr("The new"), 12.0, t.text),
                         found,
                         words("!", 12.0, t.text)
                     ]
@@ -853,7 +853,12 @@ fn controls<'a>(ctx: Ctx<'a>, t: &Theme) -> Element<'a, Message> {
             let wash = t.wash(0.1);
             move |_| crate::style::rounded(wash, 14.0)
         });
-    let spoiler = container(words("spoiler", 12.0, t.sunken)).style({
+    let spoiler = container(words(
+        backcord_iced_kit::i18n::tr("spoiler"),
+        12.0,
+        t.sunken,
+    ))
+    .style({
         let sunken = t.sunken;
         move |_| crate::style::rounded(sunken, 3.0)
     });
@@ -875,7 +880,11 @@ fn controls<'a>(ctx: Ctx<'a>, t: &Theme) -> Element<'a, Message> {
             ]
             .spacing(8)
             .align_y(Alignment::Center),
-            row![words("Psst:", 12.0, t.text), spoiler].spacing(4),
+            row![
+                words(backcord_iced_kit::i18n::tr("Psst:"), 12.0, t.text),
+                spoiler
+            ]
+            .spacing(4),
         ]
         .spacing(12)
         .padding(12),

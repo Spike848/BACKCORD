@@ -246,6 +246,9 @@ fn copied_message(
         }
         let (text, names): (String, Vec<&str>) = match part {
             0 => (message.author.clone(), Vec::new()),
+            // The time as drawn ("Yesterday at 9:41 PM"), which the
+            // selection's byte range is in.
+            1 if !look.time.is_empty() => (look.time.to_string(), Vec::new()),
             1 => (message.time.clone(), Vec::new()),
             _ => {
                 let part = &look.body.parts[usize::from(part - FIRST_PART)];
@@ -458,6 +461,15 @@ mod tests {
         assert_eq!(
             copied_message(&message, &look, mark(0, 0), mark(0, PartNo::MAX), 0),
             "Sam 19:20\nLook at this."
+        );
+        // The time is copied as it's drawn.
+        let drawn = RowLook {
+            time: Arc::from("Yesterday at 7:20 PM"),
+            ..look
+        };
+        assert_eq!(
+            copied_message(&message, &drawn, mark(0, 0), mark(0, PartNo::MAX), 0),
+            "Sam Yesterday at 7:20 PM\nLook at this."
         );
     }
 }

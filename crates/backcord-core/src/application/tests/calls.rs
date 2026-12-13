@@ -1516,6 +1516,30 @@ fn a_servers_call_asks_each_new_persons_profile_once_for_their_tiles_colours() {
     assert!(asked(&effects).is_empty());
 }
 
+/// A video call refused for a full channel doesn't turn the camera on at
+/// a later join of it.
+#[test]
+fn a_video_call_refused_as_full_forgets_the_camera() {
+    let mut app = connected();
+    app.state.discord_online = true;
+    let id = "discord:10:11";
+    let mut room = preview_room(id, "Lounge", false, 3);
+    room.network = Network::Discord;
+    room.voice = true;
+    room.voice_limit = 1;
+    room.people = vec![chat::VoicePerson {
+        id: "2".into(),
+        ..Default::default()
+    }];
+    app.state.rooms.push(Arc::new(room));
+    Arc::make_mut(&mut app.state.servers[0])
+        .channels
+        .push(id.into());
+    assert!(app.dispatch(Action::StartVideoCall(id.into())).is_empty());
+    assert_eq!(app.state.full_voice.as_deref(), Some(id));
+    assert!(app.state.pending_camera.is_none());
+}
+
 #[test]
 fn a_full_voice_channel_is_waited_on_and_told_of_or_joined_when_a_spot_frees_up() {
     let mut app = connected();

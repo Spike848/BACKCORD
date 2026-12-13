@@ -291,6 +291,8 @@ impl Settings {
             // A built-in theme looks as it was made: the rest of Themes
             // goes back to how it first was, or to the theme's own look.
             Event::Choose(id) if palette::find(&id).is_some() => {
+                // A colour palette left open belongs to the theme before.
+                self.quick = None;
                 choose(cx, &id);
                 reset_look(
                     cx,
@@ -447,7 +449,10 @@ impl Settings {
             }
             Event::More(bit) => self.more ^= bit,
             Event::Reset(part) => self.reset(part, cx),
-            Event::Choose(id) => choose(cx, &id),
+            Event::Choose(id) => {
+                self.quick = None;
+                choose(cx, &id);
+            }
             Event::New => self.new_theme(cx),
             Event::Edit(id) => {
                 let Some(custom) = cx.themes.custom.iter().find(|custom| custom.id == id) else {
@@ -864,14 +869,16 @@ fn choose(cx: &mut Cx<'_>, id: &str) {
 fn reset_look(cx: &mut Cx<'_>, look: palette::Look) {
     reset_shapes(cx);
     reset_window(cx);
-    cx.layout.prefs.neon_glow = None;
-    backcord_iced_kit::style::set_glow(backcord_iced_kit::style::DEFAULT_GLOW);
-    cx.keep("neon_glow", serde_json::Value::Null);
-    let prefs = &mut cx.layout.prefs;
-    if let Some(percent) = look.neon_glow {
-        prefs.neon_glow = Some(percent);
-        backcord_iced_kit::style::set_glow(percent);
-        cx.keep("neon_glow", percent);
+    cx.layout.prefs.neon_glow = look.neon_glow;
+    match look.neon_glow {
+        Some(percent) => {
+            backcord_iced_kit::style::set_glow(percent);
+            cx.keep("neon_glow", percent);
+        }
+        None => {
+            backcord_iced_kit::style::set_glow(backcord_iced_kit::style::DEFAULT_GLOW);
+            cx.keep("neon_glow", serde_json::Value::Null);
+        }
     }
     let prefs = &mut cx.layout.prefs;
     if let Some(percent) = look.corners {
@@ -960,49 +967,6 @@ impl<'a> Page<'a> {
         if let Some(editor) = &settings.editor {
             return self.editor_view(editor, settings.open == Some(Drop::Start));
         }
-        let tiles = self.theme_tiles();
-        let tiles: Element<'a, Message> = match &settings.theme_note {
-            Some(note) => column![
-                tiles,
-                text(backcord_iced_kit::i18n::t(note))
-                    .size(14)
-                    .color(Color {
-                        a: 0.7,
-                        ..theme.text
-                    }),
-            ]
-            .spacing(8)
-            .into(),
-            None => tiles,
-        };
-        let ink = crate::theme::rgb(theme.text);
-        let theme_buttons = row![
-            action(
-                theme,
-                backcord_iced_kit::i18n::tr("Import"),
-                Kind::Plain,
-                Some(theme_message(Event::Import))
-            )
-            .small()
-            .icon(self.cx.look.icon(Icon::Download, 16, ink)),
-            action(
-                theme,
-                backcord_iced_kit::i18n::tr("Export"),
-                Kind::Plain,
-                Some(theme_message(Event::Export))
-            )
-            .small()
-            .icon(self.cx.look.icon(Icon::File, 16, ink)),
-            action(
-                theme,
-                backcord_iced_kit::i18n::tr("New theme"),
-                Kind::Plain,
-                Some(theme_message(Event::New))
-            )
-            .small()
-            .icon(self.cx.look.icon(Icon::Plus, 16, ink)),
-        ]
-        .spacing(8);
         let prefs = &self.cx.layout.prefs;
         let cosmetics = prefs.cosmetics();
         let profile = |label, description, on: bool, which| {
@@ -1011,6 +975,51 @@ impl<'a> Page<'a> {
                 .view(self.cx.look)
         };
         if settings.section() == super::Section::Appearance {
+            // The tiles and their buttons: Appearance only, not Performance,
+            // which shares the rest of this page.
+            let tiles = self.theme_tiles();
+            let tiles: Element<'a, Message> = match &settings.theme_note {
+                Some(note) => column![
+                    tiles,
+                    text(backcord_iced_kit::i18n::t(note))
+                        .size(14)
+                        .color(Color {
+                            a: 0.7,
+                            ..theme.text
+                        }),
+                ]
+                .spacing(8)
+                .into(),
+                None => tiles,
+            };
+            let ink = crate::theme::rgb(theme.text);
+            let theme_buttons = row![
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Import"),
+                    Kind::Plain,
+                    Some(theme_message(Event::Import))
+                )
+                .small()
+                .icon(self.cx.look.icon(Icon::Download, 16, ink)),
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Export"),
+                    Kind::Plain,
+                    Some(theme_message(Event::Export))
+                )
+                .small()
+                .icon(self.cx.look.icon(Icon::File, 16, ink)),
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("New theme"),
+                    Kind::Plain,
+                    Some(theme_message(Event::New))
+                )
+                .small()
+                .icon(self.cx.look.icon(Icon::Plus, 16, ink)),
+            ]
+            .spacing(8);
             let tr = backcord_iced_kit::i18n::tr;
             let mut chooser = vec![theme_buttons.into(), tiles];
             // Black Glass chosen in a window made solid: drawn solid until
@@ -1084,16 +1093,28 @@ impl<'a> Page<'a> {
                         crate::backdrop::reset_background(),
                         !crate::backdrop::background_unset(prefs),
                     )),
-                    // The buttons and the picture, then its two sliders.
-                    crate::backdrop::background_settings(self.cx)
-                        .into_iter()
-                        .enumerate()
-                        .map(|(at, part)| match at {
-                            2 => self.glimpsed(Glimpse::BackgroundBlur, part),
-                            3 => self.glimpsed(Glimpse::BackgroundOpacity, part),
-                            _ => part,
-                        })
-                        .collect(),
+                    // The buttons (and an era theme's note), then with a
+                    // picture its preview and the blur's, opacity's and
+                    // panels' sliders: counted from the end, as the note
+                    // comes and goes with the theme.
+                    {
+                        let parts = crate::backdrop::background_settings(self.cx);
+                        let count = parts.len();
+                        let sliders = count >= 5;
+                        parts
+                            .into_iter()
+                            .enumerate()
+                            .map(|(at, part)| {
+                                if sliders && at + 3 == count {
+                                    self.glimpsed(Glimpse::BackgroundBlur, part)
+                                } else if sliders && at + 2 == count {
+                                    self.glimpsed(Glimpse::BackgroundOpacity, part)
+                                } else {
+                                    part
+                                }
+                            })
+                            .collect()
+                    },
                     Some((
                         MORE_BACKGROUND,
                         vec![crate::backdrop::icon_settings(self.cx)],
@@ -1796,7 +1817,7 @@ impl<'a> Page<'a> {
 
 /// What a theme copied from another is called until it's named.
 fn copy_name(name: &str) -> String {
-    format!("{name} copy")
+    backcord_iced_kit::i18n::t(format!("{name} copy"))
 }
 
 /// A theme's small window, 78 px tall: the rail with three servers, the

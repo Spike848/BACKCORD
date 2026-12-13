@@ -498,15 +498,14 @@ pub fn test_strip_invisible(on: bool) {
 }
 
 /// The characters Invisible Characters takes out: zero-width ones, the
-/// marks and overrides of writing direction, word joiners and invisible
+/// marks, overrides and isolates of writing direction, word joiners and invisible
 /// operators, the byte order mark and the soft hyphen.
 fn invisible(character: char) -> bool {
     matches!(
         character,
         '\u{200B}'..='\u{200F}'
             | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{206A}'..='\u{206F}'
+            | '\u{2060}'..='\u{206F}'
             | '\u{FEFF}'
             | '\u{00AD}'
     )
@@ -1024,6 +1023,11 @@ mod tests {
         assert!(matches!(without_invisible("plain text"), Cow::Borrowed(_)));
         assert_eq!(without_invisible("hel\u{200B}lo\u{FEFF}"), "hello");
         assert_eq!(without_invisible("a\u{202E}b\u{2060}c\u{00AD}d"), "abcd");
+        // The direction isolates too.
+        assert_eq!(
+            without_invisible("\u{2066}a\u{2067}b\u{2068}c\u{2069}"),
+            "abc"
+        );
         // A family and a rainbow flag keep their joiners.
         let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
         assert_eq!(without_invisible(family), family);

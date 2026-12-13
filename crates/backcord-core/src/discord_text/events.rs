@@ -136,7 +136,7 @@ async fn events_answer(discord: &Discord, asked: EventsCommand) -> EventsAnswer 
             event,
             draft,
         } => {
-            let result = match event_form(&draft) {
+            let result = match off_thread(move || event_form(&draft)).await {
                 Ok(form) => discord
                     .save_event(&guild, event.as_deref(), &form.body())
                     .await
@@ -239,6 +239,16 @@ async fn events_answer(discord: &Discord, asked: EventsCommand) -> EventsAnswer 
     }
 }
 
+/// Runs `work`, which decodes and resizes a picture, where slow work
+/// doesn't hold up the async workers.
+async fn off_thread<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .unwrap_or_else(|_| Err("BACKCORD could not read the picture.".into()))
+}
+
 /// What the form sends for `draft`, its cover read from its file.
 fn event_form(draft: &EventDraft) -> Result<EventForm, String> {
     let cover = match &draft.cover {
@@ -303,12 +313,16 @@ async fn new_server_answer(discord: &Discord, asked: NewServerCommand) -> NewSer
             template,
         } => {
             let icon = match icon {
-                Some(path) => match read_shaped(
-                    std::path::Path::new(&path),
-                    ICON,
-                    ICON_PREVIEW,
-                    "a server icon",
-                ) {
+                Some(path) => match off_thread(move || {
+                    read_shaped(
+                        std::path::Path::new(&path),
+                        ICON,
+                        ICON_PREVIEW,
+                        "a server icon",
+                    )
+                })
+                .await
+                {
                     Ok(picked) => picture(&Some(picked)).as_str().map(str::to_owned),
                     Err(error) => return NewServerAnswer::Created { result: Err(error) },
                 },

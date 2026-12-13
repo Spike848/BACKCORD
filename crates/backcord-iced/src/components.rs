@@ -420,7 +420,7 @@ pub fn bot_failed<'a>(
         container(
             row![
                 ctx.look.glyph(Icon::TriangleAlert, 16, theme.danger),
-                crate::form::error(theme, why.as_str()).width(Length::Fill)
+                crate::form::error(theme, backcord_iced_kit::i18n::t(why)).width(Length::Fill)
             ]
             .spacing(6),
         )

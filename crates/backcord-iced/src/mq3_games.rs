@@ -191,9 +191,12 @@ pub fn arrived(event: &CoreEvent) {
         match ask {
             GameAsk::Named(ids) => {
                 // Those the answer leaves out, Discord doesn't know; one
-                // that failed isn't asked for again.
+                // that failed isn't asked for again. One a search gave
+                // meanwhile stays as it gave it.
                 for id in ids {
-                    games.known.insert(id.clone(), Known::Unknown);
+                    if !matches!(games.known.get(id), Some(Known::Game(..))) {
+                        games.known.insert(id.clone(), Known::Unknown);
+                    }
                 }
                 for game in came.iter().flatten() {
                     games
@@ -471,5 +474,27 @@ mod tests {
         let (place, _) = mentions(text).remove(0);
         assert_eq!(&text[place], "<@$1402418696126992445>");
         assert_eq!(mention("7"), "<@$7>");
+    }
+
+    /// A game a search gave stays known when asking for it by id fails.
+    #[test]
+    fn a_failed_ask_by_id_keeps_a_game_a_search_gave() {
+        let game = GameInfo {
+            id: "7".into(),
+            name: "Starfall Tactics".into(),
+            ..GameInfo::default()
+        };
+        arrived(&CoreEvent::Games {
+            ask: GameAsk::Search("star".into()),
+            games: Ok(vec![game]),
+        });
+        arrived(&CoreEvent::Games {
+            ask: GameAsk::Named(vec!["7".into(), "8".into()]),
+            games: Err("offline".into()),
+        });
+        GAMES.with_borrow(|games| {
+            assert!(matches!(games.known.get("7"), Some(Known::Game(game, false)) if game.name == "Starfall Tactics"));
+            assert!(matches!(games.known.get("8"), Some(Known::Unknown)));
+        });
     }
 }

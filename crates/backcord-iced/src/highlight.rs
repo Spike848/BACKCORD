@@ -640,6 +640,13 @@ fn scan(grammar: &Grammar, code: &str) -> Vec<(Range<usize>, Tint)> {
             .meta
             .is_some_and(|meta| meta as u32 == u32::from(byte))
         {
+            // Rust's attribute, #[…] or #![…]: up to its closing bracket.
+            if rest.starts_with("#[") || rest.starts_with("#![") {
+                let end = attribute_end(code, at);
+                marked.push((at..end, Tint::Meta));
+                at = end;
+                continue;
+            }
             let end = at + 1 + word_length(&rest[1..]);
             if end > at + 1 {
                 marked.push((at..end, Tint::Meta));
@@ -668,6 +675,33 @@ fn scan(grammar: &Grammar, code: &str) -> Vec<(Range<usize>, Tint)> {
         at += rest.chars().next().map_or(1, char::len_utf8);
     }
     marked
+}
+
+/// Where the attribute that starts at `at` in `code` ends: past the
+/// bracket that closes its first, brackets in it and strings passed over;
+/// its line's end when none does.
+fn attribute_end(code: &str, at: usize) -> usize {
+    let bytes = code.as_bytes();
+    let mut depth = 0_usize;
+    let mut index = at;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'"' => {
+                index = string_end(code, index);
+                continue;
+            }
+            b'[' => depth += 1,
+            b']' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return index + 1;
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    code[at..].find('\n').map_or(code.len(), |end| at + end)
 }
 
 /// How long the word that starts the text is.
@@ -783,6 +817,17 @@ mod tests {
                 ("\"hi \\\" there\"", Tint::String),
                 ("// done", Tint::Comment),
                 ("42", Tint::Literal),
+            ]
+        );
+        // An attribute, to its closing bracket, strings and brackets in it.
+        let code_attr = "#[derive(Debug)]\n#![doc = \"a]\"]\n#[cfg(all(test, [x]))] fn";
+        assert_eq!(
+            tinted("rust", code_attr),
+            [
+                ("#[derive(Debug)]", Tint::Meta),
+                ("#![doc = \"a]\"]", Tint::Meta),
+                ("#[cfg(all(test, [x]))]", Tint::Meta),
+                ("fn", Tint::Keyword),
             ]
         );
         // The stretches cover the code whole, in order.

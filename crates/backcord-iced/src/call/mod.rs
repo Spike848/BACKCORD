@@ -574,7 +574,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return Task::none();
         }
         Event::HenchEdit(account) => {
-            app.call.hench_menu = None;
+            // Closing the popup closes the row's menu too.
             crate::call::popups::close_popup(app);
             Action::Henchmen(backcord_core::application::HenchInput::EditProfile(account))
         }
@@ -675,8 +675,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             );
         }
         Event::UploadSound | Event::EditSound(_) => {
+            // Closing the popup closes the sound's menu too.
             crate::call::popups::close_popup(app);
-            app.call.board_menu = None;
             let input = match event {
                 Event::EditSound(id) => backcord_core::application::CallSoundInput::Edit(id),
                 _ => backcord_core::application::CallSoundInput::Upload,

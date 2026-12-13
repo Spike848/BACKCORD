@@ -491,7 +491,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             plus(app)
         }
-        Event::PlusMenu => plus(app),
+        // Better Upload Button's right click: the menu, where there is one.
+        Event::PlusMenu => {
+            if plus_has_menu(app, &composer_look(app.ctx())) {
+                plus(app)
+            } else {
+                Task::none()
+            }
+        }
         Event::Predict(word) => crate::predict::choose(app, &word),
         Event::ChatButton(name) => {
             if let Some(room) = app.client.state().selected.clone() {
@@ -919,6 +926,19 @@ fn paste_plain(which: Writing) -> Task<Message> {
     iced::clipboard::read().map(move |text| Message::Write(Event::Pasted(which, text, true)))
 }
 
+/// Whether the + has a menu, not only the file dialog: Discord's (threads,
+/// polls), or a row a setting or plugin adds.
+fn plus_has_menu(app: &App, look: &Look) -> bool {
+    let prefs = &app.layout.prefs;
+    look.plus
+        || crate::voice_note::offers_file(app)
+        || look.count.is_some_and(Count::over)
+        || crate::anonli::ready(prefs)
+        || prefs.file_hosts.unwrap_or(false)
+        || crate::mq2::has_rows(prefs, app.client.state())
+        || !crate::mq3_games::composer_rows(app).is_empty()
+}
+
 /// The + opens Discord's menu where threads or polls can start, and the
 /// file dialog elsewhere.
 fn plus(app: &mut App) -> Task<Message> {
@@ -926,18 +946,9 @@ fn plus(app: &mut App) -> Task<Message> {
     let too_long = look.count.is_some_and(Count::over);
     let anonli = crate::anonli::ready(&app.layout.prefs);
     let file_hosts = app.layout.prefs.file_hosts.unwrap_or(false);
-    // Game Mentions, in Plugins: Mention a Game is in the menu.
-    let games = !crate::mq3_games::composer_rows(app).is_empty();
     // A voice message from a sound file, where one may be sent.
     let voice_file = crate::voice_note::offers_file(app);
-    if !look.plus
-        && !voice_file
-        && !too_long
-        && !anonli
-        && !file_hosts
-        && !crate::mq2::has_rows(&app.layout.prefs, app.client.state())
-        && !games
-    {
+    if !plus_has_menu(app, &look) {
         return crate::uploads::attach(app);
     }
     let mut rows = vec![MenuRow {
@@ -1879,9 +1890,9 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
         (look.attach || look.plus).then_some(Message::Write(Event::Plus)),
     );
     // Better Upload Button, in Plugins: a right click opens the menu.
-    let plus: Element<'_, Message> = if ctx.layout.prefs.better_upload.unwrap_or(false)
-        && (look.plus || crate::mq2::has_rows(&ctx.layout.prefs, ctx.state))
-    {
+    // Whether there is one (a setting's or plugin's row counts, as in a
+    // DM) is asked when it's pressed.
+    let plus: Element<'_, Message> = if ctx.layout.prefs.better_upload.unwrap_or(false) {
         iced::widget::mouse_area(plus)
             .on_right_press(Message::Write(Event::PlusMenu))
             .into()
@@ -2125,10 +2136,14 @@ pub fn reply_bar_for<'a>(
     };
     let toggle = button(
         container(
-            text(if reply.ping { "@ On" } else { "@ Off" })
-                .size(14)
-                .font(BOLD)
-                .color(ink),
+            text(backcord_iced_kit::i18n::tr(if reply.ping {
+                "@ On"
+            } else {
+                "@ Off"
+            }))
+            .size(14)
+            .font(BOLD)
+            .color(ink),
         )
         .center_y(Length::Fill),
     )

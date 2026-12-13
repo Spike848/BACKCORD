@@ -351,6 +351,18 @@ fn a_chat_window_shows_its_conversation_alone_and_keeps_its_own_place() {
             on_top: false,
         })
     );
+    // Maximized, its place isn't kept, but Stay on Top still is.
+    app.shell.maximized = true;
+    let _ = app.update(Message::ChatWin(Event::OnTop(true)));
+    assert!(
+        chatwin::read_kept(folder.path())
+            .places
+            .get(&room)
+            .is_some_and(|place| place.on_top && place.width == (820.0 * factor).round() as u32),
+        "Stay on Top kept while maximized"
+    );
+    app.shell.maximized = false;
+    let _ = app.update(Message::ChatWin(Event::OnTop(false)));
     assert_eq!(app.layout.placement, None);
     crate::layout::store(folder.path(), "focus_view", true);
     crate::layout::flush(folder.path());

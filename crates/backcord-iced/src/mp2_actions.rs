@@ -291,19 +291,17 @@ pub fn watch() {
 
 /// Whether `event` says one of Auto-Save Files' files was saved, which the
 /// window doesn't tell of: a notice for each would bury the chat.
+/// A failed one is told of, and leaves the list all the same, so that a
+/// later save of the same name by hand is told of too.
 pub fn quiet(event: &CoreEvent) -> bool {
-    let CoreEvent::Saved {
-        name,
-        result: Ok(()),
-        ..
-    } = event
-    else {
+    let CoreEvent::Saved { name, result, .. } = event else {
         return false;
     };
-    SAVING.with_borrow_mut(|saving| {
+    let listed = SAVING.with_borrow_mut(|saving| {
         let at = saving.iter().position(|saved| saved == name);
         at.map(|at| saving.swap_remove(at)).is_some()
-    })
+    });
+    listed && result.is_ok()
 }
 
 // ---------------------------------------------------------------------------
@@ -654,6 +652,20 @@ mod tests {
     use backcord_core::chat::Attachment;
 
     use super::*;
+
+    #[test]
+    fn a_failed_auto_save_leaves_the_list_and_a_later_save_is_told_of() {
+        let saved = |result| CoreEvent::Saved {
+            room: "r".into(),
+            name: "cat.png".into(),
+            result,
+        };
+        SAVING.with_borrow_mut(|saving| saving.push("cat.png".into()));
+        assert!(!quiet(&saved(Err("Disk full"))), "the failure is told of");
+        assert!(!quiet(&saved(Ok(()))), "a save by hand is told of");
+        SAVING.with_borrow_mut(|saving| saving.push("cat.png".into()));
+        assert!(quiet(&saved(Ok(()))), "an auto-save isn't");
+    }
 
     #[test]
     fn a_command_comes_apart_into_its_words() {

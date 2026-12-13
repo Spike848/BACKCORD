@@ -488,7 +488,7 @@ impl Picker {
         picker.hover = None;
     }
 
-    pub(super) fn emoji_search(&mut self, _text: String, cx: &mut Cx<'_>) -> Task<Message> {
+    pub(super) fn emoji_search(&mut self, cx: &mut Cx<'_>) -> Task<Message> {
         self.build_emoji(cx);
         let task = self.scroll_grid(0.0);
         self.emoji_reach(cx);

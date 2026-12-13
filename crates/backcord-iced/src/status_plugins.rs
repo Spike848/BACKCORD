@@ -104,7 +104,12 @@ fn tick(app: &mut App) -> Task<Message> {
             .unwrap_or(60);
         let in_front = app.shell.focused;
         let secs = EVERY.as_secs();
-        remind = wellbeing_of(&mut running, app).tick(&today(), secs, in_front, after * 60);
+        remind = wellbeing_of(&mut running, app).tick(
+            &today(),
+            secs,
+            in_front,
+            after.saturating_mul(60),
+        );
         running.unkept += secs;
         if running.unkept >= KEEP_EVERY_SECS {
             running.unkept = 0;

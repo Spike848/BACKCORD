@@ -77,8 +77,6 @@ pub enum Drop {
     PruneDays,
     WebhookChannel,
     AlertsChannel,
-    InviteAge,
-    InviteUses,
     PauseHours,
     AutomodAlert,
     AutomodTimeout,
@@ -168,6 +166,8 @@ pub enum Event {
     Community(CommunityInput),
     /// Server Template's Copy.
     CopyLink(String),
+    /// Bans' Copy List: the bans loaded, written out only on the click.
+    CopyBans,
 }
 
 fn message(event: Event) -> Message {
@@ -310,7 +310,10 @@ impl Screen {
             Event::Pick(kind) => return pick(kind),
             Event::Picked(kind, path) => Action::PickServerPicture { kind, path },
             Event::Remove(kind) => Action::RemoveServerPicture(kind),
-            Event::Undo => Action::UndoServerSettings,
+            Event::Undo => {
+                self.roles.forget_hex();
+                Action::UndoServerSettings
+            }
             Event::Save => Action::SaveServerSettings,
             Event::Shake(step) => {
                 return self.shake.step(step, |step| message(Event::Shake(step)));
@@ -318,6 +321,16 @@ impl Screen {
             Event::Role(input) => {
                 // Add members' search takes the keys as it opens.
                 let focus = matches!(input, RoleInput::AddMembers);
+                // A colour set another way leaves the typed hex behind.
+                if matches!(
+                    input,
+                    RoleInput::Color(_)
+                        | RoleInput::SecondaryColor(_)
+                        | RoleInput::Style(_)
+                        | RoleInput::Open(_)
+                ) {
+                    self.roles.forget_hex();
+                }
                 // A choice from a row's More menu is the end of it.
                 self.roles.close_menu();
                 cx.dispatch(Action::Roles(input));
@@ -350,6 +363,21 @@ impl Screen {
                 Action::Webhooks(input)
             }
             Event::CopyWebhook(url) | Event::CopyLink(url) => return iced::clipboard::write(url),
+            Event::CopyBans => {
+                let listed = match cx
+                    .state()
+                    .server_settings
+                    .as_ref()
+                    .and_then(|core| core.page.as_ref())
+                {
+                    Some(SettingsPage::Bans(page)) => moderation::ban_list_text(&page.bans),
+                    _ => String::new(),
+                };
+                if listed.is_empty() {
+                    return Task::none();
+                }
+                return iced::clipboard::write(listed);
+            }
             Event::Community(input) => {
                 // A ticked list stays open while it's ticked.
                 if !matches!(
@@ -569,10 +597,10 @@ impl<'a> View<'a> {
                 SettingsPage::Roles(page) => self.roles_page(core, page, screen),
                 SettingsPage::Safety(page) => (self.safety_page(core, page), false),
                 SettingsPage::AutoMod(page) => (self.automod_page(core, page, screen), false),
-                SettingsPage::Bans(page) => (self.bans_page(core, page), true),
+                SettingsPage::Bans(page) => (self.bans_page(page), true),
                 SettingsPage::AuditLog(page) => (self.audit_page(page, screen), true),
                 SettingsPage::Members(page) => (self.members_page(core, page, screen), true),
-                SettingsPage::Invites(page) => (self.invites_page(core, page, screen), true),
+                SettingsPage::Invites(page) => (self.invites_page(core, page), true),
                 SettingsPage::Emoji(page) => (self.emoji_page(core, page, screen), true),
                 SettingsPage::Stickers(page) => (self.stickers_page(core, page), false),
                 SettingsPage::Webhooks(page) => (self.webhooks_page(core, page), true),
@@ -635,7 +663,7 @@ impl<'a> View<'a> {
     ) -> Vec<Element<'a, Message>> {
         let mut dialogs = Vec::new();
         match &core.page {
-            Some(SettingsPage::Roles(page)) => dialogs.extend(self.roles_dialogs(page, screen)),
+            Some(SettingsPage::Roles(page)) => dialogs.extend(self.roles_dialogs(page)),
             Some(SettingsPage::Bans(page)) => dialogs.extend(self.ban_dialog(core, page)),
             Some(SettingsPage::AutoMod(page)) => dialogs.extend(self.automod_dialog(page)),
             Some(SettingsPage::Invites(page)) => dialogs.extend(self.security_dialog(page, screen)),

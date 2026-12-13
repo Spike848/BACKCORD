@@ -712,7 +712,7 @@ fn history<'a>(scanner: &'a Scanner, cx: Ctx<'a>) -> Element<'a, Message> {
         ));
     }
     if let Some(purge) = &cx.state.sent_purge {
-        body = body.push(purge_card(purge, true, cx));
+        body = body.push(purge_card(purge, cx));
     }
     if let Some(note) = &scanner.note {
         body = body.push(form::note_in(note.as_str(), theme.secondary));
@@ -1024,8 +1024,8 @@ fn purge_task<'a>(purge: &SentPurge, on_page: bool, cx: Ctx<'a>) -> Element<'a, 
 }
 
 /// A purge's card on the page: [`purge_task`] on a card.
-fn purge_card<'a>(purge: &SentPurge, on_page: bool, cx: Ctx<'a>) -> Element<'a, Message> {
-    kit::card(cx.look.theme, purge_task(purge, on_page, cx))
+fn purge_card<'a>(purge: &SentPurge, cx: Ctx<'a>) -> Element<'a, Message> {
+    kit::card(cx.look.theme, purge_task(purge, true, cx))
 }
 
 #[cfg(test)]

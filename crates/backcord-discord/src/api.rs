@@ -3926,14 +3926,6 @@ impl Api {
             .await
     }
 
-    /// Sets a member's roles, all of them, as Manage Members' remove does.
-    pub async fn set_member_roles(&self, guild: &str, user: &str, roles: &[String]) -> Result<()> {
-        let path = format!("/guilds/{guild}/members/{user}");
-        let body = json!({ "roles": roles });
-        self.empty(with_json(self.request(Method::PATCH, &path), &body))
-            .await
-    }
-
     /// Changes this account's user: its display name and avatar, as
     /// Discord's profile editor sends them. Discord answers with the user,
     /// and USER_UPDATE.
@@ -4782,13 +4774,19 @@ impl Api {
     }
 
     /// Downloads a file without checking where it is from.
+    /// A file over `limit` is refused as soon as its size is told, not once
+    /// that much of it came.
     async fn read_file(&self, url: &str, limit: usize) -> Result<Vec<u8>> {
         let mut response = self.get_file(url).await?;
-        let mut data = Vec::new();
+        let told = response.content_length();
+        if told.is_some_and(|size| size > limit as u64) {
+            return Err(TooLarge.into());
+        }
+        let mut data = Vec::with_capacity(told.map_or(0, |size| size as usize));
         while let Some(chunk) = self.next_chunk(&mut response).await? {
             data.extend_from_slice(&chunk);
             if data.len() > limit {
-                bail!("the file is too large");
+                return Err(TooLarge.into());
             }
         }
         Ok(data)
@@ -4932,20 +4930,9 @@ impl Api {
 
     pub(crate) async fn json(&self, request: RequestBuilder) -> Result<Value> {
         let response = self.execute(request).await?;
-        let noted = response
-            .extensions()
-            .get::<crate::devtools::RequestId>()
-            .copied();
-        let body = response
-            .bytes()
+        let body = noted_bytes(response)
             .await
             .context("could not read Discord's answer")?;
-        if let Some(crate::devtools::RequestId(noted)) = noted {
-            crate::devtools::answered(noted, |request| {
-                request.bytes = Some(body.len() as u64);
-                request.response_body = crate::devtools::body(&body);
-            });
-        }
         serde_json::from_slice(&body).context("could not understand Discord's answer")
     }
 
@@ -4957,8 +4944,7 @@ impl Api {
     /// `null`.
     async fn json_or_null(&self, request: RequestBuilder) -> Result<Value> {
         let response = self.execute(request).await?;
-        let body = response
-            .bytes()
+        let body = noted_bytes(response)
             .await
             .context("could not read Discord's answer")?;
         if body.is_empty() {
@@ -5194,9 +5180,26 @@ async fn checked(response: Response) -> Result<Response> {
     Err(refusal(status, &body(response).await))
 }
 
+/// An answer's bytes, noted for Devtools with the request they answer:
+/// refusals too, which are when the body matters most.
+async fn noted_bytes(response: Response) -> reqwest::Result<bytes::Bytes> {
+    let noted = response
+        .extensions()
+        .get::<crate::devtools::RequestId>()
+        .copied();
+    let body = response.bytes().await?;
+    if let Some(crate::devtools::RequestId(noted)) = noted {
+        crate::devtools::answered(noted, |request| {
+            request.bytes = Some(body.len() as u64);
+            request.response_body = crate::devtools::body(&body);
+        });
+    }
+    Ok(body)
+}
+
 /// An answer's JSON body, or null.
 async fn body(response: Response) -> Value {
-    match response.bytes().await {
+    match noted_bytes(response).await {
         Ok(body) => serde_json::from_slice(&body).unwrap_or_default(),
         Err(_) => Value::Null,
     }
@@ -5299,8 +5302,10 @@ fn refusal(status: StatusCode, body: &Value) -> anyhow::Error {
         (_, Some(MISSING_PERMISSIONS)) => {
             anyhow!("You don't have permission to do that in this server.")
         }
-        (StatusCode::BAD_REQUEST, Some(INVALID_FORM_BODY)) if form_errors(body).is_some() => {
-            anyhow!(form_errors(body).unwrap_or_default())
+        (StatusCode::BAD_REQUEST, Some(INVALID_FORM_BODY))
+            if let Some(errors) = form_errors(body) =>
+        {
+            anyhow!(errors)
         }
         // Only a 401 without a code of its own is about the login.
         (StatusCode::UNAUTHORIZED, Some(code)) if code != 0 => match body["message"].as_str() {

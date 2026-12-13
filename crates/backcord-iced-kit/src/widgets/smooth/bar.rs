@@ -34,11 +34,6 @@ impl Scroller {
         rest: Color::from_rgba(1.0, 1.0, 1.0, 0.16),
         pointed: Color::from_rgba(1.0, 1.0, 1.0, 0.45),
     };
-    /// A light theme's.
-    pub const LIGHT: Self = Self {
-        rest: Color::from_rgba(0.0, 0.0, 0.0, 0.3),
-        pointed: Color::from_rgba(0.0, 0.0, 0.0, 0.55),
-    };
 
     /// Its ink `grown` of the way from rest to pointed at.
     pub(super) fn ink(self, grown: f32) -> Color {

@@ -2650,7 +2650,7 @@ impl<'a> Page<'a> {
                 continue;
             }
             // A search opens every section, so what it finds shows.
-            let folded = self.s.plugin_search.trim().is_empty()
+            let folded = !searching
                 && prefs
                     .folded_plugin_groups
                     .iter()
@@ -4451,7 +4451,7 @@ impl<'a> Page<'a> {
                         (
                             "AUTHORIZATION",
                             "file-host-token",
-                            "Your token",
+                            tr("Your token"),
                             &prefs.file_host_token,
                         ),
                         (
@@ -5011,7 +5011,10 @@ impl<'a> Page<'a> {
                                         .spacing(2),
                                     )
                                     .padding(0)
-                                    .on_press(Message::Settings(Event::CopyText(link)))
+                                    .on_press(Message::Settings(Event::CopyText(
+                                        link,
+                                        "Message link copied",
+                                    )))
                                     .style(|_, _| iced::widget::button::Style::default())
                                     .into(),
                                 );

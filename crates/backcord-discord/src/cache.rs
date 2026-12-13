@@ -104,12 +104,16 @@ use crate::{
 /// Changes within this long go to disk together.
 const SAVE_DELAY: Duration = Duration::from_secs(20);
 /// Where on Discord's CDN the pictures BACKCORD keeps live.
-const PICTURE_PATHS: [&str; 11] = [
+const PICTURE_PATHS: [&str; 15] = [
     "/assets/",
     "/app-assets/",
     "/app-icons/",
     "/avatars/",
     "/banners/",
+    "/channel-icons/",
+    "/clan-badges/",
+    "/role-icons/",
+    "/splashes/",
     "/embed/avatars/",
     "/guilds/",
     "/icons/",
@@ -1388,6 +1392,8 @@ pub(crate) fn load(token: &str, key: Option<Key>) -> Loaded {
         *lock(&LOGIN) = Some(login);
         *lock(&KEY) = key;
     }
+    // The Encrypted Messages passwords read so far were the login before's.
+    crate::secret::forget();
     let Some(saved) =
         file().and_then(|file| read_sealed::<Saved>(&file, "the saved Discord account"))
     else {
@@ -2006,6 +2012,19 @@ fn save_for(
     let Some(file) = file else {
         return Ok(());
     };
+    // Servers as Discord has them: Local Edits stay local, else the next
+    // start read the edited names as Discord's.
+    let unedited;
+    let snapshot = if snapshot
+        .servers
+        .iter()
+        .any(|known| known.server.real.is_some())
+    {
+        unedited = without_local_edits(snapshot);
+        &unedited
+    } else {
+        snapshot
+    };
     let saving = Saving {
         snapshot,
         names: LockedNames(names),
@@ -2013,6 +2032,22 @@ fn save_for(
         state,
     };
     write_sealed_for(&file, &login, &saving)
+}
+
+/// `snapshot` with each server Local Edits lie over as Discord has it,
+/// keeping what the snapshot's copy says of this account there.
+fn without_local_edits(snapshot: &Snapshot) -> Snapshot {
+    let mut unedited = snapshot.clone();
+    for known in &mut unedited.servers {
+        if let Some(real) = &known.server.real {
+            known.server = Arc::new(crate::ready::Server {
+                my_timeout: known.server.my_timeout.clone(),
+                my_pending: known.server.my_pending,
+                ..crate::ready::Server::clone(real)
+            });
+        }
+    }
+    unedited
 }
 
 /// Writes beside `file`, readable only by this user, then swaps it in, so

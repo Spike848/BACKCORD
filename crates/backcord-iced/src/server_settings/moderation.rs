@@ -357,11 +357,7 @@ impl<'a> View<'a> {
 
     /// Bans: the search, the bans on the page shown (or none, or loading),
     /// and the pager while there's more than a page.
-    pub(super) fn bans_page(
-        self,
-        _core: &'a ServerSettings,
-        page: &'a BansPage,
-    ) -> Element<'a, Message> {
+    pub(super) fn bans_page(self, page: &'a BansPage) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let field = crate::controls::field(
             theme,
@@ -375,8 +371,8 @@ impl<'a> View<'a> {
         .padding([10.9, 12.0])
         .on_input(|query| ban(BanInput::Query(query)))
         .on_submit(ban(BanInput::Search));
-        // Copy List: the bans loaded, a line each, to keep or share.
-        let listed = ban_list_text(&page.bans);
+        // Copy List: the bans loaded, a line each, to keep or share; the
+        // text is made on the click.
         let search = row![
             field,
             action(
@@ -389,7 +385,7 @@ impl<'a> View<'a> {
                 theme,
                 backcord_iced_kit::i18n::tr("Copy List"),
                 Kind::Plain,
-                (!listed.is_empty()).then(|| message(Event::CopyLink(listed))),
+                (!page.bans.is_empty()).then(|| message(Event::CopyBans)),
             )
         ]
         .spacing(form::TIGHT)
@@ -403,7 +399,9 @@ impl<'a> View<'a> {
             empty(
                 theme,
                 backcord_iced_kit::i18n::tr("No Bans"),
-                "You haven't banned anybody...\nbut if and when you must, do not hesitate!",
+                tr_lines(
+                    "You haven't banned anybody...\nbut if and when you must, do not hesitate!",
+                ),
             )
         } else {
             let mut rows = column![].width(Length::Fill);
@@ -419,7 +417,9 @@ impl<'a> View<'a> {
             form::title(theme, backcord_iced_kit::i18n::tr("Server Ban List")),
             form::note(
                 theme,
-                "Bans by default are by account and IP.\nA user can circumvent an IP ban by using a proxy.\nBan circumvention can be made very hard by enabling phone verification in Safety Setup.",
+                tr_lines(
+                    "Bans by default are by account and IP.\nA user can circumvent an IP ban by using a proxy.\nBan circumvention can be made very hard by enabling phone verification in Safety Setup.",
+                ),
             ),
             search,
             list,
@@ -585,7 +585,11 @@ impl<'a> View<'a> {
         .view(self.cx.look);
         let actions: Vec<String> =
             std::iter::once(backcord_iced_kit::i18n::tr("All Actions").to_owned())
-                .chain(AUDIT_ACTIONS.iter().map(|(_, name)| (*name).to_owned()))
+                .chain(
+                    AUDIT_ACTIONS
+                        .iter()
+                        .map(|(_, name)| backcord_iced_kit::i18n::tr(name).to_owned()),
+                )
                 .collect();
         let chosen = page
             .action
@@ -821,7 +825,11 @@ impl<'a> View<'a> {
 
 /// A list's empty state, as Discord's: a heading and what it means,
 /// centred in the room there is.
-fn empty<'a>(theme: &Theme, heading: &'a str, words: &'a str) -> Element<'a, Message> {
+fn empty<'a>(
+    theme: &Theme,
+    heading: &'a str,
+    words: impl iced::widget::text::IntoFragment<'a>,
+) -> Element<'a, Message> {
     container(
         column![
             text(heading)
@@ -877,4 +885,14 @@ pub(super) fn pager<'a>(
     .spacing(if bare { 8 } else { 12 })
     .align_y(Alignment::Center)
     .into()
+}
+
+/// A text of several lines, each line translated on its own, since the
+/// table holds one line an entry.
+fn tr_lines(english: &'static str) -> String {
+    english
+        .split('\n')
+        .map(backcord_iced_kit::i18n::tr)
+        .collect::<Vec<_>>()
+        .join("\n")
 }

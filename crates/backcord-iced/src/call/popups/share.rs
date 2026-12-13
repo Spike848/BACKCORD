@@ -40,12 +40,6 @@ pub enum ShareTab {
     Devices,
 }
 
-/// What the gear's menu shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GearPage {
-    Main,
-}
-
 /// The stream's mode, as Discord's gear names them: two kept qualities,
 /// and the person's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,8 +85,8 @@ pub struct Share {
     /// It switches what's shared, at the stream's quality.
     pub switching: bool,
     pub tab: ShareTab,
-    /// The gear's menu, open on this page.
-    pub gear: Option<GearPage>,
+    /// The gear's menu is open.
+    pub gear: bool,
     /// "Notify my friends in the server", ticked.
     pub notify: bool,
     /// The call is a server's, where Discord tells friends of a stream.
@@ -141,7 +135,7 @@ pub enum ShareEvent {
     Picture(u64, bool, Handle),
     Pick(usize),
     Tab(ShareTab),
-    Gear(Option<GearPage>),
+    Gear(bool),
     Mode(StreamMode),
     Resolution(Resolution),
     Fps(u32),
@@ -281,7 +275,7 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
                 quality: voice.quality,
                 switching: voice.sharing.is_some(),
                 tab: ShareTab::Applications,
-                gear: None,
+                gear: false,
                 notify: app.call.notify_friends,
                 in_server,
             };
@@ -363,9 +357,9 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
                 }
             }
         }
-        ShareEvent::Gear(page) => {
+        ShareEvent::Gear(open) => {
             if let Some(share) = &mut app.call.share {
-                share.gear = page;
+                share.gear = open;
             }
         }
         ShareEvent::Mode(mode) => {
@@ -387,13 +381,11 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
         ShareEvent::Resolution(resolution) => {
             if let Some(share) = &mut app.call.share {
                 share.quality.resolution = resolution;
-                share.gear = Some(GearPage::Main);
             }
         }
         ShareEvent::Fps(fps) => {
             if let Some(share) = &mut app.call.share {
                 share.quality.fps = fps;
-                share.gear = Some(GearPage::Main);
             }
         }
         ShareEvent::HighQuality => {
@@ -649,7 +641,7 @@ pub(super) fn share_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &'a Share) -> Elem
                 ..Default::default()
             }),
         );
-        let gear_open = share.gear.is_some();
+        let gear_open = share.gear;
         let lit = if gear_open {
             theme.active
         } else {
@@ -663,9 +655,7 @@ pub(super) fn share_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &'a Share) -> Elem
             .padding(0)
             .width(40)
             .height(40)
-            .on_press(share_message(ShareEvent::Gear(
-                (!gear_open).then_some(GearPage::Main),
-            )))
+            .on_press(share_message(ShareEvent::Gear(!gear_open)))
             .style(move |_, status| button::Style {
                 background: Some(if controls::lights(status) { hover } else { lit }.into()),
                 border: crate::style::round(8),
@@ -699,12 +689,12 @@ pub(super) fn share_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &'a Share) -> Elem
     let panel = theme.panel;
     let edge = theme.line;
     let body = container(body).style(move |_| crate::style::panel(panel, edge, 12.0));
-    let Some(page) = share.gear.filter(|_| !share.switching) else {
+    if !share.gear || share.switching {
         return body.into();
-    };
+    }
     stack![
         body,
-        container(iced::widget::opaque(gear_menu(ctx, share, page)))
+        container(iced::widget::opaque(gear_menu(ctx, share)))
             .width(width)
             .height(height)
             .padding(Padding {
@@ -718,80 +708,76 @@ pub(super) fn share_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &'a Share) -> Elem
     .into()
 }
 
-/// The gear's menu: the stream's mode, its resolution and frame rate (each
-/// a page of its own), and the encoder's effort.
-fn gear_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &Share, page: GearPage) -> Element<'a, Message> {
+/// The gear's menu: the stream's mode, its resolution and frame rate, and
+/// the encoder's effort.
+fn gear_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &Share) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let quality = share.quality;
     let mut rows = column![].spacing(2);
-    match page {
-        GearPage::Main => {
-            rows = rows.push(heading(theme, tr("STREAM MODE"), 4.0));
-            let mode = StreamMode::of(quality);
-            for (each, words) in [
-                (StreamMode::Gaming, tr("Smoother video (1080p, 60fps)")),
-                (StreamMode::Screenshare, tr("Clearer text (Source, 15fps)")),
-                (StreamMode::Custom, tr("Your own resolution and frame rate")),
-            ] {
-                rows = rows.push(crate::call::popups::popup_row(
-                    ctx,
-                    each.name(),
-                    Some(words.into()),
-                    None,
-                    if mode == each {
-                        Check::Current
-                    } else {
-                        Check::None
-                    },
-                    Some(share_message(ShareEvent::Mode(each))),
-                ));
-            }
-            rows = rows.push(controls::menu_separator(theme));
-            rows = rows.push(super::quality::quality_picker(
-                ctx,
-                quality.resolution,
-                quality.fps,
-                |resolution| share_message(ShareEvent::Resolution(resolution)),
-                |fps| share_message(ShareEvent::Fps(fps)),
-            ));
-            rows = rows.push(crate::call::popups::popup_row(
-                ctx,
-                tr("Higher quality"),
-                Some(tr("Sharper, at twice the CPU").into()),
-                None,
-                Check::Box(quality.high_quality),
-                Some(share_message(ShareEvent::HighQuality)),
-            ));
-            rows = rows.push(crate::call::popups::popup_row(
-                ctx,
-                tr("Show cursor"),
-                Some(tr("Your pointer shows in the stream").into()),
-                None,
-                Check::Box(quality.cursor),
-                Some(share_message(ShareEvent::Cursor)),
-            ));
-            // Discord's stream options: the account's preview setting, and
-            // telling friends, which only a server's stream can.
-            rows = rows.push(controls::menu_separator(theme));
-            rows = rows.push(crate::call::popups::popup_row(
-                ctx,
-                tr("Hide stream preview"),
-                None,
-                None,
-                Check::Box(ctx.state.stream_previews_hidden),
-                Some(share_message(ShareEvent::HidePreview)),
-            ));
-            if share.in_server {
-                rows = rows.push(crate::call::popups::popup_row(
-                    ctx,
-                    tr("Notify my friends in the server"),
-                    None,
-                    None,
-                    Check::Box(share.notify),
-                    Some(share_message(ShareEvent::Notify)),
-                ));
-            }
-        }
+    rows = rows.push(heading(theme, tr("STREAM MODE"), 4.0));
+    let mode = StreamMode::of(quality);
+    for (each, words) in [
+        (StreamMode::Gaming, tr("Smoother video (1080p, 60fps)")),
+        (StreamMode::Screenshare, tr("Clearer text (Source, 15fps)")),
+        (StreamMode::Custom, tr("Your own resolution and frame rate")),
+    ] {
+        rows = rows.push(crate::call::popups::popup_row(
+            ctx,
+            each.name(),
+            Some(words.into()),
+            None,
+            if mode == each {
+                Check::Current
+            } else {
+                Check::None
+            },
+            Some(share_message(ShareEvent::Mode(each))),
+        ));
+    }
+    rows = rows.push(controls::menu_separator(theme));
+    rows = rows.push(super::quality::quality_picker(
+        ctx,
+        quality.resolution,
+        quality.fps,
+        |resolution| share_message(ShareEvent::Resolution(resolution)),
+        |fps| share_message(ShareEvent::Fps(fps)),
+    ));
+    rows = rows.push(crate::call::popups::popup_row(
+        ctx,
+        tr("Higher quality"),
+        Some(tr("Sharper, at twice the CPU").into()),
+        None,
+        Check::Box(quality.high_quality),
+        Some(share_message(ShareEvent::HighQuality)),
+    ));
+    rows = rows.push(crate::call::popups::popup_row(
+        ctx,
+        tr("Show cursor"),
+        Some(tr("Your pointer shows in the stream").into()),
+        None,
+        Check::Box(quality.cursor),
+        Some(share_message(ShareEvent::Cursor)),
+    ));
+    // Discord's stream options: the account's preview setting, and
+    // telling friends, which only a server's stream can.
+    rows = rows.push(controls::menu_separator(theme));
+    rows = rows.push(crate::call::popups::popup_row(
+        ctx,
+        tr("Hide stream preview"),
+        None,
+        None,
+        Check::Box(ctx.state.stream_previews_hidden),
+        Some(share_message(ShareEvent::HidePreview)),
+    ));
+    if share.in_server {
+        rows = rows.push(crate::call::popups::popup_row(
+            ctx,
+            tr("Notify my friends in the server"),
+            None,
+            None,
+            Check::Box(share.notify),
+            Some(share_message(ShareEvent::Notify)),
+        ));
     }
     // The frosted window under its see-through ground, as the menus'.
     backcord_iced_kit::widgets::frost::Frost::new(

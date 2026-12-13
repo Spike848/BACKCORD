@@ -176,6 +176,52 @@ fn picture(bytes: &[u8]) -> Result<Frame, String> {
     })
 }
 
+/// Of the blocks' `codes` and their keys, the newest first, the ones to ask
+/// for now, noted as asked for: at most [`AT_ONCE`] on their way, and only
+/// among the newest [`KEPT`] diagrams, so none of those is let go for
+/// another and asked for again.
+fn choose<'a>(
+    diagrams: &mut Diagrams,
+    asking: usize,
+    codes: impl Iterator<Item = (u64, &'a str)>,
+) -> Vec<(u64, &'a str)> {
+    let mut wanted: Vec<(u64, &str)> = Vec::new();
+    // The diagrams to keep: the newest, each once.
+    let mut shown: Vec<u64> = Vec::new();
+    for (key, code) in codes {
+        if asking + wanted.len() >= AT_ONCE {
+            // Read again once these came.
+            diagrams.read = 0;
+            break;
+        }
+        if !shown.contains(&key) {
+            if shown.len() >= KEPT {
+                break;
+            }
+            shown.push(key);
+        }
+        if diagrams.known.iter().all(|(known, _)| *known != key)
+            && wanted.iter().all(|(known, _)| *known != key)
+        {
+            wanted.push((key, code));
+        }
+    }
+    for (key, _) in &wanted {
+        if diagrams.known.len() >= KEPT {
+            // The oldest of those not kept: there's one, as fewer than
+            // [KEPT] kept ones are known with this one not yet.
+            let old = diagrams
+                .known
+                .iter()
+                .position(|(known, _)| !shown.contains(known))
+                .unwrap_or(0);
+            diagrams.known.remove(old);
+        }
+        diagrams.known.push_back((*key, Diagram::Asking));
+    }
+    wanted
+}
+
 /// After the window took in what changed: the blocks of the messages
 /// loaded that aren't drawn yet are asked for, a few at a time.
 pub fn sync(app: &App) -> Task<Message> {
@@ -204,34 +250,16 @@ pub fn sync(app: &App) -> Task<Message> {
             return Vec::new();
         }
         diagrams.read = read;
-        let mut wanted: Vec<(u64, String)> = Vec::new();
         // The newest first: they're the ones in view.
-        let newest: Vec<&Arc<ChatMessage>> = messages().collect();
-        'read: for message in newest.into_iter().rev() {
-            if !may_hold(&message.body) {
-                continue;
-            }
-            for code in blocks(&message.body) {
-                let key = key(prefs, code);
-                if asking + wanted.len() >= AT_ONCE {
-                    // Read again once these came.
-                    diagrams.read = 0;
-                    break 'read;
-                }
-                if diagrams.known.iter().all(|(known, _)| *known != key)
-                    && wanted.iter().all(|(known, _)| *known != key)
-                {
-                    wanted.push((key, address(server(prefs), light(prefs), code)));
-                }
-            }
-        }
-        for (key, _) in &wanted {
-            if diagrams.known.len() >= KEPT {
-                diagrams.known.pop_front();
-            }
-            diagrams.known.push_back((*key, Diagram::Asking));
-        }
-        wanted
+        let codes = messages()
+            .rev()
+            .filter(|message| may_hold(&message.body))
+            .flat_map(|message| blocks(&message.body))
+            .map(|code| (key(prefs, code), code));
+        choose(diagrams, asking, codes)
+            .into_iter()
+            .map(|(key, code)| (key, address(server(prefs), light(prefs), code)))
+            .collect()
     });
     Task::batch(wanted.into_iter().map(|(key, address)| {
         let asked = address.clone();
@@ -365,6 +393,35 @@ mod tests {
             address("https://my.example", true, "x")
                 .starts_with("https://my.example/img/eA==?type=png&theme=default")
         );
+    }
+
+    /// With more blocks than are kept, only the newest [KEPT] are asked
+    /// for, each once, and none of them is let go for another.
+    #[test]
+    fn more_blocks_than_kept_are_asked_for_once() {
+        let codes: Vec<(u64, String)> = (0..KEPT as u64 + 10)
+            .map(|key| (key, key.to_string()))
+            .collect();
+        let mut diagrams = Diagrams::default();
+        let mut asked = Vec::new();
+        for _ in 0..100 {
+            let wanted = choose(
+                &mut diagrams,
+                0,
+                codes.iter().map(|(key, code)| (*key, code.as_str())),
+            );
+            if wanted.is_empty() {
+                break;
+            }
+            asked.extend(wanted.iter().map(|(key, _)| *key));
+            // Each answer comes before the next read.
+            for (_, diagram) in &mut diagrams.known {
+                *diagram = Diagram::Failed(String::new());
+            }
+        }
+        asked.sort_unstable();
+        assert_eq!(asked, (0..KEPT as u64).collect::<Vec<_>>());
+        assert_eq!(diagrams.known.len(), KEPT);
     }
 
     #[test]

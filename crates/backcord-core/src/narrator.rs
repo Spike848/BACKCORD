@@ -12,39 +12,55 @@ pub fn say(sentence: String, talked_over: bool) {
     let volume = if talked_over { OVER_TALK } else { 100 };
     #[cfg(windows)]
     {
-        use std::sync::Mutex;
-        static SPEAKING: Mutex<()> = Mutex::new(());
-        std::thread::spawn(move || {
-            use std::os::windows::process::CommandExt;
-            /// CREATE_NO_WINDOW: no console flashes up.
-            const NO_WINDOW: u32 = 0x0800_0000;
-            let _turn = SPEAKING
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            // The sentence goes in the environment, never in the script.
-            let spoken = std::process::Command::new(powershell_32())
-                .args([
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-Command",
-                    "Add-Type -AssemblyName System.Speech; \
-                     $voice = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
-                     try { $voice.SelectVoice('Roberto') } catch {}; \
-                     $voice.Rate = 2; \
-                     $voice.Volume = [int]$env:BACKCORD_SAY_VOLUME; \
-                     $voice.Speak($env:BACKCORD_SAY)",
-                ])
-                .env("BACKCORD_SAY", sentence)
-                .env("BACKCORD_SAY_VOLUME", volume.to_string())
-                .creation_flags(NO_WINDOW)
-                .status();
-            if let Err(error) = spoken {
-                tracing::warn!(%error, "Voice Narrator couldn't speak");
+        use std::sync::{OnceLock, mpsc};
+        // One thread speaks the sentences in the order they were said.
+        static QUEUE: OnceLock<mpsc::Sender<(String, u8)>> = OnceLock::new();
+        let queue = QUEUE.get_or_init(|| {
+            let (sender, sentences) = mpsc::channel::<(String, u8)>();
+            let spawned = std::thread::Builder::new()
+                .name("backcord-narrator".into())
+                .spawn(move || {
+                    for (sentence, volume) in sentences {
+                        speak(sentence, volume);
+                    }
+                });
+            if let Err(error) = spawned {
+                tracing::warn!(%error, "Voice Narrator couldn't start");
             }
+            sender
         });
+        let _ = queue.send((sentence, volume));
     }
     #[cfg(not(windows))]
     let _ = (sentence, volume);
+}
+
+/// Says `sentence` at `volume`, waiting until it's said.
+#[cfg(windows)]
+fn speak(sentence: String, volume: u8) {
+    use std::os::windows::process::CommandExt;
+    /// CREATE_NO_WINDOW: no console flashes up.
+    const NO_WINDOW: u32 = 0x0800_0000;
+    // The sentence goes in the environment, never in the script.
+    let spoken = std::process::Command::new(powershell_32())
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Add-Type -AssemblyName System.Speech; \
+             $voice = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
+             try { $voice.SelectVoice('Roberto') } catch {}; \
+             $voice.Rate = 2; \
+             $voice.Volume = [int]$env:BACKCORD_SAY_VOLUME; \
+             $voice.Speak($env:BACKCORD_SAY)",
+        ])
+        .env("BACKCORD_SAY", sentence)
+        .env("BACKCORD_SAY_VOLUME", volume.to_string())
+        .creation_flags(NO_WINDOW)
+        .status();
+    if let Err(error) = spoken {
+        tracing::warn!(%error, "Voice Narrator couldn't speak");
+    }
 }
 
 /// Windows' 32-bit PowerShell, which sees the 32-bit SAPI voices too, as

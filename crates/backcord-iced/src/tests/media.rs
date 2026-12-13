@@ -1245,3 +1245,105 @@ fn a_see_through_thumbnail_shows_its_card_behind_it() {
         "the card's ground through it"
     );
 }
+
+/// Channel Gallery: a video's tile can't open in the picture viewer, so it
+/// brings its message into view, where the video plays.
+#[test]
+fn a_video_in_the_gallery_jumps_to_its_message() {
+    let (mut app, _folder) = preview();
+    only(
+        &mut app,
+        ChatMessage {
+            attachments: vec![Attachment {
+                image: false,
+                video: true,
+                ..picture_at("clip.mp4", 64, Placement::Message, false)
+            }],
+            ..Default::default()
+        },
+    );
+    app.gallery_open = true;
+    let _ = app.gallery_event(crate::gallery::Event::Show("i0".into(), 0));
+    assert!(!app.gallery_open, "the gallery closes");
+    let state = app.client.state();
+    assert!(state.viewer.is_none(), "no viewer for a video");
+    assert_eq!(
+        state.jump.as_ref().map(|(item, _)| item.as_str()),
+        Some("i0"),
+        "the timeline brings the video's message into view"
+    );
+}
+
+/// Metadata Scanner: a scan closed and replaced by another may still
+/// answer; its reports don't fill the new scan's files.
+#[test]
+fn a_replaced_metadata_scan_keeps_out_the_old_reports() {
+    use crate::{app::Message, look_plugins::Event};
+    let (mut app, _folder) = preview();
+    only(
+        &mut app,
+        ChatMessage {
+            attachments: vec![picture_at("a.png", 64, Placement::Message, false)],
+            ..Default::default()
+        },
+    );
+    let _ = app.update(Message::Look(Event::Scan("i0".into())));
+    let old = app.look.scan.as_ref().expect("the scan").round;
+    let _ = app.update(Message::Look(Event::CloseScan));
+    let _ = app.update(Message::Look(Event::Scan("i0".into())));
+    let new = app.look.scan.as_ref().expect("the new scan").round;
+    assert_ne!(old, new);
+    let _ = app.update(Message::Look(Event::Scanned(old, 0, Err("old".into()))));
+    assert!(
+        app.look.scan.as_ref().expect("the new scan").files[0]
+            .1
+            .is_none(),
+        "the old scan's report is dropped"
+    );
+    let _ = app.update(Message::Look(Event::Scanned(new, 0, Err("new".into()))));
+    assert!(matches!(
+        &app.look.scan.as_ref().expect("the new scan").files[0].1,
+        Some(Err(why)) if why == "new"
+    ));
+}
+
+/// Better Image Editor: a cut still saving when another picture is chosen
+/// counts for nothing; the editor stays open on the new picture.
+#[test]
+fn a_cut_of_a_replaced_picture_doesnt_close_the_editor() {
+    use backcord_core::chat::ProfilePicture;
+
+    use crate::crop_step::{Crop, Event, ZOOM, update};
+    let (mut app, _folder) = preview();
+    let (crop, _) = Crop::open(
+        ProfilePicture::Avatar,
+        "avatar".into(),
+        "/a.png".into(),
+        None,
+        ZOOM,
+        false,
+    );
+    let mut slot = Some(crop);
+    let _ = update(
+        &mut slot,
+        Event::Chosen(Some("/b.png".into())),
+        &mut crate::ctx::cx!(app),
+    );
+    let _ = update(
+        &mut slot,
+        Event::Saved(0, Some("/a-cut.png".into())),
+        &mut crate::ctx::cx!(app),
+    );
+    assert!(slot.is_some(), "the old cut doesn't apply");
+    let _ = update(&mut slot, Event::Loaded(0, None), &mut crate::ctx::cx!(app));
+    assert!(
+        slot.is_some(),
+        "nor does the old picture's read answer for the new"
+    );
+    let _ = update(
+        &mut slot,
+        Event::Saved(1, Some("/b-cut.png".into())),
+        &mut crate::ctx::cx!(app),
+    );
+    assert!(slot.is_none(), "the new picture's cut applies");
+}

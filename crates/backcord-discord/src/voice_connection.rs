@@ -235,7 +235,8 @@ pub(crate) fn received(result: std::io::Result<usize>) -> std::io::Result<Option
 }
 
 /// A socket failure that passes: buffers full or an ICMP error from earlier.
-fn passing(error: &std::io::Error) -> bool {
+/// Voice Relay's pump (`mr1_relay.rs`) passes the same ones.
+pub(crate) fn passing(error: &std::io::Error) -> bool {
     use std::io::ErrorKind;
     full(error)
         || matches!(
@@ -409,7 +410,7 @@ pub(crate) struct Connection {
     pub ws: Socket,
     pub udp: UdpSocket,
     /// Voice Relay's pump, while the call goes through it.
-    pub _relay: Option<crate::mr1_relay::Relay>,
+    pub relay: Option<crate::mr1_relay::Relay>,
     pub transport: Transport,
     pub dave: Dave,
     pub ssrc: u32,
@@ -429,6 +430,13 @@ pub(crate) struct Connection {
 }
 
 impl Connection {
+    /// Whether the call went through Voice Relay and its pump has stopped.
+    pub fn relay_ended(&self) -> bool {
+        self.relay
+            .as_ref()
+            .is_some_and(crate::mr1_relay::Relay::ended)
+    }
+
     /// Identifies, offers `codecs`, and agrees encryption. DAVE starts
     /// knowing `known` are in the call.
     pub async fn open(identity: &Identity, codecs: Value, known: &[u64]) -> Result<Self> {
@@ -563,7 +571,7 @@ impl Connection {
         }
         for (op, data) in &early {
             let mut text = data.to_string();
-            text.truncate(400);
+            text.truncate(text.floor_char_boundary(400));
             tracing::debug!(op, data = %text, "the voice server said while connecting");
             if let Some(user) = announced(*op, data) {
                 dave.recognise(user);
@@ -583,7 +591,7 @@ impl Connection {
         Ok(Self {
             ws,
             udp,
-            _relay: relay,
+            relay,
             transport,
             dave,
             ssrc,
@@ -601,6 +609,11 @@ impl Connection {
     /// Opens the voice gateway again after it dropped, carrying on the same
     /// session: the UDP socket, its keys and DAVE's group stay as they were.
     pub async fn resume(&mut self, identity: &Identity) -> Result<()> {
+        // A resumed connection keeps its UDP socket, which reaches nobody
+        // once Voice Relay's pump has stopped: the caller connects again.
+        if self.relay_ended() {
+            anyhow::bail!("Voice Relay's relay ended");
+        }
         let url = gateway_url(&identity.endpoint)?;
         let resumed = async {
             let (mut ws, _) = websocket::connect(url.as_str()).await?;

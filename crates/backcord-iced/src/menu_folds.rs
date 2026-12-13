@@ -186,8 +186,9 @@ fn choice_fold(choice: MenuChoice, kind: &str) -> Fold {
 pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
     match row.act {
         MenuAct::Place(choice) | MenuAct::Person(choice) => choice_fold(choice, kind),
-        MenuAct::Notify(_) | MenuAct::MuteDm(_) | MenuAct::ShowAll => Fold::Notifications,
-        MenuAct::ServerPrivacy(_) => Fold::Notifications,
+        MenuAct::Notify(_) | MenuAct::MuteDm(_) | MenuAct::ShowAll | MenuAct::ServerPrivacy(_) => {
+            Fold::Notifications
+        }
         MenuAct::Role => Fold::Manage,
         MenuAct::InviteTo | MenuAct::AddTo => Fold::Social,
         MenuAct::App => Fold::Apps,
@@ -379,7 +380,8 @@ fn fold(menu: &mut Menu, index: usize) {
 
 /// Folds the open menu into its sections, if it's a kind that has them,
 /// the sections last open for its kind open again; after it gained rows,
-/// they go into theirs, and the row lit stays lit.
+/// they go into theirs, and the row lit stays lit, as does an open submenu
+/// whose row still shows.
 pub fn refold(app: &mut App) {
     let crate::app::Window {
         menu, menu_open, ..
@@ -390,10 +392,12 @@ pub fn refold(app: &mut App) {
     let Some(kind) = menu.folds else {
         return;
     };
-    let lit = menu
-        .lit
-        .and_then(|lit| menu.rows.get(lit))
-        .map(|row| (row.act, row.label.clone(), row.key.clone()));
+    let identity = |at: Option<usize>, rows: &[MenuRow]| {
+        at.and_then(|at| rows.get(at))
+            .map(|row| (row.act, row.label.clone(), row.key.clone()))
+    };
+    let lit = identity(menu.lit, &menu.rows);
+    let sub = identity(menu.sub, &menu.rows);
     menu.rows = arrange(flatten(std::mem::take(&mut menu.rows)), kind);
     let mut index = 0;
     while index < menu.rows.len() {
@@ -406,13 +410,16 @@ pub fn refold(app: &mut App) {
         }
         index += 1;
     }
-    menu.lit = lit.and_then(|(act, label, key)| {
+    let find = |(act, label, key): (MenuAct, _, _)| {
         menu.rows
             .iter()
             .position(|row| row.act == act && row.label == label && row.key == key)
-    });
-    menu.sub = None;
-    menu.sub_lit = None;
+    };
+    menu.lit = lit.and_then(find);
+    menu.sub = sub.and_then(find);
+    if menu.sub.is_none() {
+        menu.sub_lit = None;
+    }
     menu.fits = Default::default();
 }
 

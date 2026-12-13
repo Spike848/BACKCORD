@@ -249,7 +249,7 @@ impl App {
             }
             Event::CloseRequested(id) if crate::pip::is_pip(self, id) => crate::pip::close(self),
             Event::CloseRequested(id) if crate::overlay::is_overlay(self, id) => {
-                self.overlay = Default::default();
+                self.overlay = self.overlay.fresh();
                 window::close(id)
             }
             Event::CloseRequested(_) => Task::none(),
@@ -287,7 +287,7 @@ impl App {
                 crate::call::popout::closed(self, id);
                 crate::pip::closed(self, id);
                 if crate::overlay::is_overlay(self, id) {
-                    self.overlay = Default::default();
+                    self.overlay = self.overlay.fresh();
                 }
                 Task::none()
             }
@@ -1412,16 +1412,11 @@ impl App {
     /// keeping it: Zoom per Account's, for the account switched to.
     pub(crate) fn zoom_to(&mut self, wanted: f32) -> Task<Message> {
         let level = self.shell.zoom;
-        let width = (self.shell.frame.width * level) as u32;
-        let height = (self.shell.frame.height * level) as u32;
-        let next = wanted
-            .min(zoom::most(width, height, 1.0))
-            .max(zoom::LEVELS[0]);
+        let next = self.zoom_room(wanted);
         if (next - level).abs() < f32::EPSILON {
             return Task::none();
         }
-        self.shell.zoom = next;
-        self.shell.frame = self.shell.frame * (level / next);
+        self.set_zoom(next);
         let refitted = self.refit();
         crate::call::stage::place_videos(self);
         refitted
@@ -1448,17 +1443,29 @@ impl App {
             return;
         }
         let level = self.shell.zoom;
-        let width = (self.shell.frame.width * level) as u32;
-        let height = (self.shell.frame.height * level) as u32;
-        let fitted = level
-            .min(zoom::most(width, height, 1.0))
-            .max(zoom::LEVELS[0]);
+        let fitted = self.zoom_room(level);
         if fitted < level {
             tracing::info!(level, fitted, "the saved zoom doesn't fit the window");
-            self.shell.zoom = fitted;
-            self.shell.frame = self.shell.frame * (level / fitted);
+            self.set_zoom(fitted);
             crate::window_bar::fit_window(self);
         }
+    }
+
+    /// `wanted` as far as the window's room allows, and no less than the
+    /// smallest level.
+    fn zoom_room(&self, wanted: f32) -> f32 {
+        let level = self.shell.zoom;
+        let width = (self.shell.frame.width * level) as u32;
+        let height = (self.shell.frame.height * level) as u32;
+        wanted
+            .min(zoom::most(width, height, 1.0))
+            .max(zoom::LEVELS[0])
+    }
+
+    /// Zooms to `next`, the frame in the new level's units.
+    fn set_zoom(&mut self, next: f32) {
+        let level = std::mem::replace(&mut self.shell.zoom, next);
+        self.shell.frame = self.shell.frame * (level / next);
     }
 
     /// What the window's frame says: its close button, its focus, gone.

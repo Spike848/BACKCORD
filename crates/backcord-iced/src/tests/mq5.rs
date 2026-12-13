@@ -232,7 +232,6 @@ fn image_compare_picks_two_pictures_from_their_menus() {
     );
     // A file that came for a picture no longer picked is dropped.
     let _ = app.update(Message::Mq5(Mq5Event::CompareCame(
-        false,
         "gone".into(),
         0,
         Ok(flat(2, 2, [9, 9, 9, 255])),
@@ -252,6 +251,36 @@ fn image_compare_picks_two_pictures_from_their_menus() {
     assert!(app.mq5.compare.first.is_some(), "the first stays picked");
 }
 
+/// A picture's own file that comes after Swap moved it to the other side
+/// still takes the place of the chat's.
+#[test]
+fn image_compare_file_finds_its_picture_after_swap() {
+    let (mut app, _folder) = preview();
+    let shot = |item: &str| crate::mq5_compare::Shot {
+        item: item.into(),
+        index: 0,
+        name: item.into(),
+        picture: flat(8, 4, [0, 255, 0, 255]),
+    };
+    app.mq5.compare = crate::mq5_compare::Compare {
+        first: Some(shot("one")),
+        second: Some(shot("two")),
+        split: 500,
+    };
+    let _ = app.update(Message::Mq5(Mq5Event::CompareSwap));
+    for item in ["one", "two"] {
+        let _ = app.update(Message::Mq5(Mq5Event::CompareCame(
+            item.into(),
+            0,
+            Ok(flat(30, 20, [9, 9, 9, 255])),
+        )));
+    }
+    let compare = &app.mq5.compare;
+    for side in [&compare.first, &compare.second] {
+        assert_eq!(side.as_ref().map(|shot| shot.picture.width), Some(30));
+    }
+}
+
 /// The dialog draws the first picture left of the slider and the second
 /// right of it, each cut at the split.
 #[test]
@@ -266,7 +295,6 @@ fn image_compare_draws_each_picture_on_its_side() {
     app.mq5.compare = crate::mq5_compare::Compare {
         first: Some(shot("green", [0, 255, 0, 255])),
         second: Some(shot("magenta", [255, 0, 255, 255])),
-        open: true,
         split: 500,
     };
     // Where each colour is drawn, across: its first and last column.

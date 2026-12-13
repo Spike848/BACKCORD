@@ -19,6 +19,17 @@ pub(crate) async fn connect(
     request: impl IntoClientRequest + Unpin,
 ) -> tungstenite::Result<(WebSocketStream<MaybeTlsStream<TcpStream>>, Response)> {
     let connector = Connector::Rustls(config().map_err(TlsError::Rustls)?);
+    let request = request.into_client_request()?;
+    // The request firewall's exact lists name `ws` and `wss` addresses too.
+    if crate::firewall::hooked()
+        && let Ok(url) = url::Url::parse(&request.uri().to_string())
+        && !crate::firewall::check_socket(&url)
+    {
+        return Err(tungstenite::Error::Io(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            crate::firewall::BLOCKED,
+        )));
+    }
     // Nagle's algorithm off, as browsers and Discord's client have it: a
     // small message (a heartbeat, a speaking flag) leaves at once, not held
     // until the server acknowledges the last, which Windows' delayed
@@ -26,7 +37,6 @@ pub(crate) async fn connect(
     if !crate::net::custom() {
         return connect_async_tls_with_config(request, None, true, Some(connector)).await;
     }
-    let request = request.into_client_request()?;
     let host = request
         .uri()
         .host()

@@ -668,6 +668,25 @@ impl Application {
             ))]
         };
         let editable = !screen.saving && sections.contains(&ChannelSection::Permissions);
+        // Overview's draft holds still while it's being saved: when the save
+        // lands, the draft becomes what Discord has, so a value changed in
+        // between would show as saved without ever being sent.
+        let overview_field = matches!(
+            input,
+            ChannelInput::Name(_)
+                | ChannelInput::Topic(_)
+                | ChannelInput::Slowmode(_)
+                | ChannelInput::Nsfw(_)
+                | ChannelInput::Announcement(_)
+                | ChannelInput::UserLimit(_)
+                | ChannelInput::Bitrate(_)
+                | ChannelInput::Region(_)
+                | ChannelInput::VideoQuality(_)
+                | ChannelInput::ArchiveAfter(_)
+        );
+        if overview_field && screen.saving {
+            return vec![];
+        }
         match input {
             ChannelInput::Section(section) => {
                 if section == screen.section || !sections.contains(&section) {

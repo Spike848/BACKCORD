@@ -22,18 +22,14 @@ use backcord_discord::rtp::{self, Codec};
 use super::Taken;
 
 /// The pictures' clock, RTP's, and the sound's.
-const VIDEO_SCALE: u32 = 90_000;
-/// The pictures' clock, for the editor.
-pub(super) const VIDEO_CLOCK: u32 = VIDEO_SCALE;
+pub(super) const VIDEO_SCALE: u32 = 90_000;
 const SOUND_SCALE: u32 = 48_000;
 /// An Opus frame's samples: 20 ms.
 const SOUND_FRAME: u32 = 960;
 /// The movie's own clock: milliseconds.
 const MOVIE_SCALE: u32 = 1000;
 /// 20 ms of stereo silence in Opus (CELT, a frame of no energy).
-const SILENCE: [u8; 3] = [0xfc, 0xff, 0xfe];
-/// The same, for the editor.
-pub(super) const SILENCE_PACKET: &[u8] = &SILENCE;
+pub(super) const SILENCE: [u8; 3] = [0xfc, 0xff, 0xfe];
 /// What Opus encoders put before the sound, as Discord's and libopus's.
 const PRE_SKIP: u16 = 312;
 
@@ -760,7 +756,6 @@ fn av1_fields(payload: &[u8]) -> Option<[u8; 4]> {
     let _still = r.flag()?;
     let reduced = r.flag()?;
     let (level, tier);
-    let mut order_hint = false;
     if reduced {
         level = r.bits(5)?;
         tier = 0;
@@ -811,7 +806,7 @@ fn av1_fields(payload: &[u8]) -> Option<[u8; 4]> {
     r.bits(3)?;
     if !reduced {
         r.bits(4)?;
-        order_hint = r.flag()?;
+        let order_hint = r.flag()?;
         if order_hint {
             r.bits(2)?;
         }
@@ -856,7 +851,6 @@ fn av1_fields(payload: &[u8]) -> Option<[u8; 4]> {
             0
         };
     }
-    let _ = order_hint;
     Some([
         0x81,
         ((profile as u8) << 5) | level as u8,

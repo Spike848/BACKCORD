@@ -56,15 +56,67 @@ impl Session {
         println!("{}", storage.notice());
         let id = Uuid::new_v4();
         let passphrase = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        let signed_in = Self::sign_in(
+            &store,
+            id,
+            storage,
+            &passphrase,
+            homeserver,
+            username,
+            password,
+        )
+        .await;
+        let client = match signed_in {
+            Ok(client) => client,
+            Err(error) => {
+                // A login that failed leaves no store or store key behind.
+                let check = store.clone();
+                if let Ok(Err(cleanup)) =
+                    tokio::task::spawn_blocking(move || check.discard_unused(id, storage)).await
+                {
+                    tracing::warn!(
+                        error = format!("{cleanup:#}"),
+                        "could not remove a failed sign-in's store"
+                    );
+                }
+                return Err(error);
+            }
+        };
+        let session = Self {
+            client,
+            store,
+            id,
+            storage,
+            passphrase,
+        };
+        session.persist().await?;
+        session
+            .client
+            .encryption()
+            .wait_for_e2ee_initialization_tasks()
+            .await;
+        Ok(session)
+    }
+
+    /// Makes a new device's store and signs it in, for [`Self::login`].
+    async fn sign_in(
+        store: &Arc<SessionStore>,
+        id: Uuid,
+        storage: SecretStorage,
+        passphrase: &str,
+        homeserver: &str,
+        username: &str,
+        password: &str,
+    ) -> Result<Client> {
         let check = store.clone();
-        let key = passphrase.clone();
+        let key = passphrase.to_owned();
         let path = tokio::task::spawn_blocking(move || {
             let path = check.prepare_sdk_store(id)?;
             check.save_store_key(id, storage, &key)?;
             anyhow::Ok(path)
         })
         .await??;
-        let client = build_client(homeserver, path, &passphrase).await?;
+        let client = build_client(homeserver, path, passphrase).await?;
         let flows = client
             .matrix_auth()
             .get_login_types()
@@ -88,20 +140,7 @@ impl Session {
             .map_err(|_| {
                 anyhow::anyhow!("sign-in failed; check the homeserver, username and password")
             })?;
-        let session = Self {
-            client,
-            store,
-            id,
-            storage,
-            passphrase,
-        };
-        session.persist().await?;
-        session
-            .client
-            .encryption()
-            .wait_for_e2ee_initialization_tasks()
-            .await;
-        Ok(session)
+        Ok(client)
     }
 
     pub async fn restore(root: PathBuf) -> Result<Self> {
@@ -209,10 +248,21 @@ impl Session {
     }
 
     pub async fn logout(&self) -> Result<()> {
-        // Do not discard local credentials when server-side revocation failed.
-        self.client.matrix_auth().logout().await.map_err(|_| {
-            anyhow::anyhow!("logout failed; credentials were kept so you can retry")
-        })?;
+        // Do not discard local credentials when server-side revocation failed,
+        // unless the server says they're no longer valid (the device was
+        // removed elsewhere): then there's nothing to revoke, and keeping
+        // them would leave the account stuck signed in.
+        if let Err(error) = self.client.matrix_auth().logout().await {
+            let revoked = matches!(
+                error.client_api_error_kind(),
+                Some(matrix_sdk::ruma::api::error::ErrorKind::UnknownToken { .. })
+            ) || error
+                .as_client_api_error()
+                .is_some_and(|error| error.status_code.as_u16() == 401);
+            if !revoked {
+                bail!("logout failed; credentials were kept so you can retry");
+            }
+        }
         let store = self.store.clone();
         let id = self.id;
         let storage = self.storage;

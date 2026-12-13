@@ -122,6 +122,12 @@ fn line(message: &ChatMessage) -> Line {
 /// After the window took in what changed: the account's group DMs are
 /// noted, the open one's messages with it, and one that went is saved.
 pub fn sync(app: &App) {
+    let root = app.client.root();
+    // The copies kept, read once for the card's settings, which show them
+    // with the plug-in off or offline as well.
+    GROUPS.with_borrow_mut(|groups| {
+        groups.saved.get_or_insert_with(|| read(root));
+    });
     if !plugins::is_on(&app.layout.prefs, Mq3::SavedGroups) {
         GROUPS.with_borrow_mut(|groups| {
             groups.account = None;
@@ -147,12 +153,7 @@ pub fn sync(app: &App) {
         .map(|room| (room.id.as_str(), (room.name.as_str(), room.members)))
         .collect();
     let open = state.selected.as_deref().filter(|id| now.contains_key(id));
-    let root = app.client.root();
     GROUPS.with_borrow_mut(|groups| {
-        // The copies kept, for the card's settings.
-        if groups.saved.is_none() {
-            groups.saved = Some(read(root));
-        }
         if groups.account.as_deref() != Some(account.as_str()) {
             groups.account = Some(account.clone());
             groups.seen.clear();
@@ -167,7 +168,8 @@ pub fn sync(app: &App) {
                 let Some(seen) = groups.seen.remove(&id) else {
                     continue;
                 };
-                let saved = groups.saved.get_or_insert_with(|| read(root));
+                // Read at the top of `sync`.
+                let saved = groups.saved.get_or_insert_default();
                 saved.retain(|kept| !(kept.id == id && kept.account == account));
                 saved.insert(
                     0,

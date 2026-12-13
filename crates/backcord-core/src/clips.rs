@@ -575,13 +575,11 @@ fn still(taken: &Taken, path: &Path) -> Result<()> {
     let mut decoder = crate::decode::Decoder::with_threads(taken.codec, 1)?;
     let (width, height) = (taken.width, taken.height);
     let colours = crate::encode::Colours::of_stream(height);
-    let (mut rgba, mut scratch) = (vec![0u8; width as usize * height as usize * 4], Vec::new());
+    let mut rgba = vec![0u8; width as usize * height as usize * 4];
     let mut decoded = false;
     for frame in &taken.frames {
         if let Ok(Some(picture)) = decoder.decode(&frame.data) {
-            picture
-                .i420()
-                .to_rgba_as(&mut scratch, &mut rgba, width, height, colours);
+            picture.i420().to_rgba_as(&mut rgba, width, height, colours);
             decoded = true;
         }
     }
@@ -678,7 +676,6 @@ fn encoded(taken: &Taken, quality: Quality) -> Result<Option<Taken>> {
     let source_colours = Colours::of_stream(height);
     let interval = Duration::from_secs_f64(1.0 / f64::from(fps));
     let mut rgba = vec![0u8; size.0 as usize * size.1 as usize * 4];
-    let mut scratch = Vec::new();
     let mut out: Vec<Frame> = Vec::new();
     let mut due = first.at;
     let mut last_key: Option<Instant> = None;
@@ -703,7 +700,7 @@ fn encoded(taken: &Taken, quality: Quality) -> Result<Option<Taken>> {
         }
         picture
             .i420()
-            .to_rgba_as(&mut scratch, &mut rgba, size.0, size.1, source_colours);
+            .to_rgba_as(&mut rgba, size.0, size.1, source_colours);
         let keyframe = last_key
             .is_none_or(|key| frame.at.saturating_duration_since(key) >= Duration::from_secs(2));
         let pts = u64::from(frame.rtp.wrapping_sub(first.rtp));
@@ -877,6 +874,66 @@ mod tests {
         assert!(!path.with_extension("mp4.part").exists());
     }
 
+    /// The recorded AV1 stream, 320 by 180, a temporal unit a frame at 30
+    /// a second, the first a keyframe, kept by a recorder.
+    fn record_av1() -> Arc<Recorder> {
+        let file = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testing/fixtures/stream-av1.obu"),
+        )
+        .unwrap();
+        let mut units: Vec<Vec<u8>> = vec![];
+        let mut rest = &file[..];
+        while let Some(&header) = rest.first() {
+            let (mut size, mut used) = (0usize, 0);
+            while rest[1 + used] & 0x80 != 0 {
+                size |= usize::from(rest[1 + used] & 0x7f) << (7 * used);
+                used += 1;
+            }
+            size |= usize::from(rest[1 + used]) << (7 * used);
+            let length = 2 + used + size;
+            // A temporal delimiter (type 2) starts each unit.
+            if (header >> 3) & 0x0f == 2 {
+                units.push(vec![]);
+            }
+            units.last_mut().unwrap().extend_from_slice(&rest[..length]);
+            rest = &rest[length..];
+        }
+        let recorder = Recorder::new(30);
+        let start = Instant::now();
+        for (index, unit) in units.iter().enumerate() {
+            let at = start + Duration::from_millis(index as u64 * 1000 / 30);
+            recorder.frame(
+                Codec::Av1,
+                (320, 180),
+                (index as u32 * 3000, index == 0),
+                at,
+                unit,
+            );
+        }
+        recorder
+    }
+
+    #[test]
+    fn the_editor_shows_and_redraws_an_av1_clip() {
+        let path = saved(&record_av1());
+        let clip = edit::Clip::open(&path).unwrap();
+        assert!(clip.can_redraw());
+        let (width, height, rgba) = clip.preview(&edit::Edit::default(), 500, 640).unwrap();
+        assert_eq!((width, height), (320, 180));
+        assert_eq!(rgba.len(), 320 * 180 * 4);
+        let cropped = edit::Edit {
+            crop: edit::Crop::Ratio(1, 1),
+            ..edit::Edit::default()
+        };
+        let (width, height, _) = clip.preview(&cropped, 500, 640).unwrap();
+        assert_eq!((width, height), (180, 180));
+        let drawn = path.with_file_name("drawn.mp4");
+        clip.export(&cropped, &drawn).unwrap();
+        let (width, height, _, _, pictures) = played(&drawn);
+        assert_eq!((width, height), (180, 180));
+        assert!(pictures > 0);
+    }
+
     #[test]
     fn a_vp8_clip_plays() {
         let recorder = record(Codec::Vp8, 30);
@@ -963,12 +1020,10 @@ mod tests {
         let again = encoded(&taken, fewer).unwrap().unwrap();
         assert_eq!((again.width, again.height), (width, height));
         let mut decoder = crate::decode::Decoder::with_threads(Codec::H264, 1).unwrap();
-        let (mut out, mut scratch) = (vec![0u8; rgba.len()], Vec::new());
+        let mut out = vec![0u8; rgba.len()];
         for frame in &again.frames {
             if let Some(picture) = decoder.decode(&frame.data).unwrap() {
-                picture
-                    .i420()
-                    .to_rgba_as(&mut scratch, &mut out, width, height, colours);
+                picture.i420().to_rgba_as(&mut out, width, height, colours);
             }
         }
         let middle = ((height / 2 * width + width / 2) * 4) as usize;

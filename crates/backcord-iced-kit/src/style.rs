@@ -34,7 +34,7 @@ const fn grey(alpha: u8) -> Color {
 }
 
 /// A colour from 0xRRGGBB.
-pub fn hex(rgb: u32) -> Color {
+pub const fn hex(rgb: u32) -> Color {
     Color::from_rgb8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
 

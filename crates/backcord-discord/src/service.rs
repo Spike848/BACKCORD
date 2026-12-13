@@ -2910,7 +2910,8 @@ impl Discord {
     /// Posts in a server's forum, as Discord's client does: a post named
     /// `title` with the forum's tags by id, archiving after the forum's
     /// default quiet, or three days, and a first message of `content` and
-    /// files, given as their names and contents, uploaded to the forum.
+    /// files, each with its name, contents and description, uploaded to the
+    /// forum.
     /// Returns the post's id; it lists once Discord's THREAD_CREATE comes.
     pub async fn post_in_forum(
         &self,
@@ -2919,7 +2920,7 @@ impl Discord {
         title: &str,
         tags: &[String],
         content: &str,
-        files: Vec<(String, Vec<u8>)>,
+        files: Vec<crate::api::NewFile>,
     ) -> Result<String> {
         let archive_after = {
             let snapshot = self.snapshots.borrow();
@@ -2934,7 +2935,14 @@ impl Discord {
                 minutes => minutes,
             }
         };
-        let uploads = self.upload(forum, files, None).await?;
+        let (files, descriptions): (Vec<_>, Vec<_>) = files
+            .into_iter()
+            .map(|file| ((file.name, file.data), file.description))
+            .unzip();
+        let mut uploads = self.upload(forum, files, None).await?;
+        for (upload, description) in uploads.iter_mut().zip(descriptions) {
+            upload.description = description.filter(|text| !text.trim().is_empty());
+        }
         let posted = self
             .api
             .create_post(forum, title, archive_after, tags, content, &uploads)
@@ -3622,8 +3630,9 @@ impl Discord {
         hours: u8,
     ) -> Result<(Option<u64>, Option<u64>)> {
         // Pause Invites Forever: hours 0 turns on the server's old
-        // INVITES_DISABLED, which has no end; resuming takes it off.
-        if hours == 0 || !invites {
+        // INVITES_DISABLED, which has no end; any other choice takes it
+        // off, a timed pause too, else invites stayed off past its end.
+        {
             let guild_now = self.api.guild(guild).await?;
             let mut features: Vec<String> = guild_now["features"]
                 .as_array()
@@ -3646,14 +3655,14 @@ impl Discord {
             if wanted {
                 // DMs can't pause for ever: a day. Not through pause_server
                 // again, which with invites off would take the pause off.
-                let (_, dms_until) = if dms {
-                    self.pause_incidents(guild, false, true, 24).await?
-                } else {
-                    (None, None)
-                };
+                // DMs unticked still go through: it lifts a DM pause.
+                let (_, dms_until) = self.pause_incidents(guild, false, dms, 24).await?;
                 return Ok((Some(u64::MAX), dms_until));
             }
         }
+        // Forever with DMs alone: DMs pause for a day, as above, not for
+        // no time at all.
+        let hours = if hours == 0 && dms { 24 } else { hours };
         self.pause_incidents(guild, invites, dms, hours).await
     }
 
@@ -3830,17 +3839,10 @@ impl Discord {
             .map(drop)
     }
 
-    /// Takes a role from a member, as Manage Members does: by setting the
-    /// member's other roles.
-    /// Their roles must be known, or the rest would go too.
+    /// Takes a role from a member, that role alone: setting the member's
+    /// other roles instead, as known here, also took away any given since.
     pub async fn remove_role_member(&self, guild: &str, role: &str, user: &str) -> Result<()> {
-        self.ask_members(guild, std::iter::once(user)).await;
-        let held = self.roles(guild, user);
-        if !held.iter().any(|known| known == role) {
-            bail!("BACKCORD doesn't know that member's roles yet. Try again.");
-        }
-        let kept: Vec<String> = held.iter().filter(|held| *held != role).cloned().collect();
-        self.api.set_member_roles(guild, user, &kept).await
+        self.api.member_role(guild, user, role, false).await
     }
 
     /// Changes this account's main profile as Discord's client does:
@@ -5824,8 +5826,10 @@ impl Discord {
         guild: &str,
         event: &str,
     ) -> Result<scheduled_event::Preview> {
-        let found = self.api.scheduled_event(guild, event).await?;
-        let own = self.api.own_scheduled_events(guild).await?;
+        let (found, own) = tokio::try_join!(
+            self.api.scheduled_event(guild, event),
+            self.api.own_scheduled_events(guild)
+        )?;
         let interested = scheduled_event::interested_in(&own, event);
         scheduled_event::Preview::of(&found, interested)
             .context("This event is not in that server.")
@@ -5835,8 +5839,10 @@ impl Discord {
     /// account's interest, which the snapshot then keeps in place of those
     /// GUILD_CREATE gave; the gateway's events keep them current after.
     pub async fn load_events(&self, guild: &str) -> Result<()> {
-        let list = self.api.scheduled_events(guild).await?;
-        let own = self.api.own_scheduled_events(guild).await?;
+        let (list, own) = tokio::try_join!(
+            self.api.scheduled_events(guild),
+            self.api.own_scheduled_events(guild)
+        )?;
         let _ = self.requests.send(Request::Events {
             guild: guild.to_owned(),
             events: scheduled_event::listed(&list, &own),

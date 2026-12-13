@@ -672,7 +672,6 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
             return app.sync();
         }
         MenuChoice::UnmuteAllServers => {
-            use backcord_core::chat::{Muting, NotificationChange};
             let servers: Vec<String> = app
                 .client
                 .state()
@@ -690,7 +689,6 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
             return app.sync();
         }
         MenuChoice::MuteAllServers => {
-            use backcord_core::chat::{Muting, NotificationChange};
             let servers: Vec<String> = app
                 .client
                 .state()

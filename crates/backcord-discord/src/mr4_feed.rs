@@ -58,14 +58,6 @@ pub fn push(name: &str, data: &Value) {
     }
 }
 
-/// An event as if the gateway had sent it, for tests of the listeners.
-pub fn inject(name: &'static str, data: Value) {
-    let _ = sender().send(FeedEvent {
-        name,
-        data: Arc::new(data),
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

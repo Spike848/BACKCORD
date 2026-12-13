@@ -133,8 +133,8 @@ impl Mutual {
             .chain(
                 cache
                     .into_iter()
+                    // `read_cache` keeps at most `CACHE_SHOWN`.
                     .flatten()
-                    .take(CACHE_SHOWN)
                     .filter_map(|cached| cached.avatar.as_deref()),
             )
     }

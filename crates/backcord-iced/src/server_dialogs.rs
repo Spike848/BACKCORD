@@ -622,24 +622,17 @@ impl Dialogs {
                 return Task::none();
             }
             Event::GroupIcon => {
-                return pick_picture("Icona del gruppo", |picked| {
+                return pick_picture(backcord_iced_kit::i18n::tr("Group icon"), |picked| {
                     message(Event::GroupIconPicked(picked))
                 });
             }
             Event::GroupIconPicked(None) => return Task::none(),
             Event::GroupIconPicked(Some(path)) => Action::GroupIcon(Some(path)),
             Event::SaveChannel => {
-                let saving = cx
-                    .state()
-                    .channel_dialog
-                    .as_ref()
-                    .is_none_or(|asked| asked.saving);
+                // The core ignores a save while one is under way.
                 let Some(draft) = &local.channel else {
                     return Task::none();
                 };
-                if saving {
-                    return Task::none();
-                }
                 Action::SaveChannel {
                     kind: if draft.voice {
                         ChannelKind::Voice
@@ -736,7 +729,7 @@ impl Dialogs {
                 Action::Events(action)
             }
             Event::PickCover => {
-                return pick_picture("Copertina dell'evento", |picked| {
+                return pick_picture(backcord_iced_kit::i18n::tr("Event cover"), |picked| {
                     message(Event::CoverPicked(picked))
                 });
             }
@@ -752,7 +745,7 @@ impl Dialogs {
             Event::SaveIcs(event) => return save_ics(cx, &event),
             Event::NewServer(action) => Action::NewServer(action),
             Event::NewServerIcon => {
-                return pick_picture("Icona del server", |picked| {
+                return pick_picture(backcord_iced_kit::i18n::tr("Server icon"), |picked| {
                     message(Event::NewServerIconPicked(picked))
                 });
             }
@@ -827,14 +820,11 @@ impl Dialogs {
             ),
             Which::Invite => (Event::CloseInvite, None),
         };
-        let busy = state.leave.as_ref().is_some_and(|leave| leave.leaving)
-            || state
-                .group_member
-                .as_ref()
-                .is_some_and(|asked| asked.sending);
+        // A leave or a group member's answer already under way is ignored
+        // by the core, so Enter needs no guard of its own here.
         match (named, enter) {
             (Some(key::Named::Escape), _) => self.update(close, cx),
-            (Some(key::Named::Enter), Some(enter)) if !busy => self.update(enter, cx),
+            (Some(key::Named::Enter), Some(enter)) => self.update(enter, cx),
             _ => Task::none(),
         }
     }
@@ -1352,9 +1342,9 @@ impl<'a> View<'a> {
             ChannelAsk::Create { .. } => (
                 backcord_iced_kit::i18n::t(format!("Create {thing}")),
                 if asked.name.is_empty() {
-                    format!("In {}", asked.server_name)
+                    backcord_iced_kit::i18n::t(format!("In {}", asked.server_name))
                 } else {
-                    format!("In {}", asked.name)
+                    backcord_iced_kit::i18n::t(format!("In {}", asked.name))
                 },
                 backcord_iced_kit::i18n::t(format!("Create {thing}")),
             ),
@@ -1377,8 +1367,10 @@ impl<'a> View<'a> {
             ),
             ChannelAsk::Group(_) => (
                 backcord_iced_kit::i18n::tr("Edit Group").to_owned(),
-                "Cambia il nome e l'icona del gruppo. Senza nome prende quelli dei membri."
-                    .to_owned(),
+                backcord_iced_kit::i18n::tr(
+                    "Change the group's name and icon. Without a name it takes its members'.",
+                )
+                .to_owned(),
                 backcord_iced_kit::i18n::tr("Save").to_owned(),
             ),
             ChannelAsk::Delete(_) => (
@@ -1422,7 +1414,10 @@ impl<'a> View<'a> {
                     backcord_iced_kit::i18n::tr("Set a channel status"),
                 )
             } else if matches!(asked.ask, ChannelAsk::Group(_)) {
-                ("NOME DEL GRUPPO", asked.name.as_str())
+                (
+                    backcord_iced_kit::i18n::tr("GROUP NAME"),
+                    asked.name.as_str(),
+                )
             } else if category {
                 (
                     backcord_iced_kit::i18n::tr("CATEGORY NAME"),
@@ -1487,14 +1482,14 @@ impl<'a> View<'a> {
                 .file_name()
                 .map(|file| file.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.to_owned()),
-            None => "Nessuna nuova icona scelta".to_owned(),
+            None => backcord_iced_kit::i18n::tr("No new icon chosen").to_owned(),
         };
         row![
             face,
             column![
                 action(
                     theme,
-                    "Cambia icona",
+                    backcord_iced_kit::i18n::tr("Change Icon"),
                     Kind::Primary,
                     Some(message(Event::GroupIcon)),
                 ),

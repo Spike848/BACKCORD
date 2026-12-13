@@ -1720,10 +1720,7 @@ fn mutual_groups<'a>(groups: Vec<(String, String)>, inks: &Inks) -> Element<'a, 
 }
 
 fn account_age(id: &str) -> Option<String> {
-    let snowflake: u64 = id.parse().ok()?;
-    let made_ms = (snowflake >> 22) + 1_420_070_400_000;
-    let now_ms = backcord_core::clock::now_ms();
-    Some(age_text(now_ms.checked_sub(made_ms)? / 86_400_000))
+    snowflake_ms(id).and_then(days_since).map(age_text)
 }
 
 /// `days` as an age: "3 years", "5 months", "12 days".

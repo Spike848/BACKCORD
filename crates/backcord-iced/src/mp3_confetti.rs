@@ -34,10 +34,8 @@ const COLOURS: [u32; 6] = [0xf94144, 0xf9c74f, 0x90be6d, 0x43aa8b, 0x577590, 0xb
 /// What Confetti keeps while BACKCORD runs.
 #[derive(Default)]
 pub struct State {
-    /// The conversation whose messages were last looked at, and its newest
-    /// message then.
-    room: String,
-    newest: String,
+    /// The open conversation's messages last looked at.
+    seen: crate::fun::Seen,
     /// When the burst falling now began.
     pub burst: Option<Instant>,
 }
@@ -62,33 +60,13 @@ pub fn heard(app: &mut App) {
     if !is_on(&app.layout.prefs, Mp3::Confetti) {
         return;
     }
-    let state = app.client.state();
-    let Some(room) = state.selected.clone() else {
-        return;
-    };
-    let Some(newest) = state.messages.last().map(|message| message.item.clone()) else {
-        return;
-    };
-    let seen = &mut app.mp3.confetti;
-    if room != seen.room {
-        seen.room = room;
-        seen.newest = newest;
-        return;
-    }
-    if newest == seen.newest {
-        return;
-    }
+    let confetti = &mut app.mp3.confetti;
     let words = words(&app.layout.prefs);
-    let said = state
-        .messages
+    let said = crate::fun::fresh_since(&mut confetti.seen, app.client.state())
         .iter()
-        .rev()
-        .take_while(|message| message.item != seen.newest)
-        .take(10)
         .any(|message| !message.deleted && says(&message.body, words));
-    seen.newest = newest;
     if said {
-        seen.burst = Some(Instant::now());
+        confetti.burst = Some(Instant::now());
     }
 }
 

@@ -126,8 +126,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let cameras = &app.client.state().voice.cameras;
             if let Some(id) = cameras.get(index).map(|device| device.id.clone()) {
                 app.client.dispatch(Action::Voice(Command::Camera(id)));
-                // The one filming goes before the next opens.
-                preview.camera = None;
+                // `film` lets the one filming go before the next opens.
                 film(app, &mut preview);
             }
             app.call.camera_preview = Some(preview);

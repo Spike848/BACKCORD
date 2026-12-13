@@ -81,9 +81,6 @@ fn day(ms: u64) -> String {
 impl<'a> View<'a> {
     pub(super) fn quests_view(self) -> Option<Element<'a, Message>> {
         let page = &self.cx.state.quests;
-        if !page.open {
-            return None;
-        }
         let theme = self.cx.look.theme;
         let close = quest(QuestInput::Close);
         let mut body = vec![self.cx.look.dialog_head(tr("Quests"), close.clone())];
@@ -154,7 +151,11 @@ impl<'a> View<'a> {
                 lines.push(reward.name.clone());
             }
             if let Some(code) = page.codes.get(id) {
-                return Some(self.code_box(tr("Your Reward Code!"), &code.code, reward));
+                return Some(self.code_box(
+                    &code.code,
+                    reward,
+                    Some(quest(QuestInput::CloseNotice)),
+                ));
             }
             (tr("Reward claimed").to_owned(), lines)
         } else {
@@ -185,16 +186,21 @@ impl<'a> View<'a> {
         )
     }
 
-    /// A reward's code, to copy, with how to redeem it.
+    /// A reward's code, to copy, with how to redeem it, and a Close
+    /// button when `close` gives one: the notice at the top has it, a
+    /// claimed quest's card has nothing to close.
     fn code_box(
         self,
-        title: &'a str,
         code: &'a str,
         reward: Option<&'a QuestReward>,
+        close: Option<Message>,
     ) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let mut words = column![
-            text(title).size(16).font(BOLD).color(theme.text),
+            text(tr("Your Reward Code!"))
+                .size(16)
+                .font(BOLD)
+                .color(theme.text),
             row![
                 container(text(code).size(16).font(BOLD).color(theme.text))
                     .padding([6.0, 10.0])
@@ -222,12 +228,9 @@ impl<'a> View<'a> {
                 Some(quest(QuestInput::OpenLink(link.clone()))),
             ));
         }
-        words = words.push(action(
-            theme,
-            tr("Close"),
-            Kind::Plain,
-            Some(quest(QuestInput::CloseNotice)),
-        ));
+        if let Some(close) = close {
+            words = words.push(action(theme, tr("Close"), Kind::Plain, Some(close)));
+        }
         container(words)
             .padding(12)
             .width(Length::Fill)
@@ -877,7 +880,7 @@ impl<'a> View<'a> {
             .any(|reward| reward.kind == RewardKind::Code)
         {
             card = card.push(match page.codes.get(&found.id) {
-                Some(code) => self.code_box(tr("Your Reward Code!"), &code.code, None),
+                Some(code) => self.code_box(&code.code, None, None),
                 None => action(
                     theme,
                     tr("Show code"),

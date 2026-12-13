@@ -372,7 +372,8 @@ fn speak_into(said: &str, voice: &str, path: &std::path::Path) -> Result<(), Str
 fn gif_of(attachment: &backcord_core::chat::Attachment) -> Option<(String, String)> {
     let is_gif = |address: &str| {
         let path = address.split(['?', '#']).next().unwrap_or(address);
-        path.len() >= 4 && path[path.len() - 4..].eq_ignore_ascii_case(".gif")
+        // Bytes, as an address can end inside a letter of more than one.
+        path.len() >= 4 && path.as_bytes()[path.len() - 4..].eq_ignore_ascii_case(b".gif")
     };
     let address = attachment
         .gif
@@ -752,6 +753,31 @@ mod tests {
     fn a_selection_is_quoted_line_by_line() {
         assert_eq!(quoted("free after dinner"), "> free after dinner\n");
         assert_eq!(quoted(" one \ntwo\n"), "> one\n> two\n");
+    }
+
+    #[test]
+    fn only_an_address_ending_in_gif_is_a_gif_whatever_its_last_letters() {
+        let attachment = |url: &str| backcord_core::chat::Attachment {
+            name: "cat.gif".into(),
+            size: None,
+            image: true,
+            dimensions: None,
+            preview: None,
+            preview_failed: false,
+            placement: Default::default(),
+            spoiler: false,
+            video: false,
+            gif: None,
+            url: Some(url.into()),
+            description: None,
+        };
+        assert_eq!(
+            gif_of(&attachment("https://cdn.example/cat.GIF?x=1")),
+            Some(("https://cdn.example/cat.GIF?x=1".into(), "cat".into()))
+        );
+        // A letter of several bytes at the end is no reason to stop.
+        assert_eq!(gif_of(&attachment("https://cdn.example/caf\u{e9}")), None);
+        assert_eq!(gif_of(&attachment("https://cdn.example/\u{1F600}")), None);
     }
 
     #[test]

@@ -42,10 +42,8 @@ pub fn plan(root: &Path, requested: Option<bool>, failure: Option<String>) -> Pl
 
 fn choose(requested: Option<bool>, saved: bool, failed: bool) -> Plan {
     let gpu = requested.unwrap_or(saved) && !failed;
-    Plan {
-        gpu,
-        failed: failed && !gpu,
-    }
+    // A failure always starts on the CPU.
+    Plan { gpu, failed }
 }
 
 #[cfg(test)]

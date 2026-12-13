@@ -309,12 +309,10 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
             };
             *kept = Some(on);
             cx.keep(key, on);
-            // Turned off, what it has open stops at once.
-            if !on
-                && !hardening::grant_left(device).is_some()
-                && let Some(stop) = stops(device, &cx.state().voice)
-            {
-                cx.dispatch(stop);
+            // Turned off, what it has open stops at once: in a call, and
+            // the voice message, dictation or microphone test going on.
+            if !on && !hardening::grant_left(device).is_some() {
+                cx.requests.push(crate::ctx::Request::StopDevice(device));
             }
         }
         Setting::MicOutsideCalls(on) => {
@@ -573,9 +571,11 @@ pub fn update(page: &mut Page, event: Event, cx: &mut Cx<'_>) -> Task<Message> {
             page.read();
         }
         Event::Grant(device, minutes) => hardening::grant(device, minutes),
+        // Revoked, the permission ends now: the window's tick stops all
+        // it opened, as at the end of its time.
         Event::Revoke(device) => {
             hardening::revoke(device);
-            stop_ended(cx);
+            return Task::done(Message::Hardening(Global::Tick));
         }
         Event::Browser(at) => {
             let chosen = at.and_then(|at| page.browsers.as_ref()?.get(at).cloned());
@@ -696,26 +696,23 @@ pub fn global(app: &mut App, event: Global) -> Task<Message> {
 /// and the voice message, dictation or microphone test going on.
 fn stop_devices(app: &mut App, ended: &[Device]) {
     for device in ended {
-        if let Some(stop) = stops(*device, &app.client.state().voice) {
-            app.client.dispatch(stop);
-        }
-        if *device == Device::Microphone {
-            app.composer.voice = None;
-            app.mic_recording = None;
-            if app.call.mic_test.is_some() {
-                crate::call::popups::stop_mic_test(app);
-            }
-        }
+        stop_device(app, *device);
     }
     app.client.app.state.notice =
         Some(tr("A permission for a while ended: what it opened was stopped.").to_owned());
 }
 
-/// Revoke, on the page: what it opened stops as it would at the end.
-fn stop_ended(cx: &mut Cx<'_>) {
-    for device in hardening::take_ended() {
-        if let Some(stop) = stops(device, &cx.state().voice) {
-            cx.dispatch(stop);
+/// Stops what `device` opened: in a call, and for the microphone the voice
+/// message, dictation or microphone test going on.
+pub fn stop_device(app: &mut App, device: Device) {
+    if let Some(stop) = stops(device, &app.client.state().voice) {
+        app.client.dispatch(stop);
+    }
+    if device == Device::Microphone {
+        app.composer.voice = None;
+        app.mic_recording = None;
+        if app.call.mic_test.is_some() {
+            crate::call::popups::stop_mic_test(app);
         }
     }
 }
@@ -930,7 +927,6 @@ fn flip<'a>(
 /// microphone and media, and links.
 pub fn page<'a>(page: &'a Page, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
     let theme = cx.look.theme;
-    let prefs = &cx.layout.prefs;
     let mut parts = vec![form::note(
         theme,
         tr(
@@ -942,7 +938,6 @@ pub fn page<'a>(page: &'a Page, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
     parts.extend(request_log_part(page, cx));
     parts.extend(media_part(page, cx));
     parts.extend(links_part(page, cx));
-    let _ = prefs;
     parts
 }
 
@@ -1202,11 +1197,7 @@ fn request_log_part<'a>(page: &'a Page, cx: Ctx<'a>) -> Vec<Element<'a, Message>
         return parts;
     }
     let names = RETENTIONS.map(|(name, _)| tr(name));
-    let limit = prefs
-        .request_log_limit
-        .unwrap_or(firewall::REQUEST_LOG_DEFAULT);
     let typed = page.limit_typed.as_deref().unwrap_or_default();
-    let _ = limit;
     let mut group = vec![
         form::heading(theme, tr("KEEP REQUESTS FOR")),
         choices_within(
@@ -1411,7 +1402,6 @@ fn media_part<'a>(page: &'a Page, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
             parts.push(grant_row(cx, device));
         }
     }
-    let _ = page;
     parts.push(form::note(
         theme,
         tr("Lock the microphone while muted: BACKCORD already does. Muted, the microphone is closed and nothing is sent; Muted Mic Alert listens apart from the call and sends nothing."),
@@ -1434,9 +1424,7 @@ fn media_part<'a>(page: &'a Page, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
         release,
         setting(Setting::PttRelease(!release)),
     ));
-    let limit = prefs.ptt_limit.unwrap_or(push_to_talk::DEFAULT_LIMIT);
     let typed = page.ptt_typed.as_deref().unwrap_or_default();
-    let _ = limit;
     let mut group = vec![
         form::heading(theme, tr("PUSH-TO-TALK TIME LIMIT")),
         form::field(theme, PTT_FIELD, "60", typed)

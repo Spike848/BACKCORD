@@ -97,7 +97,7 @@ impl Application {
         }
         let kinds = crate::extras::relationship_alerts();
         let mut fresh = watch.known.as_ref().map_or_else(Vec::new, |was| {
-            alerts::removals(was, &now, &mut watch.mine, alerts::now_ms(), starting)
+            alerts::removals(was, &now, &mut watch.mine, crate::clock::now_ms(), starting)
         });
         watch.known = Some(now);
         fresh.retain(|alert| kinds.tell(alert));

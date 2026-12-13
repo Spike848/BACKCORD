@@ -372,15 +372,19 @@ async fn connected(
                 }
             }
             let present: HashSet<String> = call.session().room().remote_participants().keys().map(ToString::to_string).collect();
+            // Each person's SFU identity, worked out once for all below.
+            let identities: Vec<Option<String>> = people.iter()
+                .map(|person| person.device_id.as_deref().map(|device| identity(&person.user_id, device, &person.member_id)))
+                .collect();
             let known = members.len();
-            members = people.iter()
-                .filter_map(|person| Some((identity(&person.user_id, person.device_id.as_deref()?, &person.member_id), person.member_id.clone())))
+            members = people.iter().zip(&identities)
+                .filter_map(|(person, id)| Some((id.clone()?, person.member_id.clone())))
                 .collect();
             if members.len() != known {
                 watching.constrain_all(&call, &members);
             }
-            state.participants = people.iter().map(|person| {
-                let sfu_identity = person.device_id.as_deref().map(|device| identity(&person.user_id, device, &person.member_id));
+            state.participants = people.iter().zip(&identities).map(|(person, sfu_identity)| {
+                let sfu_identity = sfu_identity.clone();
                 let present = sfu_identity.as_ref().is_some_and(|id| present.contains(id));
                 // Element mutes its camera track rather than unpublishing it.
                 let filmed = person.streams.iter().any(|stream| stream.kind == MediaStreamKind::Camera && !stream.muted);
@@ -429,8 +433,8 @@ async fn connected(
                 }
             }).collect();
             state.participants.sort_by(|a,b| b.local.cmp(&a.local).then_with(|| a.user.cmp(&b.user)).then_with(|| a.id.cmp(&b.id)));
-            let users: HashMap<String, String> = people.iter()
-                .filter_map(|person| Some((identity(&person.user_id, person.device_id.as_deref()?, &person.member_id), person.user_id.clone())))
+            let users: HashMap<String, String> = people.iter().zip(identities)
+                .filter_map(|(person, id)| Some((id?, person.user_id.clone())))
                 .collect();
             set_volumes(&call, &users, &mut volumes_set);
             state.warning = state.participants.iter().find_map(|person| person.problem.as_ref().map(|problem| format!("{}: {problem}", person.user)));

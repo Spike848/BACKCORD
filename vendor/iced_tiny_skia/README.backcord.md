@@ -96,8 +96,9 @@ marked `BACKCORD port` in the source and numbered there:
     `Renderer::draw`: a region's clear and a plain one-colour quad are
     written into the frame directly, in place or source over, not through
     tiny-skia's fill pipeline. A picture remembers whether it has any
-    pixel that isn't opaque, and an opaque one is copied without looking
-    at each pixel's alpha. A test in `blit.rs` covers the fill.
+    pixel that isn't opaque, kept while the picture is in the frame's
+    layers, and an opaque one is copied without looking at each pixel's
+    alpha. A test in `blit.rs` covers the fill.
 20. `lib.rs` `Renderer::draw`, `covered`, `within_corners`: a region that
     one opaque quad covers whole, clear of its rounded corners (each a
     square of its radius), starts with that quad: what layers and quads

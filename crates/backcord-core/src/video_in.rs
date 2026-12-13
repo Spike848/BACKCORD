@@ -204,13 +204,19 @@ pub(crate) fn worker_traffic(
         );
 }
 
-/// The stream workers' timings, of those that said lately, each named for
-/// its worker: this account's stream's, or the stream watched's.
-pub(crate) fn workers_timings() -> Vec<crate::voice::Timing> {
+/// The stream workers' reports, of those that said lately: the others go.
+fn workers() -> std::sync::MutexGuard<'static, HashMap<String, Said>> {
     let mut workers = WORKERS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     workers.retain(|_, (at, ..)| at.elapsed() < STALE);
+    workers
+}
+
+/// The stream workers' timings, of those that said lately, each named for
+/// its worker: this account's stream's, or the stream watched's.
+pub(crate) fn workers_timings() -> Vec<crate::voice::Timing> {
+    let workers = workers();
     let mut timings = Vec::new();
     for (worker, (_, _, _, tasks)) in workers.iter() {
         let whose = if worker.is_empty() {
@@ -229,11 +235,7 @@ pub(crate) fn workers_timings() -> Vec<crate::voice::Timing> {
 /// The kbit/s the stream workers send and receive together, of those that
 /// said lately.
 pub(crate) fn workers_traffic() -> (u32, u32) {
-    let mut workers = WORKERS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    workers.retain(|_, (at, ..)| at.elapsed() < STALE);
-    workers.values().fold(
+    workers().values().fold(
         (0, 0),
         |(sent, received), &(_, more_sent, more_received, _)| {
             (sent + more_sent, received + more_received)

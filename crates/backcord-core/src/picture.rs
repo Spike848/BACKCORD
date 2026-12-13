@@ -185,21 +185,13 @@ impl<'a> I420<'a> {
     }
 
     /// Writes the picture scaled to `width` by `height` as RGBA into `rgba`,
-    /// `width * 4` bytes a row, scaling through `scratch`, which it sizes
-    /// once and keeps for the next picture.
-    pub fn to_rgba(&self, scratch: &mut Vec<u8>, rgba: &mut [u8], width: u32, height: u32) {
-        self.to_rgba_as(scratch, rgba, width, height, Colours::Bt601);
+    /// `width * 4` bytes a row.
+    pub fn to_rgba(&self, rgba: &mut [u8], width: u32, height: u32) {
+        self.to_rgba_as(rgba, width, height, Colours::Bt601);
     }
 
     /// [`Self::to_rgba`], for a picture of `colours`.
-    pub fn to_rgba_as(
-        &self,
-        _scratch: &mut Vec<u8>,
-        rgba: &mut [u8],
-        width: u32,
-        height: u32,
-        colours: Colours,
-    ) {
+    pub fn to_rgba_as(&self, rgba: &mut [u8], width: u32, height: u32, colours: Colours) {
         assert!(rgba.len() >= width as usize * height as usize * 4);
         // Read at each plane's stride, trusted to be there.
         let (w, h) = (self.width as usize, self.height as usize);
@@ -211,7 +203,7 @@ impl<'a> I420<'a> {
         }
         // As Discord draws a call's video, at any size; libyuv's fixed point
         // colours were off (BT.709's blue clipped), and its box filter
-        // sampled differently. Nothing needs the scratch buffer any more.
+        // sampled differently.
         crate::picture_scale::i420_to_rgba(self, rgba, width, height, colours);
     }
 
@@ -568,14 +560,14 @@ impl Feed {
     /// Writes each picture it's given into this feed, at the size it shows.
     /// Off screen, pictures go nowhere.
     pub fn sink(&self) -> impl FnMut(&I420<'_>) + Send + 'static {
-        let mut sink = self.turning_sink(false);
+        let mut sink = self.turning_sink();
         move |picture| sink(picture, Turn::default())
     }
 
     /// As [`Self::sink`], mirrored, as people see themselves: a camera
     /// filming its own person shows them as a mirror would.
     pub fn mirrored_sink(&self) -> impl FnMut(&I420<'_>) + Send + 'static {
-        let mut sink = self.turning_sink(false);
+        let mut sink = self.turning_sink();
         // Unmirrored Camera shows it as others see it, from the next
         // picture on.
         move |picture| {
@@ -592,9 +584,9 @@ impl Feed {
     /// picture fits where it shows. An upright picture costs nothing more;
     /// one turned a quarter is scaled into a buffer of the shown size, kept
     /// while pictures come turned, and turned from there into the frame.
-    pub fn turning_sink(&self, mirror: bool) -> impl FnMut(&I420<'_>, Turn) + Send + 'static {
+    pub fn turning_sink(&self) -> impl FnMut(&I420<'_>, Turn) + Send + 'static {
         let feed = self.clone();
-        let (mut scratch, mut turned) = (vec![], vec![]);
+        let mut turned = vec![];
         move |picture, turn| {
             let quarter = turn.turns % 2 == 1;
             let (upright_width, upright_height) = turn.upright(picture.width, picture.height);
@@ -610,15 +602,15 @@ impl Feed {
                 if quarter {
                     // Scaled as it came, on its side, then turned.
                     turned.resize(rgba.len(), 0);
-                    picture.to_rgba(&mut scratch, &mut turned, height, width);
+                    picture.to_rgba(&mut turned, height, width);
                     turn_quarter(&turned, height, width, turn.turns, rgba);
                 } else {
-                    picture.to_rgba(&mut scratch, rgba, width, height);
+                    picture.to_rgba(rgba, width, height);
                     if turn.turns == 2 {
                         rgba.as_chunks_mut::<4>().0.reverse();
                     }
                 }
-                if mirror != turn.flip {
+                if turn.flip {
                     for row in rgba.chunks_exact_mut(width as usize * 4) {
                         row.as_chunks_mut::<4>().0.reverse();
                     }
@@ -759,8 +751,8 @@ mod tests {
             v: &v,
             strides: [4, 2, 2],
         };
-        let (mut scratch, mut rgba) = (vec![], vec![0; 16]);
-        picture.to_rgba(&mut scratch, &mut rgba, 2, 2);
+        let mut rgba = vec![0; 16];
+        picture.to_rgba(&mut rgba, 2, 2);
         assert!(
             rgba.chunks(4)
                 .all(|pixel| pixel[0].abs_diff(128) < 4 && pixel[3] == 255),
@@ -796,7 +788,7 @@ mod tests {
             strides: [2, 1, 1],
         };
         let mut rgba = vec![0; 16];
-        picture.to_rgba_as(&mut scratch, &mut rgba, 2, 2, Colours::Bt709);
+        picture.to_rgba_as(&mut rgba, 2, 2, Colours::Bt709);
         for pixel in rgba.chunks(4) {
             for (got, wanted) in pixel[..3].iter().zip([red, green, blue]) {
                 assert!(got.abs_diff(wanted) <= 3, "{pixel:?}");
@@ -874,7 +866,7 @@ mod tests {
             // Made no larger than it came, to see its pixels.
             feed.grow(false);
             feed.show_at(Some((40, 40)));
-            feed.turning_sink(false)(&picture, turn);
+            feed.turning_sink()(&picture, turn);
             feed.take(|buffer| {
                 let plain = (buffer as &dyn Any).downcast_ref::<Plain>().unwrap();
                 let (width, _) = plain.size;

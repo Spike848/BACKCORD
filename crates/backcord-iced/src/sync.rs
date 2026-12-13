@@ -346,6 +346,8 @@ impl App {
             to_top = self.sidebar.filtered_in.is_some();
             self.sidebar.filtered_in = Some(state.navigation.clone());
             self.sidebar.scroll.offset = 0.0;
+            // A folder or category being named belongs to the list left.
+            self.sidebar.renaming = None;
             if !self.sidebar.filter.is_empty() {
                 self.sidebar.filter.clear();
                 self.lists_shown = None;
@@ -358,6 +360,10 @@ impl App {
         if self.lists_shown != Some(key) {
             self.lists_shown = Some(key);
             self.make_lists();
+        } else if self.inbox.is_some() {
+            // The open inbox takes in what Discord sent back (mentions,
+            // bookmarks), which the lists' key doesn't count.
+            crate::window_bar::inbox_sync(self);
         }
         let state = self.client.state();
         // In the Favorites, a server's channel open is in its server.
@@ -1070,16 +1076,6 @@ impl App {
                         faces += 1;
                         want(person.avatar.as_deref());
                     }
-                }
-            }
-            if let crate::rail::Kind::Folder {
-                open: false,
-                preview,
-                ..
-            } = &item.kind
-            {
-                for (_, icon) in preview {
-                    want(icon.as_deref());
                 }
             }
         }

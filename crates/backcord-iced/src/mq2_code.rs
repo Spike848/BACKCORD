@@ -283,7 +283,15 @@ const LINES: usize = 2;
 /// code in none this knows, and none at all for what isn't code.
 pub fn language(pasted: &str) -> Option<&'static str> {
     let text = pasted.trim();
-    if text.contains("```") || text.lines().filter(|line| !line.trim().is_empty()).count() < LINES {
+    if text.contains("```") {
+        return None;
+    }
+    // Its lines with something on them, read once for the tests below.
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    if lines.len() < LINES {
         return None;
     }
     // What says its own name first.
@@ -326,7 +334,7 @@ pub fn language(pasted: &str) -> Option<&'static str> {
     }
     // Words alone aren't code: half its lines have code's marks too.
     if let Some((name, _)) = best
-        && marked(text)
+        && marked(&lines)
     {
         return Some(if name == "js" && typed >= 2 {
             "ts"
@@ -334,16 +342,12 @@ pub fn language(pasted: &str) -> Option<&'static str> {
             name
         });
     }
-    looks_like_code(text).then_some("")
+    looks_like_code(&lines).then_some("")
 }
 
-/// Whether at least half the lines have a mark prose seldom has, or are
-/// set in.
-fn marked(text: &str) -> bool {
-    let lines: Vec<&str> = text
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .collect();
+/// Whether at least half the `lines` (those with something on them) have
+/// a mark prose seldom has, or are set in.
+fn marked(lines: &[&str]) -> bool {
     let marked = lines
         .iter()
         .filter(|line| {
@@ -357,12 +361,9 @@ fn marked(text: &str) -> bool {
     marked * 2 >= lines.len()
 }
 
-/// Whether most lines end as code's do or are set in, as prose's aren't.
-fn looks_like_code(text: &str) -> bool {
-    let lines: Vec<&str> = text
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .collect();
+/// Whether most of the `lines` (those with something on them, at least
+/// [`LINES`]) end as code's do or are set in, as prose's aren't.
+fn looks_like_code(lines: &[&str]) -> bool {
     let coded = lines
         .iter()
         .filter(|line| {
@@ -373,7 +374,7 @@ fn looks_like_code(text: &str) -> bool {
                     || line.starts_with('\t'))
         })
         .count();
-    lines.len() >= LINES && coded * 3 >= lines.len() * 2
+    coded * 3 >= lines.len() * 2
 }
 
 /// `pasted` in a code block, if it's code: with its language's name, its

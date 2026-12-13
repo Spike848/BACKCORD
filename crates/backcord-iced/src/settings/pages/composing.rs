@@ -65,6 +65,9 @@ pub struct Drafts {
     replace: String,
     regex: bool,
     sample: String,
+    /// The rule Edit loaded, which Add replaces; it stays in the list
+    /// until then, so leaving Settings or editing another loses nothing.
+    editing: Option<usize>,
 }
 
 /// Reply Ping Control's modes, as its dialog offers them.
@@ -173,13 +176,17 @@ pub fn change(drafts: &mut Drafts, setting: Setting, cx: &mut Cx<'_>) {
                 regex: drafts.regex,
             };
             let rules = prefs.text_replace_rules.get_or_insert_default();
+            let editing = drafts.editing.filter(|&at| at < rules.len());
             if rule.find.is_empty()
                 || backcord_core::text_replace::problem(&rule).is_some()
-                || rules.len() >= MOST_RULES
+                || (editing.is_none() && rules.len() >= MOST_RULES)
             {
                 return;
             }
-            rules.push(rule);
+            match editing {
+                Some(at) => rules[at] = rule,
+                None => rules.push(rule),
+            }
             let kept = rules.clone();
             cx.keep("text_replace_rules", kept);
             *drafts = Drafts {
@@ -187,17 +194,31 @@ pub fn change(drafts: &mut Drafts, setting: Setting, cx: &mut Cx<'_>) {
                 ..Drafts::default()
             };
         }
-        Setting::RuleEdit(at) | Setting::RuleRemove(at) => {
+        Setting::RuleEdit(at) => {
+            // The rule stays saved: Add replaces it in place.
+            let Some(rule) = prefs
+                .text_replace_rules
+                .as_ref()
+                .and_then(|rules| rules.get(at))
+            else {
+                return;
+            };
+            drafts.find.clone_from(&rule.find);
+            drafts.replace.clone_from(&rule.replace);
+            drafts.regex = rule.regex;
+            drafts.editing = Some(at);
+        }
+        Setting::RuleRemove(at) => {
             let rules = prefs.text_replace_rules.get_or_insert_default();
             if at >= rules.len() {
                 return;
             }
-            let rule = rules.remove(at);
-            if matches!(setting, Setting::RuleEdit(_)) {
-                drafts.find = rule.find;
-                drafts.replace = rule.replace;
-                drafts.regex = rule.regex;
-            }
+            rules.remove(at);
+            drafts.editing = match drafts.editing {
+                Some(editing) if editing == at => None,
+                Some(editing) if editing > at => Some(editing - 1),
+                editing => editing,
+            };
             let kept = rules.clone();
             cx.keep("text_replace_rules", kept);
         }
@@ -435,7 +456,10 @@ fn text_replace<'a>(ctx: Ctx<'a>, drafts: &'a Drafts) -> Vec<Element<'a, Message
         regex: drafts.regex,
     };
     let problem = backcord_core::text_replace::problem(&draft);
-    let adding = !draft.find.is_empty() && problem.is_none() && rules.len() < MOST_RULES;
+    let editing = drafts.editing.filter(|&at| at < rules.len());
+    let adding = !draft.find.is_empty()
+        && problem.is_none()
+        && (editing.is_some() || rules.len() < MOST_RULES);
     options.push(form::heading(theme, tr("ADD A RULE")));
     options.push(
         form::field(theme, RULE_FIND, tr("Find"), &drafts.find)
@@ -449,7 +473,11 @@ fn text_replace<'a>(ctx: Ctx<'a>, drafts: &'a Drafts) -> Vec<Element<'a, Message
             .on_submit(set(Setting::RuleAdd)),
         action(
             theme,
-            tr("Add"),
+            if editing.is_some() {
+                tr("Save")
+            } else {
+                tr("Add")
+            },
             Kind::Primary,
             adding.then(|| set(Setting::RuleAdd)),
         ),
@@ -482,7 +510,10 @@ fn text_replace<'a>(ctx: Ctx<'a>, drafts: &'a Drafts) -> Vec<Element<'a, Message
     if !drafts.sample.is_empty() {
         let mut tried = rules.to_vec();
         if adding {
-            tried.push(draft);
+            match editing {
+                Some(at) => tried[at] = draft,
+                None => tried.push(draft),
+            }
         }
         let shown: Element<'a, Message> =
             match backcord_core::text_replace::try_rules(&tried, &drafts.sample) {

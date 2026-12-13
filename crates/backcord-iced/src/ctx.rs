@@ -180,6 +180,8 @@ pub enum Request {
         user: String,
         location: &'static str,
     },
+    /// A device's permission was taken away: what it has open stops.
+    StopDevice(backcord_core::hardening::Device),
 }
 
 /// Where the keys go.

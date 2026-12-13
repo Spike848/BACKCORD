@@ -48,6 +48,15 @@ const UNDO_DEFAULT: u64 = 5;
 /// The longest time written that it keeps.
 const UNDO_MOST: u64 = 120;
 
+/// The seconds Custom's field gives: its digits, up to [`UNDO_MOST`], or
+/// [`UNDO_DEFAULT`] when it holds none (or only zero).
+fn custom_secs(digits: &str) -> u64 {
+    match digits.parse::<u64>() {
+        Ok(secs) if secs > 0 => secs.min(UNDO_MOST),
+        _ => UNDO_DEFAULT,
+    }
+}
+
 impl Switch {
     const ALL: [Switch; 3] = [
         Switch::SecretGuard,
@@ -208,14 +217,14 @@ pub fn change(setting: Setting, cx: &mut Cx<'_>) {
         Setting::Secs(at) => {
             let custom = at >= UNDO_SECS.len();
             prefs.undo_send_custom = Some(custom);
-            let secs = UNDO_SECS.get(at).copied();
-            if secs.is_some() {
-                prefs.undo_send_secs = secs;
-            }
+            // Custom waits what its field says, not the preset before it.
+            let secs = UNDO_SECS
+                .get(at)
+                .copied()
+                .unwrap_or_else(|| custom_secs(prefs.undo_send_written.as_deref().unwrap_or("")));
+            prefs.undo_send_secs = Some(secs);
             cx.keep("undo_send_custom", custom);
-            if let Some(secs) = secs {
-                cx.keep("undo_send_secs", secs);
-            }
+            cx.keep("undo_send_secs", secs);
         }
         Setting::CustomSecs(written) => {
             let digits: String = written
@@ -223,10 +232,7 @@ pub fn change(setting: Setting, cx: &mut Cx<'_>) {
                 .filter(char::is_ascii_digit)
                 .take(3)
                 .collect();
-            let secs = match digits.parse::<u64>() {
-                Ok(secs) if secs > 0 => secs.min(UNDO_MOST),
-                _ => UNDO_DEFAULT,
-            };
+            let secs = custom_secs(&digits);
             prefs.undo_send_secs = Some(secs);
             prefs.undo_send_written = Some(digits.clone());
             cx.keep("undo_send_secs", secs);

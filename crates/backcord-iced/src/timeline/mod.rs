@@ -387,8 +387,9 @@ pub enum Event {
     Unfold(Arc<str>),
     /// A blocked person's message, shown when asked for, by its item.
     ShowBlocked(Arc<str>),
-    /// A message Stream Proof hides, shown when asked for, by its item.
-    ShowStreamProof(Arc<str>),
+    /// A message Stream Proof, Content Warning or Mass Mention Shield
+    /// hides, shown when asked for, by the key `revealed` keeps for it.
+    Uncover(String),
     /// The pointer came onto or left a message, by its item.
     PointRow(Arc<str>, bool),
     /// A message's avatar or author was clicked, by the message's item.
@@ -488,10 +489,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 .insert(crate::message::blocked_key(&item));
             app.ask()
         }
-        Event::ShowStreamProof(item) => {
-            app.timeline
-                .revealed
-                .insert(crate::stream_proof::reveal_key(&item));
+        Event::Uncover(key) => {
+            app.timeline.revealed.insert(key);
             app.ask()
         }
         Event::PointRow(item, entered) => {

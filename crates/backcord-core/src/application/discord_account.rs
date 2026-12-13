@@ -1024,6 +1024,7 @@ impl Application {
             effects.extend(self.prefetch_stickers());
         }
         effects.extend(self.ask_activity());
+        effects.extend(self.badge_farm_reload());
         effects
     }
 

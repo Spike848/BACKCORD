@@ -531,11 +531,7 @@ fn detail_line<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         .align_y(Alignment::Center);
     // The clock moves by itself, each second: no message, no view.
     if let Some((_, since)) = &ctx.call.since {
-        tip = tip.push(
-            crate::widgets::live_text(Duration::from_secs(1), move || elapsed(since.elapsed()))
-                .size(14)
-                .color(theme.muted),
-        );
+        tip = tip.push(clock(*since).size(14).color(theme.muted));
     }
     let tip = container(tip)
         .padding([0, 10])

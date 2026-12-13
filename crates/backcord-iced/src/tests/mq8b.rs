@@ -115,6 +115,13 @@ fn summaries_and_the_hub_show_what_discord_answers() {
     let (mut app, _folder) = discord_server(0, |_, _| {});
     let _ = mq8b::menu_act(&mut app, "summaries:discord:10:11", Task::none());
     assert!(app.client.state().mq8b_reads.contains_key("summaries:11"));
+    // Its people are named as that channel's server has them, whichever
+    // channel is open.
+    assert!(
+        matches!(&app.mq8b.panel, Some(Panel::Summaries { guild, .. }) if guild == "10"),
+        "{:?}",
+        app.mq8b.panel
+    );
     assert!(shows(&app, "Loading…"));
     came(
         &mut app,

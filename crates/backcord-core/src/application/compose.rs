@@ -626,6 +626,30 @@ impl Application {
         self.send_beside_composer(room, text, None)
     }
 
+    /// A reply from a notification that couldn't go: the window says so,
+    /// and so does a notification, as one that failed to send does, since
+    /// the window may be hidden.
+    pub(super) fn reply_not_sent(&mut self, room: String, text: &str) -> Vec<Effect> {
+        self.state.notice =
+            Some("Couldn't send your reply. Open the conversation to send it.".into());
+        if self.state.do_not_disturb() {
+            return vec![];
+        }
+        vec![Effect::Notify(chat::Alert {
+            room,
+            title: "Your message failed to send!".into(),
+            body: chat::notification_text(text),
+            picture: None,
+            call: false,
+            mention: false,
+            relationship: false,
+            friend: None,
+            event: false,
+            notice: Some(chat::OwnNotice::Unsent),
+            english_body: false,
+        })]
+    }
+
     /// Sends `text` in a room, as a reply to `reply` when given, leaving
     /// what the composer holds as it was: its draft, its files, and its
     /// reply, which the message sent doesn't let go of either.

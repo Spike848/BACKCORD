@@ -63,34 +63,26 @@ pub fn follow_link(app: &mut App, link: &str, at: iced::Point) -> Task<Message> 
         app.client.dispatch(Action::ShowPins(true));
         return app.sync();
     }
-    let user = link
-        .strip_prefix(AUTHOR_LINK)
-        .map(str::to_owned)
-        .or_else(|| match backcord_core::mention::target(link)? {
-            backcord_core::mention::Target::User(user) => Some(user),
-            _ => None,
-        });
-    if let Some(user) = user {
-        return app.open_card(user, iced::Point::new(at.x + 8.0, at.y));
+    if let Some(user) = link.strip_prefix(AUTHOR_LINK) {
+        return app.open_card(user.to_owned(), iced::Point::new(at.x + 8.0, at.y));
     }
-    if let Some(backcord_core::mention::Target::Role(role)) = backcord_core::mention::target(link) {
-        return app.show_role(role, at);
-    }
-    // An app's command is written in the composer, as Discord's client does.
     match backcord_core::mention::target(link) {
+        Some(backcord_core::mention::Target::User(user)) => {
+            return app.open_card(user, iced::Point::new(at.x + 8.0, at.y));
+        }
+        Some(backcord_core::mention::Target::Role(role)) => return app.show_role(role, at),
+        // An app's command is written in the composer, as Discord's client does.
         Some(backcord_core::mention::Target::Command(name)) => {
             return crate::timeline::update(app, crate::timeline::Event::UseCommand(name));
         }
         // A timestamp only shows its full date, under the pointer.
         Some(backcord_core::mention::Target::Time { .. }) => return Task::none(),
-        _ => {}
-    }
-    if let Some(backcord_core::mention::Target::Channel(room)) =
-        backcord_core::mention::target(link)
-    {
         // Its server or thread opens, and a voice channel isn't joined.
-        app.client.dispatch(Action::Open(room));
-        return app.sync();
+        Some(backcord_core::mention::Target::Channel(room)) => {
+            app.client.dispatch(Action::Open(room));
+            return app.sync();
+        }
+        _ => {}
     }
     // Discord's own links open their place here, when this client can show
     // it, and in the browser otherwise: an invite shows its server first

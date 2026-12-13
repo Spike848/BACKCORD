@@ -115,7 +115,7 @@ pub fn start() {
                 Ok(list) => {
                     take(&list);
                     if let Some(path) = FILE.get()
-                        && let Err(error) = std::fs::write(path, &list)
+                        && let Err(error) = crate::cache::write_bytes(path, list.as_bytes())
                     {
                         tracing::warn!(%error, "could not keep the scam links");
                     }

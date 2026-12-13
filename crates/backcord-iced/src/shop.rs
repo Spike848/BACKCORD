@@ -1265,7 +1265,7 @@ fn checkout_view<'a>(
         ShopPay::Money => {
             part = part.push(label(tr("PAYMENT METHOD")));
             part = part.push(methods(ctx, catalog, checkout));
-            part = part.push(invoice(ctx, catalog, product, checkout));
+            part = part.push(invoice(ctx, product, checkout));
         }
     }
     part = part.push(paragraph(terms(checkout.pay), 12, theme.muted));
@@ -1495,7 +1495,6 @@ fn methods<'a>(
 /// total, in the currency it charges.
 fn invoice<'a>(
     ctx: Ctx<'a>,
-    catalog: &'a ShopCatalog,
     product: &'a ShopProduct,
     checkout: &'a Checkout,
 ) -> Element<'a, Message> {
@@ -1525,7 +1524,6 @@ fn invoice<'a>(
         .find(|price| price.currency == invoice.currency && price.currency != ORBS)
         .map_or(2, |price| price.exponent);
     let amount = |value: i64| money(value, &invoice.currency, exponent);
-    let _ = catalog;
     let mut lines = column![total_line(
         ctx,
         tr("Subtotal"),

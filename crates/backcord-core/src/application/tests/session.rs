@@ -52,6 +52,47 @@ fn signing_out_keeps_what_the_window_told_of_this_device() {
     assert!(app.state.hide_blocked);
 }
 
+/// Signing out or switching account keeps this device's sticker uses and
+/// favourites, which the window would otherwise save back empty, and
+/// leaves BadgeFarmer on, reading the next account's badges once Discord
+/// is online for it.
+#[cfg(feature = "discord")]
+#[test]
+fn starting_over_keeps_the_stickers_and_badgefarmer_of_this_device() {
+    use crate::badge_farm::FarmAsk;
+    let mut app = connected();
+    let sticker = crate::chat::Sticker {
+        id: "5".into(),
+        name: "Wave".into(),
+        ..Default::default()
+    };
+    app.remember_sticker_uses(vec![StickerUse {
+        sticker: sticker.clone(),
+        uses: 3,
+    }]);
+    app.remember_sticker_favorites(vec![sticker.clone()]);
+    app.dispatch(Action::BadgeFarm(FarmInput::Enable(true)));
+    app.dispatch(Action::Logout);
+    app.apply(Event::LoggedOut);
+    assert!(app.state.account.is_none());
+    assert_eq!(app.sticker_uses().len(), 1);
+    assert_eq!(app.sticker_uses()[0].uses, 3);
+    assert_eq!(app.sticker_favorites(), [sticker]);
+    assert!(app.state.badge_farm.on, "as its setting still shows");
+    assert!(
+        app.badge_farm_reload().is_empty(),
+        "Discord isn't online yet"
+    );
+    app.state.discord_online = true;
+    let effects = app.badge_farm_reload();
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Discord(DiscordCommand::BadgeFarm(FarmAsk::Load)))
+    )));
+    assert!(app.state.badge_farm.loading);
+    assert!(app.badge_farm_reload().is_empty(), "read once");
+}
+
 #[test]
 fn security_gates_are_shared_by_every_ui_adapter() {
     let mut app = connected();

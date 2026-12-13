@@ -41,8 +41,9 @@ pub struct Shot {
 #[derive(Debug)]
 pub struct Compare {
     pub first: Option<Shot>,
+    /// The picture compared with the first: the dialog is open while it's
+    /// there.
     pub second: Option<Shot>,
-    pub open: bool,
     /// Where the slider is, out of [WHOLE]: the first picture's share.
     pub split: u32,
 }
@@ -52,7 +53,6 @@ impl Default for Compare {
         Compare {
             first: None,
             second: None,
-            open: false,
             split: WHOLE / 2,
         }
     }
@@ -60,7 +60,7 @@ impl Default for Compare {
 
 /// Whether the dialog is open.
 pub fn open(compare: &Compare) -> bool {
-    compare.open && compare.first.is_some() && compare.second.is_some()
+    compare.first.is_some() && compare.second.is_some()
 }
 
 /// Its rows in a picture's menu, with the plug-in on.
@@ -118,7 +118,7 @@ fn shot(app: &App, item: &str, index: usize) -> Option<(Shot, Option<String>)> {
 }
 
 /// The picture's own file, asked for and decoded off the window's thread.
-fn fetch(second: bool, shot: &Shot, link: Option<String>) -> Task<Message> {
+fn fetch(shot: &Shot, link: Option<String>) -> Task<Message> {
     let Some(link) = link else {
         return Task::none();
     };
@@ -136,7 +136,7 @@ fn fetch(second: bool, shot: &Shot, link: Option<String>) -> Task<Message> {
             .flatten()
             .ok_or_else(|| "The picture couldn't be read.".to_owned())
         },
-        move |came| Message::Mq5(Event::CompareCame(second, item.clone(), index, came)),
+        move |came| Message::Mq5(Event::CompareCame(item.clone(), index, came)),
     )
 }
 
@@ -145,7 +145,7 @@ pub fn pick(app: &mut App, item: &str, index: usize) -> Task<Message> {
     let Some((shot, link)) = shot(app, item, index) else {
         return Task::none();
     };
-    let task = fetch(false, &shot, link);
+    let task = fetch(&shot, link);
     app.client
         .dispatch(backcord_core::application::Action::Notice(t(format!(
             "{} picked: choose Compare with Picked Picture on another.",
@@ -166,32 +166,23 @@ pub fn with(app: &mut App, item: &str, index: usize) -> Task<Message> {
     let Some((shot, link)) = shot(app, item, index) else {
         return Task::none();
     };
-    let task = fetch(true, &shot, link);
+    let task = fetch(&shot, link);
     let compare = &mut app.mq5.compare;
     compare.second = Some(shot);
     compare.split = WHOLE / 2;
-    compare.open = true;
     task
 }
 
 /// A picture's own file came: shown in place of the chat's, if it's still
-/// the one picked.
-pub fn came(
-    app: &mut App,
-    second: bool,
-    item: &str,
-    index: usize,
-    came: Result<Arc<Picture>, String>,
-) {
+/// picked. It's looked for on both sides, since Swap may have moved it
+/// while it was on its way.
+pub fn came(app: &mut App, item: &str, index: usize, came: Result<Arc<Picture>, String>) {
     let compare = &mut app.mq5.compare;
-    let shot = if second {
-        compare.second.as_mut()
-    } else {
-        compare.first.as_mut()
-    };
+    let shot = [compare.first.as_mut(), compare.second.as_mut()]
+        .into_iter()
+        .flatten()
+        .find(|shot| shot.item == item && shot.index == index);
     if let (Some(shot), Ok(picture)) = (shot, came)
-        && shot.item == item
-        && shot.index == index
         && picture.width > 0
         && picture.height > 0
     {
@@ -212,9 +203,7 @@ pub fn swap(app: &mut App) {
 
 /// Closed: the first stays picked, for another to compare with.
 pub fn close(app: &mut App) {
-    let compare = &mut app.mq5.compare;
-    compare.open = false;
-    compare.second = None;
+    app.mq5.compare.second = None;
 }
 
 /// The box both pictures are drawn in: the first one's shape, within the
@@ -260,9 +249,6 @@ pub fn part(picture: &Picture, split: u32, right: bool, width: f32) -> (Rectangl
 
 /// The dialog, over everything.
 pub fn view<'a>(compare: &'a Compare, ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
-    if !compare.open {
-        return None;
-    }
     let (first, second) = (compare.first.as_ref()?, compare.second.as_ref()?);
     let theme = ctx.look.theme;
     let room = room(&first.picture, ctx.look.window);

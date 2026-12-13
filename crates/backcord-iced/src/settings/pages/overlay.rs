@@ -116,7 +116,7 @@ impl<'a> Page<'a> {
                 .iter()
                 .find(|binding| binding.action == wanted && !binding.disabled)
                 .and_then(|binding| binding.keys.as_ref())
-                .map(|keys| keys.name())
+                .map(|keys| crate::settings::keybinds::shown_keys(&keys.name()))
                 .unwrap_or_else(|| tr("No keybind set").to_owned())
         };
         let mut parts = vec![

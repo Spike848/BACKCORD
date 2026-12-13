@@ -196,7 +196,13 @@ fn a_device_turned_off_is_refused_with_a_notice() {
     assert_eq!(notice(&app).as_deref(), Some(Device::Screen.refused()));
     // The microphone: voice messages and the mic test say why.
     assert!(crate::hardening::mic_refused(&app).is_none());
+    let voice_message = || crate::voice_note::VoiceNote::Failed {
+        room: "lounge".into(),
+        from_file: false,
+    };
+    app.composer.voice = Some(voice_message());
     set(&mut app, Setting::Allow(Device::Microphone, false));
+    assert!(app.composer.voice.is_none(), "the voice message stops");
     assert_eq!(
         crate::hardening::mic_refused(&app).as_deref(),
         Some(Device::Microphone.refused())
@@ -215,6 +221,18 @@ fn a_device_turned_off_is_refused_with_a_notice() {
         Device::Camera,
     ))));
     assert!(backcord_core::hardening::refusal(Device::Camera).is_some());
+    // The microphone revoked: what it records stops too, on the tick the
+    // revoke hands on.
+    let _ = app.update(Message::Settings(SettingsEvent::Hardening(Event::Grant(
+        Device::Microphone,
+        5,
+    ))));
+    app.composer.voice = Some(voice_message());
+    let _ = app.update(Message::Settings(SettingsEvent::Hardening(Event::Revoke(
+        Device::Microphone,
+    ))));
+    let _ = app.update(Message::Hardening(Global::Tick));
+    assert!(app.composer.voice.is_none(), "the voice message stops");
 }
 
 #[test]

@@ -19,10 +19,9 @@ pub enum Event {
     ApiSend,
     ApiCame(Result<backcord_core::backcord_discord::mq5_bot_api::Answer, String>),
     ApiCopy,
-    /// Image Compare: a picture's own file came (the second's or the
-    /// first's, of this message and place); the slider, Swap and Close.
+    /// Image Compare: a picture's own file came (of this message and
+    /// place); the slider, Swap and Close.
     CompareCame(
-        bool,
         String,
         usize,
         Result<std::sync::Arc<backcord_core::chat::Picture>, String>,
@@ -122,8 +121,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             crate::mq5_bot::send(app)
         }
         Event::ApiCame(came) => crate::mq5_bot::came(app, came),
-        Event::CompareCame(second, item, index, came) => {
-            crate::mq5_compare::came(app, second, &item, index, came);
+        Event::CompareCame(item, index, came) => {
+            crate::mq5_compare::came(app, &item, index, came);
             Task::none()
         }
         Event::CompareSplit(split) => {

@@ -82,51 +82,36 @@ pub const CRASHED: &str = "BACKCORD closed unexpectedly last time.";
 pub fn crash_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     ctx.crash_report?;
     let theme = ctx.look.theme;
-    let raised = theme.raised;
     let act = |act| Some(Message::Shell(crate::shell::Event::CrashReport(act)));
-    Some(
-        container(
-            row![
-                ctx.look.glyph(Icon::TriangleAlert, 18, theme.accent),
-                text(backcord_iced_kit::i18n::tr(CRASHED))
-                    .size(16)
-                    .color(theme.text)
-                    .width(Length::Fill),
-                action(
-                    theme,
-                    backcord_iced_kit::i18n::tr("Open folder"),
-                    Kind::Plain,
-                    act(crate::shell::CrashReport::OpenFolder),
-                )
-                .small(),
-                action(
-                    theme,
-                    backcord_iced_kit::i18n::tr("Copy report"),
-                    Kind::Primary,
-                    act(crate::shell::CrashReport::Copy),
-                )
-                .small(),
-                action(
-                    theme,
-                    backcord_iced_kit::i18n::tr("Dismiss"),
-                    Kind::Ghost,
-                    act(crate::shell::CrashReport::Dismiss),
-                )
-                .small(),
-            ]
-            .spacing(12)
-            .align_y(Alignment::Center),
-        )
-        .padding(iced::Padding {
-            top: 6.0,
-            bottom: 6.0,
-            left: 16.0,
-            right: 8.0,
-        })
-        .width(Length::Fill)
-        .style(move |_| fill(raised))
-        .into(),
-    )
+    Some(line(
+        ctx,
+        Icon::TriangleAlert,
+        backcord_iced_kit::i18n::tr(CRASHED),
+        [
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("Open folder"),
+                Kind::Plain,
+                act(crate::shell::CrashReport::OpenFolder),
+            )
+            .small()
+            .into(),
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("Copy report"),
+                Kind::Primary,
+                act(crate::shell::CrashReport::Copy),
+            )
+            .small()
+            .into(),
+            dismiss(
+                ctx,
+                Message::Shell(crate::shell::Event::CrashReport(
+                    crate::shell::CrashReport::Dismiss,
+                )),
+            ),
+        ],
+    ))
 }
 
 /// The crash banner's buttons: the report's folder opened, the report
@@ -165,47 +150,28 @@ pub fn update_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message
     {
         return None;
     }
-    let theme = ctx.look.theme;
-    let raised = theme.raised;
     let words = backcord_iced_kit::i18n::t(format!(
         "BACKCORD {} is available. Update to get the newest fixes.",
         shown.latest
     ));
-    Some(
-        container(
-            row![
-                ctx.look.glyph(Icon::Download, 18, theme.accent),
-                text(words).size(16).color(theme.text).width(Length::Fill),
-                action(
-                    theme,
-                    backcord_iced_kit::i18n::tr("Update"),
-                    Kind::Primary,
-                    Some(Message::Settings(crate::settings::Event::Open(
-                        crate::settings::Section::About
-                    ))),
-                )
-                .small(),
-                action(
-                    theme,
-                    backcord_iced_kit::i18n::tr("Dismiss"),
-                    Kind::Ghost,
-                    Some(Message::Updates(crate::updates::Event::Dismiss)),
-                )
-                .small(),
-            ]
-            .spacing(12)
-            .align_y(Alignment::Center),
-        )
-        .padding(iced::Padding {
-            top: 6.0,
-            bottom: 6.0,
-            left: 16.0,
-            right: 8.0,
-        })
-        .width(Length::Fill)
-        .style(move |_| fill(raised))
-        .into(),
+    let update = action(
+        ctx.look.theme,
+        backcord_iced_kit::i18n::tr("Update"),
+        Kind::Primary,
+        Some(Message::Settings(crate::settings::Event::Open(
+            crate::settings::Section::About,
+        ))),
     )
+    .small();
+    Some(line(
+        ctx,
+        Icon::Download,
+        words,
+        [
+            update.into(),
+            dismiss(ctx, Message::Updates(crate::updates::Event::Dismiss)),
+        ],
+    ))
 }
 
 /// While a Discord server is viewed as some of its roles
@@ -213,8 +179,6 @@ pub fn update_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message
 /// Settings, which stops it.
 pub fn view_as_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     let view = ctx.state.view_as.as_ref()?;
-    let theme = ctx.look.theme;
-    let raised = theme.raised;
     let words = match view.roles.len() {
         0 => backcord_iced_kit::i18n::tr("You are viewing this server as @everyone.").to_owned(),
         1 => backcord_iced_kit::i18n::tr("You are viewing this server as 1 role.").to_owned(),
@@ -222,32 +186,14 @@ pub fn view_as_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Messag
             backcord_iced_kit::i18n::t(format!("You are viewing this server as {roles} roles."))
         }
     };
-    Some(
-        container(
-            row![
-                ctx.look.glyph(Icon::Eye, 18, theme.accent),
-                text(words).size(16).color(theme.text).width(Length::Fill),
-                action(
-                    theme,
-                    backcord_iced_kit::i18n::tr("Back to Roles Settings"),
-                    Kind::Primary,
-                    Some(Message::StopViewingAs),
-                )
-                .small(),
-            ]
-            .spacing(12)
-            .align_y(Alignment::Center),
-        )
-        .padding(iced::Padding {
-            top: 6.0,
-            bottom: 6.0,
-            left: 16.0,
-            right: 8.0,
-        })
-        .width(Length::Fill)
-        .style(move |_| fill(raised))
-        .into(),
+    let back = action(
+        ctx.look.theme,
+        backcord_iced_kit::i18n::tr("Back to Roles Settings"),
+        Kind::Primary,
+        Some(Message::StopViewingAs),
     )
+    .small();
+    Some(line(ctx, Icon::Eye, words, [back.into()]))
 }
 
 /// The core's notice, while there's one. A join refused for a full voice
@@ -310,7 +256,7 @@ pub fn spot_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>>
 fn line<'a, const N: usize>(
     ctx: crate::ctx::Ctx<'a>,
     icon: Icon,
-    words: String,
+    words: impl iced::widget::text::IntoFragment<'a>,
     buttons: [Element<'a, Message>; N],
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
@@ -381,33 +327,10 @@ pub fn banner<'a>(
     words: &'a str,
     dismissed: Message,
 ) -> Element<'a, Message> {
-    let theme = ctx.look.theme;
-    let raised = theme.raised;
-    container(
-        row![
-            ctx.look.glyph(Icon::TriangleAlert, 18, theme.accent),
-            text(backcord_iced_kit::i18n::t(words))
-                .size(16)
-                .color(theme.text)
-                .width(Length::Fill),
-            action(
-                theme,
-                backcord_iced_kit::i18n::tr("Dismiss"),
-                Kind::Ghost,
-                Some(dismissed)
-            )
-            .small(),
-        ]
-        .spacing(12)
-        .align_y(Alignment::Center),
+    line(
+        ctx,
+        Icon::TriangleAlert,
+        backcord_iced_kit::i18n::t(words),
+        [dismiss(ctx, dismissed)],
     )
-    .padding(iced::Padding {
-        top: 6.0,
-        bottom: 6.0,
-        left: 16.0,
-        right: 8.0,
-    })
-    .width(Length::Fill)
-    .style(move |_| fill(raised))
-    .into()
 }

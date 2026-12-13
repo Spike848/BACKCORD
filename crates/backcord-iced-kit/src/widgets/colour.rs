@@ -210,10 +210,7 @@ impl<M> Widget<M, Theme, Renderer> for ColourPad<'_, M> {
         use iced::advanced::Renderer as _;
         let (square, strip) = Self::parts(layout.bounds());
         let [hue, sat, val] = self.hsv;
-        let colour = |rgb: u32| {
-            let [_, r, g, b] = rgb.to_be_bytes();
-            Color::from_rgb8(r, g, b)
-        };
+        let colour = crate::style::hex;
         // White to the hue across, then clear to black down.
         gradient_quad(
             renderer,

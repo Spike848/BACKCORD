@@ -13,7 +13,7 @@ import struct
 import subprocess
 import tempfile
 
-from release_package import RENDERING, ROOT, dependency_notices, digest, names_home, source_snapshot, zip_directory
+from release_package import FEATURES, RENDERING, ROOT, dependency_notices, digest, names_home, source_snapshot, zip_directory
 
 TARGET = "x86_64-pc-windows-msvc"
 # Inno Setup's compiler, run under Wine; installed once into its own prefix.
@@ -26,8 +26,8 @@ WEBRTC_TAG = "webrtc-51ef663"
 # Cargo features, the suffix of file names and release tag, and the name the
 # installer shows, for each flavour scripts/build-windows builds.
 FLAVOURS = {
-    "discord": {"features": ["--no-default-features", "--features", "desktop,discord"], "suffix": "", "edition": None},
-    "full": {"features": ["--features", "matrix"], "suffix": "-full-preview", "edition": "full preview"},
+    "discord": {"features": FEATURES["discord"], "suffix": "", "edition": None},
+    "full": {"features": FEATURES["full"], "suffix": "-full-preview", "edition": "full preview"},
 }
 
 

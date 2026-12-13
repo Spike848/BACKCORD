@@ -60,6 +60,9 @@ pub enum Event {
 static SEARCH: Mutex<String> = Mutex::new(String::new());
 static NOTE: Mutex<Option<String>> = Mutex::new(None);
 static SHOW_ALL: AtomicBool = AtomicBool::new(false);
+/// The picture last copied in, by its file's name, read once already: its
+/// `Chosen` puts it in place without reading the file again.
+static PICKED: Mutex<Option<(String, Custom)>> = Mutex::new(None);
 
 /// The preset `prefs` keeps.
 pub fn pack(prefs: &crate::layout::Prefs) -> Pack {
@@ -224,7 +227,7 @@ fn copy_in(root: &Path, icon: &str, path: &Path) -> Result<String, String> {
         return Err("That picture is over 16 MB.".to_owned());
     }
     let data = std::fs::read(path).map_err(|error| error.to_string())?;
-    read(&data)?;
+    let custom = read(&data)?;
     let extension = path
         .extension()
         .and_then(|extension| extension.to_str())
@@ -236,6 +239,9 @@ fn copy_in(root: &Path, icon: &str, path: &Path) -> Result<String, String> {
     forget_files(&folder, icon);
     let file = format!("{icon}.{extension}");
     std::fs::write(folder.join(&file), data).map_err(|error| error.to_string())?;
+    *PICKED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((file.clone(), custom));
     Ok(file)
 }
 
@@ -312,11 +318,17 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             *NOTE
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-            app.layout.prefs.custom_icons.insert(name.clone(), file);
-            apply(
-                &root,
-                &BTreeMap::from([(name.clone(), app.layout.prefs.custom_icons[&name].clone())]),
-            );
+            let picked = PICKED
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take_if(|(picked, _)| *picked == file);
+            match (picked, by_name(&name)) {
+                (Some((_, custom)), Some(icon)) => {
+                    backcord_iced_kit::icons::set_custom(icon, Some(custom));
+                }
+                _ => apply(&root, &BTreeMap::from([(name.clone(), file.clone())])),
+            }
+            app.layout.prefs.custom_icons.insert(name, file);
             keep(app);
         }
         Event::Reset(name) => {

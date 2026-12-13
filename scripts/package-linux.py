@@ -13,12 +13,12 @@ import shutil
 import subprocess
 import tempfile
 
-from release_package import RENDERING, ROOT, dependency_notices, digest, names_home, source_snapshot
+from release_package import FEATURES as FLAVOUR_FEATURES, RENDERING, ROOT, dependency_notices, digest, names_home, source_snapshot
 
 TARGET = "x86_64-unknown-linux-gnu"
 # The release's Cargo features, as nix/package.nix builds them, and the
 # flake's AppDir.
-FEATURES = ["--no-default-features", "--features", "desktop,discord"]
+FEATURES = FLAVOUR_FEATURES["discord"]
 APPDIR = ".#appdir"
 
 

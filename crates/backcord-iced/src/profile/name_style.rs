@@ -364,6 +364,10 @@ impl Window {
                 self.effect = EFFECTS[(tick / 7) % EFFECTS.len()].0;
                 let list = presets(self.effect);
                 self.paint = Paint::of(list[(tick / 53) % list.len()]);
+                // As for a picked effect or preset: the handles take the
+                // new colours, and a pad left open would edit the old list.
+                self.fill_handles();
+                self.picker = None;
             }
             Event::Open | Event::Close | Event::Apply => {}
         }
@@ -1116,5 +1120,27 @@ mod tests {
         window.update(Event::Preset(PRISM[2]));
         window.update(Event::Handle(4));
         assert_eq!(window.paint.key, PRISM[2]);
+    }
+
+    #[test]
+    fn surprise_me_closes_the_pad_and_its_handles_start_from_the_new_colours() {
+        let mut window = Window::new(11, 1, "f0f0f2".into());
+        // Surprise Me picks by the clock, so it is asked until it lands on
+        // a gradient or a prism, whose handles the pad edits.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            window.update(Event::Effect(2));
+            window.update(Event::Handle(1));
+            window.update(Event::Surprise);
+            assert_eq!(window.picker, None, "the pad left open closes");
+            if window.bar() {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "no gradient drawn");
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+        let drawn = window.paint.key.clone();
+        window.update(Event::Handle(0));
+        assert_eq!(window.paint.key, drawn, "the random colours kept");
     }
 }

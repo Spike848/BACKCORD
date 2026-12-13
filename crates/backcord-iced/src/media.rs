@@ -414,8 +414,6 @@ impl<'a> crate::ctx::Ctx<'a> {
     }
 }
 
-impl<'a> crate::ctx::Ctx<'a> {}
-
 #[cfg(test)]
 mod tests {
     use super::*;

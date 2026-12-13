@@ -211,6 +211,19 @@ pub fn set(channel: &str, chat: Option<Chat>) {
     VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Lets go of the passwords and keys read for the login linked before, so
+/// the next one asked for reads the login now linked's from its own file.
+/// Switch Accounts swaps the files but keeps the process: without this,
+/// the account switched to used the earlier one's passwords, and its first
+/// change wrote them into its own file.
+pub(crate) fn forget() {
+    *CHATS
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    *KEYS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Counts the changes to the passwords.
 pub fn version() -> u32 {
     VERSION.load(std::sync::atomic::Ordering::Relaxed)
@@ -234,6 +247,26 @@ pub fn key(channel: &str) -> Option<Arc<Key>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_switch_of_login_lets_go_of_the_passwords_read() {
+        let channel = "900000000000000001";
+        set(
+            channel,
+            Some(Chat {
+                password: "pw".into(),
+                send: true,
+            }),
+        );
+        assert!(chat(channel).is_some());
+        let before = version();
+        forget();
+        assert!(version() != before, "channels render again");
+        // Read again from the login's own files, which tests don't keep.
+        if !crate::cache::keeps_files() {
+            assert!(chat(channel).is_none());
+        }
+    }
 
     #[test]
     fn a_message_opens_with_its_password_in_its_channel_only() {

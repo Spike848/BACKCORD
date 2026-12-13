@@ -419,20 +419,21 @@ pub fn name_look(
 }
 
 /// The font family Discord's client draws a style's `font_id` in; none, the
-/// usual font, for 11 and the retired ids.
+/// usual font, for 11 and the retired ids. These are font names, which
+/// `fonts` looks up, so they stay untranslated.
 pub fn family(font: u8) -> Option<&'static str> {
     Some(match font {
-        3 => backcord_iced_kit::i18n::tr("Sakura"),
-        4 => backcord_iced_kit::i18n::tr("Jellybean"),
-        6 => backcord_iced_kit::i18n::tr("Modern"),
+        3 => "Sakura",
+        4 => "Jellybean",
+        6 => "Modern",
         7 => "Néo-castel",
         8 => "8Bit",
-        10 => backcord_iced_kit::i18n::tr("Sinistre"),
-        12 => backcord_iced_kit::i18n::tr("Tempo"),
-        13 => backcord_iced_kit::i18n::tr("Monkey Bars"),
-        14 => backcord_iced_kit::i18n::tr("Mainframe"),
-        15 => backcord_iced_kit::i18n::tr("Headbang"),
-        16 => backcord_iced_kit::i18n::tr("Journal"),
+        10 => "Sinistre",
+        12 => "Tempo",
+        13 => "Monkey Bars",
+        14 => "Mainframe",
+        15 => "Headbang",
+        16 => "Journal",
         _ => return None,
     })
 }

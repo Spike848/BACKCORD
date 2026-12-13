@@ -26,7 +26,8 @@ pub struct Pip {
     pub size: Size,
 }
 
-fn pixels(app: &App, size: Size) -> (u32, u32) {
+/// The pixels a window of `size` shows frames at.
+pub(crate) fn pixels(app: &App, size: Size) -> (u32, u32) {
     let scale = app.device_scale();
     (
         ((size.width * scale).round() as u32).max(1),

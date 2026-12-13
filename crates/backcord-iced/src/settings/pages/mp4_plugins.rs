@@ -402,13 +402,7 @@ impl<'a> Page<'a> {
             Mp4::SleepTimer => {
                 options.push(form::heading(theme, tr("LEAVE THE CALL AFTER")));
                 let minutes = sleep_minutes(prefs);
-                let names: Vec<&'a str> = SLEEP_CHOICES
-                    .iter()
-                    .map(|minutes| {
-                        tr(SLEEP_NAMES
-                            [SLEEP_CHOICES.iter().position(|m| m == minutes).unwrap_or(0)])
-                    })
-                    .collect();
+                let names: Vec<&'a str> = SLEEP_NAMES.iter().map(|name| tr(name)).collect();
                 options.push(choices(
                     theme,
                     &names,

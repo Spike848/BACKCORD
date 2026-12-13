@@ -231,11 +231,7 @@ impl Viewed {
         let picked = state.viewer.as_ref().and_then(|viewer| {
             let attachment = state.message(&viewer.item)?.attachments.get(viewer.index)?;
             let fitted = fitted(self.natural(viewer, attachment), cx.window);
-            let picture = match viewer.pictures.get(&viewer.index) {
-                Some(Some(Ok(picture))) => Some(picture),
-                _ => None,
-            }
-            .or(attachment.preview.as_ref())?;
+            let picture = full_picture(viewer).or(attachment.preview.as_ref())?;
             // The picture is drawn the zoom's times its fitted size, its
             // middle the pan from the box's.
             let across = fitted.width * self.zoom.level;
@@ -290,17 +286,7 @@ impl Viewed {
         viewer: &backcord_core::application::Viewer,
         attachment: &Attachment,
     ) -> Size {
-        self.size
-            .as_ref()
-            .filter(|(item, index, _)| *item == viewer.item && *index == viewer.index)
-            .map(|(_, _, size)| *size)
-            .unwrap_or_else(|| {
-                let full = match viewer.pictures.get(&viewer.index) {
-                    Some(Some(Ok(picture))) => Some((picture.width, picture.height)),
-                    _ => None,
-                };
-                natural_size(full, attachment)
-            })
+        natural_of(&self.size, viewer, attachment)
     }
 
     /// Keeps the size the viewer opened at, once its picture is known, so
@@ -336,10 +322,7 @@ impl Viewed {
         else {
             return Task::none();
         };
-        let full = match viewer.pictures.get(&viewer.index) {
-            Some(Some(Ok(picture))) => Some((picture.width, picture.height)),
-            _ => None,
-        };
+        let full = full_picture(viewer).map(|picture| (picture.width, picture.height));
         if full.is_none() && attachment.dimensions.is_none() && attachment.preview.is_none() {
             return Task::none();
         }
@@ -523,23 +506,13 @@ impl<'a> View<'a> {
         let message = state.message(&viewer.item)?;
         let attachment = message.attachments.get(viewer.index)?;
         let loaded = viewer.pictures.get(&viewer.index);
-        let full = match loaded {
-            Some(Some(Ok(picture))) => Some(picture),
-            _ => None,
-        };
+        let full = full_picture(viewer);
         let note = match loaded {
             Some(Some(Err(error))) => *error,
             Some(None) => backcord_iced_kit::i18n::tr("Loading the full image..."),
             _ => "",
         };
-        let natural = self
-            .s
-            .as_ref()
-            .filter(|(item, index, _)| *item == viewer.item && *index == viewer.index)
-            .map(|(_, _, size)| *size)
-            .unwrap_or_else(|| {
-                natural_size(full.map(|full| (full.width, full.height)), attachment)
-            });
+        let natural = natural_of(self.s, viewer, attachment);
         let fitted = fitted(natural, self.cx.look.window);
         let shown = full.or(attachment.preview.as_ref());
         let zoomed = self.zoom.level > 1.0;
@@ -816,19 +789,48 @@ impl<'a> View<'a> {
     }
 }
 
+/// The address of the message `item`'s attachment `index`; empty for none.
+fn attachment_link(state: &AppState, item: &str, index: usize) -> std::sync::Arc<str> {
+    state
+        .message(item)
+        .and_then(|message| message.attachments.get(index))
+        .and_then(|attachment| attachment.url.clone())
+        .unwrap_or_default()
+}
+
+/// The viewed picture at its viewing size, once it's come.
+fn full_picture(
+    viewer: &backcord_core::application::Viewer,
+) -> Option<&std::sync::Arc<backcord_core::chat::Picture>> {
+    match viewer.pictures.get(&viewer.index) {
+        Some(Some(Ok(picture))) => Some(picture),
+        _ => None,
+    }
+}
+
+/// The viewed picture's size before it's fitted: `kept`, the size the
+/// viewer opened at, else what's known of it.
+fn natural_of(
+    kept: &Option<(String, usize, Size)>,
+    viewer: &backcord_core::application::Viewer,
+    attachment: &Attachment,
+) -> Size {
+    kept.as_ref()
+        .filter(|(item, index, _)| *item == viewer.item && *index == viewer.index)
+        .map(|(_, _, size)| *size)
+        .unwrap_or_else(|| {
+            let full = full_picture(viewer).map(|picture| (picture.width, picture.height));
+            natural_size(full, attachment)
+        })
+}
+
 /// A message's menu for one of its pictures or videos, at the pointer:
 /// in the timeline, its rows and then these; in the viewer or a video
 /// full screen, these.
 pub(crate) fn media_menu(app: &mut App, item: String, index: usize, video: bool) -> Task<Message> {
     let at = app.pressed.get();
     let preview = app.client.state().preview;
-    let link = app
-        .client
-        .state()
-        .message(&item)
-        .and_then(|message| message.attachments.get(index))
-        .and_then(|attachment| attachment.url.clone())
-        .unwrap_or_default();
+    let link = attachment_link(app.client.state(), &item, index);
     let mut rows = media_rows(index, video, preview, !link.is_empty());
     crate::mp6::pick_row(&app.layout.prefs, &mut rows, index, video);
     crate::mq2::save_row(app, &mut rows, index, video);
@@ -889,13 +891,7 @@ pub(crate) fn media_menu(app: &mut App, item: String, index: usize, video: bool)
 /// What a media row of a menu does to the message `item`'s attachment
 /// `index`.
 pub fn media_act(app: &mut App, act: MenuAct, item: String, index: usize) -> Task<Message> {
-    let link = app
-        .client
-        .state()
-        .message(&item)
-        .and_then(|message| message.attachments.get(index))
-        .and_then(|attachment| attachment.url.clone())
-        .unwrap_or_default();
+    let link = attachment_link(app.client.state(), &item, index);
     let focus = crate::composer::refocus(app);
     match act {
         MenuAct::CopyImage => Task::batch([focus, app.image_event(Event::Copy(item, index))]),

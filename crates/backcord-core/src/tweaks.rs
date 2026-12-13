@@ -242,11 +242,15 @@ impl Tweak {
 static FLAGS: [AtomicBool; 20] = [const { AtomicBool::new(false) }; 20];
 static TEXTS: RwLock<Vec<(Tweak, String)>> = RwLock::new(Vec::new());
 
-/// Whether `format` is a strftime format chrono can write.
+/// Whether `format` is a strftime format chrono can write. It is written
+/// once to find out: some items parse but can't be written (`%#z` is
+/// parse-only), and `to_string` panics on those.
 pub fn format_ok(format: &str) -> bool {
+    use std::fmt::Write as _;
     !format.trim().is_empty()
         && chrono::format::StrftimeItems::new(format)
             .all(|item| !matches!(item, chrono::format::Item::Error))
+        && write!(String::new(), "{}", chrono::Local::now().format(format)).is_ok()
 }
 
 /// Custom Idle's minutes, as written: 1 to a day.
@@ -599,6 +603,8 @@ mod tests {
     fn settings_texts_are_read() {
         assert!(format_ok("%H:%M:%S"));
         assert!(!format_ok("%Q bad"));
+        // Parses, but chrono can't write it.
+        assert!(!format_ok("%#z"));
         assert_eq!(idle_minutes(" 25 "), Some(25));
         assert_eq!(idle_minutes("0"), None);
         assert_eq!(quotes("one | two\nthree|"), ["one", "two", "three"]);

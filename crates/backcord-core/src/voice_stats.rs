@@ -117,8 +117,46 @@ fn read() -> Kept {
         .unwrap_or_default()
 }
 
-fn today() -> String {
-    chrono::Local::now().format("%Y-%m-%d").to_string()
+/// `seconds` of a call that ends at `end`, split at midnights: each
+/// day's share, first day first.
+fn by_day<Tz: chrono::TimeZone>(
+    end: &chrono::DateTime<Tz>,
+    seconds: u64,
+) -> Vec<(chrono::NaiveDate, u64)> {
+    let mut parts = Vec::new();
+    let mut at = end.clone() - chrono::Duration::seconds(seconds as i64);
+    let mut left = seconds;
+    while left > 0 {
+        let day = at.date_naive();
+        let midnight = day
+            .succ_opt()
+            .and_then(|next| next.and_hms_opt(0, 0, 0))
+            .and_then(|next| next.and_local_timezone(end.timezone()).earliest());
+        let to_midnight = midnight.map_or(left, |midnight| {
+            midnight
+                .signed_duration_since(at.clone())
+                .num_seconds()
+                .max(1) as u64
+        });
+        let taken = to_midnight.min(left);
+        parts.push((day, taken));
+        left -= taken;
+        at += chrono::Duration::seconds(taken as i64);
+    }
+    parts
+}
+
+/// Adds `seconds` in `room` up to now, each day its own share.
+fn add_call(kept: &mut Kept, room: &str, name: &str, seconds: u64) {
+    for (day, seconds) in by_day(&chrono::Local::now(), seconds) {
+        add(
+            kept,
+            &day.format("%Y-%m-%d").to_string(),
+            room,
+            name,
+            seconds,
+        );
+    }
 }
 
 /// Adds `seconds` in `room` on `day`.
@@ -140,6 +178,12 @@ pub fn in_call(now: Option<(&str, &str)>) {
     let mut current = CURRENT
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Turned off: the call going on isn't kept, as with_people forgets
+    // those in it.
+    if !crate::extras::voice_stats() {
+        *current = None;
+        return;
+    }
     if current.as_ref().map(|(room, ..)| room.as_str()) == now.map(|(room, _)| room) {
         return;
     }
@@ -147,13 +191,11 @@ pub fn in_call(now: Option<(&str, &str)>) {
         let seconds = since.elapsed().as_secs();
         if seconds > 0 && PATH.get().is_some() {
             let mut kept = read();
-            add(&mut kept, &today(), &room, &name, seconds);
+            add_call(&mut kept, &room, &name, seconds);
             write(&kept);
         }
     }
-    if crate::extras::voice_stats() {
-        *current = now.map(|(room, name)| (room.to_owned(), name.to_owned(), Instant::now()));
-    }
+    *current = now.map(|(room, name)| (room.to_owned(), name.to_owned(), Instant::now()));
 }
 
 /// What's kept, with the call going on counted in.
@@ -164,7 +206,7 @@ pub fn summary() -> Summary {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .as_ref()
     {
-        add(&mut kept, &today(), room, name, since.elapsed().as_secs());
+        add_call(&mut kept, room, name, since.elapsed().as_secs());
     }
     for (id, (name, since)) in WITH
         .lock()
@@ -240,6 +282,20 @@ pub fn duration(seconds: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_over_midnight_counts_on_both_days() {
+        use chrono::TimeZone;
+        let end = chrono::Utc.with_ymd_and_hms(2026, 3, 2, 0, 30, 0).unwrap();
+        let day = |d| chrono::NaiveDate::from_ymd_opt(2026, 3, d).unwrap();
+        assert_eq!(by_day(&end, 3600), vec![(day(1), 1800), (day(2), 1800)]);
+        assert_eq!(by_day(&end, 600), vec![(day(2), 600)]);
+        let february = chrono::NaiveDate::from_ymd_opt(2026, 2, 28).unwrap();
+        assert_eq!(
+            by_day(&end, 86_400 + 3600),
+            vec![(february, 1800), (day(1), 86_400), (day(2), 1800)]
+        );
+    }
 
     #[test]
     fn sums_today_the_week_and_the_rooms() {

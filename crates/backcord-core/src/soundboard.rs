@@ -298,16 +298,7 @@ impl Soundboard {
         );
         tokio::spawn(async move {
             let played = async {
-                let kept = files.lock().unwrap().get(&id);
-                let data = match kept {
-                    Some(data) => data,
-                    None => {
-                        let data: Arc<[u8]> = discord.sound_file(&id).await?.into();
-                        files.lock().unwrap().keep(&id, data.clone());
-                        data
-                    }
-                };
-                let samples = tokio::task::spawn_blocking(move || decode(&data)).await??;
+                let samples = load(&discord, &files, &id).await?;
                 backcord_discord::soundpad::play(&samples, volume);
                 if here {
                     hearing.play(samples, volume * 0.5);
@@ -375,16 +366,7 @@ impl Soundboard {
         );
         tokio::spawn(async move {
             let played = async {
-                let kept = files.lock().unwrap().get(&id);
-                let data = match kept {
-                    Some(data) => data,
-                    None => {
-                        let data: Arc<[u8]> = discord.sound_file(&id).await?.into();
-                        files.lock().unwrap().keep(&id, data.clone());
-                        data
-                    }
-                };
-                let samples = tokio::task::spawn_blocking(move || decode(&data)).await??;
+                let samples = load(&discord, &files, &id).await?;
                 // Who played it shows speaking while it lasts.
                 if let Some(user) = who {
                     let seconds = samples.len() as f64 / (2.0 * crate::audio_io::RATE as f64);
@@ -686,6 +668,21 @@ impl Files {
 }
 
 /// A sound's file, MP3 or Ogg, as 48 kHz interleaved stereo.
+/// The sound `id`'s samples: from the call's kept files, or downloaded
+/// and kept there.
+async fn load(discord: &Discord, files: &Mutex<Files>, id: &str) -> Result<Vec<i16>> {
+    let kept = files.lock().unwrap().get(id);
+    let data = match kept {
+        Some(data) => data,
+        None => {
+            let data: Arc<[u8]> = discord.sound_file(id).await?.into();
+            files.lock().unwrap().keep(id, data.clone());
+            data
+        }
+    };
+    tokio::task::spawn_blocking(move || decode(&data)).await?
+}
+
 pub(crate) fn decode(data: &[u8]) -> Result<Vec<i16>> {
     decode_up_to(data, LONGEST_SECONDS)
 }

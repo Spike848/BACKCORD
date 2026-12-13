@@ -12,10 +12,10 @@
 
 use std::{
     sync::atomic::{AtomicU64, Ordering},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
-use backcord_core::application::Action;
+use backcord_core::{application::Action, clock::now_ms};
 use iced::{Subscription, Task};
 
 use crate::app::{App, Message};
@@ -47,17 +47,6 @@ pub struct Away {
     pub inactive: bool,
 }
 
-/// Now, in Unix milliseconds, as [`LAST_USE`] counts.
-pub(crate) fn now_ms() -> u64 {
-    now()
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis() as u64)
-}
-
 /// Whether a window event is input Discord's web client counts as someone
 /// using it: a key pressed, a button released, or the wheel.
 fn is_use(event: &iced::Event) -> bool {
@@ -73,7 +62,7 @@ fn is_use(event: &iced::Event) -> bool {
 
 /// Watches for nobody using BACKCORD, from now.
 pub fn watch_away() -> Task<Message> {
-    LAST_USE.store(now(), Ordering::Relaxed);
+    LAST_USE.store(now_ms(), Ordering::Relaxed);
     crate::after(QUIET, Message::Away(Event::Check))
 }
 
@@ -82,7 +71,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Check if app.away.inactive => Task::none(),
         Event::Check => {
             let quiet =
-                Duration::from_millis(now().saturating_sub(LAST_USE.load(Ordering::Relaxed)));
+                Duration::from_millis(now_ms().saturating_sub(LAST_USE.load(Ordering::Relaxed)));
             if quiet < QUIET {
                 return crate::after(QUIET - quiet, Message::Away(Event::Check));
             }
@@ -96,7 +85,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Trim => {
             let quiet =
-                Duration::from_millis(now().saturating_sub(LAST_USE.load(Ordering::Relaxed)));
+                Duration::from_millis(now_ms().saturating_sub(LAST_USE.load(Ordering::Relaxed)));
             if app.away.inactive
                 && quiet >= TRIM_AFTER
                 && app.layout.prefs.trim_memory == Some(true)
@@ -106,7 +95,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::none()
         }
         Event::Used => {
-            LAST_USE.store(now(), Ordering::Relaxed);
+            LAST_USE.store(now_ms(), Ordering::Relaxed);
             if !app.away.inactive {
                 return Task::none();
             }
@@ -135,7 +124,7 @@ pub fn away_subscription(app: &App) -> Subscription<Message> {
     } else {
         iced::event::listen_with(|event, _, _| {
             if is_use(&event) {
-                LAST_USE.store(now(), Ordering::Relaxed);
+                LAST_USE.store(now_ms(), Ordering::Relaxed);
             }
             None
         })

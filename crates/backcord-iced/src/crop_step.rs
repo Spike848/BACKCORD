@@ -77,12 +77,16 @@ pub struct Crop {
     failed: bool,
     saving: bool,
     remember: bool,
+    /// The picture's number, one more for each chosen: a picture replaced
+    /// may still answer its read or its cut, which count for nothing.
+    round: u32,
 }
 
 /// What's done in it.
 #[derive(Clone, Debug)]
 pub enum Event {
-    Loaded(Option<Arc<image::RgbaImage>>),
+    /// A picture read, by its number.
+    Loaded(u32, Option<Arc<image::RgbaImage>>),
     Zoom(f32),
     Scroll(ScrollDelta),
     Pointer(Point),
@@ -94,7 +98,8 @@ pub enum Event {
     /// Send the picture as it is, uncut (a GIF keeps moving).
     Original,
     Done,
-    Saved(Option<PathBuf>),
+    /// A picture cut, by its number.
+    Saved(u32, Option<PathBuf>),
     Cancel,
 }
 
@@ -124,8 +129,9 @@ impl Crop {
             failed: false,
             saving: false,
             remember,
+            round: 0,
         };
-        (crop, load(path))
+        (crop, load(path, 0))
     }
 
     fn aspect(&self) -> f32 {
@@ -172,7 +178,7 @@ impl Crop {
 }
 
 /// Reads the picture at `path` for the framing, in the background.
-fn load(path: PathBuf) -> Task<Event> {
+fn load(path: PathBuf, round: u32) -> Task<Event> {
     Task::perform(
         async move {
             tokio::task::spawn_blocking(move || {
@@ -192,7 +198,7 @@ fn load(path: PathBuf) -> Task<Event> {
             .ok()
             .flatten()
         },
-        Event::Loaded,
+        move |source| Event::Loaded(round, source),
     )
 }
 
@@ -270,12 +276,13 @@ pub fn update(slot: &mut Option<Crop>, event: Event, cx: &mut Cx<'_>) -> Task<Ev
         return Task::none();
     };
     match event {
-        Event::Loaded(Some(source)) => {
+        Event::Loaded(round, _) | Event::Saved(round, _) if round != crop.round => {}
+        Event::Loaded(_, Some(source)) => {
             crop.source = Some(source);
             crop.failed = false;
             crop.redraw();
         }
-        Event::Loaded(None) => crop.failed = true,
+        Event::Loaded(_, None) => crop.failed = true,
         Event::Zoom(zoom) => crop.zoom_to(zoom),
         Event::Scroll(delta) => {
             let lines = match delta {
@@ -327,9 +334,11 @@ pub fn update(slot: &mut Option<Crop>, event: Event, cx: &mut Cx<'_>) -> Task<Ev
             crop.center = (0.5, 0.5);
             crop.source = None;
             crop.shown = None;
-            // The last picture's failure isn't this one's.
+            // The last picture's failure isn't this one's, nor its cut.
             crop.failed = false;
-            return load(path);
+            crop.saving = false;
+            crop.round = crop.round.wrapping_add(1);
+            return load(path, crop.round);
         }
         Event::Chosen(None) => {}
         Event::Original => {
@@ -351,6 +360,7 @@ pub fn update(slot: &mut Option<Crop>, event: Event, cx: &mut Cx<'_>) -> Task<Ev
                 cx.keep("image_framings", kept);
             }
             let (path, kind, zoom, center) = (crop.path.clone(), crop.kind, crop.zoom, crop.center);
+            let round = crop.round;
             return Task::perform(
                 async move {
                     tokio::task::spawn_blocking(move || cut(&path, kind, zoom, center))
@@ -358,16 +368,16 @@ pub fn update(slot: &mut Option<Crop>, event: Event, cx: &mut Cx<'_>) -> Task<Ev
                         .ok()
                         .flatten()
                 },
-                Event::Saved,
+                move |made| Event::Saved(round, made),
             );
         }
         Event::Done => {}
-        Event::Saved(Some(path)) => {
+        Event::Saved(_, Some(path)) => {
             let kind = crop.kind;
             *slot = None;
             cx.dispatch(backcord_core::application::Action::PickProfilePicture { kind, path });
         }
-        Event::Saved(None) => {
+        Event::Saved(_, None) => {
             crop.saving = false;
             crop.failed = true;
         }

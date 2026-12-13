@@ -350,7 +350,7 @@ impl Picker {
                 _ => self.ask_close(cx),
             },
             Event::Field(field::Event::Edited(text, _)) => match tab {
-                Tab::Emoji => self.emoji_search(text, cx),
+                Tab::Emoji => self.emoji_search(cx),
                 Tab::Gifs => self.gifs_typed(text, cx),
                 Tab::Stickers => self.stickers_search(text, cx),
             },
@@ -469,20 +469,32 @@ impl Picker {
     /// leaving a search first.
     fn jump(&mut self, index: usize, cx: &mut Cx<'_>) -> Task<Message> {
         let mut tasks = Vec::new();
+        // The rail drew the searched grid's sections, so the clicked
+        // collection is found again by its id once the search is gone.
+        let sticker_id = self
+            .stickers
+            .as_ref()
+            .and_then(|tab| tab.section_id(index))
+            .map(str::to_owned);
+        let mut searched = false;
         if !self.field.text().is_empty() {
             self.field.reset("");
+            searched = true;
             match self.tab {
-                Tab::Emoji => tasks.push(self.emoji_search(String::new(), cx)),
-                Tab::Stickers => tasks.push(self.stickers_search(String::new(), cx)),
+                Tab::Emoji => tasks.push(self.emoji_search(cx)),
+                Tab::Stickers => {
+                    tasks.push(self.stickers_search(String::new(), cx));
+                    self.build_stickers(cx);
+                }
                 Tab::Gifs => {}
             }
         }
         let top = match self.tab {
             Tab::Emoji => self.emoji.as_ref().and_then(|tab| tab.section_top(index)),
-            Tab::Stickers => self
-                .stickers
-                .as_ref()
-                .and_then(|tab| tab.section_top(index)),
+            Tab::Stickers => self.stickers.as_ref().and_then(|tab| match &sticker_id {
+                Some(id) if searched => tab.top_of(id),
+                _ => tab.section_top(index),
+            }),
             Tab::Gifs => None,
         };
         tasks.push(self.scroll_grid(top.unwrap_or(0.0)));

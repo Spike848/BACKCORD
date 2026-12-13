@@ -271,7 +271,8 @@ pub fn portable_directory() -> Option<std::path::PathBuf> {
 }
 
 /// Makes BACKCORD portable from its next start: the folder beside the
-/// program, with the settings and lists kept in `root` copied in. The
+/// program, with the settings, lists and folders kept in `root` copied in
+/// (plug-ins, packs, dictionaries, Matrix's stores and the rest). The
 /// caches stay behind and fill again; the logins stay in the system's
 /// credential store.
 pub fn make_portable(root: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
@@ -282,20 +283,40 @@ pub fn make_portable(root: &std::path::Path) -> anyhow::Result<std::path::PathBu
         .join(PORTABLE_FOLDER);
     std::fs::create_dir_all(&folder).context("could not make the portable folder")?;
     if folder != root {
-        for entry in std::fs::read_dir(root).context("could not read the data folder")? {
-            let entry = entry?;
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
+        copy_kept(root, &folder)?;
+    }
+    Ok(folder)
+}
+
+/// Copies what `from` keeps into `to`, folders and all, leaving out the
+/// caches, logs, crash reports and the files that lock a running
+/// BACKCORD, for [`make_portable`]. The portable folder, when it sits
+/// inside `from`, isn't copied into itself.
+fn copy_kept(from: &std::path::Path, to: &std::path::Path) -> anyhow::Result<()> {
+    std::fs::create_dir_all(to).with_context(|| format!("could not make {}", to.display()))?;
+    for entry in std::fs::read_dir(from).context("could not read the data folder")? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let kind = entry.file_type()?;
+        let path = entry.path();
+        if kind.is_dir() {
+            let cache = matches!(&*name, "cache" | "discord-media" | "discord-pictures");
+            if !cache && path != to {
+                copy_kept(&path, &to.join(entry.file_name()))?;
+            }
+        } else if kind.is_file() {
             let skipped = name.starts_with("instance.")
                 || name.starts_with("crash-")
-                || name.ends_with(".log");
-            if entry.file_type()?.is_file() && !skipped {
-                std::fs::copy(entry.path(), folder.join(entry.file_name()))
+                || name.ends_with(".log")
+                || name == "session.lock";
+            if !skipped {
+                std::fs::copy(&path, to.join(entry.file_name()))
                     .with_context(|| format!("could not copy {name}"))?;
             }
         }
     }
-    Ok(folder)
+    Ok(())
 }
 
 /// Where BACKCORD keeps its sessions and local settings unless given
@@ -402,4 +423,25 @@ fn test_data_directory() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join(".local")
+}
+
+#[cfg(test)]
+mod portable_tests {
+    #[test]
+    fn making_portable_copies_kept_folders_but_not_caches() {
+        let from = tempfile::tempdir().unwrap();
+        let to = tempfile::tempdir().unwrap();
+        let root = from.path();
+        std::fs::create_dir_all(root.join("plugins/hello")).unwrap();
+        std::fs::write(root.join("plugins/hello/main.lua"), "print(1)").unwrap();
+        std::fs::create_dir_all(root.join("cache")).unwrap();
+        std::fs::write(root.join("cache/x"), "x").unwrap();
+        std::fs::write(root.join("settings.json"), "{}").unwrap();
+        std::fs::write(root.join("instance.lock"), "").unwrap();
+        super::copy_kept(root, to.path()).unwrap();
+        assert!(to.path().join("plugins/hello/main.lua").is_file());
+        assert!(to.path().join("settings.json").is_file());
+        assert!(!to.path().join("cache").exists());
+        assert!(!to.path().join("instance.lock").exists());
+    }
 }

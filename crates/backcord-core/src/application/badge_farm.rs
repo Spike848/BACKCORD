@@ -41,6 +41,9 @@ pub struct BadgeFarmState {
     /// Game Time kept running from before was looked for: it starts again
     /// on the first read after startup only, not on every Sync.
     pub resume_checked: bool,
+    /// Started over for another account while on: its badges are read
+    /// once Discord is online for it.
+    pub reload: bool,
 }
 
 impl BadgeFarmState {
@@ -287,20 +290,7 @@ impl Application {
                     )));
                     return vec![];
                 }
-                if self.state.voice.phase != voice::Phase::Connected {
-                    farm.alt = Some(AltNote::Ended(Some(
-                        "Join a voice channel of a server first.".to_owned(),
-                    )));
-                    return vec![];
-                }
-                let Some((guild, channel)) = self
-                    .state
-                    .voice
-                    .room
-                    .as_deref()
-                    .and_then(crate::discord::parse_room)
-                    .map(|(guild, channel)| (guild.to_owned(), channel.to_owned()))
-                else {
+                let Some((guild, channel)) = super::server_call(&self.state.voice) else {
                     farm.alt = Some(AltNote::Ended(Some(
                         "Join a voice channel of a server first.".to_owned(),
                     )));
@@ -365,6 +355,23 @@ impl Application {
             farm.blank = None;
         }
         still
+    }
+
+    /// After a start over with BadgeFarmer on: the new account's badges
+    /// are read, once Discord is online for it, as turning it on does.
+    #[cfg(feature = "discord")]
+    pub(super) fn badge_farm_reload(&mut self) -> Vec<Effect> {
+        let farm = &mut self.state.badge_farm;
+        if !self.state.discord_online || !farm.on || !std::mem::take(&mut farm.reload) {
+            return vec![];
+        }
+        farm.loading = !self.state.preview;
+        if self.state.preview {
+            return vec![];
+        }
+        let mut effects = ask(FarmAsk::Load);
+        effects.push(Effect::ListSavedAccounts);
+        effects
     }
 
     fn badge_farm_save(&self) -> Vec<Effect> {

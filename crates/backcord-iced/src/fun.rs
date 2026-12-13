@@ -33,16 +33,54 @@ pub enum Event {
 /// What the fun plug-ins keep while BACKCORD runs.
 #[derive(Default)]
 pub struct Fun {
-    /// The conversation whose messages were last looked at, and its newest
-    /// message then.
-    room: String,
-    newest: String,
+    /// The open conversation's messages last looked at.
+    seen: Seen,
     /// Keyboard Sounds' clicks so far, each a little different, and how
     /// long the text being written was at the last.
     clicks: u32,
     typed_chars: usize,
-    /// Chinese Whispers, while it runs, for this conversation.
-    pub whispering: Option<String>,
+}
+
+/// The open conversation's messages a plug-in last looked at: the
+/// conversation, and its newest message then.
+#[derive(Default)]
+pub struct Seen {
+    room: String,
+    newest: String,
+}
+
+/// The open conversation's messages come since `seen` last looked, at
+/// most ten, oldest first; `seen` moves on to the newest. Nothing is new
+/// in a conversation just opened, nor after a jump in the same one, where
+/// the newest seen is no longer loaded and those loaded are older ones,
+/// none of them just come.
+pub fn fresh_since<'s>(
+    seen: &mut Seen,
+    state: &'s backcord_core::application::AppState,
+) -> &'s [std::sync::Arc<backcord_core::chat::ChatMessage>] {
+    let Some(room) = state.selected.as_deref() else {
+        return &[];
+    };
+    let messages = state.messages.as_slice();
+    let Some(newest) = messages.last().map(|message| message.item.as_str()) else {
+        return &[];
+    };
+    if room != seen.room {
+        room.clone_into(&mut seen.room);
+        newest.clone_into(&mut seen.newest);
+        return &[];
+    }
+    if newest == seen.newest {
+        return &[];
+    }
+    let after = messages
+        .iter()
+        .rposition(|message| message.item == seen.newest);
+    newest.clone_into(&mut seen.newest);
+    match after {
+        Some(at) => &messages[(at + 1).max(messages.len().saturating_sub(10))..],
+        None => &[],
+    }
 }
 
 /// Husk's emoji unless one is chosen.
@@ -83,7 +121,7 @@ pub fn whispers_asked(text: &str) -> Option<&str> {
 /// text rewritten as its command asks, or Chinese Whispers started,
 /// returning what waits for it (the result comes back into the composer,
 /// to read before sending).
-pub fn rewrite(app: &mut App, text: &mut String) -> Option<Task<Message>> {
+pub fn rewrite(app: &App, text: &mut String) -> Option<Task<Message>> {
     let prefs = &app.layout.prefs;
     if !on(prefs.fun_commands) {
         return None;
@@ -101,7 +139,6 @@ pub fn rewrite(app: &mut App, text: &mut String) -> Option<Task<Message>> {
         };
         let home = crate::translate::sent_target(prefs);
         let said = said.to_owned();
-        app.fun.whispering = Some(room.clone());
         return Some(Task::perform(
             async move {
                 use backcord_core::backcord_discord::translate as service_api;
@@ -141,7 +178,6 @@ pub fn sign(app: &App, text: &mut String) {
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Whispered(room, result) => {
-            app.fun.whispering = None;
             if app.client.state().selected.as_deref() != Some(room.as_str()) {
                 return Task::none();
             }
@@ -280,44 +316,11 @@ pub fn heard(app: &mut App) {
     if !(moyai || triggers || animalese) {
         return;
     }
-    let state = app.client.state();
-    let Some(room) = state.selected.clone() else {
-        return;
-    };
-    let Some(newest) = state.messages.last().map(|message| message.item.clone()) else {
-        return;
-    };
-    if room != app.fun.room {
-        app.fun.room = room;
-        app.fun.newest = newest;
-        return;
-    }
-    if newest == app.fun.newest {
-        return;
-    }
-    // The newest seen gone from the messages loaded: a jump to others
-    // in the same conversation, older ones, none of them just come.
-    if !state
-        .messages
+    let fresh: Vec<String> = fresh_since(&mut app.fun.seen, app.client.state())
         .iter()
-        .rev()
-        .any(|message| message.item == app.fun.newest)
-    {
-        app.fun.newest = newest;
-        return;
-    }
-    // Those after the newest seen, at most a few, oldest first.
-    let mut fresh: Vec<String> = state
-        .messages
-        .iter()
-        .rev()
-        .take_while(|message| message.item != app.fun.newest)
-        .take(10)
         .filter(|message| !message.own && !message.deleted)
         .map(|message| message.body.clone())
         .collect();
-    fresh.reverse();
-    app.fun.newest = newest;
     let words = prefs.sound_trigger_words.clone().unwrap_or_default();
     let mut boom = false;
     let mut chime = false;
@@ -600,6 +603,49 @@ pub fn overlays<'a>(app: &'a App) -> Vec<Element<'a, Message>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_messages_just_come_are_fresh_and_not_those_a_jump_loads() {
+        use backcord_core::{application::AppState, chat::ChatMessage};
+        use std::sync::Arc;
+        let loaded = |items: &[&str]| -> Arc<Vec<Arc<ChatMessage>>> {
+            Arc::new(
+                items
+                    .iter()
+                    .map(|item| {
+                        Arc::new(ChatMessage {
+                            item: (*item).into(),
+                            ..Default::default()
+                        })
+                    })
+                    .collect(),
+            )
+        };
+        let items = |fresh: &[Arc<ChatMessage>]| -> Vec<String> {
+            fresh.iter().map(|message| message.item.clone()).collect()
+        };
+        let mut state = AppState::default();
+        state.selected = Some("room".into());
+        state.messages = loaded(&["1", "2"]);
+        let mut seen = Seen::default();
+        assert!(fresh_since(&mut seen, &state).is_empty(), "just opened");
+        state.messages = loaded(&["1", "2", "3", "4"]);
+        assert_eq!(items(fresh_since(&mut seen, &state)), ["3", "4"]);
+        assert!(fresh_since(&mut seen, &state).is_empty(), "nothing more");
+        // A jump to older messages, then back to the present.
+        state.messages = loaded(&["a", "b"]);
+        assert!(fresh_since(&mut seen, &state).is_empty(), "older ones");
+        state.messages = loaded(&["1", "2", "3", "4"]);
+        assert!(fresh_since(&mut seen, &state).is_empty(), "back again");
+        // At most ten.
+        let many: Vec<String> = (5..25).map(|at| at.to_string()).collect();
+        let all: Vec<&str> = ["4"]
+            .into_iter()
+            .chain(many.iter().map(String::as_str))
+            .collect();
+        state.messages = loaded(&all);
+        assert_eq!(fresh_since(&mut seen, &state).len(), 10);
+    }
 
     #[test]
     fn keyboard_sounds_tell_the_key_from_the_text() {

@@ -45,13 +45,16 @@ pub enum Event {
 /// The message added to what's forwarded, as it's typed.
 #[derive(Default)]
 pub struct Forward {
-    note: String,
+    /// What's typed since the dialog opened or last sent; with nothing
+    /// typed, the core's note shows. So a forward that fails and opens the
+    /// dialog again shows the note it sent.
+    note: Option<String>,
 }
 
 /// Opens Forward To for several messages at once, in the timeline's order.
 pub fn start_many(app: &mut crate::app::App, items: Vec<String>) -> Task<Message> {
     app.client.dispatch(Action::StartForwardMany(items));
-    Task::batch([app.sync(), app.forward.open(app.client.state())])
+    Task::batch([app.sync(), app.forward.open()])
 }
 
 /// Forward shows on messages that can be forwarded: Matrix forwards only
@@ -67,18 +70,22 @@ pub fn allowed(state: &AppState) -> bool {
 
 impl Forward {
     /// The message added, as written so far.
-    pub fn note(&self) -> &str {
-        &self.note
+    pub fn note<'a>(&'a self, state: &'a AppState) -> &'a str {
+        self.note
+            .as_deref()
+            .or_else(|| {
+                state
+                    .forwarding
+                    .as_ref()
+                    .map(|forwarding| forwarding.note.as_str())
+            })
+            .unwrap_or_default()
     }
 
     /// The dialog opens: its note starts as the core's, and its search
     /// takes the keys.
-    pub fn open(&mut self, state: &AppState) -> Task<Message> {
-        self.note = state
-            .forwarding
-            .as_ref()
-            .map(|forwarding| forwarding.note.clone())
-            .unwrap_or_default();
+    pub fn open(&mut self) -> Task<Message> {
+        self.note = None;
         iced::widget::operation::focus(SEARCH)
     }
 
@@ -86,7 +93,7 @@ impl Forward {
         match event {
             Event::Search(query) => cx.dispatch(Action::SearchForward(query)),
             Event::Choose(id) => cx.dispatch(Action::ChooseForward(id)),
-            Event::Note(note) => self.note = note,
+            Event::Note(note) => self.note = Some(note),
             Event::Send => {
                 let chosen = cx
                     .state()
@@ -94,7 +101,8 @@ impl Forward {
                     .as_ref()
                     .is_some_and(|forwarding| !forwarding.chosen.is_empty());
                 if chosen {
-                    let note = std::mem::take(&mut self.note);
+                    let note = self.note(cx.state()).to_owned();
+                    self.note = None;
                     cx.dispatch(Action::Forward(note));
                 }
             }
@@ -110,7 +118,7 @@ impl Forward {
 /// The dialog over the dimmed window, while the core is forwarding.
 pub fn view<'a>(forward: &'a Forward, cx: Ctx<'a>) -> Option<Element<'a, Message>> {
     View {
-        s: &forward.note,
+        s: forward.note(cx.state),
         cx,
     }
     .view()
@@ -119,7 +127,7 @@ pub fn view<'a>(forward: &'a Forward, cx: Ctx<'a>) -> Option<Element<'a, Message
 /// The note typed and what the dialog reads, as its parts draw them.
 #[derive(Clone, Copy)]
 struct View<'a> {
-    s: &'a String,
+    s: &'a str,
     cx: Ctx<'a>,
 }
 
@@ -195,8 +203,10 @@ impl<'a> View<'a> {
             } else if !forwarding.query.is_empty() {
                 backcord_iced_kit::i18n::tr("No conversations match.")
             } else {
-                "There's nowhere to forward to yet. BACKCORD forwards Matrix messages only \
-                 into encrypted conversations."
+                backcord_iced_kit::i18n::tr(
+                    "There's nowhere to forward to yet. BACKCORD forwards Matrix messages only \
+                     into encrypted conversations.",
+                )
             };
             list = list.push(container(text(empty).size(14).color(theme.secondary)).padding(8));
         }

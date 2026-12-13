@@ -14,7 +14,6 @@ use std::{
         Mutex, RwLock,
         atomic::{AtomicBool, Ordering},
     },
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use serde_json::Value;
@@ -63,16 +62,10 @@ type Hears = fn(&str, &Value);
 /// The last messages counted, so one heard twice counts once.
 static COUNTED: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis() as u64)
-}
-
 /// Sets what Surveillance watches; none turns it off and forgets what it saw.
 pub fn set(watch: Option<Watch>) {
     if watch.is_none() {
-        SEEN.lock().unwrap_or_else(|p| p.into_inner()).clear();
+        clear();
     }
     *WATCH.write().unwrap_or_else(|p| p.into_inner()) = watch;
 }
@@ -134,7 +127,7 @@ pub fn note(name: &str, data: &Value, me: &str) {
     }
     let watch = WATCH.read().unwrap_or_else(|p| p.into_inner()).clone();
     if let Some(watch) = watch
-        && let Some(seen) = observe(&watch, name, data, now())
+        && let Some(seen) = observe(&watch, name, data, crate::service::now_ms())
     {
         let mut kept = SEEN.lock().unwrap_or_else(|p| p.into_inner());
         kept.push_back(seen);
@@ -196,6 +189,9 @@ pub fn observe(watch: &Watch, name: &str, data: &Value, at: u64) -> Option<Seen>
         }
     };
     match name {
+        // Discord also sends a whole MESSAGE_UPDATE for a link's embed or a
+        // pin, which aren't edits: an edit has its time.
+        "MESSAGE_UPDATE" if !data["edited_timestamp"].is_string() => None,
         "MESSAGE_CREATE" | "MESSAGE_UPDATE" => {
             let user = text(data, &["author", "id"]);
             if user.is_empty() || !(person(user) || in_server) {
@@ -321,6 +317,21 @@ mod tests {
         assert!(observe(&watch(), "MESSAGE_CREATE", &stranger, 7).is_none());
         let in_server = json!({ "author": { "id": "2" }, "guild_id": "9", "content": "x" });
         assert!(observe(&watch(), "MESSAGE_CREATE", &in_server, 7).is_some());
+    }
+
+    #[test]
+    fn only_an_update_with_an_edit_time_is_an_edit() {
+        let mut message = json!({
+            "author": { "id": "1", "username": "ann" },
+            "channel_id": "6",
+            "content": "a link",
+            "edited_timestamp": null
+        });
+        // A link's embed, or a pin.
+        assert!(observe(&watch(), "MESSAGE_UPDATE", &message, 7).is_none());
+        message["edited_timestamp"] = json!("2026-12-13T00:00:00+00:00");
+        let seen = observe(&watch(), "MESSAGE_UPDATE", &message, 7).expect("an edit");
+        assert_eq!(seen.what, "edited a message");
     }
 
     #[test]

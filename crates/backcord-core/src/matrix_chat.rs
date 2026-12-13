@@ -1646,13 +1646,7 @@ async fn attach(
 
 /// The media source and display name of an item's attachment.
 fn attachment_source(item: &EventTimelineItem) -> Option<(MediaSource, String)> {
-    let TimelineItemContent::MsgLike(content) = item.content() else {
-        return None;
-    };
-    let MsgLikeKind::Message(message) = &content.kind else {
-        return None;
-    };
-    match message.msgtype() {
+    match message_type(item)? {
         MessageType::Image(content) => Some((content.source.clone(), content.filename().into())),
         MessageType::File(content) => Some((content.source.clone(), content.filename().into())),
         MessageType::Video(content) => Some((content.source.clone(), content.filename().into())),
@@ -1663,16 +1657,43 @@ fn attachment_source(item: &EventTimelineItem) -> Option<(MediaSource, String)> 
 
 /// The full-size source of an item's image.
 fn image_source(item: &EventTimelineItem) -> Option<MediaSource> {
+    match message_type(item)? {
+        MessageType::Image(content) => Some(content.source.clone()),
+        _ => None,
+    }
+}
+
+/// A file, video or recording's caption, file name and size in bytes.
+fn file_parts(kind: &MessageType) -> Option<(Option<&str>, &str, Option<UInt>)> {
+    Some(match kind {
+        MessageType::File(content) => (
+            content.caption(),
+            content.filename(),
+            content.info.as_ref().and_then(|info| info.size),
+        ),
+        MessageType::Video(content) => (
+            content.caption(),
+            content.filename(),
+            content.info.as_ref().and_then(|info| info.size),
+        ),
+        MessageType::Audio(content) => (
+            content.caption(),
+            content.filename(),
+            content.info.as_ref().and_then(|info| info.size),
+        ),
+        _ => return None,
+    })
+}
+
+/// What kind of message an item is, when it's a message.
+fn message_type(item: &EventTimelineItem) -> Option<&MessageType> {
     let TimelineItemContent::MsgLike(content) = item.content() else {
         return None;
     };
     let MsgLikeKind::Message(message) = &content.kind else {
         return None;
     };
-    match message.msgtype() {
-        MessageType::Image(content) => Some(content.source.clone()),
-        _ => None,
-    }
+    Some(message.msgtype())
 }
 
 /// Downloads an item's image and decodes it for the viewer, in the open
@@ -1995,57 +2016,13 @@ async fn publish_timeline(
                             description: None,
                         }];
                     }
-                    MessageType::File(content) => {
-                        message.body = content.caption().unwrap_or_default().into();
+                    MessageType::File(_) | MessageType::Video(_) | MessageType::Audio(_) => {
+                        // Files, videos and recordings all show as a file.
+                        let (caption, name, size) = file_parts(text.msgtype()).unwrap_or_default();
+                        message.body = caption.unwrap_or_default().into();
                         message.attachments = vec![Attachment {
-                            name: content.filename().into(),
-                            size: content
-                                .info
-                                .as_ref()
-                                .and_then(|info| info.size)
-                                .map(u64::from),
-                            image: false,
-                            dimensions: None,
-                            preview: None,
-                            preview_failed: false,
-                            placement: Placement::Message,
-                            gif: None,
-                            url: None,
-                            spoiler: false,
-                            video: false,
-                            description: None,
-                        }];
-                    }
-                    MessageType::Video(content) => {
-                        message.body = content.caption().unwrap_or_default().into();
-                        message.attachments = vec![Attachment {
-                            name: content.filename().into(),
-                            size: content
-                                .info
-                                .as_ref()
-                                .and_then(|info| info.size)
-                                .map(u64::from),
-                            image: false,
-                            dimensions: None,
-                            preview: None,
-                            preview_failed: false,
-                            placement: Placement::Message,
-                            gif: None,
-                            url: None,
-                            spoiler: false,
-                            video: false,
-                            description: None,
-                        }];
-                    }
-                    MessageType::Audio(content) => {
-                        message.body = content.caption().unwrap_or_default().into();
-                        message.attachments = vec![Attachment {
-                            name: content.filename().into(),
-                            size: content
-                                .info
-                                .as_ref()
-                                .and_then(|info| info.size)
-                                .map(u64::from),
+                            name: name.into(),
+                            size: size.map(u64::from),
                             image: false,
                             dimensions: None,
                             preview: None,

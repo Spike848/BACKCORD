@@ -143,7 +143,7 @@ pub fn gate(app: &mut App, target: Target, passed: Passed) -> Option<Task<Messag
             }
             (edit.room.clone(), written)
         }
-        Target::Forward => (String::new(), app.forward.note().to_owned()),
+        Target::Forward => (String::new(), app.forward.note(state).to_owned()),
         Target::Schedule => {
             let dialog = state.scheduled.dialog.as_ref()?;
             (dialog.room.clone(), dialog.text.clone())

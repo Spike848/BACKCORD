@@ -168,15 +168,10 @@ impl<'a, M> Piece<'a, M> {
         for span in &spans {
             span.text.hash(&mut hasher);
             span.color.map(|color| color.into_rgba8()).hash(&mut hasher);
-            span.font
-                .map(|font| {
-                    (
-                        font.weight as u8,
-                        font.style as u8,
-                        font.family == Font::MONOSPACE.family,
-                    )
-                })
-                .hash(&mut hasher);
+            // The whole font, family too: a name style's font loaded later
+            // doesn't move the font system's version on.
+            span.font.hash(&mut hasher);
+            span.size.map(|size| size.0.to_bits()).hash(&mut hasher);
         }
         Self {
             on_link,

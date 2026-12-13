@@ -19,6 +19,7 @@ use super::{member_lists::MemberLists, tracker::Tracker};
 use crate::{
     api::Api,
     botlogin::{intent, intents_for},
+    event::Event,
     gateway::Gateway,
     member_list::ROWS,
     ready::{Access, Server},
@@ -131,6 +132,61 @@ impl BotMembers {
         self.whole = true;
         let (guild, channel, readers) = lists.showing()?;
         Some(self.lay_out(tracker, lists, &guild, &channel, &readers))
+    }
+
+    /// Keeps the members fetched current with the gateway's member and
+    /// presence events, as the list a view lays out again comes from them:
+    /// without, each view brought back the first fetch's statuses and left
+    /// out who joined since.
+    pub(super) fn note(&mut self, event: &Event, data: &Value) {
+        if !self.whole || data["guild_id"].as_str() != self.guild.as_deref() {
+            return;
+        }
+        let Some(user) = data["user"]["id"].as_str() else {
+            return;
+        };
+        let at = self
+            .members
+            .iter()
+            .position(|member| member["user"]["id"].as_str() == Some(user));
+        match event {
+            Event::PresenceUpdate => {
+                self.presences.insert(user.to_owned(), data.clone());
+            }
+            Event::GuildMemberUpdate => match at {
+                Some(at) => self.members[at] = data.clone(),
+                None if self.members.len() < MOST || self.around(user) => {
+                    self.members.push(data.clone());
+                }
+                None => {}
+            },
+            Event::GuildMemberRemove => {
+                if let Some(at) = at {
+                    self.members.remove(at);
+                }
+                self.presences.remove(user);
+            }
+            _ => {}
+        }
+    }
+
+    /// Discord held back the gateway request for the list (RATE_LIMITED
+    /// with its nonce): the members come over HTTP at once, rather than
+    /// after the next view past [`UNANSWERED`].
+    pub(super) fn rate_limited(
+        &mut self,
+        data: &Value,
+        api: &Arc<Api>,
+        answers: &mpsc::UnboundedSender<Value>,
+    ) {
+        if data["meta"]["nonce"] != NONCE || self.whole {
+            return;
+        }
+        let Some(guild) = self.guild.clone() else {
+            return;
+        };
+        self.asked = Some(Instant::now());
+        tokio::spawn(over_http(api.clone(), guild, answers.clone()));
     }
 
     fn around(&self, user: &str) -> bool {

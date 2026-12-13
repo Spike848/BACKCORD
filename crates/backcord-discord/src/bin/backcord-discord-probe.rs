@@ -262,7 +262,19 @@ fn save_recordings(recorder: &Recorder, names: &HashMap<u64, String>) -> Result<
     fs::create_dir_all(RECORDINGS)?;
     for (user, samples) in audio.iter() {
         let label = names.get(user).cloned().unwrap_or_else(|| user.to_string());
-        let path = Path::new(RECORDINGS).join(format!("{label}.wav"));
+        // A display name may hold a path's separators: the file's name keeps
+        // only what's safe in one.
+        let safe: String = label
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let path = Path::new(RECORDINGS).join(format!("{user}-{safe}.wav"));
         write_wav(&path, samples)?;
         let seconds = samples.len() as f64 / f64::from(SAMPLE_RATE) / f64::from(CHANNELS);
         let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);

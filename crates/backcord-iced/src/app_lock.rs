@@ -112,8 +112,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             if backcord_core::security::lock_matches(&app.lock.typed, &kept) {
                 app.lock.locked = false;
                 app.lock.typed.clear();
-                crate::away::LAST_USE
-                    .store(crate::away::now_ms(), std::sync::atomic::Ordering::Relaxed);
+                crate::away::LAST_USE.store(
+                    backcord_core::clock::now_ms(),
+                    std::sync::atomic::Ordering::Relaxed,
+                );
                 return Task::batch([app.sync(), crate::composer::refocus(app)]);
             }
             app.lock.wrong = true;
@@ -125,7 +127,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 return Task::none();
             };
             let quiet =
-                Duration::from_millis(crate::away::now_ms().saturating_sub(
+                Duration::from_millis(backcord_core::clock::now_ms().saturating_sub(
                     crate::away::LAST_USE.load(std::sync::atomic::Ordering::Relaxed),
                 ));
             if app.lock.locked || quiet < after {

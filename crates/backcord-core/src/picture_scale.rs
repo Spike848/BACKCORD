@@ -725,7 +725,7 @@ mod tests {
             strides: [texture.0, texture.0 / 2, texture.0 / 2],
         };
         let mut got = vec![0u8; wanted.len()];
-        planes.to_rgba_as(&mut vec![], &mut got, drawn.0, drawn.1, colours);
+        planes.to_rgba_as(&mut got, drawn.0, drawn.1, colours);
         let worst = got
             .iter()
             .zip(&wanted)

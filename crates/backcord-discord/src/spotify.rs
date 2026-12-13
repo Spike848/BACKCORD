@@ -10,7 +10,7 @@
 
 use std::{
     sync::{Arc, Mutex},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 use futures_util::{SinkExt, StreamExt};
@@ -29,7 +29,9 @@ use tokio_tungstenite::{
 
 use crate::{
     api::{self, Api, Refused},
-    client, websocket,
+    client,
+    service::now_ms,
+    websocket,
 };
 
 type Activity = Option<Arc<Value>>;
@@ -877,12 +879,6 @@ async fn body(response: Response) -> Value {
         Ok(body) => serde_json::from_slice(&body).unwrap_or_default(),
         Err(_) => Value::Null,
     }
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis() as u64)
 }
 
 /// Reconnecting's waits, as Discord's client grows them: half a second at

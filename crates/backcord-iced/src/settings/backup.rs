@@ -98,6 +98,10 @@ const PICTURES: [(&str, &str); 2] = [
 /// Whether `name` is a secret's key: a backup never holds one.
 pub fn secret(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
+    // Secret Guard's own switches and lists hold no secret.
+    if name.starts_with("secret_guard") {
+        return false;
+    }
     SECRET_WORDS.iter().any(|word| name.contains(word))
 }
 
@@ -738,6 +742,15 @@ pub fn view<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Secret Guard's settings carry the word but no secret, so a backup
+    /// keeps them.
+    #[test]
+    fn secret_guard_settings_go_in_a_backup() {
+        assert!(!secret("secret_guard"));
+        assert!(!secret("secret_guard_patterns"));
+        assert!(secret("client_secret"));
+    }
 
     fn layout_in(root: &Path, layout: &Value) {
         std::fs::write(root.join(layout::LAYOUT), layout.to_string()).expect("the layout");

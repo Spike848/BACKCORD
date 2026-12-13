@@ -5,7 +5,7 @@
 //! keys are recorded is the core's (`backcord_core::keybinds`); the root
 //! watches them (`crate::keybinds`).
 
-use backcord_core::keybinds::{Action, Binding, Key, Recorder, Shortcut};
+use backcord_core::keybinds::{Action, Binding, Key, Recorder};
 use iced::{
     Alignment, Element, Length,
     keyboard::{self, Key as Pressed, Location, key},
@@ -74,7 +74,7 @@ impl Settings {
         self.record
             .as_ref()
             .filter(|recording| recording.target == target)
-            .map(|recording| recording.recorder.shown())
+            .map(|recording| shown_keys(&recording.recorder.shown()))
     }
 
     /// Whether a keybind is being recorded, while keybinds rest.
@@ -235,7 +235,7 @@ impl<'a> Page<'a> {
         let keys = binding
             .keys
             .as_ref()
-            .map(Shortcut::name)
+            .map(|keys| shown_keys(&keys.name()))
             .unwrap_or_default();
         let empty = keys.is_empty();
         let keys = column![
@@ -398,13 +398,33 @@ fn mouse(button: iced::mouse::Button, pressed: bool) -> Option<Message> {
     })))
 }
 
+/// Keys' names as kept ("Left Ctrl + M"), with their sides in the
+/// window's language.
+pub fn shown_keys(name: &str) -> String {
+    name.split(" + ")
+        .map(|key| {
+            ["Left ", "Right ", "Numpad "]
+                .into_iter()
+                .find_map(|side| {
+                    key.strip_prefix(side)
+                        .map(|rest| format!("{}{rest}", backcord_iced_kit::i18n::tr(side)))
+                })
+                .unwrap_or_else(|| key.to_owned())
+        })
+        .collect::<Vec<_>>()
+        .join(" + ")
+}
+
 /// A key's name as Settings shows it, as the root crate's push to talk
 /// names it: "V", "Right Ctrl", "Numpad 1".
 fn key_name(key: &Pressed, physical: key::Physical, location: Location) -> String {
+    // Kept in English, which the core shortens ("Left Ctrl + M" to
+    // "Ctrl + M") and which stays right in any language: [`shown_keys`]
+    // translates it where it shows.
     let side = match location {
-        Location::Left => backcord_iced_kit::i18n::tr("Left "),
-        Location::Right => backcord_iced_kit::i18n::tr("Right "),
-        Location::Numpad => backcord_iced_kit::i18n::tr("Numpad "),
+        Location::Left => "Left ",
+        Location::Right => "Right ",
+        Location::Numpad => "Numpad ",
         Location::Standard => "",
     };
     match key {
@@ -479,5 +499,19 @@ fn trigger(key: &Pressed, location: Location) -> Option<String> {
             }
         },
         Pressed::Unidentified => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Keys are kept in English, which the core can shorten, and shown
+    /// with their sides translated (English in tests).
+    #[test]
+    fn keys_are_kept_in_english_and_shown_translated() {
+        assert_eq!(shown_keys("Left Ctrl + M"), "Left Ctrl + M");
+        assert_eq!(shown_keys("Numpad 1"), "Numpad 1");
+        assert_eq!(shown_keys(""), "");
     }
 }

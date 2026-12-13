@@ -25,6 +25,9 @@ const FLOOR: f32 = 0.05;
 /// Someone counts as speaking for this long after their last loud frame,
 /// so the others don't come up between their words.
 const HOLD: Duration = Duration::from_millis(600);
+/// How long a voice not heard keeps its gain: Discord sends nothing while
+/// someone's silent, and their next words start where the last left off.
+const FORGET: Duration = Duration::from_secs(5);
 /// How far a voice's gain moves in a frame: down fast, up slowly.
 const DOWN: f32 = 0.12;
 const UP: f32 = 0.03;
@@ -68,8 +71,8 @@ pub fn target(own: u8, top: u8, step: f32) -> f32 {
 pub struct Ducker {
     /// Who was loud last, and when.
     loud: HashMap<u64, Instant>,
-    /// The gains of those not at 1.
-    gains: HashMap<u64, f32>,
+    /// The gains of those not at 1, and when each was last heard.
+    gains: HashMap<u64, (f32, Instant)>,
 }
 
 impl Ducker {
@@ -95,21 +98,41 @@ impl Ducker {
             .retain(|_, at| now.saturating_duration_since(*at) < HOLD);
         let level = |user: &u64| levels.get(user).copied().unwrap_or(DEFAULT);
         let top = self.loud.keys().map(level).max();
-        self.gains.retain(|user, _| heard.contains(user));
-        let mut gains = Vec::new();
         for user in heard {
-            let wanted = top.map_or(1.0, |top| target(level(user), top, step));
-            let gain = self.gains.get(user).copied().unwrap_or(1.0);
+            if let Some((_, last)) = self.gains.get_mut(user) {
+                *last = now;
+            }
+        }
+        // Those silent a while, or gone, are forgotten.
+        self.gains
+            .retain(|_, (_, last)| now.saturating_duration_since(*last) < FORGET);
+        // Each heard, and each silent between their words, moves on.
+        let silent: Vec<u64> = self
+            .gains
+            .keys()
+            .filter(|user| !heard.contains(user))
+            .copied()
+            .collect();
+        let mut gains = Vec::new();
+        for (user, is_heard) in heard
+            .iter()
+            .map(|user| (*user, true))
+            .chain(silent.into_iter().map(|user| (user, false)))
+        {
+            let wanted = top.map_or(1.0, |top| target(level(&user), top, step));
+            let (gain, last) = self.gains.get(&user).copied().unwrap_or((1.0, now));
             let gain = if gain > wanted {
                 (gain - DOWN).max(wanted)
             } else {
                 (gain + UP).min(wanted)
             };
             if gain < 1.0 {
-                self.gains.insert(*user, gain);
-                gains.push((*user, gain));
+                self.gains.insert(user, (gain, last));
+                if is_heard {
+                    gains.push((user, gain));
+                }
             } else {
-                self.gains.remove(user);
+                self.gains.remove(&user);
             }
         }
         gains
@@ -173,14 +196,38 @@ mod tests {
             n += 1;
             assert!(n < 200, "it comes back");
         }
-        // Someone who left is forgotten.
+        // Someone who left is forgotten, after a while.
         ducker.frame_with(&[1, 2], &[1, 2], frame(n + 1), 0.2, &levels);
+        let later = frame(n + 2) + FORGET;
         assert!(
             ducker
-                .frame_with(&[1], &[1], frame(n + 2), 0.2, &levels)
+                .frame_with(&[1], &[1], later, 0.2, &levels)
                 .is_empty()
         );
         assert!(ducker.gains.is_empty());
+    }
+
+    #[test]
+    fn a_ducked_voice_keeps_its_gain_between_its_words() {
+        let levels = HashMap::from([(1, 8), (2, 4)]);
+        let mut ducker = Ducker::default();
+        let start = Instant::now();
+        let frame = |n: u32| start + Duration::from_millis(20) * n;
+        let mut last = vec![];
+        for n in 0..10 {
+            last = ducker.frame_with(&[1, 2], &[1, 2], frame(n), 0.2, &levels);
+        }
+        assert!((gain(&last, 2) - 0.2).abs() < 1e-6);
+        // A pause: Discord sends nothing for them, while the higher one
+        // goes on speaking.
+        for n in 10..20 {
+            ducker.frame_with(&[1], &[1], frame(n), 0.2, &levels);
+        }
+        let back = ducker.frame_with(&[1, 2], &[1, 2], frame(20), 0.2, &levels);
+        assert!(
+            (gain(&back, 2) - 0.2).abs() < 1e-6,
+            "their next words start low, not at full volume"
+        );
     }
 
     #[test]

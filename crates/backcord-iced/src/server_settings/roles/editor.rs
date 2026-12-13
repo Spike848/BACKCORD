@@ -733,7 +733,12 @@ impl<'a> View<'a> {
             );
         }
         side = side.push(form::buttons(buttons));
-        let typed = screen.roles.emoji.as_str();
+        let typed = screen
+            .roles
+            .emoji
+            .as_ref()
+            .filter(|(id, _)| *id == draft.id)
+            .map_or("", |(_, text)| text.as_str());
         let field = controls::field(
             theme,
             EMOJI,

@@ -48,6 +48,12 @@ pub fn learn(encoded: &str) {
     }
 }
 
+/// A new session's READY starts from none: its settings may not say, and
+/// another account's theme mustn't stay.
+pub fn forget() {
+    PRESET.store(-1, Ordering::Relaxed);
+}
+
 /// The account's gradient preset, if it has one.
 pub fn preset() -> Option<u32> {
     u32::try_from(PRESET.load(Ordering::Relaxed)).ok()

@@ -2669,8 +2669,21 @@ pub fn pdf_pages(bytes: Vec<u8>) -> Option<(Vec<Picture>, usize)> {
                 bg_color: hayro::vello_cpu::color::palette::css::WHITE,
             },
         );
-        let png = pixmap.into_png().ok()?;
-        drawn.push(decode_picture(&png, PDF_PAGE_WIDTH as u32 * 2, 8000)?);
+        let (w, h) = (u32::from(pixmap.width()), u32::from(pixmap.height()));
+        if w == 0 || h == 0 {
+            // A page that doesn't draw ends the preview; the pages before
+            // it still show.
+            break;
+        }
+        // The pixmap keeps premultiplied colour; pictures hold straight alpha.
+        let mut rgba = pixmap.data_as_u8_slice().to_vec();
+        unpremultiply(&mut rgba);
+        drawn.push(Picture {
+            width: w,
+            height: h,
+            rgba: Pixels::new(w, h, rgba),
+            animation: None,
+        });
     }
     (!drawn.is_empty()).then(|| (drawn, pages.len()))
 }
@@ -8409,12 +8422,9 @@ pub enum Event {
 }
 
 pub fn sort_members(members: &mut [ChatMember]) {
-    members.sort_by(|a, b| {
-        a.role
-            .cmp(&b.role)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    // Each name is lowered once, not again on every comparison.
+    members
+        .sort_by_cached_key(|member| (member.role, member.name.to_lowercase(), member.id.clone()));
 }
 
 /// Decode an image with dimension and allocation limits, then shrink it for the timeline.
@@ -8538,25 +8548,35 @@ fn shrunk(picture: image::DynamicImage, width: u32, height: u32) -> image::RgbaI
         return picture.thumbnail(width, height).into_rgba8();
     }
     let mut rgba = picture.into_rgba8();
-    for pixel in rgba.pixels_mut() {
-        let alpha = u16::from(pixel[3]);
-        for channel in 0..3 {
-            pixel[channel] = ((u16::from(pixel[channel]) * alpha + 127) / 255) as u8;
-        }
-    }
+    premultiply(&mut rgba);
     let mut small = image::DynamicImage::ImageRgba8(rgba)
         .thumbnail(width, height)
         .into_rgba8();
-    for pixel in small.pixels_mut() {
+    unpremultiply(&mut small);
+    small
+}
+
+/// Multiplies each RGBA pixel's colour by its alpha.
+fn premultiply(rgba: &mut [u8]) {
+    for pixel in rgba.chunks_exact_mut(4) {
         let alpha = u16::from(pixel[3]);
-        for channel in 0..3 {
-            pixel[channel] = match alpha {
+        for channel in &mut pixel[..3] {
+            *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
+        }
+    }
+}
+
+/// Divides each premultiplied RGBA pixel's colour by its alpha again.
+fn unpremultiply(rgba: &mut [u8]) {
+    for pixel in rgba.chunks_exact_mut(4) {
+        let alpha = u16::from(pixel[3]);
+        for channel in &mut pixel[..3] {
+            *channel = match alpha {
                 0 => 0,
-                _ => ((u16::from(pixel[channel]) * 255 + alpha / 2) / alpha).min(255) as u8,
+                _ => ((u16::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8,
             };
         }
     }
-    small
 }
 
 /// An SVG drawn to fit `width` by `height`, keeping its shape. Only for Discord's
@@ -8821,13 +8841,17 @@ fn image_frames<'a>(
     }
 }
 
-/// A frame as RGBA at `width` by `height`, which it's no smaller than.
-fn shrink(frame: image::RgbaImage, width: u32, height: u32) -> Vec<u8> {
+/// A frame as RGBA at `width` by `height`, which it's no smaller than,
+/// averaged premultiplied as [`shrunk`] does so its see-through edges
+/// keep no dark rim.
+fn shrink(mut frame: image::RgbaImage, width: u32, height: u32) -> Vec<u8> {
     if frame.dimensions() == (width, height) {
-        frame.into_raw()
-    } else {
-        image::imageops::thumbnail(&frame, width, height).into_raw()
+        return frame.into_raw();
     }
+    premultiply(&mut frame);
+    let mut small = image::imageops::thumbnail(&frame, width, height);
+    unpremultiply(&mut small);
+    small.into_raw()
 }
 
 /// `width` by `height` shrunk to fit `max_width` by `max_height`, never
@@ -8883,10 +8907,29 @@ pub fn reply_snippet(markdown: &str, mut emoji: Vec<CustomEmoji>) -> (String, Ve
 /// Hands `each` the text of a Markdown body's first line, piece by piece,
 /// and whether the piece is code.
 fn first_line(markdown: &str, mut each: impl FnMut(&str, bool)) {
-    use pulldown_cmark::{Event, Parser, TagEnd};
+    use pulldown_cmark::{Event, Parser, Tag, TagEnd};
     let mut any = false;
+    let mut in_code_block = false;
     for event in Parser::new(markdown) {
         match event {
+            Event::Start(Tag::CodeBlock(_)) => in_code_block = true,
+            Event::End(TagEnd::CodeBlock) => in_code_block = false,
+            _ => {}
+        }
+        match event {
+            // A code block's text comes whole, newlines and all: only up to
+            // its first newline is its first line.
+            Event::Text(part) if in_code_block => {
+                let (line, more) = match part.split_once('\n') {
+                    Some((line, _)) => (line, true),
+                    None => (&*part, false),
+                };
+                any |= !line.is_empty();
+                each(line, false);
+                if more && any {
+                    break;
+                }
+            }
             Event::Text(part) => {
                 any |= !part.is_empty();
                 each(&part, false);
@@ -8895,7 +8938,18 @@ fn first_line(markdown: &str, mut each: impl FnMut(&str, bool)) {
                 any |= !part.is_empty();
                 each(&part, true);
             }
-            Event::SoftBreak | Event::HardBreak | Event::End(TagEnd::Paragraph) if any => break,
+            // Each block ends the line: a heading, a list item (or the
+            // list nested in it) and a code block as much as a paragraph.
+            Event::SoftBreak
+            | Event::HardBreak
+            | Event::End(
+                TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::Item | TagEnd::CodeBlock,
+            )
+            | Event::Start(Tag::Item)
+                if any =>
+            {
+                break;
+            }
             _ => {}
         }
     }
@@ -9864,6 +9918,12 @@ mod tests {
         );
         assert_eq!(plain_snippet("plain"), "plain");
         assert_eq!(plain_snippet(""), "");
+        // Blocks don't run together: a heading, list items and a code block
+        // end the line as a paragraph does.
+        assert_eq!(plain_snippet("# Hello\nworld"), "Hello");
+        assert_eq!(plain_snippet("- one\n- two"), "one");
+        assert_eq!(plain_snippet("- one\n  - inner"), "one");
+        assert_eq!(plain_snippet("```\nfirst\nsecond\n```"), "first");
     }
 }
 

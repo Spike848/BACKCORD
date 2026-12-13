@@ -189,7 +189,21 @@ impl Media {
             &other.large_text,
         )
     }
+
+    /// Whether `other`, the same thing playing, started again or was
+    /// skipped through since this was shown: its times then change.
+    fn moved(&self, other: &Media) -> bool {
+        match (self.start, other.start) {
+            (Some(shown), Some(now)) => shown.abs_diff(now) > SAME_PLAY_MS,
+            (shown, now) => shown.is_some() != now.is_some(),
+        }
+    }
 }
+
+/// How far a source's start may move between two polls of the same play:
+/// stats.fm gives it to the minute, and the rest as often as they report
+/// their position. Past it, the item played again or was skipped through.
+const SAME_PLAY_MS: u64 = 65_000;
 
 fn text(value: &Value) -> Option<String> {
     let text = value.as_str()?.trim();
@@ -627,7 +641,7 @@ async fn follow(
                 Some((media, source)) => {
                     let same = last
                         .as_ref()
-                        .is_some_and(|(shown, _, _)| shown.same(&media));
+                        .is_some_and(|(shown, _, _)| shown.same(&media) && !shown.moved(&media));
                     if same {
                         if let Some((_, _, from)) = last.as_mut() {
                             from.clone_from(source);
@@ -824,6 +838,21 @@ mod tests {
             "another source out of reach keeps nothing"
         );
         assert!(!stays(&cloud, &[]));
+    }
+
+    #[test]
+    fn playing_again_or_skipping_through_moves_the_times() {
+        let answer = |position: u64| {
+            json!([{"UserName": "me", "PlayState": {"PositionTicks": position * 10_000},
+                "NowPlayingItem": {"Name": "Song", "Type": "Audio", "RunTimeTicks": 1_800_000_000u64}}])
+        };
+        let shown = jellyfin_now(&answer(170_000), "me", 1_000_000).expect("the song");
+        // A poll later, the same play.
+        let later = jellyfin_now(&answer(175_000), "me", 1_005_000).expect("the song");
+        assert!(shown.same(&later) && !shown.moved(&later));
+        // Repeat one: the song starts over.
+        let again = jellyfin_now(&answer(2_000), "me", 1_012_000).expect("the song");
+        assert!(shown.same(&again) && shown.moved(&again));
     }
 
     #[test]

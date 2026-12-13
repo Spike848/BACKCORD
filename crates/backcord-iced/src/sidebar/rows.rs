@@ -391,8 +391,6 @@ pub struct SideHeader {
     pub banner: Option<String>,
     /// This account may invite people to it, from the header's button.
     pub invite: bool,
-    /// How many boosts it has, while its owner shows the progress bar.
-    pub boosts: Option<u32>,
     /// How many scheduled events it has, while the events row shows: while
     /// it has some, or this account may schedule one, as Discord's.
     pub events: Option<usize>,
@@ -425,7 +423,6 @@ pub fn side_header(app: &Application) -> SideHeader {
                     tier: server.premium_tier,
                     banner: server.banner.clone(),
                     invite: choices.contains(&MenuChoice::Invite),
-                    boosts: server.boosts,
                     events: (!server.events.is_empty() || app.may(id, Permission::CreateEvents))
                         .then_some(server.events.len()),
                     channels_roles: choices.contains(&MenuChoice::ChannelsRoles),

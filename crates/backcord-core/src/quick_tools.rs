@@ -184,7 +184,7 @@ fn time_at(rest: &str) -> Option<(usize, u32, u32)> {
             };
         }
         // A bare number is no time; one with minutes is, on a 24-hour clock.
-        None if digits == 0 || at == digits => return None,
+        None if at == digits => return None,
         None if hour > 23 => return None,
         None => {}
     }

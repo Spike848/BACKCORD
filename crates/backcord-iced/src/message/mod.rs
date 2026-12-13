@@ -156,6 +156,14 @@ pub fn reveal_key(item: &str, index: usize) -> String {
     format!("{item}/a{index}")
 }
 
+/// What `revealed` holds for a message shown though `cover` (`cw` for
+/// Content Warning, `shield` for Mass Mention Shield) hides it: each
+/// cover has its own, so showing one leaves the others, Stream Proof's
+/// too, in place.
+pub fn cover_key(item: &str, cover: &str) -> String {
+    format!("{item}/{cover}")
+}
+
 /// Row `index`'s message, beside its gutter.
 pub fn message_content<'a>(
     ctx: crate::ctx::Ctx<'a>,
@@ -188,6 +196,7 @@ pub fn message_content<'a>(
             message,
             look,
             "Hidden by Stream Proof. Click to show it.",
+            crate::stream_proof::reveal_key(&message.item),
         );
     }
     // Content Warning: covered while it says one of the words chosen.
@@ -198,7 +207,7 @@ pub fn message_content<'a>(
             .lanes
             .timeline
             .revealed
-            .contains(&crate::stream_proof::reveal_key(&message.item))
+            .contains(&cover_key(&message.item, "cw"))
     {
         return veiled_row(
             ctx,
@@ -206,6 +215,7 @@ pub fn message_content<'a>(
             message,
             look,
             "Hidden by Content Warning. Click to show it.",
+            cover_key(&message.item, "cw"),
         );
     }
     // Collapse Repeated Messages: one faded line until clicked.
@@ -218,7 +228,7 @@ pub fn message_content<'a>(
             .lanes
             .timeline
             .revealed
-            .contains(&crate::stream_proof::reveal_key(&message.item))
+            .contains(&cover_key(&message.item, "shield"))
     {
         return veiled_row(
             ctx,
@@ -226,6 +236,7 @@ pub fn message_content<'a>(
             message,
             look,
             "Hidden by Mass Mention Shield. Click to show it.",
+            cover_key(&message.item, "shield"),
         );
     }
     let theme = ctx.look.theme;
@@ -660,13 +671,15 @@ pub fn message_content<'a>(
 /// A message from someone this account blocked, as Discord shows it
 /// until asked: "Blocked user" by a blank face, and "Blocked message."
 /// with Show it.
-/// A message Stream Proof hides: who wrote it, and Show it.
+/// A message Stream Proof, Content Warning or Mass Mention Shield hides:
+/// who wrote it, and Show it, which puts `key` in `revealed`.
 fn veiled_row<'a>(
     ctx: crate::ctx::Ctx<'a>,
     index: usize,
     message: &'a ChatMessage,
     look: &'a RowLook,
     tip: &'static str,
+    key: String,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let size = text_size(ctx);
@@ -706,9 +719,7 @@ fn veiled_row<'a>(
     )
     .padding(0)
     .width(Length::Fill)
-    .on_press(Message::Timeline(crate::timeline::Event::ShowStreamProof(
-        look.item.clone(),
-    )))
+    .on_press(Message::Timeline(crate::timeline::Event::Uncover(key)))
     .style(|_, _| button::Style::default());
     let veil = iced::widget::tooltip(
         veil,
@@ -1136,7 +1147,9 @@ fn used_line<'a>(
     let mut line = row![
         ctx.face(Face::new(used.avatar.as_deref(), &used.user, HEADER_AVATAR)),
         user,
-        text("used").size(14).color(theme.muted),
+        text(backcord_iced_kit::i18n::tr("used"))
+            .size(14)
+            .color(theme.muted),
         command,
     ]
     .spacing(4)

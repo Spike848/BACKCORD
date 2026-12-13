@@ -97,7 +97,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 .unwrap_or_default();
             let host = host(&app.layout.prefs);
             let own = (host == HOSTS.len()).then(|| custom(&app.layout.prefs));
-            app.file_host_uploading = Some(name.clone());
+            // The link goes in this conversation's draft, wherever the
+            // window is by then.
+            app.file_host_uploading = Some(app.client.state().selected.clone().unwrap_or_default());
             say(
                 app,
                 t(format!(
@@ -119,8 +121,21 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             ])
         }
         Event::Done(name, result) => {
-            app.file_host_uploading = None;
+            let room = app.file_host_uploading.take();
+            let here = room
+                .is_some_and(|room| app.client.state().selected.as_deref() == Some(room.as_str()));
             match result {
+                Ok(link) if !here => {
+                    // Another conversation's draft is open: the link would
+                    // go in the wrong message, so it's copied instead.
+                    say(
+                        app,
+                        t(format!(
+                            "{name} is uploaded; you'd left its conversation, so its link is copied: {link}"
+                        )),
+                    );
+                    return Task::batch([iced::clipboard::write(link), app.sync()]);
+                }
                 Ok(link) => {
                     crate::composer::insert(
                         app,

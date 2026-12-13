@@ -109,25 +109,33 @@ fn file_name(url: &str) -> String {
         .to_owned()
 }
 
-/// `url` at the chosen format and size, for a picture on Discord's CDN; any
-/// other, or one of Discord's default avatars, as it is.
-pub fn full_url(url: &str, format: usize, size: usize) -> String {
+/// A picture on Discord's CDN, other than one of its default avatars: its
+/// address without the extension, and whether it moves.
+fn on_discord_cdn(url: &str) -> Option<(&str, bool)> {
     let base = url.split_once('?').map_or(url, |(base, _)| base);
     let discord = base.contains("cdn.discordapp.com") || base.contains("media.discordapp.net");
     if !discord || base.contains("/embed/avatars/") {
-        return format!("{url}{}", backcord_core::chat::VIEW_PICTURE);
+        return None;
     }
     let (stem, extension) = base
         .rsplit_once('.')
         .filter(|(_, extension)| !extension.contains('/'))
         .unwrap_or((base, ""));
     let file = stem.rsplit('/').next().unwrap_or_default();
-    let moving = file.starts_with("a_") || extension == "gif";
-    let size = SIZES[size.min(SIZES.len() - 1)];
+    Some((stem, file.starts_with("a_") || extension == "gif"))
+}
+
+/// `url` at the chosen format and size, for a picture on Discord's CDN; any
+/// other, or one of Discord's default avatars, as it is.
+pub fn full_url(url: &str, format: usize, size: usize) -> String {
     let view = backcord_core::chat::VIEW_PICTURE;
+    let Some((stem, moving)) = on_discord_cdn(url) else {
+        return format!("{url}{view}");
+    };
+    let size = SIZES[size.min(SIZES.len() - 1)];
     if moving {
-        // Kept frame by frame: 1024 is plenty, and stays light.
-        let size = size.min(1024);
+        // Kept frame by frame: at most 1024, the largest of `SIZES`, which
+        // is plenty and stays light.
         return format!("{stem}.webp?size={size}&animated=true{view}");
     }
     let format = FORMATS[format.min(FORMATS.len() - 1)];
@@ -141,17 +149,9 @@ pub fn original_url(url: &str) -> String {
     let url = url
         .strip_suffix(backcord_core::chat::VIEW_PICTURE)
         .unwrap_or(url);
-    let base = url.split_once('?').map_or(url, |(base, _)| base);
-    let discord = base.contains("cdn.discordapp.com") || base.contains("media.discordapp.net");
-    if !discord || base.contains("/embed/avatars/") {
+    let Some((stem, moving)) = on_discord_cdn(url) else {
         return url.to_owned();
-    }
-    let (stem, extension) = base
-        .rsplit_once('.')
-        .filter(|(_, extension)| !extension.contains('/'))
-        .unwrap_or((base, ""));
-    let file = stem.rsplit('/').next().unwrap_or_default();
-    let moving = file.starts_with("a_") || extension == "gif";
+    };
     let extension = if moving { "gif" } else { "png" };
     format!("{stem}.{extension}?size=4096")
 }

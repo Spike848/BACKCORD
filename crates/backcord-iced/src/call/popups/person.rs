@@ -508,8 +508,6 @@ pub fn volumes_view<'a>(ctx: crate::ctx::Ctx<'a>, volumes: &'a Volumes) -> Eleme
             false,
             volumes.voice,
         ));
-    }
-    if !volumes.only_stream {
         let semitones = volumes.pitch as i32 - PITCH_OFF as i32;
         let shown = if semitones == 0 {
             backcord_iced_kit::i18n::tr("Off").to_owned()

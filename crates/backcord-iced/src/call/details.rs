@@ -855,44 +855,16 @@ fn engine_page<'a>(ctx: crate::ctx::Ctx<'a>, stats: &LinkStats) -> Element<'a, M
         column![].spacing(8),
         local.iter().filter(|section| section.title == "Engine"),
     );
-    let searched = filter(ctx);
     for (timers, title, head) in [
         (false, "Tasks", "Task"),
         (true, "Timers, how late", "Timer"),
     ] {
-        let heads = [head, "Turns · mean · max · slow"];
-        let whole = !searching(ctx) || table_kept(ctx, title, &heads);
-        let shown: Vec<_> = stats
+        let rows = stats
             .timings
             .iter()
             .filter(|task| task.timer == timers)
-            .filter(|task| whole || task.name.to_lowercase().contains(&searched))
-            .collect();
-        if shown.is_empty() {
-            continue;
-        }
-        let mut lines = vec![table_row(
-            heads
-                .iter()
-                .zip(ENGINE_COLUMNS)
-                .map(|(head, portion)| (backcord_iced_kit::i18n::tr(head).to_owned(), portion))
-                .collect(),
-            theme.secondary,
-            true,
-        )];
-        for task in shown {
-            lines.push(table_row(
-                vec![
-                    (task.name.clone(), ENGINE_COLUMNS[0]),
-                    (words::timing(task), ENGINE_COLUMNS[1]),
-                ],
-                theme.text,
-                false,
-            ));
-        }
-        page = page
-            .push(heading(ctx, backcord_iced_kit::i18n::tr(title).to_owned()))
-            .push(table(ctx, lines));
+            .map(|task| (task.name.clone(), words::timing(task)));
+        page = timing_table(ctx, page, title, head, rows);
     }
     if !searching(ctx) {
         page = page.push(detail_note(
@@ -1065,40 +1037,12 @@ fn bandwidth_page<'a>(ctx: crate::ctx::Ctx<'a>, stats: &LinkStats) -> Element<'a
             .filter(|section| section.place == Place::VideoOut),
     )
     .push(iced::widget::Row::with_children(parts).spacing(16));
-    let theme = ctx.look.theme;
-    let searched = filter(ctx);
     for (prefix, title) in [
         ("camera: ", "Camera stages"),
         ("stream out: ", "Stream stages"),
     ] {
-        let heads = ["Stage", "Turns · mean · max · slow"];
-        let whole = !searching(ctx) || table_kept(ctx, title, &heads);
-        let shown: Vec<_> = words::stages(&stats.timings, prefix)
-            .into_iter()
-            .filter(|(stage, _)| whole || stage.to_lowercase().contains(&searched))
-            .collect();
-        if shown.is_empty() {
-            continue;
-        }
-        let mut lines = vec![table_row(
-            heads
-                .iter()
-                .zip(ENGINE_COLUMNS)
-                .map(|(head, portion)| (backcord_iced_kit::i18n::tr(head).to_owned(), portion))
-                .collect(),
-            theme.secondary,
-            true,
-        )];
-        for (stage, timing) in shown {
-            lines.push(table_row(
-                vec![(stage, ENGINE_COLUMNS[0]), (timing, ENGINE_COLUMNS[1])],
-                theme.text,
-                false,
-            ));
-        }
-        page = page
-            .push(heading(ctx, backcord_iced_kit::i18n::tr(title).to_owned()))
-            .push(table(ctx, lines));
+        let rows = words::stages(&stats.timings, prefix);
+        page = timing_table(ctx, page, title, "Stage", rows);
     }
     if !searching(ctx) {
         page = page.push(detail_note(
@@ -1125,6 +1069,46 @@ fn cell<'a>(words: String, portion: u16, ink: Color, bold: bool) -> Element<'a, 
 }
 
 /// A table's row of cells, each `portion` of its width.
+/// A table of timings under its `title`: its rows, each a name and how
+/// it ran, those a search leaves; nothing when none is left.
+fn timing_table<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    page: iced::widget::Column<'a, Message, Theme, Renderer>,
+    title: &'static str,
+    head: &'static str,
+    rows: impl IntoIterator<Item = (String, String)>,
+) -> iced::widget::Column<'a, Message, Theme, Renderer> {
+    let theme = ctx.look.theme;
+    let searched = filter(ctx);
+    let heads = [head, "Turns · mean · max · slow"];
+    let whole = !searching(ctx) || table_kept(ctx, title, &heads);
+    let shown: Vec<_> = rows
+        .into_iter()
+        .filter(|(name, _)| whole || name.to_lowercase().contains(&searched))
+        .collect();
+    if shown.is_empty() {
+        return page;
+    }
+    let mut lines = vec![table_row(
+        heads
+            .iter()
+            .zip(ENGINE_COLUMNS)
+            .map(|(head, portion)| (backcord_iced_kit::i18n::tr(head).to_owned(), portion))
+            .collect(),
+        theme.secondary,
+        true,
+    )];
+    for (name, timing) in shown {
+        lines.push(table_row(
+            vec![(name, ENGINE_COLUMNS[0]), (timing, ENGINE_COLUMNS[1])],
+            theme.text,
+            false,
+        ));
+    }
+    page.push(heading(ctx, backcord_iced_kit::i18n::tr(title).to_owned()))
+        .push(table(ctx, lines))
+}
+
 fn table_row<'a>(cells: Vec<(String, u16)>, ink: Color, bold: bool) -> Element<'a, Message> {
     cells
         .into_iter()

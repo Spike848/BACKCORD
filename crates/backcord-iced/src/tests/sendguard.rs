@@ -291,6 +291,11 @@ fn their_settings_open_from_the_gear_and_are_kept() {
     set(&mut app, Setting::Secs(3));
     set(&mut app, Setting::CustomSecs("7s".into()));
     assert_eq!(app.layout.prefs.undo_send_secs, Some(7));
+    // Custom again after a preset waits what Custom says, not the preset.
+    set(&mut app, Setting::Secs(1));
+    assert_eq!(app.layout.prefs.undo_send_secs, Some(5));
+    set(&mut app, Setting::Secs(3));
+    assert_eq!(app.layout.prefs.undo_send_secs, Some(7));
     let _ = app.update(Message::Settings(Settings::Extra(Some(Extra::SecretGuard))));
     assert!(shows(&app, "LOOK FOR") && shows(&app, "Card numbers"));
     set(&mut app, Setting::Kind(3, false));

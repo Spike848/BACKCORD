@@ -229,9 +229,12 @@ pub fn choose(app: &mut App, place: String, choice: MenuChoice) -> Task<Message>
         MenuChoice::RemoveFromFavorites => FavoriteChange::Remove(place),
         MenuChoice::DeleteFavoriteCategory => FavoriteChange::Delete(place),
         MenuChoice::RenameFavoriteCategory | MenuChoice::CreateFavoriteCategory => {
+            let mut went = Task::none();
             let renaming = if choice == MenuChoice::CreateFavoriteCategory {
-                // Named in the Favorites, where it shows.
+                // Named in the Favorites, where it shows: taken in first,
+                // as going to another list lets go of a name being written.
                 app.client.dispatch(Action::Navigate(Navigation::Favorites));
+                went = app.sync();
                 (NEW_CATEGORY.to_owned(), String::new())
             } else {
                 let name = app
@@ -244,7 +247,7 @@ pub fn choose(app: &mut App, place: String, choice: MenuChoice) -> Task<Message>
             };
             app.sidebar.renaming = Some(renaming);
             app.lists_shown = None;
-            return Task::batch([app.sync(), operation::focus(RENAME)]);
+            return Task::batch([went, app.sync(), operation::focus(RENAME)]);
         }
         _ => return Task::none(),
     };

@@ -213,9 +213,11 @@ impl Picker {
                         shown.retain(|favorite| urls.contains(&favorite.url));
                     }
                     if all.is_empty() {
-                        note = "Click the star in the corner of a GIF to favorite it. \
-                                Favorites will show up here!"
-                            .into();
+                        note = backcord_iced_kit::i18n::tr(
+                            "Click the star in the corner of a GIF to favorite it. \
+                             Favorites will show up here!",
+                        )
+                        .into();
                     } else if shown.is_empty() {
                         note = backcord_iced_kit::i18n::tr("No favorite GIFs match your search.")
                             .into();

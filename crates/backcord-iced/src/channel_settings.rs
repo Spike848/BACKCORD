@@ -235,8 +235,17 @@ impl Screen {
                     self.webhook_channels = false;
                 }
                 let page = matches!(input, ChannelInput::Section(_));
+                // The core refuses a switch while there are changes, and
+                // shakes the bar instead: the page keeps its place then.
+                let nudge = |cx: &Cx<'_>| {
+                    cx.state()
+                        .channel_settings
+                        .as_ref()
+                        .map(|screen| screen.nudge)
+                };
+                let before = nudge(cx);
                 cx.dispatch(Action::ChannelSettings(input));
-                if page {
+                if page && nudge(cx) == before {
                     return operation::snap_to(
                         iced::widget::Id::new(crate::sheet::PAGE),
                         iced::widget::scrollable::RelativeOffset::START,
@@ -557,14 +566,14 @@ impl<'a> View<'a> {
                 form::group([
                     form::heading(theme, backcord_iced_kit::i18n::tr("SLOWMODE")),
                     row![
-                        self.cx.look.icon_button(Icon::ChevronLeft, backcord_iced_kit::i18n::tr("Shorter slowmode"), Some(to(shorter))).size(STEP, STEP_GLYPH).fill(iced::Color::TRANSPARENT),
+                        self.cx.look.icon_button(Icon::ChevronLeft, backcord_iced_kit::i18n::tr("Shorter slowmode"), ready.then(|| to(shorter))).size(STEP, STEP_GLYPH).fill(iced::Color::TRANSPARENT),
                         container(
                             text(slowmode_name(draft.slowmode))
                                 .size(16)
                                 .color(theme.text)
                         )
                         .center_x(SLOWMODE_SHOWN),
-                        self.cx.look.icon_button(Icon::ChevronRight, backcord_iced_kit::i18n::tr("Longer slowmode"), Some(to(longer))).size(STEP, STEP_GLYPH).fill(iced::Color::TRANSPARENT),
+                        self.cx.look.icon_button(Icon::ChevronRight, backcord_iced_kit::i18n::tr("Longer slowmode"), ready.then(|| to(longer))).size(STEP, STEP_GLYPH).fill(iced::Color::TRANSPARENT),
                     ]
                     .spacing(form::TIGHT)
                     .align_y(Alignment::Center)

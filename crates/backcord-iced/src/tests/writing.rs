@@ -1378,6 +1378,65 @@ fn a_message_whose_files_go_says_how_far() {
 /// Forward To greys a place that can't take what's forwarded, saying why,
 /// and finds a friend with no DM, which it then forwards to.
 #[test]
+fn a_bot_command_puts_the_caret_after_itself_whatever_its_letters() {
+    let (mut app, _folder) = preview();
+    let command = "!châtiment @";
+    let _ = crate::mod_tools::write_command(&mut app, command);
+    assert_eq!(app.client.state().draft(), command);
+    let caret = crate::composer::writing(app.ctx(), crate::composer::Writing::Draft).caret();
+    assert_eq!(caret, command.len(), "at the end");
+}
+
+#[test]
+fn a_forward_that_fails_opens_again_with_its_note() {
+    use backcord_core::{
+        application::Action,
+        chat::{ChatMessage, Event, ForwardFailure, Friend},
+        discord::person_target,
+    };
+    use std::sync::Arc;
+    let (mut app, _folder) = in_general(0);
+    app.client.apply(Event::Timeline {
+        room: "discord:10:11".into(),
+        messages: vec![Arc::new(ChatMessage {
+            id: "d:900".into(),
+            item: "d:900".into(),
+            body: "look".into(),
+            can_forward: true,
+            ..Default::default()
+        })],
+    });
+    app.client.app.state.friends.push(Friend {
+        id: "7".into(),
+        name: "Sam".into(),
+        nickname: None,
+        avatar: None,
+        decoration: None,
+        presence: None,
+        activity: None,
+        activities: Default::default(),
+        since: None,
+    });
+    app.client.dispatch(Action::StartForward("d:900".into()));
+    let _ = app.forward.open();
+    let target = person_target("7");
+    let forward = |app: &mut crate::app::App, event| {
+        let _ = app.update(Message::Forward(event));
+    };
+    forward(&mut app, crate::forward::Event::Choose(target.clone()));
+    forward(&mut app, crate::forward::Event::Note("see this".into()));
+    forward(&mut app, crate::forward::Event::Send);
+    assert!(app.client.state().forwarding.is_none(), "sent");
+    app.client.apply(Event::Forwarded {
+        room: target,
+        result: Err(ForwardFailure::Forward("Missing Access".into())),
+    });
+    let _ = app.sync();
+    assert!(app.client.state().forwarding.is_some(), "open again");
+    assert_eq!(app.forward.note(app.client.state()), "see this");
+}
+
+#[test]
 fn forward_greys_places_that_refuse_and_finds_friends_without_a_dm() {
     use backcord_core::{
         application::Action,

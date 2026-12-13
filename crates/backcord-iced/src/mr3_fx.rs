@@ -8,7 +8,7 @@
 //! moves once a second.
 
 use std::{
-    sync::atomic::{AtomicU8, Ordering},
+    sync::atomic::{AtomicBool, AtomicU8, Ordering},
     time::{Duration, Instant},
 };
 
@@ -147,6 +147,9 @@ pub const STILL: u8 = 3;
 const SOFTWARE: u8 = 4;
 /// What the window last drew, for the dialog; 255 before it drew.
 static LEVEL: AtomicU8 = AtomicU8::new(u8::MAX);
+/// Whether the window's last view drew it: off, or under Appearance's
+/// picture or a Theme Kit's backdrop, it isn't, whatever [`LEVEL`] says.
+static SHOWN: AtomicBool = AtomicBool::new(false);
 
 /// Late frames in a row that step it down, and frames in time in a row
 /// that step it up again (never from standing still).
@@ -190,7 +193,15 @@ impl Governor {
 
 /// What the dialog says of it.
 pub fn status() -> &'static str {
-    match LEVEL.load(Ordering::Relaxed) {
+    said(SHOWN.load(Ordering::Relaxed), LEVEL.load(Ordering::Relaxed))
+}
+
+/// What the dialog says of it, drawn (`shown`) at `level` or not.
+fn said(shown: bool, level: u8) -> &'static str {
+    if !shown {
+        return "Not drawn now.";
+    }
+    match level {
         FULL => "Drawn by the GPU, in full.",
         LESS_DETAIL => "Drawn by the GPU, with less detail to keep to the time limit.",
         FEWER_FRAMES => "Drawn by the GPU, with half the frames to keep to the time limit.",
@@ -200,10 +211,17 @@ pub fn status() -> &'static str {
     }
 }
 
+/// Another backdrop is drawn under the window in its place.
+pub fn given_way() {
+    SHOWN.store(false, Ordering::Relaxed);
+}
+
 /// Under the window, while it's on and no picture is.
 pub fn backdrop(app: &App) -> Option<Element<'_, Message>> {
     let prefs = &app.layout.prefs;
-    if !on(prefs) || picture_shown(prefs) {
+    let shown = on(prefs) && !picture_shown(prefs);
+    SHOWN.store(shown, Ordering::Relaxed);
+    if !shown {
         return None;
     }
     let colour = |c: Color| [c.r, c.g, c.b, 1.0];
@@ -787,6 +805,15 @@ impl Widget<Message, IcedTheme, Renderer> for Still {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The dialog says it isn't drawn while another backdrop or none is,
+    /// whatever level it last drew at.
+    #[test]
+    fn the_dialog_says_when_it_isnt_drawn() {
+        assert_eq!(said(false, FULL), "Not drawn now.");
+        assert_eq!(said(true, FULL), "Drawn by the GPU, in full.");
+        assert_eq!(said(true, u8::MAX), "Not drawn now.");
+    }
 
     #[test]
     fn late_frames_step_it_down_to_still_and_kept_ones_up() {

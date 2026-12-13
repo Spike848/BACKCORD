@@ -177,6 +177,8 @@ impl App {
         // over it are see-through for it.
         let backdrop = crate::backdrop::view(self)
             .or_else(|| crate::theme_kits::backdrop(self))
+            // Animated Background gives way to them, and its dialog says so.
+            .inspect(|_| crate::mr3_fx::given_way())
             .or_else(|| crate::mr3_fx::backdrop(self))
             .or_else(|| crate::mq10::backdrop(self))
             .unwrap_or_else(|| iced::widget::Space::new().into());

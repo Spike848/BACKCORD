@@ -135,22 +135,8 @@ pub fn svg_drawn(svg: &str, size: u32) -> Canvas {
 /// `size` pixels: premultiplied BGRA, as a `Canvas` is. resvg here has no
 /// text, so it makes no font database.
 pub fn svg_icon(svg: &str, size: u32, rgb: u32) -> Canvas {
-    let mut canvas = Canvas::new(size, size);
     let color = format!("#{rgb:06x}");
-    let svg = svg.replace("currentColor", &color);
-    let Ok(tree) = usvg::Tree::from_str(&svg, &usvg::Options::default()) else {
-        return canvas;
-    };
-    let Some(mut pixmap) = tiny_skia::Pixmap::new(size, size) else {
-        return canvas;
-    };
-    let scale = size as f32 / tree.size().width().max(1.0);
-    resvg::render(
-        &tree,
-        tiny_skia::Transform::from_scale(scale, scale),
-        &mut pixmap.as_mut(),
-    );
-    canvas.pixels = pixmap.take();
+    let mut canvas = svg_drawn(&svg.replace("currentColor", &color), size);
     // Every pixel in the one colour, by its coverage: an icon drawn in
     // white (the logo's mask) comes out the same as one in `currentColor`.
     let [r, g, b] = [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8];

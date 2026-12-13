@@ -653,6 +653,12 @@ static PROGRESS: Mutex<Progress> = Mutex::new(Progress {
     total: 0,
 });
 static WAKE_DIRECT: Notify = Notify::const_new();
+/// Which mass action is the current one, counted up by each start and stop;
+/// and which one the step being done belongs to. A step a stopped action
+/// was already waiting on mustn't add its follow-ups, nor its count, to the
+/// next action's.
+static MASS_JOB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static STEP_JOB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// Hop On's pages, for the window to open.
 static HOPS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Wakes the window when a page joins [`HOPS`].
@@ -1535,9 +1541,16 @@ fn share_command(
         _ => Moderation::Move(world.voice_of(&share.guild, author)?),
     };
     if share.uses > 0 {
+        // Counted by what it does, not as written: `tempmute` is `timeout`,
+        // else each alias had its own uses.
+        let counted = if command == "tempmute" {
+            "timeout".to_owned()
+        } else {
+            command
+        };
         let used = state
             .share_uses
-            .entry((author.to_owned(), command))
+            .entry((author.to_owned(), counted))
             .or_default();
         if *used >= share.uses {
             return None;
@@ -1800,12 +1813,11 @@ async fn perform(api: &Api, act: &Act) -> anyhow::Result<()> {
                     message: message.to_owned(),
                 })
                 .collect();
-            let next = (steps.len() < *left && steps.len() == (*left).min(100) && last.is_some())
-                .then(|| Act::Purge {
-                    channel: channel.clone(),
-                    before: last,
-                    left: left - steps.len(),
-                });
+            let next = (steps.len() == 100 && *left > 100 && last.is_some()).then(|| Act::Purge {
+                channel: channel.clone(),
+                before: last,
+                left: left - steps.len(),
+            });
             more_steps(steps, next);
             Ok(())
         }
@@ -1869,6 +1881,7 @@ pub fn start_mass(job: MassJob) -> bool {
         return false;
     }
     let counted = steps.iter().filter(|step| !fetches(step)).count();
+    MASS_JOB.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     *progress = Progress {
         running: true,
         done: 0,
@@ -1883,8 +1896,10 @@ pub fn start_mass(job: MassJob) -> bool {
 
 /// Stops the mass action going on; what it did stays done.
 pub fn stop_mass() {
+    let mut progress = progress();
+    MASS_JOB.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     mass().clear();
-    progress().running = false;
+    progress.running = false;
 }
 
 /// How the mass action goes, or went last.
@@ -1918,10 +1933,14 @@ fn fetches(act: &Act) -> bool {
 
 /// Steps a fetch found, first, and the next fetch after them.
 fn more_steps(steps: Vec<Act>, next: Option<Act>) {
-    if !progress().running {
+    let mut progress = progress();
+    if !progress.running
+        || STEP_JOB.load(std::sync::atomic::Ordering::Relaxed)
+            != MASS_JOB.load(std::sync::atomic::Ordering::Relaxed)
+    {
         return;
     }
-    progress().total += steps.len();
+    progress.total += steps.len();
     let mut queue = mass();
     if let Some(next) = next {
         queue.push_front(next);
@@ -1945,7 +1964,14 @@ async fn direct(api: Arc<Api>) {
             }
             continue;
         }
-        let step = mass().pop_front();
+        let (step, job) = {
+            let _progress = progress();
+            (
+                mass().pop_front(),
+                MASS_JOB.load(std::sync::atomic::Ordering::Relaxed),
+            )
+        };
+        STEP_JOB.store(job, std::sync::atomic::Ordering::Relaxed);
         let Some(step) = step else {
             {
                 let mut progress = progress();
@@ -1962,7 +1988,7 @@ async fn direct(api: Arc<Api>) {
             tracing::warn!(%error, ?step, "mass action: Discord refused");
         }
         let mut progress = progress();
-        if !progress.running {
+        if !progress.running || job != MASS_JOB.load(std::sync::atomic::Ordering::Relaxed) {
             continue;
         }
         match (fetches(&step), result.is_ok()) {
@@ -2779,6 +2805,12 @@ mod tests {
                 ..
             }]
         ));
+        // The same action by its other name shares the one use.
+        let tempmute = message(PAL, Some(GUILD), &format!("+tempmute {BAD} 1h"));
+        assert!(
+            on(&config, &mut state, event, &tempmute, 11).is_empty(),
+            "tempmute counts as timeout"
+        );
         for refused in [
             message(PAL, Some(GUILD), &format!("+ban {BAD}")),
             message(PAL, Some("300000000000000009"), &format!("+timeout {BAD}")),

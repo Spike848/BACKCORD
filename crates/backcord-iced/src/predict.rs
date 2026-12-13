@@ -216,8 +216,23 @@ impl Predict {
         if self.words.len() > MOST_WORDS {
             let mut counts: Vec<u32> = self.words.values().copied().collect();
             counts.sort_unstable_by(|a, b| b.cmp(a));
+            // As with the pairs below: the most used up to the most kept,
+            // and of those as used as the last one kept, the first met, so
+            // a vocabulary mostly at the least count isn't emptied.
             let least = counts[MOST_WORDS - 1];
-            self.words.retain(|_, count| *count > least);
+            let mut room = counts
+                .iter()
+                .take(MOST_WORDS)
+                .filter(|count| **count == least)
+                .count();
+            self.words.retain(|_, count| {
+                if *count > least {
+                    return true;
+                }
+                let kept = *count == least && room > 0;
+                room -= usize::from(kept);
+                kept
+            });
         }
         let pairs: usize = self.pairs.values().map(HashMap::len).sum();
         if pairs > MOST_PAIRS {
@@ -523,5 +538,18 @@ mod tests {
         let pairs: usize = predict.pairs.values().map(HashMap::len).sum();
         assert_eq!(pairs, MOST_PAIRS);
         assert_eq!(predict.pairs["b"]["c"], 9, "the most used stays");
+    }
+
+    #[test]
+    fn words_past_the_most_are_cut_to_the_most_not_to_none() {
+        let mut predict = Predict::default();
+        // Every word at the same count, one past the most kept.
+        for at in 0..=MOST_WORDS {
+            predict.words.insert(format!("w{at}"), WRITTEN);
+        }
+        predict.words.insert("often".to_owned(), WRITTEN + 5);
+        predict.trim();
+        assert_eq!(predict.words.len(), MOST_WORDS);
+        assert_eq!(predict.words["often"], WRITTEN + 5, "the most used stays");
     }
 }

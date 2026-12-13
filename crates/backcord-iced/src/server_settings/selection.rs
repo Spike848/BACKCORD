@@ -519,9 +519,8 @@ impl<'a> View<'a> {
         };
         let mut add = column![].spacing(2);
         let mut remove = column![].spacing(2);
-        let (mut adds, mut removes) = (0, 0);
+        let mut removes = 0;
         for role in &roles {
-            adds += 1;
             add = add.push(item(
                 role.name.clone(),
                 bulk.add.contains(&role.id),
@@ -566,7 +565,12 @@ impl<'a> View<'a> {
             .into()
         };
         row![
-            list("Roles to add", add, "There are no roles you can add.", adds),
+            list(
+                "Roles to add",
+                add,
+                "There are no roles you can add.",
+                roles.len()
+            ),
             list(
                 "Roles to remove",
                 remove,

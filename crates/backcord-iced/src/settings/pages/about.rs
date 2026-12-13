@@ -181,6 +181,20 @@ impl<'a> Page<'a> {
             .description(tr("A notification tells you when a new version is out."))
             .view(self.cx.look),
         );
+        let nightlies = self.cx.layout.prefs.update_nightlies;
+        body = body.push(
+            form::switch(
+                tr("Update nightlies"),
+                nightlies,
+                Some(Message::Settings(Event::Pref(super::Pref::Nightlies(
+                    !nightlies,
+                )))),
+            )
+            .description(tr(
+                "Offer the nightly builds too, made from the newest code: first to have changes, and less tested.",
+            ))
+            .view(self.cx.look),
+        );
         Some(form::card(theme, body))
     }
 }

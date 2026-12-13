@@ -92,7 +92,6 @@ pub enum Event {
     Inbox,
     InboxTab(Tab),
     InboxOpen(String),
-    InboxScrolled(crate::sync::Scroll),
     /// A channel's or conversation's check: marked read, out of the inbox.
     InboxRead(String),
     /// Ask Discord for the tab's messages again.
@@ -190,8 +189,6 @@ impl MentionFilter {
 pub struct Inbox {
     pub tab: Tab,
     pub rows: Vec<InboxRow>,
-    /// Its list's viewport.
-    pub scroll: crate::sync::Scroll,
     /// The messages shown, as the core had them when laid out, and each
     /// one's text, by its id.
     pub messages: Vec<backcord_core::chat::InboxMessage>,
@@ -367,10 +364,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Inbox => {
             app.inbox = match app.inbox.take() {
                 Some(_) => None,
-                None => Some(Inbox {
-                    scroll: crate::sync::Scroll::new(INBOX_MOST),
-                    ..Inbox::default()
-                }),
+                None => Some(Inbox::default()),
             };
             inbox_sync(app);
             load_inbox(app);
@@ -447,12 +441,6 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.client
                 .dispatch(backcord_core::application::Action::SwitchTo(room));
             app.sync()
-        }
-        Event::InboxScrolled(scroll) => {
-            if let Some(inbox) = &mut app.inbox {
-                inbox.scroll = scroll;
-            }
-            Task::none()
         }
         Event::CloseInbox => {
             app.inbox = None;
@@ -1384,12 +1372,9 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
         .align_y(Alignment::Center)
         .into()
     };
-    // The cards, scrolled; where they are is kept for the pictures.
+    // The cards, scrolled.
     let scrolled = |cards: iced::widget::Column<'a, Message>| -> Element<'a, Message> {
         scroll_view(cards)
-            .on_scroll(|viewport| {
-                Message::Bar(Event::InboxScrolled(crate::sync::Scroll::of(viewport)))
-            })
             .style(scrollbar(theme))
             .height(Length::Fill)
             .into()

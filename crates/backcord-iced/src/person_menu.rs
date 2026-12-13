@@ -24,7 +24,7 @@ use crate::{
     app::{App, Message, NOBODY},
     controls::{Item, Kind, Light, action, field},
     ctx::{Ctx, Cx, Focus, Request},
-    dialog::{CONFIRM_WIDTH, dialog},
+    dialog::CONFIRM_WIDTH,
     fonts::BOLD,
     menus::{Menu, MenuAct, MenuRow},
     pictures::Icon,
@@ -87,10 +87,12 @@ pub(crate) fn offers_permissions(app: &App, user: &str) -> bool {
 /// another Discord user's.
 fn offers_notify_boxes(app: &App, user: &str) -> bool {
     let state = &app.client.app.state;
-    state.discord_user.is_some()
-        && !user.is_empty()
-        && user.bytes().all(|b| b.is_ascii_digit())
-        && state.relation(user) != backcord_core::application::Relation::Me
+    discord_person(state, user) && state.relation(user) != backcord_core::application::Relation::Me
+}
+
+/// Whether `user` is a Discord user's id, with a Discord account signed in.
+fn discord_person(state: &AppState, user: &str) -> bool {
+    state.discord_user.is_some() && !user.is_empty() && user.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Opens `user`'s menu at `at`, said to come from `location`.
@@ -243,8 +245,7 @@ pub fn open_person_menu(
 /// banner's once their profile has come with one; pictures at the largest
 /// Discord's CDN gives.
 pub(crate) fn copy_links(state: &AppState, user: &str) -> Vec<(MenuChoice, String)> {
-    if state.discord_user.is_none() || user.is_empty() || !user.bytes().all(|b| b.is_ascii_digit())
-    {
+    if !discord_person(state, user) {
         return Vec::new();
     }
     let profile = [&state.profile, &state.panel_profile]
@@ -810,7 +811,12 @@ impl<'a> View<'a> {
             ]
             .spacing(8),
         );
-        Some(dialog_frame(theme, body.into(), close))
+        Some(crate::dialog::dialog(
+            theme,
+            body.into(),
+            CONFIRM_WIDTH,
+            close,
+        ))
     }
 
     /// One of a timeout's or a ban's choices, ticked when chosen.
@@ -830,14 +836,6 @@ impl<'a> View<'a> {
             Message::Person(Event::Choose(index)),
         )
     }
-}
-
-fn dialog_frame<'a>(
-    theme: &crate::theme::Theme,
-    body: Element<'a, Message>,
-    close: Message,
-) -> Element<'a, Message> {
-    dialog(theme, body, CONFIRM_WIDTH, close)
 }
 
 /// What the person dialog says.
@@ -1078,6 +1076,7 @@ pub(crate) fn acts(choice: MenuChoice) -> bool {
     matches!(
         choice,
         MenuChoice::Profile
+            | MenuChoice::ViewAvatar
             | MenuChoice::Message
             | MenuChoice::Call
             | MenuChoice::AddFriend

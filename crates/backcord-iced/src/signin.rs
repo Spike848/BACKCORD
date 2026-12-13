@@ -58,6 +58,10 @@ pub struct SignIn {
     pub review: Option<String>,
     pub signal: Option<u8>,
     pub note: String,
+    /// The review was sent and Discord's answer is awaited: the form stays
+    /// until it's taken, so a refusal leaves the reason and note to send
+    /// again.
+    pub review_sent: bool,
     /// A Matrix recovery key, in the verify banner.
     pub recovery: String,
     /// A saved session can be tried again: worked out while the screen
@@ -96,6 +100,7 @@ impl Default for SignIn {
             review: None,
             signal: None,
             note: String::new(),
+            review_sent: false,
             recovery: String::new(),
             restore_available: false,
             code: None,
@@ -111,7 +116,7 @@ impl std::fmt::Debug for SignIn {
     /// Without the password, token or recovery key a log line could keep.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
-            .debug_struct(backcord_iced_kit::i18n::tr("SignIn"))
+            .debug_struct("SignIn")
             .field("homeserver", &self.homeserver)
             .field("username", &self.username)
             .field("token_open", &self.token_open)
@@ -193,8 +198,8 @@ impl std::fmt::Debug for Event {
         let name = match self {
             Event::Homeserver(text) => return write!(formatter, "Homeserver({text:?})"),
             Event::Username(text) => return write!(formatter, "Username({text:?})"),
-            Event::Password(_) => backcord_iced_kit::i18n::tr("Password(..)"),
-            Event::Login => backcord_iced_kit::i18n::tr("Login"),
+            Event::Password(_) => "Password(..)",
+            Event::Login => "Login",
             Event::DiscordLogin => "DiscordLogin",
             Event::TogglePassword => "TogglePassword",
             Event::ToggleToken => "ToggleToken",
@@ -202,16 +207,16 @@ impl std::fmt::Debug for Event {
             Event::LinkMfa => "LinkMfa",
             Event::Passkey => "Passkey",
             Event::Back => "Back",
-            Event::Restore => backcord_iced_kit::i18n::tr("Restore"),
-            Event::Preview => backcord_iced_kit::i18n::tr("Preview"),
-            Event::ShowCode => backcord_iced_kit::i18n::tr("ShowCode"),
-            Event::OpenToken => backcord_iced_kit::i18n::tr("OpenToken"),
-            Event::Token(_) => backcord_iced_kit::i18n::tr("Token(..)"),
-            Event::LinkToken => backcord_iced_kit::i18n::tr("LinkToken"),
-            Event::OpenCaptcha => backcord_iced_kit::i18n::tr("OpenCaptcha"),
-            Event::Recovery(_) => backcord_iced_kit::i18n::tr("Recovery(..)"),
-            Event::Recover => backcord_iced_kit::i18n::tr("Recover"),
-            Event::RefreshTrust => backcord_iced_kit::i18n::tr("RefreshTrust"),
+            Event::Restore => "Restore",
+            Event::Preview => "Preview",
+            Event::ShowCode => "ShowCode",
+            Event::OpenToken => "OpenToken",
+            Event::Token(_) => "Token(..)",
+            Event::LinkToken => "LinkToken",
+            Event::OpenCaptcha => "OpenCaptcha",
+            Event::Recovery(_) => "Recovery(..)",
+            Event::Recover => "Recover",
+            Event::RefreshTrust => "RefreshTrust",
             Event::UseSaved(id) => return write!(formatter, "UseSaved({id:?})"),
             Event::Register => "Register",
             Event::Forgot => "Forgot",
@@ -264,15 +269,14 @@ impl SignIn {
                 return Task::none();
             }
             Event::DiscordLogin => {
-                if !self.username.trim().is_empty() && !self.password.is_empty() {
-                    cx.dispatch(Action::LinkDiscordPassword {
-                        login: self.username.trim().to_owned(),
-                        password: self.password.clone(),
-                    });
-                    // The password goes once it's on its way.
-                    if matches!(cx.state().discord_link, Some(DiscordLink::Checking)) {
-                        forget(&mut self.password);
-                    }
+                // The core turns away an empty login or password.
+                cx.dispatch(Action::LinkDiscordPassword {
+                    login: self.username.trim().to_owned(),
+                    password: self.password.clone(),
+                });
+                // The password goes once it's on its way.
+                if matches!(cx.state().discord_link, Some(DiscordLink::Checking)) {
+                    forget(&mut self.password);
                 }
                 return Task::none();
             }
@@ -315,10 +319,9 @@ impl SignIn {
             }
             Event::Token(text) => self.token = text,
             Event::LinkToken => {
-                if !self.token.is_empty() {
-                    cx.dispatch(Action::LinkDiscordToken(self.token.clone()));
-                    return Task::none();
-                }
+                // The core turns away an empty token.
+                cx.dispatch(Action::LinkDiscordToken(self.token.clone()));
+                return Task::none();
             }
             Event::OpenCaptcha => {
                 cx.dispatch(Action::OpenDiscordCaptcha);
@@ -383,6 +386,7 @@ impl SignIn {
                 self.review = Some(id);
                 self.signal = None;
                 self.note.clear();
+                self.review_sent = false;
                 return operation::focus(recover::NOTE);
             }
             Event::ReviewSignal(signal) => self.signal = Some(signal),
@@ -398,12 +402,21 @@ impl SignIn {
                 self.note = text;
             }
             Event::ReviewSend => {
-                if let (Some(violation), Some(signal)) = (self.review.take(), self.signal.take()) {
+                if let (Some(violation), Some(signal)) = (self.review.clone(), self.signal)
+                    && !self.review_sent
+                {
                     cx.dispatch(Action::DiscordReview {
                         violation,
                         signal,
-                        note: std::mem::take(&mut self.note),
+                        note: self.note.clone(),
                     });
+                    // The core clears the answer it's waiting for; one it
+                    // refused at once leaves nothing waiting.
+                    self.review_sent = matches!(
+                        &cx.state().discord_link,
+                        Some(DiscordLink::Suspended(suspension))
+                            if suspension.notice.is_none() && suspension.error.is_none()
+                    );
                 }
                 return Task::none();
             }
@@ -420,6 +433,7 @@ impl SignIn {
         self.review = None;
         self.signal = None;
         self.note.clear();
+        self.review_sent = false;
     }
 
     /// Takes in what changed for the sign-in screen: the QR code to show,
@@ -461,6 +475,20 @@ impl SignIn {
                 }
             }
             _ => self.code = None,
+        }
+        // Discord's answer to the review sent: taken, the form goes; refused,
+        // it stays as written, to send again.
+        if self.review_sent
+            && let Some(DiscordLink::Suspended(suspension)) = &state.discord_link
+        {
+            if suspension.notice.is_some() {
+                self.review_sent = false;
+                self.review = None;
+                self.signal = None;
+                self.note.clear();
+            } else if suspension.error.is_some() {
+                self.review_sent = false;
+            }
         }
         if MATRIX {
             self.restore_available = backcord_core::chat::can_restore(root);
@@ -1198,10 +1226,10 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             let warning = container(
                 row![
                     ctx.look.glyph(Icon::TriangleAlert, 18, theme.danger),
-                    text(
+                    text(backcord_iced_kit::i18n::tr(
                         "Discord doesn't allow apps like BACKCORD on personal accounts. \
                          Linking puts your account at some risk of being suspended."
-                    )
+                    ))
                     .size(14)
                     .color(theme.text)
                     .width(Length::Fill),
@@ -1274,10 +1302,10 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                         ]
                         .spacing(8)
                         .align_y(Alignment::Center),
-                        text(
+                        text(backcord_iced_kit::i18n::tr(
                             "Anyone with your token can use your account. Paste it only \
                              here, and never share it."
-                        )
+                        ))
                         .size(14)
                         .color(theme.secondary)
                         .width(Length::Fill),
@@ -1289,14 +1317,14 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         }
         Some(DiscordLink::Mfa { error, passkey, .. }) => {
             let mut panel = column![
-                text("Codice di verifica")
+                text(backcord_iced_kit::i18n::tr("Verification Code"))
                     .size(18)
                     .font(BOLD)
                     .color(theme.text),
-                text(
-                    "Inserisci il codice a 6 cifre della tua app di autenticazione \
-                     (o un codice di backup)."
-                )
+                text(backcord_iced_kit::i18n::tr(
+                    "Enter the 6-digit code from your authenticator app \
+                     (or a backup code)."
+                ))
                 .size(14)
                 .color(theme.secondary)
                 .width(Length::Fill),
@@ -1315,7 +1343,7 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             panel = panel.push(
                 action(
                     theme,
-                    "Conferma",
+                    backcord_iced_kit::i18n::tr("Confirm"),
                     Kind::Primary,
                     (!form.mfa.trim().is_empty()).then_some(Message::SignIn(Event::LinkMfa)),
                 )
@@ -1338,7 +1366,7 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         Some(
             DiscordLink::Location { .. } | DiscordLink::Recover(_) | DiscordLink::Suspended(_),
         ) => recover::panel(ctx).unwrap_or_else(|| Space::new().into()),
-        Some(DiscordLink::Checking) => text("Accesso in corso...")
+        Some(DiscordLink::Checking) => text(backcord_iced_kit::i18n::tr("Logging in..."))
             .size(16)
             .color(theme.secondary)
             .into(),
@@ -1349,11 +1377,11 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             .size(18)
             .font(BOLD)
             .color(theme.text),
-            text(
-                "Discord vuole verificare che tu sia una persona prima di collegare il tuo \
-                 account. BACKCORD ha aperto il controllo nel browser: l'accesso finisce \
-                 appena lo risolvi."
-            )
+            text(backcord_iced_kit::i18n::tr(
+                "Discord wants to check you're a person before linking your \
+                 account. BACKCORD opened the check in your browser: logging in finishes \
+                 as soon as you solve it."
+            ))
             .size(14)
             .color(theme.secondary)
             .width(Length::Fill),
@@ -1404,13 +1432,18 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             let (heading, words) = match scanned {
                 Some(name) => (
                     backcord_iced_kit::i18n::tr("Confirm on your phone").to_owned(),
-                    format!("Collego {name}. Tocca Accedi sul telefono per finire."),
+                    backcord_iced_kit::i18n::t(format!(
+                        "Linking {name}. Tap Log In on your phone to finish."
+                    )),
                 ),
                 None => (
                     backcord_iced_kit::i18n::tr("Scan it with the Discord app").to_owned(),
-                    "Sul telefono apri Discord, vai in Impostazioni, tocca Scansiona codice \
-                     QR e inquadra questo codice. Dopo un paio di minuti ne arriva uno nuovo."
-                        .to_owned(),
+                    backcord_iced_kit::i18n::tr(
+                        "On your phone, open Discord, go to Settings, tap Scan QR Code \
+                         and point it at this code. A new one comes after a couple of \
+                         minutes.",
+                    )
+                    .to_owned(),
                 ),
             };
             row![
@@ -1553,10 +1586,10 @@ pub fn verify_banner<'a>(cx: Ctx<'a>) -> Option<Element<'a, Message>> {
                     ))
                     .font(BOLD)
                     .color(theme.text),
-                    text(
+                    text(backcord_iced_kit::i18n::tr(
                         "Use your Matrix recovery key, or verify BACKCORD in another client \
                          and check again."
-                    )
+                    ))
                     .size(14)
                     .color(theme.secondary),
                     row![

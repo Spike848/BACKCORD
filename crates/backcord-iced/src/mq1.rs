@@ -33,8 +33,8 @@ pub enum Event {
 pub struct State {
     /// Image Markup's dialog, while it's open.
     pub markup: Option<crate::mq1_markup::Shown>,
-    /// Image Commands: the room a reaction GIF is being asked for in.
-    pub imaging: Option<String>,
+    /// Image Commands: a reaction GIF is being asked for.
+    pub imaging: bool,
 }
 
 fn on(prefs: &Prefs, plugin: Mq1) -> bool {
@@ -66,7 +66,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Markup(event) => crate::mq1_markup::update(app, event),
         Event::ImageCame(room, say, came) => {
-            app.mq1.imaging = None;
+            app.mq1.imaging = false;
             if app.client.state().selected.as_deref() != Some(room.as_str()) {
                 return Task::none();
             }
@@ -578,10 +578,10 @@ pub fn enter(app: &mut App, text: &mut String) -> Option<Task<Message>> {
         }
         ImageAsk::Reaction(kind, say) => {
             let room = app.client.state().selected.clone()?;
-            if app.mq1.imaging.is_some() {
+            if app.mq1.imaging {
                 return Some(Task::none());
             }
-            app.mq1.imaging = Some(room.clone());
+            app.mq1.imaging = true;
             Some(Task::perform(
                 async move {
                     let address = format!("https://nekos.best/api/v2/{kind}");

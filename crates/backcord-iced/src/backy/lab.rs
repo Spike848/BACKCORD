@@ -430,7 +430,9 @@ struct Overview {
 }
 
 fn overview(lab: &Lab, now: u64) -> Overview {
-    let day_back = |back: u64| day_back(now, back);
+    // The fortnight's dates, worked out once rather than for each session.
+    let dates: [Option<chrono::NaiveDate>; DAYS] =
+        std::array::from_fn(|back| day_back(now, back as u64));
     let mut days = [0u64; 7];
     let mut fortnight = [0u64; DAYS];
     let (mut total, mut week, mut week_sessions, mut counted, mut lasted) = (0, 0, 0, 0, 0);
@@ -444,11 +446,11 @@ fn overview(lab: &Lab, now: u64) -> Overview {
             lasted += spent;
         }
         let day = presence_lab::day_of(session.start);
-        for back in 0..DAYS as u64 {
-            if day.is_some() && day == day_back(back) {
-                fortnight[DAYS - 1 - back as usize] += spent;
+        for (back, date) in dates.iter().enumerate() {
+            if day.is_some() && day == *date {
+                fortnight[DAYS - 1 - back] += spent;
                 if back < 7 {
-                    days[6 - back as usize] += spent;
+                    days[6 - back] += spent;
                 }
             }
         }
@@ -595,7 +597,7 @@ pub fn page<'a>(lab: &'a Lab, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
         ],
         3,
     ));
-    parts.push(form::halves(week(lab, &sum, now, cx), top(&sum, cx)));
+    parts.push(form::halves(week(&sum, now, cx), top(&sum, cx)));
     parts.push(history(lab, cx));
     parts.push(settings(lab, cx));
     parts.push(people(lab, cx));
@@ -606,7 +608,7 @@ pub fn page<'a>(lab: &'a Lab, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
 }
 
 /// Weekly activity: each of the last seven days' minutes.
-fn week<'a>(_lab: &'a Lab, sum: &Overview, now: u64, cx: Ctx<'a>) -> Element<'a, Message> {
+fn week<'a>(sum: &Overview, now: u64, cx: Ctx<'a>) -> Element<'a, Message> {
     let theme = cx.look.theme;
     let days: Vec<(String, u64, String)> = sum
         .days

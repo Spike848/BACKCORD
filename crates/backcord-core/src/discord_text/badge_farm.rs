@@ -218,12 +218,7 @@ impl BadgeFarm {
                 let (stop, stopped) = tokio::sync::oneshot::channel();
                 self.alt = Some(stop);
                 tokio::spawn(async move {
-                    let login = tokio::task::spawn_blocking(move || {
-                        backcord_discord::token::saved_login(&account)
-                    })
-                    .await
-                    .map_err(anyhow::Error::from)
-                    .and_then(|login| login);
+                    let login = super::henchmen::login(&account).await;
                     match login {
                         Ok(token) => {
                             backcord_discord::alt_viewer::run(

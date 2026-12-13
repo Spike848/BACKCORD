@@ -244,7 +244,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         let head = row![title]
             .spacing(10)
             .align_y(Alignment::Center)
-            .extend(header_buttons(ctx));
+            .extend(buttons(ctx));
         return container(head)
             .padding([0, 8])
             .width(Length::Fill)
@@ -343,7 +343,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             .width(Length::Fill),
         );
     }
-    head = head.extend(header_buttons(ctx));
+    head = head.extend(buttons(ctx));
     // Black Glass's tint, as the lists' (none in other themes).
     let ground = crate::mq10::glass_header();
     container(head)
@@ -400,13 +400,9 @@ fn header_icon_button<'a>(
     .into()
 }
 
-/// The buttons after the name.
-/// The header's buttons, which the Terminal theme's chat box shows.
+/// The buttons after the name, which the Terminal theme's chat box shows
+/// too.
 pub fn buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
-    header_buttons(ctx)
-}
-
-fn header_buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
     let header = ctx.header;
     let theme = ctx.look.theme;
     // A voice channel's call view (one with its chat, or the call this

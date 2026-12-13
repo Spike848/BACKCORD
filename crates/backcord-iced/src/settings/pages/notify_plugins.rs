@@ -334,9 +334,6 @@ pub fn quiet_at(prefs: &Prefs, now: u16) -> (bool, bool) {
 
 /// What Quiet Hours hold back now; see [`quiet_at`].
 pub fn quiet_now(prefs: &Prefs) -> (bool, bool) {
-    if !prefs.quiet_hours.unwrap_or(false) {
-        return (false, false);
-    }
     quiet_at(prefs, backcord_core::clock::local_minute())
 }
 

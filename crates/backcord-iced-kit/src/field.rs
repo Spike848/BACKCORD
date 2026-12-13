@@ -813,6 +813,13 @@ pub fn take_keys() -> u64 {
     })
 }
 
+/// Where `range` of the expanded text (custom emoji as their `<:name:id>`
+/// form, as pills and atoms are given) falls in `held`, the field's text
+/// with each custom emoji as one placeholder.
+fn held_range(held: &str, range: &Range<usize>) -> Range<usize> {
+    field_emoji::inward(held, range.start)..field_emoji::inward(held, range.end)
+}
+
 /// Whether nothing has taken the keys since `taken` did.
 pub fn holds_keys(taken: u64) -> bool {
     TAKEN.with(|now| now.get() == taken)
@@ -837,16 +844,13 @@ impl Focus {
             updated_at: now,
             now,
             window_focused: true,
-            taken: TAKEN.with(|taken| {
-                taken.set(taken.get() + 1);
-                taken.get()
-            }),
+            taken: take_keys(),
         }
     }
 
     /// Whether no field has taken the keys since.
     fn holds(&self) -> bool {
-        TAKEN.with(|taken| taken.get() == self.taken)
+        holds_keys(self.taken)
     }
 
     fn caret_shown(&self) -> bool {
@@ -922,9 +926,7 @@ impl<M: Clone> Field<'_, M> {
         let atoms: Vec<Range<usize>> = self
             .atoms
             .iter()
-            .map(|atom| {
-                field_emoji::inward(&text, atom.start)..field_emoji::inward(&text, atom.end)
-            })
+            .map(|atom| held_range(&text, atom))
             .collect();
         let Some(atom) = atoms.iter().find(|atom| {
             fits(&text, atom)
@@ -952,10 +954,15 @@ impl<M: Clone> Field<'_, M> {
         }
         let text = whole(&inner.editor);
         let mut runs: Vec<Range<usize>> = Vec::new();
-        for pill in self.pills.iter().filter(|pill| fits(&text, &pill.range)) {
+        for range in self
+            .pills
+            .iter()
+            .map(|pill| held_range(&text, &pill.range))
+            .filter(|range| fits(&text, range))
+        {
             match runs.last_mut() {
-                Some(last) if last.end == pill.range.start => last.end = pill.range.end,
-                _ => runs.push(pill.range.clone()),
+                Some(last) if last.end == range.start => last.end = range.end,
+                _ => runs.push(range),
             }
         }
         let mut boxes = Vec::new();
@@ -1067,8 +1074,10 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
             let mut runs: Vec<_> = self
                 .pills
                 .iter()
-                .filter(|pill| pill.bold && fits(&text, &pill.range))
-                .map(|pill| (pill.range.clone(), Mark::Key))
+                .filter(|pill| pill.bold)
+                .map(|pill| held_range(&text, &pill.range))
+                .filter(|range| fits(&text, range))
+                .map(|range| (range, Mark::Key))
                 .collect();
             if self.markdown {
                 runs.extend(crate::field_markdown::runs(&text));

@@ -39,14 +39,6 @@ fn mobile(device: &Device) -> bool {
     })
 }
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| {
-            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
-        })
-}
-
 impl<'a> Page<'a> {
     /// Password & Security's devices, under its heading.
     pub(in crate::settings) fn devices_parts(self) -> Vec<Element<'a, Message>> {
@@ -92,7 +84,7 @@ impl<'a> Page<'a> {
             parts.push(form::note(theme, tr("Loading...")));
             return parts;
         };
-        let now = now_ms();
+        let now = backcord_core::clock::now_ms();
         let card = |device: &'a Device| -> Element<'a, Message> {
             let icon = if mobile(device) {
                 Icon::Smartphone

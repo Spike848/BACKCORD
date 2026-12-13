@@ -219,7 +219,7 @@ impl Pipeline {
     /// handle and the size it's drawn at ([`shown_at`]).
     pub fn trim_cache(&mut self, shown: &FxHashSet<Shown>) {
         self.cache.borrow_mut().trim();
-        self.opaque.borrow_mut().trim();
+        self.opaque.borrow_mut().trim(shown);
         self.resized.borrow_mut().trim(shown);
     }
 }
@@ -251,8 +251,8 @@ struct Cache {
     hits: FxHashSet<raster::Id>,
 }
 
-/// BACKCORD port (patch 19): whether each picture drawn in the last frame or
-/// this one is opaque all over, and those drawn in this one.
+/// BACKCORD port (patch 19): whether each picture drawn in this frame or in
+/// its layers is opaque all over, and those drawn in this one.
 #[derive(Debug, Default)]
 struct Opaque {
     known: FxHashMap<raster::Id, bool>,
@@ -270,8 +270,16 @@ impl Opaque {
             .or_insert_with(|| pixels.chunks_exact(4).all(|pixel| pixel[3] == 255))
     }
 
-    fn trim(&mut self) {
-        self.known.retain(|key, _| self.hits.contains(key));
+    /// Forgets the pictures the frame neither drew nor holds in its layers
+    /// (`shown`), as [`Resized::trim`] does: a frame that redraws a moving
+    /// GIF alone keeps what it knows of the pictures round it, which the
+    /// next scroll draws without looking at their pixels again.
+    fn trim(&mut self, shown: &FxHashSet<Shown>) {
+        let in_layers: FxHashSet<raster::Id> =
+            shown.iter().map(|shown| shown.0).collect();
+        self.known.retain(|key, _| {
+            self.hits.contains(key) || in_layers.contains(key)
+        });
         self.hits.clear();
     }
 }
@@ -416,4 +424,29 @@ struct Entry {
     width: u32,
     height: u32,
     pixels: Vec<u32>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_left_out_of_the_damage_but_in_the_layers_stays_known() {
+        let pixels = [0, 0, 0, 255];
+        let handle = || raster::Handle::from_rgba(1, 1, pixels.to_vec()).id();
+        let (drawn, around, gone) = (handle(), handle(), handle());
+        let mut opaque = Opaque::default();
+        for id in [drawn, around, gone] {
+            assert!(opaque.of(id, &pixels));
+        }
+        opaque.trim(&FxHashSet::default());
+        // The next frame redraws one picture alone; another is still in its
+        // layers, and the third has left them.
+        let _ = opaque.of(drawn, &pixels);
+        let shown = FxHashSet::from_iter([(around, 1, 1, false)]);
+        opaque.trim(&shown);
+        assert!(opaque.known.contains_key(&drawn));
+        assert!(opaque.known.contains_key(&around));
+        assert!(!opaque.known.contains_key(&gone));
+    }
 }

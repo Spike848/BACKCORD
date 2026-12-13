@@ -651,7 +651,7 @@ impl Widget<Message, Theme, Renderer> for Area<'_> {
                 }
                 outline(renderer, kept, Color::WHITE);
             }
-            if let (Some(part), Some(from)) = (dragging, drag.from)
+            if let (Some(part), Some(_)) = (dragging, drag.from)
                 && self.tool != Mark::Crop
             {
                 let ink = match self.tool {
@@ -661,7 +661,6 @@ impl Widget<Message, Theme, Renderer> for Area<'_> {
                 outline(renderer, part, ink);
                 // An arrow's tip, where the pointer is.
                 if self.tool == Mark::Arrow {
-                    let _ = from;
                     renderer.fill_quad(
                         renderer::Quad {
                             bounds: Rectangle::new(

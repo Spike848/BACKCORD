@@ -272,6 +272,18 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Splitter<'_, M> {
     ) {
         let state = tree.state.downcast_mut::<SplitterState>();
         let reach = Self::reach(layout.bounds());
+        // A drag whose release never came (the window lost the focus, or
+        // it was let go outside it): the focus going or the next press
+        // ends it, so the pane stops following the pointer.
+        let lost = matches!(
+            event,
+            iced::Event::Mouse(mouse::Event::ButtonPressed(_))
+                | iced::Event::Window(iced::window::Event::Unfocused)
+        );
+        if lost && state.from.take().is_some() {
+            shell.publish(self.released.clone());
+            shell.request_redraw();
+        }
         match event {
             iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                 let Some(position) = cursor.position() else {

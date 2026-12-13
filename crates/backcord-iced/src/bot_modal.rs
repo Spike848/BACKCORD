@@ -80,8 +80,6 @@ impl Shown {
                 if edits {
                     let value = content.text();
                     cx.dispatch(Action::SetModalField { index, value });
-                } else {
-                    return Task::none();
                 }
             }
             Event::OpenSelect(index) => cx.dispatch(Action::OpenModalSelect(index)),

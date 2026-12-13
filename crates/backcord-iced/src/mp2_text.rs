@@ -222,14 +222,32 @@ pub fn quote(format: &str, message: &ChatMessage, link: &str) -> String {
         .collect::<Vec<_>>()
         .join("\n");
     let user = backcord_core::discord::sender_user(&message.sender).unwrap_or(&message.sender);
-    format
-        .replace("\\n", "\n")
-        .replace("{quote}", &quoted)
-        .replace("{text}", &message.body)
-        .replace("{author}", &message.author)
-        .replace("{mention}", &format!("<@{user}>"))
-        .replace("{time}", &format!("<t:{}:f>", message.timestamp))
-        .replace("{link}", link)
+    let mention = format!("<@{user}>");
+    let time = format!("<t:{}:f>", message.timestamp);
+    let fills: [(&str, &str); 7] = [
+        ("\\n", "\n"),
+        ("{quote}", &quoted),
+        ("{text}", &message.body),
+        ("{author}", &message.author),
+        ("{mention}", &mention),
+        ("{time}", &time),
+        ("{link}", link),
+    ];
+    // One pass over the format, so a placeholder in what's filled in (a
+    // message saying "{author}") stays as written.
+    let mut written = String::with_capacity(format.len() + message.body.len() * 2);
+    let mut rest = format;
+    while !rest.is_empty() {
+        if let Some((name, fill)) = fills.iter().find(|(name, _)| rest.starts_with(name)) {
+            written.push_str(fill);
+            rest = &rest[name.len()..];
+        } else {
+            let letter = rest.chars().next().unwrap_or_default();
+            written.push(letter);
+            rest = &rest[letter.len_utf8()..];
+        }
+    }
+    written
 }
 
 // ---------------------------------------------------------------------------
@@ -842,6 +860,15 @@ mod tests {
                 "https://x/1"
             ),
             "Ann said at <t:1700000000:f>: \"one\ntwo\" https://x/1"
+        );
+        // A placeholder the message itself says stays as it's written.
+        let message = ChatMessage {
+            body: "write {author} and {text}\\n".into(),
+            ..message
+        };
+        assert_eq!(
+            quote("{author}: {text}", &message, ""),
+            "Ann: write {author} and {text}\\n"
         );
     }
 }

@@ -184,6 +184,13 @@ async fn lookup(server: &str, host: &str) -> anyhow::Result<Vec<IpAddr>> {
             .bytes()
             .await?;
         let answer: serde_json::Value = serde_json::from_slice(&answer)?;
+        // A failed lookup (SERVFAIL and the like) still comes as HTTP 200,
+        // with no answer: an error, not "no address".
+        if let Some(status) = answer["Status"].as_u64()
+            && status != 0
+        {
+            anyhow::bail!("the encrypted DNS answered with status {status}");
+        }
         for record in answer["Answer"].as_array().into_iter().flatten() {
             if let Some(ip) = record["data"]
                 .as_str()
@@ -196,6 +203,11 @@ async fn lookup(server: &str, host: &str) -> anyhow::Result<Vec<IpAddr>> {
         if !found.is_empty() {
             break;
         }
+    }
+    // No address isn't kept: for an hour, one passing failure would send
+    // that host to the system's plaintext DNS all along.
+    if found.is_empty() {
+        return Ok(found);
     }
     let until = Instant::now() + Duration::from_secs(ttl.clamp(60, 3600));
     KEPT.lock()

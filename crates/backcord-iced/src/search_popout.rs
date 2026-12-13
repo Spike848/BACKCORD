@@ -142,9 +142,11 @@ fn mode(text: &str, caret: usize, query: &search::Query) -> Mode {
             return Mode::Answer(filter, token.end..end, typed.to_owned());
         }
     }
-    let start = text[..caret]
-        .rfind(char::is_whitespace)
-        .map_or(0, |at| at + 1);
+    // Past the whitespace before the caret, which may be wider than a byte
+    // (a no-break or full-width space).
+    let start = text[..caret].rfind(char::is_whitespace).map_or(0, |at| {
+        at + text[at..].chars().next().map_or(1, char::len_utf8)
+    });
     let end = text[caret..]
         .find(char::is_whitespace)
         .map_or(text.len(), |at| caret + at);
@@ -1110,6 +1112,13 @@ mod tests {
         // Past the answer, words again.
         assert!(matches!(mode_of("from: carol hi", 14), Mode::Words(at) if at == (12..14)));
         assert!(matches!(mode_of("trip car", 8), Mode::Words(at) if at == (5..8)));
+    }
+
+    #[test]
+    fn a_wide_space_before_the_word_starts_it_past_the_space() {
+        // A full-width space (3 bytes) and a no-break space (2 bytes).
+        assert!(matches!(mode_of("trip\u{3000}car", 10), Mode::Words(at) if at == (7..10)));
+        assert!(matches!(mode_of("trip\u{a0}car", 9), Mode::Words(at) if at == (6..9)));
     }
 
     #[test]

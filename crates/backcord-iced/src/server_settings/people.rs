@@ -43,8 +43,8 @@ const MEMBER_AVATAR: f32 = 32.0;
 const INVITE_AVATAR: f32 = 24.0;
 /// Discord's client searches once the typing stops this long.
 const SETTLE: Duration = Duration::from_millis(300);
-/// The search field and the sort's dropdown, and the footer's page size.
-const SEARCH: f32 = 190.0;
+/// The sort's dropdown (the search field fills the rest), and the
+/// footer's page size.
 const SORT: f32 = 200.0;
 const HEAD_HEIGHT: f32 = 40.0;
 const PAGE_SIZE: f32 = 80.0;
@@ -383,11 +383,13 @@ impl<'a> View<'a> {
         )
         .size(14)
         .padding([10.9, 12.0])
-        .width(SEARCH)
         .on_input(|typed| local(Event::Type(typed)))
         .on_submit(local(Event::Enter));
         let sort = form::dropdown(
-            MEMBER_SORTS.iter().map(|name| (*name).to_owned()).collect(),
+            MEMBER_SORTS
+                .iter()
+                .map(|name| backcord_iced_kit::i18n::tr(name).to_owned())
+                .collect(),
             Some(usize::from(page.sort.max(1) - 1)),
             screen.open == Some(Drop::MembersSort),
             message(Settings::Drop(Drop::MembersSort)),
@@ -721,7 +723,6 @@ impl<'a> View<'a> {
         self,
         core: &'a ServerSettings,
         page: &'a InvitesPage,
-        _screen: &'a Screen,
     ) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let app = &self.cx.app;

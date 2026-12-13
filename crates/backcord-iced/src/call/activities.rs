@@ -54,6 +54,9 @@ pub enum Event {
     /// Waits to be in the voice channel (the room) to join its Activity of
     /// this application, this many times more.
     JoinWhenIn(String, String, u32),
+    /// In that voice channel now: starts its Activity after this many
+    /// looks more, once Discord knows this account is there.
+    Settle(String, String, u32),
     Search(String),
 }
 
@@ -146,17 +149,29 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
         }
         Event::JoinWhenIn(room, application, left) => {
-            let here = app.client.state().voice.room.as_deref() == Some(room.as_str());
-            match (here, left) {
-                // In the channel a moment: Discord knows this account is there.
-                (true, left) if left <= JOIN_SETTLED => update(app, Event::Start(application)),
-                (true, left) => wait_to_join(room, application, JOIN_SETTLED.min(left - 1)),
+            // The call names its room as soon as joining starts; only once
+            // it is connected is this account in the channel.
+            match (in_channel(app, &room), left) {
+                (true, _) => settle(room, application, JOIN_SETTLED),
                 (false, 0) => {
                     app.call.activities.error =
                         Some(tr("Couldn't join the voice channel of the Activity.").to_owned());
                     app.sync()
                 }
                 (false, left) => wait_to_join(room, application, left - 1),
+            }
+        }
+        Event::Settle(room, application, left) => {
+            if !in_channel(app, &room) {
+                app.call.activities.error =
+                    Some(tr("Couldn't join the voice channel of the Activity.").to_owned());
+                return app.sync();
+            }
+            // In the channel a moment: Discord knows this account is there.
+            if left == 0 {
+                update(app, Event::Start(application))
+            } else {
+                settle(room, application, left - 1)
             }
         }
         Event::DismissError => {
@@ -210,6 +225,18 @@ pub fn join(app: &mut App, room: String) -> Task<Message> {
 fn wait_to_join(room: String, application: String, left: u32) -> Task<Message> {
     Task::perform(tokio::time::sleep(LOOK), move |()| {
         call_event(Event::JoinWhenIn(room, application, left))
+    })
+}
+
+/// Whether the call is connected in `room`.
+fn in_channel(app: &App, room: &str) -> bool {
+    let voice = &app.client.state().voice;
+    voice.room.as_deref() == Some(room) && voice.phase == backcord_core::voice::Phase::Connected
+}
+
+fn settle(room: String, application: String, left: u32) -> Task<Message> {
+    Task::perform(tokio::time::sleep(LOOK), move |()| {
+        call_event(Event::Settle(room, application, left))
     })
 }
 

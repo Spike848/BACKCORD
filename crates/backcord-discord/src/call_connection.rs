@@ -150,6 +150,9 @@ pub(crate) fn start(
             runtime.block_on(run(
                 identity, listener, sending, video, stats, ordered, ready,
             ));
+            // However the call ended, Priority Speaker's state goes with it,
+            // so the next call doesn't duck everyone for it.
+            crate::priority::clear();
         })?;
     Ok((orders, connected))
 }
@@ -688,6 +691,11 @@ impl Media {
                         self.secure(connection);
                     }
                     _ = keepalive.tick() => {
+                        // Voice Relay's pump stopped: the call's socket
+                        // reaches nobody, and the call connects again.
+                        if connection.relay_ended() {
+                            anyhow::bail!("Voice Relay's relay ended during the call");
+                        }
                         let mut packet = [0u8; 8];
                         packet[..4].copy_from_slice(&connection.ssrc.to_be_bytes());
                         crate::voice_connection::send(&connection.udp, &packet).await?;

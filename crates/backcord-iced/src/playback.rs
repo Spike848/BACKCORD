@@ -321,11 +321,20 @@ pub fn clip_event(app: &mut App, clip: Clip) -> Task<Message> {
             // pointer left it.
             app.playback.clip_volume = 0;
             app.playback.clip_cell = (pixels(size.width), pixels(size.height));
+            // While Picture in Picture is open the video plays in its
+            // window, so the frames come at the window's size.
+            let (width, height) = app
+                .playback
+                .pip
+                .as_ref()
+                .map_or(app.playback.clip_cell, |pip| {
+                    crate::pip::pixels(app, pip.size)
+                });
             app.client.dispatch(Action::PlayVideo {
                 item,
                 index,
-                width: pixels(size.width),
-                height: pixels(size.height),
+                width,
+                height,
             });
         }
         Clip::Toggle => {
@@ -376,6 +385,9 @@ pub fn clip_event(app: &mut App, clip: Clip) -> Task<Message> {
                 let size = crate::viewer::fitted(app.window, video.and_then(|video| video.size));
                 let scale = app.device_scale();
                 ((size.width * scale) as u32, (size.height * scale) as u32)
+            } else if let Some(pip) = &app.playback.pip {
+                // Back from full screen into Picture in Picture's window.
+                crate::pip::pixels(app, pip.size)
             } else {
                 app.playback.clip_cell
             };
@@ -524,38 +536,14 @@ pub fn voice_card<'a>(
             (playback.position_ms as f32 / voice.duration_ms as f32).min(1.0)
         }
     });
-    // The accent shading towards the bottom right.
-    let accent = theme.accent;
-    let light = crate::theme::mix(Color::WHITE, accent, 0.2);
-    let face = container(ctx.look.glyph(
-        if playing { Icon::Pause } else { Icon::Play },
+    let play = play_button(
+        ctx,
+        playing,
+        enabled,
+        BUTTON,
         17,
-        Color::WHITE,
-    ))
-    .center(BUTTON);
-    let play = button(face)
-        .padding(0)
-        .width(BUTTON)
-        .height(BUTTON)
-        .on_press_maybe(enabled.then(|| Message::Voice(Event::Toggle(item.clone(), 0))))
-        .style(move |_, status| {
-            let opacity = match (enabled, lights(status)) {
-                (false, _) => 0.5,
-                (true, true) => 0.9,
-                (true, false) => 1.0,
-            };
-            button::Style {
-                background: Some(Background::Gradient(
-                    gradient::Linear::new(std::f32::consts::FRAC_PI_4 * 3.0)
-                        .add_stop(0.0, faded(light, opacity))
-                        .add_stop(1.0, faded(accent, opacity))
-                        .into(),
-                )),
-                border: crate::style::round(BUTTON / 2.0),
-                text_color: Color::WHITE,
-                ..button::Style::default()
-            }
-        });
+        Message::Voice(Event::Toggle(item.clone(), 0)),
+    );
     let mut wave = row![].spacing(BAR_PITCH - BAR).align_y(Alignment::Center);
     for (index, level) in bars(&voice.waveform).enumerate() {
         let ink = if (index as f32 + 0.5) / BARS as f32 <= played {
@@ -701,37 +689,14 @@ pub fn sound_player<'a>(
         .filter(|playback| playback.item == item && playback.index == index);
     let playing = playback.is_some_and(|playback| playback.playing);
     let enabled = !state.preview;
-    let accent = theme.accent;
-    let light = crate::theme::mix(Color::WHITE, accent, 0.2);
-    let face = container(ctx.look.glyph(
-        if playing { Icon::Pause } else { Icon::Play },
+    let play = play_button(
+        ctx,
+        playing,
+        enabled,
+        SOUND_BUTTON,
         15,
-        Color::WHITE,
-    ))
-    .center(SOUND_BUTTON);
-    let play = button(face)
-        .padding(0)
-        .width(SOUND_BUTTON)
-        .height(SOUND_BUTTON)
-        .on_press_maybe(enabled.then(|| Message::Voice(Event::Toggle(item.to_owned(), index))))
-        .style(move |_, status| {
-            let opacity = match (enabled, lights(status)) {
-                (false, _) => 0.5,
-                (true, true) => 0.9,
-                (true, false) => 1.0,
-            };
-            button::Style {
-                background: Some(Background::Gradient(
-                    gradient::Linear::new(std::f32::consts::FRAC_PI_4 * 3.0)
-                        .add_stop(0.0, faded(light, opacity))
-                        .add_stop(1.0, faded(accent, opacity))
-                        .into(),
-                )),
-                border: crate::style::round(SOUND_BUTTON / 2.0),
-                text_color: Color::WHITE,
-                ..button::Style::default()
-            }
-        });
+        Message::Voice(Event::Toggle(item.to_owned(), index)),
+    );
     let duration = playback.and_then(|playback| playback.duration_ms);
     let played = match (playback, duration) {
         (Some(playback), Some(duration)) if duration > 0 => {
@@ -802,7 +767,52 @@ pub fn sound_player<'a>(
     .align_y(Alignment::Center)
     .into();
     let mute = mute_button(ctx, format!("{item}/{index}"));
-    (play.into(), bar, mute)
+    (play, bar, mute)
+}
+/// A voice message's or a sound's round play/pause button, `side` across
+/// with its glyph `glyph` px: the accent shading towards the bottom right,
+/// faded while it can't be pressed.
+fn play_button<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    playing: bool,
+    enabled: bool,
+    side: f32,
+    glyph: u32,
+    toggle: Message,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let accent = theme.accent;
+    let light = crate::theme::mix(Color::WHITE, accent, 0.2);
+    let face = container(ctx.look.glyph(
+        if playing { Icon::Pause } else { Icon::Play },
+        glyph,
+        Color::WHITE,
+    ))
+    .center(side);
+    button(face)
+        .padding(0)
+        .width(side)
+        .height(side)
+        .on_press_maybe(enabled.then_some(toggle))
+        .style(move |_, status| {
+            let opacity = match (enabled, lights(status)) {
+                (false, _) => 0.5,
+                (true, true) => 0.9,
+                (true, false) => 1.0,
+            };
+            button::Style {
+                background: Some(Background::Gradient(
+                    gradient::Linear::new(std::f32::consts::FRAC_PI_4 * 3.0)
+                        .add_stop(0.0, faded(light, opacity))
+                        .add_stop(1.0, faded(accent, opacity))
+                        .into(),
+                )),
+                border: crate::style::round(side / 2.0),
+                text_color: Color::WHITE,
+                ..button::Style::default()
+            }
+        })
+        .into()
 }
 
 /// The speaker for how loud something plays: struck through when muted,

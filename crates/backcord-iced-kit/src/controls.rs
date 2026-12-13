@@ -733,16 +733,15 @@ impl crate::look::Look<'_> {
         let lit = light == Light::Lit(true);
         // Discord tints a destructive row under the pointer reddish and
         // leaves its text red.
-        let ink = |_: bool| {
-            if item.danger {
-                theme.danger_text
-            } else {
-                theme.text
-            }
+        let ink = if item.danger {
+            theme.danger_text
+        } else {
+            theme.text
         };
-        let icon_ink = match (item.danger, lit) {
-            (false, false) => theme.secondary,
-            _ => ink(lit),
+        let icon_ink = if item.danger || lit {
+            ink
+        } else {
+            theme.secondary
         };
         let slot = ITEM_ICON as f32;
         let current = item.check == Check::Current;
@@ -799,12 +798,11 @@ impl crate::look::Look<'_> {
         } else {
             theme.wash(0.06)
         };
-        let inks = [ink(false), ink(true)];
         // A disabled row: the whole of it at .45.
-        let inks = if item.disabled {
-            inks.map(|ink| crate::style::faded(ink, 0.45))
+        let ink = if item.disabled {
+            crate::style::faded(ink, 0.45)
         } else {
-            inks
+            ink
         };
         button(face)
             .padding([0, 8])
@@ -818,7 +816,7 @@ impl crate::look::Look<'_> {
                 } && !matches!(status, button::Status::Disabled);
                 button::Style {
                     background: on.then(|| light_fill.into()),
-                    text_color: inks[usize::from(on)],
+                    text_color: ink,
                     border: Border::default().rounded(4),
                     ..Default::default()
                 }
@@ -1528,7 +1526,7 @@ pub fn choices<'a, M: Clone + 'a>(
     current: usize,
     on_choose: impl Fn(usize) -> M,
 ) -> Element<'a, M> {
-    choice_row(theme, options, current, 360.0, true, on_choose)
+    choice_row(theme, options, current, 360.0, on_choose)
 }
 
 /// [`choices`] at most `widest` across, for a row of many.
@@ -1539,7 +1537,7 @@ pub fn choices_within<'a, M: Clone + 'a>(
     widest: f32,
     on_choose: impl Fn(usize) -> M,
 ) -> Element<'a, M> {
-    choice_row(theme, options, current, widest, true, on_choose)
+    choice_row(theme, options, current, widest, on_choose)
 }
 
 fn choice_row<'a, M: Clone + 'a>(
@@ -1547,19 +1545,8 @@ fn choice_row<'a, M: Clone + 'a>(
     options: &[&'a str],
     current: usize,
     widest: f32,
-    enabled: bool,
     on_choose: impl Fn(usize) -> M,
 ) -> Element<'a, M> {
-    let faded = |color: Color| {
-        if enabled {
-            color
-        } else {
-            Color {
-                a: color.a * 0.45,
-                ..color
-            }
-        }
-    };
     // Words that wouldn't fit `widest` at 14 px (a language with longer
     // ones) come a little smaller, down to 12 px; past that the choices
     // go on more lines, at 14 px, rather than shrink further or spill out
@@ -1599,7 +1586,6 @@ fn choice_row<'a, M: Clone + 'a>(
             } else {
                 (theme.secondary, theme.text)
             };
-            let (ink, lit_ink, active) = (faded(ink), faded(lit_ink), faded(active));
             row = row.push(
                 button(
                     container(
@@ -1615,9 +1601,9 @@ fn choice_row<'a, M: Clone + 'a>(
                 .padding([0, 4])
                 .width(Length::FillPortion(option.chars().count() as u16 + 3))
                 .height(Length::Fill)
-                .on_press_maybe(enabled.then(|| on_choose(index)))
+                .on_press(on_choose(index))
                 .style(move |_, status| {
-                    let lit = enabled && lights(status);
+                    let lit = lights(status);
                     button::Style {
                         background: if chosen {
                             Some(active.into())

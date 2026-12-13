@@ -203,11 +203,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 return Task::none();
             }
             app.client.dispatch(Action::SelectRoom(room.clone()));
-            let kept = app.client.state().draft().to_owned();
-            app.client
-                .dispatch(Action::SetDraft(mr3_msn::nudge_words()));
-            app.client.dispatch(Action::Send);
-            app.client.dispatch(Action::SetDraft(kept));
+            crate::mq9::send_now(app, mr3_msn::nudge_words(), None);
             // Shaken here too, as the old messengers did, but once.
             let now = backcord_core::clock::now_ms() / 1000;
             app.mr3.nudges.may_shake(&room, now);

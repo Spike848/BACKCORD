@@ -659,7 +659,6 @@ fn kept_gif(gif: &backcord_discord::gifs::Gif) -> backcord_discord::cache::KeptH
     }
 }
 
-/// The time now, in Unix milliseconds.
 /// Keeps the home's picture at `url` in the home's own cache, unless it's there
 /// already.
 async fn keep_home_picture(discord: &Discord, url: &str) -> Option<()> {

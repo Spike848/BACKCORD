@@ -1171,21 +1171,11 @@ pub(super) fn command(
                 let (discord, events) = (discord.clone(), events.clone());
                 tokio::spawn(async move {
                     let result = async {
-                        let mut read = Vec::with_capacity(files.len());
-                        for file in files {
-                            let name = file
-                                .path
-                                .file_name()
-                                .map(|name| name.to_string_lossy().into_owned())
-                                .unwrap_or_default();
-                            let data = tokio::fs::read(&file.path)
-                                .await
-                                .map_err(|_| format!("BACKCORD could not read {name}."))?;
-                            read.push((
-                                super::open_channel::upload_name(&name, file.spoiler),
-                                data,
-                            ));
-                        }
+                        // Read as a message's files are: under the name the
+                        // composer gave them, with Image Metadata and the
+                        // other outgoing-file settings applied, and their
+                        // descriptions.
+                        let read = super::open_channel::read_files(&files).await?;
                         discord
                             .post_in_forum(&guild, &forum, &title, &tags, &body, read)
                             .await
@@ -1846,12 +1836,7 @@ pub(super) fn command(
         };
         let (discord, events) = (discord.clone(), events.clone());
         tokio::spawn(async move {
-            let result = match discord.download_now(&url, 100 * 1024 * 1024).await {
-                Ok(data) => tokio::fs::write(&path, data)
-                    .await
-                    .map_err(|_| "Could not write the file. Choose another folder."),
-                Err(_) => Err("Could not download the file from Discord. Try again."),
-            };
+            let result = super::open_channel::download_to(&discord, &url, &path).await;
             let _ = events.send(Event::Saved { room, name, result });
         });
         return None;

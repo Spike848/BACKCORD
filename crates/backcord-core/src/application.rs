@@ -1261,6 +1261,18 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// Whether a Discord account may be linked now: not in the preview,
+    /// none linked yet, and Discord built in.
+    pub fn may_link_discord(&self) -> bool {
+        !self.preview && !self.discord_linked && cfg!(feature = "discord")
+    }
+
+    /// The Discord server call this account is connected to, as its server
+    /// and channel ids.
+    pub fn connected_server_call(&self) -> Option<(String, String)> {
+        server_call(&self.voice)
+    }
+
     /// The profile editor, to change: counted in
     /// [`Self::profile_editor_changes`].
     pub fn edited_profile(&mut self) -> Option<&mut ProfileEditor> {
@@ -3929,6 +3941,34 @@ fn visible_range(
     (first <= last).then_some(first..=last)
 }
 
+/// Of a timeline, the rows on screen and those [`PICTURED_AROUND`] either
+/// side; with none known on screen, all of it when `all_if_unknown`, else
+/// none.
+fn nearby_timeline<'a>(
+    timeline: &'a [Arc<ChatMessage>],
+    visible: &[String],
+    all_if_unknown: bool,
+) -> &'a [Arc<ChatMessage>] {
+    match visible_range(timeline, visible) {
+        Some(range) => {
+            let start = range.start().saturating_sub(PICTURED_AROUND);
+            &timeline[start..(range.end() + 1 + PICTURED_AROUND).min(timeline.len())]
+        }
+        None if all_if_unknown => timeline,
+        None => &timeline[..0],
+    }
+}
+
+/// The Discord server call `call` is connected to, as its server and
+/// channel ids; see [`AppState::connected_server_call`].
+fn server_call(call: &voice::State) -> Option<(String, String)> {
+    call.room
+        .as_deref()
+        .filter(|_| call.phase == voice::Phase::Connected)
+        .and_then(crate::discord::parse_room)
+        .map(|(guild, channel)| (guild.to_owned(), channel.to_owned()))
+}
+
 /// The open server's banner, and its moving one, which top its channel list.
 fn open_server_banners(state: &AppState) -> Vec<String> {
     let Navigation::Server(open) = &state.navigation else {
@@ -4589,12 +4629,7 @@ impl Application {
         if shown || !was {
             return;
         }
-        let messages = &self.state.messages;
-        let timeline =
-            visible_range(messages, &self.visible_messages).map_or(&messages[..0], |range| {
-                let start = range.start().saturating_sub(PICTURED_AROUND);
-                &messages[start..(range.end() + 1 + PICTURED_AROUND).min(messages.len())]
-            });
+        let timeline = nearby_timeline(&self.state.messages, &self.visible_messages, false);
         let elsewhere: HashSet<&str> = pictures_on_screen(&self.state, timeline, true, true)
             .chain(self.effect_pictures.iter().map(String::as_str))
             .collect();
@@ -4640,15 +4675,18 @@ impl Application {
                 .map_or(&[][..], |range| &state.messages[range])
         };
         let mut wanted = Vec::new();
-        // Virtualized UI rows request their own avatars; this covers profiles,
-        // calls and the custom emoji in nearby messages.
-        for url in pictures_on_screen(state, timeline, false, rooms_changed) {
-            if !self.requested_pictures.contains(url) {
-                self.requested_pictures.insert(url.to_owned());
-                self.let_go_emoji.remove(url);
+        // Each asked for once, and no longer let go of.
+        let (requested, let_go_emoji) = (&mut self.requested_pictures, &mut self.let_go_emoji);
+        let mut ask = |url: &str| {
+            if !requested.contains(url) {
+                requested.insert(url.to_owned());
+                let_go_emoji.remove(url);
                 wanted.push(url.to_owned());
             }
-        }
+        };
+        // Virtualized UI rows request their own avatars; this covers profiles,
+        // calls and the custom emoji in nearby messages.
+        pictures_on_screen(state, timeline, false, rooms_changed).for_each(&mut ask);
         self.pictured_timeline = self.state.messages.clone();
         if rooms_changed {
             self.pictured_rooms = Some((
@@ -4661,13 +4699,7 @@ impl Application {
         if let Some(aside) = &self.state.aside
             && !Arc::ptr_eq(&self.pictured_aside, &aside.messages)
         {
-            for url in pictures_on_screen(state, &aside.messages, false, false) {
-                if !self.requested_pictures.contains(url) {
-                    self.requested_pictures.insert(url.to_owned());
-                    self.let_go_emoji.remove(url);
-                    wanted.push(url.to_owned());
-                }
-            }
+            pictures_on_screen(state, &aside.messages, false, false).for_each(&mut ask);
             self.pictured_aside = aside.messages.clone();
         }
         (!wanted.is_empty()).then_some(Effect::Backend(Command::Discord(DiscordCommand::Pictures(
@@ -4810,12 +4842,7 @@ impl Application {
     /// elsewhere; see [`Application::unload_emoji_pictures`]. Says whether
     /// any went, and gives the ones asked for that hadn't come.
     fn unload_emoji_pictures_but(&mut self, keep: &HashSet<String>) -> (bool, Vec<String>) {
-        let messages = &self.state.messages;
-        let timeline =
-            visible_range(messages, &self.visible_messages).map_or(&messages[..], |range| {
-                let start = range.start().saturating_sub(PICTURED_AROUND);
-                &messages[start..(range.end() + 1 + PICTURED_AROUND).min(messages.len())]
-            });
+        let timeline = nearby_timeline(&self.state.messages, &self.visible_messages, true);
         let aside = self
             .state
             .aside
@@ -4914,12 +4941,7 @@ impl Application {
         // Of a timeline, the rows on screen and those a short scroll away:
         // one that follows a busy channel can hold thousands, each with
         // someone else's avatar.
-        let messages = &self.state.messages;
-        let timeline =
-            visible_range(messages, &self.visible_messages).map_or(&messages[..], |range| {
-                let start = range.start().saturating_sub(PICTURED_AROUND);
-                &messages[start..(range.end() + 1 + PICTURED_AROUND).min(messages.len())]
-            });
+        let timeline = nearby_timeline(&self.state.messages, &self.visible_messages, true);
         // The open server's roles' pictures, which its roles menu shows.
         let roles = self
             .state
@@ -4942,9 +4964,7 @@ impl Application {
         let kept =
             |url: &String| shown.contains(url) || is_custom_emoji(url) || large.contains(url);
         self.state.pictures.retain(|url, _| kept(url));
-        let pictures = &self.state.pictures;
-        self.requested_pictures
-            .retain(|url| kept(url) || pictures.contains_key(url));
+        self.requested_pictures.retain(|url| kept(url));
         self.pictures_kept = self.state.pictures.len() - self.emoji_pictures;
     }
 
@@ -5239,11 +5259,7 @@ impl Application {
                 index,
                 later,
             } => {
-                let room = if aside {
-                    self.state.aside.as_ref().map(|aside| aside.room.clone())
-                } else {
-                    self.state.selected.clone()
-                };
+                let room = self.state.composer_room(aside);
                 if let Some(staged) = room.and_then(|room| self.state.staged.get_mut(&room)) {
                     let other = if later {
                         index.checked_add(1)
@@ -5267,11 +5283,7 @@ impl Application {
                 description,
                 spoiler,
             } => {
-                let room = if aside {
-                    self.state.aside.as_ref().map(|aside| aside.room.clone())
-                } else {
-                    self.state.selected.clone()
-                };
+                let room = self.state.composer_room(aside);
                 match room {
                     Some(room) => self.modify_staged_in(room, index, &name, description, spoiler),
                     None => vec![],
@@ -5282,11 +5294,7 @@ impl Application {
                 index,
                 password,
             } => {
-                let room = if aside {
-                    self.state.aside.as_ref().map(|aside| aside.room.clone())
-                } else {
-                    self.state.selected.clone()
-                };
+                let room = self.state.composer_room(aside);
                 if let Some(room) = room {
                     self.zip_staged_in(&room, index, &password);
                 }
@@ -5436,6 +5444,12 @@ impl Application {
             Action::ReplyFromNotification { room, text } => {
                 if text.trim().is_empty() {
                     return vec![];
+                }
+                // Only a room on screen can send (Discord sends from the
+                // open channel), and only while nothing else is sending: a
+                // reply that can't go says so rather than vanishing.
+                if !self.state.can_write_in(&room) || self.state.sending.is_some() {
+                    return self.reply_not_sent(room, &text);
                 }
                 self.send_text_in(room, text)
             }
@@ -5909,14 +5923,14 @@ impl Application {
                 change,
             } => self.change_member(place, user, change),
             Action::LinkDiscord => {
-                if self.state.preview || self.state.discord_linked || !cfg!(feature = "discord") {
+                if !self.state.may_link_discord() {
                     return vec![];
                 }
                 self.state.discord_link = Some(DiscordLink::Starting);
                 vec![Effect::LinkDiscord]
             }
             Action::LinkDiscordToken(token) => {
-                if self.state.preview || self.state.discord_linked || !cfg!(feature = "discord") {
+                if !self.state.may_link_discord() {
                     return vec![];
                 }
                 if token.trim().is_empty() {
@@ -5926,7 +5940,7 @@ impl Application {
                 vec![Effect::LinkDiscordToken(token)]
             }
             Action::LinkDiscordPassword { login, password } => {
-                if self.state.preview || self.state.discord_linked || !cfg!(feature = "discord") {
+                if !self.state.may_link_discord() {
                     return vec![];
                 }
                 if login.trim().is_empty() || password.is_empty() {
@@ -5983,7 +5997,7 @@ impl Application {
                 }
             }
             Action::UseSavedAccount(id) => {
-                if self.state.preview || self.state.discord_linked || !cfg!(feature = "discord") {
+                if !self.state.may_link_discord() {
                     return vec![];
                 }
                 self.state.discord_link = Some(DiscordLink::Checking);
@@ -6281,12 +6295,7 @@ impl Application {
                 vec![]
             }
             Action::ToggleReplyPing { aside } => {
-                let room = if aside {
-                    self.state.aside.as_ref().map(|aside| &aside.room)
-                } else {
-                    self.state.selected.as_ref()
-                };
-                if let Some(room) = room.cloned()
+                if let Some(room) = self.state.composer_room(aside)
                     && let Some(Compose::Reply { ping, .. }) = self.state.compose.get_mut(&room)
                 {
                     *ping = !*ping;

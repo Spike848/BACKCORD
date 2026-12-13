@@ -98,14 +98,14 @@ impl Windows {
         }
         let mut merged = self.last.clone();
         for (key, task) in &self.current {
-            merged.entry(*key).or_insert_with(|| Task {
-                name: task.name.clone(),
-                timer: task.timer,
-                ..Task::default()
-            });
-            if let Some(into) = merged.get_mut(key) {
-                into.add(task);
-            }
+            merged
+                .entry(*key)
+                .or_insert_with(|| Task {
+                    name: task.name.clone(),
+                    timer: task.timer,
+                    ..Task::default()
+                })
+                .add(task);
         }
         merged.into_values().collect()
     }

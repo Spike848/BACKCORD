@@ -117,13 +117,10 @@ pub fn chosen(prefs: &Prefs) -> Option<Chosen> {
         "openmoji" => Some(Chosen::Downloaded(Pack::OpenMoji)),
         "fluent3d" => Some(Chosen::Downloaded(Pack::Fluent3d)),
         "system" => Some(Chosen::System),
-        key if font::Style::from_key(key).is_some() => {
-            font::Style::from_key(key).map(Chosen::Styled)
-        }
         "custom" => Some(text(prefs, PACK_FILE))
             .filter(|file| !file.is_empty())
             .map(|file| Chosen::Custom(PathBuf::from(file))),
-        _ => None,
+        key => font::Style::from_key(key).map(Chosen::Styled),
     }
 }
 
@@ -277,9 +274,7 @@ async fn keep_made(
 fn forget_pictures(app: &mut App) {
     app.win.pictures.emoji.borrow_mut().clear();
     crate::picker::forget_made();
-    app.requests
-        .push(crate::ctx::Request::Changed(crate::ctx::Pref::Rows));
-    app.dirty = true;
+    relay(app);
 }
 
 /// How long the emotes' lists serve a running window: the core asks the
@@ -605,11 +600,7 @@ pub fn with_emotes(body: &mut Body) {
         if part.shape == Shape::Code {
             continue;
         }
-        let cells = part
-            .table
-            .iter_mut()
-            .flat_map(|table| table.rows.iter_mut().flatten());
-        for each in std::iter::once(&mut part.runs).chain(cells) {
+        for each in crate::markdown::each_runs(part) {
             let mut runs = Vec::with_capacity(each.len());
             for run in each.drain(..) {
                 if run.code || run.hidden || run.link.is_some() || run.emoji.is_some() {
@@ -655,7 +646,7 @@ pub fn with_emotes(body: &mut Body) {
 
 /// The pictures of the emotes [`with_emotes`] put in `body`, to ask for.
 pub fn pictures_of(body: &Body, mut want: impl FnMut(&str)) {
-    for run in body.parts.iter().flat_map(|part| &part.runs) {
+    for run in body.parts.iter().flat_map(crate::markdown::every_run) {
         if let Some((url, _)) = &run.emoji
             && run.link.as_deref().is_some_and(emotes::is_link)
         {
@@ -801,6 +792,17 @@ mod tests {
         let mut urls = Vec::new();
         pictures_of(&body, |url| urls.push(url.to_owned()));
         assert_eq!(urls, ["https://cdn.7tv.app/emote/zzKEKW/2x.webp"]);
+
+        // An emote in a table's cell has its picture asked for too, though
+        // the table's typed text, where only whole words count, names none.
+        crate::markdown::set_tables(true);
+        let mut body =
+            crate::markdown::parse("| a |\n|---|\n| **zzcatJAM** |", &[], 0, "m", |_| true);
+        crate::markdown::set_tables(false);
+        with_emotes(&mut body);
+        let mut urls = Vec::new();
+        pictures_of(&body, |url| urls.push(url.to_owned()));
+        assert_eq!(urls, ["https://cdn.7tv.app/emote/zzcatJAM/2x.webp"]);
 
         // The picker's section and the suggestions write the plain name.
         let set = picker_set().expect("the section");

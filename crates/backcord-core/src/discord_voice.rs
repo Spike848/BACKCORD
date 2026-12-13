@@ -731,7 +731,12 @@ pub(crate) async fn call(
             if let Some(folder) = crate::clips::auto_folder()
                 && lively.voices(
                     std::time::Instant::now(),
-                    speaking.len() + usize::from(talking),
+                    // This account counts once, talking or playing a sound.
+                    speaking
+                        .iter()
+                        .filter(|id| !talking || me.parse::<u64>().ok() != Some(**id))
+                        .count()
+                        + usize::from(talking),
                     crate::clips::length(),
                 )
                 && (share.is_some() || watches.iter().any(|watch| watch.worker.is_some()))

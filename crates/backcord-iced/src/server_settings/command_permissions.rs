@@ -188,7 +188,7 @@ impl<'a> View<'a> {
             dialogs.push(self.command_picker(commands, picker, &context));
         }
         if let Some(refusal) = &edit.refusal {
-            dialogs.push(self.command_warning(commands, refusal));
+            dialogs.push(self.command_warning(refusal));
         }
         dialogs
     }
@@ -499,7 +499,7 @@ impl<'a> View<'a> {
 
     /// Discord's refusal of a save that would take this account's own
     /// access away.
-    fn command_warning(self, _: &'a CommandPerms, refusal: &'a SelfDeny) -> Element<'a, Message> {
+    fn command_warning(self, refusal: &'a SelfDeny) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let words = match refusal {
             SelfDeny::RemoveSelf => backcord_iced_kit::i18n::tr(

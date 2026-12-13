@@ -1195,9 +1195,15 @@ pub fn close_all_folders(app: &mut App) -> Task<Message> {
     app.lists_shown = None;
     app.layout.open_folders.clear();
     crate::layout::store(app.client.root(), "open_folders", &app.layout.open_folders);
+    refresh_items(app);
+    app.ask()
+}
+
+/// The rail's rows built again from the core's state and the layout, the
+/// Quests tile with them.
+fn refresh_items(app: &mut App) {
     app.rail.items = rail(app.client.state(), Local::of(&app.layout));
     crate::questify::rail_tile(&mut app.rail.items, app.client.state(), &app.layout.prefs);
-    app.ask()
 }
 
 /// Hide Servers, from a server's menu: the server hidden, or shown again.
@@ -1266,8 +1272,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 app.layout.open_folders.insert(id);
             }
             crate::layout::store(app.client.root(), "open_folders", &app.layout.open_folders);
-            app.rail.items = rail(app.client.state(), Local::of(&app.layout));
-            crate::questify::rail_tile(&mut app.rail.items, app.client.state(), &app.layout.prefs);
+            refresh_items(app);
             return app.ask();
         }
         Event::Dm(id) => app.client.dispatch(Action::Open(id)),

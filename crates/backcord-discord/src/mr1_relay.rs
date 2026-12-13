@@ -11,7 +11,6 @@
 //! unless "relay only" was asked.
 
 use std::{
-    io,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::{Mutex, RwLock},
     time::Duration,
@@ -137,6 +136,14 @@ pub fn parse_server(server: &str) -> Result<Server> {
 /// The pump of a relayed call, which stops when the call's connection ends.
 pub(crate) struct Relay {
     pump: JoinHandle<()>,
+}
+
+impl Relay {
+    /// Whether the pump has stopped: the call's socket then reaches nobody,
+    /// so the call must connect again, with a new socket.
+    pub(crate) fn ended(&self) -> bool {
+        self.pump.is_finished()
+    }
 }
 
 impl Drop for Relay {
@@ -327,13 +334,13 @@ async fn pump(mut control: TcpStream, shim: UdpSocket, outer: UdpSocket, voice: 
                     wrapped.truncate(header.len());
                     wrapped.extend_from_slice(&going[..length]);
                     if let Err(error) = outer.send(&wrapped).await
-                        && !passing(&error)
+                        && !crate::voice_connection::passing(&error)
                     {
                         tracing::warn!(%error, "Voice Relay: sending to the relay failed");
                         break;
                     }
                 }
-                Err(error) if passing(&error) => {}
+                Err(error) if crate::voice_connection::passing(&error) => {}
                 Err(error) => {
                     tracing::warn!(%error, "Voice Relay: the call's socket failed");
                     break;
@@ -343,12 +350,12 @@ async fn pump(mut control: TcpStream, shim: UdpSocket, outer: UdpSocket, voice: 
                 Ok(length) => {
                     if let Some(datagram) = unwrapped(&coming[..length])
                         && let Err(error) = shim.send(datagram).await
-                        && !passing(&error)
+                        && !crate::voice_connection::passing(&error)
                     {
                         break;
                     }
                 }
-                Err(error) if passing(&error) => {}
+                Err(error) if crate::voice_connection::passing(&error) => {}
                 Err(error) => {
                     tracing::warn!(%error, "Voice Relay: the relay's socket failed");
                     break;
@@ -363,17 +370,6 @@ async fn pump(mut control: TcpStream, shim: UdpSocket, outer: UdpSocket, voice: 
             }
         }
     }
-}
-
-/// A UDP failure that passes, as `voice_connection::send`'s do.
-fn passing(error: &io::Error) -> bool {
-    matches!(
-        error.kind(),
-        io::ErrorKind::WouldBlock
-            | io::ErrorKind::Interrupted
-            | io::ErrorKind::ConnectionReset
-            | io::ErrorKind::ConnectionRefused
-    )
 }
 
 #[cfg(test)]

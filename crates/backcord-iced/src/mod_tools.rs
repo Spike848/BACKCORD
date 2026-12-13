@@ -38,8 +38,9 @@ pub enum VoiceAll {
 /// The most people one of its rows acts on at once.
 pub const MOST_PEOPLE: usize = 99;
 
-/// The ids of the people in voice channel `room`, this account left out.
-fn people_in(core: &Application, room: &str) -> Vec<String> {
+/// The ids of the people in voice channel `room`, this account left out,
+/// at most `most`.
+fn people_in(core: &Application, room: &str, most: usize) -> Vec<String> {
     let me = core.state.discord_user.as_deref().unwrap_or_default();
     core.state
         .rooms
@@ -50,7 +51,7 @@ fn people_in(core: &Application, room: &str) -> Vec<String> {
                 .people
                 .iter()
                 .filter(|person| person.id != me)
-                .take(MOST_PEOPLE)
+                .take(most)
                 .map(|person| person.id.clone())
                 .collect()
         })
@@ -60,7 +61,7 @@ fn people_in(core: &Application, room: &str) -> Vec<String> {
 /// Voice Chat Utilities' rows for voice channel `room`'s menu, as this account
 /// may: none while it's off or nobody else is there.
 pub fn voice_rows(prefs: &Prefs, core: &Application, room: &str) -> Vec<MenuRow> {
-    if !on(prefs.voice_chat_utilities) || people_in(core, room).is_empty() {
+    if !on(prefs.voice_chat_utilities) || people_in(core, room, 1).is_empty() {
         return Vec::new();
     }
     let tr = backcord_iced_kit::i18n::tr;
@@ -94,7 +95,7 @@ pub fn voice_rows(prefs: &Prefs, core: &Application, room: &str) -> Vec<MenuRow>
 /// The changes one of Voice Chat Utilities' rows makes, one per person.
 pub fn voice_changes(core: &Application, which: VoiceAll, room: &str) -> Vec<Action> {
     let here = core.state.voice.room.clone();
-    people_in(core, room)
+    people_in(core, room, MOST_PEOPLE)
         .into_iter()
         .filter_map(|user| {
             let change = match which {
@@ -174,7 +175,8 @@ pub fn write_command(app: &mut App, command: &str) -> Task<Message> {
     if command.is_empty() || app.client.state().selected.is_none() {
         return Task::none();
     }
-    let caret = command.chars().count();
+    // The caret is a place in bytes, as every caller of `replace_text` gives.
+    let caret = command.len();
     crate::composer::replace_text(
         app,
         crate::composer::Writing::Draft,
@@ -228,7 +230,8 @@ pub fn scan(app: &mut App) {
     let room = core.state.voice.room.clone();
     let people = room
         .as_deref()
-        .map(|room| people_in(core, room))
+        // Everyone, not only the rows' 99: a crowd's 100th joiner counts.
+        .map(|room| people_in(core, room, usize::MAX))
         .unwrap_or_default();
     if room != app.scanner.room {
         app.scanner = Scanner { room, seen: people };
@@ -309,5 +312,34 @@ mod tests {
         };
         assert!(voice_rows(&prefs, &core, "discord:1:2").is_empty());
         assert!(voice_changes(&core, VoiceAll::Mute, "discord:1:2").is_empty());
+    }
+
+    /// The rows act on at most 99 people; Staff Scanner sees everyone, so
+    /// a crowd's late joiners are seen, and the window of 99 never shifts.
+    #[test]
+    fn staff_scanner_sees_past_the_rows_99() {
+        let mut core = Application::default();
+        let _ = core.dispatch(Action::Preview);
+        let template = core
+            .state
+            .rooms
+            .iter()
+            .find(|room| room.voice)
+            .map(|room| (**room).clone())
+            .expect("the preview's voice channel");
+        let people = (0..150)
+            .map(|at| backcord_core::chat::VoicePerson {
+                id: at.to_string(),
+                ..Default::default()
+            })
+            .collect();
+        core.state.rooms = vec![std::sync::Arc::new(backcord_core::chat::ChatRoom {
+            id: "discord:1:2".into(),
+            people,
+            ..template
+        })];
+        core.state.discord_user = Some("me".into());
+        assert_eq!(people_in(&core, "discord:1:2", MOST_PEOPLE).len(), 99);
+        assert_eq!(people_in(&core, "discord:1:2", usize::MAX).len(), 150);
     }
 }

@@ -306,7 +306,9 @@ impl Tracker {
             if guild["unable_to_sync_deletes"] == true {
                 merged.unsynced.push(id.to_owned());
             }
-            servers.push(known.server.merge_partial(guild));
+            // From the server as Discord has it: the snapshot's copy carries
+            // Local Edits, which merged in would pass for Discord's names.
+            servers.push(known.server.real().merge_partial(guild));
         }
         let unreads = Unreads::from_ready_with(ready, kept.map(|kept| kept.unreads));
         let mut tracker = Self::built(me, ready, names, servers, unreads);
@@ -437,6 +439,8 @@ impl Tracker {
         };
         tracker.sessions(&ready["sessions"]);
         tracker.sort_servers();
+        // READY's settings are whole: a client theme they don't name is none.
+        crate::mq10_client_theme::forget();
         if let Some(encoded) = ready["user_settings_proto"].as_str() {
             tracker.settings(encoded);
         }
@@ -459,16 +463,19 @@ impl Tracker {
     pub(super) fn keep_unavailable(&mut self, earlier: &[MarkedServer]) {
         for server in self.servers.iter_mut().filter(|server| !server.unavailable) {
             if let Some(known) = earlier.iter().find(|known| known.id == server.id) {
-                Arc::make_mut(server).keep_names(&known.server);
+                Arc::make_mut(server).keep_names(known.server.real());
             }
         }
         for server in self.servers.iter_mut().filter(|server| server.unavailable) {
             if let Some(known) = earlier.iter().find(|known| known.id == server.id) {
-                let mut known = Server::clone(&known.server);
-                known.unavailable = true;
-                // The snapshot's copy of a server carries a timeout.
-                known.my_timeout = None;
-                *server = Arc::new(known);
+                // As Discord has it, without Local Edits, and pending as the
+                // snapshot's copy says. That copy carries a timeout too, which
+                // isn't kept.
+                let mut kept = Server::clone(known.server.real());
+                kept.unavailable = true;
+                kept.my_timeout = None;
+                kept.my_pending = known.server.my_pending;
+                *server = Arc::new(kept);
             }
         }
         self.sort_servers();
@@ -930,6 +937,18 @@ impl Tracker {
                     let statuses = Arc::make_mut(&mut self.voice_status);
                     for channel in &server.voice_channels {
                         statuses.remove(&channel.id);
+                    }
+                }
+                // Its Activities too: GUILD_CREATE only adds those going on.
+                if let Some(server) = self.servers.iter().find(|server| server.id == id)
+                    && server
+                        .voice_channels
+                        .iter()
+                        .any(|channel| self.voice_activities.contains_key(&channel.id))
+                {
+                    let activities = Arc::make_mut(&mut self.voice_activities);
+                    for channel in &server.voice_channels {
+                        activities.remove(&channel.id);
                     }
                 }
                 if data["unavailable"].as_bool() == Some(true) {
@@ -2191,8 +2210,17 @@ impl Tracker {
         });
         // What each list shows of a person, found as building it would, so
         // the names it uses stay remembered.
+        // The avatar shown may be a local one (User PFP, Edit Users), which
+        // changes only these counters.
+        let overrides = (crate::people_plus::generation(), crate::larp::generation());
         let shown = |hasher: &mut DefaultHasher, user: &String| {
-            (user, names.user_name(user), names.avatar_hash(user)).hash(hasher);
+            (
+                user,
+                names.user_name(user),
+                names.avatar_hash(user),
+                overrides,
+            )
+                .hash(hasher);
         };
         let mut hasher = DefaultHasher::new();
         for user in &self.friends {
@@ -2201,6 +2229,7 @@ impl Tracker {
                 self.nicknames.get(user),
                 self.friends_since.get(user),
                 self.presences.get(user),
+                names.decoration_sku(None, user),
             )
                 .hash(&mut hasher);
         }
@@ -2353,6 +2382,8 @@ impl Tracker {
     fn conversation_inputs(&self, private: &Private, marks: Marks, names: &Names) -> u64 {
         let mut hasher = DefaultHasher::new();
         (private, marks).hash(&mut hasher);
+        // Local avatars (User PFP, Edit Users) change only these counters.
+        (crate::people_plus::generation(), crate::larp::generation()).hash(&mut hasher);
         for user in &private.recipients {
             names.user_name(user).hash(&mut hasher);
         }
@@ -2518,15 +2549,13 @@ impl Tracker {
                 }
                 None => {}
             }
-        }
-        if user == Some(self.me.as_str())
-            && let Some(roles) = member["roles"].as_array()
-        {
-            let roles = roles
-                .iter()
-                .filter_map(|role| role.as_str().map(str::to_owned))
-                .collect();
-            self.my_roles.insert(guild.to_owned(), roles);
+            if let Some(roles) = member["roles"].as_array() {
+                let roles = roles
+                    .iter()
+                    .filter_map(|role| role.as_str().map(str::to_owned))
+                    .collect();
+                self.my_roles.insert(guild.to_owned(), roles);
+            }
         }
     }
 

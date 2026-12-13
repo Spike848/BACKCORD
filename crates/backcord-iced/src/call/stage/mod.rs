@@ -28,8 +28,8 @@ use crate::{
 
 mod layout;
 pub use layout::{
-    CORNER, Focus, Pip, Slot, Stage, fake_muted, on_stage, share_status, shown_at, speaking,
-    status, tiles,
+    CORNER, Focus, Pip, Slot, Stage, fake_muted, on_stage, problem, share_status, shown_at,
+    speaking, tiles,
 };
 
 /// The room a voice channel's stage leaves for the line over it and the
@@ -1027,15 +1027,7 @@ fn stage_tile(
                 None => content,
             };
             let marks = person_marks(app, person, video_off);
-            let said = status(person);
-            let note = (![
-                "Muted",
-                "Deafened",
-                "Speaking",
-                backcord_iced_kit::i18n::tr("Listening"),
-            ]
-            .contains(&said))
-            .then_some(said);
+            let note = problem(person);
             // Another's stream is LIVE on its own tile; this account's
             // own shows LIVE here.
             let live = person.streaming && person.local;
@@ -1101,12 +1093,7 @@ fn stage_tile(
             tile = tile.top_right(badge);
         }
         if pointed || large {
-            let key = voice
-                .participants
-                .iter()
-                .find(|person| &person.id == user)
-                .map_or(user.as_str(), |person| person.person.as_str());
-            let muted = backcord_core::volume::stream_muted(key);
+            let muted = backcord_core::volume::stream_muted(&super::stream_key(app, user));
             corner_buttons.push(tile::glass_button(
                 glass,
                 if muted { Icon::VolumeOff } else { Icon::Volume },
@@ -2133,14 +2120,18 @@ fn quality_badge<'a>(app: &'a App, user: &str, narrow: bool) -> Option<Element<'
     if narrow {
         return Some(live());
     }
-    let (height, fps) = app
+    // Before the quality is known, LIVE alone, as a narrow tile has it.
+    let Some((height, fps)) = app
         .client
         .state()
         .voice
         .watching
         .iter()
-        .find(|watching| watching.user == user)?
-        .quality?;
+        .find(|watching| watching.user == user)
+        .and_then(|watching| watching.quality)
+    else {
+        return Some(live());
+    };
     let words = if height == 0 {
         backcord_iced_kit::i18n::t(format!("SOURCE {fps}FPS"))
     } else {

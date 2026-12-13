@@ -1292,7 +1292,7 @@ fn switching_with_only_the_systems_dialog_opens_it_with_no_menu() {
         quality: Default::default(),
         switching,
         tab: crate::call::popups::share::ShareTab::Screens,
-        gear: None,
+        gear: false,
         notify: false,
         in_server: true,
     };
@@ -1339,7 +1339,7 @@ fn switching_with_only_the_systems_dialog_opens_it_with_no_menu() {
 #[test]
 fn go_lives_gear_offers_hiding_the_preview_and_telling_friends() {
     use crate::call::ShareEvent;
-    use crate::call::popups::{Share, share::GearPage};
+    use crate::call::popups::Share;
     let (mut app, _folder, _) = in_call();
     let open = |app: &mut App, in_server| {
         app.call.share = Some(Share {
@@ -1352,7 +1352,7 @@ fn go_lives_gear_offers_hiding_the_preview_and_telling_friends() {
             quality: Default::default(),
             switching: false,
             tab: crate::call::popups::share::ShareTab::Screens,
-            gear: Some(GearPage::Main),
+            gear: true,
             notify: false,
             in_server,
         });

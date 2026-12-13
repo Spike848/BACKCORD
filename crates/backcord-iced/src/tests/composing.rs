@@ -178,6 +178,44 @@ fn text_replaces_dialog_adds_a_rule_and_tries_it() {
 }
 
 #[test]
+fn text_replaces_edit_keeps_the_rule_until_it_is_saved() {
+    use crate::settings::ComposingSetting as Setting;
+    use crate::settings::{Extra, Pref};
+    let (mut app, _folder) = preview();
+    let _ = app.update(Message::Settings(crate::settings::Event::Open(
+        crate::settings::Section::Extras,
+    )));
+    let _ = app.update(Message::Settings(crate::settings::Event::Extra(Some(
+        Extra::TextReplace,
+    ))));
+    let set = |app: &mut crate::app::App, setting| {
+        let _ = app.update(Message::Settings(crate::settings::Event::Pref(
+            Pref::Composing(setting),
+        )));
+    };
+    for (find, replace) in [("a", "1"), ("b", "2")] {
+        set(&mut app, Setting::RuleFind(find.into()));
+        set(&mut app, Setting::RuleReplace(replace.into()));
+        set(&mut app, Setting::RuleAdd);
+    }
+    let finds = |app: &crate::app::App| -> Vec<String> {
+        let rules = app
+            .layout
+            .prefs
+            .text_replace_rules
+            .clone()
+            .unwrap_or_default();
+        rules.into_iter().map(|rule| rule.find).collect()
+    };
+    set(&mut app, Setting::RuleEdit(0));
+    set(&mut app, Setting::RuleEdit(1));
+    assert_eq!(finds(&app), ["a", "b"], "Edit removes nothing");
+    set(&mut app, Setting::RuleFind("c".into()));
+    set(&mut app, Setting::RuleAdd);
+    assert_eq!(finds(&app), ["a", "c"], "Add replaces the rule edited");
+}
+
+#[test]
 fn scheduled_messages_missed_while_closed_are_asked_about() {
     let (mut app, _folder) = preview();
     change(&mut app, |state| {
@@ -208,4 +246,35 @@ fn scheduled_messages_missed_while_closed_are_asked_about() {
         "Escape puts it off"
     );
     assert_eq!(app.client.state().scheduled.missed, [1], "unsent");
+}
+
+/// External Upload: a link that arrives after the user went to another
+/// conversation doesn't go in that conversation's draft; it's copied, and
+/// the notice says so. In the conversation it was sent from, it's written.
+#[test]
+fn an_external_upload_writes_its_link_only_where_it_was_sent_from() {
+    use crate::{app::Message, file_hosts::Event};
+    let (mut app, _folder) = super::preview();
+    let here = app.client.state().selected.clone().expect("a room open");
+    app.file_host_uploading = Some("somewhere else".into());
+    let _ = app.update(Message::FileHost(Event::Done(
+        "a.png".into(),
+        Ok("https://files.example/a.png".into()),
+    )));
+    assert_eq!(app.client.state().draft(), "");
+    assert!(
+        app.client
+            .state()
+            .notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("its link is copied")),
+        "the notice says where the link went"
+    );
+    assert!(app.file_host_uploading.is_none());
+    app.file_host_uploading = Some(here);
+    let _ = app.update(Message::FileHost(Event::Done(
+        "b.png".into(),
+        Ok("https://files.example/b.png".into()),
+    )));
+    assert_eq!(app.client.state().draft(), "https://files.example/b.png ");
 }

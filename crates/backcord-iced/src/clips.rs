@@ -164,21 +164,22 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
 /// Save Clip: the last seconds of the stream watched last, or of this
 /// account's own, into the clips' folder, named for now.
 pub fn save(app: &mut App) -> Task<Message> {
-    let Some(folder) = app.layout.clips.folder() else {
-        return Task::none();
-    };
-    let path = folder.join(backcord_core::clips::file_name(chrono::Local::now()));
-    app.client.dispatch(Action::Voice(Command::Clip(path)));
-    app.sync()
+    clip_as(app, backcord_core::clips::file_name)
 }
 
 /// Save Screenshot: the newest picture of the stream watched last, or of
 /// this account's own, as a PNG in the clips' folder, named for now.
 pub fn screenshot(app: &mut App) -> Task<Message> {
+    clip_as(app, backcord_core::clips::screenshot_name)
+}
+
+/// Asks the call for a clip or a screenshot, into the clips' folder under
+/// the name `name` gives now; the file's kind says which.
+fn clip_as(app: &mut App, name: fn(chrono::DateTime<chrono::Local>) -> String) -> Task<Message> {
     let Some(folder) = app.layout.clips.folder() else {
         return Task::none();
     };
-    let path = folder.join(backcord_core::clips::screenshot_name(chrono::Local::now()));
+    let path = folder.join(name(chrono::Local::now()));
     app.client.dispatch(Action::Voice(Command::Clip(path)));
     app.sync()
 }
@@ -236,7 +237,7 @@ pub fn note_view<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
         .size(14)
         .color(theme.text)
         .into(),
-        ClipNote::Saved(number, path) => {
+        ClipNote::Saved(_, path) => {
             if !ctx.layout.clips.reminders {
                 return None;
             }
@@ -272,13 +273,7 @@ pub fn note_view<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
                         Some(Message::Clips(Event::Reveal)),
                     )
                     .small(),
-                    controls::action(
-                        theme,
-                        tr("Dismiss"),
-                        Kind::Ghost,
-                        Some(Message::Clips(Event::Dismiss(*number))),
-                    )
-                    .small(),
+                    dismiss,
                 ]
                 .spacing(4)
                 .align_y(Alignment::Center),

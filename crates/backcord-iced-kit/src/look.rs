@@ -55,7 +55,7 @@ impl<'a> Look<'a> {
         match self.neon_tint {
             Some(rgb) => Color {
                 a: ink.a,
-                ..Color::from_rgb8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+                ..crate::style::hex(rgb)
             },
             None => ink,
         }

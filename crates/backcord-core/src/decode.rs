@@ -7,7 +7,6 @@ use std::ffi::{c_int, c_uchar, c_uint};
 
 use anyhow::{Result, bail};
 use backcord_discord::rtp::Codec;
-use livekit::webrtc::native::yuv_helper;
 
 #[repr(C)]
 struct Raw {
@@ -219,10 +218,12 @@ impl Picture<'_> {
         }
     }
 
-    /// Writes the picture as RGBA, `width * 4` bytes a row.
+    /// Writes the picture as RGBA, `width * 4` bytes a row: the tests'
+    /// check of what decoded, the app drawing through [`Self::i420`].
+    #[cfg(test)]
     pub fn to_rgba(&self, out: &mut [u8]) {
         // libyuv's ABGR is R, G, B, A in memory.
-        yuv_helper::i420_to_abgr(
+        livekit::webrtc::native::yuv_helper::i420_to_abgr(
             self.y,
             self.strides[0],
             self.u,

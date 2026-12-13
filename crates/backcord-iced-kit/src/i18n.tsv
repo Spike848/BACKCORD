@@ -6715,7 +6715,6 @@ Spanish	Spagnolo
 Spanish, LATAM	Spagnolo, America Latina
 French	Francese
 Croatian	Croato
-Italian	Italiano
 Lithuanian	Lituano
 Hungarian	Ungherese
 Dutch	Olandese
@@ -9510,7 +9509,6 @@ Only tell me, don't enter	Avvisami soltanto, non partecipare
 Server IDs (empty: all)	ID dei server (vuoto: tutti)
 A giveaway is a bot's message that says giveaway and isn't over; a notice tells of each.	Un giveaway è un messaggio di un bot che dice giveaway e non è finito; un avviso ti segnala ognuno.
 Look for Other Mods	Cerca altre mod
-Choose a File…	Scegli un file…
 {} plugins on there; {} of BACKCORD's have their names: {}	{} plugin attivi lì; {} di BACKCORD hanno il loro nome: {}
 Themes with colours BACKCORD can use: {}	Temi con colori che BACKCORD può usare: {}
 Turn These On	Attiva questi
@@ -9621,7 +9619,6 @@ Copy Now	Copia ora
 Copy made at {}, SHA-256 {}…	Copia fatta alle {}, SHA-256 {}…
 A copy of layout.json, which holds your settings, is made at each start and with Copy Now, with its SHA-256 beside it. When BACKCORD starts and the file is missing, empty or not readable, the copy is put back if its SHA-256 still matches. Turning this off deletes the copy.	Una copia di layout.json, che contiene le tue impostazioni, viene fatta a ogni avvio e con Copia ora, con accanto il suo SHA-256. Se all'avvio il file manca, è vuoto o illeggibile, la copia viene rimessa se il suo SHA-256 corrisponde ancora. Spegnendo questa funzione la copia viene eliminata.
 layout.json isn't readable; the copy is left as it was	layout.json non è leggibile; la copia resta com'era
-SERVER	SERVER
 XRAY-CORE	XRAY-CORE
 Path to xray.exe (empty: xray on the PATH)	Percorso di xray.exe (vuoto: xray nel PATH)
 Local port (empty: 10808)	Porta locale (vuoto: 10808)
@@ -9827,8 +9824,6 @@ Bot Manager	Gestione bot
 Developer Portal	Portale sviluppatori
 Runs your own bots on this PC from BACKCORD: each with its command, working folder and environment, started by hand or with BACKCORD, started again when it crashes, with its output kept in a log.	Esegue i tuoi bot su questo PC da BACKCORD: ognuno con il suo comando, la cartella di lavoro e l'ambiente, avviato a mano o con BACKCORD, riavviato quando va in crash, con l'output salvato in un registro.
 Manages your applications, their bots and your teams as Discord's developer portal does: create, rename, move and delete applications, rename a bot or reset its token, and create teams and invite members.	Gestisce le tue applicazioni, i loro bot e i tuoi team come il portale sviluppatori di Discord: crea, rinomina, sposta ed elimina applicazioni, rinomina un bot o reimpostane il token, crea team e invita membri.
-{} min	{} min
-{} h {} min	{} h {} min
 Stopped	Fermo
 Running for {} (process {})	In esecuzione da {} (processo {})
 Running (process {})	In esecuzione (processo {})
@@ -10692,8 +10687,49 @@ This account is suspended	Questo account è sospeso
 A button in Discord calls, beside the soundboard: your other saved accounts join your voice channel to keep you company, and a press again dismisses them. A right click chooses who comes, and whether they stay, show a camera or go live.	Un pulsante nelle chiamate Discord, accanto alla soundboard: gli altri tuoi account salvati entrano nel tuo canale vocale per farti compagnia, e premendolo di nuovo se ne vanno. Con il clic destro scegli chi viene, e se resta, mostra una videocamera o va in diretta.
 DarkMatter's dark glass: your desktop shows through, with a blue accent.	Il vetro scuro di DarkMatter: si vede il desktop, con un accento blu.
 Black Glass lets your desktop show through once BACKCORD restarts; until then it's drawn solid.	Black Glass lascia vedere il desktop dopo il riavvio di BACKCORD; fino ad allora è disegnato opaco.
-Glass opacity	Opacità del vetro
 How solid Black Glass's grounds are over your desktop. Menus and dialogs stay solid.	Quanto sono pieni gli sfondi di Black Glass sul desktop. Menu e finestre di dialogo restano opachi.
 Black Glass shows your desktop only while BACKCORD renders with the GPU (Advanced); on the processor it's drawn solid.	Black Glass mostra il desktop solo se BACKCORD disegna con la GPU (Avanzate); con il processore è disegnato opaco.
 Glass blur	Sfocatura
 What's behind the window blurred. Windows blurs at two strengths: up to 49 a light blur, from 50 Acrylic's stronger frost; within each, a darker tint. 0 shows it sharp.	Ciò che c'è dietro la finestra, sfocato. Windows sfoca con due intensità: fino a 49 una sfocatura leggera, da 50 quella più forte di Acrylic; dentro ciascuna, una tinta più scura. 0 lo mostra nitido.
+1 Mutual Friend	1 Amico in Comune
+{} Mutual Friends	{} Amici in Comune
+1 Mutual Server	1 Server in Comune
+{} Mutual Servers	{} Server in Comune
+Mutual Friends	Amici in Comune
+Mutual Servers	Server in Comune
+No Mutual Friends	Nessun Amico in Comune
+No Mutual Servers	Nessun Server in Comune
+Couldn't send your reply. Open the conversation to send it.	Impossibile inviare la risposta. Apri la conversazione per inviarla.
+You haven't banned anybody...	Non hai bannato nessuno...
+but if and when you must, do not hesitate!	ma se e quando dovrai farlo, non esitare!
+Bans by default are by account and IP.	Per impostazione predefinita i ban valgono per account e IP.
+A user can circumvent an IP ban by using a proxy.	Un utente può aggirare un ban IP usando un proxy.
+Ban circumvention can be made very hard by enabling phone verification in Safety Setup.	Aggirare un ban diventa molto difficile attivando la verifica del telefono in Impostazioni di sicurezza.
+Click the star in the corner of a GIF to favorite it. Favorites will show up here!	Fai clic sulla stella nell'angolo di una GIF per aggiungerla ai preferiti. I preferiti compariranno qui!
+There's nowhere to forward to yet. BACKCORD forwards Matrix messages only into encrypted conversations.	Non c'è ancora nessun posto in cui inoltrare. BACKCORD inoltra i messaggi Matrix solo nelle conversazioni crittografate.
+{} is uploaded; you'd left its conversation, so its link is copied: {}	{} è stato caricato; avevi lasciato la sua conversazione, quindi il link è stato copiato: {}
+Enter the 6-digit code from your authenticator app (or a backup code).	Inserisci il codice a 6 cifre della tua app di autenticazione (o un codice di backup).
+Logging in...	Accesso in corso...
+Discord wants to check you're a person before linking your account. BACKCORD opened the check in your browser: logging in finishes as soon as you solve it.	Discord vuole verificare che tu sia una persona prima di collegare il tuo account. BACKCORD ha aperto il controllo nel browser: l'accesso finisce appena lo risolvi.
+On your phone, open Discord, go to Settings, tap Scan QR Code and point it at this code. A new one comes after a couple of minutes.	Sul telefono apri Discord, vai in Impostazioni, tocca Scansiona codice QR e inquadra questo codice. Dopo un paio di minuti ne arriva uno nuovo.
+Use your Matrix recovery key, or verify BACKCORD in another client and check again.	Usa la chiave di recupero di Matrix, oppure verifica BACKCORD in un altro client e controlla di nuovo.
+Discord doesn't allow apps like BACKCORD on personal accounts. Linking puts your account at some risk of being suspended.	Discord non consente app come BACKCORD sugli account personali. Collegarlo espone il tuo account a un certo rischio di sospensione.
+Group icon	Icona del gruppo
+Event cover	Copertina dell'evento
+In {}	In {}
+Change the group's name and icon. Without a name it takes its members'.	Cambia il nome e l'icona del gruppo. Senza nome prende quelli dei membri.
+GROUP NAME	NOME DEL GRUPPO
+No new icon chosen	Nessuna nuova icona scelta
+Change Icon	Cambia icona
+Update nightlies	Aggiorna alle nightly
+Offer the nightly builds too, made from the newest code: first to have changes, and less tested.	Proponi anche le build nightly, fatte dal codice più recente: hanno per prime le novità e sono meno collaudate.
+Couldn't read this picture.	Impossibile leggere questa immagine.
+Close Settings	Chiudi Impostazioni
+Click to copy	Clicca per copiare
+The new	Il nuovo
+theme	tema
+Your token	Il tuo token
+used	ha usato
+@ On	@ Attivo
+@ Off	@ Disattivo
+Members: {}	Membri: {}

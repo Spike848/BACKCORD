@@ -125,10 +125,7 @@ impl<'a> View<'a> {
                 form::note(theme, tr("Are you sure you want to end the event?")),
             ],
             EventsPage::Delete(event) => {
-                let name = events_of(self.cx.state, dialog)
-                    .iter()
-                    .find(|known| &known.id == event)
-                    .map_or_else(String::new, |known| known.name.clone());
+                let name = name_of(event).map_or_else(String::new, |known| known.name.clone());
                 vec![
                     self.cx.look.dialog_head(tr("Delete Event"), close.clone()),
                     form::note(
@@ -199,25 +196,9 @@ impl<'a> View<'a> {
                     .into(),
                 ]
             }
-            EventsPage::Users { .. } => {
-                vec![
-                    action(
-                        theme,
-                        tr("Back"),
-                        Kind::Ghost,
-                        Some(act(EventsAction::Back)),
-                    )
-                    .into(),
-                ]
-            }
+            EventsPage::Users { .. } => vec![back("Back")],
             EventsPage::Form(form) => vec![
-                action(
-                    theme,
-                    tr("Back"),
-                    Kind::Ghost,
-                    Some(act(EventsAction::Back)),
-                )
-                .into(),
+                back("Back"),
                 action(
                     theme,
                     if form.editing.is_some() {
@@ -231,13 +212,7 @@ impl<'a> View<'a> {
                 .into(),
             ],
             EventsPage::Delete(_) => vec![
-                action(
-                    theme,
-                    tr("Cancel"),
-                    Kind::Ghost,
-                    Some(act(EventsAction::Back)),
-                )
-                .into(),
+                back("Cancel"),
                 action(
                     theme,
                     tr("Delete Event"),
@@ -483,7 +458,8 @@ impl<'a> View<'a> {
             let this = |make: fn(String, i64) -> EventsAction| {
                 shown
                     .as_ref()
-                    .filter(|_| !busy && !event.active)
+                    // Only offered while the event isn't going on.
+                    .filter(|_| !busy)
                     .map(|shown| act(make(event.id.clone(), shown.original)))
             };
             if recurring && !event.active {

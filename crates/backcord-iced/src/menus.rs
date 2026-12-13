@@ -1593,7 +1593,7 @@ pub fn act(
         }
         MenuAct::Forward => {
             app.client.dispatch(Action::StartForward(item));
-            Task::batch([app.sync(), app.forward.open(app.client.state())])
+            Task::batch([app.sync(), app.forward.open()])
         }
         MenuAct::Mq5Archive => crate::mq5_archive::save(app, item),
         MenuAct::ForwardSelection => {

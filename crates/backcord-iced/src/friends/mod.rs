@@ -752,13 +752,11 @@ fn friends_list<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         );
     }
     let (lines, total) = list_lines(ctx);
-    let nobody = !lines
-        .iter()
-        .any(|line| matches!(line.entry, sections::Entry::Friend(_)))
-        && lines.iter().all(|line| match &line.entry {
-            sections::Entry::Head(section, _) => section.friends.is_empty(),
-            sections::Entry::Friend(_) => false,
-        });
+    // A friend's line anywhere makes `all` false.
+    let nobody = lines.iter().all(|line| match &line.entry {
+        sections::Entry::Head(section, _) => section.friends.is_empty(),
+        sections::Entry::Friend(_) => false,
+    });
     // Discord's field: a 1 px border, a magnifier, 40 px in all.
     let (ink, hint, selection) = (theme.text, theme.muted, theme.selection);
     let input =

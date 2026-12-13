@@ -323,10 +323,7 @@ pub fn leaving_view<'a>(
         text(backcord_iced_kit::i18n::tr("This link goes to"))
             .size(16)
             .color(theme.secondary),
-        text(backcord_core::links::host(link))
-            .size(18)
-            .font(BOLD)
-            .color(theme.text),
+        text(host).size(18).font(BOLD).color(theme.text),
         container(
             text(link)
                 .size(14)

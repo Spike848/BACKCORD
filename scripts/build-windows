@@ -6,10 +6,13 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # --no-installer.
 flavour=${1:-discord}
 case $flavour in
-  discord) features=(--no-default-features --features desktop,discord) ;;
-  full) features=(--features matrix) ;;
+  discord | full) ;;
   *) echo "usage: scripts/build-windows [discord|full] [package-windows.py options]" >&2; exit 2 ;;
 esac
+# The flavour's Cargo features, from scripts/release_package.py, which
+# package-windows.py lists the dependencies' licenses with.
+listed=$(python3 -c 'import sys; sys.path.insert(0, "scripts"); from release_package import FEATURES; print("\n".join(FEATURES[sys.argv[1]]))' "$flavour")
+mapfile -t features <<<"$listed"
 shift $(($# > 0 ? 1 : 0))
 rustup target add x86_64-pc-windows-msvc
 mkdir -p "$PWD/.local/windows"

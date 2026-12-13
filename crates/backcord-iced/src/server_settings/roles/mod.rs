@@ -90,14 +90,21 @@ pub struct Local {
     hex: Option<(String, String)>,
     /// A gradient's colours edit its second colour, not its first.
     secondary: bool,
-    /// An emoji being typed for the icon.
-    emoji: String,
+    /// An emoji being typed for the icon, for the role it's typed for, as
+    /// `hex` is.
+    emoji: Option<(String, String)>,
 }
 
 impl Local {
     /// Closes the More menu, if it was open.
     pub fn close_menu(&mut self) -> bool {
         self.more.take().is_some()
+    }
+
+    /// The custom colour typed goes, once the colour changed otherwise
+    /// (a swatch, a style, another role, Undo), so the field shows it.
+    pub fn forget_hex(&mut self) {
+        self.hex = None;
     }
 }
 
@@ -252,14 +259,20 @@ impl super::Screen {
                 return Task::none();
             }
             Event::Emoji(text) => {
-                local.emoji = text;
+                local.emoji = open.map(|role| (role, text));
                 return Task::none();
             }
             Event::UseEmoji => {
-                let emoji = std::mem::take(&mut local.emoji);
-                if emoji.trim().is_empty() {
+                // Typed for the role still open, as a colour is.
+                let Some(emoji) = local
+                    .emoji
+                    .take()
+                    .filter(|(role, _)| open.as_ref() == Some(role))
+                    .map(|(_, text)| text)
+                    .filter(|text| !text.trim().is_empty())
+                else {
                     return Task::none();
-                }
+                };
                 RoleInput::Emoji(emoji)
             }
             Event::Moved(_, to) => {
@@ -297,11 +310,7 @@ impl<'a> View<'a> {
 impl<'a> View<'a> {
     /// Delete Role's or Remove member's question, and Add members, over
     /// the settings.
-    pub(super) fn roles_dialogs(
-        self,
-        page: &'a RolesPage,
-        _screen: &'a Screen,
-    ) -> Vec<Element<'a, Message>> {
+    pub(super) fn roles_dialogs(self, page: &'a RolesPage) -> Vec<Element<'a, Message>> {
         let mut dialogs = Vec::new();
         if let Some(confirm) = &page.confirm {
             dialogs.push(self.role_confirm(page, confirm));

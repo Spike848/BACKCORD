@@ -838,3 +838,30 @@ fn a_silent_edit_resends_quietly_and_deletes_the_old_one() {
     app.dispatch(Action::SetEditText("Plain".into()));
     assert_eq!(edit_command(app.dispatch(Action::SaveEdit)).1, "Plain");
 }
+
+/// A reply from a notification for a room that isn't on screen can't go:
+/// it says so, in the window and as a notification, rather than vanishing.
+/// One for the room on screen sends.
+#[test]
+fn a_reply_from_a_notification_that_cant_go_says_so() {
+    let mut app = connected();
+    let effects = app.dispatch(Action::ReplyFromNotification {
+        room: "general".into(),
+        text: "On my way".into(),
+    });
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Notify(alert)] if alert.room == "general"
+            && alert.notice == Some(chat::OwnNotice::Unsent)
+    ));
+    assert!(app.state.notice.is_some());
+    assert!(app.state.sending.is_none());
+    let effects = app.dispatch(Action::ReplyFromNotification {
+        room: "dm".into(),
+        text: "On my way".into(),
+    });
+    assert!(matches!(
+        send_command(effects),
+        Command::Send { room, body, .. } if room == "dm" && body == "On my way"
+    ));
+}

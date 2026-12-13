@@ -322,6 +322,13 @@ fn a_voice_channels_overview_sets_its_limit_bitrate_region_and_video_quality() {
         }))] if room == LOUNGE && **was == loaded && settings.region.as_deref() == Some("milan")
             && settings.video_quality == 2 && settings.user_limit == 99 && settings.announcement.is_none()
     ));
+    // While the save is on its way the draft holds still: what lands as
+    // saved is what was sent.
+    assert!(screen(&app).saving);
+    input(&mut app, ChannelInput::UserLimit(20));
+    input(&mut app, ChannelInput::Bitrate(80_000));
+    let draft = screen(&app).overview.clone().unwrap().1;
+    assert_eq!((draft.user_limit, draft.bitrate), (99, 96_000));
 }
 
 #[test]

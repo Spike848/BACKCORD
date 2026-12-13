@@ -116,19 +116,20 @@ fn stills(file: &std::path::Path, size: Size) -> Result<Vec<Still>> {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("gif"));
     if gif {
         let reader = std::io::BufReader::new(std::fs::File::open(file)?);
-        let frames = image::codecs::gif::GifDecoder::new(reader)?
+        // Each frame becomes its still as it's decoded, so the full
+        // canvases never pile up.
+        let stills: Vec<Still> = image::codecs::gif::GifDecoder::new(reader)?
             .into_frames()
             .take(600)
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        let stills: Vec<Still> = frames
-            .into_iter()
             .map(|frame| {
-                let (numerator, denominator) = frame.delay().numer_denom_ms();
-                let shows =
-                    Duration::from_millis(u64::from(numerator / denominator.max(1)).max(20));
-                still(&fit(frame.into_buffer()), shows)
+                frame.map(|frame| {
+                    let (numerator, denominator) = frame.delay().numer_denom_ms();
+                    let shows =
+                        Duration::from_millis(u64::from(numerator / denominator.max(1)).max(20));
+                    still(&fit(frame.into_buffer()), shows)
+                })
             })
-            .collect();
+            .collect::<std::result::Result<_, _>>()?;
         if !stills.is_empty() {
             return Ok(stills);
         }

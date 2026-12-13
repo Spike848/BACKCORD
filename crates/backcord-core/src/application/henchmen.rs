@@ -132,14 +132,7 @@ impl Application {
                     .map(|saved| saved.name.clone())
                     .unwrap_or_default();
                 // The nickname is the one in the server of the call.
-                let guild = self
-                    .state
-                    .voice
-                    .room
-                    .as_deref()
-                    .filter(|_| self.state.voice.phase == voice::Phase::Connected)
-                    .and_then(crate::discord::parse_room)
-                    .map(|(guild, _)| guild.to_owned());
+                let guild = self.state.connected_server_call().map(|(guild, _)| guild);
                 self.state.henchmen.editing = Some(ProfileEditing {
                     account: account.clone(),
                     name,
@@ -336,15 +329,7 @@ impl Application {
         if !std::mem::take(&mut self.state.henchmen.pending) || self.state.henchmen.on {
             return vec![];
         }
-        let place = self
-            .state
-            .voice
-            .room
-            .as_deref()
-            .filter(|_| self.state.voice.phase == voice::Phase::Connected)
-            .and_then(crate::discord::parse_room)
-            .map(|(guild, channel)| (guild.to_owned(), channel.to_owned()));
-        let Some((guild, channel)) = place else {
+        let Some((guild, channel)) = self.state.connected_server_call() else {
             self.state.notice = Some("Join a voice channel to summon your henchmen.".to_owned());
             return vec![];
         };

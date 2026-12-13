@@ -3,7 +3,7 @@
 //! to, among those this account may add sounds to, and its file; then its
 //! name, its emoji and its volume.
 
-use backcord_core::application::{CallSoundInput, SOUND_NAME_LIMIT, SoundInput};
+use backcord_core::application::{CallSoundInput, SoundInput};
 use backcord_iced_kit::i18n::tr;
 use iced::{
     Alignment, Element, Length, Task,
@@ -127,11 +127,8 @@ impl<'a> View<'a> {
         body.push(form::group([
             form::heading(theme, tr("Sound Name")),
             form::entry(theme, "call-sound-name", "", &draft.name)
-                .on_input_maybe(ready.then_some(|name: String| {
-                    input(SoundInput::Name(
-                        name.chars().take(SOUND_NAME_LIMIT).collect(),
-                    ))
-                }))
+                // The core cuts the name to its limit.
+                .on_input_maybe(ready.then_some(|name: String| input(SoundInput::Name(name))))
                 .into(),
         ]));
         body.push(form::group([

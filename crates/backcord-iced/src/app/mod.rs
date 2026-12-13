@@ -266,7 +266,8 @@ pub struct App {
     pub lock: crate::app_lock::Lock,
     /// Anon.li Drop: the file uploading, if one is.
     pub anonli_uploading: Option<String>,
-    /// The file External Upload is sending, while it goes.
+    /// External Upload, while it sends: the conversation whose draft its
+    /// link goes in.
     pub file_host_uploading: Option<String>,
     /// Link Check's dialog, while it's open.
     pub link_check: Option<crate::link_check::Shown>,

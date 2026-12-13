@@ -946,7 +946,13 @@ impl Session<'_> {
                     refresh_after_ms: data["refresh_after_ms"].as_u64(),
                 });
             }
-            Event::PresenceUpdate => self.shared.lists.presence(&self.tracker, data),
+            Event::PresenceUpdate => {
+                self.shared.lists.presence(&self.tracker, data);
+                self.bot_members.note(event, data);
+            }
+            Event::GuildMemberUpdate | Event::GuildMemberRemove => {
+                self.bot_members.note(event, data);
+            }
             Event::GuildMemberListUpdate => {
                 if self.shared.lists.update(&self.tracker, data) {
                     self.publisher.changed();
@@ -954,6 +960,10 @@ impl Session<'_> {
             }
             Event::GuildMembersChunk | Event::RateLimited => {
                 applied = self.searches.answer(&mut self.tracker, &dispatch);
+                if *event == Event::RateLimited {
+                    self.bot_members
+                        .rate_limited(data, &self.shared.api, &self.bot_chunks.0);
+                }
                 // Bot Accounts: the members a bot's list asked for, once
                 // the tracker learned them.
                 if *event == Event::GuildMembersChunk && data["nonce"] == "botlogin-list" {
@@ -1014,23 +1024,22 @@ impl Session<'_> {
         }
         if *event == Event::MessageReactionAdd {
             crate::chat_marks::saw_reaction(data, &self.tracker.me);
-        }
-        if *event == Event::MessageReactionAdd
-            && self.tracker.notifies_reaction(data)
-            && let Some((key, _)) = message::emoji(&data["emoji"])
-        {
-            let member = &data["member"];
-            let _ = self.shared.live.send(Live::ReactionNotify {
-                guild: data["guild_id"].as_str().map(str::to_owned),
-                channel: data["channel_id"].as_str().unwrap_or_default().to_owned(),
-                user: data["user_id"].as_str().unwrap_or_default().to_owned(),
-                name: member["nick"]
-                    .as_str()
-                    .or_else(|| member["user"]["global_name"].as_str())
-                    .or_else(|| member["user"]["username"].as_str())
-                    .map(str::to_owned),
-                emoji: key,
-            });
+            if self.tracker.notifies_reaction(data)
+                && let Some((key, _)) = message::emoji(&data["emoji"])
+            {
+                let member = &data["member"];
+                let _ = self.shared.live.send(Live::ReactionNotify {
+                    guild: data["guild_id"].as_str().map(str::to_owned),
+                    channel: data["channel_id"].as_str().unwrap_or_default().to_owned(),
+                    user: data["user_id"].as_str().unwrap_or_default().to_owned(),
+                    name: member["nick"]
+                        .as_str()
+                        .or_else(|| member["user"]["global_name"].as_str())
+                        .or_else(|| member["user"]["username"].as_str())
+                        .map(str::to_owned),
+                    emoji: key,
+                });
+            }
         }
         if applied.unwrap_or_else(|| self.tracker.apply(event, data)) {
             self.publisher.changed();
@@ -1054,25 +1063,23 @@ impl Session<'_> {
         // Those in this account's call not known in its server: their
         // member tells whether they're bots, which the call's voice
         // effects leave alone.
-        if *event == Event::VoiceStateUpdate
-            && let Some((guild, users)) = self.tracker.unknown_in_call()
-        {
-            let users: Vec<String> = users
-                .into_iter()
-                .filter(|user| self.asked_in_call.insert((guild.clone(), user.clone())))
-                .collect();
-            for users in users.chunks(100) {
-                self.gateway.request_members(&guild, users, None).await?;
+        if *event == Event::VoiceStateUpdate {
+            if let Some((guild, users)) = self.tracker.unknown_in_call() {
+                let users: Vec<String> = users
+                    .into_iter()
+                    .filter(|user| self.asked_in_call.insert((guild.clone(), user.clone())))
+                    .collect();
+                for users in users.chunks(100) {
+                    self.gateway.request_members(&guild, users, None).await?;
+                }
             }
-        }
-        // A call starting in a server not asked yet: its statuses ahead.
-        if *event == Event::VoiceStateUpdate
-            && let Some(guild) = data["guild_id"].as_str()
-        {
-            self.shared
-                .lists
-                .ask_new_call(&self.tracker, &mut self.gateway, guild)
-                .await?;
+            // A call starting in a server not asked yet: its statuses ahead.
+            if let Some(guild) = data["guild_id"].as_str() {
+                self.shared
+                    .lists
+                    .ask_new_call(&self.tracker, &mut self.gateway, guild)
+                    .await?;
+            }
         }
         // Names took the change in, so what shows the member follows; and
         // this account's messages its new display name and avatar.

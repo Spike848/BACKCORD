@@ -248,11 +248,13 @@ impl Progress {
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
         progress.plots.resize(PLOTS, None);
+        seen_now(root, &progress);
         progress
     }
 
     /// Writes it to `root`'s file.
     pub fn keep(&self, root: &Path) {
+        seen_now(root, self);
         match serde_json::to_vec(self) {
             Ok(bytes) => {
                 if let Err(error) = std::fs::write(root.join(FILE), bytes) {
@@ -383,11 +385,38 @@ impl Progress {
 /// The data folder, as the window first said it.
 static ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
+/// The progress last read or kept, and its data folder's: what the
+/// dialog's summary shows, read from the file only when there's none.
+static SEEN: std::sync::Mutex<Option<(std::path::PathBuf, Progress)>> = std::sync::Mutex::new(None);
+
+/// Notes `progress` as the one of `root`'s file.
+fn seen_now(root: &Path, progress: &Progress) {
+    let mut seen = SEEN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match &mut *seen {
+        Some((at, kept)) if at == root => kept.clone_from(progress),
+        _ => *seen = Some((root.to_owned(), progress.clone())),
+    }
+}
+
+/// `with` the progress of `root`'s file, as last read or kept.
+fn seen<R>(root: &Path, with: impl FnOnce(&Progress) -> R) -> R {
+    {
+        let seen = SEEN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, progress)) = seen.as_ref().filter(|(at, _)| at == root) {
+            return with(progress);
+        }
+    }
+    // Read once, which notes it.
+    with(&Progress::read(root))
+}
+
 /// Tells where the data folder is, for [`summary`].
 pub fn set_root(root: &Path) {
-    if ROOT.get().is_none() {
-        ROOT.get_or_init(|| root.to_owned());
-    }
+    ROOT.get_or_init(|| root.to_owned());
 }
 
 /// What the plug-in's dialog says of the progress.
@@ -395,18 +424,19 @@ pub fn summary() -> String {
     let Some(root) = ROOT.get() else {
         return String::new();
     };
-    let progress = Progress::read(root);
-    let now = backcord_core::clock::now_ms();
-    let growing = progress.plots.iter().flatten().count();
-    let ready = (0..PLOTS)
-        .filter(|index| progress.grown(*index, now) == Some(1.0))
-        .count();
-    t(format!(
-        "{} coins, {growing} plants growing ({ready} ready), {} of {} fish caught",
-        progress.coins,
-        progress.kinds(),
-        FISH.len()
-    ))
+    seen(root, |progress| {
+        let now = backcord_core::clock::now_ms();
+        let growing = progress.plots.iter().flatten().count();
+        let ready = (0..PLOTS)
+            .filter(|index| progress.grown(*index, now) == Some(1.0))
+            .count();
+        t(format!(
+            "{} coins, {growing} plants growing ({ready} ready), {} of {} fish caught",
+            progress.coins,
+            progress.kinds(),
+            FISH.len()
+        ))
+    })
 }
 
 /// The game shown.
@@ -1154,6 +1184,18 @@ mod tests {
             0,
             "a broken file starts over"
         );
+    }
+
+    /// The dialog's summary reads the progress last kept, not the file
+    /// again on each draw.
+    #[test]
+    fn the_summary_reads_the_progress_last_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut progress = Progress::read(folder.path());
+        progress.coins = 9;
+        progress.keep(folder.path());
+        std::fs::remove_file(folder.path().join(FILE)).unwrap();
+        assert_eq!(seen(folder.path(), |seen| seen.coins), 9);
     }
 
     #[test]

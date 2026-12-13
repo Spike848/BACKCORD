@@ -53,6 +53,10 @@ pub const ARGUMENT: &str = "--stream-worker";
 /// so on its reports' line ([`crate::frames::FRAME_LINE`]).
 const FRAME_LINES: &str = "BACKCORD_FRAME_LINES";
 
+/// How often a shared video file's thread hands its sound over while it
+/// waits for the next picture: a frame of the stream's sound.
+const SOUND_STEP: Duration = Duration::from_millis(20);
+
 /// The largest frame shared at 1080p. Discord's own client trials 1080p at
 /// 30 fps for accounts without Nitro, up to 5 Mbit/s (its "frontier tuning"
 /// experiment); larger screens are scaled down to it.
@@ -162,6 +166,14 @@ pub enum Job {
 }
 
 impl Job {
+    /// What its reports say when its worker stops before saying why.
+    fn unexpected(&self) -> &'static str {
+        match self {
+            Self::Play { .. } => "The video stopped unexpectedly.",
+            _ => "Screen sharing stopped unexpectedly.",
+        }
+    }
+
     /// What the job is, for the log.
     fn kind(&self) -> &'static str {
         match self {
@@ -844,13 +856,11 @@ impl Sink {
             if let Some(old) = self.video.as_mut() {
                 old._sound = None;
             }
-            let sound = (self.sound && crate::volume::share_stream_sound())
-                .then(|| self.start_sound(sender.sound()))
-                .flatten();
+            // The block below starts its sound, as for any stream without.
             self.video = Some(Video {
                 sender,
                 encoder,
-                _sound: sound,
+                _sound: None,
                 sound_turn: crate::volume::stream_app_turn(),
                 measured: (Instant::now(), 0),
             });
@@ -908,9 +918,7 @@ impl Sink {
                 Err(error) => return Err(error),
             }
         }
-        let Some(video) = self.video.as_mut() else {
-            return Ok(());
-        };
+        let video = self.video.as_mut().expect("checked above");
         let wanted = (video.sender.target() / 1000) as u32;
         let aimed = video.encoder.bitrate();
         // Not on every wobble, which would churn the rate control.
@@ -1223,6 +1231,61 @@ impl Playout {
     }
 }
 
+/// Frames a clip waits to size before it keeps the oldest at the last size
+/// seen: a decoder that never hands a frame's picture back can't hold the
+/// clip up for longer.
+const UNSIZED_MOST: usize = 16;
+
+/// A received frame a clip keeps once its picture says its size.
+struct UnsizedFrame {
+    codec: Codec,
+    rtp: u32,
+    keyframe: bool,
+    due: Instant,
+    data: Vec<u8>,
+}
+
+/// Keeps a decoded frame for a clip at its own picture's size. A threaded
+/// decoder hands pictures back a few frames late, so frames wait in
+/// `waiting` and `decoded`, a picture that came now, is the oldest's.
+/// True when the clip would like a keyframe.
+fn clip_frame(
+    clips: &crate::clips::Recorder,
+    waiting: &mut std::collections::VecDeque<UnsizedFrame>,
+    (frame, due): (&stream_connection::ReceivedFrame, Instant),
+    decoded: Option<(u32, u32)>,
+    last: Option<(u32, u32)>,
+) -> bool {
+    if clips.seconds() == 0 {
+        waiting.clear();
+        return false;
+    }
+    waiting.push_back(UnsizedFrame {
+        codec: frame.codec,
+        rtp: frame.timestamp,
+        keyframe: frame.keyframe,
+        due,
+        data: frame.data.clone(),
+    });
+    let size = match decoded {
+        Some(size) => Some(size),
+        None if waiting.len() > UNSIZED_MOST => last,
+        None => return false,
+    };
+    let Some(oldest) = waiting.pop_front() else {
+        return false;
+    };
+    size.is_some_and(|size| {
+        clips.frame(
+            oldest.codec,
+            size,
+            (oldest.rtp, oldest.keyframe),
+            oldest.due,
+            &oldest.data,
+        )
+    })
+}
+
 /// Shows someone's stream: whole frames from the connection, held until
 /// they're due ([`Playout`]), decoded, then scaled down if they don't fit,
 /// and plays its sound.
@@ -1246,9 +1309,6 @@ fn watch(
         .ok()
     });
     let mut decoder: Option<Decoder> = None;
-    // A frame that doesn't fit scales through this, a picture of the size
-    // shown; one that does goes straight into the shared frame.
-    let mut scratch = vec![];
     let mut shown = false;
     let mut failures = 0u64;
     let mut playout = Playout::default();
@@ -1261,8 +1321,10 @@ fn watch(
     let mut last_shown: Option<Instant> = None;
     let mut second = crate::video_in::Second::default();
     let mut viewing = crate::video_in::Viewing::default();
-    // The size the stream last decoded at, which a clip's frames take.
+    // The size the stream last decoded at, and the frames the decoder
+    // holds back for their pictures, which a clip keeps at their own size.
     let mut decoded_size = None;
+    let mut unsized_frames = std::collections::VecDeque::new();
     while !stop.load(Ordering::Relaxed) {
         let quality = receiver.quality();
         if quality != told_quality {
@@ -1308,6 +1370,7 @@ fn watch(
             .is_none_or(|decoder| decoder.codec() != frame.codec)
         {
             decoder = Some(Decoder::new(frame.codec)?);
+            unsized_frames.clear();
         }
         let Some(decoder) = decoder.as_mut() else {
             continue;
@@ -1330,27 +1393,25 @@ fn watch(
                     }
                 }
                 decoded_size = Some((picture.width, picture.height));
-                if sound.clips.frame(
-                    frame.codec,
-                    (picture.width, picture.height),
-                    (frame.timestamp, frame.keyframe),
-                    due,
-                    &frame.data,
+                if clip_frame(
+                    &sound.clips,
+                    &mut unsized_frames,
+                    (&frame, due),
+                    Some((picture.width, picture.height)),
+                    decoded_size,
                 ) {
                     receiver.request_keyframe();
                 }
                 picture
             }
             Ok(None) => {
-                if let Some(size) = decoded_size
-                    && sound.clips.frame(
-                        frame.codec,
-                        size,
-                        (frame.timestamp, frame.keyframe),
-                        due,
-                        &frame.data,
-                    )
-                {
+                if clip_frame(
+                    &sound.clips,
+                    &mut unsized_frames,
+                    (&frame, due),
+                    None,
+                    decoded_size,
+                ) {
                     receiver.request_keyframe();
                 }
                 continue;
@@ -1410,9 +1471,7 @@ fn watch(
             fit(width, height, max_width, max_height)
         };
         writer.write(width, height, |pixels| {
-            picture
-                .i420()
-                .to_rgba_as(&mut scratch, pixels, width, height, colours);
+            picture.i420().to_rgba_as(pixels, width, height, colours);
         });
         if !shown {
             shown = true;
@@ -1548,8 +1607,7 @@ fn to_rgba(picture: &I420Buffer, pixels: &mut [u8], colours: Colours) {
             v,
             strides: [y_stride, u_stride, v_stride],
         };
-        // At its own size, nothing is scaled through the scratch.
-        planes.to_rgba_as(&mut Vec::new(), pixels, width, height, colours);
+        planes.to_rgba_as(pixels, width, height, colours);
         return;
     }
     yuv_helper::i420_to_abgr(
@@ -1918,15 +1976,45 @@ impl Capture {
                     });
                     let started = Instant::now();
                     let mut played_any = false;
+                    // The file's sound, resampled, until its time comes: it
+                    // can lead or trail its pictures in the file by more than
+                    // the 250 ms the mix holds, so it's handed over as it
+                    // plays rather than as it's read.
+                    let mut sound: std::collections::VecDeque<(Option<u64>, Vec<f32>)> =
+                        std::collections::VecDeque::new();
+                    let pour = |sound: &mut std::collections::VecDeque<(Option<u64>, Vec<f32>)>| {
+                        let Some(media) = &media else {
+                            sound.clear();
+                            return;
+                        };
+                        while sound.front().is_some_and(|(time, _)| {
+                            time.is_none_or(|ms| {
+                                started + Duration::from_millis(ms) <= Instant::now()
+                            })
+                        }) {
+                            if let Some((_, samples)) = sound.pop_front() {
+                                media.push(stream_media::Lane::SharedFile, samples.into_iter());
+                            }
+                        }
+                    };
                     while !stopping.load(Ordering::Relaxed) {
                         match video.decode() {
                             Ok(crate::video::Next::Picture(time)) => {
-                                if let Some(wait) = time
-                                    .map(|ms| started + Duration::from_millis(ms))
-                                    .and_then(|due| due.checked_duration_since(Instant::now()))
+                                // Waits for the picture's time, handing the
+                                // sound over as it falls due meanwhile.
+                                if let Some(due) =
+                                    time.map(|ms| started + Duration::from_millis(ms))
                                 {
-                                    std::thread::sleep(wait);
+                                    while let Some(wait) =
+                                        due.checked_duration_since(Instant::now())
+                                        && !wait.is_zero()
+                                        && !stopping.load(Ordering::Relaxed)
+                                    {
+                                        pour(&mut sound);
+                                        std::thread::sleep(wait.min(SOUND_STEP));
+                                    }
                                 }
+                                pour(&mut sound);
                                 if video.picture(&mut rgba, width, height).is_err() {
                                     continue;
                                 }
@@ -1956,19 +2044,30 @@ impl Capture {
                                 }
                                 played_any = true;
                             }
-                            Ok(crate::video::Next::Sound(_)) => {
-                                if let (Some(resampler), Some(media)) = (resampler.as_mut(), &media)
-                                {
+                            Ok(crate::video::Next::Sound(time)) => {
+                                if let (Some(resampler), Some(_)) = (resampler.as_mut(), &media) {
                                     let heard = video.sound();
                                     resampler.follow(heard.rate, heard.channels);
-                                    let samples = resampler.run(heard.samples);
-                                    media.push(stream_media::Lane::Video, samples.into_iter());
+                                    sound.push_back((time, resampler.run(heard.samples)));
+                                    pour(&mut sound);
                                 }
                             }
                             Ok(crate::video::Next::End) | Err(_) => break,
                         }
                     }
+                    // The sound still to come plays out before the file
+                    // starts again.
+                    while !sound.is_empty() && !stopping.load(Ordering::Relaxed) {
+                        pour(&mut sound);
+                        std::thread::sleep(SOUND_STEP);
+                    }
                     if !played_any {
+                        // It opened, but no picture came: it can't play.
+                        if !stopping.load(Ordering::Relaxed) {
+                            seen.lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .failed = Some("the video stopped playing".into());
+                        }
                         return;
                     }
                 }
@@ -2449,10 +2548,7 @@ impl Worker {
             crate::frames::tell_each_frame(crate::picture::frame_made);
         }
         let (reports, receiver) = mpsc::unbounded_channel();
-        let unexpected = match job {
-            Job::Play { .. } => "The video stopped unexpectedly.",
-            _ => "Screen sharing stopped unexpectedly.",
-        };
+        let unexpected = job.unexpected();
         let dispatch = tracing::dispatcher::get_default(Clone::clone);
         std::thread::Builder::new()
             .name("backcord-stream-inside".into())
@@ -2517,10 +2613,7 @@ impl Worker {
             writeln!(stdin, "{line}").context("could not reach the stream worker")?;
         }
         let (reports, receiver) = mpsc::unbounded_channel();
-        let unexpected = match job {
-            Job::Play { .. } => "The video stopped unexpectedly.",
-            _ => "Screen sharing stopped unexpectedly.",
-        };
+        let unexpected = job.unexpected();
         let child = Arc::new(Mutex::new(child));
         let mut last = Last::new(job);
         let waited = child.clone();

@@ -116,8 +116,7 @@ pub struct State {
     /// BUZZ!: the conversation whose messages were last looked at and its
     /// newest then, when the window last shook, and the shake going on:
     /// where the window was and how many moves it made.
-    buzz_room: String,
-    buzz_newest: String,
+    buzz_seen: crate::fun::Seen,
     pub(crate) buzzed: Option<Instant>,
     pub(crate) shake: Option<(Point, usize)>,
     /// Image Folder's dialog.
@@ -168,10 +167,7 @@ fn reading(app: &App) -> Option<&str> {
     if timeline.at_end || timeline.messages.is_empty() {
         return None;
     }
-    let top = timeline.view_top();
-    let index = timeline.tops[1..]
-        .partition_point(|end| *end <= top)
-        .min(timeline.messages.len() - 1);
+    let (index, _) = timeline.top_row();
     Some(timeline.messages[index].item.as_str())
 }
 
@@ -432,41 +428,20 @@ pub fn buzz_heard(app: &mut App) -> Task<Message> {
         return Task::none();
     }
     let state = app.client.state();
-    let (Some(room), Some(newest)) = (
-        state.selected.as_deref(),
-        state.messages.last().map(|message| message.item.as_str()),
-    ) else {
-        return Task::none();
-    };
-    let seen = &mut app.mq2;
-    if room != seen.buzz_room {
-        room.clone_into(&mut seen.buzz_room);
-        newest.clone_into(&mut seen.buzz_newest);
-        return Task::none();
-    }
-    if newest == seen.buzz_newest {
-        return Task::none();
-    }
+    let fresh = crate::fun::fresh_since(&mut app.mq2.buzz_seen, state);
     let now = backcord_core::clock::now_ms() / 1000;
     let who = state
         .selected_room()
         .filter(|room| room.direct)
         .and_then(|_| {
-            state
-                .messages
-                .iter()
-                .rev()
-                .take_while(|message| message.item != seen.buzz_newest)
-                .take(10)
-                .find(|message| {
-                    !message.own
-                        && !message.deleted
-                        && is_buzz(&message.body)
-                        && message.timestamp + BUZZ_FRESH >= now
-                })
+            fresh.iter().rev().find(|message| {
+                !message.own
+                    && !message.deleted
+                    && is_buzz(&message.body)
+                    && message.timestamp + BUZZ_FRESH >= now
+            })
         })
         .map(|message| message.author.clone());
-    newest.clone_into(&mut seen.buzz_newest);
     match who {
         Some(who) => buzzed(app, &who),
         None => Task::none(),

@@ -206,7 +206,6 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::SortMenu(open) => app.forum_post.sort_menu = open,
         Event::NewOnly(only) => {
             app.forum_post.new_only = only;
-            app.forum_post.shown = None;
         }
         Event::Sort(sort) => {
             app.forum_post.sort_menu = false;

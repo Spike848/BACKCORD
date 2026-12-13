@@ -103,13 +103,7 @@ impl Flame {
     }
 }
 
-const fn rgb(hex: u32) -> Color {
-    Color::from_rgb(
-        ((hex >> 16) & 0xff) as f32 / 255.0,
-        ((hex >> 8) & 0xff) as f32 / 255.0,
-        (hex & 0xff) as f32 / 255.0,
-    )
-}
+use crate::style::hex as rgb;
 
 /// The fire's colours, coolest first, as the reference's: embers, red,
 /// orange, gold, yellow.

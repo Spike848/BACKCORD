@@ -173,10 +173,13 @@ fn within_limit(held_for: Duration, limit: Duration) -> bool {
 /// Whether a push-to-talk key, of either kind, is down now and talks: held
 /// past the time limit, it doesn't until it comes up and goes down again.
 pub fn held() -> bool {
-    down() && {
-        let pressed = Duration::from_millis(PRESSED.load(Ordering::Relaxed));
-        within_limit(START.elapsed().saturating_sub(pressed), limit())
-    }
+    down() && within_limit(held_for(), limit())
+}
+
+/// How long since a push-to-talk key last went down.
+fn held_for() -> Duration {
+    let pressed = Duration::from_millis(PRESSED.load(Ordering::Relaxed));
+    START.elapsed().saturating_sub(pressed)
 }
 
 /// A push-to-mute key went down or came up. While one is held the microphone
@@ -230,12 +233,12 @@ pub fn changes() -> watch::Receiver<()> {
 /// Waits until [`sending`] may have changed: the mode or the key changed, or
 /// the release delay ran out.
 pub async fn changed(changes: &mut watch::Receiver<()>) {
-    let left = if on() && !down() {
+    let on = on();
+    let left = if on && !down() {
         release_delay().checked_sub(since_released())
-    } else if on() && held() {
+    } else if on && held() {
         // The time limit runs out while the key is down.
-        let pressed = Duration::from_millis(PRESSED.load(Ordering::Relaxed));
-        limit().checked_sub(START.elapsed().saturating_sub(pressed))
+        limit().checked_sub(held_for())
     } else {
         None
     };

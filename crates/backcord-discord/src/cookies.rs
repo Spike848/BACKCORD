@@ -25,6 +25,11 @@ use crate::client;
 pub struct Jar {
     store: Mutex<CookieStore>,
     file: Mutex<Option<PathBuf>>,
+    /// The last JSON saved, and which change of the store it was: a save
+    /// that changes nothing isn't written, nor one older than the last.
+    saved: Mutex<(u64, Vec<u8>)>,
+    /// Counts the store's changes.
+    changes: std::sync::atomic::AtomicU64,
 }
 
 static JAR: LazyLock<Arc<Jar>> = LazyLock::new(Arc::default);
@@ -70,28 +75,48 @@ pub fn keep_in(file: PathBuf) {
 }
 
 impl Jar {
-    fn save(&self, store: &CookieStore) {
+    /// Saves `json`, the store as it was at change `change`, unless the
+    /// last save already holds it or a later change. Called without the
+    /// store's lock: sealing reads the credential store and writing goes to
+    /// disk, which held every request's cookies up before.
+    fn save(&self, change: u64, json: Vec<u8>) {
         let Some(file) = self.file.lock().unwrap().clone() else {
             return;
         };
-        if let Err(error) = write(&file, store) {
-            tracing::warn!(%error, "could not save the Discord cookies");
+        let mut saved = self.saved.lock().unwrap();
+        if saved.0 > change || saved.1 == json {
+            return;
         }
+        if let Err(error) = write_json(&file, &json) {
+            tracing::warn!(%error, "could not save the Discord cookies");
+            return;
+        }
+        *saved = (change, json);
     }
+}
+
+/// The store's persistent cookies, as JSON.
+fn to_json(store: &CookieStore) -> anyhow::Result<Vec<u8>> {
+    let mut json = Vec::new();
+    cookie_store::serde::json::save(store, &mut json)
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    Ok(json)
 }
 
 /// Writes the jar beside `file`, readable only by this user, then swaps it in.
 fn write(file: &std::path::Path, store: &CookieStore) -> anyhow::Result<()> {
+    write_json(file, &to_json(store)?)
+}
+
+/// Writes `json`, sealed, as [`write`] does.
+fn write_json(file: &std::path::Path, json: &[u8]) -> anyhow::Result<()> {
     let partial = file.with_extension("partial");
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut json = Vec::new();
-    cookie_store::serde::json::save(store, &mut json)
-        .map_err(|error| anyhow::anyhow!("{error}"))?;
     let mut writer = std::io::BufWriter::new(crate::cache::open_in_folder(&options, &partial)?);
-    writer.write_all(&seal(&json)?)?;
+    writer.write_all(&seal(json)?)?;
     writer.flush()?;
     drop(writer);
     std::fs::rename(&partial, file)?;
@@ -162,9 +187,18 @@ impl reqwest::cookie::CookieStore for Jar {
         if cookies.is_empty() {
             return;
         }
-        let mut store = self.store.lock().unwrap();
-        store.store_response_cookies(cookies.into_iter(), url);
-        self.save(&store);
+        let (change, json) = {
+            let mut store = self.store.lock().unwrap();
+            store.store_response_cookies(cookies.into_iter(), url);
+            let change = self
+                .changes
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            (change, to_json(&store))
+        };
+        match json {
+            Ok(json) => self.save(change, json),
+            Err(error) => tracing::warn!(%error, "could not save the Discord cookies"),
+        }
     }
 
     fn cookies(&self, url: &Url) -> Option<HeaderValue> {
@@ -240,5 +274,20 @@ mod tests {
             .map(|(name, _)| name)
             .collect();
         assert_eq!(names, ["__dcfduid"]);
+        // The same cookies again change nothing saved: not written again.
+        jar.set_cookies(
+            &mut [HeaderValue::from_static("session=again; Path=/; Secure")].iter(),
+            &api,
+        );
+        assert!(!file.exists(), "nothing new to save");
+        jar.set_cookies(
+            &mut [HeaderValue::from_static(
+                "__dcfduid=new; Max-Age=31536000; Path=/; Secure",
+            )]
+            .iter(),
+            &api,
+        );
+        assert!(std::fs::read_to_string(&file).unwrap().contains("new"));
+        std::fs::remove_file(&file).unwrap();
     }
 }

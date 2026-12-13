@@ -614,7 +614,12 @@ fn move_to(shared: &Shared, state: &mut State, time_ms: u64) {
     state.at_end = false;
     state.show_next = true;
     state.clock.set(time_ms);
-    shared.interrupt.store(true, Ordering::Relaxed);
+    // A read in progress gives way to the move; while the video still opens
+    // its reads aren't interrupted, which would fail the open, and the
+    // move is taken once it's open.
+    if state.opened.is_some() {
+        shared.interrupt.store(true, Ordering::Relaxed);
+    }
 }
 
 /// The decoder's thread: opens the file, then keeps the queues filled.

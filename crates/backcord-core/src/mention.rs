@@ -268,7 +268,7 @@ pub fn query(text: &str, cursor: usize) -> Option<(usize, char, &str)> {
         .chars()
         .next_back()
         .is_none_or(|previous| previous.is_whitespace() || "([{\"'".contains(previous));
-    (starts_word && query.len() <= MAX_QUERY && !query.contains(char::is_whitespace))
+    (starts_word && query.chars().count() <= MAX_QUERY && !query.contains(char::is_whitespace))
         .then_some((at, sigil, query))
 }
 

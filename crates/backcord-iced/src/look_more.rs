@@ -147,8 +147,7 @@ fn tick() -> Task<Message> {
 /// fading.
 pub fn arriving(item: &str, accent: Color) -> Option<Color> {
     ARRIVED.with_borrow(|arriving| {
-        let (arrived, since) = arriving.as_ref().filter(|(arrived, _)| arrived == item)?;
-        let _ = arrived;
+        let (_, since) = arriving.as_ref().filter(|(arrived, _)| arrived == item)?;
         let left = 1.0 - since.elapsed().as_secs_f32() / GLOW.as_secs_f32();
         (left > 0.0).then_some(Color {
             a: 0.25 * left,

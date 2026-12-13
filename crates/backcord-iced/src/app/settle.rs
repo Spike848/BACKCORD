@@ -289,6 +289,7 @@ impl App {
                             self, &user, at, location,
                         ));
                     }
+                    Request::StopDevice(device) => crate::hardening::stop_device(self, device),
                 }
             }
         }
@@ -357,7 +358,7 @@ impl App {
                 self.dirty = true;
             }
             Pref::Keybinds => task = crate::keybinds::watch_keybinds(self),
-            Pref::Theme => {
+            Pref::Theme | Pref::Glass => {
                 let shown = self
                     .win
                     .settings
@@ -366,17 +367,10 @@ impl App {
                     .cloned()
                     .unwrap_or_else(|| self.themes.shown());
                 self.show_theme(shown);
-            }
-            Pref::Glass => {
-                let shown = self
-                    .win
-                    .settings
-                    .get()
-                    .and_then(Settings::preview)
-                    .cloned()
-                    .unwrap_or_else(|| self.themes.shown());
-                self.show_theme(shown);
-                task = crate::mq10::material_task(self);
+                // Black Glass's glass is made again with it.
+                if matches!(pref, Pref::Glass) {
+                    task = crate::mq10::material_task(self);
+                }
             }
             Pref::Noise => {
                 let suppressor = self.layout.voice.noise_suppression;

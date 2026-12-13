@@ -290,7 +290,7 @@ pub fn auto(app: &mut App) -> Task<Message> {
                 let body = body.clone();
                 async move { service::translate(&service, &body, target).await }
             },
-            move |result| Message::Translate(Event::AutoTranslated(item.clone(), body, result)),
+            move |result| Message::Translate(Event::AutoTranslated(item, body, result)),
         ));
     }
     Task::batch(tasks)

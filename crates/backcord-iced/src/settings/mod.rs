@@ -712,8 +712,10 @@ pub enum Event {
     /// Virtual Camera's file: asked for, then chosen or removed.
     PickVirtualCamera,
     VirtualCameraPicked(Option<std::path::PathBuf>),
-    /// Some text copied, such as a found message's link.
-    CopyText(String),
+    /// Some text copied, such as a found message's link, and the notice
+    /// that says what was copied (English; the notice is translated where
+    /// it shows).
+    CopyText(String, &'static str),
     /// Video Download's end: the file's name, or why not.
     VideoDownloaded(Result<String, String>),
     FriendsSaved(Option<std::path::PathBuf>),
@@ -805,13 +807,7 @@ impl Settings {
             .unwrap_or_default();
         self.activity_preview = backcord_core::extras::preview(&data, self.activity_since)
             .map(|activity| crate::profile::look::activity_look(&activity));
-        let pictures: Vec<String> = self
-            .activity_preview
-            .iter()
-            .flat_map(|look| [&look.large, &look.small])
-            .flatten()
-            .cloned()
-            .collect();
+        let pictures = self.preview_pictures();
         if !pictures.is_empty() {
             cx.dispatch(Action::LoadPictures(pictures));
         }
@@ -1403,9 +1399,9 @@ impl Settings {
                     Err(why) => format!("Couldn't download the video: {why}"),
                 }));
             }
-            Event::CopyText(text) => {
+            Event::CopyText(text, notice) => {
                 cx.dispatch(backcord_core::application::Action::Notice(
-                    "Message link copied".to_owned(),
+                    notice.to_owned(),
                 ));
                 return iced::clipboard::write(text);
             }
@@ -1418,11 +1414,11 @@ impl Settings {
                             .await
                             .map(|file| file.path().to_owned())
                     },
-                    |path| match path {
-                        Some(path) => Message::Settings(Event::VirtualCameraPicked(Some(path))),
-                        None => Message::Settings(Event::FakeTypingTick),
-                    },
-                );
+                    |path| path,
+                )
+                .and_then(|path| {
+                    Task::done(Message::Settings(Event::VirtualCameraPicked(Some(path))))
+                });
             }
             Event::VirtualCameraPicked(path) => {
                 let file = path.map(|path| path.display().to_string());
@@ -1762,7 +1758,11 @@ impl<'a> Page<'a> {
                     .width(Length::Fill),
                 self.cx
                     .look
-                    .icon_button(Icon::X, "Close Settings", Message::Settings(Event::Close))
+                    .icon_button(
+                        Icon::X,
+                        backcord_iced_kit::i18n::tr("Close Settings"),
+                        Message::Settings(Event::Close),
+                    )
                     .size(32.0, 18)
                     .below()
             ]
@@ -2107,7 +2107,7 @@ impl<'a> Page<'a> {
         .style(|_, _| button::Style::default());
         let face = iced::widget::tooltip(
             face,
-            controls::tip(theme, "Click to copy"),
+            controls::tip(theme, backcord_iced_kit::i18n::tr("Click to copy")),
             iced::widget::tooltip::Position::Top,
         );
         column![bar(theme.line, Length::Fill, 1), face]

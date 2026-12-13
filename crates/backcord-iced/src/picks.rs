@@ -154,14 +154,11 @@ pub fn choose(app: &mut App, choice: MenuChoice, ticked: Option<bool>) -> Task<M
     let mut tasks = Vec::new();
     for pick in picked {
         tasks.push(match choice {
-            MenuChoice::LocalMute
-            | MenuChoice::SoundboardMute
-            | MenuChoice::BypassEffects
-            | MenuChoice::ServerMute
-            | MenuChoice::ServerDeafen
-            | MenuChoice::Disconnect => crate::call::popups::person::choose_voice(
-                app, pick.place, pick.user, choice, ticked,
-            ),
+            _ if checkbox || choice == MenuChoice::Disconnect => {
+                crate::call::popups::person::choose_voice(
+                    app, pick.place, pick.user, choice, ticked,
+                )
+            }
             MenuChoice::RemoveTimeout => {
                 app.client.dispatch(Action::ChangeMember {
                     place: pick.place,

@@ -326,7 +326,7 @@ pub fn conversation<'a>(
     let mut top = row![chat].height(Length::Fill);
     if let Some((side, named, width)) = side {
         let named = match (named, ctx.header.member_count) {
-            ("Members", Some(count)) => format!("Members: {count}"),
+            ("Members", Some(count)) => backcord_iced_kit::i18n::t(format!("Members: {count}")),
             (named, _) => backcord_iced_kit::i18n::tr(named).to_owned(),
         };
         top = top.push(

@@ -110,6 +110,9 @@ impl Risky {
                 self,
                 Risky::AutoClaim | Risky::RecentBan | Risky::ShareBan | Risky::SharePerms
             )
+            // Its card carries no ban warning either: it only reads the
+            // code a bio already has.
+            || self == Risky::ProfileThemes
     }
 
     /// Its key in `risky_on`.
@@ -698,17 +701,13 @@ pub enum Setting {
 
 pub fn set(setting: Setting, cx: &mut Cx<'_>) {
     let prefs = &mut cx.layout.prefs;
+    let mut announce = false;
     match setting {
         Setting::On(risky, on) => {
             prefs.risky_on.insert(risky.key().to_owned(), on);
             cx.keep("risky_on", &cx.layout.prefs.risky_on);
-            if risky == Risky::FakeCamera {
-                backcord_core::backcord_discord::client::set_fake_video(on);
-                cx.client
-                    .dispatch(backcord_core::application::Action::Voice(
-                        backcord_core::voice::Command::Announce,
-                    ));
-            }
+            // Fake Camera: `apply` sets the video, then the call hears.
+            announce = risky == Risky::FakeCamera;
         }
         Setting::Text(key, text) => {
             prefs.risky_text.insert(key.to_owned(), text);
@@ -719,6 +718,12 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
         }
     }
     apply(&cx.layout.prefs);
+    if announce {
+        cx.client
+            .dispatch(backcord_core::application::Action::Voice(
+                backcord_core::voice::Command::Announce,
+            ));
+    }
 }
 
 /// Hands Discord's side the risky plug-ins as `prefs` has them.
@@ -882,7 +887,7 @@ impl<'a> Page<'a> {
                     theme,
                     tr("Copy Code for Your Bio"),
                     Kind::Primary,
-                    code.map(|code| Message::Settings(Event::CopyText(code))),
+                    code.map(|code| Message::Settings(Event::CopyText(code, "Copied"))),
                 )
                 .into(),
             );

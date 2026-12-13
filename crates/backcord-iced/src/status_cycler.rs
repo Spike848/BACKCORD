@@ -67,17 +67,18 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let Some(settings) = app.win.settings.get_mut() else {
                 return Task::none();
             };
-            let typed = std::mem::take(&mut settings.status_draft);
-            let typed = typed.trim();
             let statuses = app
                 .layout
                 .prefs
                 .status_cycler_statuses
                 .get_or_insert_with(Vec::new);
+            // A full list keeps the draft, rather than losing what was typed.
+            let typed = settings.status_draft.trim();
             if typed.is_empty() || statuses.len() >= MOST {
                 return Task::none();
             }
             statuses.push(typed.to_owned());
+            settings.status_draft.clear();
             let kept = statuses.clone();
             crate::layout::store(app.client.root(), "status_cycler_statuses", kept);
         }

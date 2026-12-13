@@ -17,7 +17,6 @@
 
 use backcord_core::{
     application::{Action, AppState},
-    keybinds::Shortcut,
     noise::{Strength, Suppressor},
     picture::Feed,
     voice::Command,
@@ -516,7 +515,14 @@ impl Settings {
                     (&mut voice.speaker_volume, "speaker_volume")
                 };
                 *kept = Some(value);
-                voice.play_volumes();
+                // Only the volume moved: the rest of the audio settings
+                // stay as they are.
+                let gain = backcord_core::volume::from_slider(f32::from(value));
+                if input {
+                    backcord_core::volume::set_microphone(gain);
+                } else {
+                    backcord_core::volume::set_speakers(gain);
+                }
                 if done {
                     crate::layout::store(&root, key, value);
                 }
@@ -672,10 +678,14 @@ impl Settings {
                 return;
             }
             Event::Entrance(sound) => {
-                let server = entrance_servers(cx.state())
-                    .get(self.voice.entrance_server)
-                    .cloned()
-                    .flatten();
+                // The server shown: clamped as the view clamps it, after a
+                // server left shortened the list.
+                let servers = entrance_servers(cx.state());
+                let chosen = self
+                    .voice
+                    .entrance_server
+                    .min(servers.len().saturating_sub(1));
+                let server = servers.get(chosen).cloned().flatten();
                 self.open = None;
                 cx.dispatch(Action::SetJoinSound { server, sound });
             }
@@ -1473,7 +1483,7 @@ impl<'a> Page<'a> {
         let key = voice
             .push_to_talk_key
             .as_ref()
-            .map(Shortcut::name)
+            .map(|keys| super::keybinds::shown_keys(&keys.name()))
             .unwrap_or_default();
         let note = if recording {
             backcord_iced_kit::i18n::tr("Press the keys to hold while you talk, together. Escape stops without changing it.")

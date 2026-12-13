@@ -1297,7 +1297,8 @@ struct Host {
     root: PathBuf,
     vms: HashMap<String, Vm>,
     runtime: Option<tokio::runtime::Runtime>,
-    api: Option<backcord_discord::api::Api>,
+    /// The client plug-ins send with, and the token it was made for.
+    api: Option<(String, backcord_discord::api::Api)>,
 }
 
 impl Host {
@@ -1571,12 +1572,18 @@ impl Host {
     }
 
     fn deliver(&mut self, id: &str, send: Output) {
-        if self.api.is_none() {
-            self.api = backcord_discord::token::load()
-                .ok()
-                .and_then(|token| backcord_discord::api::Api::new(token).ok());
+        // The linked account is read each time: after a switch plug-ins
+        // send as the new one, and after an unlink as none.
+        match backcord_discord::token::load() {
+            Ok(token) if self.api.as_ref().is_some_and(|(made, _)| *made == token) => {}
+            Ok(token) => {
+                self.api = backcord_discord::api::Api::new(token.clone())
+                    .ok()
+                    .map(|api| (token, api));
+            }
+            Err(_) => self.api = None,
         }
-        let (Some(api), Some(runtime)) = (self.api.as_ref(), self.runtime.as_ref()) else {
+        let (Some((_, api)), Some(runtime)) = (self.api.as_ref(), self.runtime.as_ref()) else {
             say(id, "not sent: no Discord account is linked");
             return;
         };

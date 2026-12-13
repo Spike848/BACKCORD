@@ -88,6 +88,8 @@ pub fn secret(key: &str) -> bool {
         || key == "captcha_key"
         || key == "key_package"
         || key == "fingerprint"
+        || key == "backup_codes"
+        || key == "key"
         || key.ends_with("_key")
 }
 

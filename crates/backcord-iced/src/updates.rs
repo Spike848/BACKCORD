@@ -51,10 +51,6 @@ pub fn shown(layout: &Layout) -> Option<UpdatesShown> {
     Some(desktop::desktop().updates()?.shown(&choices(layout)))
 }
 
-pub fn update_choices(app: &App) -> UpdateChoices {
-    choices(&app.layout)
-}
-
 /// Looks at the releases; `announce` tells of a newer one in a
 /// notification, as a look nobody asked for does.
 pub fn look_for_updates(app: &mut App, announce: bool) {
@@ -76,7 +72,7 @@ pub fn updates_heard(app: &mut App) -> Task<Message> {
         crate::exit_for(crate::Exit::Update);
         return app.quit();
     }
-    let choices = update_choices(app);
+    let choices = choices(&app.layout);
     if app.announce_updates && updates.shown(&choices).status != UpdateStatus::Checking {
         app.announce_updates = false;
         announce_update(app, updates.offered(&choices));
@@ -123,7 +119,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     let Some(updates) = desktop::desktop().updates() else {
         return Task::none();
     };
-    let choices = update_choices(app);
+    let choices = choices(&app.layout);
     match event {
         Event::Due => {
             if app.layout.prefs.checks_updates() {

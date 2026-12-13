@@ -88,8 +88,13 @@ impl Line {
 pub enum Panel {
     /// Channel Statistics: its title and rows, counted as it opened.
     Stats { title: String, lines: Vec<Line> },
-    /// Conversation Summaries of a channel: its id and name.
-    Summaries { channel: String, title: String },
+    /// Conversation Summaries of a channel: its server's id, its id and
+    /// name.
+    Summaries {
+        guild: String,
+        channel: String,
+        title: String,
+    },
     /// Server Hub of a server: its id and name.
     Hub { guild: String, title: String },
 }
@@ -203,16 +208,17 @@ pub fn menu_act(app: &mut App, key: &str, focus: Task<Message>) -> Task<Message>
             lines,
         });
     } else if let Some(room) = key.strip_prefix("summaries:") {
-        let Some((_, channel)) = discord::parse_room(room) else {
+        let Some((guild, channel)) = discord::parse_room(room) else {
             return focus;
         };
-        let channel = channel.to_owned();
+        let (guild, channel) = (guild.to_owned(), channel.to_owned());
         app.client.dispatch(Action::Mq8bRead {
             key: format!("summaries:{channel}"),
             path: format!("/channels/{channel}/summaries"),
         });
         let name = name_of(app, room);
         app.mq8b.panel = Some(Panel::Summaries {
+            guild,
             channel,
             title: t(format!("Summaries of #{name}")),
         });
@@ -780,13 +786,13 @@ pub fn view<'a>(state: &'a State, ctx: Ctx<'a>) -> Option<Element<'a, Message>> 
     let theme = ctx.look.theme;
     let (title, lines) = match panel {
         Panel::Stats { title, lines } => (title.clone(), lines.clone()),
-        Panel::Summaries { channel, title } => {
-            let guild = ctx
-                .state
-                .selected
-                .as_deref()
-                .and_then(discord::parse_room)
-                .map_or("", |(guild, _)| guild);
+        Panel::Summaries {
+            guild,
+            channel,
+            title,
+        } => {
+            // Named as the summarised channel's server has them, not the
+            // open one's.
             (
                 title.clone(),
                 summary_lines(read(ctx.state, &format!("summaries:{channel}")), |user| {

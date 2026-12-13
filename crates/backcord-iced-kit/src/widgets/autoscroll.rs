@@ -92,9 +92,6 @@ pub struct Scrolling {
     ending: Option<mouse::Button>,
     /// The last frame it scrolled on, while it's scrolling.
     last: Option<std::time::Instant>,
-    /// The list it scrolls, by its place in the traversal, found at the
-    /// press.
-    target: usize,
 }
 
 /// Finds the innermost list under a point that has more than fits, by its
@@ -230,12 +227,16 @@ impl<M> Hooks<M> for Autoscroll {
                             .map_or(0.0, |last| now.duration_since(last).as_secs_f32().min(0.05));
                         scroll.last = Some(*now);
                         let by = speed * elapsed;
-                        if by != 0.0 {
-                            let mut scroll = ScrollAt::new(
-                                scroll.origin,
-                                self.anchored,
-                                Some((scroll.target, by)),
-                            );
+                        // The list under the click is found again on each
+                        // frame: its place in the traversal moves when a
+                        // scrollable comes or goes before it.
+                        let mut find = ScrollAt::new(scroll.origin, self.anchored, None);
+                        child.operate(&mut find);
+                        if by != 0.0
+                            && let Some(target) = find.found
+                        {
+                            let mut scroll =
+                                ScrollAt::new(scroll.origin, self.anchored, Some((target, by)));
                             child.operate(&mut scroll);
                         }
                         shell.request_redraw();
@@ -257,7 +258,7 @@ impl<M> Hooks<M> for Autoscroll {
         {
             let mut find = ScrollAt::new(origin, self.anchored, None);
             child.operate(&mut find);
-            if let Some(target) = find.found {
+            if find.found.is_some() {
                 state.scroll = Some(Scrolling {
                     origin,
                     pointer: origin,
@@ -265,7 +266,6 @@ impl<M> Hooks<M> for Autoscroll {
                     dragged: false,
                     ending: None,
                     last: None,
-                    target,
                 });
                 shell.capture_event();
                 shell.request_redraw();
