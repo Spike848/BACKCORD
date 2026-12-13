@@ -590,40 +590,28 @@ Appearance, while Black Glass or a copy of it is the theme, has **Glass
 opacity** (5–95%, 73% unless set; it sets the veil and scales the tints
 alike, `glass_opacity` in `layout.json`) and **Glass blur** (0–100, 0
 unless set, `glass_blur`; an older layout's switch reads as 100 on, 0
-off). Glass blur is the blur's radius: 0 none, the desktop sharp through
-the window; 1–100 a radius of 1 to 60 pixels (`glass_blur::blur_radius`;
-30 is about 18 px, 80 about 48 px). Windows' own blurs behind a window
-come in fixed strengths only, so BACKCORD blurs it itself
-(`glass_blur.rs`): it keeps its window out of screen captures
-(`WDA_EXCLUDEFROMCAPTURE`, Windows 10 2004 on), takes what's on the screen
-behind the window up to 30 times a second (GDI, made 2 to 8 times smaller
-each way as it's taken, a quarter of the radius), blurs it at that size
-(three box blurs, near a Gaussian) only when it changed, and draws it,
-scaled back up, as the window's ground under the veil and the tints;
-nothing is taken while the window is minimized. So **while Glass blur is
-above 0, BACKCORD's window is left out of screenshots, recordings and
-screen sharing**, as the slider's note says; at 0 it's back in them. While
-this account shares its screen in a call, and where Windows can't keep
-the window out of captures, the window asks Windows for Acrylic
-(`DWMSBT_TRANSIENTWINDOW`, the frame stretched over the window) instead,
-its blur fixed, and the log says so. At 0 the window asks for no backdrop,
-the frame's stretch taken back. Each is set in place as the slider, the
-theme or the screen sharing changes, both ways, the window staying
-see-through (`mq10::material_task`). At 73%, text keeps WCAG AA on every
-ground over a white, grey or black desktop, blurred or not
-(`glass_text_reads_over_any_desktop` prints every ratio; about 7:1 on the
-chat over white, sharp). Over a see-through window, menus and profile
-cards never frost a copy of the window (it would come out opaque): their
-own see-through grounds show what's under them as it is.
+off). At Glass blur 0 the window asks Windows for no backdrop, the
+frame's stretch taken back, and the desktop shows sharp through it.
+Above 0 it asks for Acrylic (`DWMSBT_TRANSIENTWINDOW`, the frame
+stretched over the window), which blurs what's behind at one fixed
+strength: Windows lets no app set the radius. The slider sets how much of
+that blur shows through the veil (`mq10::glass_veil`): at 1 the veil as
+the glass opacity says, the blur only just seen; up to 100 the veil
+lightened to 25% (never darker than it was), the blurred desktop plain,
+frosted and milky. Each is set in place as the slider or the theme
+changes, both ways, the window staying see-through (`mq10::material_task`).
+At 73%, text keeps WCAG AA on every ground over a white, grey or black
+desktop, sharp or under Acrylic at 100 (`glass_text_reads_over_any_desktop`
+prints every ratio; about 7:1 on the chat over white, sharp). Over a
+see-through window, menus and profile cards never frost a copy of the
+window (it would come out opaque): their own see-through grounds show
+what's under them as it is.
 
 As the window is made, BACKCORD logs (`backcord.log`) a line `Black
 Glass: making the window` with whether it's see-through, the renderer and
 the backdrop, and once it's open `Black Glass: window clear=…, backdrop=…,
-blur=…, renderer=…, alpha mode=…` with the blur's level and radius, the
-surface's backend, format and alpha mode (`iced_wgpu::PRESENTS`), then
-`Black Glass: blur=…` with the blur's path (none, BACKCORD's own or
-Acrylic), its radius and how much smaller it's taken, again each time the
-path changes (a warning when Acrylic stands in for BACKCORD's own). The see-through window needs DX12's
+blur=…, renderer=…, alpha mode=…` with the blur's level and whether it's Acrylic, the
+surface's backend, format and alpha mode (`iced_wgpu::PRESENTS`). The see-through window needs DX12's
 DirectComposition swap chain with premultiplied alpha
 (`vendor/iced_wgpu/src/window/compositor.rs`); the clear colour is
 premultiplied as the shaders' output is. Drawn on the processor

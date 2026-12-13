@@ -500,7 +500,7 @@ fn blur_radius(width: u32, height: u32, blur: u8) -> usize {
 
 /// Three box blurs one way then the other, which come near a Gaussian.
 /// Each channel alike, whatever their order.
-pub(crate) fn box_blur(pixels: &mut [u8], width: usize, height: usize, radius: usize) {
+fn box_blur(pixels: &mut [u8], width: usize, height: usize, radius: usize) {
     let radius = radius.max(1);
     let mut line = Vec::new();
     for _ in 0..3 {

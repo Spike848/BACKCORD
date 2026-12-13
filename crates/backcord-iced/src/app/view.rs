@@ -617,15 +617,10 @@ impl App {
         &'a self,
         content: impl Into<Element<'a, Message>>,
     ) -> Element<'a, Message> {
-        // Black Glass's own blur under the whole window, title bar and all;
-        // a first layer even without it, so the window's own keep their state.
-        // (A stack takes its first layer's size: the window's.)
-        let behind = crate::glass_blur::view(self)
-            .unwrap_or_else(|| Space::new().width(Length::Fill).height(Length::Fill).into());
-        let mut layers = stack![
-            behind,
-            crate::widgets::Below::new(content, crate::window_bar::bar_height(self))
-        ];
+        let mut layers = stack![crate::widgets::Below::new(
+            content,
+            crate::window_bar::bar_height(self)
+        )];
         if let Some(note) = self.zoom_note_view() {
             layers = layers.push(note);
         }
