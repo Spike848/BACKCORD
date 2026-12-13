@@ -2359,6 +2359,77 @@ async fn a_server_channels_pins_and_search_show_its_members() {
     assert_eq!(total, 0, "no welcome says nowhere");
 }
 
+/// A message for a channel not on screen, as a reply from a notification
+/// sends, goes straight to Discord without opening it: the answer comes at
+/// once and Discord's MESSAGE_CREATE carries it. One Discord refuses comes
+/// back as a message that failed to send, then why.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn a_message_to_a_channel_not_open_goes_straight_to_discord() {
+    let discord = fake_discord().await;
+    let (done, _finished) = tokio::sync::mpsc::unbounded_channel();
+    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let mut channels = Channels::default();
+    let mut live = discord.live();
+    let send = |room: &str, body: &str| Command::Send {
+        room: room.into(),
+        body: body.into(),
+        reply: None,
+        options: Default::default(),
+        files: Vec::new(),
+    };
+    let room = discord::room_id(FAKE_GUILD, FAKE_GENERAL);
+    let text = format!("from a notification {}", backcord_discord::message::nonce());
+    command(
+        send(&room, &text),
+        Ok(&discord),
+        &mut channels,
+        &done,
+        &events,
+    );
+    assert!(matches!(
+        received.try_recv(),
+        Ok(Event::SendResult { result: Ok(()), .. })
+    ));
+    assert!(channels.open.is_none(), "it opened nothing");
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(Live::Created(message)) = live.recv().await
+                && message.content == text
+            {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("Discord has it");
+    // A channel Discord doesn't know refuses it.
+    let nowhere = discord::room_id(FAKE_GUILD, "1400000000000009999");
+    command(
+        send(&nowhere, "lost"),
+        Ok(&discord),
+        &mut channels,
+        &done,
+        &events,
+    );
+    let mut answers = Vec::new();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while answers.len() < 3 {
+            answers.push(received.recv().await.expect("events go on"));
+        }
+    })
+    .await
+    .expect("Discord answers");
+    assert!(matches!(
+        &answers[0],
+        Event::SendResult { result: Ok(()), .. }
+    ));
+    assert!(
+        matches!(&answers[1], Event::SendFailed { room, body } if *room == nowhere && body == "lost")
+    );
+    assert!(matches!(&answers[2], Event::RoomError { room, .. } if *room == nowhere));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
 async fn forwards_with_the_message_added_and_refuses_what_cant_go() {

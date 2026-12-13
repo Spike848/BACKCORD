@@ -195,7 +195,17 @@ own, which a stream hands to the event loop as messages; nothing polls.
   window back. A message's notification has a Reply field (Windows' toast,
   and KDE's inline reply where the notification service offers it) whose
   words go to that conversation without opening it
-  (`Action::ReplyFromNotification`). A friend request that comes while
+  (`Action::ReplyFromNotification`): made as the composer makes a message
+  (Word Guard, the signature, `@silent`, emoji), then from the room's
+  composer when it's on screen, else, for a Discord channel or DM, straight
+  to Discord (`discord_text/unopened.rs`), Send Queue waiting out a
+  slowmode. One Discord refuses shows the notification of a message that
+  failed to send and says so in the window. A Matrix room off screen, a
+  room this account can't write in, another message still sending, or
+  what Secret Guard finds (it can't ask over a notification) keep the reply
+  from going, which the window and a notification say. MCP Server's
+  `send_message` goes the same way and tells the agent what can't go; one
+  that goes is `sending`, as Discord answers after. A friend request that comes while
   BACKCORD runs notifies too ("Sent a friend request."), unless set to Do
   Not Disturb, with Accept and Ignore where the desktop shows buttons; they
   answer it without opening the window. Where the desktop shows buttons, a

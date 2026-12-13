@@ -113,6 +113,17 @@ pub enum Event {
     Leave,
 }
 
+/// Why text written outside the window, a reply from a notification or
+/// an agent's message, isn't sent: Secret Guard found what seems a secret
+/// in it, and no question can show over a notification. None when it may
+/// go.
+pub fn unasked_refusal(prefs: &crate::layout::Prefs, text: &str) -> Option<&'static str> {
+    let (rules, _) = settings::secret_guard(prefs)?;
+    (!scan(text, &rules).is_empty()).then_some(
+        "Not sent: Secret Guard found what seems a secret in it. Send it from the conversation.",
+    )
+}
+
 /// Asks about what `target` is about to send, if Secret Guard or Confirm
 /// Mass Mentions has something to ask that wasn't `passed` already: the
 /// question shows and nothing goes.

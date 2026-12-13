@@ -839,9 +839,10 @@ fn a_silent_edit_resends_quietly_and_deletes_the_old_one() {
     assert_eq!(edit_command(app.dispatch(Action::SaveEdit)).1, "Plain");
 }
 
-/// A reply from a notification for a room that isn't on screen can't go:
-/// it says so, in the window and as a notification, rather than vanishing.
-/// One for the room on screen sends.
+/// A reply from a notification for a Matrix room that isn't on screen
+/// can't go: it says so, in the window and as a notification, rather than
+/// vanishing. One for the room on screen sends, unless another message is
+/// still sending.
 #[test]
 fn a_reply_from_a_notification_that_cant_go_says_so() {
     let mut app = connected();
@@ -864,4 +865,82 @@ fn a_reply_from_a_notification_that_cant_go_says_so() {
         send_command(effects),
         Command::Send { room, body, .. } if room == "dm" && body == "On my way"
     ));
+    let effects = app.dispatch(Action::ReplyFromNotification {
+        room: "dm".into(),
+        text: "Again".into(),
+    });
+    assert!(matches!(effects.as_slice(), [Effect::Notify(_)]));
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("Couldn't send your reply: another message is still sending.")
+    );
+}
+
+/// A reply from a notification for a Discord channel that isn't open goes
+/// straight to Discord, made as the composer makes a message (`@silent`
+/// here), leaving that channel's draft as it was. One Discord refuses
+/// says so in the window as well as by its notification, since no
+/// timeline shows it; while Discord is away, it's refused at once.
+#[test]
+#[cfg(feature = "discord")]
+fn a_reply_from_a_notification_goes_to_a_discord_channel_not_open() {
+    let mut app = discord_server();
+    app.state.discord_online = true;
+    let general = "discord:10:11";
+    app.state
+        .drafts
+        .insert(general.into(), "Half written".into());
+    let effects = app.dispatch(Action::ReplyFromNotification {
+        room: general.into(),
+        text: "@silent On my way".into(),
+    });
+    let Command::Send {
+        room,
+        body,
+        reply,
+        options,
+        files,
+    } = send_command(effects)
+    else {
+        unreachable!()
+    };
+    assert_eq!((room.as_str(), body.as_str()), (general, "On my way"));
+    assert!(options.silent && reply.is_none() && files.is_empty());
+    assert_eq!(app.state.sending.as_deref(), Some(general));
+    assert_eq!(
+        app.state.drafts.get(general).map(String::as_str),
+        Some("Half written")
+    );
+    app.apply(Event::SendResult {
+        room: general.into(),
+        body: "On my way".into(),
+        result: Ok(()),
+    });
+    assert!(app.state.sending.is_none() && app.state.notice.is_none());
+    assert_eq!(
+        app.state.drafts.get(general).map(String::as_str),
+        Some("Half written")
+    );
+    let effects = app.apply(Event::SendFailed {
+        room: general.into(),
+        body: "On my way".into(),
+    });
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Notify(alert)] if alert.notice == Some(chat::OwnNotice::Unsent)
+    ));
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("Your message failed to send!")
+    );
+    app.state.discord_online = false;
+    let effects = app.dispatch(Action::ReplyFromNotification {
+        room: general.into(),
+        text: "Hi".into(),
+    });
+    assert!(matches!(effects.as_slice(), [Effect::Notify(_)]));
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("Couldn't send your reply: you can't send messages there now.")
+    );
 }

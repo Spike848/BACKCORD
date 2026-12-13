@@ -392,8 +392,15 @@ fn call(state: &AppState, name: &str, args: &Value) -> (Result<Value, String>, V
             let Some(target) = target else {
                 return failed("No conversation is open, and no channel has that id.");
             };
+            // A Discord channel that isn't open gets it straight from
+            // Discord; what can't go now says why. Discord answers after
+            // this does, so it's said to be sending, not sent.
+            if let Some(why) = state.send_refusal(&target) {
+                return failed(why);
+            }
             (
-                Ok(json!({"sent_to": target})),
+                Ok(json!({"channel_id": target, "status": "sending",
+                    "note": "Discord answers after this: a message it refuses shows in BACKCORD as one that failed to send."})),
                 vec![Action::ReplyFromNotification {
                     room: target,
                     text: content.to_owned(),
@@ -402,6 +409,13 @@ fn call(state: &AppState, name: &str, args: &Value) -> (Result<Value, String>, V
         }
         _ => failed("No such tool; see tools/list."),
     }
+}
+
+/// A tools/call request's answer as a tool that failed, saying `why`: what
+/// the window refused after [`answer`] made its own.
+pub fn refused(request: &Value, why: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": request["id"].clone(),
+        "result": {"content": [{"type": "text", "text": why}], "isError": true}})
 }
 
 /// The answer to a JSON-RPC request, none for a notification, and what

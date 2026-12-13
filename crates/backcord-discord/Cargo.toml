@@ -58,6 +58,9 @@ serenity-voice-model = "0.3"
 tokio = { workspace = true, features = ["macros", "signal", "io-util", "fs"] }
 # The voice gateway.
 tokio-tungstenite = { version = "0.26", default-features = false, features = ["connect", "__rustls-tls"] }
+# The TLS to an `https://` proxy the WebSockets tunnel through (net.rs), at
+# the version tokio-tungstenite uses.
+tokio-rustls = { version = "0.26", default-features = false }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 url.workspace = true

@@ -452,11 +452,18 @@ impl Application {
         if self.state.preview {
             return text.into_owned();
         }
-        let wired = mention::wire(&text, &self.state.mention_candidates());
+        // The people mentions are wired to are those of the room on
+        // screen: a room elsewhere, written to from a notification, has
+        // its names left as typed rather than wired to someone else.
+        let wired = if self.state.shows_room(room) {
+            mention::wire(&text, &self.state.mention_candidates())
+        } else {
+            text.into_owned()
+        };
         if Network::of(room) == Network::Discord {
             let fake = crate::extras::fake_nitro();
             let (usable, locked): (Vec<chat::CustomEmoji>, Vec<chat::CustomEmoji>) = self
-                .emoji_sets_as(false)
+                .emoji_sets_in(Some(room), false)
                 .into_iter()
                 .flat_map(|set| set.emoji)
                 .partition(|emoji| emoji.usable);
@@ -623,15 +630,23 @@ impl Application {
     /// Sends `text` in a room as its composer would, leaving what the
     /// composer holds as it was.
     pub(super) fn send_text_in(&mut self, room: String, text: String) -> Vec<Effect> {
-        self.send_beside_composer(room, text, None)
+        self.send_beside_composer(room, text, None, false)
     }
 
-    /// A reply from a notification that couldn't go: the window says so,
+    /// Sends `text` written outside the window, a reply from a
+    /// notification or an agent's message: from the room's composer when
+    /// the room is on screen, else straight to Discord, made as the
+    /// composer makes a message. [`AppState::send_refusal`] said it can go.
+    pub(super) fn send_reply_in(&mut self, room: String, text: String) -> Vec<Effect> {
+        let unopened = !self.state.can_write_in(&room);
+        self.send_beside_composer(room, text, None, unopened)
+    }
+
+    /// A reply from a notification that couldn't go: the window says why,
     /// and so does a notification, as one that failed to send does, since
     /// the window may be hidden.
-    pub(super) fn reply_not_sent(&mut self, room: String, text: &str) -> Vec<Effect> {
-        self.state.notice =
-            Some("Couldn't send your reply. Open the conversation to send it.".into());
+    pub(super) fn reply_not_sent(&mut self, room: String, text: &str, why: &str) -> Vec<Effect> {
+        self.state.notice = Some(why.to_owned());
         if self.state.do_not_disturb() {
             return vec![];
         }
@@ -652,12 +667,15 @@ impl Application {
 
     /// Sends `text` in a room, as a reply to `reply` when given, leaving
     /// what the composer holds as it was: its draft, its files, and its
-    /// reply, which the message sent doesn't let go of either.
+    /// reply, which the message sent doesn't let go of either. With
+    /// `unopened`, the room isn't on screen and its composer isn't asked
+    /// whether it can send.
     fn send_beside_composer(
         &mut self,
         room: String,
         text: String,
         reply: Option<String>,
+        unopened: bool,
     ) -> Vec<Effect> {
         let draft = self.state.drafts.insert(room.clone(), text);
         let compose = self.state.compose.remove(&room);
@@ -665,7 +683,11 @@ impl Application {
         if let Some(item) = reply {
             self.reply(item);
         }
-        let effects = self.send_in(room.clone());
+        let effects = if unopened {
+            self.send_made(room.clone())
+        } else {
+            self.send_in(room.clone())
+        };
         self.sent_reply = false;
         self.state.compose.remove(&room);
         match draft {
@@ -687,6 +709,13 @@ impl Application {
         if !self.state.can_send_in(&id) {
             return vec![];
         }
+        self.send_made(id)
+    }
+
+    /// Sends what the composer of a room holds, as the message it makes:
+    /// the room's on screen, or a Discord room that isn't, written outside
+    /// the window. Asking whether it can send is the caller's.
+    fn send_made(&mut self, id: String) -> Vec<Effect> {
         let draft = self.state.drafts.get(&id).cloned().unwrap_or_default();
         let compose = self.state.compose.get(&id).cloned();
         // Discord's `@silent` at the start sends a message that notifies
@@ -837,7 +866,10 @@ impl Application {
         };
         self.state.sending = Some(id.clone());
         self.state.notice = None;
-        self.state.mention_query = None;
+        // The mentions offered are the composer's on screen.
+        if self.state.shows_room(&id) {
+            self.state.mention_query = None;
+        }
         self.sent_draft = Some(draft);
         self.sent_parts = parts.len();
         let files: Vec<chat::OutgoingFile> = self
@@ -1040,7 +1072,7 @@ impl Application {
         if text.trim().is_empty() || !self.state.can_write_in(&room) {
             return vec![];
         }
-        self.send_beside_composer(room, text, reply.then_some(item))
+        self.send_beside_composer(room, text, reply.then_some(item), false)
     }
 
     /// Sends a voice message in `room`, where this account may: its

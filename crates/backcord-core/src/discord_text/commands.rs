@@ -350,6 +350,21 @@ pub fn command(
     if matches!(command, Command::Send { .. }) {
         channels.typed = None;
     }
+    // A message of text for a channel not on screen, as a reply from a
+    // notification sends: it goes straight to Discord.
+    if matches!(&command, Command::Send { files, .. } if files.is_empty())
+        && !channels.is_open(&room)
+        && let Command::Send {
+            room,
+            body,
+            reply,
+            options,
+            ..
+        } = command
+    {
+        super::unopened::send(discord, room, body, reply, options, events);
+        return;
+    }
     let Some(channel) = channels.shown_mut(&room) else {
         let again = "Open this conversation again, then retry.";
         let _ = match command {

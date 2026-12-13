@@ -142,6 +142,36 @@ impl AppState {
             .is_some_and(|staged| !staged.is_empty());
         self.can_write_in(room) && self.sending.is_none() && (!draft.trim().is_empty() || staged)
     }
+
+    /// Whether a message can go to a Discord room that isn't on screen,
+    /// straight to Discord, as a reply from its notification does: this
+    /// account may write there while Discord is connected. The preview
+    /// sends nowhere.
+    pub fn can_send_unopened(&self, room: &str) -> bool {
+        Network::of(room) == Network::Discord
+            && !self.busy
+            && !self.preview
+            && self
+                .rooms
+                .iter()
+                .find(|listed| listed.id == room)
+                .is_some_and(|listed| self.writable(listed))
+    }
+
+    /// Why text written outside the window, a reply from a notification or
+    /// an agent's message, can't go to `room` now; none when it can. A
+    /// Matrix room sends only from its open timeline.
+    pub fn send_refusal(&self, room: &str) -> Option<&'static str> {
+        if self.sending.is_some() {
+            Some("Couldn't send your reply: another message is still sending.")
+        } else if self.can_write_in(room) || self.can_send_unopened(room) {
+            None
+        } else if Network::of(room) != Network::Discord {
+            Some("Couldn't send your reply. Open the conversation to send it.")
+        } else {
+            Some("Couldn't send your reply: you can't send messages there now.")
+        }
+    }
 }
 
 impl Application {

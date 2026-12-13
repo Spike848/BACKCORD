@@ -2704,7 +2704,7 @@ pub(super) fn queue_wait(
     clippy::too_many_arguments,
     reason = "what a message is made of, as start_send has it"
 )]
-async fn send_once(
+pub(super) async fn send_once(
     discord: &Discord,
     guild: &str,
     channel: &str,

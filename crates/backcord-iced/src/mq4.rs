@@ -247,7 +247,19 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 ask.answer(None);
                 return Task::none();
             }
-            let (answer, acts) = crate::mq4_mcp::answer(app.client.state(), &ask.request);
+            let (mut answer, mut acts) = crate::mq4_mcp::answer(app.client.state(), &ask.request);
+            // Secret Guard: an agent's message with what seems a secret in
+            // it isn't sent, and the agent is told so.
+            let refused = acts.iter().find_map(|act| match act {
+                Action::ReplyFromNotification { text, .. } => {
+                    crate::sendguard::unasked_refusal(&app.layout.prefs, text)
+                }
+                _ => None,
+            });
+            if let Some(why) = refused {
+                acts.clear();
+                answer = Some(crate::mq4_mcp::refused(&ask.request, why));
+            }
             let acted = !acts.is_empty();
             for act in acts {
                 app.client.dispatch(act);

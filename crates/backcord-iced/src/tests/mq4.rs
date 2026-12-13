@@ -312,6 +312,21 @@ fn the_mcp_server_answers_tools_over_what_the_window_has() {
     );
     assert_eq!(failed, app.client.state().selected.is_none());
     assert_eq!(acts.len(), usize::from(!failed));
+    // A conversation not open, in the preview, which sends from the one on
+    // screen alone: the agent is told it didn't go.
+    let state = app.client.state();
+    let elsewhere = state
+        .rooms
+        .iter()
+        .find(|room| state.selected.as_ref() != Some(&room.id) && !room.voice)
+        .map(|room| room.id.clone())
+        .expect("another conversation");
+    let (failed, why, acts) = call(
+        &app,
+        "send_message",
+        json!({"content": "hi", "channel_id": elsewhere}),
+    );
+    assert!(failed && acts.is_empty(), "{why}");
     let (failed, _, _) = call(&app, "delete_everything", json!({}));
     assert!(failed);
 }

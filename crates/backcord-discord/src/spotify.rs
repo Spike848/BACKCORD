@@ -17,15 +17,11 @@ use futures_util::{SinkExt, StreamExt};
 use reqwest::{Client, Method, Response, StatusCode, header};
 use serde_json::{Value, json};
 use tokio::{
-    net::TcpStream,
     sync::{broadcast, mpsc, oneshot, watch},
     task::JoinSet,
     time::{Instant, MissedTickBehavior, timeout},
 };
-use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream,
-    tungstenite::{self, Message, client::IntoClientRequest, http::HeaderValue},
-};
+use tokio_tungstenite::tungstenite::{self, Message, client::IntoClientRequest, http::HeaderValue};
 
 use crate::{
     api::{self, Api, Refused},
@@ -35,7 +31,7 @@ use crate::{
 };
 
 type Activity = Option<Arc<Value>>;
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+use websocket::Socket;
 
 const API: &str = "https://api.spotify.com/v1";
 const DEALER: &str = "wss://dealer.spotify.com";
@@ -1042,10 +1038,10 @@ mod tests {
 
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
-        net::TcpListener,
+        net::{TcpListener, TcpStream},
     };
     use tokio_tungstenite::{
-        accept_hdr_async,
+        WebSocketStream, accept_hdr_async,
         tungstenite::handshake::server::{Request, Response as Answer},
     };
 

@@ -2,7 +2,8 @@
 //! a proxy (HTTP, HTTPS or SOCKS5, with a name and password if it asks),
 //! and looking names up over encrypted DNS (DNS over HTTPS) instead of the
 //! system's. HTTPS requests take both through reqwest; the WebSockets (the
-//! gateway, voice's signalling) open their connection here. A call's sound
+//! gateway, voice's signalling, Spotify's dealer, linking by QR code) open
+//! their connection here, in TLS to an `https://` proxy as reqwest does. A call's sound
 //! and video go over UDP straight to Discord's voice servers, or through a
 //! SOCKS5 server's UDP relay with Voice Relay (`mr1_relay.rs`). Set once as BACKCORD starts: a change takes effect on the
 //! next start.
@@ -11,12 +12,15 @@ use std::{
     collections::HashMap,
     io,
     net::{IpAddr, SocketAddr},
+    pin::Pin,
     sync::{Arc, Mutex, OnceLock, RwLock},
+    task::{Context, Poll},
     time::{Duration, Instant},
 };
 
+use rustls::{ClientConfig, pki_types::ServerName};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
     net::TcpStream,
 };
 
@@ -55,11 +59,6 @@ fn doh() -> Option<String> {
         .clone()
 }
 
-/// Whether either is set, so connections go through here.
-pub(crate) fn custom() -> bool {
-    proxy().is_some() || doh().is_some()
-}
-
 /// Whether `address` is a proxy BACKCORD can use: `http://`, `https://`,
 /// `socks5://` or `socks5h://`, a host and a port, perhaps a name and
 /// password.
@@ -91,29 +90,122 @@ pub(crate) fn configure(mut builder: reqwest::ClientBuilder) -> reqwest::ClientB
     builder
 }
 
-/// A TCP connection to `host` at `port`: through the proxy when there's one,
-/// else to the address the encrypted DNS or the system gives.
-pub(crate) async fn tcp(host: &str, port: u16) -> io::Result<TcpStream> {
-    if let Some(address) = proxy() {
-        let url = url::Url::parse(address.trim())
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-        let proxy_host = url.host_str().unwrap_or_default().to_owned();
-        let proxy_port = url.port_or_known_default().unwrap_or(1080);
-        let user = (!url.username().is_empty()).then(|| {
-            let decode = |part: &str| percent_decode(part);
-            (
-                decode(url.username()),
-                decode(url.password().unwrap_or_default()),
-            )
-        });
-        let mut stream = connect_any(&proxy_host, proxy_port).await?;
-        match url.scheme() {
-            "socks5" | "socks5h" => socks5(&mut stream, host, port, user.as_ref()).await?,
-            _ => http_connect(&mut stream, host, port, user.as_ref()).await?,
+/// A connection to a host, as [`through`] opens it: plain TCP, or the TLS
+/// an `https://` proxy speaks with the tunnel to the host inside it. A
+/// WebSocket's own TLS to the host goes on top of either.
+pub enum Stream {
+    Plain(TcpStream),
+    Tls(Box<tokio_rustls::client::TlsStream<TcpStream>>),
+}
+
+impl AsyncRead for Stream {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        match self.get_mut() {
+            Self::Plain(stream) => Pin::new(stream).poll_read(cx, buf),
+            Self::Tls(stream) => Pin::new(&mut **stream).poll_read(cx, buf),
         }
-        return Ok(stream);
     }
-    connect_any(host, port).await
+}
+
+impl AsyncWrite for Stream {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        match self.get_mut() {
+            Self::Plain(stream) => Pin::new(stream).poll_write(cx, buf),
+            Self::Tls(stream) => Pin::new(&mut **stream).poll_write(cx, buf),
+        }
+    }
+
+    fn poll_write_vectored(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        match self.get_mut() {
+            Self::Plain(stream) => Pin::new(stream).poll_write_vectored(cx, bufs),
+            Self::Tls(stream) => Pin::new(&mut **stream).poll_write_vectored(cx, bufs),
+        }
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        match self {
+            Self::Plain(stream) => stream.is_write_vectored(),
+            Self::Tls(stream) => stream.is_write_vectored(),
+        }
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match self.get_mut() {
+            Self::Plain(stream) => Pin::new(stream).poll_flush(cx),
+            Self::Tls(stream) => Pin::new(&mut **stream).poll_flush(cx),
+        }
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match self.get_mut() {
+            Self::Plain(stream) => Pin::new(stream).poll_shutdown(cx),
+            Self::Tls(stream) => Pin::new(&mut **stream).poll_shutdown(cx),
+        }
+    }
+}
+
+/// A connection to `host` at `port` through the proxy at `address`:
+/// SOCKS5, or HTTP CONNECT, in TLS first for an `https://` proxy, which
+/// `tls` checks as it does Discord's certificates.
+pub(crate) async fn through(
+    address: &str,
+    host: &str,
+    port: u16,
+    tls: Arc<ClientConfig>,
+) -> io::Result<Stream> {
+    let url = url::Url::parse(address.trim())
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    let proxy_host = url.host_str().unwrap_or_default().to_owned();
+    let proxy_port = url.port_or_known_default().unwrap_or(1080);
+    let user = (!url.username().is_empty()).then(|| {
+        let decode = |part: &str| percent_decode(part);
+        (
+            decode(url.username()),
+            decode(url.password().unwrap_or_default()),
+        )
+    });
+    let mut stream = connect_any(&proxy_host, proxy_port).await?;
+    match url.scheme() {
+        "socks5" | "socks5h" => {
+            socks5(&mut stream, host, port, user.as_ref()).await?;
+            Ok(Stream::Plain(stream))
+        }
+        "https" => {
+            let name = match url.host() {
+                Some(url::Host::Ipv4(ip)) => ServerName::from(IpAddr::V4(ip)),
+                Some(url::Host::Ipv6(ip)) => ServerName::from(IpAddr::V6(ip)),
+                _ => ServerName::try_from(proxy_host)
+                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?,
+            };
+            let mut stream = tokio_rustls::TlsConnector::from(tls)
+                .connect(name, stream)
+                .await
+                .map_err(|error| {
+                    io::Error::new(
+                        error.kind(),
+                        format!("HTTPS proxy: no secure connection to it ({error})"),
+                    )
+                })?;
+            http_connect(&mut stream, host, port, user.as_ref()).await?;
+            Ok(Stream::Tls(Box::new(stream)))
+        }
+        _ => {
+            http_connect(&mut stream, host, port, user.as_ref()).await?;
+            Ok(Stream::Plain(stream))
+        }
+    }
 }
 
 /// Connects to the first of `host`'s addresses that answers.
@@ -341,9 +433,10 @@ pub(crate) async fn socks5_sign_in(
     Ok(())
 }
 
-/// Asks an HTTP proxy on `stream` to CONNECT to `host` at `port`.
-async fn http_connect(
-    stream: &mut TcpStream,
+/// Asks an HTTP proxy on `stream` to CONNECT to `host` at `port`, with a
+/// name and password if given. Any 2xx answer opens the tunnel.
+async fn http_connect<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
     host: &str,
     port: u16,
     user: Option<&(String, String)>,
@@ -368,15 +461,29 @@ async fn http_connect(
         }
         answer.push(byte[0]);
     }
-    let line = String::from_utf8_lossy(&answer);
-    let status = line.split_whitespace().nth(1).unwrap_or_default();
-    if status != "200" {
-        return Err(io::Error::new(
+    let head = String::from_utf8_lossy(&answer);
+    let mut words = head.lines().next().unwrap_or_default().splitn(3, ' ');
+    let status = words.nth(1).unwrap_or_default();
+    let reason = words.next().unwrap_or_default().trim();
+    match status {
+        "407" if user.is_some() => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "HTTP proxy: it refused the name and password (407)",
+        )),
+        "407" => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "HTTP proxy: it asks for a name and password (407); write them in its address",
+        )),
+        _ if status.len() == 3 && status.starts_with('2') => Ok(()),
+        _ => Err(io::Error::new(
             io::ErrorKind::ConnectionRefused,
-            format!("HTTP proxy refused the connection ({status})"),
-        ));
+            if reason.is_empty() {
+                format!("HTTP proxy refused the connection ({status})")
+            } else {
+                format!("HTTP proxy refused the connection ({status} {reason})")
+            },
+        )),
     }
-    Ok(())
 }
 
 /// `%XX` in a proxy's name or password, as its address writes it.

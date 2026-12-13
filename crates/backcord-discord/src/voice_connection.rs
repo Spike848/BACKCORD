@@ -10,11 +10,8 @@ use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use serenity_voice_model::{Event, serialize_binary_event};
-use tokio::{
-    net::{TcpStream, UdpSocket},
-    time::timeout,
-};
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite::Message};
+use tokio::{net::UdpSocket, time::timeout};
+use tokio_tungstenite::tungstenite::Message;
 
 use crate::{
     dave::{Dave, Out},
@@ -59,7 +56,7 @@ fn heartbeat(milliseconds: f64) -> Duration {
     )
 }
 
-pub(crate) type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+pub(crate) use crate::websocket::Socket;
 
 pub(crate) async fn send_json(ws: &mut Socket, op: u8, data: Value) -> Result<()> {
     let text = json!({"op": op, "d": data}).to_string();

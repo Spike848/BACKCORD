@@ -268,6 +268,24 @@ mod tests {
         );
     }
 
+    /// Each English text has one line in the table: with two, only the
+    /// later one's Italian shows, wherever the text is, so a text meant
+    /// differently in two places needs English of its own in each.
+    #[test]
+    fn each_english_text_has_one_line() {
+        let mut seen = std::collections::HashSet::new();
+        let twice: Vec<&str> = TABLE
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .map(|(english, _)| english)
+            .filter(|english| !seen.insert(*english))
+            .collect();
+        assert!(
+            twice.is_empty(),
+            "English with two lines in i18n.tsv: {twice:?}"
+        );
+    }
+
     #[test]
     fn a_locale_code_reads_as_its_language() {
         for italian in ["it", "it-IT", "it_IT.UTF-8", "IT-ch"] {

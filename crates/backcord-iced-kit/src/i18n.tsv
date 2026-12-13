@@ -7179,7 +7179,6 @@ Most Recent	Più recenti
 Expiring Soon	In scadenza
 Watch	Guarda
 In-Game Rewards	Ricompense nel gioco
-Orbs	Orb
 You can accept Quests again on {}.	Potrai accettare missioni di nuovo il {}.
 Loading the Quests...	Caricamento delle missioni...
 Sorry adventurer, there are no Quests for you right now	Spiacenti, avventuriero, al momento non ci sono missioni per te
@@ -7201,7 +7200,6 @@ Accepting...	Accettazione...
 Claiming...	Riscatto...
 Hiding...	Nascondo...
 Verify your account to claim rewards! Solve the captcha in your browser.	Verifica il tuo account per riscattare le ricompense! Risolvi il captcha nel browser.
-{} Orbs	{} Orb
 Reward: {}	Ricompensa: {}
 Quest progress: {}%	Progresso della missione: {}%
 Any one of these completes the Quest.	Una qualsiasi di queste completa la missione.
@@ -7272,7 +7270,9 @@ Remember the selected Quest page filters	Ricorda i filtri scelti nella pagina Mi
 When disabled, the Quests page opens without task or reward filters each time.	Se disattivato, la pagina Missioni si apre ogni volta senza filtri di attività o di ricompensa.
 Unclaimed	Da riscattare
 Claimed	Riscattate
-Ignored	Ignorate
+Unclaimed Quests	Missioni da riscattare
+Ignored Quests	Missioni ignorate
+Expired Quests	Missioni scadute
 Expired	Scadute
 First	Prima
 Second	Seconda
@@ -9090,11 +9090,11 @@ Each provider is asked with your key and what you search, and nothing of your Di
 Only what the command says goes to those sites, never your account; the picture is a link in your message, which Discord shows.	A quei siti arriva solo ciò che dice il comando, mai il tuo account; l'immagine è un link nel tuo messaggio, che Discord mostra.
 Crop	Ritaglia
 Mosaic	Mosaico
-Frame	Riquadro
+Box	Riquadro
 Arrow	Freccia
 Drag over the part to keep. The rest is cut away when you save.	Trascina sulla parte da tenere. Il resto viene tagliato al salvataggio.
 Drag over a part to cover it with a mosaic.	Trascina su una parte per coprirla con un mosaico.
-Drag to draw a frame.	Trascina per disegnare un riquadro.
+Drag to draw a box.	Trascina per disegnare un riquadro.
 Drag from the arrow's tail to its tip.	Trascina dalla coda alla punta della freccia.
 BACKCORD can't draw on this picture.	BACKCORD non può disegnare su questa immagine.
 Saving…	Salvataggio…
@@ -9339,7 +9339,6 @@ Save to Archive	Salva nell'archivio
 Saved to the archive.	Salvato nell'archivio.
 The archive can't take this message: choose its channel again in Server Archive's settings.	L'archivio non può ricevere questo messaggio: scegli di nuovo il canale nelle impostazioni di Archivio su server privato.
 ARCHIVE CHANNEL	CANALE DELL'ARCHIVIO
-None chosen yet.	Nessuno scelto.
 A channel this account can't see now.	Un canale che questo account ora non vede.
 Use the Open Channel	Usa il canale aperto
 Forget It	Dimenticalo
@@ -10700,6 +10699,9 @@ Mutual Servers	Server in Comune
 No Mutual Friends	Nessun Amico in Comune
 No Mutual Servers	Nessun Server in Comune
 Couldn't send your reply. Open the conversation to send it.	Impossibile inviare la risposta. Apri la conversazione per inviarla.
+Couldn't send your reply: another message is still sending.	Impossibile inviare la risposta: un altro messaggio è ancora in invio.
+Couldn't send your reply: you can't send messages there now.	Impossibile inviare la risposta: ora non puoi inviare messaggi lì.
+Not sent: Secret Guard found what seems a secret in it. Send it from the conversation.	Non inviato: Guardia dei segreti ha trovato quello che sembra un segreto. Invialo dalla conversazione.
 You haven't banned anybody...	Non hai bannato nessuno...
 but if and when you must, do not hesitate!	ma se e quando dovrai farlo, non esitare!
 Bans by default are by account and IP.	Per impostazione predefinita i ban valgono per account e IP.

@@ -20,19 +20,15 @@ use anyhow::{Context, Result, anyhow, bail};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::{
-    net::TcpStream,
     sync::mpsc,
     task::JoinHandle,
     time::{Instant, timeout},
 };
-use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream,
-    tungstenite::{
-        Message,
-        client::IntoClientRequest,
-        http::{HeaderValue, header},
-        protocol::frame::coding::CloseCode,
-    },
+use tokio_tungstenite::tungstenite::{
+    Message,
+    client::IntoClientRequest,
+    http::{HeaderValue, header},
+    protocol::frame::coding::CloseCode,
 };
 
 use crate::{client, event::Event, member_list, websocket};
@@ -260,7 +256,7 @@ impl Drop for Gateway {
     }
 }
 
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+use websocket::Socket;
 
 /// Opens a gateway connection to `url`, as the web client does.
 async fn open(url: &str, bot: bool) -> Result<Socket> {
@@ -1224,6 +1220,8 @@ fn secure(url: &str) -> bool {
 mod tests {
     use super::*;
     use tokio::net::TcpListener;
+    use tokio::net::TcpStream;
+    use tokio_tungstenite::WebSocketStream;
     use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 
     /// Discord's gateway, played in the test.

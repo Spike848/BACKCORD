@@ -2657,6 +2657,14 @@ pub enum Action {
         room: String,
         text: String,
     },
+    /// A reply from a notification the window didn't send, as Secret
+    /// Guard stops one it can't ask about: `why`, said as a reply that
+    /// can't go says it.
+    ReplyNotSent {
+        room: String,
+        text: String,
+        why: String,
+    },
     /// Pin a DM to the top of the DM list, or unpin it.
     Pin {
         room: String,
@@ -5445,14 +5453,16 @@ impl Application {
                 if text.trim().is_empty() {
                     return vec![];
                 }
-                // Only a room on screen can send (Discord sends from the
-                // open channel), and only while nothing else is sending: a
-                // reply that can't go says so rather than vanishing.
-                if !self.state.can_write_in(&room) || self.state.sending.is_some() {
-                    return self.reply_not_sent(room, &text);
+                // A room on screen sends from its composer, a Discord room
+                // elsewhere straight to Discord, and only while nothing else
+                // is sending: a reply that can't go says why rather than
+                // vanishing.
+                if let Some(why) = self.state.send_refusal(&room) {
+                    return self.reply_not_sent(room, &text, why);
                 }
-                self.send_text_in(room, text)
+                self.send_reply_in(room, text)
             }
+            Action::ReplyNotSent { room, text, why } => self.reply_not_sent(room, &text, &why),
             Action::Pin { room, pinned } => self.pin(room, pinned),
             Action::SetDmFolders(folders) => {
                 self.state.dm_folders = folders;
@@ -6851,8 +6861,15 @@ impl Application {
                 }
             }
             // So does it a message that failed to send.
-            Event::SendFailed { .. } if self.state.do_not_disturb() => {}
             Event::SendFailed { room, body } => {
+                // Sent to a room not on screen, as a reply from a
+                // notification goes, no timeline shows it failed.
+                if !self.state.shows_room(&room) {
+                    self.state.notice = Some("Your message failed to send!".into());
+                }
+                if self.state.do_not_disturb() {
+                    return vec![];
+                }
                 return vec![Effect::Notify(chat::Alert {
                     room,
                     title: "Your message failed to send!".into(),
@@ -7797,21 +7814,23 @@ impl Application {
     /// [`Application::emoji_sets`], each usable with `fake` (Fake Nitro), or
     /// usable only when this account may really use it.
     pub(super) fn emoji_sets_as(&self, fake: bool) -> Vec<chat::EmojiSet> {
+        self.emoji_sets_in(self.state.selected.as_deref(), fake)
+    }
+
+    /// [`Application::emoji_sets_as`] for a message going to `room`, the
+    /// selected one or another: whether each emoji is usable there.
+    pub(super) fn emoji_sets_in(&self, room: Option<&str>, fake: bool) -> Vec<chat::EmojiSet> {
         #[cfg(feature = "discord")]
         if let Some(snapshot) = &self.discord {
-            let here = self
-                .state
-                .selected
-                .as_deref()
-                .and_then(discord::parse_room)
-                .map(|(guild, _)| guild);
+            let here = room.and_then(discord::parse_room).map(|(guild, _)| guild);
             let nitro = snapshot
                 .account
                 .as_ref()
                 .is_some_and(|account| account.premium_type > 0);
             // Another server's emoji need Nitro, and in a server's channel
             // Use External Emojis too, as Discord's client has them.
-            let external = nitro && self.may_use_external(chat::Permission::UseExternalEmojis);
+            let external =
+                nitro && self.may_use_external_in(room, chat::Permission::UseExternalEmojis);
             let mut servers: Vec<_> = snapshot.servers.iter().collect();
             servers.sort_by_key(|server| Some(server.id.as_str()) != here);
             return servers
@@ -7849,7 +7868,7 @@ impl Application {
                 .collect();
         }
         #[cfg(not(feature = "discord"))]
-        let _ = fake;
+        let _ = (room, fake);
         vec![]
     }
 

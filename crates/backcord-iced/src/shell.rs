@@ -570,9 +570,18 @@ impl App {
                 Task::batch([open, closed, self.sync()])
             }
             // Answered from the notification, the window stays as it is.
+            // Secret Guard can't ask over a notification: what it finds
+            // isn't sent.
             Heard::Replied { room, text } => {
-                self.client
-                    .dispatch(Action::ReplyFromNotification { room, text });
+                let act = match crate::sendguard::unasked_refusal(&self.layout.prefs, &text) {
+                    Some(why) => Action::ReplyNotSent {
+                        room,
+                        text,
+                        why: why.to_owned(),
+                    },
+                    None => Action::ReplyFromNotification { room, text },
+                };
+                self.client.dispatch(act);
                 self.sync()
             }
             Heard::MarkRead(room) => {

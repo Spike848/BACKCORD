@@ -268,8 +268,8 @@ fn the_checkouts_italian_stays_inside_it_as_narrow_as_it_goes() {
         ("Subtotal", "1.234,56 €"),
         ("Taxes included", "271,60 €"),
         ("Total Due", "1.506,16 € (EUR)"),
-        ("Your Orbs", "12.000 Orb"),
-        ("Left after", "10.800 Orb"),
+        ("Your Orbs", "12.000 Orbs"),
+        ("Left after", "10.800 Orbs"),
     ];
     let mut parts: Vec<iced::Element<'_, Message>> = lines
         .iter()

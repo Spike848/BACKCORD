@@ -460,3 +460,36 @@ fn a_role_mentioned_asks_with_what_is_known_of_its_members() {
     assert!(app.sendguard.ask.is_none());
     assert_eq!(held(&app).len(), 2, "it went on");
 }
+
+/// Secret Guard can't ask over a notification: a reply from one with what
+/// seems a secret in it isn't sent, and says why; one without goes.
+#[test]
+fn secret_guard_keeps_a_secret_out_of_a_reply_from_a_notification() {
+    let (mut app, _folder) = preview();
+    app.layout.prefs.secret_guard = Some(true);
+    let room = app
+        .client
+        .state()
+        .selected
+        .clone()
+        .expect("a conversation open");
+    let reply = |app: &mut App, text: &str| {
+        let _ = app.update(Message::Shell(crate::shell::Event::Heard(
+            crate::desktop::Heard::Replied {
+                room: room.clone(),
+                text: text.into(),
+            },
+        )));
+    };
+    let written = format!("here {TOKEN}");
+    reply(&mut app, &written);
+    assert!(!sent(&app, &written));
+    assert_eq!(
+        app.client.state().notice.as_deref(),
+        Some(
+            "Not sent: Secret Guard found what seems a secret in it. Send it from the conversation."
+        )
+    );
+    reply(&mut app, "plain words");
+    assert!(sent(&app, "plain words"));
+}

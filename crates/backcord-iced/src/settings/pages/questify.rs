@@ -52,7 +52,12 @@ pub enum QuestifyChange {
 }
 
 /// The groups' names, in `QuestGroup::ALL`'s order.
-const GROUPS: [&str; 4] = ["Unclaimed", "Claimed", "Ignored", "Expired"];
+const GROUPS: [&str; 4] = [
+    "Unclaimed Quests",
+    "Claimed Quests",
+    "Ignored Quests",
+    "Expired Quests",
+];
 const POSITIONS: [&str; 5] = ["First", "Second", "Third", "Fourth", "Hidden"];
 const DISPLAYS: [(&str, Display); 3] = [
     ("Always", Display::Always),

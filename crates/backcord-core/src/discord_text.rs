@@ -83,6 +83,7 @@ mod server_settings;
 mod shop;
 mod stage;
 mod stickers;
+mod unopened;
 
 pub use channels::Channels;
 pub use commands::{command, finished, live};

@@ -345,7 +345,7 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
     let mut tools = row![
         tool("Crop", Mark::Crop),
         tool("Mosaic", Mark::Blur),
-        tool("Frame", Mark::Frame),
+        tool("Box", Mark::Frame),
         tool("Arrow", Mark::Arrow),
     ]
     .spacing(6)
@@ -409,7 +409,7 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
             text(tr(match shown.tool {
                 Mark::Crop => "Drag over the part to keep. The rest is cut away when you save.",
                 Mark::Blur => "Drag over a part to cover it with a mosaic.",
-                Mark::Frame => "Drag to draw a frame.",
+                Mark::Frame => "Drag to draw a box.",
                 Mark::Arrow => "Drag from the arrow's tail to its tip.",
             }))
             .size(12)
