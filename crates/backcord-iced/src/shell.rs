@@ -921,7 +921,7 @@ impl App {
     }
 
     /// Whether this account shares its screen in the call it's in.
-    fn sharing_screen(&self) -> bool {
+    pub(crate) fn sharing_screen(&self) -> bool {
         let voice = &self.client.state().voice;
         voice.active()
             && voice

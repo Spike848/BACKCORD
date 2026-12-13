@@ -61,6 +61,7 @@ mod conversation;
 mod ctx;
 mod desktop;
 mod devtools;
+mod glass_blur;
 mod mp2_actions;
 mod mp2_text;
 mod mp6;
@@ -282,11 +283,13 @@ pub use browser::open as open_in_browser;
 /// The environment variable a chat window (Pop Out Chat) is started with.
 pub use chatwin::ROOM as CHAT_WINDOW;
 pub use custom_icon::{Icon as CustomIcon, custom_icon};
+pub use desktop::Behind;
 pub use desktop::{
     ActivityPage, ActivityReply, Desktop, Drag, Heard, Notifier, Offered, PasteReader, PointerAt,
     Tell, Thumbar, ThumbarButton, Toggled, Tray, TrayChoice, TrayShown, TrayStatus, UpdateChoices,
     UpdateStatus, Updates, UpdatesShown, WebPage, WebPlace,
 };
+pub use glass_blur::small_size as behind_size;
 pub use iced::window::Window;
 pub use settings::Build;
 

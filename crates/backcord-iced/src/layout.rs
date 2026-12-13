@@ -446,7 +446,7 @@ pub struct Prefs {
     /// over the desktop (`mq10.rs`); [`crate::mq10::GLASS_OPACITY`]
     /// unless set.
     pub glass_opacity: Option<u8>,
-    /// Black Glass's blur, 0 to 100 (`mq10::frost`); none unless set. An
+    /// Black Glass's blur, 0 to 100 (`glass_blur::blur_radius`); none unless set. An
     /// older layout's switch reads as 100 on, 0 off.
     #[serde(deserialize_with = "blur_level")]
     pub glass_blur: Option<u8>,

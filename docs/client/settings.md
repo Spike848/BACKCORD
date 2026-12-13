@@ -963,8 +963,9 @@ desktop for Mica, Acrylic or Tabbed under it, its grounds as solid as
 GROUNDS says. The window is made see-through as BACKCORD starts, so
 turning it on or off or changing the material takes a restart; the
 grounds follow at once. The Black Glass theme takes the same path while
-Window Material is off, with no system backdrop and its blur as the
-window's accent, and its own Glass opacity and Glass blur in Appearance,
+Window Material is off, with no system backdrop and its blur BACKCORD's
+own (or Acrylic where Windows can't keep the window out of captures),
+and its own Glass opacity and Glass blur in Appearance,
 which apply at once (see [Black Glass](../themes.md#black-glass)); while Window Material
 is on, its own choice wins. Either needs the GPU: drawn on the processor,
 the window stays opaque.

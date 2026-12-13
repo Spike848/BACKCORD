@@ -252,13 +252,23 @@ impl backcord_iced::Desktop for Shell {
         let _ = (window, material, dark);
     }
 
-    fn window_frost(&self, window: &dyn backcord_iced::Window, accent: u32, gradient: u32) {
+    fn behind_window(&self, window: &dyn backcord_iced::Window, on: bool) -> bool {
         #[cfg(windows)]
         if let Some(window) = win32(window) {
-            crate::mq10_material::accent(window, accent, gradient);
+            return crate::mq10_material::exclude(window, on);
         }
+        let _ = (window, on);
+        false
+    }
+
+    fn take_behind(&self, step: u32) -> Option<backcord_iced::Behind> {
+        #[cfg(windows)]
+        return crate::mq10_material::take(step);
         #[cfg(not(windows))]
-        let _ = (window, accent, gradient);
+        {
+            let _ = step;
+            None
+        }
     }
 
     fn round_window(

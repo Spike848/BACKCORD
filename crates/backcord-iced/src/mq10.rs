@@ -25,6 +25,7 @@ use iced::{
 use crate::{
     app::{App, Message},
     ctx::Ctx,
+    glass_blur::{BlurPath, blur_path},
     layout::Prefs,
     settings::mq10_plugins::{self as plugins, Mq10, is_on, text_of},
     shortcuts::Shortcut,
@@ -301,6 +302,12 @@ pub struct State {
     /// asked for and its time then.
     wall_key: Option<String>,
     wall_asked: Option<(PathBuf, Option<SystemTime>)>,
+    /// Black Glass's blur as last set, what's behind the window blurred
+    /// while it's BACKCORD's own, and whether this account shared its
+    /// screen as last seen.
+    pub blur_path: Option<BlurPath>,
+    pub behind: Option<iced::widget::image::Handle>,
+    pub sharing: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -314,6 +321,10 @@ pub enum Event {
     WallFound(Option<(PathBuf, Option<SystemTime>)>),
     /// Controller Navigation: buttons just pressed, as XInput's bits.
     Pad(u16),
+    /// Black Glass: the blur's path as set on the window, and what's
+    /// behind the window blurred anew (`glass_blur.rs`).
+    BlurPath(BlurPath),
+    Behind(iced::widget::image::Handle),
 }
 
 /// Wallpaper Colours' colour, as last found: 0xRRGGBB above a flag bit.
@@ -622,9 +633,10 @@ pub fn made_clear() -> bool {
     MADE_CLEAR.load(Ordering::Relaxed)
 }
 
-/// The desktop's backdrop a window asks for: Window Material's own while
-/// it's on, which wins, else for Black Glass none, its blur being the
-/// window's accent ([`frost`]).
+/// The desktop's backdrop a window asks for as it's made: Window
+/// Material's own while it's on, which wins, else for Black Glass none
+/// (its blur, BACKCORD's own or Acrylic, is set once the window is open:
+/// [`material_task`]).
 pub fn backdrop_for(material: Option<u8>, glass: bool) -> Option<u8> {
     material.or(glass.then_some(NO_BACKDROP))
 }
@@ -672,7 +684,7 @@ const LOG: &str = "backcord::black_glass";
 fn backdrop_name(backdrop: Option<u8>) -> &'static str {
     match backdrop {
         None => "none asked (window opaque)",
-        Some(NO_BACKDROP) => "none (Black Glass's blur as the window's accent)",
+        Some(NO_BACKDROP) => "none (Black Glass: the desktop through the window)",
         Some(2) => "Mica",
         Some(3) => "Acrylic",
         Some(4) => "Tabbed",
@@ -682,11 +694,11 @@ fn backdrop_name(backdrop: Option<u8>) -> &'static str {
 
 /// The window's own ground while the backdrop shows through it: nothing
 /// under Window Material; under Black Glass its dark veil, as solid as its
-/// glass opacity says, less the tint its blur lays on the desktop already
-/// (so the two dim it as the opacity says), under the whole window (the
-/// chat draws no ground of its own, and every other ground is a faint tint
-/// on it); none while the window shows the theme's own ground.
-/// `iced_wgpu` premultiplies it, as the desktop composes it.
+/// glass opacity says, under the whole window (the chat draws no ground of
+/// its own, and every other ground is a faint tint on it), over the
+/// desktop sharp, under BACKCORD's own blur or Acrylic alike; none while
+/// the window shows the theme's own ground. `iced_wgpu` premultiplies it,
+/// as the desktop composes it.
 pub fn clear_ground(app: &App) -> Option<Color> {
     if !made_clear() {
         return None;
@@ -695,22 +707,21 @@ pub fn clear_ground(app: &App) -> Option<Color> {
     if material(prefs).is_some() {
         return Some(Color::TRANSPARENT);
     }
-    let tint = if cfg!(windows) {
-        frost(glass_blur(prefs)).tint
-    } else {
-        0.0
-    };
     glass_shown(app, &app.theme.id).then(|| Color {
-        a: veil_over(Glass::of(glass_opacity(prefs)).veil, tint),
+        a: Glass::of(glass_opacity(prefs)).veil,
         ..crate::style::hex(GLASS_BLACK)
     })
 }
 
-/// Asks the desktop for the material on the window just made, or again
-/// as Black Glass's blur changes: Window Material's own, else Black
-/// Glass's blur as the window's accent.
+/// Sets the window's backdrop and blur, on the window just made and again
+/// as the theme, Glass blur or screen sharing change: Window Material's
+/// own backdrop while it's on; under Black Glass, Glass blur 0 no backdrop
+/// (the desktop sharp), else BACKCORD's own blur with the window kept out
+/// of screen captures, or Acrylic where it can't be (and while sharing
+/// its screen); with neither, no backdrop and the window back in captures.
+/// Each is set in place, both ways, the window staying see-through.
 pub fn material_task(app: &App) -> Task<Message> {
-    let (Some(id), Some(material)) = (app.shell.window, window_backdrop(app)) else {
+    let Some(id) = app.shell.window else {
         return Task::none();
     };
     if !made_clear() {
@@ -718,17 +729,86 @@ pub fn material_task(app: &App) -> Task<Message> {
     }
     let dark = app.theme.dark;
     let prefs = &app.layout.prefs;
-    let frosted = (self::material(prefs).is_none()
-        && glass_theme(&app.themes, app.themes.chosen_id()))
-    .then(|| frost(glass_blur(prefs)));
+    let material = self::material(prefs);
+    let glass = material.is_none() && glass_theme(&app.themes, app.themes.chosen_id());
+    let blur = glass_blur(prefs);
+    let sharing = app.sharing_screen();
     iced::window::run(id, move |window| {
         let desktop = crate::desktop::desktop();
-        desktop.window_material(window, material, dark);
-        if let Some(frost) = frosted {
-            desktop.window_frost(window, frost.accent, frost.gradient());
+        if let Some(material) = material {
+            desktop.behind_window(window, false);
+            desktop.window_material(window, material, dark);
+            return BlurPath::Other;
         }
+        if !glass {
+            desktop.behind_window(window, false);
+            desktop.window_material(window, NO_BACKDROP, dark);
+            return BlurPath::Other;
+        }
+        let excluded = desktop.behind_window(window, blur > 0 && !sharing);
+        let path = blur_path(blur, sharing, excluded);
+        let backdrop = if path == BlurPath::Acrylic {
+            ACRYLIC
+        } else {
+            NO_BACKDROP
+        };
+        desktop.window_material(window, backdrop, dark);
+        path
     })
-    .discard()
+    .map(|path| Message::Mq10(Event::BlurPath(path)))
+}
+
+/// After each message: as this account starts or stops sharing its
+/// screen, the blur set again, so the window shows in its own stream.
+pub fn follow_sharing(app: &mut App) -> Task<Message> {
+    let sharing = app.sharing_screen();
+    if sharing == app.mq10.sharing {
+        return Task::none();
+    }
+    app.mq10.sharing = sharing;
+    if app
+        .mq10
+        .blur_path
+        .is_some_and(|path| path != BlurPath::Other)
+    {
+        material_task(app)
+    } else {
+        Task::none()
+    }
+}
+
+/// The blur's path as set, logged as it changes.
+fn blur_set(app: &mut App, path: BlurPath) {
+    if app.mq10.blur_path == Some(path) {
+        return;
+    }
+    app.mq10.blur_path = Some(path);
+    if path != BlurPath::Own {
+        app.mq10.behind = None;
+    }
+    if path == BlurPath::Other {
+        return;
+    }
+    let blur = glass_blur(&app.layout.prefs);
+    if path == BlurPath::Acrylic && !app.mq10.sharing {
+        tracing::warn!(
+            target: LOG,
+            "Black Glass: the window can't be kept out of screen captures here, so its blur is Windows' Acrylic"
+        );
+    }
+    tracing::info!(
+        target: LOG,
+        "Black Glass: blur={} ({}), radius {:.0} px, taken {}x smaller{}",
+        blur,
+        path.name(),
+        crate::glass_blur::blur_radius(blur),
+        crate::glass_blur::blur_step(blur),
+        if path == BlurPath::Own {
+            "; the window is kept out of screenshots and screen sharing while it's on"
+        } else {
+            ""
+        },
+    );
 }
 
 /// Black Glass's line in `backcord.log` once the window is open: its
@@ -741,14 +821,14 @@ pub fn glass_log(app: &App) {
     let blur = glass_blur(&app.layout.prefs);
     tracing::info!(
         target: LOG,
-        "Black Glass: window clear={:.2},{:.2},{:.2} alpha {:.2}, backdrop={}, blur={} ({}), renderer={}, alpha mode={}",
+        "Black Glass: window clear={:.2},{:.2},{:.2} alpha {:.2}, backdrop={}, blur={} (radius {:.0} px), renderer={}, alpha mode={}",
         clear.r,
         clear.g,
         clear.b,
         clear.a,
         backdrop_name(window_backdrop(app).filter(|_| made_clear())),
         blur,
-        frost(blur).name(),
+        crate::glass_blur::blur_radius(blur),
         if backcord_iced_kit::renderer::gpu() { "wgpu" } else { "tiny-skia" },
         iced_wgpu::PRESENTS
             .lock()
@@ -762,79 +842,12 @@ pub fn glass_log(app: &App) {
 /// The built-in theme whose window is glass over the desktop.
 pub const GLASS_THEME: &str = "black-glass";
 
-/// Windows' backdrop none (`DWMSBT_NONE`): Black Glass blurs with the
-/// window's accent instead.
+/// Windows' backdrops Black Glass asks for (`DWMWA_SYSTEMBACKDROP_TYPE`):
+/// none (`DWMSBT_NONE`), the desktop seen through the window, sharp or
+/// under BACKCORD's own blur; Acrylic (`DWMSBT_TRANSIENTWINDOW`), its
+/// blur fixed, where BACKCORD's own can't be.
 const NO_BACKDROP: u8 = 1;
-
-/// The window's accents (`SetWindowCompositionAttribute`): none; what's
-/// behind blurred (one Gaussian radius of Windows' own); Acrylic's blur,
-/// stronger, with its grain and a tint.
-pub const ACCENT_NONE: u32 = 0;
-pub const ACCENT_BLUR: u32 = 3;
-pub const ACCENT_ACRYLIC: u32 = 4;
-
-/// What Black Glass's blur, 0 to 100, asks of Windows: an accent and the
-/// black tint (0 to 1) it lays over what's behind. Windows blurs at two
-/// fixed strengths only, so the slider steps between them and grades the
-/// tint within each: 0 none, the desktop sharp; 1 to 49 the plain blur,
-/// its tint from none to 30%; 50 to 100 Acrylic, its tint from 5% to 50%.
-/// The veil gives back what the tint dims (`veil_over`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Frost {
-    pub accent: u32,
-    pub tint: f32,
-}
-
-impl Frost {
-    /// The accent's colour, `0xAABBGGRR`: black, as solid as the tint
-    /// (Acrylic at least 1 of 255, as it misdraws with none).
-    pub fn gradient(self) -> u32 {
-        let alpha = (self.tint.clamp(0.0, 1.0) * 255.0).round() as u32;
-        let alpha = if self.accent == ACCENT_ACRYLIC {
-            alpha.max(1)
-        } else {
-            alpha
-        };
-        alpha << 24
-    }
-
-    fn name(self) -> &'static str {
-        match self.accent {
-            ACCENT_BLUR => "blur behind",
-            ACCENT_ACRYLIC => "acrylic",
-            _ => "none",
-        }
-    }
-}
-
-pub fn frost(blur: u8) -> Frost {
-    let blur = f32::from(blur.min(100));
-    if blur < 1.0 {
-        Frost {
-            accent: ACCENT_NONE,
-            tint: 0.0,
-        }
-    } else if blur < 50.0 {
-        Frost {
-            accent: ACCENT_BLUR,
-            tint: 0.30 * blur / 49.0,
-        }
-    } else {
-        Frost {
-            accent: ACCENT_ACRYLIC,
-            tint: 0.05 + 0.45 * (blur - 50.0) / 50.0,
-        }
-    }
-}
-
-/// The veil over a desktop the blur's `tint` dimmed already, so the two
-/// dim it as `veil` alone would.
-pub fn veil_over(veil: f32, tint: f32) -> f32 {
-    if tint >= 1.0 {
-        return 0.0;
-    }
-    (1.0 - (1.0 - veil) / (1.0 - tint)).clamp(0.0, 1.0)
-}
+const ACRYLIC: u8 = 3;
 
 /// "Glass opacity" unless set, and its least and most, in percent.
 pub const GLASS_OPACITY: u8 = 73;
@@ -949,7 +962,7 @@ pub fn glass_opacity(prefs: &Prefs) -> u8 {
         .clamp(GLASS_LEAST, GLASS_MOST)
 }
 
-/// Black Glass's blur, 0 to 100 ([`frost`]); none unless set, so the
+/// Black Glass's blur, 0 to 100 (`glass_blur::blur_radius`); none unless set, so the
 /// desktop shows sharp, as under DarkMatter.
 pub fn glass_blur(prefs: &Prefs) -> u8 {
     prefs.glass_blur.unwrap_or(0).min(100)
@@ -1205,6 +1218,7 @@ pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
                 .map(|pressed| Message::Mq10(Event::Pad(pressed))),
         );
     }
+    subscriptions.extend(crate::glass_blur::subscription(app));
     subscriptions
 }
 
@@ -1409,6 +1423,16 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             Task::none()
         }
+        Event::BlurPath(path) => {
+            blur_set(app, path);
+            Task::none()
+        }
+        Event::Behind(shown) => {
+            if app.mq10.blur_path == Some(BlurPath::Own) {
+                app.mq10.behind = Some(shown);
+            }
+            Task::none()
+        }
         Event::Pad(pressed) => {
             if !is_on(&app.layout.prefs, Mq10::Controller) || !app.shell.focused {
                 return Task::none();
@@ -1563,25 +1587,9 @@ mod tests {
         assert_eq!(backdrop_for(material(&prefs), false), Some(4));
     }
 
-    /// The blur slider steps between Windows' two blurs, grading the tint
-    /// within each, and the veil gives back what the tint dims.
+    /// Glass blur was a switch once: on reads as 100, off as 0.
     #[test]
-    fn the_blur_steps_between_windows_two_blurs() {
-        assert_eq!(frost(0).accent, ACCENT_NONE);
-        assert_eq!(frost(0).gradient(), 0);
-        assert_eq!(frost(1).accent, ACCENT_BLUR);
-        assert_eq!(frost(49).accent, ACCENT_BLUR);
-        assert!(frost(10).tint < frost(40).tint);
-        assert_eq!(frost(50).accent, ACCENT_ACRYLIC);
-        assert_eq!(frost(100).accent, ACCENT_ACRYLIC);
-        assert!(frost(60).tint < frost(100).tint);
-        assert_eq!(frost(100).gradient() >> 24, 128, "black at 50%");
-        assert_eq!(frost(100).gradient() & 0x00ff_ffff, 0, "black");
-        // A tint and the veil over it dim the desktop as the veil alone.
-        for (veil, tint) in [(0.73, 0.0), (0.73, 0.3), (0.73, 0.5), (0.2, 0.5)] {
-            let both = 1.0 - (1.0 - tint) * (1.0 - veil_over(veil, tint));
-            assert!((both - veil.max(tint)).abs() < 1e-5, "{veil} {tint}");
-        }
+    fn an_older_layouts_blur_switch_reads_as_a_level() {
         // An older layout's switch reads as a level.
         let read = |json: &str| {
             serde_json::from_str::<Prefs>(json)

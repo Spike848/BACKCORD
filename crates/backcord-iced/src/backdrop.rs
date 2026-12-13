@@ -248,9 +248,12 @@ fn menu_blur(prefs: &crate::layout::Prefs) -> u8 {
 }
 
 /// Whether menus show the window frosted under them: a blur, and menus
-/// not fully opaque.
+/// not fully opaque; never on a see-through window (Black Glass, Window
+/// Material), where what's under a menu is the desktop, not the window
+/// taken (which would come out opaque), so the menu's own see-through
+/// ground shows it as it is.
 fn frosted(prefs: &crate::layout::Prefs) -> bool {
-    menu_blur(prefs) > 0 && prefs.menu_opacity.unwrap_or(100) < 100
+    menu_blur(prefs) > 0 && prefs.menu_opacity.unwrap_or(100) < 100 && !crate::mq10::made_clear()
 }
 
 /// Profile cards' blur, 0 for none.
@@ -261,7 +264,7 @@ fn profile_blur(prefs: &crate::layout::Prefs) -> u8 {
 /// Whether profile cards show the window frosted under them: their blur,
 /// and grounds not fully opaque (they're as see-through as the menus).
 fn profile_frosted(prefs: &crate::layout::Prefs) -> bool {
-    profile_blur(prefs) > 0 && prefs.menu_opacity.unwrap_or(100) < 100
+    profile_blur(prefs) > 0 && prefs.menu_opacity.unwrap_or(100) < 100 && !crate::mq10::made_clear()
 }
 
 /// A profile card, its corners `radius`, on its frosted glass while
@@ -361,7 +364,9 @@ const CAPTURE_AFTER: std::time::Duration = std::time::Duration::from_millis(24);
 
 /// Takes the window without what's over it: one frame drawn without it.
 fn capture(app: &mut App) -> Task<Message> {
-    if app.backdrop.capturing {
+    // A see-through window is never taken: its copy would be opaque, and
+    // nothing frosts over it ([`frosted`]).
+    if app.backdrop.capturing || crate::mq10::made_clear() {
         return Task::none();
     }
     app.backdrop.capturing = true;
@@ -495,7 +500,7 @@ fn blur_radius(width: u32, height: u32, blur: u8) -> usize {
 
 /// Three box blurs one way then the other, which come near a Gaussian.
 /// Each channel alike, whatever their order.
-fn box_blur(pixels: &mut [u8], width: usize, height: usize, radius: usize) {
+pub(crate) fn box_blur(pixels: &mut [u8], width: usize, height: usize, radius: usize) {
     let radius = radius.max(1);
     let mut line = Vec::new();
     for _ in 0..3 {

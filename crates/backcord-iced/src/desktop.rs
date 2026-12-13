@@ -330,10 +330,22 @@ pub trait Desktop: Send + Sync {
     /// `material` (1 none, 2 Mica, 3 Acrylic, 4 Tabbed), dark or light,
     /// behind a window made see-through (`mq10.rs`).
     fn window_material(&self, _window: &dyn iced::window::Window, _material: u8, _dark: bool) {}
-    /// Black Glass's blur: Windows' window accent `accent` (0 none, 3
-    /// blur behind, 4 Acrylic blur behind) and its colour `0xAABBGGRR`,
-    /// on a window made see-through with no system backdrop (`mq10.rs`).
-    fn window_frost(&self, _window: &dyn iced::window::Window, _accent: u32, _gradient: u32) {}
+    /// Black Glass's own blur: keeps `window` out of screen captures while
+    /// `on` (so what's behind it can be taken without it) and remembers it
+    /// for [`Desktop::take_behind`]; back in captures and forgotten while
+    /// off. Whether it's kept out now: false off, and where it can't be
+    /// (before Windows 10 2004, elsewhere), when Acrylic stands in
+    /// (`glass_blur.rs`).
+    fn behind_window(&self, _window: &dyn iced::window::Window, _on: bool) -> bool {
+        false
+    }
+    /// What's on the screen behind the window [`Desktop::behind_window`]
+    /// keeps out of captures, `step` times smaller each way
+    /// ([`crate::behind_size`]); none while it's minimized or hidden, or
+    /// none is kept out. Called off the window's thread.
+    fn take_behind(&self, _step: u32) -> Option<Behind> {
+        None
+    }
     /// Asks where the pointer is over `window`, whose physical pixels are
     /// `scale` of its logical ones; none where the platform says itself
     /// (Wayland) or won't.
@@ -523,6 +535,14 @@ pub struct Nothing;
 impl Desktop for Nothing {}
 
 /// The root crate's desktop, set once as the window opens.
+/// What's behind the window, taken from the screen small: its size and
+/// its pixels, RGBA, opaque.
+pub struct Behind {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
 static DESKTOP: std::sync::OnceLock<Arc<dyn Desktop>> = std::sync::OnceLock::new();
 
 pub(crate) fn install(desktop: Arc<dyn Desktop>) {

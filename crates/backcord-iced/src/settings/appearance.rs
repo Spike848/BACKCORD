@@ -2066,7 +2066,7 @@ impl<'a> Page<'a> {
             form::note(
                 theme,
                 backcord_iced_kit::i18n::tr(
-                    "What's behind the window blurred. Windows blurs at two strengths: up to 49 a light blur, from 50 Acrylic's stronger frost; within each, a darker tint. 0 shows it sharp.",
+                    "How much what's behind the window is blurred: 0 sharp, 100 the most. To blur it, BACKCORD takes what's behind its window from the screen, so while the blur is on its window is left out of screenshots, recordings and screen sharing (except while you share your screen in a call). Where Windows can't leave it out, and while you share your screen, Windows' Acrylic blurs instead, at its one fixed strength.",
                 ),
             ),
         ]

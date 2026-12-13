@@ -367,10 +367,9 @@ impl App {
                     .cloned()
                     .unwrap_or_else(|| self.themes.shown());
                 self.show_theme(shown);
-                // Black Glass's glass is made again with it.
-                if matches!(pref, Pref::Glass) {
-                    task = crate::mq10::material_task(self);
-                }
+                // The window's backdrop and blur set again with it, as the
+                // theme or Glass blur changed.
+                task = crate::mq10::material_task(self);
             }
             Pref::Noise => {
                 let suppressor = self.layout.voice.noise_suppression;
