@@ -29,4 +29,14 @@ fn words_show_over_the_composer_and_a_click_puts_one_in() {
     );
     let _ = app.update(Message::Write(Event::Predict("vediamo".into())));
     assert_eq!(app.client.state().draft(), "ci vediamo ");
+    // Typed in capitals, the word is put in in capitals.
+    composer::replace_text(&mut app, Writing::Draft, "CI VED".into(), 6);
+    let words = predict::shown(app.ctx());
+    assert_eq!(
+        words.first().map(String::as_str),
+        Some("VEDIAMO"),
+        "{words:?}"
+    );
+    let _ = app.update(Message::Write(Event::Predict("VEDIAMO".into())));
+    assert_eq!(app.client.state().draft(), "CI VEDIAMO ");
 }

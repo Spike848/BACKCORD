@@ -4,6 +4,10 @@
 //! a space after it. They're learned on this computer from what this
 //! account writes, its own messages as the chats show them, over a few
 //! common Italian and English words and phrases; nothing is sent anywhere.
+//! A word is written as it's being typed: the letters typed stay as they
+//! are and the rest follows them, in capitals after two or more typed in
+//! capitals; a word learned with capitals inside a sentence (a name,
+//! "iPhone") keeps them when it's typed in lower case or comes next.
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -95,6 +99,10 @@ struct Kept {
     words: Vec<(String, u32)>,
     pairs: Vec<(String, String, u32)>,
     learned: Vec<String>,
+    /// The words last written with capitals inside a sentence, by the
+    /// word in lower case; a file from before they were kept has none.
+    #[serde(default)]
+    forms: Vec<(String, String)>,
 }
 
 /// Word Suggestions' words, read from its file the first time they're
@@ -104,6 +112,9 @@ pub struct Predict {
     loaded: bool,
     words: HashMap<String, u32>,
     pairs: HashMap<String, HashMap<String, u32>>,
+    /// How a word is written when it was last written with capitals
+    /// inside a sentence, by the word in lower case.
+    forms: HashMap<String, String>,
     /// The messages learned, the newest last.
     learned: VecDeque<String>,
     learned_set: HashSet<String>,
@@ -114,16 +125,58 @@ pub fn on(prefs: &crate::layout::Prefs) -> bool {
     prefs.word_suggestions.unwrap_or(false)
 }
 
-/// A word as it's learned and matched: lower case, letters and apostrophes
-/// alone; none for anything else (links, mentions, emoji, numbers, code).
-fn word(chunk: &str) -> Option<String> {
+/// A word as it's written: letters and apostrophes alone; none for
+/// anything else (links, mentions, emoji, numbers, code).
+fn written(chunk: &str) -> Option<&str> {
     if chunk.contains("://") || chunk.starts_with(['<', ':', '@', '#', '`', '/', '!']) {
         return None;
     }
     let trimmed = chunk.trim_matches(|c: char| !c.is_alphabetic() && c != '\'');
     let trimmed = trimmed.trim_matches('\'');
     (!trimmed.is_empty() && trimmed.chars().all(|c| c.is_alphabetic() || c == '\''))
-        .then(|| trimmed.to_lowercase())
+        .then_some(trimmed)
+}
+
+/// A word as it's learned and matched: as written, in lower case.
+fn word(chunk: &str) -> Option<String> {
+    written(chunk).map(str::to_lowercase)
+}
+
+/// Whether letters typed are in capitals: two or more, none in lower case.
+fn shouting(typed: &str) -> bool {
+    typed.chars().filter(|c| c.is_alphabetic()).count() >= 2
+        && !typed.chars().any(char::is_lowercase)
+}
+
+/// `candidate`, a word in lower case that starts with `typed` in lower
+/// case, written as the typing is: the letters typed stay exactly as they
+/// are, and the rest is in capitals when the typed ones are, otherwise as
+/// the word was learned (`form`). Typed all in lower case, a word learned
+/// with capitals is written as it was learned, as a phone's keyboard
+/// writes a name.
+fn cased(typed: &str, candidate: &str, form: Option<&str>) -> String {
+    // A form whose letters don't line up with the word's is left out.
+    let form = form
+        .filter(|form| form.chars().count() == candidate.chars().count())
+        .unwrap_or(candidate);
+    if shouting(typed) {
+        return format!(
+            "{typed}{}",
+            candidate
+                .chars()
+                .skip(typed.to_lowercase().chars().count())
+                .flat_map(char::to_uppercase)
+                .collect::<String>()
+        );
+    }
+    if !typed.chars().any(char::is_uppercase) && form != candidate {
+        return form.to_owned();
+    }
+    let rest: String = form
+        .chars()
+        .skip(typed.to_lowercase().chars().count())
+        .collect();
+    format!("{typed}{rest}")
 }
 
 /// Whether a chunk ends a sentence, so the next word doesn't follow it.
@@ -159,16 +212,32 @@ impl Predict {
         for item in kept.learned {
             self.note_learned(item);
         }
+        self.forms.extend(kept.forms);
     }
 
     /// Learns the words of `body`, each counting `weight`.
+    /// A word written inside a sentence keeps how it's written when that
+    /// has capitals, and forgets it when it's in lower case; a word at a
+    /// sentence's start, or in a message all in capitals, tells nothing.
     fn learn_text(&mut self, body: &str, weight: u32) {
         let mut last: Option<String> = None;
+        let mut start = true;
+        let all_capitals = !body.chars().any(char::is_lowercase);
         for chunk in body.split_whitespace() {
-            let Some(word) = word(chunk) else {
+            let Some(as_written) = written(chunk) else {
                 last = None;
+                start |= ends_sentence(chunk);
                 continue;
             };
+            let word = as_written.to_lowercase();
+            if !start && !all_capitals {
+                if as_written == word {
+                    self.forms.remove(&word);
+                } else {
+                    self.forms.insert(word.clone(), as_written.to_owned());
+                }
+            }
+            start = ends_sentence(chunk);
             *self.words.entry(word.clone()).or_default() += weight;
             if let Some(last) = &last {
                 *self
@@ -262,6 +331,8 @@ impl Predict {
             }
             self.pairs.retain(|_, then| !then.is_empty());
         }
+        let words = &self.words;
+        self.forms.retain(|word, _| words.contains_key(word));
     }
 
     /// Writes what's learned to its file in `root`, off the window's thread.
@@ -290,12 +361,19 @@ impl Predict {
                 })
                 .collect(),
             learned: self.learned.iter().cloned().collect(),
+            forms: self
+                .forms
+                .iter()
+                .map(|(word, form)| (word.clone(), form.clone()))
+                .collect(),
         }
     }
 
     /// The words for `before`, the text before the caret: those finishing
     /// the word being typed, or, after a space, those that followed the
-    /// last word; the likeliest first, each written as the typing is.
+    /// last word; the likeliest first, each written as the typing is
+    /// ([`cased`]): a next word in lower case, unless it starts a sentence
+    /// or was learned with capitals.
     pub fn suggest(&self, before: &str) -> Vec<String> {
         if before.trim().is_empty() {
             return Vec::new();
@@ -318,11 +396,12 @@ impl Predict {
         };
         let mut found: Vec<(u32, &str)> = match partial {
             Some(partial) => {
-                let Some(prefix) = word(partial)
-                    .filter(|_| partial.chars().all(|c| c.is_alphabetic() || c == '\''))
-                else {
+                if word(partial).is_none()
+                    || !partial.chars().all(|c| c.is_alphabetic() || c == '\'')
+                {
                     return Vec::new();
-                };
+                }
+                let prefix = partial.to_lowercase();
                 self.words
                     .iter()
                     .filter(|(candidate, _)| {
@@ -340,22 +419,20 @@ impl Predict {
                 .unwrap_or_default(),
         };
         found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
-        // Written as typed: a capital first letter, or a sentence's start.
-        let capital = match partial {
-            Some(partial) => partial.chars().next().is_some_and(char::is_uppercase),
-            None => previous.is_some_and(ends_sentence),
-        };
+        let sentence = partial.is_none() && previous.is_some_and(ends_sentence);
         found
             .into_iter()
             .take(SHOWN)
             .map(|(_, candidate)| {
-                if capital {
-                    let mut letters = candidate.chars();
+                let form = self.forms.get(candidate).map(String::as_str);
+                let written = cased(partial.unwrap_or(""), candidate, form);
+                if sentence {
+                    let mut letters = written.chars();
                     letters.next().map_or_else(String::new, |first| {
                         first.to_uppercase().chain(letters).collect()
                     })
                 } else {
-                    candidate.to_owned()
+                    written
                 }
             })
             .collect()
@@ -491,6 +568,70 @@ mod tests {
             ("d:4", "tranquillo tranquillo"),
         ]);
         assert_eq!(predict.suggest("tutto tr")[0], "tranquillo");
+    }
+
+    #[test]
+    fn a_word_is_written_as_it_is_typed() {
+        let predict = ready();
+        assert_eq!(predict.suggest("tutto be")[0], "bene");
+        assert_eq!(predict.suggest("Be")[0], "Bene", "a capital first");
+        assert_eq!(predict.suggest("BE")[0], "BENE", "all in capitals");
+        assert_eq!(
+            predict.suggest("tutto BEn")[0],
+            "BEne",
+            "as typed, then the rest"
+        );
+        assert!(
+            predict.suggest("B").contains(&"Bene".to_owned()),
+            "one capital isn't shouting"
+        );
+        assert_eq!(predict.suggest("GRAZIE MI")[0], "MILLE");
+        assert_eq!(
+            predict.suggest("grazie ")[0],
+            "mille",
+            "next, in lower case"
+        );
+    }
+
+    #[test]
+    fn a_word_learned_with_capitals_keeps_them() {
+        let mut predict = ready();
+        predict.learn([
+            ("d:1", "Ho preso un iPhone nuovo"),
+            ("d:2", "Proviamo BACKCORD stasera"),
+            ("d:3", "Ciao a tutti"),
+            ("d:4", "CIAO RAGAZZI COME VA"),
+            ("d:5", "giochiamo a Valorant"),
+        ]);
+        assert_eq!(predict.suggest("un iph")[0], "iPhone");
+        assert_eq!(predict.suggest("IPH")[0], "IPHONE");
+        assert_eq!(predict.suggest("backc")[0], "BACKCORD");
+        assert_eq!(
+            predict.suggest("Backc")[0],
+            "BackcORD",
+            "the letters typed stay"
+        );
+        let next = predict.suggest("giochiamo a ");
+        assert!(
+            next.contains(&"Valorant".to_owned()),
+            "a name comes next as it is: {next:?}"
+        );
+        assert_eq!(
+            predict.suggest("cia")[0],
+            "ciao",
+            "a sentence's start is no name"
+        );
+        assert_eq!(predict.suggest("ragaz")[0], "ragazzi", "nor is shouting");
+        // Written in lower case later, the word forgets its capitals.
+        predict.learn([("d:6", "ho visto valorant")]);
+        assert_eq!(predict.suggest("valo")[0], "valorant");
+        // And the file keeps them.
+        assert!(
+            predict
+                .kept()
+                .forms
+                .contains(&("iphone".into(), "iPhone".into()))
+        );
     }
 
     #[test]
