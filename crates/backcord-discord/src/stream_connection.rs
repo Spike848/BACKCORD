@@ -1521,6 +1521,11 @@ async fn receiving(
     // nothing arrives.
     let mut repairs = tokio::time::interval(Duration::from_millis(20));
     let mut reports = tokio::time::interval(Duration::from_secs(1));
+    // When the packets received arrived, told back to the server in
+    // transport feedback, as Discord's clients tell it what they receive.
+    let mut receipts = transport_cc::Receipts::default();
+    let mut receipts_media = 0u32;
+    let mut feedbacks = tokio::time::interval(transport_cc::FEEDBACK_EVERY);
     // The streamer's last sender report, as its NTP time's middle and when
     // it came, which receiver reports echo for the round trip.
     let mut last_report: Option<(u32, std::time::Instant)> = None;
@@ -1575,6 +1580,12 @@ async fn receiving(
             }
             _ = keyframes.tick() => {}
             _ = repairs.tick() => {}
+            _ = feedbacks.tick() => {
+                if let Some(mut feedback) = receipts.feedback(connection.ssrc, receipts_media) {
+                    connection.transport.seal(&mut feedback, rtp::RTCP_CLEAR)?;
+                    crate::voice_connection::send(&connection.udp, &feedback).await?;
+                }
+            }
             _ = reports.tick() => {
                 if inbound.packets > 0 {
                     let codec = streamer.codec.map_or("", Codec::name);
@@ -1648,6 +1659,10 @@ async fn receiving(
                     received.unopened += 1;
                     continue;
                 };
+                if let Some(sequence) = rtp::received_transport_sequence(&plain) {
+                    receipts.arrived(sequence, std::time::Instant::now());
+                    receipts_media = u32::from_be_bytes([plain[8], plain[9], plain[10], plain[11]]);
+                }
                 let Some(packet) = rtp::parse(&plain) else {
                     received.unparsed += 1;
                     continue;

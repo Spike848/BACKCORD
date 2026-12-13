@@ -1296,6 +1296,43 @@ pub fn transport_sequence(packet: &[u8]) -> Option<u16> {
         .then(|| u16::from_be_bytes([block[5], block[6]]))
 }
 
+/// The transport sequence number (extension 5) of a decrypted packet
+/// received, in either extension form.
+pub fn received_transport_sequence(packet: &[u8]) -> Option<u16> {
+    let first = *packet.first()?;
+    if first >> 6 != 2 || first & 0x10 == 0 {
+        return None;
+    }
+    let start = HEADER + usize::from(first & 0x0f) * 4;
+    let profile = u16::from_be_bytes([*packet.get(start)?, *packet.get(start + 1)?]);
+    let words = u16::from_be_bytes([*packet.get(start + 2)?, *packet.get(start + 3)?]);
+    let mut elements = packet.get(start + 4..start + 4 + usize::from(words) * 4)?;
+    let two_byte = profile & 0xfff0 == 0x1000;
+    if profile != 0xbede && !two_byte {
+        return None;
+    }
+    while let Some((&first, rest)) = elements.split_first() {
+        if first == 0 {
+            elements = rest;
+            continue;
+        }
+        let (id, length, rest) = if two_byte {
+            let (&length, rest) = rest.split_first()?;
+            (first, usize::from(length), rest)
+        } else if first >> 4 == 15 {
+            return None;
+        } else {
+            (first >> 4, usize::from(first & 0x0f) + 1, rest)
+        };
+        let value = rest.get(..length)?;
+        if id == TRANSPORT_SEQUENCE && length == 2 {
+            return Some(u16::from_be_bytes([value[0], value[1]]));
+        }
+        elements = &rest[length..];
+    }
+    None
+}
+
 /// Whether a datagram is RTCP rather than RTP, by its packet type.
 pub fn is_rtcp(packet: &[u8]) -> bool {
     packet.get(1).is_some_and(|kind| (192..=223).contains(kind))
@@ -1836,6 +1873,15 @@ mod tests {
         assert_eq!(&screen[0][19..21], &[0x70, 1], "a screen's say so");
         assert_eq!(transport_sequence(&screen[0]), Some(1));
         assert_eq!(transport_sequence(&opus_packet(1, 2, 3, false, &[1])), None);
+        // As received: any extension form, any order.
+        assert_eq!(received_transport_sequence(&packets[0]), Some(1));
+        assert_eq!(
+            received_transport_sequence(&opus_packet(1, 2, 3, false, &[1])),
+            None
+        );
+        let mut two_byte = vec![0x90, 120, 0, 1, 0, 0, 0, 1, 0, 0, 0, 2, 0x10, 0x00, 0, 2];
+        two_byte.extend_from_slice(&[1, 1, 9, 5, 2, 0x12, 0x34, 0, 0xaa]);
+        assert_eq!(received_transport_sequence(&two_byte), Some(0x1234));
     }
 
     #[test]

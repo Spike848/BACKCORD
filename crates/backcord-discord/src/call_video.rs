@@ -529,6 +529,9 @@ struct Incoming {
     counts: Counts,
     /// What came of it since it was announced, for the call's details.
     inbound: crate::inbound::Inbound,
+    /// The highest sequence number and the packets lost the last receiver
+    /// report said.
+    reported: (u32, u32),
 }
 
 /// A camera's packets and frames over a report's time, for the log.
@@ -562,7 +565,13 @@ pub(crate) struct Receiving {
     frames: channel::SyncSender<VideoFrame>,
     keyframes: KeyframeAsks,
     reported: Instant,
+    /// When receiver reports about the cameras last went.
+    receiver_reports: Instant,
 }
+
+/// How often a receiver report about each camera received goes, as
+/// Discord's clients send them, so the server knows what reaches this end.
+const RECEIVER_REPORTS: Duration = Duration::from_secs(1);
 
 impl Receiving {
     pub fn new(video: VideoOut) -> Self {
@@ -572,6 +581,7 @@ impl Receiving {
             frames: video.frames,
             keyframes: video.keyframes,
             reported: Instant::now(),
+            receiver_reports: Instant::now(),
         }
     }
 
@@ -638,6 +648,7 @@ impl Receiving {
                 wanted_at: Instant::now(),
                 counts: Counts::default(),
                 inbound: crate::inbound::Inbound::default(),
+                reported: (0, 0),
             },
         );
         true
@@ -884,6 +895,28 @@ impl Receiving {
                 let mut request = rtp::picture_loss(connection.ssrc, ssrc);
                 connection.transport.seal(&mut request, rtp::RTCP_CLEAR)?;
                 crate::voice_connection::send(&connection.udp, &request).await?;
+            }
+        }
+        if self.receiver_reports.elapsed() >= RECEIVER_REPORTS {
+            self.receiver_reports = Instant::now();
+            for (&ssrc, incoming) in &mut self.incoming {
+                if !incoming.wanted {
+                    continue;
+                }
+                let Some((highest, lost)) = incoming.reorder.counts() else {
+                    continue;
+                };
+                let (expected, missed) = (
+                    highest.wrapping_sub(incoming.reported.0),
+                    lost.saturating_sub(incoming.reported.1),
+                );
+                let fraction =
+                    (u64::from(missed) * 256 / u64::from(expected.max(1))).min(255) as u8;
+                incoming.reported = (highest, lost);
+                let mut report =
+                    rtp::receiver_report(connection.ssrc, ssrc, (highest, lost, fraction), (0, 0));
+                connection.transport.seal(&mut report, rtp::RTCP_CLEAR)?;
+                crate::voice_connection::send(&connection.udp, &report).await?;
             }
         }
         if want_again {

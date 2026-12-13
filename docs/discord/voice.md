@@ -517,7 +517,7 @@ beside BACKCORD:
 |---|---|---|
 | Codecs | AV1, H265, H264, VP8, VP9, each with RTX; payload types differ between versions | H264 (Go Live: AV1, H265 first on the GPU); VP8 decoded |
 | Extensions | 1 audio level, 3 abs-send-time, 4 orientation, 5 transport-wide sequence, 6 playout delay, 7 content type, 11/12 rid | 5, 7 on a stream only, 11/12; 4 read |
-| Feedback | NACK, PLI, FIR, REMB, transport-wide (205/15) | the same; transport-wide read by a sender |
+| Feedback | NACK, PLI, FIR, REMB, transport-wide (205/15) | NACK, PLI, receiver reports; transport-wide read by a sender and sent by a receiver |
 | Resends | RTX | RTX |
 | FEC | none for video found | none |
 | Camera layers | usually two, rid 100 and 50 | one, rid 100 |
@@ -526,6 +526,16 @@ beside BACKCORD:
 | Pacing | libwebrtc's pacer | a frame's first 8 packets, then 2.5 times the target |
 | Keyframes | as asked; `keyframe_interval` in op 4 and 14 | as asked, and every 6 s (x264) |
 | Receiving | libwebrtc's jitter buffer, timed rendering | reordering, NACK, frames shown as they're whole |
+
+As a receiver, BACKCORD tells the voice server what reaches it, as Discord's
+clients do: each packet that carries a transport sequence number (extension
+5) is noted with when it arrived, and every 100 ms a transport feedback
+message (RTCP 205/15) tells the server of those since the last, the missing
+ones as lost (`transport_cc::Receipts`); a call also sends a receiver report
+about each camera it asks for every second. Without it the server has nothing to
+estimate this end's downlink from. A Go Live viewer sends the same
+feedback. The call logs "telling the voice server what arrives" with
+the first message.
 
 Not confirmed anywhere public: the quality 50 layer's size and bitrate, the
 quality ladder op 15 maps to, and the playout delay Discord's clients send.

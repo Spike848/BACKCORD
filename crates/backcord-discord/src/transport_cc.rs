@@ -525,6 +525,149 @@ fn slope(points: &VecDeque<(f64, f64)>) -> Option<f64> {
     (denominator != 0.0).then(|| numerator / denominator)
 }
 
+/// The most packets one feedback message tells of.
+const FEEDBACK_MOST: usize = 400;
+/// Packets older than this, by transport sequence number, behind the
+/// newest are no longer told of.
+const FEEDBACK_BEHIND: i64 = 1000;
+/// How often a receiver sends transport feedback, as libwebrtc's
+/// `RemoteEstimatorProxy` does by default.
+pub const FEEDBACK_EVERY: Duration = Duration::from_millis(100);
+
+/// A receiver's side of transport-wide congestion control: when each
+/// packet carrying a transport sequence number arrived, told back to the
+/// server in feedback messages, as Discord's clients tell it of what they
+/// receive. Without it, Discord's server has nothing to estimate the
+/// receiver's downlink from, and forwards cameras in their lowest quality.
+pub struct Receipts {
+    started: Instant,
+    /// Arrival times in µs since `started`, by unwrapped sequence number.
+    arrived: std::collections::BTreeMap<i64, i64>,
+    /// The last sequence number seen, unwrapped.
+    newest: Option<i64>,
+    /// The first sequence number the next message tells of.
+    next: Option<i64>,
+    count: u8,
+    /// Packets told of so far, for the log.
+    pub told: u64,
+}
+
+impl Default for Receipts {
+    fn default() -> Self {
+        Self::new(Instant::now())
+    }
+}
+
+impl Receipts {
+    pub fn new(started: Instant) -> Self {
+        Self {
+            started,
+            arrived: std::collections::BTreeMap::new(),
+            newest: None,
+            next: None,
+            count: 0,
+            told: 0,
+        }
+    }
+
+    /// Takes a packet with transport sequence number `sequence` that
+    /// arrived `at`.
+    pub fn arrived(&mut self, sequence: u16, at: Instant) {
+        let unwrapped = match self.newest {
+            None => i64::from(sequence),
+            Some(newest) => {
+                let step = i64::from(sequence.wrapping_sub(newest as u16) as i16);
+                newest + step
+            }
+        };
+        self.newest = Some(
+            self.newest
+                .map_or(unwrapped, |newest| newest.max(unwrapped)),
+        );
+        let next = *self.next.get_or_insert(unwrapped);
+        // Already told of, or long gone.
+        if unwrapped < next {
+            return;
+        }
+        let at = at.saturating_duration_since(self.started).as_micros() as i64;
+        self.arrived.entry(unwrapped).or_insert(at);
+        let newest = self.newest.unwrap_or(unwrapped);
+        while self
+            .arrived
+            .first_key_value()
+            .is_some_and(|(&first, _)| newest - first > FEEDBACK_BEHIND)
+        {
+            self.arrived.pop_first();
+        }
+        if newest - next > FEEDBACK_BEHIND {
+            self.next = self.arrived.first_key_value().map(|(&first, _)| first);
+        }
+    }
+
+    /// A feedback message from `sender` about `media`, telling of what
+    /// arrived since the last, or none when nothing did.
+    pub fn feedback(&mut self, sender: u32, media: u32) -> Option<Vec<u8>> {
+        let next = self.next?;
+        let (&first, &first_at) = self.arrived.range(next..).next()?;
+        // From the first packet arrived on, those missing between as lost.
+        let reference = first_at.div_euclid(64_000);
+        let mut time = reference * 64_000;
+        let mut symbols: Vec<u8> = vec![];
+        let mut deltas: Vec<u8> = vec![];
+        let mut last = first;
+        for (&sequence, &at) in self.arrived.range(first..) {
+            if (sequence - first) as usize >= FEEDBACK_MOST {
+                break;
+            }
+            let delta = (at - time).div_euclid(250);
+            let Ok(delta) = i16::try_from(delta) else {
+                break;
+            };
+            symbols.resize((sequence - first) as usize, 0);
+            if (0..=255).contains(&delta) {
+                symbols.push(1);
+                deltas.push(delta as u8);
+            } else {
+                symbols.push(2);
+                deltas.extend_from_slice(&delta.to_be_bytes());
+            }
+            time += i64::from(delta) * 250;
+            last = sequence;
+        }
+        let mut body = vec![];
+        body.extend_from_slice(&(first as u16).to_be_bytes());
+        body.extend_from_slice(&(symbols.len() as u16).to_be_bytes());
+        body.extend_from_slice(&((reference as i32) << 8 | i32::from(self.count)).to_be_bytes());
+        for chunk in symbols.chunks(7) {
+            let mut word = 0xc000u16;
+            for (index, &symbol) in chunk.iter().enumerate() {
+                word |= u16::from(symbol) << (12 - index * 2);
+            }
+            body.extend_from_slice(&word.to_be_bytes());
+        }
+        body.extend_from_slice(&deltas);
+        while body.len() % 4 != 0 {
+            body.push(0);
+        }
+        let mut packet = vec![0x80 | 15, 205];
+        packet.extend_from_slice(&(((body.len() + 8) / 4) as u16).to_be_bytes());
+        packet.extend_from_slice(&sender.to_be_bytes());
+        packet.extend_from_slice(&media.to_be_bytes());
+        packet.extend_from_slice(&body);
+        self.count = self.count.wrapping_add(1);
+        self.told += symbols.len() as u64;
+        self.next = Some(last + 1);
+        while self
+            .arrived
+            .first_key_value()
+            .is_some_and(|(&sequence, _)| sequence <= last)
+        {
+            self.arrived.pop_first();
+        }
+        Some(packet)
+    }
+}
+
 /// How long after one back-off on transport feedback another may follow,
 /// unless what arrived fell to half the target: libwebrtc waits a round trip
 /// (`AimdRateControl::TimeToReduceFurther`, up to 200 ms); the acknowledged
@@ -791,5 +934,92 @@ mod tests {
         // 24 bits wrap from 0x7fffff to -0x800000.
         assert_eq!(detector.unwrap(-0x80_0000), 0x80_0000);
         assert_eq!(detector.unwrap(-0x7f_fff0), 0x80_0010);
+    }
+
+    #[test]
+    fn a_receiver_tells_what_arrived_in_feedback_that_reads_back() {
+        let start = Instant::now();
+        let mut receipts = Receipts::new(start);
+        assert_eq!(receipts.feedback(1, 2), None, "nothing arrived");
+        // 65534 to 4, 1 lost, 2 arriving late and out of order.
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        for (sequence, ms) in [
+            (65534u16, 100),
+            (65535, 101),
+            (0, 105),
+            (3, 110),
+            (4, 400),
+            (2, 90),
+        ] {
+            receipts.arrived(sequence, at(ms));
+        }
+        let packet = receipts.feedback(7, 9).unwrap();
+        assert_eq!(&packet[4..12], &[0, 0, 0, 7, 0, 0, 0, 9]);
+        let read = feedback(&packet);
+        assert_eq!(read.len(), 1);
+        let arrivals: Vec<_> = read[0]
+            .arrivals
+            .iter()
+            .map(|arrival| (arrival.sequence, arrival.at_us))
+            .collect();
+        assert_eq!(
+            arrivals,
+            vec![
+                (65534, Some(100_000)),
+                (65535, Some(101_000)),
+                (0, Some(105_000)),
+                (1, None),
+                (2, Some(90_000)),
+                (3, Some(110_000)),
+                (4, Some(400_000)),
+            ]
+        );
+        assert_eq!(read[0].count, 0);
+        // Told once; the next tells only what came since.
+        assert_eq!(receipts.feedback(7, 9), None);
+        receipts.arrived(5, at(420));
+        receipts.arrived(4, at(500));
+        let read = feedback(&receipts.feedback(7, 9).unwrap());
+        assert_eq!(read[0].count, 1);
+        assert_eq!(
+            read[0].arrivals,
+            vec![Arrival {
+                sequence: 5,
+                at_us: Some(420_000)
+            }]
+        );
+        assert_eq!(receipts.told, 8);
+    }
+
+    #[test]
+    fn a_sender_reads_a_receivers_feedback_as_its_own() {
+        // What one end tells, the other's detector takes.
+        let start = Instant::now();
+        let mut receipts = Receipts::new(start);
+        let mut detector = Detector::new(start);
+        for sequence in 0..30u16 {
+            let sent = start + Duration::from_millis(u64::from(sequence) * 3);
+            detector.sent(sequence, sent, 1200);
+            receipts.arrived(sequence, sent + Duration::from_millis(20));
+        }
+        let read = feedback(&receipts.feedback(1, 2).unwrap());
+        assert_eq!(detector.feedback(&read[0]), Some(Usage::Normal));
+        assert_eq!((detector.reported, detector.lost), (30, 0));
+    }
+
+    #[test]
+    fn a_receiver_forgets_what_fell_far_behind() {
+        let start = Instant::now();
+        let mut receipts = Receipts::new(start);
+        receipts.arrived(0, start);
+        for sequence in 2000..2010u16 {
+            receipts.arrived(sequence, start + Duration::from_millis(10));
+        }
+        let read = feedback(&receipts.feedback(1, 2).unwrap());
+        assert_eq!(
+            read[0].arrivals.first().map(|arrival| arrival.sequence),
+            Some(2000)
+        );
+        assert_eq!(read[0].arrivals.len(), 10);
     }
 }

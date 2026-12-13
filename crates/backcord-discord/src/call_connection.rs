@@ -403,6 +403,12 @@ struct Media {
     /// What the connection and the microphone did since joining, for the
     /// call's details.
     tally: Tally,
+    /// When the packets received arrived, told back to the server in
+    /// transport feedback as Discord's clients tell it, the SSRC the last
+    /// of them came on, and when feedback last went.
+    receipts: crate::transport_cc::Receipts,
+    receipts_media: u32,
+    receipts_told: std::time::Instant,
 }
 
 /// What the connection and the microphone did since joining: RTCP packets
@@ -555,6 +561,9 @@ impl Media {
             diagnostics: Diagnostics::new(),
             published: std::time::Instant::now(),
             tally: Tally::default(),
+            receipts: crate::transport_cc::Receipts::default(),
+            receipts_media: 0,
+            receipts_told: std::time::Instant::now(),
         })
     }
 
@@ -570,6 +579,7 @@ impl Media {
         crate::priority::clear();
         self.watching.reset();
         self.reported.reset();
+        self.receipts = crate::transport_cc::Receipts::default();
     }
 
     async fn run(
@@ -685,6 +695,17 @@ impl Media {
                         self.diagnostics.read(read, started.elapsed());
                         self.hear(listener);
                         self.watching.repair(connection).await?;
+                        if self.receipts_told.elapsed() >= crate::transport_cc::FEEDBACK_EVERY {
+                            self.receipts_told = std::time::Instant::now();
+                            let first = self.receipts.told == 0;
+                            if let Some(mut feedback) = self.receipts.feedback(connection.ssrc, self.receipts_media) {
+                                if first {
+                                    tracing::info!(media = self.receipts_media, "telling the voice server what arrives (transport feedback)");
+                                }
+                                connection.transport.seal(&mut feedback, rtp::RTCP_CLEAR)?;
+                                crate::voice_connection::send(&connection.udp, &feedback).await?;
+                            }
+                        }
                         if self.diagnostics.since.elapsed() >= DIAGNOSE_EVERY {
                             self.diagnostics.log(&mut self.speakers);
                         }
@@ -1012,6 +1033,10 @@ impl Media {
             self.tally.undecryptable += 1;
             return Ok(());
         };
+        if let Some(sequence) = rtp::received_transport_sequence(&plain) {
+            self.receipts.arrived(sequence, std::time::Instant::now());
+            self.receipts_media = u32::from_be_bytes([plain[8], plain[9], plain[10], plain[11]]);
+        }
         let Some(packet) = rtp::parse(&plain) else {
             return Ok(());
         };
