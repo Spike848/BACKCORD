@@ -23,6 +23,22 @@ use super::{
 /// How long after joining a server Discord marks a member as new.
 const NEW_MEMBER_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
+/// How long an image to view waits before its download goes once more.
+const IMAGE_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Whether a download's failure may pass if it goes again: it stalled, or
+/// no answer came, or the server failed (5xx); not a refusal (4xx), nor a
+/// file too large.
+fn passing(error: &anyhow::Error) -> bool {
+    if error.is::<Stalled>() {
+        return true;
+    }
+    match error.downcast_ref::<Refused>() {
+        Some(Refused(status)) => status.is_server_error(),
+        None => !error.is::<backcord_discord::api::TooLarge>(),
+    }
+}
+
 pub(super) struct Pending {
     pub(super) nonce: String,
     pub(super) body: String,
@@ -2045,7 +2061,15 @@ impl OpenChannel {
                     (crate::chat::VIEW_WIDTH, crate::chat::VIEW_HEIGHT),
                 )
             };
-            let picture = match discord.download_now(&url, most).await {
+            // A download that stalled, or failed with no answer or a
+            // server error, goes once more after a moment, as a network
+            // blip stalled a hundred of them at once; a refusal doesn't.
+            let mut fetched = discord.download_now(&url, most).await;
+            if fetched.as_ref().err().is_some_and(passing) {
+                tokio::time::sleep(IMAGE_RETRY).await;
+                fetched = discord.download_now(&url, most).await;
+            }
+            let picture = match fetched {
                 Ok(data) => tokio::task::spawn_blocking({
                     let url = url.clone();
                     move || super::render::decode(&url, &data, bounds)
@@ -2999,4 +3023,23 @@ fn watch_upload(
 pub(super) fn burst_color(color: &str) -> Option<u32> {
     let hex = color.trim_start_matches('#');
     u32::from_str_radix(hex.get(..6)?, 16).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stalled_or_failed_download_goes_again_a_refused_one_doesnt() {
+        assert!(passing(&anyhow::Error::new(Stalled)));
+        assert!(passing(&anyhow::anyhow!("connection reset")));
+        let refused = |status: u16| {
+            anyhow::Error::new(Refused(reqwest::StatusCode::from_u16(status).unwrap()))
+        };
+        assert!(passing(&refused(503)));
+        assert!(!passing(&refused(404)));
+        assert!(!passing(&anyhow::Error::new(
+            backcord_discord::api::TooLarge
+        )));
+    }
 }

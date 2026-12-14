@@ -342,16 +342,27 @@ pub fn field_style(
     }
 }
 
-/// The window's tooltip: 32 px tall, 14 px bold on the theme's tooltip
-/// ground.
+/// The window's tooltip: 32 px tall for a line, 14 px bold on the theme's
+/// tooltip ground. A longer label (Italian's often is, and a name can be
+/// one long word) wraps at [`TIP_WIDTH`], breaking a word where it must,
+/// and the tooltip grows to hold it rather than letting it run out.
 pub fn tip<'a, M: Clone + 'a>(theme: &Theme, label: impl text::IntoFragment<'a>) -> Element<'a, M> {
-    container(text(label).size(14).font(BOLD).color(theme.text))
-        .padding([0, 10])
-        .height(32)
-        .align_y(Alignment::Center)
-        .style(tip_style(theme))
-        .into()
+    container(
+        text(label)
+            .size(14)
+            .font(BOLD)
+            .color(theme.text)
+            .wrapping(text::Wrapping::WordOrGlyph),
+    )
+    .padding([7, 10])
+    .max_width(TIP_WIDTH)
+    .align_y(Alignment::Center)
+    .style(tip_style(theme))
+    .into()
 }
+
+/// The widest a tooltip grows before its label wraps.
+pub const TIP_WIDTH: f32 = 320.0;
 
 /// A tooltip's ground, round corners and shadow, for one with more in it
 /// than a label (a reaction's).
