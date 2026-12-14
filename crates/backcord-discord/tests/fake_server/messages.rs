@@ -446,6 +446,18 @@ async fn sends_edits_and_deletes_messages() {
         .await
         .unwrap();
     assert!(sent.reply.is_some());
+    // A reply to a message deleted meanwhile goes as a plain message.
+    let orphan = discord
+        .send(
+            &guild,
+            &general,
+            "replying to nothing",
+            sending(&backcord_discord::message::nonce(), Some("1")),
+            vec![],
+        )
+        .await
+        .expect("sent without its reply");
+    assert!(orphan.reply.is_none());
     let echoed = live_where(&mut live, |event| match event {
         Live::Created(message) if message.id == sent.id => Some(message),
         _ => None,

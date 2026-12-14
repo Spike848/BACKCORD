@@ -9620,6 +9620,16 @@ async function api(req: Request, path: string, origin: string): Promise<Response
         activity = { type: kind, application: body.application_id, party: body.activity.party_id ?? undefined };
       }
       const reply = body.message_reference?.message_id;
+      // As Discord: a reply to a message that's gone fails, unless the
+      // reference says not to (fail_if_not_exists false), when it goes
+      // as a plain message.
+      if (reply && !byId.has(reply) && body.message_reference?.fail_if_not_exists !== false) {
+        return json({
+          message: "Invalid Form Body",
+          code: 50035,
+          errors: { message_reference: { _errors: [{ code: "REPLIES_UNKNOWN_MESSAGE", message: "Unknown message" }] } },
+        }, 400);
+      }
       // A voice message, IS_VOICE_MESSAGE: its recording alone, named as
       // Discord's apps name it, with how long it plays and its waveform.
       const voiceMessage = (Number(body.flags ?? 0) & (1 << 13)) !== 0;

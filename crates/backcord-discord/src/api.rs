@@ -1942,6 +1942,10 @@ impl Api {
                 "channel_id": channel,
                 "message_id": reply,
                 "type": 0,
+                // The message replied to may be deleted meanwhile: the
+                // reply then goes as a plain message rather than failing
+                // with "Unknown message".
+                "fail_if_not_exists": false,
             });
             // As Discord's client asks for a reply with its mention off:
             // everyone the text mentions, but not the author replied to.
