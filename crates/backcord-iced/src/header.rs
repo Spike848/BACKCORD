@@ -47,6 +47,9 @@ pub struct Header {
     pub direct: bool,
     /// A DM with one person, not a group's.
     pub one_to_one: bool,
+    /// That person's id: a left click on their avatar or name opens their
+    /// card, as Discord's header does.
+    pub person: Option<String>,
     /// A thread, under its channel.
     pub thread: bool,
     pub avatar: Option<String>,
@@ -120,6 +123,7 @@ pub fn header(state: &AppState, was: &Header, link: u32) -> Header {
         name: crate::sidebar::channel_name(&room.name),
         direct: room.direct,
         one_to_one: room.person.is_some(),
+        person: room.person.clone(),
         thread: room.parent.is_some(),
         avatar: room.avatar.clone(),
         // As in the DM list: Discord sends the presence of friends and of
@@ -262,8 +266,20 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             .into();
     }
     let mut head = row![].spacing(10).align_y(Alignment::Center);
+    // A one-to-one DM's avatar and name open its person's card.
+    let card = |element: Element<'a, Message>| -> Element<'a, Message> {
+        match &header.person {
+            Some(person) => iced::widget::mouse_area(element)
+                .on_press(Message::Timeline(crate::timeline::Event::OpenPerson(
+                    person.clone(),
+                )))
+                .interaction(iced::mouse::Interaction::Pointer)
+                .into(),
+            None => element,
+        }
+    };
     if header.direct {
-        head = head.push(
+        head = head.push(card(
             ctx.face(
                 Face::new(header.avatar.as_deref(), &header.name, AVATAR).dot(
                     header
@@ -271,7 +287,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                         .map(|presence| (presence, rgb(theme.chat), iced::Point::new(14.0, 14.0))),
                 ),
             ),
-        );
+        ));
     }
     if let Some((id, name, forum)) = &header.parent {
         let icon = if *forum { Icon::ForumPost } else { Icon::Hash };
@@ -309,8 +325,10 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             .wrapping(text::Wrapping::None),
     )
     .clip(true);
+    // Only the name opens the card, not the room left after it.
+    let name = card(name.into());
     head = head.push(if fills {
-        name.width(Length::Fill)
+        container(name).width(Length::Fill).into()
     } else {
         name
     });

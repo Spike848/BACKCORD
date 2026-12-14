@@ -386,6 +386,41 @@ fn the_header_shows_and_hides_the_profile_beside_a_dm_and_remembers_it() {
     assert_eq!(layout["profile_panel_hidden"], true);
 }
 
+/// A left click on a one-to-one DM's name or avatar in the header opens
+/// their card, as Discord's header does.
+#[test]
+fn the_dms_name_in_the_header_opens_their_card() {
+    let (mut app, _folder) = preview();
+    app.client
+        .dispatch(Action::Navigate(Navigation::DirectMessages));
+    let _ = app.update(Message::Side(crate::sidebar::Event::Select("riley".into())));
+    assert!(app.header.person.is_some());
+    assert!(app.profiles.card.is_none());
+    interact(&mut app, |ui| {
+        // The header's is the highest name right of the sidebar.
+        let mut name: Option<iced::Rectangle> = None;
+        let _ = ui.find(|candidate: iced_test::selector::Candidate<'_>| {
+            if let iced_test::selector::Candidate::Text {
+                content,
+                visible_bounds: Some(bounds),
+                ..
+            } = candidate
+                && content == "Riley"
+                && bounds.x > 300.0
+                && name.is_none_or(|name| bounds.y < name.y)
+            {
+                name = Some(bounds);
+            }
+            None::<()>
+        });
+        let name = name.expect("the header's name");
+        assert!(name.y < 2.0 * crate::header::HEIGHT, "{name:?}");
+        ui.point_at(name.center());
+        ui.simulate(click());
+    });
+    assert!(app.profiles.card.is_some(), "Riley's card");
+}
+
 #[test]
 fn a_profile_theme_is_light_by_its_first_colour_as_in_discord() {
     use crate::profile::look::Inks;
