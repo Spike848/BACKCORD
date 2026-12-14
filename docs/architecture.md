@@ -127,7 +127,10 @@ thread. Until the copy comes, its place shows what the last view drew of
 the picture, stretched, as after a zoom step or a resize, so no picture
 goes bare for a frame; a picture drawn for the first time shows its
 ground. A moving picture drawn at a new size likewise shows the frame it
-was at until its player at that size has one. `perf.rs` logs
+was at until its player at that size has one. A moving picture decodes only its first
+frame before it shows: a GIF's, PNG's or WebP's timings come from its frames' headers, a
+video's (a Tenor GIF's MP4) from its packets (`video.c`'s `backcord_video_times`). A GIF
+that plays from a video shows its still while the video downloads, as Discord's poster does. `perf.rs` logs
 the copies the view made and how long they took. The pointer coming onto an
 image in the timeline fetches it at viewing size for the viewer, one at a
 time, so a click opens it at once. A one-second timer releases animation decoders and their

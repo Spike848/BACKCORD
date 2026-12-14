@@ -2068,6 +2068,57 @@ fn changing_the_view_drops_old_previews_and_ignores_late_downloads() {
     assert_eq!(weak.strong_count(), 1);
 }
 
+/// A GIF that plays from a video shows its still while the video comes, as
+/// Discord's poster does, then the video.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn a_gifs_still_shows_while_its_video_comes() {
+    let discord = fake_discord().await;
+    let (done, _finished) = tokio::sync::mpsc::unbounded_channel();
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    open.loaded(
+        Load::Latest,
+        shown(vec![Message {
+            attachments: vec![backcord_discord::message::Attachment {
+                name: "cat.mp4".into(),
+                size: None,
+                url: "video".into(),
+                image: true,
+                dimensions: Some((498, 280)),
+                preview_url: Some("video".into()),
+                view_url: Some("video".into()),
+                still_url: Some("still".into()),
+                video_url: None,
+                shown: Shown::Message,
+                link_url: Some("https://tenor.com/view/cat".into()),
+                animated: true,
+                spoiler: false,
+                description: None,
+            }],
+            ..message("1", None)
+        }]),
+    );
+    open.visible(vec!["d:1".into()]);
+    let row = &open.publish(&discord, &done)[0].attachments[0];
+    assert!(row.preview.is_none() && !row.preview_failed);
+    assert!(open.requested.contains("video") && open.requested.contains("still"));
+    let picture = |width| {
+        Arc::new(Picture {
+            width,
+            height: 1,
+            rgba: crate::chat::Pixels::new(width, 1, vec![0; width as usize * 4]),
+            ..Default::default()
+        })
+    };
+    open.picture("still".into(), Some(picture(2)));
+    let row = &open.publish(&discord, &done)[0].attachments[0];
+    assert_eq!(row.preview.as_ref().map(|still| still.width), Some(2));
+    assert!(!row.preview_failed);
+    open.picture("video".into(), Some(picture(3)));
+    let row = &open.publish(&discord, &done)[0].attachments[0];
+    assert_eq!(row.preview.as_ref().map(|video| video.width), Some(3));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
 async fn previews_follow_the_view_and_share_cache_across_channels() {

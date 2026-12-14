@@ -140,6 +140,7 @@ unsafe extern "C" {
         channels: *mut c_int,
     ) -> *const f32;
     fn backcord_video_seek(video: *mut Raw, time_ms: i64) -> c_int;
+    fn backcord_video_times(video: *mut Raw, times: *mut i64, most: c_int) -> c_int;
     fn backcord_video_free(video: *mut Raw);
 }
 
@@ -340,6 +341,23 @@ impl<'a> Video<'a> {
         }
     }
 
+    /// The times of up to `most` of its pictures, in the order they show,
+    /// from the file's packets: none is decoded, so they come at once. It's
+    /// read to its end, so it decodes nothing after. None when a picture's
+    /// time isn't in the file.
+    fn picture_times(&mut self, most: usize) -> Option<Vec<u64>> {
+        let mut times = vec![0_i64; most];
+        // SAFETY: raw is a live video, and times holds `most`.
+        let count = unsafe {
+            backcord_video_times(self.raw, times.as_mut_ptr(), c_int::try_from(most).ok()?)
+        };
+        times.truncate(usize::try_from(count).ok()?);
+        times
+            .into_iter()
+            .map(|time| u64::try_from(time).ok())
+            .collect()
+    }
+
     /// Writes the picture [`Self::decode`] gave last into `rgba` at `width` by
     /// `height`.
     pub fn picture(&mut self, rgba: &mut [u8], width: u32, height: u32) -> Result<()> {
@@ -413,6 +431,74 @@ pub fn decode_animation(data: &[u8], width: u32, height: u32) -> Option<Picture>
 /// [`decode_animation`], reading the frames from `kept` when it's `data`'s
 /// file, rather than from a copy of `data`.
 pub(crate) fn decode_kept_animation(
+    data: &[u8],
+    width: u32,
+    height: u32,
+    kept: Option<&std::path::Path>,
+) -> Option<Picture> {
+    timed_animation(data, width, height, kept)
+        .or_else(|| decoded_animation(data, width, height, kept))
+}
+
+/// [`decode_kept_animation`] with the pictures' times read from the file's
+/// packets and only the first picture decoded: a GIF that's a video shows
+/// as soon as it arrives, rather than once each of its pictures decoded.
+/// None when the file doesn't say each picture's time, or has one picture.
+fn timed_animation(
+    data: &[u8],
+    width: u32,
+    height: u32,
+    kept: Option<&std::path::Path>,
+) -> Option<Picture> {
+    let mut scan = Video::open_with(std::io::Cursor::new(data), false, 1)?;
+    let duration_ms = scan.duration_ms;
+    // One past the most kept says whether the file ends there.
+    let times = scan.picture_times(ANIMATION_FRAMES + 1)?;
+    drop(scan);
+    if times.len() < 2 {
+        return None;
+    }
+    let mut video = Video::open_with(std::io::Cursor::new(data), false, 1)?;
+    let (width, height) = fit(video.width, video.height, width, height);
+    loop {
+        match video.decode().ok()? {
+            Next::Picture(_) => break,
+            Next::Sound(_) => {}
+            Next::End => return None,
+        }
+    }
+    let mut rgba = vec![0; width as usize * height as usize * 4];
+    video.picture(&mut rgba, width, height).ok()?;
+    // As `decoded_animation` times them.
+    let mut delays = Vec::new();
+    let mut delay = 100;
+    let mut before = times[0];
+    let mut ended = true;
+    for &time in &times[1..] {
+        if time > before {
+            delay = (time - before).min(10_000) as u32;
+        }
+        delays.push(delay);
+        before = time.max(before);
+        if before >= ANIMATION_MS || delays.len() >= ANIMATION_FRAMES {
+            ended = false;
+            break;
+        }
+    }
+    delays.push(match duration_ms {
+        Some(end) if ended && end > before => (end - before).min(10_000) as u32,
+        _ => delay,
+    });
+    Some(Picture {
+        width,
+        height,
+        rgba: Pixels::new(width, height, rgba),
+        animation: Some(Animation::video(data, kept, delays)),
+    })
+}
+
+/// [`decode_kept_animation`] decoding each picture for its time.
+fn decoded_animation(
     data: &[u8],
     width: u32,
     height: u32,
@@ -583,6 +669,52 @@ mod tests {
             assert!(picture.rgba.chunks_exact(4).all(|pixel| pixel[3] == 255));
         }
         assert!(decode_animation(b"\0\0\0\x20ftypisom not really", 32, 32).is_none());
+    }
+
+    /// The pictures' times read from the packets are those decoding each
+    /// gives, with the same first picture, B-frames and sound too, and far
+    /// sooner.
+    #[test]
+    fn times_an_animation_from_its_packets_as_decoding_would() {
+        let mut names = vec![
+            "gif-animated.avif",
+            "gif-av1-10bit.mp4",
+            "gif-av1.mp4",
+            "gif-h264.mp4",
+            "gif-h264-444.mp4",
+            "gif-mandelbrot.mp4",
+            "gif-vp9.webm",
+            "gif-vp9-alpha.webm",
+            "video-aac.mp4",
+            "video-clip.mp4",
+            "video-fragmented.mp4",
+            "video-h264.mkv",
+            "video-opus.webm",
+        ];
+        if cfg!(hevcdec) {
+            names.extend(["gif-hevc.mp4", "gif-hevc-10bit.mov", "video-hevc.mov"]);
+        }
+        use std::time::{Duration, Instant};
+        let (mut timing, mut decoding) = (Duration::ZERO, Duration::ZERO);
+        for name in names {
+            let data = fixture(name);
+            let started = Instant::now();
+            let timed = timed_animation(&data, 64, 64, None).unwrap_or_else(|| panic!("{name}"));
+            timing += started.elapsed();
+            let started = Instant::now();
+            let decoded = decoded_animation(&data, 64, 64, None).unwrap();
+            decoding += started.elapsed();
+            assert_eq!(
+                timed.animation.as_ref().unwrap().delays,
+                decoded.animation.as_ref().unwrap().delays,
+                "{name}"
+            );
+            assert_eq!(*timed.rgba, *decoded.rgba, "{name}");
+        }
+        assert!(
+            timing < decoding,
+            "{timing:?} timing, {decoding:?} decoding"
+        );
     }
 
     #[test]

@@ -764,6 +764,34 @@ int backcord_video_next(struct backcord_video *video, int64_t *time_ms, int pict
   }
 }
 
+/* Orders two times, for qsort. */
+static int earlier(const void *a, const void *b) {
+  int64_t x = *(const int64_t *)a, y = *(const int64_t *)b;
+  return (x > y) - (x < y);
+}
+
+/* Writes the times, in milliseconds from the start, of up to `most` of the
+ * video's pictures into `times` in the order they show, read from its packets
+ * without decoding them, and returns how many; FAILED when a packet has no
+ * time. It reads to the end: the video decodes nothing after. */
+int backcord_video_times(struct backcord_video *video, int64_t *times, int most) {
+  int count = 0;
+  AVPacket *packet = video->packet;
+  while (count < most && av_read_frame(video->format, packet) >= 0) {
+    if (packet->stream_index == video->stream && !(packet->flags & AV_PKT_FLAG_DISCARD)) {
+      int64_t pts = packet->pts != AV_NOPTS_VALUE ? packet->pts : packet->dts;
+      if (pts == AV_NOPTS_VALUE) {
+        av_packet_unref(packet);
+        return FAILED;
+      }
+      times[count++] = milliseconds(video, video->stream, pts);
+    }
+    av_packet_unref(packet);
+  }
+  qsort(times, (size_t)count, sizeof *times, earlier);
+  return count;
+}
+
 typedef int (*scale_8)(const uint8_t *, int, const uint8_t *, int, const uint8_t *, int, int, int,
                        uint8_t *, int, uint8_t *, int, uint8_t *, int, int, int, enum FilterMode);
 typedef int (*scale_16)(const uint16_t *, int, const uint16_t *, int, const uint16_t *, int, int,

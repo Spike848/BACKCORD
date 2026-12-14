@@ -2352,11 +2352,19 @@ impl OpenChannel {
                     }
                 };
                 let mut preview = attachment.preview_url.as_ref().and_then(&mut preview_of);
-                // A GIF's video that can't be shown gives way to its picture.
-                if matches!(preview, Some(None))
-                    && let Some(still) = &attachment.still_url
-                {
-                    preview = preview_of(still);
+                // A GIF's video that can't be shown gives way to its
+                // picture, which shows while the video comes too, as
+                // Discord's poster does: its first picture, often smaller.
+                if let Some(still) = &attachment.still_url {
+                    match preview {
+                        Some(None) => preview = preview_of(still),
+                        None if attachment.preview_url.is_some() => {
+                            if let Some(Some(picture)) = preview_of(still) {
+                                preview = Some(Some(picture));
+                            }
+                        }
+                        _ => {}
+                    }
                 }
                 Attachment {
                     name: attachment.name.clone(),
