@@ -294,9 +294,15 @@ pub fn place_videos(app: &mut App) {
                 .then(|| shown_at(tiles[place], app.call.scrolled, height, scale))
                 .flatten()
         };
+        // Zoomed by the wheel, made as it comes, up to a large screen's
+        // size, wherever its tile is: in the corner too the zoom shows the
+        // camera's own detail, not a picture made at the corner's size and
+        // enlarged.
+        let zoomed = app.video.zoomed(&person.id);
+        let at = if zoomed { at.map(zoomed_bounds) } else { at };
         // Made at the tile's size, larger too, as Discord draws a camera;
-        // no larger than it comes while Upscale grows it.
-        feed.grow(!app.call.upscaled.contains(&person.id));
+        // no larger than it comes while Upscale grows it, or zoomed.
+        feed.grow(!zoomed && !app.call.upscaled.contains(&person.id));
         feed.show_at(at);
         feed.show_large(shown && !in_corner && focused == Some(place));
         if at.is_some() {
@@ -352,6 +358,9 @@ pub fn place_videos(app: &mut App) {
 /// video's, how far it's got.
 pub fn frames_found(app: &mut App, clip_time: Option<u64>) -> iced::Task<crate::app::Message> {
     let Some(at) = clip_time else {
+        // A first frame, or a picture zoomed in or back out, which changes
+        // the size a camera's frames are made at.
+        place_videos(app);
         return iced::Task::none();
     };
     let second = app.playback.clip_time.map(|was| was / 1000);
@@ -374,6 +383,23 @@ pub fn frames_found(app: &mut App, clip_time: Option<u64>) -> iced::Task<crate::
     iced::Task::none()
 }
 
+/// What a zoomed camera's frames are made to fit, for a tile `at` pixels:
+/// the tile grown to cover a 1920×1080 screen, so they're made as they
+/// come (the feed doesn't grow them) unless the camera films larger still.
+fn zoomed_bounds((width, height): (u32, u32)) -> (u32, u32) {
+    let grown = f64::max(
+        1.0,
+        f64::max(
+            1920.0 / f64::from(width.max(1)),
+            1080.0 / f64::from(height.max(1)),
+        ),
+    );
+    (
+        (f64::from(width) * grown).round() as u32,
+        (f64::from(height) * grown).round() as u32,
+    )
+}
+
 /// A tile was clicked, by its place, and is shown large; or beside the
 /// tiles, and none is.
 pub fn focus_tile(app: &mut App, place: Option<usize>) {
@@ -392,6 +418,17 @@ pub fn frame<'a>(
     corners: Option<(u32, u32)>,
     ringed: bool,
 ) -> Option<Element<'a, Message>> {
+    frame_with(app, key, corners, ringed, true)
+}
+
+/// [`frame`], its zoomed picture dragged by the pointer only where `pan`.
+pub fn frame_with<'a>(
+    app: &'a App,
+    key: &str,
+    corners: Option<(u32, u32)>,
+    ringed: bool,
+    pan: bool,
+) -> Option<Element<'a, Message>> {
     app.video.has(key).then(|| {
         // Every picture shows whole, bars beside it where its shape isn't
         // the tile's: only the wheel zooms it in.
@@ -400,6 +437,7 @@ pub fn frame<'a>(
             .scale(app.device_scale())
             .upscale(app.call.upscaled.contains(key))
             .ringed(ringed)
+            .pan(pan)
             // Stream Crop: a watched stream cut to the shape chosen.
             .crop(crate::mq7::crop(
                 &app.layout.prefs,

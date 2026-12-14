@@ -618,7 +618,7 @@ impl Shared {
 
     /// The wheel zoomed `key` to `level`, dragged to `pan`; zoomed in
     /// or back out, it asks for a view.
-    fn zoom_to(&self, key: &str, level: f32, pan: (f32, f32)) {
+    pub(crate) fn zoom_to(&self, key: &str, level: f32, pan: (f32, f32)) {
         let changed = {
             let mut newest = self.newest.lock().expect("video frames");
             let Some(newest) = newest.get_mut(key) else {
@@ -812,6 +812,10 @@ pub struct Video {
     /// height, which fills what a picture of that shape would; 0 for the
     /// tile's own shape.
     crop: Option<f32>,
+    /// A zoomed picture is dragged by the pointer. Where a press means
+    /// something else, as the call's corner, which a click opens the call
+    /// from and a drag moves, the press goes to that.
+    pan: bool,
 }
 
 impl Video {
@@ -827,7 +831,14 @@ impl Video {
             upscale: false,
             ringed: false,
             crop: None,
+            pan: true,
         }
+    }
+
+    /// Whether a zoomed picture is dragged; see the field.
+    pub fn pan(mut self, pan: bool) -> Self {
+        self.pan = pan;
+        self
     }
 
     /// Cut to another shape; see the field.
@@ -1045,7 +1056,9 @@ impl<M> Widget<M, Theme, Renderer> for Video {
                 shell.capture_event();
                 shell.request_redraw();
             }
-            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if level > 1.0 => {
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                if level > 1.0 && self.pan =>
+            {
                 if let Some(at) = cursor.position_over(tile) {
                     state.dragging = Some(at);
                     shell.capture_event();

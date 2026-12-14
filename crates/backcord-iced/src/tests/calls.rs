@@ -2632,6 +2632,57 @@ fn the_corners_picture_is_cut_round_as_the_tiles_are() {
     backcord_iced_kit::renderer::set_corners(u32::from(crate::layout::CORNERS));
 }
 
+/// A camera zoomed with the wheel keeps its detail in the corner: its
+/// frames are made as they come, not at the corner's size and enlarged;
+/// and a press on the corner still opens the call (or moves the corner)
+/// rather than dragging the zoomed picture.
+#[test]
+fn a_zoomed_camera_in_the_corner_stays_sharp_and_opens_the_call() {
+    let (mut app, _folder) = preview();
+    app.client.dispatch(Action::SelectRoom("lounge".into()));
+    let _ = app.sync();
+    let feed = backcord_core::picture::Feed::new();
+    let camera = feed.clone();
+    super::change(&mut app, move |state| {
+        let mut bob = state.voice.participants[0].clone();
+        bob.id = "preview-bob".into();
+        bob.person = "bob".into();
+        bob.user = "Bob".into();
+        bob.local = false;
+        bob.video = Some(camera);
+        state.voice.participants.push(bob);
+    });
+    app.video.put("preview-bob", (160, 90));
+    let _ = crate::call::stage::frames_found(&mut app, None);
+    let small = feed.size_for(1280, 720).expect("made for the corner");
+    assert!(small.0 < 1280, "made at the corner's size: {small:?}");
+
+    app.video.zoom_to("preview-bob", 3.0, (0.0, 0.0));
+    let _ = crate::call::stage::frames_found(&mut app, None);
+    assert_eq!(feed.size_for(1280, 720), Some((1280, 720)), "as it comes");
+
+    let at = crate::call::corner::placed(&app);
+    let corner = crate::call::corner::corner_view(&app).expect("the corner's picture");
+    let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), app.window, corner);
+    ui.point_at(Point::new(at.center_x(), at.center_y()));
+    ui.simulate([iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
+        iced::mouse::Button::Left,
+    ))]);
+    let grabbed = ui
+        .into_messages()
+        .filter(|message| matches!(message, crate::app::Message::Call(Event::Grab)))
+        .count();
+    assert_eq!(grabbed, 1, "the press goes to the corner, zoomed too");
+
+    app.video.zoom_to("preview-bob", 1.0, (0.0, 0.0));
+    let _ = crate::call::stage::frames_found(&mut app, None);
+    assert_eq!(
+        feed.size_for(1280, 720),
+        Some(small),
+        "back at the corner's size"
+    );
+}
+
 /// Someone without a camera has their tile in the colour their avatar
 /// makes as a whole, as Discord's Phoenix client draws it, worked out once
 /// and kept with the avatar's picture; the theme's ground before it comes.

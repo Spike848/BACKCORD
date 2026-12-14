@@ -261,12 +261,14 @@ pub fn corner_view(app: &App) -> Option<Element<'_, Message>> {
         RADIUS as u32,
         backcord_iced_kit::theme::rgb(app.theme_solid.chat),
     ));
-    let content = crate::call::stage::frame(app, &key, corners, false).unwrap_or_else(|| {
-        container(text(status).size(14).color(NOTE).align_x(Alignment::Center))
-            .padding([0, 16])
-            .center(Length::Fill)
-            .into()
-    });
+    // A press on it opens the call, or moves it, zoomed or not.
+    let content =
+        crate::call::stage::frame_with(app, &key, corners, false, false).unwrap_or_else(|| {
+            container(text(status).size(14).color(NOTE).align_x(Alignment::Center))
+                .padding([0, 16])
+                .center(Length::Fill)
+                .into()
+        });
     let at = placed(app);
     let (width, height) = (at.width, at.height);
     let mut base = stack![content].width(width).height(height);
