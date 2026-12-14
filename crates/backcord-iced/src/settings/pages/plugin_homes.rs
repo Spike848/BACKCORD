@@ -1,6 +1,7 @@
 //! Where plugin cards show besides Plugins' search: those about another
 //! page's subject are on that page, under its own Plugins heading (Themes,
-//! Voice & Video, Notifications and Security), and the tools on Tools.
+//! Messages, Voice & Video, Notifications, Privacy & Safety, Security and
+//! Advanced), and the tools on Tools.
 //! Plugins keeps the rest, and its search still finds every card. Each card
 //! is known by its switch's preference without what it sets
 //! (`sysplus_safe::key`), the same in every language.
@@ -63,6 +64,22 @@ const APPEARANCE: &[&str] = &[
     "Mr3(On(Messenger, ))",
     // Retro Discord
     "Mr3(On(Retro, ))",
+    // Server Labels
+    "Mp3(On(ServerLabels, ))",
+    // Clean Channel Names
+    "Tweak(On(CleanChannelNames, ))",
+    // Channel Badges
+    "Tweak(On(ChannelBadges, ))",
+    // No Role Headers
+    "Tweak(On(NoRoleHeaders, ))",
+    // Member Count
+    "Tweak(On(MemberCount, ))",
+    // Unread Count Badge
+    "UnreadCountBadge()",
+    // Message Peek
+    "MessagePeek()",
+    // Platform Indicators
+    "PlatformIndicators()",
 ];
 
 const VOICE: &[&str] = &[
@@ -158,6 +175,14 @@ const VOICE: &[&str] = &[
     "Risky(On(RecentBan, ))",
     // Share Ban Permission
     "Risky(On(ShareBan, ))",
+    // Microphone Bitrate
+    "MicBitrateOn()",
+    // Silent Calls
+    "SilentCalls()",
+    // Anti Group Call
+    "AntiGroupCall()",
+    // Rejoin Voice
+    "RejoinVoice()",
 ];
 
 const NOTIFICATIONS: &[&str] = &[
@@ -191,6 +216,8 @@ const NOTIFICATIONS: &[&str] = &[
     "Mq7(On(PlaceSounds, ))",
     // Status Alerts
     "LocalEdit(StatusOn())",
+    // No Pending Count
+    "Tweak(On(NoPendingCount, ))",
 ];
 
 const SECURITY: &[&str] = &[
@@ -220,6 +247,127 @@ const SECURITY: &[&str] = &[
     "Mq11(On(VlessTunnel, ))",
     // Secret Guard
     "Sendguard(Flip(SecretGuard, ))",
+];
+
+const MESSAGES: &[&str] = &[
+    // Custom Timestamps
+    "UiTweak(CustomTimestamps, )",
+    // Don't Round My Timestamps
+    "Tc(FloorRelative, )",
+    // No Edited Timestamp
+    "Tc(NoEdited, )",
+    // More Jumbo Emoji
+    "Tc(MoreJumbo, )",
+    // Sticker Size
+    "Mp1(Flip(StickerSize, ))",
+    // Emoji Packs
+    "Look(On(EmojiPacks, ))",
+    // No Mosaic
+    "NoMosaic()",
+    // Show All Message Buttons
+    "Tc(AllMessageButtons, )",
+    // Sort Reactions
+    "Tc(SortReactions, )",
+    // Show Roles in Chat
+    "RolesInChat()",
+    // Role Colors Everywhere
+    "RoleColorsEverywhere()",
+    // Pin Icon
+    "Tc(PinIcon, )",
+    // Hide Embed Links
+    "Mp1(Flip(HideEmbedLinks, ))",
+    // Play videos in messages
+    "WebVideos()",
+    // Better Backreading
+    "Mp5(On(Backread, ))",
+    // Remember Reading Position
+    "Mq2(On(ReadingPlace, ))",
+    // Auto Jump to Message
+    "ServerPlugins(Setting(AutoJumpToMessage, ))",
+    // Compose Mode
+    "ComposePlus(Flip(ComposeMode, ))",
+    // Compact Compose
+    "Tweak(On(CompactCompose, ))",
+    // Reply Ping Control
+    "Composing(ReplyPings())",
+    // Split Long Messages
+    "SplitLongMessages()",
+    // Long Messages as Files
+    "LongAsFile()",
+    // Undo Send
+    "Sendguard(Flip(UndoSend, ))",
+    // Confirm Mass Mentions
+    "Sendguard(Flip(ConfirmMentions, ))",
+    // Double Send Guard
+    "Mp1(Flip(DoubleSend, ))",
+    // Wrong Channel Guard
+    "Mp1(Flip(WrongChannel, ))",
+    // Scheduled Messages
+    "Composing(Scheduled())",
+    // Send Timestamps
+    "QuickTools(SendTimestamps())",
+    // Silent Message Toggle
+    "Composing(SilentToggle())",
+    // Better Upload Button
+    "ComposePlus(Flip(BetterUpload, ))",
+    // Auto-Spoiler Uploads
+    "Mp1(Flip(AutoSpoiler, ))",
+    // No Server Emojis
+    "ComposePlus(Flip(NoServerEmoji, ))",
+    // Better GIF Picker
+    "ComposePlus(Flip(GifFavorites, ))",
+    // GIF Provider
+    "Mq1(On(GifProvider, ))",
+    // Embedded URLs
+    "EmbeddedUrls()",
+    // Original Images
+    "OriginalImages()",
+    // Compress Large Files
+    "ShrinkFiles()",
+    // Fix File Extensions
+    "FixFileExtensions()",
+    // Save All Attachments
+    "SaveAllAttachments()",
+    // View Icons
+    "ViewIcons()",
+    // Copy File Contents
+    "CopyFileContents()",
+    // PDF Preview
+    "PdfPreview()",
+    // Office Preview
+    "OfficePreview()",
+    // ZIP Preview
+    "ZipPreview()",
+    // Save Tenor GIFs as GIFs
+    "Mp1(Flip(TenorGif, ))",
+    // Invidious Embeds
+    "Mp5(On(Invidious, ))",
+    // Open in App
+    "OpenInApp()",
+];
+
+const PRIVACY: &[&str] = &[
+    // Silent Typing
+    "ShareTyping()",
+    // Freeze Presence
+    "Look(On(FreezePresence, ))",
+    // No RPC
+    "UiTweak(NoRpc, )",
+    // Blur NSFW
+    "BlurNsfw()",
+    // Link Check
+    "LinkCheck()",
+];
+
+const ADVANCED: &[&str] = &[
+    // Skip Confirmations
+    "Mp2(On(SkipConfirmations, ))",
+    // Confirm First
+    "Mp2(On(ConfirmFirst, ))",
+    // Context Menu Select Fix
+    "ServerPlugins(Setting(ContextMenuSelectFix, ))",
+    // Custom Idle
+    "UiTweak(CustomIdle, )",
 ];
 
 const TOOLS: &[&str] = &[
@@ -300,11 +448,14 @@ const TOOLS: &[&str] = &[
 ];
 
 /// The pages that show plugin cards of their own.
-pub const PAGES: [Section; 5] = [
+pub const PAGES: [Section; 8] = [
     Section::Appearance,
+    Section::Messages,
     Section::Voice,
     Section::Notifications,
+    Section::Privacy,
     Section::Security,
+    Section::Advanced,
     Section::Tools,
 ];
 
@@ -314,8 +465,11 @@ pub fn home(flip: &Pref) -> Option<Section> {
     [
         (Section::Appearance, APPEARANCE),
         (Section::Voice, VOICE),
+        (Section::Messages, MESSAGES),
         (Section::Notifications, NOTIFICATIONS),
+        (Section::Privacy, PRIVACY),
         (Section::Security, SECURITY),
+        (Section::Advanced, ADVANCED),
         (Section::Tools, TOOLS),
     ]
     .into_iter()

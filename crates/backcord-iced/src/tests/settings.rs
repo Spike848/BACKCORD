@@ -3562,8 +3562,11 @@ fn plugins_about_a_page_show_on_it_and_plugins_search_still_finds_them() {
     for (section, card) in [
         (Section::Appearance, "Window Material"),
         (Section::Voice, "Force Mono"),
+        (Section::Messages, "Undo Send"),
         (Section::Notifications, "Quiet Hours"),
+        (Section::Privacy, "Silent Typing"),
         (Section::Security, "Secret Guard"),
+        (Section::Advanced, "Skip Confirmations"),
         (Section::Tools, "World Clock"),
     ] {
         {

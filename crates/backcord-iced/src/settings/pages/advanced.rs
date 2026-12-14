@@ -75,6 +75,7 @@ impl<'a> Page<'a> {
                 .color(theme.faint)
                 .into(),
         ]);
+        parts.extend(self.homed_plugins(crate::settings::Section::Advanced));
         form::page(parts)
     }
 

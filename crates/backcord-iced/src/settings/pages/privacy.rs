@@ -274,6 +274,7 @@ impl<'a> Page<'a> {
             move |index| change(PrivacyChange::Profile(profiles[index])),
         ));
         parts.extend(self.data_usage_parts());
+        parts.extend(self.homed_plugins(crate::settings::Section::Privacy));
         form::page(parts)
     }
 

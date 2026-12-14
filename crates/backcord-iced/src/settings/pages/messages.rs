@@ -68,7 +68,7 @@ impl<'a> Page<'a> {
             .iter()
             .position(|kind| *kind == prefs.animate)
             .unwrap_or(0);
-        form::page([
+        let mut parts = vec![
             form::title(theme, backcord_iced_kit::i18n::tr("Messages")),
             preview.into(),
             form::group([
@@ -223,7 +223,9 @@ impl<'a> Page<'a> {
                 prefs.strip_tracking.unwrap_or(true),
                 Pref::StripTracking,
             ),
-        ])
+        ];
+        parts.extend(self.homed_plugins(crate::settings::Section::Messages));
+        form::page(parts)
     }
 
     /// The languages the spellcheck checks, each a switch, while it's on.
