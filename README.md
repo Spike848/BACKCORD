@@ -68,7 +68,7 @@ Discord non vuole che tu faccia, e si accendono con un clic da **Impostazioni �
   camera virtuale, bitrate a piacere, scrittura finta e invisibile, azioni di massa…
 - **Plug-in tuoi**: carica plug-in in Luau scritti da te o da altri.
 
-## 🧰 Tutte le funzioni (624)
+## 🧰 Tutte le funzioni (633)
 
 Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 
@@ -87,6 +87,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Messaggi** | Ctrl + clic sui messaggi: inoltrali insieme, copia testi o link, elimina i tuoi o tutti quelli che puoi gestire. |
 | **Cancella tutto** | Dal menu di un server o di una DM cancella uno alla volta tutti i messaggi che hai mandato lì, con conteggio e pulsante per fermarti. |
 | **Trascina in vocale** | Trascina una persona da un canale vocale all'altro. |
+| **Azioni di massa affidabili** | Eliminare, spostare o modificare insieme messaggi o membri selezionati va avanti un passo alla volta: aspetta i limiti di Discord, riprova errori del server e connessioni cadute, con avanzamento, Ferma e il conteggio finale; con un bot elimina a centinaia. |
 
 </details>
 
@@ -178,6 +179,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Evoca sgherri** | Un pulsante nelle chiamate, accanto alla soundboard: fino a 20 tuoi account salvati entrano nel tuo canale vocale, anche in un server dove non sono ancora, con il suo invito; premendolo di nuovo se ne vanno. Con il clic destro scegli chi viene, se resta quando esci, se mostra una cam finta o va in diretta, e li dividi in tutti i canali vocali del server (Colonizzazione) o li richiami da te. Spento di default. |
 | **Profili degli sgherri** | Il clic destro su uno sgherro nel menu del pulsante ne modifica il profilo: nome visualizzato, nickname nel server della chiamata, bio, pronomi, avatar e tag del server, ognuno scritto con il suo accesso salvato, o tutto a caso. |
 | **Identità casuale** | Il pulsante in incognito accanto ad Aiuto, nella barra del titolo, rifà il tuo profilo a caso a ogni pressione: nome visualizzato, avatar disegnato da BACKCORD (di nessun altro), bio, pronomi e colore del banner. Con la password cambia anche lo username, con uno libero in stile gamer. |
+| **Reazioni degli sgherri** | Con Evoca sgherri acceso, dal menu di un messaggio ogni sgherro aggiunge tutte le reazioni del messaggio, anche le emoji di altri server, una alla volta con una pausa, o le toglie. Se uno resta fuori dalla chiamata l'avviso dice chi e perché: canale pieno, niente permesso, non nel server o nessuna risposta. |
 
 </details>
 
@@ -345,6 +347,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Ancora** | Torni da solo nel canale vocale della persona che scegli quando cambia canale, al massimo ogni 3 secondi. Spento di default. |
 | **Rivendicazione automatica** | Quando il proprietario del tuo canale vocale personale se ne va, invia da solo il comando per rivendicarlo. Spento di default. |
 | **Ban recente** | Alt+Z banna e Alt+S espelle l'ultima persona entrata nel canale vocale di cui sei proprietario. Spento di default. |
+| **Camera come Discord** | La tua camera va almeno alla qualità di Discord: 720p a 30 fotogrammi fluidi, con il bitrate che segue la rete; Go Live parte subito nitido e le camere che ricevi hanno i loro colori giusti. |
 
 </details>
 
@@ -617,6 +620,8 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Emote di Twitch** | Mostra le emote di 7TV, BetterTTV e FrankerFaceZ come immagini dove un messaggio ne nomina una, per esempio KEKW, e le propone quando scrivi :nome e nel selettore emoji. |
 | **Filtro testo zalgo** | Attenua il testo "glitch" con decine di accenti sovrapposti a ogni lettera, che invade gli altri messaggi. |
 | **Anteprima pagina** | Aggiunge Anteprima pagina sotto i link e i file HTML di un messaggio: titolo, immagine, descrizione e primi paragrafi della pagina in una scheda, letti senza cookie e senza mai eseguirne gli script. |
+| **Date in italiano** | Con l'interfaccia in italiano, giorni e mesi nel suggerimento dell'ora di un messaggio e nei timestamp di Discord sono scritti in italiano. |
+| **Super reazioni** | Le super reazioni hanno una cornice arcobaleno che scorre (ferma con le animazioni spente) e il conteggio nel colore del testo del tema. |
 
 </details>
 
@@ -653,6 +658,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Modifiche locali** | Aggiunge "Modifica in locale…" ai menu di server, canali e categorie: nome, icona, banner, colore ed emoji a tua scelta, mostrati al posto di quelli di Discord solo su questo PC. |
 | **Hub del server** | Hub del server nel menu di un server: la sua descrizione, i membri online, e la classifica e i giochi popolari del suo hub, se ne ha uno. |
 | **Nomi dei server** | Mostra il nome di ogni server accanto alla sua icona nella lista dei server, che si allarga per farli stare. |
+| **Lista canali dove l'avevi lasciata** | Ogni server, i messaggi diretti e i Preferiti ricordano fin dove avevi scorso la lista dei canali: tornandoci non riparti dall'alto. |
 
 </details>
 
@@ -766,6 +772,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Anteprime musicali** | Sotto un messaggio con un link Spotify, Apple Music, Deezer o Tidal, Riproduci anteprima fa sentire qui i 30 secondi di anteprima del brano. |
 | **Salva GIF Tenor come GIF** | gif invece del video che Discord riproduce. |
 | **Blocco pubblicità YouTube** | Toglie la pubblicità dal player di YouTube nei messaggi e in Watch Together, e riproduce su Invidious, oppure nel browser, un video che YouTube non lascia riprodurre su altri siti. |
+| **Nome dell'immagine** | Il nome del file di un'immagine compare nel suo angolo in basso a sinistra solo mentre ci passi sopra, senza coprire mai la casella di scrittura. |
 
 </details>
 
@@ -838,6 +845,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Salvataggio automatico dei file** | I file ricevuti in DM e gruppi mentre la chat è caricata vengono salvati da soli, in una cartella per persona. |
 | **Ponte tra canali** | Copia ogni messaggio e file dei canali che scegli in un altro canale, tramite un webhook di Discord, con nome e avatar di ogni autore. |
 | **Riscatto automatico dei regali** | Riscatta da solo, subito, ogni link regalo che arriva in una chat, e può avvisare un webhook di ogni regalo ottenuto. |
+| **Solo media e Solo testo** | Puliscono ogni tanto una chat che scegli: uno elimina i messaggi di solo testo, l'altro quelli con media; solo i tuoi, a meno che Gestisci messaggi non permetta anche quelli degli altri. Spenti di default. |
 
 </details>
 
@@ -872,7 +880,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Convertitore di unità** | Aggiunge Converti unità al menu di un messaggio con delle misure: da metrico a imperiale e viceversa (km, mi, kg, lb, °C, °F, cm, in, ft, m, l, gal). |
 | **Cerca selezione** | Con del testo selezionato in un messaggio, il menu offre di cercarlo sul web col motore scelto, su Wikipedia o nel dizionario. |
 | **Plugin preferiti** | Una stella sulla scheda di ogni plugin: i plugin con la stella compaiono per primi, sotto Preferiti. |
-| **Plug-in accesi di default** | 31 plug-in di uso quotidiano partono già accesi: anteprime PDF, ZIP e Office, immagini originali, controllo link, link truffa, file sospetti, guardia dei segreti, posizione di lettura e altri. Chi li ha spenti a mano li tiene spenti. |
+| **Plug-in accesi di default** | 61 plug-in di uso quotidiano partono già accesi: anteprime PDF, ZIP e Office, immagini originali, controllo link, link truffa, file sospetti, guardia dei segreti, posizione di lettura e altri. Chi li ha spenti a mano li tiene spenti. |
 | **Plug-in nelle pagine giuste** | Le schede dei plug-in stanno nelle loro pagine delle impostazioni: Temi, Voce e video, Notifiche, Sicurezza e la nuova pagina Strumenti. Plugin tiene il resto, e la sua ricerca li trova tutti. |
 | **Scorciatoia plugin** | Aggiunge Plug-in al menu del tuo account (un clic sul tuo avatar in basso a sinistra): apre questa pagina. |
 | **Modalità provvisoria** | Riavvia con tutti i plugin spenti e trova quello che dà problemi spegnendone metà alla volta. |
@@ -900,6 +908,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Portale sviluppatori** | Gestisce le tue applicazioni, i loro bot e i tuoi team come il portale sviluppatori di Discord: crea, rinomina, sposta ed elimina applicazioni, rinomina un bot o reimpostane il token, crea team e invita membri. |
 | **Pagina Performance** | Una pagina delle Impostazioni con GPU, Game Mode e memoria, le immagini animate, gli effetti ridisegnati a ogni fotogramma e un interruttore che spegne tutte le sfocature. |
 | **Aggiornamenti nightly** | Propone anche le build nightly, fatte dal codice più recente: hanno per prime le novità e sono meno collaudate. Spento di default. |
+| **Plug-in nelle loro pagine** | 69 plug-in che sono solo preferenze stanno nella pagina delle Impostazioni dove li cercheresti: Messaggi, Temi, Voce e video, Notifiche, Privacy e sicurezza, Avanzate. La ricerca dei Plug-in li trova ancora. |
 
 </details>
 

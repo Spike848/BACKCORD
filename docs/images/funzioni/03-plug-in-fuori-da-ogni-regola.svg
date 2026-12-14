@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="5402" viewBox="0 0 1200 5402">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="5526" viewBox="0 0 1200 5526">
 <defs>
   <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
     <stop offset="0" stop-color="#8f0710"/>
@@ -32,7 +32,7 @@
     <circle cx="4" cy="8" r="1" fill="#ff6a24" opacity=".14"/>
     <circle cx="27" cy="29" r=".8" fill="#ffb34a" opacity=".12"/>
   </pattern>
-  <clipPath id="clip"><rect x="10" y="10" width="1180" height="5382" rx="20"/></clipPath>
+  <clipPath id="clip"><rect x="10" y="10" width="1180" height="5506" rx="20"/></clipPath>
   <style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.h{font-size:30px;font-weight:800;fill:#fff;letter-spacing:1px}.c{font-size:18px;font-weight:700;fill:#ffe3c8}.th{font-size:14px;font-weight:700;fill:#ff9a6a;letter-spacing:2px}.n{font-size:19px;font-weight:700;fill:#ff5a3c}.d{font-size:17px;fill:#ece4e1}</style>
 </defs>
 
@@ -40,18 +40,18 @@
 <g opacity=".65" filter="url(#glow)">
   <path d="M0 180 C35 130 12 95 58 45 C54 115 102 117 87 180 C127 130 116 84 158 20 C157 100 195 118 177 180Z" fill="url(#flame)"/>
   <path d="M1040 180 C1082 120 1050 86 1104 22 C1097 108 1150 119 1133 180 C1170 130 1168 82 1200 48 L1200 200Z" fill="url(#flame)"/>
-  <path d="M0 5402 C35 5337 15 5297 65 5252 C57 5327 105 5339 88 5402Z" fill="url(#flame)"/>
-  <path d="M1110 5402 C1148 5332 1120 5297 1175 5245 C1166 5327 1200 5341 1200 5402Z" fill="url(#flame)"/>
+  <path d="M0 5526 C35 5461 15 5421 65 5376 C57 5451 105 5463 88 5526Z" fill="url(#flame)"/>
+  <path d="M1110 5526 C1148 5456 1120 5421 1175 5369 C1166 5451 1200 5465 1200 5526Z" fill="url(#flame)"/>
 </g>
 </g>
 
 <g clip-path="url(#clip)">
-  <rect x="10" y="10" width="1180" height="5382" rx="20" fill="#0b090a"/>
+  <rect x="10" y="10" width="1180" height="5506" rx="20" fill="#0b090a"/>
   <rect x="10" y="10" width="1180" height="76" fill="url(#header)"/>
-  <rect x="10" y="10" width="1180" height="5382" fill="url(#grain)" opacity=".7"/>
+  <rect x="10" y="10" width="1180" height="5506" fill="url(#grain)" opacity=".7"/>
   <path d="M34 28 H1165" stroke="#ffb15c" stroke-opacity=".28" stroke-width="1"/>
   <path d="M34 68 H1165" stroke="#ffb15c" stroke-opacity=".25" stroke-width="1"/>
-  <text x="40" y="59" class="h" filter="url(#soft)">PLUG-IN FUORI DA OGNI REGOLA</text><text x="1160" y="57" class="c" text-anchor="end">60 funzioni</text>
+  <text x="40" y="59" class="h" filter="url(#soft)">PLUG-IN FUORI DA OGNI REGOLA</text><text x="1160" y="57" class="c" text-anchor="end">61 funzioni</text>
   <rect x="12" y="86" width="1176" height="46" fill="#19090b"/>
   <text x="52" y="115" class="th">FUNZIONE</text><text x="362" y="115" class="th">COSA FA</text>
   <rect x="12" y="132" width="1176" height="101" fill="#100d0e"/>
@@ -172,12 +172,14 @@
   <text x="52" y="5048" class="n">Evoca sgherri</text><text x="362" y="5048" class="d">Un pulsante nelle chiamate, accanto alla soundboard: fino a 20 tuoi account salvati</text><text x="362" y="5071" class="d">entrano nel tuo canale vocale, anche in un server dove non sono ancora, con il suo</text><text x="362" y="5094" class="d">invito; premendolo di nuovo se ne vanno. Con il clic destro scegli chi viene, se resta</text><text x="362" y="5117" class="d">quando esci, se mostra una cam finta o va in diretta, e li dividi in tutti i canali</text><text x="362" y="5140" class="d">vocali del server (Colonizzazione) o li richiami da te. Spento di default.</text>
   <rect x="12" y="5162" width="1176" height="101" fill="#100d0e"/>
   <text x="52" y="5195" class="n">Profili degli sgherri</text><text x="362" y="5195" class="d">Il clic destro su uno sgherro nel menu del pulsante ne modifica il profilo: nome</text><text x="362" y="5218" class="d">visualizzato, nickname nel server della chiamata, bio, pronomi, avatar e tag del</text><text x="362" y="5241" class="d">server, ognuno scritto con il suo accesso salvato, o tutto a caso.</text>
-  <rect x="12" y="5263" width="1176" height="127" fill="#171112"/>
+  <rect x="12" y="5263" width="1176" height="124" fill="#171112"/>
   <text x="52" y="5296" class="n">Identità casuale</text><text x="362" y="5296" class="d">Il pulsante in incognito accanto ad Aiuto, nella barra del titolo, rifà il tuo profilo</text><text x="362" y="5319" class="d">a caso a ogni pressione: nome visualizzato, avatar disegnato da BACKCORD (di nessun</text><text x="362" y="5342" class="d">altro), bio, pronomi e colore del banner. Con la password cambia anche lo username,</text><text x="362" y="5365" class="d">con uno libero in stile gamer.</text>
-  <path d="M340 86 V5392" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
+  <rect x="12" y="5387" width="1176" height="127" fill="#100d0e"/>
+  <text x="52" y="5420" class="n">Reazioni degli sgherri</text><text x="362" y="5420" class="d">Con Evoca sgherri acceso, dal menu di un messaggio ogni sgherro aggiunge tutte le</text><text x="362" y="5443" class="d">reazioni del messaggio, anche le emoji di altri server, una alla volta con una pausa,</text><text x="362" y="5466" class="d">o le toglie. Se uno resta fuori dalla chiamata l'avviso dice chi e perché: canale</text><text x="362" y="5489" class="d">pieno, niente permesso, non nel server o nessuna risposta.</text>
+  <path d="M340 86 V5516" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
   <path d="M12 132 H1188" stroke="#b52a1c" stroke-opacity=".45"/>
   <g stroke="#64201b" stroke-opacity=".35" stroke-width="1">
-    <path d="M12 233 H1188 M12 311 H1188 M12 389 H1188 M12 467 H1188 M12 545 H1188 M12 623 H1188 M12 701 H1188 M12 779 H1188 M12 857 H1188 M12 935 H1188 M12 1013 H1188 M12 1091 H1188 M12 1215 H1188 M12 1293 H1188 M12 1394 H1188 M12 1472 H1188 M12 1550 H1188 M12 1651 H1188 M12 1729 H1188 M12 1807 H1188 M12 1885 H1188 M12 1963 H1188 M12 2041 H1188 M12 2119 H1188 M12 2197 H1188 M12 2275 H1188 M12 2353 H1188 M12 2431 H1188 M12 2532 H1188 M12 2610 H1188 M12 2711 H1188 M12 2789 H1188 M12 2867 H1188 M12 2968 H1188 M12 3046 H1188 M12 3124 H1188 M12 3202 H1188 M12 3303 H1188 M12 3381 H1188 M12 3459 H1188 M12 3537 H1188 M12 3615 H1188 M12 3693 H1188 M12 3771 H1188 M12 3849 H1188 M12 3973 H1188 M12 4051 H1188 M12 4175 H1188 M12 4253 H1188 M12 4331 H1188 M12 4409 H1188 M12 4487 H1188 M12 4588 H1188 M12 4666 H1188 M12 4744 H1188 M12 4891 H1188 M12 5015 H1188 M12 5162 H1188 M12 5263 H1188"/>
+    <path d="M12 233 H1188 M12 311 H1188 M12 389 H1188 M12 467 H1188 M12 545 H1188 M12 623 H1188 M12 701 H1188 M12 779 H1188 M12 857 H1188 M12 935 H1188 M12 1013 H1188 M12 1091 H1188 M12 1215 H1188 M12 1293 H1188 M12 1394 H1188 M12 1472 H1188 M12 1550 H1188 M12 1651 H1188 M12 1729 H1188 M12 1807 H1188 M12 1885 H1188 M12 1963 H1188 M12 2041 H1188 M12 2119 H1188 M12 2197 H1188 M12 2275 H1188 M12 2353 H1188 M12 2431 H1188 M12 2532 H1188 M12 2610 H1188 M12 2711 H1188 M12 2789 H1188 M12 2867 H1188 M12 2968 H1188 M12 3046 H1188 M12 3124 H1188 M12 3202 H1188 M12 3303 H1188 M12 3381 H1188 M12 3459 H1188 M12 3537 H1188 M12 3615 H1188 M12 3693 H1188 M12 3771 H1188 M12 3849 H1188 M12 3973 H1188 M12 4051 H1188 M12 4175 H1188 M12 4253 H1188 M12 4331 H1188 M12 4409 H1188 M12 4487 H1188 M12 4588 H1188 M12 4666 H1188 M12 4744 H1188 M12 4891 H1188 M12 5015 H1188 M12 5162 H1188 M12 5263 H1188 M12 5387 H1188"/>
   </g>
   <g fill="url(#gold)" opacity=".85" filter="url(#glow)">
     <path d="M31 159 l5 -8 l5 8 l-5 8Z"/>
@@ -240,16 +242,17 @@
     <path d="M31 5042 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 5189 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 5290 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 5414 l5 -8 l5 8 l-5 8Z"/>
   </g>
-  <path d="M0 5391 C160 5367 220 5407 365 5387 S620 5367 770 5390 S1030 5412 1200 5377" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
+  <path d="M0 5515 C160 5491 220 5531 365 5511 S620 5491 770 5514 S1030 5536 1200 5501" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
 </g>
 
-<rect x="10" y="10" width="1180" height="5382" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
-<rect x="10" y="10" width="1180" height="5382" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
-<rect x="17" y="17" width="1166" height="5368" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
+<rect x="10" y="10" width="1180" height="5506" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
+<rect x="10" y="10" width="1180" height="5506" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
+<rect x="17" y="17" width="1166" height="5492" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
 
 <g fill="#ffb33f" filter="url(#glow)">
   <circle cx="27" cy="27" r="2.5"/><circle cx="1173" cy="27" r="2.5"/>
-  <circle cx="27" cy="5375" r="2.5"/><circle cx="1173" cy="5375" r="2.5"/>
+  <circle cx="27" cy="5499" r="2.5"/><circle cx="1173" cy="5499" r="2.5"/>
 </g>
 </svg>
