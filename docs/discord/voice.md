@@ -549,7 +549,11 @@ buffer, and packets waiting for it were timed late. Both told the server
 of a congested downlink exactly when movement needed more bitrate. A gap
 in a camera's numbering is asked for again (NACK) when the packet after it
 arrives, not at the next 20 ms tick; the frame waits for the resend up to
-300 ms and is never decoded with a hole. Each camera's 5-second report,
+300 ms and is never decoded with a hole. With the round trip the voice
+gateway's heartbeats measure, a packet still missing is asked for again a
+round trip and a half (and 10 ms) after, at least 30 ms and at most 80 ms
+apart, up to six times: near Discord's servers a resend lost too still
+comes in time, and the picture doesn't freeze waiting for a keyframe. Each camera's 5-second report,
 with its kbit/s and largest frame, is logged at the info level when
 packets went missing or were dropped, and the decoding thread logs a frame
 that took longer than 33 ms.

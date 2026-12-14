@@ -733,6 +733,7 @@ impl Media {
                         if let Some((op, data)) = handled {
                             if op == 6 && let Some(round_trip) = Connection::acked(&data) {
                                 self.stats.ping(round_trip);
+                                self.watching.round_trip(round_trip);
                             }
                             self.learn(op, &data);
                             if self.watching.learn(op, &data) {

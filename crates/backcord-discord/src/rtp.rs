@@ -1431,6 +1431,13 @@ impl Held {
 const GIVE_UP: std::time::Duration = std::time::Duration::from_millis(300);
 const ASK_AGAIN: std::time::Duration = std::time::Duration::from_millis(80);
 const ASKS: u32 = 3;
+/// With the round trip known, a missing packet is asked for again once a
+/// resend had time to come (a round trip and a half, and 10 ms), at least
+/// this far apart, and as often as fits before [`GIVE_UP`]: near Discord's
+/// servers, five asks rather than three, so a resend lost too still comes
+/// in time, and the picture doesn't freeze until a keyframe.
+const ASK_AGAIN_LEAST: std::time::Duration = std::time::Duration::from_millis(30);
+const ASKS_MOST: u32 = 6;
 /// Packets held at most while one is missing, about a second at 9 Mbit/s.
 const HELD: usize = 1000;
 /// Missing packets waited for at most, and asked for at once: a sender
@@ -1455,6 +1462,8 @@ pub struct Reorder {
     received: u64,
     /// Packets in a row that came behind the ones handed on.
     behind: u32,
+    /// The connection's round trip, when known.
+    round_trip: Option<std::time::Duration>,
 }
 
 /// This many packets in a row behind, none in step between them, aren't
@@ -1505,7 +1514,10 @@ impl Reorder {
                 behind = next - sequence,
                 "a stream's numbering moved back: starting again from it"
             );
-            *self = Self::default();
+            *self = Self {
+                round_trip: self.round_trip,
+                ..Self::default()
+            };
             sequence = self.extend(packet.sequence);
             self.next = Some(sequence);
             self.first = Some(sequence);
@@ -1577,18 +1589,38 @@ impl Reorder {
         (ready, skipped)
     }
 
+    /// The connection's round trip, which paces asking again.
+    pub fn set_round_trip(&mut self, round_trip: std::time::Duration) {
+        self.round_trip = Some(round_trip);
+    }
+
+    /// How long after an ask a missing packet is asked for again, and how
+    /// many times at most.
+    fn asking(&self) -> (std::time::Duration, u32) {
+        match self.round_trip {
+            None => (ASK_AGAIN, ASKS),
+            Some(round_trip) => {
+                let again = (round_trip + round_trip / 2 + std::time::Duration::from_millis(10))
+                    .clamp(ASK_AGAIN_LEAST, ASK_AGAIN);
+                let fit = (GIVE_UP.as_millis() / again.as_millis().max(1)) as u32;
+                (again, fit.clamp(ASKS, ASKS_MOST))
+            }
+        }
+    }
+
     /// The missing packets to ask for now: newly missed ones, and those
     /// still missing a while after the last ask.
     pub fn to_ask(&mut self, now: std::time::Instant) -> Vec<u16> {
+        let (again, asks) = self.asking();
         let mut asking = vec![];
         for (&sequence, missing) in &mut self.missing {
             let due = missing
                 .asked
-                .is_none_or(|asked| now.duration_since(asked) >= ASK_AGAIN);
+                .is_none_or(|asked| now.duration_since(asked) >= again);
             if asking.len() >= MAX_ASKED {
                 break;
             }
-            if missing.asks < ASKS && due {
+            if missing.asks < asks && due {
                 missing.asked = Some(now);
                 missing.asks += 1;
                 asking.push(sequence as u16);
@@ -1747,6 +1779,41 @@ pub fn sender_reports(mut rtcp: &[u8]) -> Vec<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With a short round trip a missing packet is asked for again sooner
+    /// and more often before it's given up on; without one, as before.
+    #[test]
+    fn a_short_round_trip_asks_again_sooner_and_more_often() {
+        let held = |sequence: u16| Held {
+            payload_type: H264,
+            marker: false,
+            sequence,
+            timestamp: 0,
+            ssrc: 1,
+            payload: vec![0],
+            orientation: None,
+        };
+        let asks = |round_trip: Option<u64>| {
+            let mut reorder = Reorder::default();
+            if let Some(ms) = round_trip {
+                reorder.set_round_trip(std::time::Duration::from_millis(ms));
+            }
+            let start = std::time::Instant::now();
+            reorder.insert(held(1), start);
+            reorder.insert(held(3), start);
+            (0..300)
+                .step_by(10)
+                .filter(|&ms| {
+                    !reorder
+                        .to_ask(start + std::time::Duration::from_millis(ms))
+                        .is_empty()
+                })
+                .collect::<Vec<u64>>()
+        };
+        assert_eq!(asks(None), [0, 80, 160]);
+        assert_eq!(asks(Some(20)), [0, 40, 80, 120, 160, 200]);
+        assert_eq!(asks(Some(200)), [0, 80, 160], "never slower than before");
+    }
 
     #[test]
     fn a_numbering_that_moves_back_starts_again_rather_than_dropping_everything() {

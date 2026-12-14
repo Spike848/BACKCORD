@@ -595,6 +595,8 @@ pub(crate) struct Receiving {
     reported: Instant,
     /// When receiver reports about the cameras last went.
     receiver_reports: Instant,
+    /// The voice connection's round trip, as its heartbeats measure it.
+    round_trip: Option<std::time::Duration>,
 }
 
 /// How often a receiver report about each camera received goes, as
@@ -610,6 +612,7 @@ impl Receiving {
             keyframes: video.keyframes,
             reported: Instant::now(),
             receiver_reports: Instant::now(),
+            round_trip: None,
         }
     }
 
@@ -667,7 +670,13 @@ impl Receiving {
             Incoming {
                 user,
                 rtx: Some(rtx),
-                reorder: rtp::Reorder::default(),
+                reorder: {
+                    let mut reorder = rtp::Reorder::default();
+                    if let Some(round_trip) = self.round_trip {
+                        reorder.set_round_trip(round_trip);
+                    }
+                    reorder
+                },
                 assembler: None,
                 asked: Instant::now() - KEYFRAME_REQUESTS,
                 orientation: Orientation::default(),
@@ -826,6 +835,15 @@ impl Receiving {
             incoming.lost |= deliver(incoming, connection, &self.frames, now);
         }
         Ok(true)
+    }
+
+    /// The connection's round trip, which paces asking for missing packets
+    /// again.
+    pub fn round_trip(&mut self, round_trip: std::time::Duration) {
+        self.round_trip = Some(round_trip);
+        for incoming in self.incoming.values_mut() {
+            incoming.reorder.set_round_trip(round_trip);
+        }
     }
 
     /// Notes the cameras' sender reports in a decrypted compound RTCP
