@@ -199,8 +199,10 @@ fn cells<'a>(
             shot = iced::widget::hover(shot, favorite_star(ctx, message, at, &gif));
         }
         // Image Filename: the file's name, or a GIF's from its link, while
-        // the pointer rests on it.
-        if !covered && ctx.layout.prefs.image_filename.unwrap_or(true) {
+        // the pointer rests on it, inside the picture's bottom left corner:
+        // a tooltip under it would lie over the composer when the picture
+        // reaches the bottom of the list.
+        if pointed && !covered && ctx.layout.prefs.image_filename.unwrap_or(true) {
             let label = attachment
                 .gif
                 .as_ref()
@@ -212,9 +214,13 @@ fn cells<'a>(
                     .padding([4, 8])
                     .max_width(360)
                     .style(move |_| rounded(ground, 6));
-                shot = iced::widget::tooltip(shot, tip, iced::widget::tooltip::Position::Bottom)
-                    .gap(4)
-                    .into();
+                let corner = container(tip)
+                    .padding(PICTURE_INSET)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .align_x(iced::alignment::Horizontal::Left)
+                    .align_y(iced::alignment::Vertical::Bottom);
+                shot = iced::widget::hover(shot, corner);
             }
         }
         cells = cells.push(placed(shot, cell.x, cell.y));

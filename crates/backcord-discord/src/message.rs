@@ -3102,10 +3102,74 @@ pub fn timestamp(seconds: i64, style: Option<&str>) -> String {
     let format = *TIMESTAMP_FORMAT
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    timestamp_at(seconds, style, chrono::Local::now().timestamp(), format)
+    let italian = ITALIAN_DATES.load(std::sync::atomic::Ordering::Relaxed);
+    timestamp_in(
+        seconds,
+        style,
+        chrono::Local::now().timestamp(),
+        format,
+        italian,
+    )
 }
 
+/// Dates written in Italian, as Discord's client writes them in its
+/// Italian: `lunedì 14 dicembre 2026 19:08`.
+static ITALIAN_DATES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Writes the days' and months' names in Italian from now on, or in
+/// English; the UI sets it with its language.
+pub fn set_italian_dates(on: bool) {
+    ITALIAN_DATES.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(test)]
 fn timestamp_at(seconds: i64, style: Option<&str>, now: i64, format: TimestampFormat) -> String {
+    timestamp_in(seconds, style, now, format, false)
+}
+
+/// `pattern` with its days' and months' names written in Italian, for
+/// chrono, which knows only English's.
+fn in_italian(pattern: &str, at: &chrono::DateTime<chrono::Local>) -> String {
+    use chrono::Datelike;
+    const DAYS: [&str; 7] = [
+        "lunedì",
+        "martedì",
+        "mercoledì",
+        "giovedì",
+        "venerdì",
+        "sabato",
+        "domenica",
+    ];
+    const MONTHS: [&str; 12] = [
+        "gennaio",
+        "febbraio",
+        "marzo",
+        "aprile",
+        "maggio",
+        "giugno",
+        "luglio",
+        "agosto",
+        "settembre",
+        "ottobre",
+        "novembre",
+        "dicembre",
+    ];
+    let day = DAYS[at.weekday().num_days_from_monday() as usize];
+    let month = MONTHS[at.month0() as usize];
+    pattern
+        .replace("%A", day)
+        .replace("%a", &day[..3])
+        .replace("%B", month)
+        .replace("%b", &month[..3])
+}
+
+fn timestamp_in(
+    seconds: i64,
+    style: Option<&str>,
+    now: i64,
+    format: TimestampFormat,
+    italian: bool,
+) -> String {
     let at = local(seconds);
     // Discord's client writes them in moment's LT, LTS, L, LL, LLL and
     // LLLL, in the user's locale.
@@ -3124,11 +3188,18 @@ fn timestamp_at(seconds: i64, style: Option<&str>, now: i64, format: TimestampFo
         Some("T") => time_seconds.to_owned(),
         Some("d") => short_date.to_owned(),
         Some("D") => long_date.to_owned(),
+        // Italian has no comma after the day: `lunedì 14 dicembre`.
+        Some("F") if italian => format!("%A {long_date} {time}"),
         Some("F") => format!("%A, {long_date} {time}"),
         Some("s") => format!("{short_date} {time}"),
         Some("S") => format!("{short_date} {time_seconds}"),
         Some("R") => return relative(seconds - now),
         _ => format!("{long_date} {time}"),
+    };
+    let pattern = if italian {
+        in_italian(&pattern, &at)
+    } else {
+        pattern
     };
     at.format(&pattern).to_string()
 }
@@ -4966,6 +5037,29 @@ mod tests {
         names.learn_user(&json!({"id": "1", "public_flags": 0}));
         assert!(!names.is_official("1"));
         assert!(!names.is_official("2"));
+    }
+
+    #[test]
+    fn an_italian_date_names_its_day_and_month_in_italian() {
+        // Monday 14 December 2026, at noon UTC: the same day in any zone
+        // but the furthest.
+        let at = 1_797_249_600;
+        let day = local(at);
+        let shown = timestamp_in(at, Some("F"), at, TimestampFormat::DEFAULT, true);
+        let names = shown.split_whitespace().take(3).collect::<Vec<_>>();
+        if day.format("%-d").to_string() == "14" {
+            assert_eq!(names, ["lunedì", "14", "dicembre"], "{shown}");
+        }
+        assert!(!shown.contains(','), "no comma after the day: {shown}");
+        assert!(
+            timestamp_in(at, Some("D"), at, TimestampFormat::DEFAULT, true)
+                .ends_with("dicembre 2026")
+                || day.format("%-d").to_string() != "14"
+        );
+        assert!(
+            timestamp_at(at, Some("F"), at, TimestampFormat::DEFAULT)
+                .starts_with(&day.format("%A,").to_string())
+        );
     }
 
     #[test]

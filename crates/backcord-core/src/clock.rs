@@ -134,6 +134,15 @@ pub fn set_twelve_hour_clock(on: bool) {
     let _ = on;
 }
 
+/// Writes the days' and months' names in the `<t:…>` timestamps and a
+/// message's full date in Italian from now on, or in English.
+pub fn set_italian_dates(on: bool) {
+    #[cfg(feature = "discord")]
+    backcord_discord::message::set_italian_dates(on);
+    #[cfg(not(feature = "discord"))]
+    let _ = on;
+}
+
 /// The clock time of a Unix time, such as `14:05`.
 pub fn time(seconds: u64) -> String {
     time_on(seconds, false)

@@ -57,6 +57,7 @@ pub(super) fn choose(index: usize, cx: &mut Cx<'_>) {
     cx.layout.prefs.language = Some(chosen.code().to_owned());
     cx.keep("language", chosen.code());
     i18n::set_language(chosen);
+    backcord_core::clock::set_italian_dates(i18n::language() == Language::Italian);
     for shown in [Shown::Clock, Shown::Rows, Shown::Roster] {
         cx.request(Request::Changed(shown));
     }
