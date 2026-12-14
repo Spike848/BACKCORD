@@ -130,8 +130,8 @@ fn boxed(app: &mut App, area: iced::Rectangle, done: bool) -> Task<Message> {
         .boxing
         .get_or_insert_with(|| if control { picked } else { Vec::new() })
         .clone();
-    let offset = rail.scroll.offset;
-    let (top, bottom) = (area.y + offset, area.y + area.height + offset);
+    // The box is among the rail's rows, however far it's scrolled.
+    let (top, bottom) = (area.y, area.y + area.height);
     let mut at = 0.0;
     for (index, item) in rail.items.iter().enumerate() {
         let height = item.height(index);

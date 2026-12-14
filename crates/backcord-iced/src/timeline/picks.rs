@@ -60,7 +60,8 @@ pub fn toggle(app: &mut App, item: Arc<str>) {
     }
 }
 
-/// A box dragged over the channel's rows, `area` in the list's viewport:
+/// A box dragged over the channel's rows, `area` among what the list
+/// holds, however far it's scrolled:
 /// the messages it touches picked, with those picked before it when Ctrl
 /// was held as it started. Let go of, it's done.
 pub fn boxed(app: &mut App, area: iced::Rectangle, done: bool) {
@@ -76,11 +77,10 @@ pub fn boxed(app: &mut App, area: iced::Rectangle, done: bool) {
             }
         })
         .clone();
-    // The box among the rows: past where the view starts, less the room
-    // a short history is held down by.
+    // The box among the rows: less the room a short history is held down
+    // by.
     let lead = timeline.lead();
-    let shift = timeline.view_top() - lead;
-    let (top, bottom) = (area.y + shift, area.y + area.height + shift);
+    let (top, bottom) = (area.y - lead, area.y + area.height - lead);
     let mut picked = base;
     for (index, message) in timeline.messages.iter().enumerate() {
         let (Some(&at), Some(&height)) = (timeline.tops.get(index), timeline.heights.get(index))

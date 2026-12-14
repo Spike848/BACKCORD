@@ -247,7 +247,11 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   accent's edge, a second Ctrl and click letting it go. A box dragged from
   the list's blank space (a press no text, link or button takes), or over
   the rows with Ctrl held, picks every message it touches, as the sidebar's
-  box picks people; with Ctrl it adds to those picked. A right click on one
+  box picks people; with Ctrl it adds to those picked. Held near the list's
+  top or bottom edge, or past it, the pointer scrolls the list on, faster
+  the further it goes, and the box keeps its start on the row pressed, so
+  it picks messages that weren't in view (`widgets/marquee.rs`, for the
+  rail's and the sidebar's boxes too). A right click on one
   of two or more picked opens one menu for them all: how many, Copy text
   (each as "author: text", a line each), Copy Message Links, "Delete my
   messages (N)" (this account's own, of those it may delete), "Delete all

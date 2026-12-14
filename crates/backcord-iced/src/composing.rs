@@ -219,15 +219,17 @@ pub fn row_clicks<'a>(
     if !prefs.click_actions.unwrap_or(true) {
         return content;
     }
+    // Always round one's own rows, held or not: a row whose widgets
+    // changed as Backspace went down would be made anew, and the edit open
+    // in it would lose its focus and the key's repeats.
     let content: Element<'a, Message> = if prefs.click_delete.unwrap_or(true)
-        && ctx.lanes.timeline.delete_held
         && message.own
         && message.can_delete
         && !message.deleted
     {
         crate::widgets::CtrlPress::new(
             content,
-            true,
+            ctx.lanes.timeline.delete_held,
             Message::Composing(Event::DeleteRow(Arc::clone(item))),
             None,
         )

@@ -107,7 +107,8 @@ pub(crate) fn timeline<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         ctx.look.theme.accent,
         |area, done| Message::Timeline(Event::Boxed(area, done)),
     )
-    .forced(ctx.modifiers.control());
+    .forced(ctx.modifiers.control())
+    .held_down(true);
     let mut layers = stack![list].width(Length::Fill).height(Length::Fill);
     // What floats over the list, a card's video playing leaves out of its
     // web view (`web_video::cover`).

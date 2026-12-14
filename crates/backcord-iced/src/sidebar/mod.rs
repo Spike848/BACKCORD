@@ -228,9 +228,8 @@ fn boxed(app: &mut App, area: Rectangle, done: bool) -> Task<Message> {
         }
     });
     let (mut dms, mut people) = base.clone();
-    // The box in the list's scrolled content.
-    let offset = side.viewport().offset;
-    let (top, bottom) = (area.y + offset, area.y + area.height + offset);
+    // The box is in the list's scrolled content already.
+    let (top, bottom) = (area.y, area.y + area.height);
     let touches = |at: f32, height: f32| at < bottom && at + height > top;
     let home = state.navigation == backcord_core::application::Navigation::DirectMessages;
     let mut at = 0.0;
