@@ -2509,6 +2509,12 @@ pub enum Action {
         width: u32,
         height: u32,
     },
+    /// Ready an item's video attachment the pointer is on, so it plays at
+    /// once if pressed.
+    WarmVideo {
+        item: String,
+        index: usize,
+    },
     /// Control the video playing.
     Video(chat::VideoCommand),
     /// Play an item's voice message, or the sound file that's its
@@ -5338,6 +5344,7 @@ impl Application {
                 width,
                 height,
             } => self.play_video(item, index, (width, height)),
+            Action::WarmVideo { item, index } => self.warm_video(item, index),
             Action::Video(command) => {
                 if command == chat::VideoCommand::Stop {
                     self.state.video = None;

@@ -35,6 +35,16 @@ fn videos_play_in_the_open_room_until_it_closes() {
         height: 404,
     };
     assert!(app.dispatch(play(0)).is_empty(), "a file isn't a video");
+    // The pointer on a video readies it; on a file it does nothing.
+    let warm = |index| Action::WarmVideo {
+        item: "e:m".into(),
+        index,
+    };
+    assert!(app.dispatch(warm(0)).is_empty());
+    assert!(matches!(
+        app.dispatch(warm(1)).as_slice(),
+        [Effect::Backend(Command::WarmVideo { room, index: 1, .. })] if room == "dm"
+    ));
     assert!(matches!(
         app.dispatch(play(1)).as_slice(),
         [Effect::Backend(Command::PlayVideo { room, index: 1, width: 720, .. })] if room == "dm"

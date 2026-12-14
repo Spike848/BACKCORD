@@ -2477,6 +2477,24 @@ impl Worker {
         Ok((worker, frames, reports))
     }
 
+    /// Starts a worker for a video about to play, so it starts at once.
+    /// It blocks while the process starts: call it off the UI's thread.
+    pub fn warm() {
+        let Some(since) = SPARE.warm(|| {
+            worker_command()?
+                .spawn()
+                .context("could not start the stream worker")
+        }) else {
+            return;
+        };
+        let _ = std::thread::Builder::new()
+            .name("backcord-stream-spare".into())
+            .spawn(move || {
+                std::thread::sleep(SPARE_LIFE);
+                SPARE.expire(since);
+            });
+    }
+
     /// Tells a playing video worker what to do.
     pub fn tell(&mut self, control: &Control) -> Result<()> {
         self.control(control)
@@ -2587,32 +2605,29 @@ impl Worker {
     }
 
     fn spawn(job: &Job) -> Result<(Self, mpsc::UnboundedReceiver<Report>)> {
-        // Tests run from their own binary, so they name BACKCORD's.
-        let program = match std::env::var_os("BACKCORD_STREAM_WORKER") {
-            Some(program) => PathBuf::from(program),
-            None => running_backcord()?,
+        // A video takes the worker started for it while the pointer was on
+        // it; a share starts its own, with the window's settings.
+        let spare = matches!(job, Job::Play { .. })
+            .then(|| SPARE.take())
+            .flatten();
+        let mut child = match spare {
+            Some(child) => child,
+            None => {
+                let mut command = worker_command()?;
+                // Share to a Browser and Hide My Eyes, as the window has them.
+                if matches!(job, Job::Share { .. }) {
+                    if let Some(config) = crate::mr2_webshare::for_worker() {
+                        command.env(crate::mr2_webshare::ENV, config);
+                    }
+                    if crate::mr2_eyes::on() {
+                        command.env(crate::mr2_eyes::ENV, "1");
+                    }
+                }
+                command
+                    .spawn()
+                    .context("could not start the stream worker")?
+            }
         };
-        let mut command = Command::new(program);
-        command
-            .arg(ARGUMENT)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(crate::logging::for_worker());
-        if crate::picture::wakes_for_frames() {
-            command.env(FRAME_LINES, "1");
-        }
-        // Share to a Browser and Hide My Eyes, as the window has them.
-        if matches!(job, Job::Share { .. }) {
-            if let Some(config) = crate::mr2_webshare::for_worker() {
-                command.env(crate::mr2_webshare::ENV, config);
-            }
-            if crate::mr2_eyes::on() {
-                command.env(crate::mr2_eyes::ENV, "1");
-            }
-        }
-        let mut child = command
-            .spawn()
-            .context("could not start the stream worker")?;
         let mut stdin: Option<Box<dyn Write + Send>> = child
             .stdin
             .take()
@@ -2670,6 +2685,107 @@ impl Worker {
             receiver,
         ))
     }
+}
+
+/// A worker with no job yet: BACKCORD's file starting again took about
+/// 80 ms on Windows, a wait a video needn't have. It's started while the
+/// pointer is on a video's poster ([`Worker::warm`]), waits for its job
+/// line as any worker does, and goes after [`SPARE_LIFE`] unused.
+struct Spare {
+    worker: Mutex<Option<(Child, Instant)>>,
+}
+
+/// How long a spare worker waits for a video before it goes.
+const SPARE_LIFE: Duration = Duration::from_secs(60);
+
+static SPARE: Spare = Spare::new();
+
+impl Spare {
+    const fn new() -> Self {
+        Self {
+            worker: Mutex::new(None),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<(Child, Instant)>> {
+        self.worker
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Starts a worker with `start` unless one waits, fresh enough to
+    /// outlast the pointer resting on the poster; says when it started one.
+    fn warm(&self, start: impl FnOnce() -> Result<Child>) -> Option<Instant> {
+        let mut spare = self.lock();
+        if let Some((child, since)) = spare.as_mut()
+            && since.elapsed() < SPARE_LIFE / 2
+            && matches!(child.try_wait(), Ok(None))
+        {
+            return None;
+        }
+        let child = start()
+            .inspect_err(|error| {
+                tracing::debug!(error = format!("{error:#}"), "no spare stream worker");
+            })
+            .ok()?;
+        let since = Instant::now();
+        if let Some((old, _)) = spare.replace((child, since)) {
+            retire(old);
+        }
+        Some(since)
+    }
+
+    /// The worker waiting, if it still runs and isn't too old.
+    fn take(&self) -> Option<Child> {
+        let (mut child, since) = self.lock().take()?;
+        if since.elapsed() < SPARE_LIFE && matches!(child.try_wait(), Ok(None)) {
+            Some(child)
+        } else {
+            retire(child);
+            None
+        }
+    }
+
+    /// Lets the worker started at `since` go, if it still waits.
+    fn expire(&self, since: Instant) {
+        let mut spare = self.lock();
+        if spare.as_ref().is_some_and(|(_, started)| *started == since)
+            && let Some((child, _)) = spare.take()
+        {
+            retire(child);
+        }
+    }
+}
+
+/// Ends a worker that never had a job: its input closes, so it reads no
+/// job and ends; waiting on it, off the caller's thread, frees it.
+fn retire(mut child: Child) {
+    drop(child.stdin.take());
+    drop(child.stdout.take());
+    let _ = std::thread::Builder::new()
+        .name("backcord-stream-spare".into())
+        .spawn(move || {
+            let _ = child.wait();
+        });
+}
+
+/// A worker process, its input and reports piped, without its job.
+fn worker_command() -> Result<Command> {
+    // Tests run from their own binary, so they name BACKCORD's.
+    let program = match std::env::var_os("BACKCORD_STREAM_WORKER") {
+        Some(program) => PathBuf::from(program),
+        None => running_backcord()?,
+    };
+    let mut command = Command::new(program);
+    command
+        .arg(ARGUMENT)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(crate::logging::for_worker());
+    if crate::picture::wakes_for_frames() {
+        command.env(FRAME_LINES, "1");
+    }
+    Ok(command)
 }
 
 /// The BACKCORD that's running, to start as the worker. On Linux that's
@@ -2842,6 +2958,45 @@ impl Drop for Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A worker started while the pointer is on a video waits for its job,
+    /// is taken once, and one that ended or expired isn't.
+    #[cfg(unix)]
+    #[test]
+    fn a_spare_worker_waits_for_the_next_video() {
+        let spare = Spare::new();
+        let start = |script: &'static str| {
+            move || {
+                Command::new("sh")
+                    .args(["-c", script])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()
+                    .context("no shell")
+            }
+        };
+        let echo = start("read job; echo \"$job\"");
+        assert!(spare.warm(echo).is_some());
+        // A fresh one waiting stays.
+        assert!(spare.warm(|| panic!("started another")).is_none());
+        let mut child = spare.take().expect("the spare");
+        assert!(spare.take().is_none(), "taken once");
+        writeln!(child.stdin.as_mut().unwrap(), "play").unwrap();
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        assert_eq!(line, "play\n");
+        child.wait().unwrap();
+
+        let since = spare.warm(echo).unwrap();
+        spare.expire(since);
+        assert!(spare.take().is_none(), "expired");
+
+        spare.warm(start("exit 0")).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(spare.take().is_none(), "it ended");
+    }
 
     /// A worker that dies without a [`Report::Ended`] logs a warning with
     /// how it ended and the job it had, and the UI still gets the popup's

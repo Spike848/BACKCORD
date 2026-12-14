@@ -481,6 +481,19 @@ impl Application {
         })]
     }
 
+    /// Readies the item's video attachment the pointer is on.
+    pub(super) fn warm_video(&self, item: String, index: usize) -> Vec<Effect> {
+        let video = self
+            .state
+            .message(&item)
+            .and_then(|message| message.attachments.get(index))
+            .is_some_and(|attachment| attachment.video);
+        let Some(room) = self.state.room_of(&item).cloned().filter(|_| video) else {
+            return vec![];
+        };
+        vec![Effect::Backend(Command::WarmVideo { room, item, index })]
+    }
+
     /// Whether the item's attachment `index` plays in place: a voice
     /// message's recording, or a sound file sent on Discord.
     fn playable_sound(&self, item: &str, index: usize) -> bool {

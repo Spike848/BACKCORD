@@ -45,6 +45,9 @@ const QUEUED_SOUND_MS: u64 = 2_000;
 const SOUND_AHEAD_MS: u64 = 500;
 /// How far sound may stray from the clock before it's skipped or waited for.
 const SOUND_SLACK_MS: u64 = 80;
+/// How long the clock waits for the speakers to open before the video
+/// plays on without them; their sound joins once they do.
+const SPEAKERS_WAIT: Duration = Duration::from_secs(1);
 /// The slowest and fastest it plays.
 const MIN_SPEED: f32 = 0.25;
 const MAX_SPEED: f32 = 4.0;
@@ -309,6 +312,8 @@ struct State {
     at_end: bool,
     /// The speakers failed: the video plays on without its sound.
     sound_lost: bool,
+    /// The speakers are opening: the clock waits for them until then.
+    speakers_opening: Option<Instant>,
     /// A move the decoder hasn't made yet.
     seek: Option<u64>,
     /// After a move, the next picture shows even while paused.
@@ -344,6 +349,7 @@ impl Shared {
                 ended: false,
                 at_end: false,
                 sound_lost: false,
+                speakers_opening: None,
                 seek: None,
                 show_next: true,
                 size,
@@ -407,43 +413,52 @@ pub fn play(
     };
     let shared = Arc::new(Shared::new((job.width, job.height), job.volume, interrupt));
     shared.lock().media = job.media.as_deref().and_then(open_media);
-    let speaker = job
-        .sound
-        .then(|| {
-            // About 100 ms queued: enough to ride out a busy moment.
-            Output::<f32>::open_or_default(
-                job.speakers.as_deref(),
-                "Video",
-                RATE,
-                CHANNELS as u16,
-                Some(Duration::from_millis(100)),
-            )
-            .context("could not open the speakers")
-            .inspect_err(|error| {
-                tracing::warn!(error = format!("{error:#}"), "playing the video silently");
-            })
-            .ok()
-        })
-        .flatten();
+    // The speakers open while the file does: the first picture shows as
+    // soon as it's decoded, and the clock waits for the speakers, a while.
+    if job.sound {
+        shared.lock().speakers_opening = Some(Instant::now() + SPEAKERS_WAIT);
+    }
     let decoder = {
         let shared = shared.clone();
-        let sound = speaker.is_some();
+        let sound = job.sound;
         std::thread::Builder::new()
             .name("backcord-video-decoder".into())
             .spawn(move || decode(download, sound, &shared))
             .context("could not start decoding the video")?
     };
-    let speaker = match speaker {
-        Some(output) => {
-            let shared = shared.clone();
-            Some(
-                std::thread::Builder::new()
-                    .name("backcord-video-sound".into())
-                    .spawn(move || play_sound(output, &shared))
-                    .context("could not start the video's sound")?,
-            )
-        }
-        None => None,
+    let speaker = if job.sound {
+        let shared = shared.clone();
+        let speakers = job.speakers;
+        Some(
+            std::thread::Builder::new()
+                .name("backcord-video-sound".into())
+                .spawn(move || {
+                    // About 100 ms queued: enough to ride out a busy moment.
+                    let output = Output::<f32>::open_or_default(
+                        speakers.as_deref(),
+                        "Video",
+                        RATE,
+                        CHANNELS as u16,
+                        Some(Duration::from_millis(100)),
+                    )
+                    .context("could not open the speakers");
+                    shared.lock().speakers_opening = None;
+                    shared.changed.notify_all();
+                    match output {
+                        Ok(output) => play_sound(output, &shared),
+                        Err(error) => {
+                            tracing::warn!(
+                                error = format!("{error:#}"),
+                                "playing the video silently"
+                            );
+                            lose_sound(&shared);
+                        }
+                    }
+                })
+                .context("could not start the video's sound")?,
+        )
+    } else {
+        None
     };
     let result = show(&shared, &mut writer, &controls, &progress, stop, report);
     shared.lock().stop = true;
@@ -505,9 +520,12 @@ fn show(
         }
         // The clock waits while there's nothing to play.
         let now = state.clock.now();
-        let waiting = state.pictures.is_empty()
+        let waiting = (state.pictures.is_empty()
             && !state.ended
-            && !state.sound.iter().any(|sound| sound.next_time() >= now);
+            && !state.sound.iter().any(|sound| sound.next_time() >= now))
+            || state
+                .speakers_opening
+                .is_some_and(|until| Instant::now() < until);
         let running = state.playing && !waiting;
         state.clock.run(running);
         let now = state.clock.now();

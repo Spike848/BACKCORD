@@ -233,7 +233,12 @@ again, which hides it from then on (`layout.json`'s
   dialog, offering only the file's own name.
 - A video (`playback.rs`) shows its poster with a play mark; clicked, it
   plays in its cell, its frames coming through the stream worker's shared
-  mapping as a watched stream's do (`video::Sources::clip`). While the
+  mapping as a watched stream's do (`video::Sources::clip`). The pointer
+  reaching its poster readies it (`Action::WarmVideo`): a stream worker
+  starts and waits for it (`Worker::warm`, gone after a minute unused)
+  and the connection its file comes on opens, so a click plays it at
+  once; the speakers open while the file does, the first picture showing
+  before them. While the
   pointer is on it, or it's paused, a bar along its foot plays or pauses
   it, goes back or ahead 10 seconds (Discord's SkipBackward and
   SkipForward icons), shows its time, moves through it, changes its speed

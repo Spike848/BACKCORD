@@ -3594,6 +3594,13 @@ pub enum Command {
         height: u32,
         speakers: Option<String>,
     },
+    /// Ready an attachment's video the pointer is on, so it plays at once
+    /// if pressed: a worker waits for it and its file's connection opens.
+    WarmVideo {
+        room: String,
+        item: String,
+        index: usize,
+    },
     /// Control the video playing.
     Video(VideoCommand),
     /// Play a voice message's recording, or the sound file that's the
@@ -7374,6 +7381,7 @@ impl Command {
             | Command::PreviewFile { room, .. }
             | Command::ViewImage { room, .. }
             | Command::PlayVideo { room, .. }
+            | Command::WarmVideo { room, .. }
             | Command::PlayVoiceMessage { room, .. }
             | Command::MoveVoiceMessage { room, .. }
             | Command::Typing { room, .. }

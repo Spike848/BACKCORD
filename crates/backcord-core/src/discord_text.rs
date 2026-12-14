@@ -240,6 +240,8 @@ pub(crate) struct Chat {
     /// How loud the last video played, and whether muted: the next plays
     /// the same.
     video_sound: (f32, bool),
+    /// The video last readied while the pointer was on its poster.
+    video_warmed: Option<String>,
     /// The voice message playing, or paused, in the open channel or the
     /// thread beside it.
     voice_message: Option<crate::voice_message::Player>,
@@ -291,6 +293,7 @@ impl Chat {
             },
             video: None,
             video_sound: (1.0, false),
+            video_warmed: None,
             voice_message: None,
             _auto_bump: auto_bump,
             quests: quests::Quests::default(),
@@ -367,6 +370,10 @@ impl Chat {
             }
             Command::Discord(DiscordCommand::BadgeFarm(ask)) => {
                 self.badge_farm.command(ask, &self.discord, events);
+                return;
+            }
+            Command::WarmVideo { room, item, index } => {
+                self.warm_video(&room, &item, index);
                 return;
             }
             Command::Video(VideoCommand::Stop) => {
@@ -558,6 +565,34 @@ impl Chat {
             return;
         };
         self.start_video(video, url, size, frame, speakers, events);
+    }
+
+    /// Readies the video the pointer is on, as a browser does a video it
+    /// may play: a worker waits to play it, and the connection its file
+    /// comes on opens with a byte of it.
+    fn warm_video(&mut self, room: &str, item: &str, index: usize) {
+        let url = self
+            .channels
+            .shown_mut(room)
+            .and_then(|channel| channel.attachment(item, index))
+            .and_then(|attachment| attachment.video_url.clone());
+        let Some(url) = url else {
+            return;
+        };
+        tokio::task::spawn_blocking(crate::stream_worker::Worker::warm);
+        if self.video_warmed.as_deref() == Some(url.as_str()) {
+            return;
+        }
+        self.video_warmed = Some(url.clone());
+        let discord = self.discord.clone();
+        tokio::spawn(async move {
+            if let Err(error) = discord
+                .download_part(&url, 0, Some(1), MAX_VIDEO_BYTES)
+                .await
+            {
+                tracing::debug!(error = format!("{error:#}"), "could not ready a video");
+            }
+        });
     }
 
     /// A video about to play, at the last one's volume.

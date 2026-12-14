@@ -39,9 +39,10 @@ const NEAR: u64 = 4 << 20;
 /// pictures still downloads.
 const LEAST_RUN: u64 = 1 << 20;
 /// The worker hears of bytes that arrived this often, or once this many
-/// wait to be told.
-const TELL_EVERY: Duration = Duration::from_millis(50);
-const TELL_BYTES: u64 = 1 << 20;
+/// wait to be told: often, as a video opening waits on each of its first
+/// reads.
+const TELL_EVERY: Duration = Duration::from_millis(10);
+const TELL_BYTES: u64 = 256 << 10;
 
 pub struct Playback {
     pub video: Video,

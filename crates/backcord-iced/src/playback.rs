@@ -397,6 +397,18 @@ pub fn clip_event(app: &mut App, clip: Clip) -> Task<Message> {
             return Task::batch([app.sync(), crate::composer::refocus(app)]);
         }
         Clip::Point(key, entered) => {
+            // A video the pointer reaches is readied, as a browser's is,
+            // so a press plays it at once.
+            if entered
+                && let Some((item, index)) = key.rsplit_once('/')
+                && let Ok(index) = index.parse()
+                && !video.is_some_and(|video| video.item == item && video.index == index)
+            {
+                app.client.dispatch(Action::WarmVideo {
+                    item: item.to_owned(),
+                    index,
+                });
+            }
             crate::app::point(&mut app.pointed.clip, key, entered);
             return Task::none();
         }

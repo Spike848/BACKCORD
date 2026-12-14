@@ -896,6 +896,7 @@ impl Matrix {
             | Command::Discord(_)
             | Command::Aside(_)
             | Command::PlayVideo { .. }
+            | Command::WarmVideo { .. }
             | Command::Video(_)
             | Command::PlayVoiceMessage { .. }
             | Command::MoveVoiceMessage { .. }
