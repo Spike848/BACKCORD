@@ -1,5 +1,6 @@
 //! The era themes' looks beyond their colours (see "Era themes" in
-//! docs/themes.md): Y2K, Frutiger Aero, Windows XP and Windows 7 each lay
+//! docs/themes.md): Y2K, Frutiger Aero, Windows XP, Windows 7 and
+//! Capobastone each lay
 //! a wallpaper under the window (a picture of one's own in the wallpapers
 //! folder, else the one built in, else one painted here from shapes and
 //! gradients) and let it through their grounds as glass; each has its
@@ -32,11 +33,13 @@ pub enum Kit {
     Aero,
     Xp,
     Seven,
+    /// Capobastone: Borderlands' ECHO screens, painted.
+    Capo,
 }
 
 impl Kit {
     #[cfg(test)]
-    pub const ALL: [Kit; 4] = [Kit::Y2k, Kit::Aero, Kit::Xp, Kit::Seven];
+    pub const ALL: [Kit; 5] = [Kit::Y2k, Kit::Aero, Kit::Xp, Kit::Seven, Kit::Capo];
 
     /// The kit of a theme, by its id.
     pub fn of(id: &str) -> Option<Kit> {
@@ -45,6 +48,7 @@ impl Kit {
             "frutiger-aero" => Some(Kit::Aero),
             "windows-xp" => Some(Kit::Xp),
             "windows-7" => Some(Kit::Seven),
+            "capobastone" => Some(Kit::Capo),
             _ => None,
         }
     }
@@ -60,6 +64,7 @@ impl Kit {
             Kit::Aero => "frutiger-aero",
             Kit::Xp => "windows-xp",
             Kit::Seven => "windows-7",
+            Kit::Capo => "capobastone",
         }
     }
 }
@@ -114,13 +119,15 @@ pub const WALLPAPERS: &str = "wallpapers";
 
 /// Each kit's wallpaper built in (`assets/wallpapers/`, credited in its
 /// CREDITS.md). To take one out, delete its file and make its arm here
-/// `None`: its theme then paints its own (`paint`).
+/// `None`: its theme then paints its own (`paint`), as Capobastone always
+/// does.
 fn built_in(kit: Kit) -> Option<&'static [u8]> {
     Some(match kit {
         Kit::Y2k => include_bytes!("../assets/wallpapers/y2k.png"),
         Kit::Aero => include_bytes!("../assets/wallpapers/frutiger-aero.png"),
         Kit::Xp => include_bytes!("../assets/wallpapers/windows-xp.png"),
         Kit::Seven => include_bytes!("../assets/wallpapers/windows-7.png"),
+        Kit::Capo => return None,
     })
 }
 
@@ -136,9 +143,9 @@ const KINDS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "bmp"];
 
 /// Each kit's wallpaper once made, and whether it's a picture (one's own
 /// or built in) rather than painted: made once, off the window's thread.
-static READY: [OnceLock<(Handle, bool)>; 4] = [const { OnceLock::new() }; 4];
+static READY: [OnceLock<(Handle, bool)>; 5] = [const { OnceLock::new() }; 5];
 /// Whether a kit's wallpaper is being made.
-static STARTED: [AtomicBool; 4] = [const { AtomicBool::new(false) }; 4];
+static STARTED: [AtomicBool; 5] = [const { AtomicBool::new(false) }; 5];
 
 /// A kit's wallpaper: a picture of one's own in the wallpapers folder,
 /// else the one built in, else painted. Reading files and decoding take a
@@ -209,7 +216,7 @@ fn veil(kit: Kit, own: bool) -> f32 {
         (_, false) => VEIL,
         (Kit::Y2k, true) => 0.76,
         (Kit::Aero, true) => 0.68,
-        (Kit::Xp | Kit::Seven, true) => 0.64,
+        (Kit::Xp | Kit::Seven | Kit::Capo, true) => 0.64,
     }
 }
 
@@ -389,6 +396,7 @@ fn paint(kit: Kit, width: u32, height: u32) -> Vec<u8> {
                 Kit::Aero => aero(x, y, u, v, w, h, &bubbles),
                 Kit::Xp => xp(x, y, u, v, w, h),
                 Kit::Seven => seven(x, y, u, v, w, h, &specks),
+                Kit::Capo => capo(x, y, u, v, w, h),
             };
             out.extend(colour.map(|c| c.round().clamp(0.0, 255.0) as u8));
             out.push(255);
@@ -647,6 +655,145 @@ fn seven(x: f32, y: f32, u: f32, v: f32, w: f32, h: f32, specks: &[(f32, f32, f3
     }
     colour
 }
+/// How far inside a plate with cut corners (x0, y0) to (x1, y1) a point
+/// is, in pixels: negative outside. `cuts` are the corners' cuts, top
+/// left, top right, bottom right, bottom left, as the ECHO screens'
+/// plates have them.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a plate is its corners and their cuts"
+)]
+fn plate(x: f32, y: f32, x0: f32, y0: f32, x1: f32, y1: f32, cuts: [f32; 4]) -> f32 {
+    let half = std::f32::consts::FRAC_1_SQRT_2;
+    let (left, right, top, bottom) = (x - x0, x1 - x, y - y0, y1 - y);
+    left.min(right)
+        .min(top)
+        .min(bottom)
+        .min((left + top - cuts[0]) * half)
+        .min((right + top - cuts[1]) * half)
+        .min((right + bottom - cuts[2]) * half)
+        .min((left + bottom - cuts[3]) * half)
+}
+
+/// Capobastone: an ECHO screen, as the Bordercraft texture pack draws
+/// Borderlands' menus: gunmetal with fine scanlines and grain, a frame
+/// of ECHO blue with cut corners and its header band, a row of inventory
+/// slots, and the shield's and health's bars down on the left.
+fn capo(x: f32, y: f32, u: f32, v: f32, w: f32, h: f32) -> Rgb {
+    let ink = hex(0x0a0e10);
+    let echo = hex(0x6a9fcc);
+    let echo_light = hex(0xa6d2ea);
+    let slot = hex(0x2e4552);
+    // Gunmetal, lighter towards the top, darker at the edges.
+    let mut colour = gradient(&[(0.0, 0x2a343b), (0.55, 0x20292e), (1.0, 0x141a1d)], v);
+    let (dx, dy) = (u - 0.5, v - 0.45);
+    colour = mix(
+        colour,
+        ink,
+        ((dx * dx + dy * dy).sqrt() * 1.1 - 0.25).max(0.0),
+    );
+    // Scanlines every four pixels and a brushed grain.
+    if (y as i32).rem_euclid(4) == 0 {
+        colour = mix(colour, hex(0x3a4750), 0.45);
+    }
+    let grain = noise(x / 1.5, y / 9.0, 41) - 0.5;
+    colour = mix(
+        colour,
+        if grain > 0.0 { hex(0x55636c) } else { ink },
+        grain.abs() * 0.18,
+    );
+    // The frame: a thick inked edge, ECHO blue, its corners cut.
+    let inset = 26.0;
+    let frame = plate(
+        x,
+        y,
+        inset,
+        inset,
+        w - inset,
+        h - inset,
+        [44.0, 44.0, 44.0, 44.0],
+    );
+    if (-4.0..0.0).contains(&frame) {
+        colour = mix(colour, ink, 0.85);
+    } else if (0.0..5.0).contains(&frame) {
+        let shine = 1.0 - frame / 5.0;
+        colour = mix(echo, echo_light, shine * 0.5);
+    } else if (5.0..7.0).contains(&frame) {
+        colour = mix(colour, ink, 0.7);
+    } else if frame >= 7.0 {
+        // A faint blue light along the inside of the frame.
+        colour = mix(colour, echo, (1.0 - (frame - 7.0) / 60.0).max(0.0) * 0.12);
+        // The header band, under the frame's top, a line of Claptrap
+        // yellow under it and its chevrons on the right.
+        let band = inset + 64.0;
+        if y < band {
+            colour = mix(colour, hex(0x336680), 0.8);
+            if (y as i32).rem_euclid(4) == 0 {
+                colour = mix(colour, hex(0x3d7896), 0.5);
+            }
+            let (from, middle) = (w - inset - 190.0, inset + 34.0);
+            if x > from && x < from + 36.0 * 4.0 {
+                let along = (x - from).rem_euclid(36.0);
+                let chevron = along + (y - middle).abs() * 0.8;
+                if (16.0..26.0).contains(&chevron) && (y - middle).abs() < 16.0 {
+                    colour = hex(0xf2c230);
+                } else if (13.0..29.0).contains(&chevron) && (y - middle).abs() < 19.0 {
+                    colour = mix(colour, ink, 0.85);
+                }
+            }
+        } else if y < band + 3.0 {
+            colour = mix(colour, hex(0xf2c230), 0.9);
+        }
+    }
+    // A row of slots near the bottom, as the hotbar: cut at their top left.
+    let size = (h * 0.085).max(24.0);
+    let gap = size * 0.16;
+    let count = 9.0;
+    let row = count * size + (count - 1.0) * gap;
+    let (left, top) = (w - inset - 40.0 - row, h - inset - size * 1.9);
+    if y > top - 3.0 && y < top + size + 3.0 && x > left - 3.0 && x < left + row + 3.0 {
+        let along = x - left;
+        let column = (along / (size + gap)).floor().clamp(0.0, count - 1.0);
+        let x0 = left + column * (size + gap);
+        let cut = size * 0.18;
+        let inside = plate(x, y, x0, top, x0 + size, top + size, [cut, 0.0, 0.0, 0.0]);
+        if inside >= 2.0 {
+            colour = mix(colour, slot, 0.9);
+            if (y as i32).rem_euclid(4) == 0 {
+                colour = mix(colour, hex(0x3a5463), 0.5);
+            }
+        } else if inside >= 0.0 {
+            colour = mix(colour, hex(0x4a8bb0), 0.95);
+        } else if inside >= -2.5 {
+            colour = mix(colour, ink, 0.8);
+        }
+    }
+    // The shield's and health's bars, slanted at their ends, inked.
+    for (row, fill, full) in [(0.0, 0x5ce8f5_u32, 0.78_f32), (1.0, 0xf25a5a, 0.62)] {
+        let (x0, bar_h) = (inset + 34.0, 18.0);
+        let y0 = h - inset - 92.0 + row * (bar_h + 10.0);
+        let length = w * 0.24;
+        if y < y0 - 3.0 || y > y0 + bar_h + 3.0 {
+            continue;
+        }
+        let slant = (y - y0) * 0.6;
+        let start = x0 + slant;
+        let end = x0 + length + slant;
+        let filled = x0 + length * full + slant;
+        if x > start && x < end && y > y0 && y < y0 + bar_h {
+            colour = if x < filled {
+                let lit = 1.0 - (y - y0) / bar_h;
+                mix(hex(fill), hex(0xffffff), lit * lit * 0.35)
+            } else {
+                hex(0x15191c)
+            };
+        } else if x > start - 3.0 && x < end + 3.0 {
+            colour = mix(colour, ink, 0.9);
+        }
+    }
+    colour
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -679,6 +826,7 @@ mod tests {
             }
         }
         assert_eq!(Kit::of("windows-7"), Some(Kit::Seven));
+        assert_eq!(Kit::of("capobastone"), Some(Kit::Capo));
         assert_eq!(emoji("y2k"), Some(Style::Y2k));
         assert_eq!(emoji("backdoor"), None);
         assert_eq!(icon_pack("y2k"), Some(Pack::Pixel));

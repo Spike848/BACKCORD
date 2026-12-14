@@ -515,8 +515,8 @@ colours imports as before.
 
 ## Era themes
 
-Y2K, Frutiger Aero, Windows XP and Windows 7 each bring more than colours
-(`crates/backcord-iced/src/theme_kits.rs`):
+Y2K, Frutiger Aero, Windows XP, Windows 7 and Capobastone each bring more
+than colours (`crates/backcord-iced/src/theme_kits.rs`):
 
 - a wallpaper: a picture built in (`crates/backcord-iced/assets/wallpapers/`,
   credited in its CREDITS.md), else one painted from shapes and gradients
@@ -534,6 +534,18 @@ Y2K, Frutiger Aero, Windows XP and Windows 7 each bring more than colours
   in Emoji Packs goes over the theme's; each is offered there too.
 - icons of their own: Y2K the 8-bit pack, as Terminal; XP glossy ones with
   a dark outline and a drop shadow; Aero bubbles; 7 glass.
+
+Capobastone (`capobastone`, `theme::CAPOBASTONE`) is after the Bordercraft
+texture pack, Borderlands' ECHO screens in Minecraft: gunmetal grounds
+(`#20282d` lists, `#1b2226` chat), ECHO blue outlines `#6a9fcc`, the
+pack's slots `#2b3f4b` as cards and buttons, Claptrap yellow `#f2c230` as
+its accent, the shield's cyan `#5ce8f5` for those speaking and the health
+bar's red for danger. It has no picture built in: its wallpaper is always
+painted (`capo`), gunmetal with scanlines and grain in a frame of ECHO
+blue with cut corners, its header band with yellow chevrons, a row of
+slots and the shield's and health's bars; a picture of one's own named
+`capobastone` in the wallpapers folder goes over it. It keeps BACKCORD's
+face, emoji and icons, and its neon at 50.
 
 The Windows XP and Windows 7 wallpapers are Microsoft's, carried as a
 tribute and credited in `assets/wallpapers/CREDITS.md`; without them the

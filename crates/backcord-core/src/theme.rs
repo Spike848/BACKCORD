@@ -953,6 +953,67 @@ pub const WINDOWS_7: Theme = Theme {
     code_removed: rgb(0xe8483f),
 };
 
+/// Capobastone: the ECHO screens of the Bordercraft texture pack, after
+/// Borderlands: gunmetal plates with scanlines, ECHO blue frames, Claptrap
+/// yellow, the shield's cyan and the health bar's red.
+pub const CAPOBASTONE: Theme = Theme {
+    dark: true,
+    rail: rgb(0x161c20),
+    sidebar: rgb(0x20282d),
+    panel: rgb(0x20282d),
+    chat: rgb(0x1b2226),
+    stage: rgb(0x11171a),
+    raised: rgb(0x2b3f4b),
+    field: rgb(0x26343d),
+    sunken: rgb(0x13191c),
+    hover: rgb(0x2e4352),
+    active: rgb(0x336680),
+    row_hover: rgb(0x273641),
+    line: rgb(0x34444f),
+    edge: rgb(0x0a0e10),
+    outline: rgb(0x6a9fcc),
+    outline_chat: rgb(0x34444f),
+    outline_field: rgb(0xa6d2ea),
+    text: rgb(0xeef4f7),
+    secondary: rgb(0xc8d6df),
+    muted: rgb(0x8fa3b0),
+    faint: rgb(0x637785),
+    accent: rgb(0xf2c230),
+    accent_hover: rgb(0xffd54a),
+    on_accent: rgb(0x1c1500),
+    accent_soft: rgba(0xf2c23033),
+    danger: rgb(0xe8484a),
+    danger_hover: rgb(0xf25a5a),
+    on_danger: rgb(0xffffff),
+    live: rgb(0x5ce8f5),
+    loud: rgb(0xff9b2f),
+    link: rgb(0x7fc4ec),
+    button_default: rgb(0x2b3f4b),
+    button_default_hover: rgb(0x375466),
+    overlay: rgb(0xffffff),
+    shimmer: rgba(0xffffff14),
+    reply_spine: rgb(0x6a9fcc),
+    tooltip: rgb(0x2b3f4b),
+    avatar: rgb(0x2b3f4b),
+    mention: rgb(0x7fc4ec),
+    danger_text: rgb(0xff8a82),
+    mention_highlight: rgba(0xf2c23026),
+    reply_highlight: rgba(0x6a9fcc1f),
+    search_highlight: rgba(0xf2c23052),
+    dim: rgba(0x0a0e10b3),
+    scrollbar: rgba(0xa6d2ea40),
+    scrollbar_hover: rgba(0xa6d2ea80),
+    idle: rgb(0xf2c230),
+    dnd: rgb(0xe8484a),
+    code_keyword: rgb(0x7fc4ec),
+    code_string: rgb(0xa8d86c),
+    code_comment: rgb(0x7f93a0),
+    code_literal: rgb(0xff9b2f),
+    code_meta: rgb(0xc45be0),
+    code_added: rgb(0x8fd65c),
+    code_removed: rgb(0xe8484a),
+};
+
 /// A theme BACKCORD comes with: the id a layout stores, the name and the
 /// line Appearance shows under it, and the look it brings.
 pub struct BuiltIn {
@@ -966,7 +1027,7 @@ pub struct BuiltIn {
 
 /// The themes BACKCORD comes with, BACKDOOR first: the one shown when a
 /// layout chose none.
-pub const BUILT_IN: [BuiltIn; 12] = [
+pub const BUILT_IN: [BuiltIn; 13] = [
     BuiltIn {
         id: "backdoor",
         name: "BACKDOOR",
@@ -1054,6 +1115,13 @@ pub const BUILT_IN: [BuiltIn; 12] = [
         description: "DarkMatter's dark glass: your desktop shows through, with a blue accent.",
         theme: BLACK_GLASS,
         look: glowing(85),
+    },
+    BuiltIn {
+        id: "capobastone",
+        name: "Capobastone",
+        description: "Borderlands' ECHO screens: gunmetal with scanlines, blue frames and Claptrap yellow.",
+        theme: CAPOBASTONE,
+        look: glowing(50),
     },
 ];
 
@@ -1441,7 +1509,8 @@ mod tests {
                 "frutiger-aero",
                 "windows-xp",
                 "windows-7",
-                "black-glass"
+                "black-glass",
+                "capobastone"
             ]
         );
         assert_eq!(chosen(None, &[]), ("backdoor", BACKDOOR));
