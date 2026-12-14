@@ -3659,6 +3659,7 @@ fn the_era_themes_show_their_wallpaper_through_glass() {
         ("y2k", backcord_iced_kit::fonts::UiFace::Pixel),
         ("frutiger-aero", backcord_iced_kit::fonts::UiFace::Aero),
         ("windows-xp", backcord_iced_kit::fonts::UiFace::Xp),
+        ("capobastone", backcord_iced_kit::fonts::UiFace::DmSans),
         ("windows-7", backcord_iced_kit::fonts::UiFace::Seven),
     ] {
         crate::theme_kits::make_now(app.client.root(), id);

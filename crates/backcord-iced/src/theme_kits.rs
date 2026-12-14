@@ -134,7 +134,10 @@ fn built_in(kit: Kit) -> Option<&'static [u8]> {
 fn decoded(bytes: &[u8]) -> Option<Handle> {
     let picture = ::image::load_from_memory(bytes).ok()?.into_rgba8();
     let (width, height) = picture.dimensions();
-    Some(Handle::from_rgba(width, height, picture.into_raw()))
+    let mut pixels = picture.into_raw();
+    // The renderer's order: on the CPU, BGRA, else red and blue swap.
+    crate::paint::to_native(&mut pixels);
+    Some(Handle::from_rgba(width, height, pixels))
 }
 
 /// The kinds of picture a wallpaper of one's own may be.
@@ -165,10 +168,11 @@ fn make(root: &std::path::Path, kit: Kit) -> (Handle, bool) {
         .or_else(|| built_in(kit).and_then(decoded));
     match picture {
         Some(picture) => (picture, true),
-        None => (
-            Handle::from_rgba(WIDTH, HEIGHT, paint(kit, WIDTH, HEIGHT)),
-            false,
-        ),
+        None => {
+            let mut pixels = paint(kit, WIDTH, HEIGHT);
+            crate::paint::to_native(&mut pixels);
+            (Handle::from_rgba(WIDTH, HEIGHT, pixels), false)
+        }
     }
 }
 
@@ -212,10 +216,13 @@ pub fn make_now(root: &std::path::Path, id: &str) {
 /// collage.
 fn veil(kit: Kit, own: bool) -> f32 {
     match (kit, own) {
+        // The pack's own panel, as dark as the theme: barely veiled, so
+        // its scanlines show as they do in the game.
+        (Kit::Capo, _) => 0.12,
         (_, false) => VEIL,
         (Kit::Y2k, true) => 0.76,
         (Kit::Aero, true) => 0.68,
-        (Kit::Xp | Kit::Seven | Kit::Capo, true) => 0.64,
+        (Kit::Xp | Kit::Seven, true) => 0.64,
     }
 }
 
@@ -275,6 +282,14 @@ pub fn see_through(
     theme.stage.a = 0.7;
     for ground in [&mut theme.rail, &mut theme.sidebar, &mut theme.panel] {
         ground.a = 0.62;
+    }
+    // Capobastone: the pack's panel shows through the rail and the lists
+    // as it does through the chat, scanlines and all (the rail's ground
+    // lies under the channel list too).
+    if Kit::of(&theme.id) == Some(Kit::Capo) {
+        theme.rail.a = 0.0;
+        theme.sidebar.a = 0.0;
+        theme.panel.a = 0.0;
     }
     for wash in [&mut theme.hover, &mut theme.row_hover] {
         wash.a *= 0.75;
@@ -395,7 +410,7 @@ fn paint(kit: Kit, width: u32, height: u32) -> Vec<u8> {
                 Kit::Aero => aero(x, y, u, v, w, h, &bubbles),
                 Kit::Xp => xp(x, y, u, v, w, h),
                 Kit::Seven => seven(x, y, u, v, w, h, &specks),
-                Kit::Capo => capo(x, y, u, v, w, h),
+                Kit::Capo => capo(x, y),
             };
             out.extend(colour.map(|c| c.round().clamp(0.0, 255.0) as u8));
             out.push(255);
@@ -654,143 +669,28 @@ fn seven(x: f32, y: f32, u: f32, v: f32, w: f32, h: f32, specks: &[(f32, f32, f3
     }
     colour
 }
-/// How far inside a plate with cut corners (x0, y0) to (x1, y1) a point
-/// is, in pixels: negative outside. `cuts` are the corners' cuts, top
-/// left, top right, bottom right, bottom left, as the ECHO screens'
-/// plates have them.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "a plate is its corners and their cuts"
-)]
-fn plate(x: f32, y: f32, x0: f32, y0: f32, x1: f32, y1: f32, cuts: [f32; 4]) -> f32 {
-    let half = std::f32::consts::FRAC_1_SQRT_2;
-    let (left, right, top, bottom) = (x - x0, x1 - x, y - y0, y1 - y);
-    left.min(right)
-        .min(top)
-        .min(bottom)
-        .min((left + top - cuts[0]) * half)
-        .min((right + top - cuts[1]) * half)
-        .min((right + bottom - cuts[2]) * half)
-        .min((left + bottom - cuts[3]) * half)
-}
-
-/// Capobastone: an ECHO screen, as the Bordercraft texture pack draws
-/// Borderlands' menus: gunmetal with fine scanlines and grain, a frame
-/// of ECHO blue with cut corners and its header band, a row of inventory
-/// slots, and the shield's and health's bars down on the left.
-fn capo(x: f32, y: f32, u: f32, v: f32, w: f32, h: f32) -> Rgb {
-    let ink = hex(0x0a0e10);
-    let echo = hex(0x6a9fcc);
-    let echo_light = hex(0xa6d2ea);
-    let slot = hex(0x2e4552);
-    // Gunmetal, lighter towards the top, darker at the edges.
-    let mut colour = gradient(&[(0.0, 0x2a343b), (0.55, 0x20292e), (1.0, 0x141a1d)], v);
-    let (dx, dy) = (u - 0.5, v - 0.45);
-    colour = mix(
-        colour,
-        ink,
-        ((dx * dx + dy * dy).sqrt() * 1.1 - 0.25).max(0.0),
-    );
-    // Scanlines every four pixels and a brushed grain.
-    if (y as i32).rem_euclid(4) == 0 {
-        colour = mix(colour, hex(0x3a4750), 0.45);
+/// Capobastone: the gunmetal of the Bordercraft texture pack's panels,
+/// `#253034`, with its scanlines: every six pixels or so a darker line and,
+/// under it, a lighter one, and a faint brushed grain. Only painted when
+/// its picture (the pack's own panel, tiled) is missing.
+fn capo(x: f32, y: f32) -> Rgb {
+    let mut colour = hex(0x253034);
+    let line = (y / 6.4).fract();
+    if (0.55..0.7).contains(&line) {
+        colour = mix(colour, hex(0x1d2629), 0.8);
+    } else if (0.7..0.85).contains(&line) {
+        colour = mix(colour, hex(0x343f42), 0.9);
     }
     let grain = noise(x / 1.5, y / 9.0, 41) - 0.5;
-    colour = mix(
+    mix(
         colour,
-        if grain > 0.0 { hex(0x55636c) } else { ink },
-        grain.abs() * 0.18,
-    );
-    // The frame: a thick inked edge, ECHO blue, its corners cut.
-    let inset = 26.0;
-    let frame = plate(
-        x,
-        y,
-        inset,
-        inset,
-        w - inset,
-        h - inset,
-        [44.0, 44.0, 44.0, 44.0],
-    );
-    if (-4.0..0.0).contains(&frame) {
-        colour = mix(colour, ink, 0.85);
-    } else if (0.0..5.0).contains(&frame) {
-        let shine = 1.0 - frame / 5.0;
-        colour = mix(echo, echo_light, shine * 0.5);
-    } else if (5.0..7.0).contains(&frame) {
-        colour = mix(colour, ink, 0.7);
-    } else if frame >= 7.0 {
-        // A faint blue light along the inside of the frame.
-        colour = mix(colour, echo, (1.0 - (frame - 7.0) / 60.0).max(0.0) * 0.12);
-        // The header band, under the frame's top, a line of Claptrap
-        // yellow under it and its chevrons on the right.
-        let band = inset + 64.0;
-        if y < band {
-            colour = mix(colour, hex(0x336680), 0.8);
-            if (y as i32).rem_euclid(4) == 0 {
-                colour = mix(colour, hex(0x3d7896), 0.5);
-            }
-            let (from, middle) = (w - inset - 190.0, inset + 34.0);
-            if x > from && x < from + 36.0 * 4.0 {
-                let along = (x - from).rem_euclid(36.0);
-                let chevron = along + (y - middle).abs() * 0.8;
-                if (16.0..26.0).contains(&chevron) && (y - middle).abs() < 16.0 {
-                    colour = hex(0xf2c230);
-                } else if (13.0..29.0).contains(&chevron) && (y - middle).abs() < 19.0 {
-                    colour = mix(colour, ink, 0.85);
-                }
-            }
-        } else if y < band + 3.0 {
-            colour = mix(colour, hex(0xf2c230), 0.9);
-        }
-    }
-    // A row of slots near the bottom, as the hotbar: cut at their top left.
-    let size = (h * 0.085).max(24.0);
-    let gap = size * 0.16;
-    let count = 9.0;
-    let row = count * size + (count - 1.0) * gap;
-    let (left, top) = (w - inset - 40.0 - row, h - inset - size * 1.9);
-    if y > top - 3.0 && y < top + size + 3.0 && x > left - 3.0 && x < left + row + 3.0 {
-        let along = x - left;
-        let column = (along / (size + gap)).floor().clamp(0.0, count - 1.0);
-        let x0 = left + column * (size + gap);
-        let cut = size * 0.18;
-        let inside = plate(x, y, x0, top, x0 + size, top + size, [cut, 0.0, 0.0, 0.0]);
-        if inside >= 2.0 {
-            colour = mix(colour, slot, 0.9);
-            if (y as i32).rem_euclid(4) == 0 {
-                colour = mix(colour, hex(0x3a5463), 0.5);
-            }
-        } else if inside >= 0.0 {
-            colour = mix(colour, hex(0x4a8bb0), 0.95);
-        } else if inside >= -2.5 {
-            colour = mix(colour, ink, 0.8);
-        }
-    }
-    // The shield's and health's bars, slanted at their ends, inked.
-    for (row, fill, full) in [(0.0, 0x5ce8f5_u32, 0.78_f32), (1.0, 0xf25a5a, 0.62)] {
-        let (x0, bar_h) = (inset + 34.0, 18.0);
-        let y0 = h - inset - 92.0 + row * (bar_h + 10.0);
-        let length = w * 0.24;
-        if y < y0 - 3.0 || y > y0 + bar_h + 3.0 {
-            continue;
-        }
-        let slant = (y - y0) * 0.6;
-        let start = x0 + slant;
-        let end = x0 + length + slant;
-        let filled = x0 + length * full + slant;
-        if x > start && x < end && y > y0 && y < y0 + bar_h {
-            colour = if x < filled {
-                let lit = 1.0 - (y - y0) / bar_h;
-                mix(hex(fill), hex(0xffffff), lit * lit * 0.35)
-            } else {
-                hex(0x15191c)
-            };
-        } else if x > start - 3.0 && x < end + 3.0 {
-            colour = mix(colour, ink, 0.9);
-        }
-    }
-    colour
+        if grain > 0.0 {
+            hex(0x2c3a3f)
+        } else {
+            hex(0x20292c)
+        },
+        grain.abs() * 0.5,
+    )
 }
 
 #[cfg(test)]

@@ -91,7 +91,7 @@ impl Plugin {
         // turned off.
         kept.unwrap_or(matches!(
             self,
-            Self::ContextMenuSelectFix | Self::BetterInvites | Self::WhoReacted
+            Self::ContextMenuSelectFix | Self::BetterInvites
         ))
     }
 
@@ -211,10 +211,7 @@ mod tests {
         for plugin in ALL {
             assert_eq!(
                 plugin.on(&prefs),
-                matches!(
-                    plugin,
-                    Plugin::ContextMenuSelectFix | Plugin::BetterInvites | Plugin::WhoReacted
-                ),
+                matches!(plugin, Plugin::ContextMenuSelectFix | Plugin::BetterInvites),
                 "{plugin:?} starts off, but the menu fix and those that show more"
             );
             *plugin.kept(&mut prefs).0 = Some(true);
