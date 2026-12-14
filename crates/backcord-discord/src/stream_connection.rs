@@ -1509,6 +1509,8 @@ async fn receiving(
     *lock(&shared.link) = Link::Connected;
 
     let mut incoming: HashMap<u32, Video> = HashMap::new();
+    // The voice connection's round trip, once a heartbeat measured it.
+    let mut round_trip: Option<std::time::Duration> = None;
     let mut asked = Instant::now() - KEYFRAME_REQUESTS;
     let interval = connection.interval;
     let mut heartbeat = tokio::time::interval_at(Instant::now() + interval, interval);
@@ -1568,6 +1570,14 @@ async fn receiving(
                         let mut text = data.to_string();
                         text.truncate(400);
                         tracing::debug!(op, data = %text, "the stream server said");
+                    }
+                    // The heartbeat's round trip paces asking for missing
+                    // packets again, as in a call.
+                    if op == 6 && let Some(measured) = Connection::acked(&data) {
+                        round_trip = Some(measured);
+                        for video in incoming.values_mut() {
+                            video.reorder.set_round_trip(measured);
+                        }
                     }
                     streamer.learn(op, &data);
                     *lock(&shared.quality) = streamer.quality;
@@ -1699,7 +1709,13 @@ async fn receiving(
                     continue;
                 }
                 let video = incoming.entry(held.ssrc).or_insert_with(|| Video {
-                    reorder: rtp::Reorder::default(),
+                    reorder: {
+                        let mut reorder = rtp::Reorder::default();
+                        if let Some(round_trip) = round_trip {
+                            reorder.set_round_trip(round_trip);
+                        }
+                        reorder
+                    },
                     assembler: Assembler::new(codec),
                     reported: (0, 0),
                 });

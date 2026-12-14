@@ -690,6 +690,11 @@ impl Connection {
             let external = std::net::SocketAddr::new(address, port).to_string();
             let version = session["dave_protocol_version"].as_u64().unwrap_or(0) as u16;
             let codec = session["video_codec"].as_str().and_then(Codec::from_name);
+            // Discord's clients send a keyframe this often when the server
+            // says (docs.discord.food); logged, to learn whether it does.
+            if let Some(ms) = session["keyframe_interval"].as_u64() {
+                tracing::info!(ms, "the voice server gives a keyframe interval");
+            }
             anyhow::Ok((
                 interval, ssrc, video, rtx, udp, relay, transport, version, codec, mode, external,
             ))
