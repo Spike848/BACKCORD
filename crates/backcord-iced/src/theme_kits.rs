@@ -1,6 +1,5 @@
 //! The era themes' looks beyond their colours (see "Era themes" in
-//! docs/themes.md): Y2K, Frutiger Aero, Windows XP, Windows 7 and
-//! Capobastone each lay
+//! docs/themes.md): Y2K, Frutiger Aero, Windows XP and Windows 7 each lay
 //! a wallpaper under the window (a picture of one's own in the wallpapers
 //! folder, else the one built in, else one painted here from shapes and
 //! gradients) and let it through their grounds as glass; each has its
@@ -33,13 +32,11 @@ pub enum Kit {
     Aero,
     Xp,
     Seven,
-    /// Capobastone: Borderlands' ECHO screens, painted.
-    Capo,
 }
 
 impl Kit {
     #[cfg(test)]
-    pub const ALL: [Kit; 5] = [Kit::Y2k, Kit::Aero, Kit::Xp, Kit::Seven, Kit::Capo];
+    pub const ALL: [Kit; 4] = [Kit::Y2k, Kit::Aero, Kit::Xp, Kit::Seven];
 
     /// The kit of a theme, by its id.
     pub fn of(id: &str) -> Option<Kit> {
@@ -48,7 +45,6 @@ impl Kit {
             "frutiger-aero" => Some(Kit::Aero),
             "windows-xp" => Some(Kit::Xp),
             "windows-7" => Some(Kit::Seven),
-            "capobastone" => Some(Kit::Capo),
             _ => None,
         }
     }
@@ -64,7 +60,6 @@ impl Kit {
             Kit::Aero => "frutiger-aero",
             Kit::Xp => "windows-xp",
             Kit::Seven => "windows-7",
-            Kit::Capo => "capobastone",
         }
     }
 }
@@ -126,7 +121,6 @@ fn built_in(kit: Kit) -> Option<&'static [u8]> {
         Kit::Aero => include_bytes!("../assets/wallpapers/frutiger-aero.png"),
         Kit::Xp => include_bytes!("../assets/wallpapers/windows-xp.png"),
         Kit::Seven => include_bytes!("../assets/wallpapers/windows-7.png"),
-        Kit::Capo => include_bytes!("../assets/wallpapers/capobastone.png"),
     })
 }
 
@@ -145,9 +139,9 @@ const KINDS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "bmp"];
 
 /// Each kit's wallpaper once made, and whether it's a picture (one's own
 /// or built in) rather than painted: made once, off the window's thread.
-static READY: [OnceLock<(Handle, bool)>; 5] = [const { OnceLock::new() }; 5];
+static READY: [OnceLock<(Handle, bool)>; 4] = [const { OnceLock::new() }; 4];
 /// Whether a kit's wallpaper is being made.
-static STARTED: [AtomicBool; 5] = [const { AtomicBool::new(false) }; 5];
+static STARTED: [AtomicBool; 4] = [const { AtomicBool::new(false) }; 4];
 
 /// A kit's wallpaper: a picture of one's own in the wallpapers folder,
 /// else the one built in, else painted. Reading files and decoding take a
@@ -216,9 +210,6 @@ pub fn make_now(root: &std::path::Path, id: &str) {
 /// collage.
 fn veil(kit: Kit, own: bool) -> f32 {
     match (kit, own) {
-        // The pack's own panel, as dark as the theme: barely veiled, so
-        // its scanlines show as they do in the game.
-        (Kit::Capo, _) => 0.12,
         (_, false) => VEIL,
         (Kit::Y2k, true) => 0.76,
         (Kit::Aero, true) => 0.68,
@@ -282,14 +273,6 @@ pub fn see_through(
     theme.stage.a = 0.7;
     for ground in [&mut theme.rail, &mut theme.sidebar, &mut theme.panel] {
         ground.a = 0.62;
-    }
-    // Capobastone: the pack's panel shows through the rail and the lists
-    // as it does through the chat, scanlines and all (the rail's ground
-    // lies under the channel list too).
-    if Kit::of(&theme.id) == Some(Kit::Capo) {
-        theme.rail.a = 0.0;
-        theme.sidebar.a = 0.0;
-        theme.panel.a = 0.0;
     }
     for wash in [&mut theme.hover, &mut theme.row_hover] {
         wash.a *= 0.75;
@@ -410,7 +393,6 @@ fn paint(kit: Kit, width: u32, height: u32) -> Vec<u8> {
                 Kit::Aero => aero(x, y, u, v, w, h, &bubbles),
                 Kit::Xp => xp(x, y, u, v, w, h),
                 Kit::Seven => seven(x, y, u, v, w, h, &specks),
-                Kit::Capo => capo(x, y),
             };
             out.extend(colour.map(|c| c.round().clamp(0.0, 255.0) as u8));
             out.push(255);
@@ -669,30 +651,6 @@ fn seven(x: f32, y: f32, u: f32, v: f32, w: f32, h: f32, specks: &[(f32, f32, f3
     }
     colour
 }
-/// Capobastone: the gunmetal of the Bordercraft texture pack's panels,
-/// `#253034`, with its scanlines: every six pixels or so a darker line and,
-/// under it, a lighter one, and a faint brushed grain. Only painted when
-/// its picture (the pack's own panel, tiled) is missing.
-fn capo(x: f32, y: f32) -> Rgb {
-    let mut colour = hex(0x253034);
-    let line = (y / 6.4).fract();
-    if (0.55..0.7).contains(&line) {
-        colour = mix(colour, hex(0x1d2629), 0.8);
-    } else if (0.7..0.85).contains(&line) {
-        colour = mix(colour, hex(0x343f42), 0.9);
-    }
-    let grain = noise(x / 1.5, y / 9.0, 41) - 0.5;
-    mix(
-        colour,
-        if grain > 0.0 {
-            hex(0x2c3a3f)
-        } else {
-            hex(0x20292c)
-        },
-        grain.abs() * 0.5,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -725,7 +683,6 @@ mod tests {
             }
         }
         assert_eq!(Kit::of("windows-7"), Some(Kit::Seven));
-        assert_eq!(Kit::of("capobastone"), Some(Kit::Capo));
         assert_eq!(emoji("y2k"), Some(Style::Y2k));
         assert_eq!(emoji("backdoor"), None);
         assert_eq!(icon_pack("y2k"), Some(Pack::Pixel));

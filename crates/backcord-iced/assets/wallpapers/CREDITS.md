@@ -11,7 +11,6 @@ paints its own (`theme_kits::paint`).
 | `y2k.png` | Y2K | BACKCORD's own. |
 | `frutiger-aero.png` | Frutiger Aero | BACKCORD's own. |
 | `windows-xp.png` | Windows XP | "Bliss", Windows XP's default wallpaper: photograph by Charles O'Rear, © Microsoft Corporation. |
-| `capobastone.png` | Capobastone | The gunmetal panel of the Bordercraft texture pack's inventory, tiled: the BACKCORD owner's own pack, used with permission. |
 | `windows-7.png` | Windows 7 | Windows 7's default wallpaper ("Harmony"), with the Windows logo: © Microsoft Corporation. Windows is a trademark of Microsoft Corporation. |
 
 The Microsoft pictures are Microsoft's, not BACKCORD's, and come with no

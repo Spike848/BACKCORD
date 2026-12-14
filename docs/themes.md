@@ -515,8 +515,8 @@ colours imports as before.
 
 ## Era themes
 
-Y2K, Frutiger Aero, Windows XP, Windows 7 and Capobastone each bring more
-than colours (`crates/backcord-iced/src/theme_kits.rs`):
+Y2K, Frutiger Aero, Windows XP and Windows 7 each bring more than colours
+(`crates/backcord-iced/src/theme_kits.rs`):
 
 - a wallpaper: a picture built in (`crates/backcord-iced/assets/wallpapers/`,
   credited in its CREDITS.md), else one painted from shapes and gradients
@@ -534,24 +534,6 @@ than colours (`crates/backcord-iced/src/theme_kits.rs`):
   in Emoji Packs goes over the theme's; each is offered there too.
 - icons of their own: Y2K the 8-bit pack, as Terminal; XP glossy ones with
   a dark outline and a drop shadow; Aero bubbles; 7 glass.
-
-Capobastone (`capobastone`, `theme::CAPOBASTONE`) is the Bordercraft
-texture pack (Borderlands' ECHO screens in Minecraft) as its textures
-are: its wallpaper (`assets/wallpapers/capobastone.png`) is the pack's own
-gunmetal panel, scanlines and all, tiled, and the rail, the lists, the
-panels and the chat let it all through (barely veiled, 12%), so every
-part of the window is that panel. Its colours are the textures' own,
-taken from their pixels: panels `#253034`, the darker blue inset
-`#152730`, slots `#2e4652` (cards, buttons, the pointed row) edged in
-`#4087aa` (the accent), the frames' ECHO blue `#6b9fce` and its light
-`#a8d2ea` (outlines, links), the header band's `#346782` (the chosen
-row), the shield's cyan `#5ce8f5` for those speaking and the health bar's
-red for danger. Its corners are square, as the pack's panels and slots
-(Corner roundness 0), its avatars still round. Without its picture it
-paints the same scanlined gunmetal (`capo`). The pack's picture,
-Claptrap and its name, is the DMs' face while the theme is shown
-(`packaging/themes/capobastone.png`, on the DM home only). The pack is
-the BACKCORD owner's, its assets used with permission.
 
 Built-in wallpapers and painted ones are handed to the renderer in its
 own order (`paint::to_native`): on the CPU renderer they were drawn with

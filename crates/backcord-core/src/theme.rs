@@ -953,70 +953,6 @@ pub const WINDOWS_7: Theme = Theme {
     code_removed: rgb(0xe8483f),
 };
 
-/// Capobastone: the Bordercraft texture pack's ECHO screens, after
-/// Borderlands, as its textures have them: the gunmetal `#253034` of its
-/// panels, the darker blue `#152730` of its insets, its slots `#2e4652`
-/// edged in `#4087aa`, its frames' ECHO blue `#6b9fce` and their light
-/// `#a8d2ea`, its header band `#346782`, the shield's cyan and the health
-/// bar's red.
-pub const CAPOBASTONE: Theme = Theme {
-    dark: true,
-    rail: rgb(0x152730),
-    sidebar: rgb(0x253034),
-    panel: rgb(0x253034),
-    chat: rgb(0x253034),
-    stage: rgb(0x20292c),
-    raised: rgb(0x2e4652),
-    field: rgb(0x283c46),
-    sunken: rgb(0x20292c),
-    hover: rgb(0x2e4652),
-    active: rgb(0x346782),
-    row_hover: rgb(0x2b3d47),
-    line: rgb(0x3b6f8a),
-    edge: rgb(0x4087aa),
-    outline: rgb(0x6b9fce),
-    outline_chat: rgb(0x34525f),
-    outline_field: rgb(0xa8d2ea),
-    text: rgb(0xeef4f7),
-    secondary: rgb(0xc8d6df),
-    muted: rgb(0x8fa7b3),
-    faint: rgb(0x637a86),
-    accent: rgb(0x4087aa),
-    accent_hover: rgb(0x6b9fce),
-    on_accent: rgb(0xffffff),
-    accent_soft: rgba(0x4087aa40),
-    danger: rgb(0xe8484a),
-    danger_hover: rgb(0xf25a5a),
-    on_danger: rgb(0xffffff),
-    live: rgb(0x5ce8f5),
-    loud: rgb(0xf2c230),
-    link: rgb(0xa8d2ea),
-    button_default: rgb(0x2e4652),
-    button_default_hover: rgb(0x364d57),
-    overlay: rgb(0xffffff),
-    shimmer: rgba(0xffffff14),
-    reply_spine: rgb(0x6b9fce),
-    tooltip: rgb(0x2e4652),
-    avatar: rgb(0x2e4652),
-    mention: rgb(0xa8d2ea),
-    danger_text: rgb(0xff8a82),
-    mention_highlight: rgba(0x6b9fce26),
-    reply_highlight: rgba(0xa8d2ea1a),
-    search_highlight: rgba(0xf2c23052),
-    dim: rgba(0x0a1216b3),
-    scrollbar: rgba(0x6b9fce55),
-    scrollbar_hover: rgba(0xa8d2ea99),
-    idle: rgb(0xf2c230),
-    dnd: rgb(0xe8484a),
-    code_keyword: rgb(0xa8d2ea),
-    code_string: rgb(0x8fd65c),
-    code_comment: rgb(0x7f93a0),
-    code_literal: rgb(0xf2c230),
-    code_meta: rgb(0xc45be0),
-    code_added: rgb(0x8fd65c),
-    code_removed: rgb(0xe8484a),
-};
-
 /// A theme BACKCORD comes with: the id a layout stores, the name and the
 /// line Appearance shows under it, and the look it brings.
 pub struct BuiltIn {
@@ -1030,7 +966,7 @@ pub struct BuiltIn {
 
 /// The themes BACKCORD comes with, BACKDOOR first: the one shown when a
 /// layout chose none.
-pub const BUILT_IN: [BuiltIn; 13] = [
+pub const BUILT_IN: [BuiltIn; 12] = [
     BuiltIn {
         id: "backdoor",
         name: "BACKDOOR",
@@ -1118,18 +1054,6 @@ pub const BUILT_IN: [BuiltIn; 13] = [
         description: "DarkMatter's dark glass: your desktop shows through, with a blue accent.",
         theme: BLACK_GLASS,
         look: glowing(85),
-    },
-    BuiltIn {
-        id: "capobastone",
-        name: "Capobastone",
-        description: "The Bordercraft pack's ECHO screens: scanlined gunmetal and slot blue.",
-        theme: CAPOBASTONE,
-        // Square, as the pack's panels and slots are.
-        look: Look {
-            neon_glow: Some(50),
-            corners: Some(0),
-            round: None,
-        },
     },
 ];
 
@@ -1517,8 +1441,7 @@ mod tests {
                 "frutiger-aero",
                 "windows-xp",
                 "windows-7",
-                "black-glass",
-                "capobastone"
+                "black-glass"
             ]
         );
         assert_eq!(chosen(None, &[]), ("backdoor", BACKDOOR));
@@ -1694,22 +1617,15 @@ mod tests {
 
     /// Every built-in theme has round corners and avatars, BACKCORD's 100:
     /// none brings a roundness of its own, but Terminal, square as a
-    /// terminal is, and Capobastone's corners, square as its pack's panels.
+    /// terminal is.
     #[test]
     fn every_built_in_theme_is_round() {
-        for built_in in BUILT_IN
-            .iter()
-            .filter(|built_in| !["terminal", "capobastone"].contains(&built_in.id))
-        {
+        for built_in in BUILT_IN.iter().filter(|built_in| built_in.id != "terminal") {
             assert_eq!(built_in.look.corners, None, "{}", built_in.id);
             assert_eq!(built_in.look.round, None, "{}", built_in.id);
         }
         let terminal = find("terminal").expect("terminal").look;
         assert_eq!((terminal.corners, terminal.round), (Some(0), Some(0)));
-        // Capobastone's corners are square as the pack's panels, its
-        // avatars round.
-        let capobastone = find("capobastone").expect("capobastone").look;
-        assert_eq!((capobastone.corners, capobastone.round), (Some(0), None));
     }
 
     /// The rings of those speaking (`live`) and the loud part of the meter
