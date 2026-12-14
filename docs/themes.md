@@ -540,12 +540,15 @@ texture pack, Borderlands' ECHO screens in Minecraft: gunmetal grounds
 (`#20282d` lists, `#1b2226` chat), ECHO blue outlines `#6a9fcc`, the
 pack's slots `#2b3f4b` as cards and buttons, Claptrap yellow `#f2c230` as
 its accent, the shield's cyan `#5ce8f5` for those speaking and the health
-bar's red for danger. It has no picture built in: its wallpaper is always
-painted (`capo`), gunmetal with scanlines and grain in a frame of ECHO
-blue with cut corners, its header band with yellow chevrons, a row of
-slots and the shield's and health's bars; a picture of one's own named
-`capobastone` in the wallpapers folder goes over it. It keeps BACKCORD's
-face, emoji and icons, and its neon at 50.
+bar's red for danger. Its wallpaper (`assets/wallpapers/capobastone.png`)
+is the painted ECHO screen (`capo`: gunmetal with scanlines and grain in
+a frame of ECHO blue with cut corners, its header band with yellow
+chevrons, the shield's and health's bars) with the pack's own hotbar and
+items laid on it; without the file, the painting alone. The pack is the
+BACKCORD owner's, its assets used with permission. The pack's picture,
+Claptrap and its name, is the DMs' face while the theme is shown
+(`packaging/themes/capobastone.png`, on the DM home only). It keeps
+BACKCORD's face, emoji and icons, and its neon at 50.
 
 The Windows XP and Windows 7 wallpapers are Microsoft's, carried as a
 tribute and credited in `assets/wallpapers/CREDITS.md`; without them the

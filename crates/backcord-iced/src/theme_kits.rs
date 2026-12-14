@@ -119,15 +119,14 @@ pub const WALLPAPERS: &str = "wallpapers";
 
 /// Each kit's wallpaper built in (`assets/wallpapers/`, credited in its
 /// CREDITS.md). To take one out, delete its file and make its arm here
-/// `None`: its theme then paints its own (`paint`), as Capobastone always
-/// does.
+/// `None`: its theme then paints its own (`paint`).
 fn built_in(kit: Kit) -> Option<&'static [u8]> {
     Some(match kit {
         Kit::Y2k => include_bytes!("../assets/wallpapers/y2k.png"),
         Kit::Aero => include_bytes!("../assets/wallpapers/frutiger-aero.png"),
         Kit::Xp => include_bytes!("../assets/wallpapers/windows-xp.png"),
         Kit::Seven => include_bytes!("../assets/wallpapers/windows-7.png"),
-        Kit::Capo => return None,
+        Kit::Capo => include_bytes!("../assets/wallpapers/capobastone.png"),
     })
 }
 

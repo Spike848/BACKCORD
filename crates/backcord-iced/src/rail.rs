@@ -609,6 +609,8 @@ fn own_logo(theme: &str) -> Option<(&'static str, &'static [u8], bool)> {
         "cyberpunk-purple" => logo!("cyberpunk-purple", true),
         "premium-gold" => logo!("premium-gold", true),
         "frost-blue" => logo!("frost-blue", true),
+        // The Bordercraft texture pack's own picture, on the DM home only.
+        "capobastone" => logo!("capobastone", false),
         _ => None,
     }
 }
