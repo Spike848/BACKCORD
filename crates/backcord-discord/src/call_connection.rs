@@ -405,10 +405,9 @@ struct Media {
     tally: Tally,
     /// When the packets received arrived, told back to the server in
     /// transport feedback as Discord's clients tell it, the SSRC the last
-    /// of them came on, and when feedback last went.
+    /// of them came on.
     receipts: crate::transport_cc::Receipts,
     receipts_media: u32,
-    receipts_told: std::time::Instant,
 }
 
 /// What the connection and the microphone did since joining: RTCP packets
@@ -563,7 +562,6 @@ impl Media {
             tally: Tally::default(),
             receipts: crate::transport_cc::Receipts::default(),
             receipts_media: 0,
-            receipts_told: std::time::Instant::now(),
         })
     }
 
@@ -605,6 +603,10 @@ impl Media {
         // second each way; delaying them sent and played two thirds of that.
         ticks.set_missed_tick_behavior(MissedTickBehavior::Burst);
         let mut keepalive = tokio::time::interval(KEEPALIVE);
+        // Transport feedback on its own clock rather than the audio tick's,
+        // whose 20 ms steps would stretch 50 ms to 60.
+        let mut feedbacks = tokio::time::interval(crate::transport_cc::FEEDBACK_EVERY);
+        feedbacks.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let result: Result<Ended> = async {
             // A new connection hears about the camera again, and what's
             // wanted of others'.
@@ -690,17 +692,6 @@ impl Media {
                         self.diagnostics.read(read, started.elapsed());
                         self.hear(listener);
                         self.watching.repair(connection).await?;
-                        if self.receipts_told.elapsed() >= crate::transport_cc::FEEDBACK_EVERY {
-                            self.receipts_told = std::time::Instant::now();
-                            let first = self.receipts.told == 0;
-                            if let Some(mut feedback) = self.receipts.feedback(connection.ssrc, self.receipts_media) {
-                                if first {
-                                    tracing::info!(media = self.receipts_media, "telling the voice server what arrives (transport feedback)");
-                                }
-                                connection.transport.seal(&mut feedback, rtp::RTCP_CLEAR)?;
-                                crate::voice_connection::send(&connection.udp, &feedback).await?;
-                            }
-                        }
                         if self.diagnostics.since.elapsed() >= DIAGNOSE_EVERY {
                             self.diagnostics.log(&mut self.speakers);
                         }
@@ -708,6 +699,16 @@ impl Media {
                             self.publish(connection);
                         }
                         crate::timing::record("audio tick", turn.elapsed());
+                    }
+                    _ = feedbacks.tick() => {
+                        let first = self.receipts.told == 0;
+                        if let Some(mut feedback) = self.receipts.feedback(connection.ssrc, self.receipts_media) {
+                            if first {
+                                tracing::info!(media = self.receipts_media, "telling the voice server what arrives (transport feedback)");
+                            }
+                            connection.transport.seal(&mut feedback, rtp::RTCP_CLEAR)?;
+                            crate::voice_connection::send(&connection.udp, &feedback).await?;
+                        }
                     }
                     due = heartbeat.tick() => {
                         crate::timing::late("heartbeat", due.elapsed());
@@ -1020,6 +1021,7 @@ impl Media {
                 if self.reported.learn(&self.stats, &rtcp, &ours) {
                     self.tally.last_report = Some(std::time::Instant::now());
                 }
+                self.watching.sender_reports(&rtcp, at);
                 if let Some(filming) = self.filming.as_mut() {
                     filming.feedback(connection, &rtcp).await?;
                 }

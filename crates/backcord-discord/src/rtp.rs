@@ -1617,13 +1617,25 @@ pub fn receiver_report(
     sender: u32,
     media: u32,
     (highest, lost, fraction): (u32, u32, u8),
+    last: (u32, u32),
+) -> Vec<u8> {
+    receiver_report_jittered(sender, media, (highest, lost, fraction), 0, last)
+}
+
+/// [`receiver_report`] with the interarrival `jitter`, in the stream's RTP
+/// clock ticks, as libwebrtc's receivers fill it in.
+pub fn receiver_report_jittered(
+    sender: u32,
+    media: u32,
+    (highest, lost, fraction): (u32, u32, u8),
+    jitter: u32,
     (last_report, delay): (u32, u32),
 ) -> Vec<u8> {
     let mut packet = vec![0x81, 201, 0, 7];
     packet.extend_from_slice(&sender.to_be_bytes());
     packet.extend_from_slice(&media.to_be_bytes());
     packet.extend_from_slice(&((u32::from(fraction) << 24) | lost.min(0x7f_ffff)).to_be_bytes());
-    for word in [highest, 0, last_report, delay] {
+    for word in [highest, jitter, last_report, delay] {
         packet.extend_from_slice(&word.to_be_bytes());
     }
     packet
@@ -2219,6 +2231,9 @@ mod tests {
         assert_eq!(nacked(&packet, 2), lost);
         assert!(nacked(&packet, 3).is_empty());
         let report = receiver_report(1, 2, (70000, 3, 25), (0x1234_5678, 655));
+        let jittered = receiver_report_jittered(1, 2, (70000, 3, 25), 90, (0x1234_5678, 655));
+        assert_eq!(reception(&jittered, 2).map(|block| block.jitter), Some(90));
+        assert_eq!(reception(&report, 2).map(|block| block.jitter), Some(0));
         assert_eq!(report.len(), 32);
         let described = &rtcp_kinds(&report)[0];
         assert_eq!(described.0, "201/1");

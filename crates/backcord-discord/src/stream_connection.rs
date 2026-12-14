@@ -1598,7 +1598,7 @@ async fn receiving(
                 let (middle, delay) = last_report.map_or((0, 0), |(middle, heard)| {
                     (middle, (heard.elapsed().as_secs_f64() * 65536.0) as u32)
                 });
-                let mut report = rtp::receiver_report(connection.ssrc, media, (highest, lost, fraction), (middle, delay));
+                let mut report = rtp::receiver_report_jittered(connection.ssrc, media, (highest, lost, fraction), inbound.jitter_ticks(), (middle, delay));
                 connection.transport.seal(&mut report, rtp::RTCP_CLEAR)?;
                 crate::voice_connection::send(&connection.udp, &report).await?;
             }
@@ -1639,7 +1639,7 @@ async fn receiving(
                     let rtcp = connection.transport.open(packet, rtp::RTCP_CLEAR).unwrap_or_default();
                     for (sender, middle) in rtp::sender_reports(&rtcp) {
                         if Some(sender) == streamer.video {
-                            last_report = Some((middle, std::time::Instant::now()));
+                            last_report = Some((middle, arrived.at));
                         }
                     }
                     continue;

@@ -529,10 +529,13 @@ beside BACKCORD:
 
 As a receiver, BACKCORD tells the voice server what reaches it, as Discord's
 clients do: each packet that carries a transport sequence number (extension
-5) is noted with when it arrived, and every 100 ms a transport feedback
+5) is noted with when it arrived, and every 50 ms (libwebrtc's interval at a
+camera's bitrate) a transport feedback
 message (RTCP 205/15) tells the server of those since the last, the missing
 ones as lost (`transport_cc::Receipts`); a call also sends a receiver report
-about each camera it asks for every second. Without it the server has nothing to
+about each camera it asks for every second, with the interarrival jitter
+and the camera's last sender report echoed (LSR/DLSR) so the server can
+tell the round trip, as libwebrtc's receivers fill them in. Without it the server has nothing to
 estimate this end's downlink from. A Go Live viewer sends the same
 feedback. The call logs "telling the voice server what arrives" with
 the first message.

@@ -532,6 +532,10 @@ struct Incoming {
     /// The highest sequence number and the packets lost the last receiver
     /// report said.
     reported: (u32, u32),
+    /// The sender's last sender report, as its NTP time's middle and when
+    /// it came, which receiver reports echo so the server can tell the
+    /// round trip, as libwebrtc's receivers let it.
+    last_report: Option<(u32, std::time::Instant)>,
 }
 
 /// A camera's packets and frames over a report's time, for the log.
@@ -666,6 +670,7 @@ impl Receiving {
                 counts: Counts::default(),
                 inbound: crate::inbound::Inbound::default(),
                 reported: (0, 0),
+                last_report: None,
             },
         );
         true
@@ -805,6 +810,16 @@ impl Receiving {
         }
         ask_missing(connection, ssrc, incoming, std::time::Instant::now()).await?;
         Ok(true)
+    }
+
+    /// Notes the cameras' sender reports in a decrypted compound RTCP
+    /// packet that came `at`, for the receiver reports to echo.
+    pub fn sender_reports(&mut self, rtcp: &[u8], at: std::time::Instant) {
+        for (sender, middle) in rtp::sender_reports(rtcp) {
+            if let Some(incoming) = self.incoming.get_mut(&sender) {
+                incoming.last_report = Some((middle, at));
+            }
+        }
     }
 
     /// Puts frames together from what arrived, hands them on, and asks
@@ -952,8 +967,16 @@ impl Receiving {
                 let fraction =
                     (u64::from(missed) * 256 / u64::from(expected.max(1))).min(255) as u8;
                 incoming.reported = (highest, lost);
-                let mut report =
-                    rtp::receiver_report(connection.ssrc, ssrc, (highest, lost, fraction), (0, 0));
+                let echoed = incoming.last_report.map_or((0, 0), |(middle, heard)| {
+                    (middle, (heard.elapsed().as_secs_f64() * 65536.0) as u32)
+                });
+                let mut report = rtp::receiver_report_jittered(
+                    connection.ssrc,
+                    ssrc,
+                    (highest, lost, fraction),
+                    incoming.inbound.jitter_ticks(),
+                    echoed,
+                );
                 connection.transport.seal(&mut report, rtp::RTCP_CLEAR)?;
                 crate::voice_connection::send(&connection.udp, &report).await?;
             }
@@ -1032,6 +1055,30 @@ mod tests {
         ));
         assert!(!receiving.incoming.contains_key(&101), "camera off");
         assert!(!receiving.learn(5, &json!({"user_id": "9", "ssrc": 300})));
+    }
+
+    /// A camera's sender report is kept, with when it came, for its
+    /// receiver reports to echo; another SSRC's is passed over.
+    #[test]
+    fn a_cameras_sender_report_is_kept_for_the_receiver_reports() {
+        let (video, _) = video(1);
+        let mut receiving = Receiving::new(video);
+        assert!(receiving.learn(
+            12,
+            &json!({"user_id": "7", "audio_ssrc": 100, "video_ssrc": 101, "streams": []})
+        ));
+        let report = rtp::sender_report(101, std::time::SystemTime::now(), 9000, 10, 5000);
+        let (_, middle) = rtp::sender_reports(&report)[0];
+        let at = std::time::Instant::now();
+        receiving.sender_reports(
+            &[
+                rtp::sender_report(555, std::time::SystemTime::now(), 0, 0, 0),
+                report,
+            ]
+            .concat(),
+            at,
+        );
+        assert_eq!(receiving.incoming[&101].last_report, Some((middle, at)));
     }
 
     /// Discord tells the call of a camera again as its video state changes,

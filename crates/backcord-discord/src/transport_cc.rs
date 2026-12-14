@@ -530,9 +530,12 @@ const FEEDBACK_MOST: usize = 400;
 /// Packets older than this, by transport sequence number, behind the
 /// newest are no longer told of.
 const FEEDBACK_BEHIND: i64 = 1000;
-/// How often a receiver sends transport feedback, as libwebrtc's
-/// `RemoteEstimatorProxy` does by default.
-pub const FEEDBACK_EVERY: Duration = Duration::from_millis(100);
+/// How often a receiver sends transport feedback. libwebrtc's
+/// `RemoteEstimatorProxy` spends 5% of the bandwidth on it, no more often
+/// than every 50 ms: at a camera's bitrate, every 50 ms. Twice as often as
+/// before, the server sees a queue build or drain sooner, and raises the
+/// bitrate back sooner after a busy moment.
+pub const FEEDBACK_EVERY: Duration = Duration::from_millis(50);
 
 /// A receiver's side of transport-wide congestion control: when each
 /// packet carrying a transport sequence number arrived, told back to the

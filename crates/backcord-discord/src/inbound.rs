@@ -39,6 +39,12 @@ pub(crate) struct Inbound {
 }
 
 impl Inbound {
+    /// RFC 3550's interarrival jitter, in RTP clock ticks, for a receiver
+    /// report.
+    pub fn jitter_ticks(&self) -> u32 {
+        self.jitter.round() as u32
+    }
+
     /// A packet of `bytes` of payload come at `now`, with its RTP
     /// `timestamp`; `resent` when it came again on the RTX SSRC.
     pub fn packet(&mut self, now: Instant, timestamp: u32, bytes: usize, resent: bool) {
