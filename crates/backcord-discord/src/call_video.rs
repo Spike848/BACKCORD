@@ -138,6 +138,10 @@ pub struct VideoFrame {
     pub keyframe: bool,
     /// How to turn it upright, as the sender last said.
     pub orientation: Orientation,
+    /// Its RTP time (90 kHz), and when its last packet came and it was
+    /// whole, which the decoding thread paces the pictures by.
+    pub timestamp: u32,
+    pub whole: std::time::Instant,
 }
 
 /// Cameras whose decoder waits for a keyframe, by Discord user id: the
@@ -536,6 +540,9 @@ struct Incoming {
     /// it came, which receiver reports echo so the server can tell the
     /// round trip, as libwebrtc's receivers let it.
     last_report: Option<(u32, std::time::Instant)>,
+    /// A frame put together as its last packet came was lost: the next
+    /// repair asks for a keyframe.
+    lost: bool,
 }
 
 /// A camera's packets and frames over a report's time, for the log.
@@ -671,6 +678,7 @@ impl Receiving {
                 inbound: crate::inbound::Inbound::default(),
                 reported: (0, 0),
                 last_report: None,
+                lost: false,
             },
         );
         true
@@ -800,6 +808,7 @@ impl Receiving {
             incoming.assembler = Some(Assembler::new(codec));
         }
         let ssrc = held.ssrc;
+        let marker = held.marker;
         incoming.counts.packets += 1;
         incoming.counts.bytes += held.payload.len() as u64;
         incoming
@@ -808,7 +817,14 @@ impl Receiving {
         if incoming.reorder.insert(held, at) == rtp::Arrival::Recovered {
             incoming.counts.recovered += 1;
         }
-        ask_missing(connection, ssrc, incoming, std::time::Instant::now()).await?;
+        let now = std::time::Instant::now();
+        ask_missing(connection, ssrc, incoming, now).await?;
+        // A frame's last packet: it's put together and handed on now,
+        // rather than at the next 20 ms tick, so frames reach the decoder
+        // as evenly as they came.
+        if marker {
+            incoming.lost |= deliver(incoming, connection, &self.frames, now);
+        }
         Ok(true)
     }
 
@@ -869,7 +885,7 @@ impl Receiving {
         }
         let mut want_again = false;
         for (&ssrc, incoming) in &mut self.incoming {
-            let Some(assembler) = incoming.assembler.as_mut() else {
+            if incoming.assembler.is_none() {
                 // Asked for, and nothing of it came yet: the keyframe it
                 // starts from is asked for again until something comes, as
                 // the first request can go unheard, the server learning of
@@ -888,55 +904,11 @@ impl Receiving {
                 }
                 continue;
             };
-            let codec = assembler.codec();
-            // The decoder lost its place, or started over, and waits for one.
-            let mut lost = self.keyframes.take(incoming.user) && incoming.wanted;
-            let (ready, skipped) = incoming.reorder.ready(now);
-            incoming.inbound.lost += skipped;
-            incoming.counts.given_up += skipped;
-            for held in ready {
-                // It rides on a frame's last packet, so it's known by the
-                // time the frame is whole.
-                if let Some(orientation) = held.orientation {
-                    incoming.orientation = orientation;
-                }
-                let pushed = assembler.push(&held.packet());
-                lost |= pushed.lost;
-                incoming.inbound.dropped += u64::from(pushed.lost);
-                let Some(frame) = pushed.frame else { continue };
-                incoming.counts.frames += 1;
-                incoming.counts.largest = incoming.counts.largest.max(frame.data.len());
-                incoming.inbound.frame(frame.keyframe);
-                if frame.keyframe {
-                    incoming.counts.keyframes += 1;
-                }
-                let Some(data) = connection.dave.decrypt(incoming.user, frame.data) else {
-                    // What follows needs this frame: it starts again from
-                    // a keyframe.
-                    incoming.counts.undecryptable += 1;
-                    incoming.inbound.undecryptable += 1;
-                    assembler.wait_for_keyframe();
-                    lost = true;
-                    continue;
-                };
-                if frame.keyframe {
-                    incoming.awaiting_key = false;
-                }
-                let frame = VideoFrame {
-                    user: incoming.user,
-                    codec,
-                    data,
-                    keyframe: frame.keyframe,
-                    orientation: incoming.orientation,
-                };
-                if let Err(channel::TrySendError::Full(_)) = self.frames.try_send(frame) {
-                    // Decoding is behind; what follows needs this frame.
-                    assembler.wait_for_keyframe();
-                    incoming.counts.behind += 1;
-                    incoming.inbound.dropped += 1;
-                    lost = true;
-                }
-            }
+            // The decoder lost its place, or started over, and waits for one;
+            // or a frame put together as its last packet came was lost.
+            let mut lost = (self.keyframes.take(incoming.user) && incoming.wanted)
+                || std::mem::take(&mut incoming.lost);
+            lost |= deliver(incoming, connection, &self.frames, now);
             ask_missing(connection, ssrc, incoming, now).await?;
             // Until the first keyframe comes, it's asked for again.
             let first = incoming.wanted
@@ -987,6 +959,71 @@ impl Receiving {
         }
         Ok(())
     }
+}
+
+/// Puts `incoming`'s frames together from the packets ready in sequence,
+/// decrypts them and hands them to the decoder, each with when it was
+/// whole. Says whether one was lost, for a keyframe to be asked for.
+fn deliver(
+    incoming: &mut Incoming,
+    connection: &mut Connection,
+    frames: &channel::SyncSender<VideoFrame>,
+    now: std::time::Instant,
+) -> bool {
+    let Some(assembler) = incoming.assembler.as_mut() else {
+        return false;
+    };
+    let codec = assembler.codec();
+    let mut lost = false;
+    let (ready, skipped) = incoming.reorder.ready(now);
+    incoming.inbound.lost += skipped;
+    incoming.counts.given_up += skipped;
+    for held in ready {
+        // It rides on a frame's last packet, so it's known by the
+        // time the frame is whole.
+        if let Some(orientation) = held.orientation {
+            incoming.orientation = orientation;
+        }
+        let pushed = assembler.push(&held.packet());
+        lost |= pushed.lost;
+        incoming.inbound.dropped += u64::from(pushed.lost);
+        let Some(frame) = pushed.frame else { continue };
+        incoming.counts.frames += 1;
+        incoming.counts.largest = incoming.counts.largest.max(frame.data.len());
+        incoming.inbound.frame(frame.keyframe);
+        if frame.keyframe {
+            incoming.counts.keyframes += 1;
+        }
+        let Some(data) = connection.dave.decrypt(incoming.user, frame.data) else {
+            // What follows needs this frame: it starts again from
+            // a keyframe.
+            incoming.counts.undecryptable += 1;
+            incoming.inbound.undecryptable += 1;
+            assembler.wait_for_keyframe();
+            lost = true;
+            continue;
+        };
+        if frame.keyframe {
+            incoming.awaiting_key = false;
+        }
+        let frame = VideoFrame {
+            user: incoming.user,
+            codec,
+            data,
+            keyframe: frame.keyframe,
+            orientation: incoming.orientation,
+            timestamp: frame.timestamp,
+            whole: now,
+        };
+        if let Err(channel::TrySendError::Full(_)) = frames.try_send(frame) {
+            // Decoding is behind; what follows needs this frame.
+            assembler.wait_for_keyframe();
+            incoming.counts.behind += 1;
+            incoming.inbound.dropped += 1;
+            lost = true;
+        }
+    }
+    lost
 }
 
 /// Asks again for the packets of `incoming`, on `ssrc`, that are missing

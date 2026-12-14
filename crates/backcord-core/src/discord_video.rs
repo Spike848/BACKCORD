@@ -6,7 +6,7 @@
 //! whose tile is out of sight isn't asked for, and its decoder goes.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{
         Arc, Mutex, MutexGuard,
         mpsc::{Receiver, RecvTimeoutError},
@@ -520,6 +520,9 @@ fn decode(
     // frames that don't fit are dropped until a keyframe.
     let mut slowest: HashMap<u64, Duration> = HashMap::new();
     let mut reported = Instant::now();
+    // Each camera's pacing, and the frames waiting for their time.
+    let mut pacing: HashMap<u64, Playout> = HashMap::new();
+    let mut waiting: Vec<(Instant, VideoFrame)> = Vec::new();
     loop {
         if reported.elapsed() >= REPORT_EVERY {
             reported = Instant::now();
@@ -546,111 +549,6 @@ fn decode(
                 );
             }
         }
-        match frames.recv_timeout(PRUNE) {
-            Ok(frame) => {
-                let count = counts.entry(frame.user).or_default();
-                count[0] += 1;
-                let feed = lock(feeds)
-                    .get(&frame.user)
-                    .filter(|feed| feed.shown_at().is_some())
-                    .cloned();
-                let Some(feed) = feed else {
-                    count[1] += 1;
-                    decoders.remove(&frame.user);
-                    continue;
-                };
-                let current = decoders
-                    .get(&frame.user)
-                    .is_some_and(|(decoder, shown, _)| {
-                        decoder.codec() == frame.codec && *shown == feed
-                    });
-                if !current {
-                    decoders.remove(&frame.user);
-                    // A decoder starts from a keyframe.
-                    if !frame.keyframe {
-                        count[2] += 1;
-                        keyframes.ask(frame.user);
-                        continue;
-                    }
-                    // One thread each: a tile is small, and every thread
-                    // keeps frames of its own.
-                    match Decoder::with_threads(frame.codec, 1) {
-                        Ok(decoder) => {
-                            let sink = Box::new(feed.coloured_sink());
-                            decoders.insert(frame.user, (decoder, feed, sink));
-                        }
-                        Err(error) => {
-                            tracing::warn!(%error, "could not decode a camera");
-                            continue;
-                        }
-                    }
-                }
-                let Some((decoder, _, sink)) = decoders.get_mut(&frame.user) else {
-                    continue;
-                };
-                // A phone films on its side, and says how to turn it.
-                let turn = Turn {
-                    turns: frame.orientation.turns,
-                    flip: frame.orientation.flip,
-                };
-                let bytes = frame.data.len();
-                let engine = decoder.engine();
-                let started = Instant::now();
-                match decoder.decode(&frame.data) {
-                    Ok(Some(picture)) => {
-                        let size = (picture.width, picture.height);
-                        let colours = Colours::of_camera(picture.said);
-                        if sizes.insert(frame.user, size) != Some(size) {
-                            tracing::info!(
-                                user = frame.user,
-                                width = size.0,
-                                height = size.1,
-                                shown_at = ?feed_size(feeds, frame.user),
-                                decoder = engine,
-                                said = ?picture.said,
-                                full_range = picture.full_range,
-                                shown_in = ?colours,
-                                "a camera's frames come at a new size"
-                            );
-                        }
-                        crate::video_in::camera_frame(
-                            &frame.user.to_string(),
-                            engine,
-                            bytes,
-                            picture.width,
-                            picture.height,
-                        );
-                        // Each frame is decoded, building on the last, but
-                        // one sooner than the limit's rate isn't shown.
-                        let fps = crate::voice::receive_limit().fps;
-                        let early = fps > 0
-                            && last_shown.get(&frame.user).is_some_and(|at| {
-                                at.elapsed()
-                                    < Duration::from_micros(1_000_000 / u64::from(fps)) * 9 / 10
-                            });
-                        if !early {
-                            last_shown.insert(frame.user, Instant::now());
-                            count[3] += 1;
-                            sink(&picture.i420(), turn, colours);
-                            crate::video_in::camera_shown(&frame.user.to_string());
-                        }
-                        let took = started.elapsed();
-                        let most = slowest.entry(frame.user).or_default();
-                        *most = (*most).max(took);
-                    }
-                    Ok(None) => {}
-                    Err(error) => {
-                        count[4] += 1;
-                        crate::video_in::camera_failed(&frame.user.to_string());
-                        tracing::debug!(%error, "dropped a camera's decoder");
-                        decoders.remove(&frame.user);
-                        keyframes.ask(frame.user);
-                    }
-                }
-            }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return,
-        }
         if pruned.elapsed() >= PRUNE {
             pruned = Instant::now();
             let feeds = lock(feeds);
@@ -661,8 +559,235 @@ fn decode(
             });
             last_shown.retain(|user, _| decoders.contains_key(user));
             sizes.retain(|user, _| decoders.contains_key(user));
+            pacing.retain(|user, _| decoders.contains_key(user));
+        }
+        // The next frame whose time has come; until then, more arrive.
+        let Some(frame) = take_due(&mut waiting, Instant::now()) else {
+            let now = Instant::now();
+            let wait = waiting
+                .iter()
+                .map(|(due, _)| due.saturating_duration_since(now))
+                .min()
+                .unwrap_or(PRUNE)
+                .min(PRUNE);
+            match frames.recv_timeout(wait) {
+                Ok(frame) => {
+                    let due = pacing
+                        .entry(frame.user)
+                        .or_default()
+                        .due(frame.timestamp, frame.whole);
+                    waiting.push((due, frame));
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+            continue;
+        };
+        {
+            let count = counts.entry(frame.user).or_default();
+            count[0] += 1;
+            let feed = lock(feeds)
+                .get(&frame.user)
+                .filter(|feed| feed.shown_at().is_some())
+                .cloned();
+            let Some(feed) = feed else {
+                count[1] += 1;
+                decoders.remove(&frame.user);
+                continue;
+            };
+            let current = decoders
+                .get(&frame.user)
+                .is_some_and(|(decoder, shown, _)| {
+                    decoder.codec() == frame.codec && *shown == feed
+                });
+            if !current {
+                decoders.remove(&frame.user);
+                // A decoder starts from a keyframe.
+                if !frame.keyframe {
+                    count[2] += 1;
+                    keyframes.ask(frame.user);
+                    continue;
+                }
+                // One thread each: a tile is small, and every thread
+                // keeps frames of its own.
+                match Decoder::with_threads(frame.codec, 1) {
+                    Ok(decoder) => {
+                        let sink = Box::new(feed.coloured_sink());
+                        decoders.insert(frame.user, (decoder, feed, sink));
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "could not decode a camera");
+                        continue;
+                    }
+                }
+            }
+            let Some((decoder, _, sink)) = decoders.get_mut(&frame.user) else {
+                continue;
+            };
+            // A phone films on its side, and says how to turn it.
+            let turn = Turn {
+                turns: frame.orientation.turns,
+                flip: frame.orientation.flip,
+            };
+            let bytes = frame.data.len();
+            let engine = decoder.engine();
+            let started = Instant::now();
+            match decoder.decode(&frame.data) {
+                Ok(Some(picture)) => {
+                    let size = (picture.width, picture.height);
+                    let colours = Colours::of_camera(picture.said);
+                    if sizes.insert(frame.user, size) != Some(size) {
+                        tracing::info!(
+                            user = frame.user,
+                            width = size.0,
+                            height = size.1,
+                            shown_at = ?feed_size(feeds, frame.user),
+                            decoder = engine,
+                            said = ?picture.said,
+                            full_range = picture.full_range,
+                            shown_in = ?colours,
+                            "a camera's frames come at a new size"
+                        );
+                    }
+                    crate::video_in::camera_frame(
+                        &frame.user.to_string(),
+                        engine,
+                        bytes,
+                        picture.width,
+                        picture.height,
+                    );
+                    // Each frame is decoded, building on the last, but
+                    // one sooner than the limit's rate isn't shown.
+                    let fps = crate::voice::receive_limit().fps;
+                    let early = fps > 0
+                        && last_shown.get(&frame.user).is_some_and(|at| {
+                            at.elapsed()
+                                < Duration::from_micros(1_000_000 / u64::from(fps)) * 9 / 10
+                        });
+                    if !early {
+                        last_shown.insert(frame.user, Instant::now());
+                        count[3] += 1;
+                        sink(&picture.i420(), turn, colours);
+                        crate::video_in::camera_shown(&frame.user.to_string());
+                    }
+                    let took = started.elapsed();
+                    let most = slowest.entry(frame.user).or_default();
+                    *most = (*most).max(took);
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    count[4] += 1;
+                    crate::video_in::camera_failed(&frame.user.to_string());
+                    tracing::debug!(%error, "dropped a camera's decoder");
+                    decoders.remove(&frame.user);
+                    keyframes.ask(frame.user);
+                }
+            }
         }
     }
+}
+
+/// The longest a camera's picture waits to be shown evenly.
+const MOST_PACING: Duration = Duration::from_millis(80);
+/// How far back pacing looks at how unevenly a camera's frames came.
+const PACING_WINDOW: Duration = Duration::from_secs(2);
+/// Frames waiting past this many are decoded at once: decoding fell
+/// behind their pace.
+const MOST_WAITING: usize = 16;
+
+/// Shows a camera's pictures at the pace they were filmed, as libwebrtc's
+/// timed rendering does, rather than the moment each is whole: the network
+/// bunches packets, so frames came 10 ms apart, then 60, and movement
+/// looked jerky. Each is shown its RTP time after the earliest any came
+/// lately, plus the delay that covered 95 in 100 of them over the last two
+/// seconds, at most [`MOST_PACING`]. A steady connection waits for nothing.
+#[derive(Default)]
+struct Playout {
+    /// When the first frame since starting over was whole.
+    origin: Option<Instant>,
+    /// The last RTP time, and it in ticks since the first, past wrapping.
+    last: Option<(u32, i64)>,
+    /// Lately: when each frame was whole, and how much later than its RTP
+    /// time says, in ms from the first.
+    lateness: VecDeque<(Instant, f64)>,
+    /// The delay now, in ms: it rises at once and falls a ms a frame.
+    delay: f64,
+    last_due: Option<Instant>,
+}
+
+impl Playout {
+    /// When a frame of RTP time `timestamp`, whole `whole`, is shown: never
+    /// before an earlier one, nor more than [`MOST_PACING`] after it came.
+    fn due(&mut self, timestamp: u32, whole: Instant) -> Instant {
+        let extended = self.last.map_or(0, |(was, at)| {
+            at + i64::from(timestamp.wrapping_sub(was) as i32)
+        });
+        // A jump in RTP time, or a pause: start over from this frame.
+        let restart = self.origin.is_none()
+            || self
+                .last
+                .is_some_and(|(_, at)| (extended - at).abs() > 3 * CLOCK as i64)
+            || self.lateness.back().is_some_and(|&(at, _)| {
+                whole.saturating_duration_since(at) > Duration::from_secs(1)
+            });
+        if restart {
+            *self = Self {
+                origin: Some(whole),
+                last: Some((timestamp, 0)),
+                ..Self::default()
+            };
+            self.lateness.push_back((whole, 0.0));
+            self.last_due = Some(whole);
+            return whole;
+        }
+        self.last = Some((timestamp, extended));
+        let origin = self.origin.unwrap_or(whole);
+        let filmed = extended as f64 * 1000.0 / CLOCK as f64;
+        let came = whole.saturating_duration_since(origin).as_secs_f64() * 1000.0;
+        self.lateness.push_back((whole, came - filmed));
+        while self
+            .lateness
+            .front()
+            .is_some_and(|&(at, _)| whole.saturating_duration_since(at) > PACING_WINDOW)
+        {
+            self.lateness.pop_front();
+        }
+        let earliest = self
+            .lateness
+            .iter()
+            .map(|&(_, late)| late)
+            .fold(f64::INFINITY, f64::min);
+        let mut spread: Vec<f64> = self
+            .lateness
+            .iter()
+            .map(|&(_, late)| late - earliest)
+            .collect();
+        spread.sort_by(f64::total_cmp);
+        let target = spread[(spread.len() - 1) * 95 / 100].min(MOST_PACING.as_secs_f64() * 1000.0);
+        self.delay = if target > self.delay {
+            target
+        } else {
+            (self.delay - 1.0).max(target)
+        };
+        let at = (filmed + earliest + self.delay).max(0.0);
+        let mut due = (origin + Duration::from_secs_f64(at / 1000.0)).min(whole + MOST_PACING);
+        if let Some(last) = self.last_due {
+            due = due.max(last);
+        }
+        self.last_due = Some(due);
+        due
+    }
+}
+
+/// The frame to decode now: the earliest due once its time has come, or
+/// at once while too many wait. Frames due together go in the order they
+/// came.
+fn take_due(waiting: &mut Vec<(Instant, VideoFrame)>, now: Instant) -> Option<VideoFrame> {
+    let (at, (due, _)) = waiting
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, (due, _))| *due)?;
+    (*due <= now || waiting.len() > MOST_WAITING).then(|| waiting.remove(at).1)
 }
 
 /// The size `user`'s tile shows at, for the log.
@@ -685,6 +810,88 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Frames filmed 33 ms apart that the network bunched, coming up to
+    /// 30 ms late, are shown evenly again after the first second, and
+    /// never before they came.
+    #[test]
+    fn a_cameras_bunched_frames_are_shown_evenly() {
+        let start = Instant::now();
+        let mut playout = Playout::default();
+        let mut dues = vec![];
+        for frame in 0..90u32 {
+            let filmed = Duration::from_micros(u64::from(frame) * 33_333);
+            // Every third frame waited for the two after it.
+            let late = Duration::from_millis([30, 15, 0][frame as usize % 3]);
+            let whole = start + filmed + late;
+            let due = playout.due(frame * 3000, whole);
+            assert!(due >= whole, "frame {frame} shown before it came");
+            assert!(due <= whole + MOST_PACING);
+            dues.push(due);
+        }
+        for pair in dues[30..].windows(2) {
+            let apart = pair[1] - pair[0];
+            assert!(
+                apart.abs_diff(Duration::from_micros(33_333)) <= Duration::from_millis(2),
+                "{apart:?} apart"
+            );
+        }
+    }
+
+    /// On a steady connection nothing waits, and after a pause the pace
+    /// starts over from the frame that came.
+    #[test]
+    fn a_steady_camera_waits_for_nothing_and_a_pause_starts_over() {
+        let start = Instant::now();
+        let mut playout = Playout::default();
+        for frame in 0..30u32 {
+            let whole = start + Duration::from_micros(u64::from(frame) * 33_333);
+            let due = playout.due(frame * 3000, whole);
+            assert!(due - whole < Duration::from_millis(1), "{:?}", due - whole);
+        }
+        let back = start + Duration::from_secs(5);
+        assert_eq!(playout.due(30 * 3000 + 20 * 90_000, back), back);
+    }
+
+    /// However late frames come, none waits past the most, and frames due
+    /// at once go in the order they came.
+    #[test]
+    fn pacing_waits_no_longer_than_the_most() {
+        let start = Instant::now();
+        let mut playout = Playout::default();
+        let mut whole = start;
+        for frame in 0..60u32 {
+            let filmed = Duration::from_micros(u64::from(frame) * 33_333);
+            // Every tenth stalls, and those behind it come with it.
+            let late = Duration::from_millis(if frame % 10 == 9 { 400 } else { 0 });
+            whole = whole.max(start + filmed + late);
+            let due = playout.due(frame * 3000, whole);
+            assert!(due <= whole + MOST_PACING, "frame {frame}");
+        }
+        let frame = |user| VideoFrame {
+            user,
+            codec: backcord_discord::rtp::Codec::H264,
+            data: vec![],
+            keyframe: false,
+            orientation: Default::default(),
+            timestamp: 0,
+            whole: start,
+        };
+        let mut waiting = vec![
+            (start, frame(1)),
+            (start, frame(2)),
+            (start + MOST_PACING, frame(3)),
+        ];
+        assert_eq!(
+            take_due(&mut waiting, start).map(|frame| frame.user),
+            Some(1)
+        );
+        assert_eq!(
+            take_due(&mut waiting, start).map(|frame| frame.user),
+            Some(2)
+        );
+        assert!(take_due(&mut waiting, start).is_none(), "not yet");
+    }
     use crate::voice::Resolution;
 
     /// Seconds of an uplink carrying `kbps`, a picture a tenth of a second,

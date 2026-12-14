@@ -525,7 +525,7 @@ beside BACKCORD:
 | Degradation | camera keeps its frame rate, a screen its resolution | the same |
 | Pacing | libwebrtc's pacer | a frame's first 8 packets, then 2.5 times the target |
 | Keyframes | as asked; `keyframe_interval` in op 4 and 14 | as asked, and every 6 s (x264) |
-| Receiving | libwebrtc's jitter buffer, timed rendering | reordering, NACK, frames shown as they're whole |
+| Receiving | libwebrtc's jitter buffer, timed rendering | reordering, NACK, frames put together as their last packet comes and shown at their RTP time's pace (up to 80 ms later) |
 
 As a receiver, BACKCORD tells the voice server what reaches it, as Discord's
 clients do: each packet that carries a transport sequence number (extension
@@ -553,6 +553,15 @@ arrives, not at the next 20 ms tick; the frame waits for the resend up to
 with its kbit/s and largest frame, is logged at the info level when
 packets went missing or were dropped, and the decoding thread logs a frame
 that took longer than 33 ms.
+
+A camera's frame is put together and handed to the decoder as its last
+packet arrives, not at the next 20 ms tick, and the decoding thread shows
+each at the pace it was filmed (`discord_video::Playout`): its RTP time
+after the earliest any came over the last two seconds, plus the delay that
+covered 95 in 100 of them, at most 80 ms, rising at once and falling a
+millisecond a frame. The network bunches a frame's packets, so frames came
+10 ms apart, then 60, and movement looked jerky; on a steady connection
+nothing waits.
 
 Not confirmed anywhere public: the quality 50 layer's size and bitrate, the
 quality ladder op 15 maps to, and the playout delay Discord's clients send.
