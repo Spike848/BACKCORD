@@ -1102,7 +1102,7 @@ impl<'a> Page<'a> {
         let proof = prefs.stream_proof.unwrap_or(true);
         let logger = prefs.message_logger.unwrap_or(true);
         let split_long = prefs.split_long_messages.unwrap_or(true);
-        let send_queue = prefs.send_queue.unwrap_or(false);
+        let send_queue = prefs.send_queue.unwrap_or(true);
         let original_images = prefs.original_images.unwrap_or(true);
         let reverse_image_search = prefs.reverse_image_search.unwrap_or(false);
         let save_all_attachments = prefs.save_all_attachments.unwrap_or(true);
@@ -1110,7 +1110,7 @@ impl<'a> Page<'a> {
         let split_files = prefs.split_files.unwrap_or(false);
         let shrink_files = prefs.shrink_files.unwrap_or(true);
         let account_windows = prefs.account_windows.unwrap_or(false);
-        let reveal_links = prefs.reveal_links.unwrap_or(false);
+        let reveal_links = prefs.reveal_links.unwrap_or(true);
         let show_names = prefs.show_me_your_name.unwrap_or(false);
         let roles_in_chat = prefs.roles_in_chat.unwrap_or(false);
         let staff_tags = prefs.staff_tags.unwrap_or(false);
@@ -1132,7 +1132,7 @@ impl<'a> Page<'a> {
         let file_hosts = prefs.file_hosts.unwrap_or(false);
         let pdf_preview = prefs.pdf_preview.unwrap_or(true);
         let link_check = prefs.link_check.unwrap_or(true);
-        let picture_in_picture = prefs.picture_in_picture.unwrap_or(false);
+        let picture_in_picture = prefs.picture_in_picture.unwrap_or(true);
         let silent = !prefs.share_typing.unwrap_or(false);
         let no_ptt = prefs.no_push_to_talk.unwrap_or(true);
         let platforms = prefs.show_platforms.unwrap_or(true);
@@ -1182,7 +1182,7 @@ impl<'a> Page<'a> {
         let unread_counts = prefs.unread_count_badge.unwrap_or(false);
         let message_peek = prefs.message_peek.unwrap_or(false);
         let user_voice_show = prefs.user_voice_show.unwrap_or(false);
-        let channel_gallery = prefs.channel_gallery.unwrap_or(false);
+        let channel_gallery = prefs.channel_gallery.unwrap_or(true);
         let auto_translate = prefs.auto_translate.unwrap_or(false);
         let floating_notes = prefs.floating_notes.unwrap_or(false);
         let fun_commands = prefs.fun_commands.unwrap_or(false);
@@ -1208,8 +1208,8 @@ impl<'a> Page<'a> {
         let office_preview = prefs.office_preview.unwrap_or(true);
         let fix_file_extensions = prefs.fix_file_extensions.unwrap_or(true);
         let copy_file_contents = prefs.copy_file_contents.unwrap_or(true);
-        let voice_download = prefs.voice_download.unwrap_or(false);
-        let image_filename = prefs.image_filename.unwrap_or(false);
+        let voice_download = prefs.voice_download.unwrap_or(true);
+        let image_filename = prefs.image_filename.unwrap_or(true);
         let no_mosaic = prefs.no_mosaic.unwrap_or(false);
         let gif_transfer = prefs.gif_transfer.unwrap_or(false);
         let hide_media = prefs.hide_media.unwrap_or(false);
@@ -1242,7 +1242,7 @@ impl<'a> Page<'a> {
         let record_mic = prefs.record_mic.unwrap_or(false);
         let bigger_stream_preview = prefs.bigger_stream_preview.unwrap_or(false);
         let voice_buttons = prefs.voice_buttons.unwrap_or(false);
-        let new_user_indicator = prefs.new_user_indicator.unwrap_or(false);
+        let new_user_indicator = prefs.new_user_indicator.unwrap_or(true);
         let mute_all_servers = prefs.mute_all_servers.unwrap_or(false);
         let questify = crate::questify::on(prefs);
         let badge_farmer = prefs.badge_farmer.unwrap_or(false);

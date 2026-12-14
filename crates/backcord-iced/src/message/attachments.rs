@@ -200,7 +200,7 @@ fn cells<'a>(
         }
         // Image Filename: the file's name, or a GIF's from its link, while
         // the pointer rests on it.
-        if !covered && ctx.layout.prefs.image_filename.unwrap_or(false) {
+        if !covered && ctx.layout.prefs.image_filename.unwrap_or(true) {
             let label = attachment
                 .gif
                 .as_ref()

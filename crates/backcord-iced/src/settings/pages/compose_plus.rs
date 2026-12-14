@@ -119,7 +119,11 @@ impl Switch {
             Switch::FavoriteEmojiFirst => prefs.favorite_emoji_first,
             Switch::NoServerEmoji => prefs.no_server_emoji,
         }
-        .unwrap_or(false)
+        // Those that only make picking emoji easier are on until turned off.
+        .unwrap_or(matches!(
+            self,
+            Switch::KeepPickerOpen | Switch::FavoriteEmojiFirst
+        ))
     }
 
     /// Its card: name, what it does, and the settings its gear opens.
@@ -406,7 +410,8 @@ mod tests {
     fn every_switch_reads_back_what_it_sets() {
         let mut prefs = Prefs::default();
         for switch in Switch::ALL {
-            assert!(!switch.on(&prefs), "{switch:?} starts off");
+            let everyday = matches!(switch, Switch::KeepPickerOpen | Switch::FavoriteEmojiFirst);
+            assert_eq!(switch.on(&prefs), everyday, "{switch:?}");
             *switch.slot(&mut prefs).0 = Some(true);
             assert!(switch.on(&prefs), "{switch:?} reads its own slot");
         }

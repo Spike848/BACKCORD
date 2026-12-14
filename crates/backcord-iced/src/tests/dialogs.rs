@@ -224,19 +224,19 @@ fn the_command_palette_finds_a_command_and_runs_it() {
     let first = &app.quick.places[0];
     assert_eq!(
         (first.name.as_str(), first.detail.as_str()),
-        ("Send Queue", "Off")
+        ("Send Queue", "On")
     );
     press(&mut app, key::Named::Enter);
     assert!(app.client.state().switcher.is_none(), "it closes");
-    assert_eq!(app.layout.prefs.send_queue, Some(true), "turned on");
-    // Again, it shows on, and turns it off.
+    assert_eq!(app.layout.prefs.send_queue, Some(false), "turned off");
+    // Again, it shows off, and turns it on.
     let _ = app.update(Message::Switcher(SwitcherEvent::Commands));
     let _ = app.update(Message::Switcher(SwitcherEvent::Search(
         ">send queue".into(),
     )));
-    assert_eq!(app.quick.places[0].detail, "On");
+    assert_eq!(app.quick.places[0].detail, "Off");
     let _ = app.update(Message::Switcher(SwitcherEvent::Go));
-    assert_eq!(app.layout.prefs.send_queue, Some(false), "turned off");
+    assert_eq!(app.layout.prefs.send_queue, Some(true), "turned on");
     // A page of Settings.
     let _ = app.update(Message::Switcher(SwitcherEvent::Commands));
     let _ = app.update(Message::Switcher(SwitcherEvent::Search(

@@ -965,6 +965,9 @@ fn a_message_past_the_limit_is_counted_and_goes_as_a_file() {
 fn slowmode_shows_and_counts_down_after_a_message() {
     use backcord_core::backcord_discord::ready::permission;
     let (mut app, _folder) = in_general_slowed(0, 10);
+    // Without Send Queue, on from the start, which queues a message instead.
+    app.layout.prefs.send_queue = Some(false);
+    backcord_core::extras::set_send_queue(false);
     assert!(shows(&app, "Slowmode is enabled."));
     let send = |app: &mut crate::app::App| {
         let _ = app.update(Message::Write(crate::composer::Event::Field(

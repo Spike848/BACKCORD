@@ -93,7 +93,10 @@ impl Plugin {
         // turned off.
         kept.unwrap_or(matches!(
             self,
-            Self::BetterJoinedDate | Self::RelationshipIndicators | Self::ShowConnections
+            Self::BetterJoinedDate
+                | Self::RelationshipIndicators
+                | Self::ShowConnections
+                | Self::MutualGroupDms
         ))
     }
 
@@ -225,7 +228,10 @@ mod tests {
         for plugin in ALL {
             let everyday = matches!(
                 plugin,
-                Plugin::BetterJoinedDate | Plugin::RelationshipIndicators | Plugin::ShowConnections
+                Plugin::BetterJoinedDate
+                    | Plugin::RelationshipIndicators
+                    | Plugin::ShowConnections
+                    | Plugin::MutualGroupDms
             );
             assert_eq!(plugin.on(&prefs), everyday, "{plugin:?}");
             *plugin.kept(&mut prefs).0 = Some(true);

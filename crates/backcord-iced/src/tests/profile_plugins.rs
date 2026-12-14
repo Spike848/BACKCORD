@@ -27,7 +27,10 @@ fn they_start_off_and_their_switches_keep_them() {
     for plugin in ALL {
         let everyday = matches!(
             plugin,
-            Plugin::BetterJoinedDate | Plugin::RelationshipIndicators | Plugin::ShowConnections
+            Plugin::BetterJoinedDate
+                | Plugin::RelationshipIndicators
+                | Plugin::ShowConnections
+                | Plugin::MutualGroupDms
         );
         assert_eq!(plugin.on(&app.layout.prefs), everyday, "{plugin:?}");
     }

@@ -584,8 +584,9 @@ mod tests {
             expires: None,
             inviter: Some("Ann".into()),
         };
-        assert_eq!(invite_note(&prefs, &preview, 0), None, "off at first");
-        prefs.better_invites = Some(true);
+        prefs.better_invites = Some(false);
+        assert_eq!(invite_note(&prefs, &preview, 0), None, "turned off");
+        prefs.better_invites = None;
         assert_eq!(
             invite_note(&prefs, &preview, 0).as_deref(),
             Some("By Ann · Never expires")

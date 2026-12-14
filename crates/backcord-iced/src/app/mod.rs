@@ -427,7 +427,7 @@ impl App {
         crate::settings::mq7_plugins::apply(&layout.prefs);
         crate::settings::mr2_plugins::apply(&mut layout.prefs);
         backcord_core::extras::set_account_windows(layout.prefs.account_windows.unwrap_or(false));
-        backcord_core::extras::set_reveal_links(layout.prefs.reveal_links.unwrap_or(false));
+        backcord_core::extras::set_reveal_links(layout.prefs.reveal_links.unwrap_or(true));
         crate::highlight::set_on(layout.prefs.code_colours.unwrap_or(true));
         crate::markdown::set_tables(layout.prefs.markdown_tables.unwrap_or(true));
         backcord_core::extras::set_long_as_file(layout.prefs.long_as_file.unwrap_or(false));
@@ -445,7 +445,7 @@ impl App {
         backcord_core::security::set_encrypted_messages(
             layout.prefs.encrypted_messages.unwrap_or(false),
         );
-        backcord_core::extras::set_send_queue(layout.prefs.send_queue.unwrap_or(false));
+        backcord_core::extras::set_send_queue(layout.prefs.send_queue.unwrap_or(true));
         backcord_core::extras::set_original_images(layout.prefs.original_images.unwrap_or(true));
         backcord_core::extras::set_reverse_image_search(
             layout.prefs.reverse_image_search.unwrap_or(false),
@@ -458,7 +458,7 @@ impl App {
         crate::mq1::apply(&layout.prefs);
         backcord_core::extras::set_link_check(layout.prefs.link_check.unwrap_or(true));
         backcord_core::extras::set_picture_in_picture(
-            layout.prefs.picture_in_picture.unwrap_or(false),
+            layout.prefs.picture_in_picture.unwrap_or(true),
         );
         backcord_core::extras::set_split_files(layout.prefs.split_files.unwrap_or(false));
         backcord_core::extras::set_message_preview(layout.prefs.message_preview.unwrap_or(true));

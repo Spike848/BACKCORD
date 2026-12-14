@@ -37,7 +37,11 @@ fn the_small_tools_start_off_and_keep_their_switches() {
     for plugin in Mp6::ALL {
         let _ = app.update(Message::Settings(Event::PluginSearch(plugin.name().into())));
         assert!(shows(&app, plugin.name()), "{plugin:?}");
-        assert!(!mp6_plugins::is_on(&app.layout.prefs, plugin));
+        assert_eq!(
+            mp6_plugins::is_on(&app.layout.prefs, plugin),
+            plugin == Mp6::DiscordStatus,
+            "{plugin:?}"
+        );
         assert_eq!(
             PluginGroup::of(&Pref::Mp6(Setting::On(plugin, true))),
             Some(plugin.group())

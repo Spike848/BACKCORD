@@ -2860,8 +2860,12 @@ impl TcSwitch {
             TcSwitch::WhitelistedEmojis => prefs.emoji_whitelist_on,
             TcSwitch::SilentEdit => prefs.silent_edit,
         }
-        // Find Reply is on until turned off, as a plain menu row.
-        .unwrap_or(self == TcSwitch::FindReply)
+        // Find Reply is on until turned off, as a plain menu row, and
+        // Reply Timestamp and Unindent, which only show messages better.
+        .unwrap_or(matches!(
+            self,
+            TcSwitch::FindReply | TcSwitch::ReplyTimestamp | TcSwitch::Unindent
+        ))
     }
 
     /// The name its preference is kept under.

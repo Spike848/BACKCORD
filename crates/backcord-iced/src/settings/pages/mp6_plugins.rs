@@ -98,7 +98,12 @@ impl Mp6 {
 
 /// Whether `plugin` is on.
 pub fn is_on(prefs: &Prefs, plugin: Mp6) -> bool {
-    prefs.mp6_on.get(plugin.key()).copied().unwrap_or(false)
+    // Discord Status is on until turned off.
+    prefs
+        .mp6_on
+        .get(plugin.key())
+        .copied()
+        .unwrap_or(plugin == Mp6::DiscordStatus)
 }
 
 /// A setting as written.
@@ -293,7 +298,11 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), Mp6::ALL.len());
         for plugin in Mp6::ALL {
-            assert!(!is_on(&prefs, plugin), "{plugin:?} starts off");
+            assert_eq!(
+                is_on(&prefs, plugin),
+                plugin == Mp6::DiscordStatus,
+                "{plugin:?} starts off, but Discord Status"
+            );
             prefs.mp6_on.insert(plugin.key().to_owned(), true);
             assert!(is_on(&prefs, plugin));
         }

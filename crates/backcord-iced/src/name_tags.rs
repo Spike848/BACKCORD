@@ -71,7 +71,7 @@ impl Shown {
                 staff && prefs.staff_admin.unwrap_or(true),
                 staff && prefs.staff_moderator.unwrap_or(true),
             ],
-            new_users: prefs.new_user_indicator.unwrap_or(false),
+            new_users: prefs.new_user_indicator.unwrap_or(true),
             relations: prefs.relationship_indicators.unwrap_or(true),
             flags: prefs.user_flags.unwrap_or(false),
             pronouns: crate::settings::people_plus::Switch::Pronouns.on(prefs),
@@ -474,9 +474,17 @@ mod tests {
     #[test]
     fn what_shows_follows_the_settings() {
         let mut prefs = crate::layout::Prefs::default();
-        // Relationship Indicators alone is on until turned off.
+        // Relationship Indicators, New User Indicator and Impersonation
+        // Alert are on until turned off.
         assert!(Shown::of(&prefs).relations);
         prefs.relationship_indicators = Some(false);
+        prefs.new_user_indicator = Some(false);
+        prefs.mp5_on.insert(
+            crate::settings::mp5_plugins::Mp5::Lookalike
+                .key()
+                .to_owned(),
+            false,
+        );
         assert!(!Shown::of(&prefs).any(), "the rest off at first");
         prefs.staff_tags = Some(true);
         prefs.staff_moderator = Some(false);

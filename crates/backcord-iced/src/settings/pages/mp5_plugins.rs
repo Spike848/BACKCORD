@@ -116,7 +116,10 @@ pub fn is_on(prefs: &Prefs, plugin: Mp5) -> bool {
         .get(plugin.key())
         .copied()
         // On until turned off.
-        .unwrap_or(plugin == Mp5::MentionShield)
+        .unwrap_or(matches!(
+            plugin,
+            Mp5::MentionShield | Mp5::Backread | Mp5::Lookalike
+        ))
 }
 
 /// A setting as written.
@@ -322,7 +325,7 @@ mod tests {
         for plugin in Mp5::ALL {
             assert_eq!(
                 is_on(&prefs, plugin),
-                plugin == Mp5::MentionShield,
+                matches!(plugin, Mp5::MentionShield | Mp5::Backread | Mp5::Lookalike),
                 "{plugin:?}"
             );
         }
@@ -330,7 +333,11 @@ mod tests {
         keys.sort_unstable();
         keys.dedup();
         assert_eq!(keys.len(), Mp5::ALL.len());
-        assert_eq!(backread_count(&prefs), 50, "as Discord's client");
+        assert_eq!(
+            backread_count(&prefs),
+            100,
+            "Better Backreading, on from the start"
+        );
         // On until turned off, at its own counts.
         assert!(mention_shield(&prefs).is_some());
     }

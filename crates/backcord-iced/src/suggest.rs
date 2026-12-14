@@ -283,7 +283,7 @@ pub fn caret_moved(app: &mut App, which: Writing, text: &str, caret: usize) {
             _ => Vec::new(),
         };
         if let Some((_, name)) = &word {
-            let favorites_first = app.layout.prefs.favorite_emoji_first.unwrap_or(false);
+            let favorites_first = app.layout.prefs.favorite_emoji_first.unwrap_or(true);
             let unicode_only = app.layout.prefs.no_server_emoji.unwrap_or(false);
             // No Server Emojis, in Plugins: Unicode's alone.
             let sets = if unicode_only {

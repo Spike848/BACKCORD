@@ -87,8 +87,12 @@ impl Plugin {
             Self::ContextMenuSelectFix => prefs.context_menu_select_fix,
             Self::WhoReacted => prefs.who_reacted,
         };
-        // A fix, on until turned off.
-        kept.unwrap_or(self == Self::ContextMenuSelectFix)
+        // A fix, and those that show more of what Discord says, on until
+        // turned off.
+        kept.unwrap_or(matches!(
+            self,
+            Self::ContextMenuSelectFix | Self::BetterInvites | Self::WhoReacted
+        ))
     }
 
     /// Its card's name and what it does, in English for the window to
@@ -207,8 +211,11 @@ mod tests {
         for plugin in ALL {
             assert_eq!(
                 plugin.on(&prefs),
-                plugin == Plugin::ContextMenuSelectFix,
-                "{plugin:?} starts off, but the menu fix"
+                matches!(
+                    plugin,
+                    Plugin::ContextMenuSelectFix | Plugin::BetterInvites | Plugin::WhoReacted
+                ),
+                "{plugin:?} starts off, but the menu fix and those that show more"
             );
             *plugin.kept(&mut prefs).0 = Some(true);
             assert!(plugin.on(&prefs));

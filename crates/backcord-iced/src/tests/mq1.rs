@@ -100,7 +100,11 @@ fn the_mq1_plugins_start_off_and_keep_their_switches() {
     for plugin in Mq1::ALL {
         let _ = app.update(Message::Settings(Event::PluginSearch(plugin.name().into())));
         assert!(shows(&app, plugin.name()), "{plugin:?}");
-        assert!(!mq1_plugins::is_on(&app.layout.prefs, plugin));
+        assert_eq!(
+            mq1_plugins::is_on(&app.layout.prefs, plugin),
+            plugin == Mq1::UploadDetails,
+            "{plugin:?}"
+        );
         assert_eq!(
             PluginGroup::of(&Pref::Mq1(Setting::On(plugin, true))),
             Some(plugin.group())
@@ -238,6 +242,8 @@ fn upload_details_say_how_fast_the_files_go() {
     let window = app.shell.window.expect("its window");
     let _ = app.shell_sync();
     let message = app.client.state().messages[0].clone();
+    set(&mut app, Setting::On(Mq1::UploadDetails, false));
+    let _ = app.shell_sync();
     assert_eq!(
         crate::mq1::upload_detail(&app.layout.prefs, &message),
         None,

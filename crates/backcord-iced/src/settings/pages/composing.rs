@@ -86,7 +86,7 @@ const PING_NEVER: &str = "reply-ping-never";
 /// Hands the core what they do, as `prefs` keeps them: each off unless
 /// turned on.
 pub fn apply(prefs: &Prefs) {
-    backcord_core::extras::set_quick_reply(prefs.quick_reply.unwrap_or(false));
+    backcord_core::extras::set_quick_reply(prefs.quick_reply.unwrap_or(true));
     backcord_core::extras::set_reply_pings(reply_pings(prefs));
     let rules: &[Rule] = match &prefs.text_replace_rules {
         Some(rules) if prefs.text_replace.unwrap_or(false) => rules,
@@ -243,8 +243,9 @@ fn set(setting: Setting) -> Message {
 /// whether it's on, what flips it, and the settings its gear opens.
 pub fn cards(prefs: &Prefs) -> [(&'static str, &'static str, bool, Pref, Option<Extra>); 6] {
     let on = |kept: Option<bool>| kept.unwrap_or(false);
-    let quick = on(prefs.quick_reply);
-    let clicks = on(prefs.click_actions);
+    // On until turned off.
+    let quick = prefs.quick_reply.unwrap_or(true);
+    let clicks = prefs.click_actions.unwrap_or(true);
     let pings = on(prefs.reply_ping_control);
     let silent = on(prefs.silent_toggle);
     let replace = on(prefs.text_replace);

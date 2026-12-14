@@ -639,7 +639,7 @@ pub fn voice_card<'a>(
         });
         let mute = mute_button(ctx, item.clone());
         // Voice Download: the recording saved as a file.
-        let save = ctx.layout.prefs.voice_download.unwrap_or(false).then(|| {
+        let save = ctx.layout.prefs.voice_download.unwrap_or(true).then(|| {
             ctx.look
                 .icon_button(
                     Icon::Download,

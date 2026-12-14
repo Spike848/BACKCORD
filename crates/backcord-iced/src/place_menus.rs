@@ -137,7 +137,7 @@ pub fn open_place_menu(app: &mut App, id: &str, at: Point, header: bool) -> Task
         let at_end = before_copying(&choices);
         choices.insert(at_end, MenuChoice::JumpToDate);
         choices.insert(at_end + 1, MenuChoice::JumpToFirst);
-        if app.layout.prefs.channel_gallery.unwrap_or(false) {
+        if app.layout.prefs.channel_gallery.unwrap_or(true) {
             choices.insert(at_end + 2, MenuChoice::Gallery);
         }
         if app.layout.prefs.auto_translate.unwrap_or(false) {

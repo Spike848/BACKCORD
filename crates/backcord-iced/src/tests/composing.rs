@@ -72,11 +72,13 @@ fn a_double_click_replies_to_others_and_edits_ones_own() {
             ui.click(text).expect("the message again");
         });
     };
-    // Off, as it starts: nothing.
+    // Turned off: nothing.
+    app.layout.prefs.click_actions = Some(false);
     double(&mut app, RILEYS);
     assert!(replying_to(&app).is_none());
 
-    app.layout.prefs.click_actions = Some(true);
+    // On, as it starts.
+    app.layout.prefs.click_actions = None;
     double(&mut app, RILEYS);
     let item = replying_to(&app).expect("a double click replies");
     assert_eq!(app.client.state().message(&item).expect("it").body, RILEYS);

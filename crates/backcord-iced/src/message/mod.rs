@@ -1033,7 +1033,7 @@ fn reply_line<'a>(
                     .wrapping(text::Wrapping::None),
             );
         // Reply Timestamp: when the message it answers was sent.
-        if ctx.layout.prefs.reply_timestamp.unwrap_or(false)
+        if ctx.layout.prefs.reply_timestamp.unwrap_or(true)
             && let Some(sent) = reply.item.as_deref().and_then(tc::sent_of)
         {
             let now = backcord_core::clock::now_ms() / 1000;

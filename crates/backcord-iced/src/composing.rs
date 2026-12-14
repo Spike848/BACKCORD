@@ -216,7 +216,7 @@ pub fn row_clicks<'a>(
 ) -> Element<'a, Message> {
     let prefs = &ctx.layout.prefs;
     let content = content.into();
-    if !prefs.click_actions.unwrap_or(false) {
+    if !prefs.click_actions.unwrap_or(true) {
         return content;
     }
     let content: Element<'a, Message> = if prefs.click_delete.unwrap_or(true)
@@ -257,7 +257,7 @@ pub fn row_clicks<'a>(
 pub fn subscriptions(app: &App) -> impl Iterator<Item = Subscription<Message>> {
     let prefs = &app.layout.prefs;
     let keys =
-        (prefs.click_actions.unwrap_or(false) && prefs.click_delete.unwrap_or(true)).then(|| {
+        (prefs.click_actions.unwrap_or(true) && prefs.click_delete.unwrap_or(true)).then(|| {
             iced::event::listen_with(|event, _, _| match event {
                 iced::Event::Keyboard(keyboard::Event::KeyPressed {
                     key: keyboard::Key::Named(Named::Backspace | Named::Delete),

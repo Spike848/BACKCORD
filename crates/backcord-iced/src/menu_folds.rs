@@ -22,8 +22,9 @@ use crate::{
     pictures::Icon,
 };
 
-/// A menu with this many rows or fewer stays as it is.
-pub const FLAT: usize = 7;
+/// A menu with this many rows or fewer stays as it is: a message's
+/// with View Raw, on from the start, among its usual rows.
+pub const FLAT: usize = 8;
 
 /// Where a row goes: on top, in a section, or at the foot. Sections show
 /// in this order.

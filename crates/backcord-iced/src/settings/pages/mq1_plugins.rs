@@ -104,7 +104,12 @@ impl Mq1 {
 
 /// Whether a plug-in is on.
 pub fn is_on(prefs: &Prefs, plugin: Mq1) -> bool {
-    prefs.mq1_on.get(plugin.key()).copied().unwrap_or(false)
+    // Upload Details is on until turned off.
+    prefs
+        .mq1_on
+        .get(plugin.key())
+        .copied()
+        .unwrap_or(plugin == Mq1::UploadDetails)
 }
 
 /// A setting as written.
@@ -302,7 +307,11 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), Mq1::ALL.len());
         for plugin in Mq1::ALL {
-            assert!(!is_on(&prefs, plugin), "{plugin:?} starts off");
+            assert_eq!(
+                is_on(&prefs, plugin),
+                plugin == Mq1::UploadDetails,
+                "{plugin:?} starts off, but Upload Details"
+            );
             prefs.mq1_on.insert(plugin.key().to_owned(), true);
             assert!(is_on(&prefs, plugin));
         }
