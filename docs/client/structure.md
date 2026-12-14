@@ -45,7 +45,9 @@ what costs is kept out of the view:
   last a moment after the list stops; a scrolling list reports on every
   frame it moves, and each report builds the view again. The member list keeps the
   look of each member who didn't change as the roster changes. The
-  sidebar's list starts at its top in each place, and builds its rows for
+  sidebar's list comes back where it was left in each place (a server, the
+  DMs, the Favorites), as Discord's does, at its top in one not seen yet,
+  and builds its rows for
   an offset no further than its end, as the scrollable shows it: an offset
   kept from a longer list would otherwise build only rows out of view.
 - Pictures are the core's own buffers in tiny-skia's format, premultiplied

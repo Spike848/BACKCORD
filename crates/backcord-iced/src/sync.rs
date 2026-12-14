@@ -339,13 +339,25 @@ impl App {
         let state = self.client.state();
         // The DM search's filter is the DM home's: it goes as the rail
         // goes to a server, or back home.
-        // The list starts at its top in each place, as Discord's does: an
-        // offset kept from a longer list would build rows out of view.
-        let mut to_top = false;
+        // The list comes back where it was in each place, as Discord's
+        // does, and at its top in one not seen yet; the offset is set
+        // before the rows are built, since one kept from another list
+        // would build rows out of view.
+        let mut kept_offset = None;
         if self.sidebar.filtered_in.as_ref() != Some(&state.navigation) {
-            to_top = self.sidebar.filtered_in.is_some();
+            if let Some(left) = self.sidebar.filtered_in.take() {
+                let offset = self.sidebar.viewport().offset;
+                self.sidebar.kept_offsets.insert(left, offset);
+                kept_offset = Some(
+                    self.sidebar
+                        .kept_offsets
+                        .get(&state.navigation)
+                        .copied()
+                        .unwrap_or(0.0),
+                );
+            }
             self.sidebar.filtered_in = Some(state.navigation.clone());
-            self.sidebar.scroll.offset = 0.0;
+            self.sidebar.scroll.offset = kept_offset.unwrap_or(0.0);
             // A folder or category being named belongs to the list left.
             self.sidebar.renaming = None;
             if !self.sidebar.filter.is_empty() {
@@ -391,10 +403,13 @@ impl App {
             crate::mp3::sync(self),
             crate::mq3_mermaid::sync(self),
         ];
-        if to_top {
-            tasks.push(iced::widget::operation::snap_to(
+        if let Some(offset) = kept_offset {
+            tasks.push(iced::widget::operation::scroll_to(
                 crate::sidebar::LIST,
-                iced::widget::scrollable::RelativeOffset::START,
+                iced::widget::scrollable::AbsoluteOffset {
+                    x: None,
+                    y: Some(offset),
+                },
             ));
         }
         self.cards.sync(&self.client.app, &self.profiles);

@@ -28,6 +28,37 @@ fn the_dm_list_shows_whatever_the_list_before_was_scrolled_to() {
 }
 
 #[test]
+fn a_server_list_comes_back_where_it_was_left() {
+    let (mut app, _folder) = preview();
+    let server = app.client.state().navigation.clone();
+    assert!(matches!(server, Navigation::Server(_)), "{server:?}");
+    // A short window, the channels scrolled down some.
+    app.sidebar.scroll.height = 60.0;
+    app.sidebar.scroll.offset = 40.0;
+    let left = app.sidebar.viewport().offset;
+    assert!(left > 0.0, "the list is longer than the window");
+    app.client
+        .dispatch(Action::Navigate(Navigation::DirectMessages));
+    let _ = app.sync();
+    assert_eq!(
+        app.sidebar.scroll.offset, 0.0,
+        "the DMs, not seen yet, at the top"
+    );
+    app.sidebar.scroll.offset = 20.0;
+    app.client.dispatch(Action::Navigate(server));
+    let _ = app.sync();
+    assert_eq!(app.sidebar.scroll.offset, left, "the server's where it was");
+    app.client
+        .dispatch(Action::Navigate(Navigation::DirectMessages));
+    let _ = app.sync();
+    assert_eq!(
+        app.sidebar.scroll.offset,
+        app.sidebar.viewport().offset.min(20.0),
+        "and the DMs where they were"
+    );
+}
+
+#[test]
 fn a_channel_clicked_in_the_list_opens() {
     let (mut app, _folder) = preview();
     assert!(!shows(&app, "What are we playing next?"));

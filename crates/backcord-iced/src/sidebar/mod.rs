@@ -70,6 +70,9 @@ pub struct Sidebar {
     /// goes when it goes elsewhere.
     pub filter: String,
     pub filtered_in: Option<backcord_core::application::Navigation>,
+    /// Where the list was scrolled to in each place left, as Discord
+    /// keeps it: back in a server or the DMs, the list is where it was.
+    pub kept_offsets: std::collections::HashMap<backcord_core::application::Navigation, f32>,
     /// Browse Channels' search.
     pub browse_filter: String,
     /// The Terminal theme's tree: each row's lead, by the row's key.
@@ -122,6 +125,7 @@ impl Sidebar {
             drag: None,
             filter: String::new(),
             filtered_in: None,
+            kept_offsets: Default::default(),
             browse_filter: String::new(),
             tree: std::collections::HashMap::new(),
         }
