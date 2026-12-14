@@ -151,8 +151,13 @@ impl Application {
                     .find(|saved| saved.id == account)
                     .map(|saved| saved.name.clone())
                     .unwrap_or_default();
-                // The nickname is the one in the server of the call.
-                let guild = self.state.connected_server_call().map(|(guild, _)| guild);
+                // The nickname is the one in the server of the call; a DM
+                // or group call ("@me") has no server, nor nickname.
+                let guild = self
+                    .state
+                    .connected_server_call()
+                    .map(|(guild, _)| guild)
+                    .filter(|guild| backcord_discord::henchman_profile::is_server(guild));
                 self.state.henchmen.editing = Some(ProfileEditing {
                     account: account.clone(),
                     name,

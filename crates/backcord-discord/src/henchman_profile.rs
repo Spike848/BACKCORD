@@ -37,8 +37,15 @@ fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
 }
 
+/// Whether `guild` names a server: a snowflake, not a DM's "@me", which
+/// Discord refuses as a guild id (50035).
+pub fn is_server(guild: &str) -> bool {
+    !guild.is_empty() && guild.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 /// The profile of the account with `token`, its nickname in `guild` too.
 pub async fn read(token: &str, guild: Option<&str>) -> Result<Profile> {
+    let guild = guild.filter(|guild| is_server(guild));
     let api = Api::new(token.to_owned())?;
     let me = api
         .current_user()
@@ -125,6 +132,7 @@ fn changed(profile: &Profile, before: Option<&Profile>) -> [bool; 5] {
 /// nickname in `guild` too: only what changed since it was read. A part
 /// left empty is cleared.
 pub async fn write(token: &str, guild: Option<&str>, edit: &Edit) -> Result<()> {
+    let guild = guild.filter(|guild| is_server(guild));
     let api = Api::new(token.to_owned())?;
     let profile = &edit.profile;
     let [
@@ -187,6 +195,13 @@ pub async fn write(token: &str, guild: Option<&str>, edit: &Edit) -> Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dm_is_no_server() {
+        assert!(is_server("1125423224914718823"));
+        assert!(!is_server("@me"));
+        assert!(!is_server(""));
+    }
 
     #[test]
     fn only_what_changed_since_it_was_read_is_written() {

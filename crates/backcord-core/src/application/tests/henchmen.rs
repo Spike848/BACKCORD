@@ -187,6 +187,29 @@ fn a_late_end_from_the_last_summons_leaves_the_new_one_on() {
     assert!(!app.state.henchmen.on);
 }
 
+/// In a DM or group call there's no server: the profile is read without
+/// one, rather than with "@me", which Discord refuses as a guild id.
+#[test]
+fn a_henchmans_profile_in_a_dm_call_has_no_server() {
+    let mut app = in_call(3);
+    app.state.voice.room = Some(crate::discord::room_id("@me", "20"));
+    let effects = app.dispatch(Action::Henchmen(HenchInput::EditProfile("1".into())));
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Discord(DiscordCommand::Henchmen(
+            HenchAsk::ReadProfile { guild: None, .. }
+        )))
+    )));
+    assert_eq!(
+        app.state
+            .henchmen
+            .editing
+            .as_ref()
+            .and_then(|editing| editing.guild.clone()),
+        None
+    );
+}
+
 #[test]
 fn a_henchmans_profile_is_read_changed_and_saved_by_its_own_login() {
     let mut app = in_call(3);
