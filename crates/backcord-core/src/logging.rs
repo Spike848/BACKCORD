@@ -21,10 +21,14 @@ pub fn init() {
 }
 
 /// Logs to standard error, for a worker whose standard output is for BACKCORD.
+/// Colours only on a console: a worker's standard error is often BACKCORD's
+/// log file (`for_worker`), where they came out as escape codes.
 pub fn init_to_stderr() {
+    use std::io::IsTerminal as _;
     let _ = tracing_subscriber::registry()
         .with(
             tracing_subscriber::fmt::layer()
+                .with_ansi(std::io::stderr().is_terminal())
                 .with_writer(std::io::stderr)
                 .with_filter(filter()),
         )
