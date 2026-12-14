@@ -160,7 +160,7 @@ pub(super) fn reactions<'a>(
                 reaction.key.clone(),
                 false,
             )));
-        let words = reaction_tip(ctx, &message.item, &reaction.key)
+        let words = reaction_tip(ctx, &message.item, &reaction.key, custom)
             .unwrap_or_else(|| Space::new().width(0).height(0).into());
         chips.push(
             tooltip(chip, words, tooltip::Position::Top)
@@ -304,6 +304,7 @@ pub(super) fn reaction_tip<'a>(
     ctx: crate::ctx::Ctx<'a>,
     item: &str,
     key: &str,
+    custom: Option<&'a backcord_core::chat::CustomEmoji>,
 ) -> Option<Element<'a, Message>> {
     let (tip_of, reaction) = ctx.state.reaction_tip()?;
     if tip_of.item != item || tip_of.key != key {
@@ -312,21 +313,31 @@ pub(super) fn reaction_tip<'a>(
     let theme = ctx.look.theme;
     let names = tip_of.names.as_deref().unwrap_or_default();
     let words = reaction_words(&emoji_shortcode(key), names, reaction.count);
-    let picture = emojis::get(key)
-        .map(emojis::Emoji::as_str)
-        .and_then(|key| ctx.emoji_picture(key, 32));
+    // A custom emoji's own picture, as its chip shows it; a Unicode one's.
+    // Not its name as large text, which pushed the words out of the card.
+    let picture = custom
+        .and_then(|emoji| ctx.picture(&emoji.picture, 32, 32, false))
+        .or_else(|| {
+            emojis::get(key)
+                .map(emojis::Emoji::as_str)
+                .and_then(|key| ctx.emoji_picture(key, 32))
+        });
     let face: Element<'a, Message> = match picture {
         Some(picture) => Pic::square(picture, 32.0).into(),
-        None => text(key.to_owned()).size(26).into(),
+        None if emojis::get(key).is_some() => text(key.to_owned()).size(26).into(),
+        None => Space::new().width(0).height(0).into(),
     };
     Some(
         container(
             row![
                 face,
+                // Wrapped within the card: a long name or a word without
+                // spaces breaks where it must rather than running out.
                 text(words)
                     .size(14)
                     .font(MEDIUM)
                     .color(theme.text)
+                    .wrapping(text::Wrapping::WordOrGlyph)
                     .width(Length::Shrink)
             ]
             .spacing(12)
