@@ -68,7 +68,7 @@ Discord non vuole che tu faccia, e si accendono con un clic da **Impostazioni �
   camera virtuale, bitrate a piacere, scrittura finta e invisibile, azioni di massa…
 - **Plug-in tuoi**: carica plug-in in Luau scritti da te o da altri.
 
-## 🧰 Tutte le funzioni (633)
+## 🧰 Tutte le funzioni (634)
 
 Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 
@@ -88,6 +88,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Cancella tutto** | Dal menu di un server o di una DM cancella uno alla volta tutti i messaggi che hai mandato lì, con conteggio e pulsante per fermarti. |
 | **Trascina in vocale** | Trascina una persona da un canale vocale all'altro. |
 | **Azioni di massa affidabili** | Eliminare, spostare o modificare insieme messaggi o membri selezionati va avanti un passo alla volta: aspetta i limiti di Discord, riprova errori del server e connessioni cadute, con avanzamento, Ferma e il conteggio finale; con un bot elimina a centinaia. |
+| **Selezione che scorre** | Trascinando il riquadro di selezione verso il bordo in alto o in basso della chat, o della lista server e di quella laterale, la lista scorre da sola, più veloce quanto più vai oltre il bordo, e il riquadro resta ancorato a dove sei partito: selezioni anche i messaggi che non erano in vista. |
 
 </details>
 
