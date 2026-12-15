@@ -9,7 +9,11 @@
 
 use std::{
     collections::HashMap,
-    sync::OnceLock,
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -31,6 +35,50 @@ const KEPT: Duration = Duration::from_secs(2);
 /// How recently another window must have drawn a source at another size
 /// for its textures there to stay as it's drawn at a new one.
 const SHARED: Duration = Duration::from_millis(250);
+
+/// Set once the GPU reported an error drawing through Upscale's passes:
+/// from then on the window draws its video as it would without Upscale.
+static FAILED: AtomicBool = AtomicBool::new(false);
+
+/// Whether Upscale's passes failed on this GPU, and video is drawn
+/// without them.
+pub fn failed() -> bool {
+    FAILED.load(Ordering::Relaxed)
+}
+
+/// A future that's ready at once, as wgpu's native ones are; None if not.
+fn now<T>(future: impl std::future::Future<Output = T>) -> Option<T> {
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    match std::pin::pin!(future).poll(&mut context) {
+        std::task::Poll::Ready(value) => Some(value),
+        std::task::Poll::Pending => None,
+    }
+}
+
+/// Runs `make` with the device's errors caught in error scopes of this
+/// thread, rather than told to its handler for errors no one caught: what
+/// it made, and the first error the GPU reported meanwhile.
+pub(super) fn caught<T>(
+    device: &wgpu::Device,
+    make: impl FnOnce() -> T,
+) -> (T, Option<wgpu::Error>) {
+    let filters = [
+        wgpu::ErrorFilter::Validation,
+        wgpu::ErrorFilter::OutOfMemory,
+        wgpu::ErrorFilter::Internal,
+    ];
+    for filter in filters {
+        device.push_error_scope(filter);
+    }
+    let made = make();
+    let mut first = None;
+    for _ in filters {
+        if let Some(Some(error)) = now(device.pop_error_scope()) {
+            first.get_or_insert(error);
+        }
+    }
+    (made, first)
+}
 
 /// A frame of an upscaled source, as the GPU draws it.
 pub struct Upscaled {
@@ -116,6 +164,10 @@ fn easu_size(target: (u32, u32), most: u32) -> (u32, u32) {
 impl shader::Primitive for Upscaled {
     type Pipeline = Pipeline;
 
+    /// Uploads the frame and runs its passes, the GPU's errors caught: one
+    /// with AI Upscale's network and that's left to FSR's passes from then
+    /// on, else Upscale stops and the window draws video without it. This
+    /// frame's picture isn't drawn.
     fn prepare(
         &self,
         pipeline: &mut Pipeline,
@@ -124,6 +176,68 @@ impl shader::Primitive for Upscaled {
         _bounds: &Rectangle,
         viewport: &shader::Viewport,
     ) {
+        if failed() {
+            return;
+        }
+        let ((), error) = caught(device, || self.make(pipeline, device, queue, viewport));
+        let Some(error) = error else {
+            return;
+        };
+        pipeline.slots.retain(|(key, _), _| *key != self.key);
+        if self.ai && pipeline.networks().is_some() {
+            tracing::warn!(%error, "AI Upscale: the GPU reported an error; Upscale instead");
+            pipeline.ai = Networks::Unavailable;
+        } else {
+            tracing::warn!(%error, "Upscale: the GPU reported an error; video drawn without it");
+            FAILED.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn draw(&self, pipeline: &Pipeline, pass: &mut wgpu::RenderPass<'_>) -> bool {
+        let Some(slot) = self
+            .target
+            .get()
+            .and_then(|target| pipeline.slots.get(&(self.key.clone(), *target)))
+        else {
+            return true;
+        };
+        if slot.frame.is_none() {
+            return true;
+        }
+        pass.set_pipeline(&pipeline.present);
+        pass.set_bind_group(0, &slot.present, &[]);
+        pass.draw(0..3, 0..1);
+        true
+    }
+}
+
+impl Upscaled {
+    /// [`shader::Primitive::prepare`]'s work.
+    fn make(
+        &self,
+        pipeline: &mut Pipeline,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        viewport: &shader::Viewport,
+    ) {
+        #[cfg(test)]
+        if std::mem::take(&mut pipeline.spoiled) {
+            // A texture no GPU makes: a validation error.
+            let _ = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("spoiled"),
+                size: wgpu::Extent3d {
+                    width: 0,
+                    height: 0,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+        }
         let scale = viewport.scale_factor();
         let pixels = |value: f32| (value * scale).round().max(1.0) as u32;
         let target = (pixels(self.picture.width), pixels(self.picture.height));
@@ -252,7 +366,7 @@ impl shader::Primitive for Upscaled {
                 &passes.clean,
                 &passes.deblock,
             );
-            if let (Some(network), Some(networks)) = (&passes.network, &pipeline.ai) {
+            if let (Some(network), Some(networks)) = (&passes.network, pipeline.ai.ready()) {
                 network.record(networks, &mut encoder);
             }
             if let Some((big, easu)) = &passes.easu {
@@ -261,23 +375,6 @@ impl shader::Primitive for Upscaled {
             queue.submit([encoder.finish()]);
             slot.made = true;
         }
-    }
-
-    fn draw(&self, pipeline: &Pipeline, pass: &mut wgpu::RenderPass<'_>) -> bool {
-        let Some(slot) = self
-            .target
-            .get()
-            .and_then(|target| pipeline.slots.get(&(self.key.clone(), *target)))
-        else {
-            return true;
-        };
-        if slot.frame.is_none() {
-            return true;
-        }
-        pass.set_pipeline(&pipeline.present);
-        pass.set_bind_group(0, &slot.present, &[]);
-        pass.draw(0..3, 0..1);
-        true
     }
 }
 
@@ -368,7 +465,7 @@ impl Slot {
             let clean = texture("upscale deblocked", from, drawn)
                 .create_view(&wgpu::TextureViewDescriptor::default());
             let network = doubled
-                .and(pipeline.ai.as_ref())
+                .and(pipeline.networks())
                 .map(|passes| ai::Network::new(device, passes, &clean, &pipeline.sampler, from));
             let easu = grown.map(|big| {
                 let big = texture("upscale grown", big, drawn)
@@ -406,6 +503,47 @@ impl Slot {
     }
 }
 
+/// AI Upscale's passes on the GPU, built on a thread of their own the
+/// first time a frame asks for them (plain Upscale never does): Direct3D
+/// 12's compiler can take a while over them, and the window mustn't wait.
+/// Until they're built, such frames go through Upscale's passes.
+enum Networks {
+    Unasked,
+    Building(std::sync::Mutex<mpsc::Receiver<Option<ai::Passes>>>),
+    Ready(ai::Passes),
+    /// The GPU can't run them, couldn't build them, or reported an error
+    /// running them.
+    Unavailable,
+}
+
+impl Networks {
+    fn ready(&self) -> Option<&ai::Passes> {
+        match self {
+            Self::Ready(passes) => Some(passes),
+            _ => None,
+        }
+    }
+
+    fn build(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let (send, built) = mpsc::channel();
+        let (device, queue) = (device.clone(), queue.clone());
+        let spawned = std::thread::Builder::new()
+            .name("ai upscale passes".into())
+            .spawn(move || {
+                if send.send(ai::Passes::new(&device, &queue)).is_err() {
+                    tracing::debug!("AI Upscale: its passes built after the window let go");
+                }
+            });
+        match spawned {
+            Ok(_) => Self::Building(std::sync::Mutex::new(built)),
+            Err(error) => {
+                tracing::warn!(%error, "AI Upscale: no thread to build its passes on");
+                Self::Unavailable
+            }
+        }
+    }
+}
+
 /// The passes' pipelines, made once, and each source's textures by the
 /// size it's drawn at.
 pub struct Pipeline {
@@ -416,10 +554,13 @@ pub struct Pipeline {
     present: wgpu::RenderPipeline,
     most: u32,
     slots: HashMap<(String, (u32, u32)), Slot>,
-    /// AI Upscale's network, where the device runs compute passes, and
+    /// AI Upscale's network, built the first time a frame asks for it, and
     /// what it cost the GPU over a frame of each size it was asked for.
-    ai: Option<ai::Passes>,
+    ai: Networks,
     costs: HashMap<(u32, u32), std::time::Duration>,
+    /// Tests: the next frame's passes report an error.
+    #[cfg(test)]
+    spoiled: bool,
 }
 
 impl Pipeline {
@@ -428,10 +569,25 @@ impl Pipeline {
     /// [`ai::BUDGET`], timed the first time each size is asked for. The log
     /// says why not, once each.
     fn ai_runs(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, size: (u32, u32)) -> bool {
-        let Some(passes) = &self.ai else {
+        if matches!(self.ai, Networks::Unasked) {
+            self.ai = Networks::build(device, queue);
+        }
+        if let Networks::Building(built) = &self.ai {
+            let built = built
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .try_recv();
+            self.ai = match built {
+                Ok(Some(passes)) => Networks::Ready(passes),
+                Ok(None) | Err(mpsc::TryRecvError::Disconnected) => Networks::Unavailable,
+                // Upscale's passes meanwhile.
+                Err(mpsc::TryRecvError::Empty) => return false,
+            };
+        }
+        let Networks::Ready(passes) = &self.ai else {
             static SAID: std::sync::Once = std::sync::Once::new();
             SAID.call_once(|| {
-                tracing::warn!("AI Upscale: the GPU runs no compute passes; Upscale instead");
+                tracing::warn!("AI Upscale: the GPU runs none of its passes; Upscale instead");
             });
             return false;
         };
@@ -461,6 +617,49 @@ impl Pipeline {
         cost <= ai::BUDGET
     }
 
+    /// AI Upscale's passes, once built.
+    fn networks(&self) -> Option<&ai::Passes> {
+        self.ai.ready()
+    }
+
+    /// Whether AI Upscale's passes have been asked for, and whether
+    /// they're built and in use.
+    #[cfg(test)]
+    pub fn ai_asked(&self) -> bool {
+        !matches!(self.ai, Networks::Unasked)
+    }
+
+    #[cfg(test)]
+    pub fn ai_ready(&self) -> bool {
+        self.networks().is_some()
+    }
+
+    /// Asks for AI Upscale's passes and waits until they're built: whether
+    /// they were.
+    #[cfg(test)]
+    pub fn build_ai(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> bool {
+        if matches!(self.ai, Networks::Unasked) {
+            self.ai = Networks::build(device, queue);
+        }
+        if let Networks::Building(built) = &self.ai {
+            let built = built
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .recv();
+            self.ai = built
+                .ok()
+                .flatten()
+                .map_or(Networks::Unavailable, Networks::Ready);
+        }
+        matches!(self.ai, Networks::Ready(_))
+    }
+
+    /// Has the next frame's passes report an error, as a GPU might.
+    #[cfg(test)]
+    pub fn spoil(&mut self) {
+        self.spoiled = true;
+    }
+
     /// What AI Upscale's network was timed at over a frame of `size`.
     #[cfg(test)]
     pub fn ai_cost(&self, size: (u32, u32)) -> Option<std::time::Duration> {
@@ -469,7 +668,7 @@ impl Pipeline {
 }
 
 impl shader::Pipeline for Pipeline {
-    fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+    fn new(device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("upscale"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
@@ -556,8 +755,10 @@ impl shader::Pipeline for Pipeline {
             layout,
             sampler,
             slots: HashMap::new(),
-            ai: ai::Passes::new(device, queue),
+            ai: Networks::Unasked,
             costs: HashMap::new(),
+            #[cfg(test)]
+            spoiled: false,
         }
     }
 

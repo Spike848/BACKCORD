@@ -442,7 +442,17 @@ network is timed over a frame of it, waited for; if it takes more than
 4 ms (`ai::BUDGET`), or the frame is too large for its textures (more
 than 128 MB of channels), frames of that size go through Upscale's
 passes, and the log says so. Where the GPU runs no compute passes, the
-same.
+same. The network's passes are built the first time a frame asks for AI
+Upscale, on a thread of their own, never by plain Upscale; until they're
+built (under two seconds with Direct3D 12's compiler), its frames go
+through Upscale's passes. They're compiled without zeroing their
+workgroup memory, which each pass fills whole before reading it.
+
+The GPU's errors in these passes are caught (`upscale::gpu::caught`),
+not left to the device's handler: one with AI Upscale's network leaves
+that network out from then on, FSR's passes drawing instead; any other
+stops Upscale on the GPU for the run (`upscale::gpu::failed`), and video
+is drawn as it is without it. The log says which, with the error.
 
 ## Clips
 

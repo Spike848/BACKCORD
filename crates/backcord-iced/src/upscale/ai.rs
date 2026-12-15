@@ -160,6 +160,18 @@ pub fn fits(size: (u32, u32), limits: &wgpu::Limits) -> bool {
         && channel_bytes(size) <= MOST_CHANNEL_BYTES
 }
 
+/// How the network's passes are compiled: without zeroing their workgroup
+/// memory first, which every pass fills whole (`load_tile`) before it
+/// reads any of it. Zeroed, as wgpu does unless told, Direct3D 12's shader
+/// compiler (FXC) spent about 50 seconds on each pass, on the window's
+/// thread: the window hung and was closed. Unzeroed, under a second each.
+pub fn compilation() -> wgpu::PipelineCompilationOptions<'static> {
+    wgpu::PipelineCompilationOptions {
+        zero_initialize_workgroup_memory: false,
+        ..Default::default()
+    }
+}
+
 /// The network's pipelines and its weights on the GPU, made once.
 pub struct Passes {
     frame_layout: wgpu::BindGroupLayout,
@@ -172,11 +184,25 @@ pub struct Passes {
 }
 
 impl Passes {
-    /// None on a device that can't run them.
+    /// None on a device that can't run them, or where the GPU reports an
+    /// error making them, which the log tells. Building them takes a while
+    /// on some drivers (Direct3D 12's compiler), so the window asks for
+    /// them on a thread of their own ([`super::gpu`]).
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<Self> {
         if !runs_on(&device.limits()) {
             return None;
         }
+        let started = Instant::now();
+        let (passes, error) = super::gpu::caught(device, || Self::make(device, queue));
+        if let Some(error) = error {
+            tracing::warn!(%error, "AI Upscale: the GPU couldn't build its passes; Upscale instead");
+            return None;
+        }
+        tracing::info!(took = ?started.elapsed(), "AI Upscale: its passes are built");
+        Some(passes)
+    }
+
+    fn make(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ai upscale"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
@@ -253,7 +279,7 @@ impl Passes {
                 layout: Some(&layout),
                 module: &module,
                 entry_point: Some(entry),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                compilation_options: compilation(),
                 cache: None,
             })
         };
@@ -289,14 +315,14 @@ impl Passes {
                 })
             })
             .collect();
-        Some(Self {
+        Self {
             conv_in: pipeline("conv_in"),
             conv_relu: pipeline("conv_relu"),
             conv_skip: pipeline("conv_skip"),
             conv_out: pipeline("conv_out"),
             frame_layout,
             layers,
-        })
+        }
     }
 
     /// How long the network takes the GPU over a frame of `size`: the

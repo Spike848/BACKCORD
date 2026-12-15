@@ -91,4 +91,4 @@ tempfile.workspace = true
 # The Shop's measurement makes APNGs as large as Discord's effects' layers.
 png = "0.18"
 # Animated Background's test reads its WGSL as wgpu would (`mr3_fx.rs`).
-naga = { version = "27", features = ["wgsl-in"] }
+naga = { version = "27", features = ["wgsl-in", "hlsl-out"] }

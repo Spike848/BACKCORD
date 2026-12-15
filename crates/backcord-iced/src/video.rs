@@ -1160,6 +1160,7 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         // shader where the tile glows.
         if let Some(kind) = self.upscale
             && crate::renderer::gpu()
+            && !crate::upscale::gpu::failed()
             && let Some(frame) = crate::upscale::gpu::Upscaled::new(
                 &self.key,
                 &handle,

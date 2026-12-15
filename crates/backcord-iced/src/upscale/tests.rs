@@ -255,7 +255,11 @@ fn now<T>(future: impl std::future::Future<Output = T>) -> Option<T> {
 }
 
 fn device() -> Option<(wgpu::Device, wgpu::Queue, String)> {
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+    // WGPU_BACKEND=dx12 tries Direct3D 12, as the Windows app draws with.
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::from_env().unwrap_or_default(),
+        ..Default::default()
+    });
     let adapter = now(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         ..Default::default()
@@ -264,6 +268,109 @@ fn device() -> Option<(wgpu::Device, wgpu::Queue, String)> {
     let name = adapter.get_info().name;
     let (device, queue) = now(adapter.request_device(&wgpu::DeviceDescriptor::default()))?.ok()?;
     Some((device, queue, name))
+}
+
+/// Direct3D 12's compiler (FXC) spent about 50 seconds on each of the
+/// network's passes while wgpu zeroed their workgroup memory first, on the
+/// window's thread: the window hung each time Upscale was turned on. As
+/// Direct3D gets it, the HLSL zeroes none.
+#[test]
+fn direct3d_gets_the_networks_passes_without_zeroing_their_memory() {
+    let module = naga::front::wgsl::parse_str(ai::SHADER).expect("valid WGSL");
+    let info = naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::empty(),
+    )
+    .validate(&module)
+    .expect("it validates");
+    let hlsl = |zeroed: bool| {
+        let options = naga::back::hlsl::Options {
+            zero_initialize_workgroup_memory: zeroed,
+            ..Default::default()
+        };
+        let mut out = String::new();
+        naga::back::hlsl::Writer::new(
+            &mut out,
+            &options,
+            &naga::back::hlsl::PipelineOptions { entry_point: None },
+        )
+        .write(&module, &info, None)
+        .expect("HLSL");
+        out
+    };
+    let zeroing = "all(__local_invocation_id == uint3(0u, 0u, 0u))";
+    assert!(hlsl(true).contains(zeroing), "as wgpu has it unless told");
+    assert!(!hlsl(ai::compilation().zero_initialize_workgroup_memory).contains(zeroing));
+}
+
+/// One frame of `from` pixels drawn over `to` prepared, with AI Upscale
+/// where `ai`.
+fn prepare_one(
+    pipeline: &mut gpu::Pipeline,
+    (device, queue): (&wgpu::Device, &wgpu::Queue),
+    (from, to): ((u32, u32), (u32, u32)),
+    ai: bool,
+) {
+    use shader::Primitive as _;
+    let picture = Rectangle::new(Point::ORIGIN, Size::new(to.0 as f32, to.1 as f32));
+    let viewport = shader::Viewport::with_physical_size(Size::new(to.0, to.1), 1.0);
+    let pixels = test_card((from.0 as usize, from.1 as usize));
+    let handle = raster::Handle::from_rgba(from.0, from.1, pixels);
+    let frame = gpu::Upscaled::new("test", &handle, from, picture, (picture, 0.0), 1.0, ai)
+        .expect("pixels");
+    frame.prepare(pipeline, device, queue, &picture, &viewport);
+}
+
+/// Plain Upscale never builds AI Upscale's passes, and the first frame
+/// asking for AI Upscale doesn't wait for them: it's drawn through
+/// Upscale's passes while they're built on a thread of their own.
+#[test]
+fn ai_upscales_passes_are_built_beside_the_window() {
+    use shader::Pipeline as _;
+    let Some((device, queue, _)) = device() else {
+        return;
+    };
+    let gpu = (&device, &queue);
+    let mut pipeline = gpu::Pipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+    let sizes = ((320, 180), (640, 360));
+    prepare_one(&mut pipeline, gpu, sizes, false);
+    assert!(!pipeline.ai_asked(), "plain Upscale builds no network");
+    prepare_one(&mut pipeline, gpu, sizes, true);
+    assert!(pipeline.ai_asked());
+    if !pipeline.build_ai(&device, &queue) {
+        return;
+    }
+    prepare_one(&mut pipeline, gpu, sizes, true);
+    assert!(
+        pipeline.ai_cost(sizes.0).is_some(),
+        "the network runs once built"
+    );
+}
+
+/// An error the GPU reports in AI Upscale's passes is caught, not a
+/// panic, and the video goes on through Upscale's passes.
+#[test]
+fn an_error_on_the_gpu_leaves_ai_upscale_to_upscale() {
+    use shader::Pipeline as _;
+    let Some((device, queue, _)) = device() else {
+        return;
+    };
+    let gpu = (&device, &queue);
+    let mut pipeline = gpu::Pipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+    if !pipeline.build_ai(&device, &queue) {
+        return;
+    }
+    let sizes = ((320, 180), (640, 360));
+    prepare_one(&mut pipeline, gpu, sizes, true);
+    assert!(pipeline.ai_ready());
+    pipeline.spoil();
+    prepare_one(&mut pipeline, gpu, sizes, true);
+    assert!(!pipeline.ai_ready(), "AI Upscale gives way");
+    assert!(!gpu::failed(), "Upscale goes on");
+    prepare_one(&mut pipeline, gpu, sizes, true);
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("the GPU finishes");
 }
 
 /// What [`draw_on_gpu`] gives: the last frame's pixels, each frame's
@@ -288,6 +395,9 @@ fn draw_on_gpu(
     use shader::{Pipeline as _, Primitive as _};
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut pipeline = gpu::Pipeline::new(device, queue, format);
+    if ai {
+        pipeline.build_ai(device, queue);
+    }
     let picture = Rectangle::new(Point::ORIGIN, Size::new(to.0 as f32, to.1 as f32));
     let viewport = shader::Viewport::with_physical_size(Size::new(to.0, to.1), 1.0);
     let target = device.create_texture(&wgpu::TextureDescriptor {
