@@ -1296,6 +1296,39 @@ impl Api {
             .await
     }
 
+    /// Starts adding a passkey or security key, as Register a Security Key
+    /// does: `POST /users/@me/mfa/webauthn/credentials` with no parameters
+    /// gives the ticket and the creation options (a JSON string) the
+    /// authenticator makes it for; see [`crate::webauthn::register`].
+    pub async fn start_webauthn_credential(&self) -> Result<(String, String)> {
+        let answer = self
+            .json(with_json(
+                self.request(Method::POST, "/users/@me/mfa/webauthn/credentials"),
+                &json!({}),
+            ))
+            .await?;
+        match (answer["ticket"].as_str(), answer["challenge"].as_str()) {
+            (Some(ticket), Some(challenge)) => Ok((ticket.to_owned(), challenge.to_owned())),
+            _ => Err(anyhow!("Discord didn't start adding a passkey.")),
+        }
+    }
+
+    /// Adds the passkey the authenticator made for the ticket's options,
+    /// named 1 to 32 characters: `{id, type, name, backup_codes}`, the
+    /// backup codes when it turned two-factor authentication on.
+    pub async fn finish_webauthn_credential(
+        &self,
+        name: &str,
+        ticket: &str,
+        credential: &str,
+    ) -> Result<Value> {
+        self.json(with_json(
+            self.request(Method::POST, "/users/@me/mfa/webauthn/credentials"),
+            &json!({"name": name, "ticket": ticket, "credential": credential}),
+        ))
+        .await
+    }
+
     /// Renames a security key, as its Options' Rename does: 1 to 32
     /// characters.
     pub async fn rename_webauthn_credential(&self, id: &str, name: &str) -> Result<()> {

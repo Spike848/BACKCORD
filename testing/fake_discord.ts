@@ -4043,7 +4043,12 @@ function memberUpdated(user: User) {
 // codes on (with 2FA and a phone) and off. GET
 // /users/@me/mfa/webauthn/credentials lists one security key, which PATCH
 // .../credentials/{id} renames (1 to 32 characters) and DELETE
-// .../credentials/{id} removes. POST /users/@me/remote-auth with another
+// .../credentials/{id} removes. POST .../credentials with no parameters
+// starts adding one: a ticket ("key-ticket-N") and the creation options
+// (challenge "bmV3LWtleQ", Alice's handle, "key-one" left out); POST again
+// with that ticket, a name of 1 to 32 characters and a well-formed new
+// credential's JSON (webauthn.create, that challenge, an attestation
+// object) adds it, with backup codes when it's her first. POST /users/@me/remote-auth with another
 // device's QR code fingerprint gives a handshake token (a fingerprint
 // starting "gone" has expired), which POST /users/@me/remote-auth/finish
 // or /cancel answers; GET /_control/remote-logins lists them with how. POST /users/@me/disable and /delete with the
@@ -4112,6 +4117,10 @@ const emailCategories: Record<string, boolean> = {
 };
 const wireConsents = () => Object.fromEntries(Object.entries(consents).map(([kind, consented]) => [kind, { consented }]));
 let securityKeys = [{ id: "1219430671865610261", type: 1, name: "AlienKey", last_used: null as string | null }];
+/** The tickets POST /users/@me/mfa/webauthn/credentials gave, each taken once. */
+const keyTickets = new Set<string>();
+/** The challenge a new passkey's creation options carry, in base64url. */
+const KEY_CHALLENGE = "bmV3LWtleQ";
 const SPAM_WARNING = "1411751868690075770";
 
 /** Alice's account as Discord's settings read it from GET /users/@me. */
@@ -4324,6 +4333,30 @@ async function accountSecurity(req: Request, method: string, path: string): Prom
     return empty();
   }
   if (method === "GET" && path === "/users/@me/mfa/webauthn/credentials") return json(securityKeys);
+  if (method === "POST" && path === "/users/@me/mfa/webauthn/credentials") {
+    const sent = await body();
+    if (sent.ticket === undefined && sent.credential === undefined) {
+      const ticket = `key-ticket-${keyTickets.size + 1}`;
+      keyTickets.add(ticket);
+      const challenge = JSON.stringify({ publicKey: { challenge: KEY_CHALLENGE, timeout: 60000, rp: { id: "discord.com", name: "Discord" }, user: { id: Buffer.from(ALICE).toString("base64url"), name: "alice", displayName: "Alice" }, pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }], excludeCredentials: [{ type: "public-key", id: PASSKEY_ID }], authenticatorSelection: { residentKey: "preferred", userVerification: "preferred" }, attestation: "none" } });
+      return json({ ticket, challenge });
+    }
+    if (typeof sent.ticket !== "string" || !keyTickets.delete(sent.ticket)) return json({ message: "Invalid MFA ticket", code: 60006 }, 400);
+    if (typeof sent.name !== "string" || sent.name.length < 1 || sent.name.length > 32) return json({ message: "Invalid Form Body", code: 50035, errors: { name: { _errors: [{ code: "BASE_TYPE_BAD_LENGTH", message: "Must be between 1 and 32 in length." }] } } }, 400);
+    let made: { id?: unknown; rawId?: unknown; type?: unknown; response?: { clientDataJSON?: unknown; attestationObject?: unknown } };
+    try {
+      made = JSON.parse(String(sent.credential));
+      const client = JSON.parse(Buffer.from(String(made.response?.clientDataJSON), "base64url").toString("utf8"));
+      const ok = made.type === "public-key" && typeof made.id === "string" && made.rawId === made.id && typeof made.response?.attestationObject === "string" && made.response.attestationObject.length > 0 && client.type === "webauthn.create" && client.challenge === KEY_CHALLENGE && client.origin === "https://discord.com";
+      if (!ok) throw new Error("not a new credential");
+    } catch {
+      return json({ message: "Invalid WebAuthn credential", code: 60011 }, 400);
+    }
+    const first = securityKeys.length === 0 && !serverSettings.alice_mfa;
+    const added = { id: String(1219430671865610300n + BigInt(keyTickets.size + securityKeys.length + 1)), type: 1, name: sent.name, last_used: null as string | null };
+    securityKeys.push(added);
+    return json({ id: added.id, type: "WEBAUTHN", name: added.name, backup_codes: first ? [{ user_id: ALICE, code: "keycode1", consumed: false }] : [] });
+  }
   let renamed: RegExpMatchArray | null;
   if (method === "PATCH" && (renamed = path.match(/^\/users\/@me\/mfa\/webauthn\/credentials\/(\d+)$/))) {
     const found = securityKeys.find((key) => key.id === renamed![1]);

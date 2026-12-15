@@ -3767,3 +3767,53 @@ fn a_dragged_panels_width_keeps_its_edges_on_whole_pixels() {
         }
     }
 }
+
+/// Password & Security's passkeys, in a narrow window: a key named with
+/// no spaces, the button or note that adds one and its dialog keep their
+/// words inside, wrapped.
+#[test]
+fn passkeys_and_their_dialog_stay_inside_a_narrow_window() {
+    use backcord_core::application::{AccountDialog, SecurityInput};
+    let long = "SuperLongSecurityKeyNameWithoutSpaces_DellaRovereDiSanGiovanni";
+    let (mut app, _folder) = preview();
+    app.shell.frame = iced::Size::new(520.0, 760.0);
+    crate::window_bar::fit_window(&mut app);
+    open(&mut app, Section::PasswordSecurity);
+    change(&mut app, |state| {
+        if let Some(info) = state.security.info.value.as_mut() {
+            for key in &mut info.keys {
+                key.name = long.into();
+            }
+        }
+    });
+    let ours = |found: &String| {
+        [
+            long,
+            "Register a passkey",
+            "BACKCORD adds passkeys",
+            "Name it so you can tell it apart",
+            "Key Name",
+        ]
+        .iter()
+        .any(|words| found.contains(words))
+    };
+    let check = |app: &App| {
+        let window = app.ctx().look.window;
+        let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), window, app.view());
+        let area = iced::Rectangle::with_size(window);
+        let spilt: Vec<String> = super::shop::spilling(&mut ui, area)
+            .into_iter()
+            .filter(ours)
+            .collect();
+        assert!(spilt.is_empty(), "{spilt:#?}");
+    };
+    assert!(present(&app, long), "the preview's key, renamed");
+    check(&app);
+    app.client
+        .dispatch(backcord_core::application::Action::Security(
+            SecurityInput::Edit(Some(AccountDialog::AddKey)),
+        ));
+    let _ = app.sync();
+    assert!(shows(&app, "Register a passkey or security key"));
+    check(&app);
+}

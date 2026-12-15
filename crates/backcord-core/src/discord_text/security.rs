@@ -193,6 +193,18 @@ async fn change_account(discord: &Discord, change: AccountChange) -> anyhow::Res
             .stepping_up(|| discord.set_sms_mfa(on, &password))
             .await
             .map(done)?,
+        AccountChange::AddKey(name) => {
+            let (ticket, options) = discord.stepping_up(|| discord.start_security_key()).await?;
+            let credential = backcord_discord::webauthn::register(&options).await?;
+            let codes = discord
+                .finish_security_key(name.trim(), &ticket, &credential)
+                .await?;
+            if codes.is_empty() {
+                AccountAnswer::Done
+            } else {
+                AccountAnswer::BackupCodes(codes.into_iter().map(backup_code).collect())
+            }
+        }
         AccountChange::RemoveKey(id) => discord
             .stepping_up(|| discord.remove_security_key(&id))
             .await

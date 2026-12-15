@@ -4535,6 +4535,30 @@ impl Discord {
         self.api.remote_auth_answer(handshake, approve).await
     }
 
+    /// Starts adding a passkey or security key: Discord's ticket and the
+    /// options [`crate::webauthn::register`] makes it for. Discord may hold
+    /// it back for two-factor authentication: see [`Self::stepping_up`].
+    pub async fn start_security_key(&self) -> Result<(String, String)> {
+        self.api.start_webauthn_credential().await
+    }
+
+    /// Adds the passkey made for `ticket`, named `name`. A first one turns
+    /// two-factor authentication on: its backup codes come back, and the
+    /// new login Discord gives is kept.
+    pub async fn finish_security_key(
+        &self,
+        name: &str,
+        ticket: &str,
+        credential: &str,
+    ) -> Result<Vec<crate::security::BackupCode>> {
+        let answer = self
+            .api
+            .finish_webauthn_credential(name, ticket, credential)
+            .await?;
+        self.take_login(&answer).await;
+        Ok(crate::security::backup_codes(&answer))
+    }
+
     /// Removes a security key. Discord may hold it back for two-factor
     /// authentication: see [`Self::stepping_up`].
     pub async fn remove_security_key(&self, id: &str) -> Result<()> {

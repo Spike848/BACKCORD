@@ -965,6 +965,54 @@ async fn reads_and_changes_the_phone_and_security_keys() {
     assert_eq!(state["resent"], 1);
 }
 
+/// Register a Security Key: Discord's ticket and creation options, the
+/// new credential's JSON as Windows' authenticator would answer, a name too
+/// long refused, and the key then listed.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn adds_a_passkey_with_the_ticket_and_its_options() {
+    use backcord_discord::webauthn::{Attestation, Creation};
+    let fixture = Fixture::start("adds_a_passkey_with_the_ticket_and_its_options").await;
+    let discord = &fixture.discord;
+    let made = |options: &str| {
+        let creation = Creation::parse(options).expect("creation options");
+        assert_eq!(creation.exclude, [b"key-one".to_vec()], "the key she has");
+        Attestation {
+            credential_id: b"key-two".to_vec(),
+            attestation_object: vec![0xa3, 1, 2],
+            client_data_json: creation.client_data_json(),
+            transports: vec!["internal"],
+            attachment: Some("platform"),
+        }
+        .credential_json()
+    };
+    let (ticket, options) = discord.start_security_key().await.unwrap();
+    assert!(
+        discord
+            .finish_security_key(&"k".repeat(33), &ticket, &made(&options))
+            .await
+            .is_err(),
+        "a name of 33 characters"
+    );
+    let (ticket, options) = discord.start_security_key().await.unwrap();
+    // A ticket is taken once.
+    discord
+        .finish_security_key("Laptop", &ticket, &made(&options))
+        .await
+        .unwrap();
+    assert!(
+        discord
+            .finish_security_key("Again", &ticket, &made(&options))
+            .await
+            .is_err()
+    );
+    let (_, keys) = discord.account_info().await.unwrap();
+    assert_eq!(
+        keys.iter().map(|key| key.name.as_str()).collect::<Vec<_>>(),
+        ["AlienKey", "Laptop"]
+    );
+}
+
 /// Account Status and the account's removal: the standing with a
 /// violation still counting and one expired, a review asked with a reason
 /// (and one out of range refused), after which it's pending; the page that

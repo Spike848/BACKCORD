@@ -10845,3 +10845,13 @@ Top server	Server preferito
 Top game	Gioco preferito
 Top emoji	Emoji preferita
 Your Discord Checkpoint	Il tuo Checkpoint di Discord
+Register a passkey or security key	Registra una passkey o una chiave di sicurezza
+BACKCORD adds passkeys and security keys only on Windows. Here, add one in Discord's web app in your browser; it then works for two-factor authentication everywhere.	BACKCORD aggiunge passkey e chiavi di sicurezza solo su Windows. Qui aggiungine una dall'app web di Discord nel browser: poi funziona ovunque per l'autenticazione a due fattori.
+Name it so you can tell it apart. Windows then asks you to use Windows Hello, a security key or your phone.	Dalle un nome per riconoscerla. Poi Windows ti chiede di usare Windows Hello, una chiave di sicurezza o il telefono.
+Key Name	Nome della chiave
+The passkey was added.	La passkey è stata aggiunta.
+No passkey was added: the request was cancelled or timed out.	Nessuna passkey aggiunta: la richiesta è stata annullata o è scaduta.
+This passkey or security key is already on your account.	Questa passkey o chiave di sicurezza è già nel tuo account.
+BACKCORD can add a passkey or security key only on Windows. Add one in Discord's web app.	BACKCORD può aggiungere una passkey o una chiave di sicurezza solo su Windows. Aggiungila dall'app web di Discord.
+Discord didn't start adding a passkey.	Discord non ha avviato l'aggiunta della passkey.
+Windows made a passkey Discord can't take.	Windows ha creato una passkey che Discord non accetta.

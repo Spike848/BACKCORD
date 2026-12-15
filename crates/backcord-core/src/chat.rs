@@ -6273,6 +6273,10 @@ pub enum AccountChange {
         on: bool,
         password: String,
     },
+    /// Add a passkey or security key, named: Windows' dialog makes it for
+    /// Discord's options; [`AccountAnswer::BackupCodes`] follows when it's
+    /// the account's first two-factor method.
+    AddKey(String),
     /// Remove a security key, by its id.
     RemoveKey(String),
     /// Rename a security key, by its id.
@@ -6325,6 +6329,7 @@ impl std::fmt::Debug for AccountChange {
             Self::AddPhone { .. } => "AddPhone",
             Self::RemovePhone(_) => "RemovePhone",
             Self::Sms { .. } => "Sms",
+            Self::AddKey(_) => "AddKey",
             Self::RemoveKey(_) => "RemoveKey",
             Self::RenameKey { .. } => "RenameKey",
             Self::FindLogin(_) => "FindLogin",

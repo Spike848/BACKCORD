@@ -657,6 +657,49 @@ fn a_security_key_is_renamed_from_its_name() {
     );
 }
 
+/// Register a passkey: a name of 1 to 32 characters, sent trimmed; a first
+/// key that turns two-factor authentication on shows its backup codes and
+/// reads the account again.
+#[test]
+fn a_passkey_is_added_by_name_and_a_first_one_shows_its_backup_codes() {
+    let mut app = linked(true);
+    input(&mut app, SecurityInput::Edit(Some(AccountDialog::AddKey)));
+    assert!(input(&mut app, SecurityInput::Submit).is_empty(), "no name");
+    write(&mut app, AccountField::Name, &"k".repeat(33));
+    assert!(
+        input(&mut app, SecurityInput::Submit).is_empty(),
+        "too long"
+    );
+    write(&mut app, AccountField::Name, " Laptop ");
+    assert!(matches!(
+        change(input(&mut app, SecurityInput::Submit)),
+        Some(AccountChange::AddKey(name)) if name == "Laptop"
+    ));
+    let effects = app.apply(Event::AccountChanged(Ok(AccountAnswer::BackupCodes(vec![
+        crate::chat::BackupCode {
+            code: "keycode1".into(),
+            consumed: false,
+        },
+    ]))));
+    assert!(matches!(sent(effects), Some(DiscordCommand::AccountInfo)));
+    let editor = app.state.security.editor.as_ref().unwrap();
+    assert_eq!(editor.step, Some(AccountStep::Codes));
+    assert_eq!(
+        app.state.security.notice.as_deref(),
+        Some("Two-factor authentication is on.")
+    );
+    // A later one just says it was added.
+    input(&mut app, SecurityInput::Submit);
+    input(&mut app, SecurityInput::Edit(Some(AccountDialog::AddKey)));
+    write(&mut app, AccountField::Name, "Phone");
+    input(&mut app, SecurityInput::Submit);
+    app.apply(Event::AccountChanged(Ok(AccountAnswer::Done)));
+    assert_eq!(
+        app.state.security.notice.as_deref(),
+        Some("The passkey was added.")
+    );
+}
+
 #[test]
 fn a_login_is_approved_by_its_qr_codes_link_or_turned_down() {
     let mut app = linked(true);

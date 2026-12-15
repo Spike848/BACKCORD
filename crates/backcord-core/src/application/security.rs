@@ -66,6 +66,8 @@ pub enum Dialog {
     RemovePhone,
     EnableSms,
     DisableSms,
+    /// Adds a passkey or security key, named, through Windows' dialog.
+    AddKey,
     /// Removes the security key [`AccountEditor::target`] names.
     RemoveKey,
     /// Renames the security key [`AccountEditor::target`] names.
@@ -221,9 +223,10 @@ impl AccountEditor {
             }
             (Dialog::Review, Step::Details) => (self.name.chars().count() > REVIEW_NOTE_LENGTH)
                 .then_some("Must be 1000 or fewer in length."),
-            (Dialog::RenameKey, Step::Details) => (self.name.trim().chars().count()
-                > KEY_NAME_LENGTH)
-                .then_some("Must be between 1 and 32 in length."),
+            (Dialog::RenameKey | Dialog::AddKey, Step::Details) => {
+                (self.name.trim().chars().count() > KEY_NAME_LENGTH)
+                    .then_some("Must be between 1 and 32 in length.")
+            }
             (Dialog::ApproveLogin, Step::Details) => {
                 (!self.name.trim().is_empty() && login_fingerprint(&self.name).is_none()).then_some(
                     "That isn't a login QR code's link. It looks like discord.com/ra/ and a code.",
@@ -268,7 +271,7 @@ impl AccountEditor {
             (Dialog::Phone, Step::Details) => !self.name.trim().is_empty(),
             (Dialog::Phone, Step::Code) => !self.code.trim().is_empty(),
             (Dialog::Review, Step::Details) => self.signal.is_some(),
-            (Dialog::RenameKey, Step::Details) => !self.name.trim().is_empty(),
+            (Dialog::RenameKey | Dialog::AddKey, Step::Details) => !self.name.trim().is_empty(),
             (Dialog::ApproveLogin, Step::Details) => login_fingerprint(&self.name).is_some(),
             (Dialog::ApproveLogin, Step::Code) => self.token.is_some(),
             (Dialog::RemoveKey | Dialog::VerifyAge | Dialog::VerifyEmail, Step::Details) => true,
@@ -332,6 +335,7 @@ impl AccountEditor {
                 on: self.editing? == Dialog::EnableSms,
                 password: self.password.clone(),
             },
+            (Dialog::AddKey, Step::Details) => AccountChange::AddKey(self.name.trim().to_owned()),
             (Dialog::RemoveKey, Step::Details) => AccountChange::RemoveKey(self.target.clone()),
             (Dialog::RenameKey, Step::Details) => AccountChange::RenameKey {
                 id: self.target.clone(),
@@ -877,6 +881,7 @@ impl Application {
             | Dialog::Claim
             | Dialog::VerifyEmail
             | Dialog::Phone
+            | Dialog::AddKey
             | Dialog::RemoveKey
             | Dialog::RenameKey
             | Dialog::ApproveLogin
@@ -1006,7 +1011,7 @@ impl Application {
                 editor.token = None;
                 editor.codes = codes;
                 editor.step = Some(Step::Codes);
-                if editing == Dialog::EnableTwoFactor {
+                if matches!(editing, Dialog::EnableTwoFactor | Dialog::AddKey) {
                     security.notice = Some("Two-factor authentication is on.".into());
                     security.info.value = None;
                     return self.load_account();
@@ -1068,6 +1073,7 @@ fn done_notice(editing: Dialog) -> Option<&'static str> {
         Dialog::RemovePhone => "Your phone number was removed.",
         Dialog::EnableSms => "SMS authentication is on.",
         Dialog::DisableSms => "SMS authentication is off.",
+        Dialog::AddKey => "The passkey was added.",
         Dialog::RemoveKey => "The security key was removed.",
         Dialog::RenameKey => "The security key was renamed.",
         Dialog::ApproveLogin => "The login was approved. The other device is signing in.",

@@ -188,6 +188,7 @@ fn first_field(dialog: AccountDialog, cx: &Cx<'_>) -> &'static str {
             | AccountDialog::Claim
             | AccountDialog::Review
             | AccountDialog::RenameKey
+            | AccountDialog::AddKey
             | AccountDialog::ApproveLogin,
             _,
         ) => NAME_FIELD,
@@ -582,6 +583,7 @@ impl<'a> Page<'a> {
                 })
                 .size(16)
                 .color(theme.text)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
             ];
             if let Some(used) = key.last_used {
                 words = words.push(
@@ -616,18 +618,28 @@ impl<'a> Page<'a> {
             .spacing(8);
             keys.push(form::card(theme, form::beside(words, ends)));
         }
-        keys.push(form::beside(
-            form::note(
-                theme,
-                tr("Passkeys and security keys aren't available in this app yet. Add one in Discord's web app."),
-            ),
-            action(
-                theme,
-                tr("Open Discord"),
-                Kind::Plain,
-                Some(security(SecurityEvent::Link(DISCORD_WEB.to_owned()))),
-            ),
-        ));
+        // Windows makes a new one through its own dialog; elsewhere there
+        // is no WebAuthn to ask, so Discord's web app adds it.
+        if cfg!(windows) {
+            keys.push(form::buttons(vec![button(
+                "Register a passkey or security key",
+                Kind::Primary,
+                AccountDialog::AddKey,
+            )]));
+        } else {
+            keys.push(form::beside(
+                form::note(
+                    theme,
+                    tr("BACKCORD adds passkeys and security keys only on Windows. Here, add one in Discord's web app in your browser; it then works for two-factor authentication everywhere."),
+                ),
+                action(
+                    theme,
+                    tr("Open Discord"),
+                    Kind::Plain,
+                    Some(security(SecurityEvent::Link(DISCORD_WEB.to_owned()))),
+                ),
+            ));
+        }
         parts.push(form::group(keys));
         // The authenticator app.
         let app = if on {
@@ -1080,6 +1092,22 @@ impl<'a> Page<'a> {
                     tr("Remove"),
                 )
             }
+            (AccountDialog::AddKey, _) => (
+                tr("Register a passkey or security key"),
+                vec![
+                    note(tr(
+                        "Name it so you can tell it apart. Windows then asks you to use Windows Hello, a security key or your phone.",
+                    )),
+                    entry(
+                        NAME_FIELD,
+                        "Key Name",
+                        editor.name.as_str(),
+                        false,
+                        AccountField::Name,
+                    ),
+                ],
+                tr("Continue"),
+            ),
             (AccountDialog::RenameKey, _) => (
                 tr("Rename your security key"),
                 vec![entry(
