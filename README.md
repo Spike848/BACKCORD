@@ -68,7 +68,7 @@ Discord non vuole che tu faccia, e si accendono con un clic da **Impostazioni �
   camera virtuale, bitrate a piacere, scrittura finta e invisibile, azioni di massa…
 - **Plug-in tuoi**: carica plug-in in Luau scritti da te o da altri.
 
-## 🧰 Tutte le funzioni (634)
+## 🧰 Tutte le funzioni (649)
 
 Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 
@@ -270,6 +270,9 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Fotocamera e microfono** | Permessi per fotocamera, microfono e condivisione schermo, anche solo per un po': spenti, BACKCORD non li apre, e il microfono può restare chiuso fuori dalle chiamate. Anche un limite di tempo al push to talk. |
 | **Link sicuri** | I link non sicuri vengono rifiutati, e quelli che apri vanno nel browser che scegli. |
 | **Proxy https per tutto** | Con un proxy https:// anche il gateway, la voce, Spotify e l'accesso con il codice QR raggiungono Discord attraverso il proxy, non solo messaggi e immagini. |
+| **Registra una passkey** | In Password e sicurezza aggiungi una passkey o una chiave di sicurezza con la finestra di Windows, dandole un nome; la prima accende l'autenticazione a due fattori e mostra i codici di backup. |
+| **Registrazione** | Crea un account Discord dalla scheda di accesso: email, nome, username controllato mentre scrivi, password e data di nascita; il captcha di Discord si apre da solo e il nuovo account entra subito. |
+| **Verifica dell'età** | Un canale con limite d'età che il tuo account non può vedere offre Conferma età, che avvia la verifica di Discord; tornando alla finestra BACKCORD rilegge l'account e il canale si sblocca. |
 
 </details>
 
@@ -348,6 +351,12 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Rivendicazione automatica** | Quando il proprietario del tuo canale vocale personale se ne va, invia da solo il comando per rivendicarlo. Spento di default. |
 | **Ban recente** | Alt+Z banna e Alt+S espelle l'ultima persona entrata nel canale vocale di cui sei proprietario. Spento di default. |
 | **Camera come Discord** | La tua camera va almeno alla qualità di Discord: 720p a 30 fotogrammi fluidi, con il bitrate che segue la rete; Go Live parte subito nitido e le camere che ricevi hanno i loro colori giusti. |
+| **Upscale** | Dal menu di una camera o di una stream ingrandisce il video con AMD FidelityFX Super Resolution sulla scheda video (sul processore con nitidezza e Lanczos, senza aloni), con il cursore Nitidezza. Vale per quella camera o stream finché la guardi: la prossima parte spenta. |
+| **Upscale IA** | Accanto a Upscale, raddoppia camere e stream con la rete neurale ArtCNN sulla scheda video, in uno o tre millisecondi, con il cursore Intensità IA; se la scheda non regge una misura, quella passa da sola a Upscale. |
+| **Fluidità IA** | Con RIFE sulla scheda video crea le immagini tra un fotogramma e l'altro di una camera o di una stream, fino alla frequenza dello schermo: 20 o 30 fotogrammi diventano 60. Da sola o con Upscale. |
+| **Camera sulla scheda video** | Sopra i 720p, o quando il processore non ce la fa, la tua camera è codificata dalla scheda video (NVENC, AMF o VA-API); camera e Go Live mandano un fotogramma chiave appena chi guarda lo chiede, come Discord, e le immagini dopo restano nitide. |
+| **Avvisi su stream e camere** | Come su Discord, una stream dice se chi trasmette ha ridotto a icona o messo in pausa, e camere e stream se la qualità è ridotta; la tua diretta avvisa se la tua rete ne riduce la qualità o se manca la codifica hardware. Sotto il puntatore, risoluzione, fotogrammi e codec. |
+| **Verifica persone** | Nella scheda Privacy dei dettagli della chiamata, il codice di verifica della crittografia end-to-end di ogni persona, con Segna come verificato e un avviso se la sua chiave cambia; anche dal menu della persona in chiamata. |
 
 </details>
 
@@ -433,6 +442,8 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Condividi permesso di ban** | Le persone che scegli possono usare il tuo comando di ban scrivendolo in chat, poche volte ogni 30 secondi. Spento di default. |
 | **Condividi permessi** | Le persone che scegli possono usare dalla chat i comandi di moderazione che elenchi nelle impostazioni; l'esito compare come reazione ✅ o ❌ e la scheda mostra gli ultimi comandi. Spento di default. |
 | **Uscita sicura dalle impostazioni server** | Con modifiche non salvate, Esc o la X scuotono la barra in basso; un secondo Esc esce senza salvarle, e una bozza che non si può né salvare né annullare non tiene più aperto il pannello. |
+| **Statistiche del server** | Chi può vedere le statistiche trova Server Insights in fondo alle impostazioni del server: panoramica, crescita, coinvolgimento e pubblico degli ultimi 28 giorni, con un grafico a barre al giorno e tabelle per canale, modo di ingresso e paese. |
+| **Il tuo piano** | La pagina Potenziamenti del server mostra il tuo Nitro e se viene da un Nitro Squad, come proprietario che paga o come membro. |
 
 </details>
 
@@ -622,6 +633,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Anteprima pagina** | Aggiunge Anteprima pagina sotto i link e i file HTML di un messaggio: titolo, immagine, descrizione e primi paragrafi della pagina in una scheda, letti senza cookie e senza mai eseguirne gli script. |
 | **Date in italiano** | Con l'interfaccia in italiano, giorni e mesi nel suggerimento dell'ora di un messaggio e nei timestamp di Discord sono scritti in italiano. |
 | **Super reazioni** | Le super reazioni hanno una cornice arcobaleno che scorre (ferma con le animazioni spente) e il conteggio nel colore del testo del tema. |
+| **Risposte alle attività e Checkpoint** | Le risposte all'attività di qualcuno e le schede Checkpoint di Discord si vedono nel messaggio: chi ha fatto cosa, il gioco o la musica, le ore o i brani della settimana, e i numeri dell'anno con server, gioco ed emoji preferiti. |
 
 </details>
 
@@ -729,6 +741,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Relay vocale** | Fa passare voce e video delle chiamate per il relay UDP di un proxy SOCKS5 dove la tua rete blocca i server vocali di Discord, come lo Xray di Tunnel VLESS, e va diretta se il relay non funziona. |
 | **Nascondi gli occhi** | Trova il tuo volto in ogni immagine della videocamera, su questo PC, e ti copre gli occhi con del rumore prima che qualcuno li veda; senza un volto in vista, mostra al suo posto un simbolo o un'immagine a tua scelta. |
 | **Condividi nel browser** | Mentre condividi lo schermo con Vai in diretta, fino a tre persone possono guardarlo anche in Chrome, Edge o Firefox da un link, senza account: sulla tua rete, o da fuori con una porta inoltrata. |
+| **Vai alla chiamata in corso** | Una scorciatoia da assegnare nelle impostazioni dei tasti: durante una chiamata porta in primo piano la finestra e mostra la chiamata, come Ctrl+Shift+Alt+V a finestra attiva. |
 
 </details>
 
@@ -772,7 +785,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Anteprime musicali** | Sotto un messaggio con un link Spotify, Apple Music, Deezer o Tidal, Riproduci anteprima fa sentire qui i 30 secondi di anteprima del brano. |
 | **Salva GIF Tenor come GIF** | gif invece del video che Discord riproduce. |
 | **Blocco pubblicità YouTube** | Toglie la pubblicità dal player di YouTube nei messaggi e in Watch Together, e riproduce su Invidious, oppure nel browser, un video che YouTube non lascia riprodurre su altri siti. |
-| **Nome dell'immagine** | Il nome del file di un'immagine compare nel suo angolo in basso a sinistra solo mentre ci passi sopra, senza coprire mai la casella di scrittura. |
+| **Nome dell'immagine** | Il nome del file di un'immagine compare nel suo angolo in basso a sinistra solo mentre ci passi sopra, su una riga che finisce con … se non ci sta, mai più largo dell'immagine e mai sopra un video o la casella di scrittura. |
 
 </details>
 
@@ -861,8 +874,8 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Invio webhook** | Invia un messaggio, con un embed se lo compili, all'indirizzo di un webhook Discord dalle sue impostazioni, ed elenca quello che hai inviato. |
 | **Costruttore embed** | Crea un embed da titolo, testo, colore, immagini, autore e piè di pagina, e ne copia il JSON per un webhook o un bot. |
 | **Calendario** | Un calendario tuo nelle sue impostazioni: eventi con una nota, una volta o ogni giorno, settimana, mese o anno, e una notifica quando arrivano, o i minuti prima che scegli. |
-| **Esporta membri** | Salva la lista membri del canale aperto, per quanto è caricata, in un file JSON o CSV: ID, nomi, avatar, ruoli, stato, tag del server e potenziamenti; con Includi profili, anche bio e badge. |
-| **Backy Scanner** | Per i server che scegli, i membri già noti a BACKCORD con server o amici in comune con te, senza richieste proprie. Esporta e analizza esegue l'esportazione di Esporta membri con i profili e la analizza; Importa un'esportazione legge un file fatto prima. Spento di default. |
+| **Esporta membri** | Salva in un file JSON o CSV tutti i membri del server che il tuo account riesce a vedere, non solo le righe caricate della lista: con Gestisci server, Espelli, Banna o Gestisci ruoli li legge mille alla volta, altrimenti scorre la lista e cerca per nome finché non manca nessuno, con calma per non farsi bloccare. Avanzamento "Membri: N di ~M", Stop e ripresa da dove eri; ID, nomi, avatar, ruoli, stato, tag del server e potenziamenti; con Includi profili, anche bio e badge. |
+| **Backy Scanner** | Per i server che scegli, i membri già noti a BACKCORD con server o amici in comune con te, senza richieste proprie. Esporta e analizza raccoglie tutti i membri del server, come Esporta membri, con i profili, e li analizza; Importa un'esportazione legge un file fatto prima. Spento di default. |
 | **Backy Presence Lab** | Segui le persone che scegli, per ID o dal loro menu: sessioni in vocale, cambi di stato e attività da ciò che Discord manda già, cadenza sui 14 giorni, cronologia e note. Resta cifrato su questo PC. Spento di default. |
 | **Backy Send Trail** | Registra ogni messaggio che invii, inoltri compresi, con cronologia filtrabile ed Elimina selezionati per cancellarne quanti vuoi; un orologio accanto a Posta in arrivo mostra gli strumenti in corso. Spento di default. |
 | **Stalking** | Avvisi e registri locali su stato, dispositivi, attività, vocale e messaggi delle persone che scegli, anche da Stalk nel loro menu. Solo per un uso autorizzato e responsabile: mai per stalking, molestie, doxxing o profilazione non autorizzata. Spento di default. |
@@ -909,6 +922,8 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Pagina Performance** | Una pagina delle Impostazioni con GPU, Game Mode e memoria, le immagini animate, gli effetti ridisegnati a ogni fotogramma e un interruttore che spegne tutte le sfocature. |
 | **Aggiornamenti nightly** | Propone anche le build nightly, fatte dal codice più recente: hanno per prime le novità e sono meno collaudate. Spento di default. |
 | **Plug-in nelle loro pagine** | 69 plug-in che sono solo preferenze stanno nella pagina delle Impostazioni dove li cercheresti: Messaggi, Temi, Voce e video, Notifiche, Privacy e sicurezza, Avanzate. La ricerca dei Plug-in li trova ancora. |
+| **Directory delle app** | Dalla lista dei DM sfoglia e cerca le app di Discord per categoria, con descrizione, screenshot, comandi e link, e aggiungile a un server o alle tue app; il pulsante App della casella di scrittura apre i comandi delle app del canale e le Attività da avviare in vocale. |
+| **Acquisti nelle app** | Il pulsante premium di un'app mostra il totale con il metodo di pagamento salvato e compra solo dopo Conferma acquisto; un abbonamento apre la pagina del negozio di Discord. |
 
 </details>
 
