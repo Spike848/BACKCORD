@@ -81,6 +81,7 @@ mod sendguard_hold;
 pub use scheduled::{SCHEDULE_DELAYS, ScheduleAction, ScheduleDialog, Scheduled, ScheduledMessage};
 pub use sendguard_hold::{HeldSend, MassMentions, MassRole, SendguardAct};
 mod app_directory;
+mod app_purchase;
 mod shop;
 pub mod steal;
 mod view_as;
@@ -120,6 +121,7 @@ mod threads;
 
 pub use announcements::{FollowAction, FollowDialog, FollowTarget, PublishAction, PublishDialog};
 pub use app_directory::{AppDirectory, DirectoryInput};
+pub use app_purchase::{AppPurchase, AppPurchaseInput};
 pub use arrange::{Landing, MoveSync, ReorderAsk, ReorderRefusal};
 pub use auto_purge::AutoPurgeInput;
 pub use badge_directory::{BadgeDirectory, BadgesOpen};
@@ -892,6 +894,8 @@ pub struct AppState {
     pub shop: Shop,
     /// Discord's App Directory, a screen of the DM list.
     pub app_directory: AppDirectory,
+    /// A purchase from an app's store, while its dialog is open.
+    pub app_purchase: Option<AppPurchase>,
     /// The Quests page, from the rail, and the quests while it's shut.
     pub quests: QuestsPage,
     /// BadgeFarmer, from Extra Features.
@@ -3254,6 +3258,8 @@ pub enum Action {
     Shop(ShopInput),
     /// Something done in the App Directory.
     AppDirectory(DirectoryInput),
+    /// Something done in an app's store's purchase dialog.
+    AppPurchase(AppPurchaseInput),
     /// Something done on the Quests page.
     Quests(QuestInput),
     /// Something done in BadgeFarmer's dialog.
@@ -5932,6 +5938,7 @@ impl Application {
             Action::Inventory(input) => self.inventory_input(input),
             Action::Shop(input) => self.shop_input(input),
             Action::AppDirectory(input) => self.directory_input(input),
+            Action::AppPurchase(input) => self.app_purchase_input(input),
             Action::Quests(input) => self.quest_input(input),
             Action::BadgeFarm(input) => self.badge_farm_input(input),
             Action::Henchmen(input) => self.henchmen_input(input),
@@ -7337,6 +7344,7 @@ impl Application {
             Event::Inventory(answer) => return self.inventory_answered(answer),
             Event::Shop(answer) => return self.shop_answered(answer),
             Event::AppDirectory(answer) => return self.directory_answered(answer),
+            Event::AppPurchase(answer) => return self.app_purchase_answered(answer),
             Event::Quests(answer) => return self.quest_answered(answer),
             Event::BadgeFarm(answer) => return self.badge_farm_answered(answer),
             Event::Henchmen(answer) => return self.henchmen_answered(answer),

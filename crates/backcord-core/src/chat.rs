@@ -48,6 +48,46 @@ pub use backcord_discord::insights::{
     Table as InsightsTable,
 };
 
+pub use backcord_discord::app_store::{AppSku, Kind as AppSkuKind, Price as AppSkuPrice};
+
+/// What buying from an app's store, through a premium button, asks
+/// Discord.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AppPurchaseAsk {
+    /// The SKU's listing and the payment methods.
+    Load { sku: String },
+    /// What buying it through `source` would charge, as the checkout
+    /// `load_id`.
+    Preview {
+        sku: String,
+        source: String,
+        currency: Option<String>,
+        load_id: String,
+    },
+    /// The purchase, sent once.
+    Buy(Box<ShopPurchase>),
+}
+
+/// What Discord answered an [`AppPurchaseAsk`] with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AppPurchaseAnswer {
+    Loaded {
+        sku: String,
+        result: Result<Box<(AppSku, Vec<PaymentMethod>)>, String>,
+    },
+    Previewed {
+        load_id: String,
+        source: String,
+        result: Result<ShopInvoice, String>,
+    },
+    Bought {
+        load_id: String,
+        outcome: ShopOutcome,
+    },
+    /// A captcha Discord asks for before the purchase, its page.
+    Captcha(String),
+}
+
 /// What the App Directory asks Discord.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DirectoryAsk {
@@ -5323,6 +5363,8 @@ pub enum DiscordCommand {
     Shop(ShopAsk),
     /// Something of the App Directory; [`Event::AppDirectory`] follows.
     AppDirectory(DirectoryAsk),
+    /// Buying from an app's store; [`Event::AppPurchase`] follows.
+    AppPurchase(AppPurchaseAsk),
     /// Something on the Quests page; [`Event::Quests`] follows.
     Quests(crate::quests::QuestAsk),
     /// Something BadgeFarmer asks; [`Event::BadgeFarm`] follows.
@@ -8051,6 +8093,8 @@ pub enum Event {
     Shop(ShopAnswer),
     /// What Discord answered a [`DiscordCommand::AppDirectory`] with.
     AppDirectory(DirectoryAnswer),
+    /// What Discord answered a [`DiscordCommand::AppPurchase`] with.
+    AppPurchase(AppPurchaseAnswer),
     /// What Discord answered a [`DiscordCommand::Quests`] with, or told of
     /// quests itself.
     Quests(crate::quests::QuestAnswer),

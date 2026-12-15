@@ -203,6 +203,9 @@ pub fn command(
     let Some(command) = super::app_directory::command(command, discord, events) else {
         return;
     };
+    let Some(command) = super::app_purchase::command(command, discord, events) else {
+        return;
+    };
     let Some(command) = super::linked::command(command, discord, events) else {
         return;
     };

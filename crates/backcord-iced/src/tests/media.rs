@@ -939,7 +939,7 @@ fn a_voice_messages_volume_takes_the_arrows_and_page_keys_until_escape() {
 }
 
 #[test]
-fn a_store_button_on_a_bots_message_without_its_app_opens_the_bots_store() {
+fn a_store_button_on_a_bots_message_without_its_app_opens_the_bots_store_checkout() {
     use crate::app::Message;
     use backcord_core::chat::{ButtonStyle, Card, CardButton, CardRow};
     let (mut app, _folder) = preview();
@@ -964,14 +964,15 @@ fn a_store_button_on_a_bots_message_without_its_app_opens_the_bots_store() {
             ..Default::default()
         },
     );
-    let at = bounds_of(&app, "Open in Discord").center();
+    let at = bounds_of(&app, "Open Store").center();
     let opened = clicked(&app, at, iced::mouse::Button::Left);
     assert!(
         opened.iter().any(|message| matches!(
             message,
-            Message::Link(link, _) if link == "https://discord.com/application-directory/42/store/7"
+            Message::AppPurchase(backcord_core::application::AppPurchaseInput::Open { app, sku })
+                if app == "42" && sku == "7"
         )),
-        "the bot's store"
+        "the bot's store's checkout, which buys nothing yet"
     );
 }
 

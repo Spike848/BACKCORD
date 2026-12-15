@@ -349,7 +349,7 @@ pub enum ShopInput {
 
 /// A new checkout's id: a random UUID, version 4, from the process's
 /// random hasher keys, as Discord's client makes one.
-fn checkout_id() -> String {
+pub(super) fn checkout_id() -> String {
     let random = || {
         let mut hasher = std::hash::RandomState::new().build_hasher();
         hasher.write_u128(u128::from(crate::clock::now_ms()));

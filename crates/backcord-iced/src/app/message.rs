@@ -184,6 +184,8 @@ pub enum Message {
     Shop(crate::shop::Event),
     /// Something done in the App Launcher (`app_launcher.rs`).
     Launcher(crate::app_launcher::Event),
+    /// Something done in an app's store's purchase dialog.
+    AppPurchase(backcord_core::application::AppPurchaseInput),
     /// Something done in the App Directory.
     AppDirectory(backcord_core::application::DirectoryInput),
     /// Something done in Export Chat's dialog.

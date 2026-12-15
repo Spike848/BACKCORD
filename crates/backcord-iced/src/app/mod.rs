@@ -1042,6 +1042,11 @@ impl App {
                 Task::batch([task, tick])
             }
             Message::Launcher(event) => crate::app_launcher::update(self, event),
+            Message::AppPurchase(input) => {
+                self.client
+                    .dispatch(backcord_core::application::Action::AppPurchase(input));
+                self.sync()
+            }
             Message::AppDirectory(input) => {
                 self.client
                     .dispatch(backcord_core::application::Action::AppDirectory(input));

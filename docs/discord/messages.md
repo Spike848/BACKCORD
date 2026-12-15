@@ -853,12 +853,13 @@ click or a submit sends one, and none is sent again on its own.
   members who match. Channel menus keep to the bot's channel types, visible
   categories included, and a default pick shows its name, or its id when the
   name isn't known. An optional single pick can be cleared.
-- Link buttons open their address. A premium button says "Open in Discord"
-  and opens the SKU's store page in the browser,
+- Link buttons open their address. A premium button says "Open Store" and
+  opens the app's store's checkout for its SKU (see [App
+  purchases](shop.md#app-purchases)), `{app}` the message's application, or
+  the bot's own id when the message doesn't name one; a subscription opens
+  the SKU's store page in the browser instead,
   `discord.com/application-directory/{app}/store/{sku}` (Discord's own docs,
-  "Managing SKUs"), `{app}` the message's application, or the bot's own id
-  when the message doesn't name one; nothing is bought through BACKCORD, and
-  the SKU's name and price aren't asked for.
+  "Managing SKUs").
 - Pictures in a gallery or beside a section are read by a screen reader by
   their alt text (`description`), as an attached picture's is.
 - An app that answers with a web page in a window

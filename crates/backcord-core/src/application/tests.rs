@@ -316,6 +316,8 @@ mod announcements;
 #[cfg(feature = "discord")]
 mod app_directory;
 #[cfg(feature = "discord")]
+mod app_purchase;
+#[cfg(feature = "discord")]
 mod arrange;
 #[cfg(feature = "discord")]
 mod audit_log;

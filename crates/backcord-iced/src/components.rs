@@ -490,6 +490,15 @@ fn card_button<'a>(
                 custom_id.clone(),
             ))
         })
+    } else if let (Some(sku), Some(app)) = (&card_button.sku_id, app) {
+        // The app's store's checkout, which buys only from its
+        // confirmation.
+        Some(Message::AppPurchase(
+            backcord_core::application::AppPurchaseInput::Open {
+                app: app.to_owned(),
+                sku: sku.clone(),
+            },
+        ))
     } else if let Some(store) = store {
         Some(Message::Link(store, Point::ORIGIN))
     } else {
@@ -499,7 +508,7 @@ fn card_button<'a>(
             .map(|url| Message::Link(url, Point::ORIGIN))
     };
     let label = if card_button.style == ButtonStyle::Premium {
-        backcord_iced_kit::i18n::tr("Open in Discord")
+        backcord_iced_kit::i18n::tr("Open Store")
     } else {
         card_button.label.as_str()
     };

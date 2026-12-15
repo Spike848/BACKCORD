@@ -228,6 +228,7 @@ mod settings;
 use backcord_iced_kit::sheet;
 mod app_directory;
 mod app_launcher;
+mod app_purchase;
 mod shell;
 mod shop;
 mod shortcuts;

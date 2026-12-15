@@ -451,6 +451,9 @@ impl App {
         if let Some(dialog) = crate::shop::view(self.ctx()) {
             layers = layers.push(self.popup(L(Layer::Shop), dialog));
         }
+        if let Some(dialog) = crate::app_purchase::view(self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::AppPurchase), dialog));
+        }
         if let Some(open) = self.composer.launcher.as_ref() {
             let here = crate::app_launcher::call_here(self, &open.room);
             let dialog = crate::app_launcher::view(self.ctx(), open, here);

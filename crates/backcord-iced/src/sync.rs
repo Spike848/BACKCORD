@@ -1142,6 +1142,9 @@ impl App {
         for url in crate::badge_directory::pictures(self.client.state()) {
             want(Some(&url));
         }
+        if let Some(url) = crate::app_purchase::pictures(self.ctx()) {
+            want(Some(&url));
+        }
         for url in crate::suggest::suggestion_pictures(self) {
             want(Some(&url));
         }

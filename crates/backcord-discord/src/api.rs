@@ -1680,6 +1680,12 @@ impl Api {
         .await
     }
 
+    /// A SKU's published listing in its app's store.
+    pub async fn published_listing(&self, sku: &str) -> Result<Value> {
+        let path = format!("/store/published-listings/skus/{}", encode(sku));
+        self.json(self.request(Method::GET, &path)).await
+    }
+
     /// One of a server's Server Insights lists
     /// (`/guilds/{id}/analytics/{path}`), `query` its days and interval;
     /// see [`crate::insights`].

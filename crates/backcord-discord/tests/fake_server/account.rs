@@ -2504,6 +2504,48 @@ async fn browses_the_app_directory() {
     );
 }
 
+/// An app's premium button: its SKU's listing and the payment methods,
+/// then the same preview and one purchase as the Shop's, at the total.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn buys_an_apps_sku_once_at_the_previewed_total() {
+    let fixture = Fixture::start("buys_an_apps_sku_once_at_the_previewed_total").await;
+    let (discord, server) = (&fixture.discord, fixture.server);
+    let (sku, sources) = discord.app_sku("1650000000000000001").await.unwrap();
+    assert_eq!(
+        (sku.name.as_str(), sku.app_name.as_str()),
+        ("Dice Pack", "Dicey")
+    );
+    assert!(sku.one_time());
+    let source = sources.iter().find(|source| source.default).unwrap();
+    let (plus, _) = discord.app_sku("1650000000000000002").await.unwrap();
+    assert!(!plus.one_time(), "a subscription");
+    assert!(discord.app_sku("1650000000000000009").await.is_err());
+    let invoice = discord
+        .purchase_preview(&sku.id, &source.id, Some("eur"), false, "load-1")
+        .await
+        .unwrap();
+    assert_eq!(invoice.total, 243);
+    let outcome = discord
+        .buy(
+            &sku.id,
+            &source.id,
+            (invoice.total, &invoice.currency),
+            None,
+            "load-1",
+            |_| {},
+        )
+        .await;
+    assert_eq!(
+        outcome,
+        backcord_discord::shop::Outcome::Done { gift_code: None }
+    );
+    let purchases: serde_json::Value =
+        serde_json::from_str(&control(server, "GET", "/_control/shop-purchases", "")).unwrap();
+    assert_eq!(purchases[0]["sku"], "1650000000000000001");
+    assert_eq!(purchases[0]["expected_amount"], 243);
+}
+
 /// Server Insights: each tab asks for its lists over the last four weeks
 /// by day and reads them; a server without the permission says why.
 #[tokio::test(flavor = "multi_thread")]

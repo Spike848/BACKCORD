@@ -188,6 +188,29 @@ and Buy waits for Discord's yes. An item already owned can still be given.
 Add Payment Method opens `https://discord.com/settings/billing` in the
 browser: BACKCORD adds no methods and takes no card details.
 
+## App purchases
+
+An app's premium button (a button of style 6 with a `sku_id`) opens a
+checkout of its own (`app_purchase.rs` in each crate,
+`backcord-discord/src/app_store.rs`). It reads the SKU's published listing
+(`GET /store/published-listings/skus/{sku}`): its name, summary, app and
+price, with the saved payment methods, the default one Discord can charge
+chosen. A durable or consumable SKU with a price is bought as the Shop's
+products are: Discord's preview through the method chosen gives the
+subtotal, the tax and the total (`GET /store/skus/{sku}/purchase`); Buy only
+opens a confirmation that says the total, the SKU and its app again, and
+its Confirm Purchase sends the one purchase (`POST
+/store/skus/{sku}/purchase`, the checkout's `load_id`, the expected total),
+once: a second Confirm or a Close while it's sent does nothing, a refusal
+asks for a new preview and a new id, and no answer keeps the id so a
+retry is charged once at most. A captcha or the bank's 3-D Secure opens
+Discord's page, as in the Shop. A subscription (type 5), or a SKU with no
+price, isn't bought here: the dialog says so and Open in Discord opens the
+SKU's store page. Every word of the dialog wraps inside it, a long name
+with no spaces too (`an_app_purchase_and_its_confirmation_stay_inside_the_dialog`);
+the fake server's Dicey store and its test are
+`buys_an_apps_sku_once_at_the_previewed_total`.
+
 ## The preview
 
 The preview's Shop has a few products in euros and Orbs and a Visa; its

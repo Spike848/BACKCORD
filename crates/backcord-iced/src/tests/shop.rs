@@ -620,3 +620,45 @@ fn the_app_launchers_words_stay_inside_it() {
     );
     assert!(spilt.is_empty(), "{spilt:#?}");
 }
+
+/// An app's store's checkout keeps a SKU and an app named with no spaces,
+/// long Italian words, the payment methods and the totals inside it, and
+/// so does its confirmation, which Buy opens instead of buying.
+#[test]
+fn an_app_purchase_and_its_confirmation_stay_inside_the_dialog() {
+    use backcord_core::application::AppPurchaseInput;
+    let (mut app, _folder) = preview();
+    app.client
+        .dispatch(Action::AppPurchase(AppPurchaseInput::Open {
+            app: "1450000000000000001".into(),
+            sku: "1650000000000000001".into(),
+        }));
+    change(&mut app, |state| {
+        let purchase = state.app_purchase.as_mut().expect("the preview's purchase");
+        let (sku, _) = purchase.listing.value.as_mut().expect("its listing");
+        sku.name = LONG_NAME.into();
+        sku.app_name = LONG_NAME.to_uppercase();
+        sku.summary = LONG_WORDS.into();
+    });
+    let room = crate::shop::dialog_width(440.0, 0.0);
+    let spilt = spilt_in(
+        crate::app_purchase::view(app.ctx()).unwrap(),
+        room,
+        LONG_NAME,
+    );
+    assert!(spilt.is_empty(), "{spilt:#?}");
+    assert!(present_in(&app, "Total Due"), "the total before Buy");
+    app.client
+        .dispatch(Action::AppPurchase(AppPurchaseInput::Buy));
+    let _ = app.sync();
+    assert!(
+        app.client.state().app_purchase.as_ref().unwrap().confirming,
+        "Buy only confirms"
+    );
+    let spilt = spilt_in(
+        crate::app_purchase::view(app.ctx()).unwrap(),
+        room,
+        "Confirm your purchase",
+    );
+    assert!(spilt.is_empty(), "{spilt:#?}");
+}

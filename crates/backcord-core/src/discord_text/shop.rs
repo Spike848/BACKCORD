@@ -196,7 +196,7 @@ async fn run(ask: ShopAsk, discord: &Discord, events: &UnboundedSender<Event>) -
     }
 }
 
-fn outcome(outcome: shop::Outcome) -> ShopOutcome {
+pub(super) fn outcome(outcome: shop::Outcome) -> ShopOutcome {
     match outcome {
         shop::Outcome::Done { gift_code } => ShopOutcome::Done { gift_code },
         shop::Outcome::Authenticate { url } => ShopOutcome::Authenticate { url },

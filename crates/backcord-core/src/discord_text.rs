@@ -81,6 +81,7 @@ mod security;
 mod send_trail;
 pub(crate) use security::standing;
 mod app_directory;
+mod app_purchase;
 mod server_settings;
 mod shop;
 mod stage;

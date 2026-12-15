@@ -4800,7 +4800,11 @@ function inventory(req: Request, method: string, path: string): Promise<Response
 // /users/@me/collectibles-purchases), has 1500 Orbs (GET
 // /users/@me/virtual-currency/balance) and two saved payment methods, a
 // Visa ending in 4242 (her default) and PayPal (GET
-// /users/@me/billing/payment-sources). GET /store/skus/{sku}/purchase
+// /users/@me/billing/payment-sources). GET
+// /store/published-listings/skus/{sku} is Dicey's store as its premium
+// buttons offer it: Dice Pack (1650000000000000001, durable, 1.99 EUR),
+// bought through the same purchase as the Shop's, and Dicey Plus (...002,
+// a subscription, which can't be). GET /store/skus/{sku}/purchase
 // previews a purchase through a method: its subtotal, 22% tax on top and
 // the total, in euros. POST /store/skus/{sku}/purchase buys it when its
 // expected_amount and expected_currency are the preview's total and it
@@ -4866,7 +4870,18 @@ let shopGifts = 0;
 function shopProduct(sku: string) {
   return shopProducts().find((product) => product.sku_id === sku);
 }
+/** Dicey's store, as its premium buttons offer it: a pack of dice bought
+ * once, and a monthly subscription. */
+const APP_SKUS = [
+  { id: "1650000000000000001", type: 2, name: "Dice Pack", summary: "Twenty more dice for every roll.", amount: 199 },
+  { id: "1650000000000000002", type: 5, name: "Dicey Plus", summary: "Every die, every month.", amount: 499 },
+];
 function shopInvoice(sku: string) {
+  const app = APP_SKUS.find((each) => each.id === sku && each.type !== 5);
+  if (app) {
+    const tax = Math.round(app.amount * 0.22);
+    return { subtotal: app.amount, tax, total: app.amount + tax, currency: "eur", tax_inclusive: false };
+  }
   const product = shopProduct(sku);
   if (!product) return null;
   const subtotal = product.prices["0"].country_prices.prices[0]!.amount;
@@ -4884,6 +4899,16 @@ function shop(req: Request, method: string, path: string, url: URL): Promise<Res
   if (method === "GET" && path === "/users/@me/collectibles-purchases") return json(shopOwnedProducts());
   if (method === "GET" && path === "/users/@me/virtual-currency/balance") return json({ balance: orbBalance });
   if (method === "GET" && path === "/users/@me/billing/payment-sources") return json(paymentSources);
+  if (method === "GET" && (found = path.match(/^\/store\/published-listings\/skus\/(\d+)$/))) {
+    const app = APP_SKUS.find((each) => each.id === found![1]);
+    if (!app) return notFound("Unknown SKU", 10013);
+    return json({
+      id: `17${app.id.slice(2)}`, summary: app.summary,
+      sku: { id: app.id, type: app.type, name: app.name, application_id: "1450000000000000001",
+             application: { id: "1450000000000000001", name: "Dicey", icon: null },
+             price: { amount: app.amount, currency: "eur" } },
+    });
+  }
   if (method === "GET" && path === "/users/@me/valid-collectibles-gift-recipient") {
     return json({ valid: url.searchParams.get("recipient_id") === "1400000000000000002" });
   }

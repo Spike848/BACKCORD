@@ -4565,6 +4565,19 @@ impl Discord {
         Ok(crate::app_directory::categories(&answer))
     }
 
+    /// A SKU of an app's store a premium button offers, and the payment
+    /// methods it could be bought through.
+    pub async fn app_sku(
+        &self,
+        sku: &str,
+    ) -> Result<(crate::app_store::AppSku, Vec<crate::shop::PaymentSource>)> {
+        let (listing, sources) =
+            tokio::join!(self.api.published_listing(sku), self.api.payment_sources());
+        let found =
+            crate::app_store::listing(&listing?).context("Discord's store has no such item.")?;
+        Ok((found, crate::shop::payment_sources(&sources?)))
+    }
+
     /// A tab of Server Insights over the last four weeks: each of its lists
     /// asked at once. A list that fails leaves its charts empty; if they
     /// all do, the first one's error is the tab's (no View Server

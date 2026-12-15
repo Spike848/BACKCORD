@@ -954,7 +954,7 @@ pub fn view(ctx: Ctx<'_>) -> Option<Element<'_, Message>> {
     ))
 }
 
-fn close_button<'a>(ctx: Ctx<'a>, message: Option<Message>) -> Element<'a, Message> {
+pub(crate) fn close_button<'a>(ctx: Ctx<'a>, message: Option<Message>) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     button(ctx.look.glyph(Icon::X, 18, theme.secondary).boxed(28))
         .padding(0)

@@ -97,6 +97,8 @@ pub enum Layer {
     Shop,
     /// The App Launcher, over the composer.
     AppLauncher,
+    /// An app's store's purchase dialog.
+    AppPurchase,
     StatusEditor,
     AccountPopover,
     HeaderPopover,
@@ -149,7 +151,7 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 78] = [
+const LAYERS: [Layer; 79] = [
     Layer::TtsPanel,
     // Over Schedule Message and Forward To, which it may ask about.
     Layer::Sendguard,
@@ -193,6 +195,7 @@ const LAYERS: [Layer; 78] = [
     Layer::Badges,
     Layer::Shop,
     Layer::AppLauncher,
+    Layer::AppPurchase,
     Layer::StatusEditor,
     Layer::AccountPopover,
     Layer::HeaderPopover,
@@ -339,6 +342,7 @@ impl Layer {
                 | Layer::Badges
                 | Layer::Shop
                 | Layer::AppLauncher
+                | Layer::AppPurchase
                 | Layer::StatusEditor
                 | Layer::HeaderPopover
                 | Layer::ProfileEditor
@@ -524,6 +528,7 @@ impl App {
             Layer::Badges => state.badges.is_some(),
             Layer::Shop => crate::shop::dialog_open(state),
             Layer::AppLauncher => self.composer.launcher.is_some(),
+            Layer::AppPurchase => state.app_purchase.is_some(),
             Layer::Settings => self.win.settings.is_open(),
             Layer::ServerSettings => self.server_screen.is_open(),
             Layer::ChannelSettings => self.channel_screen.is_open(),
@@ -986,6 +991,9 @@ impl App {
             Layer::AppLauncher => {
                 crate::app_launcher::update(self, crate::app_launcher::Event::Close)
             }
+            Layer::AppPurchase => self.update(Message::AppPurchase(
+                backcord_core::application::AppPurchaseInput::Close,
+            )),
             Layer::Settings => self.settings_escape(),
             Layer::ServerSettings => self.server_settings_escape(),
             Layer::ChannelSettings => self.channel_settings_escape(),
