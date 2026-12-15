@@ -298,8 +298,8 @@ preview, the note that BACKCORD isn't Discord's and the version under the
 card. The card's left side has "Welcome back!", the email or phone number
 and the password (both marked as needed, the password with its eye),
 "Forgot your password?" (its own screens, see the Discord item below),
-"I have a link from Discord's email", Register (Discord's page, in the
-browser), Log In and, under an "or" line, "Log in with token". Its right side, in a
+"I have a link from Discord's email", Register (the register form below),
+Log In and, under an "or" line, "Log in with token". Its right side, in a
 window at least 830 px wide (`QR_FROM`; narrower, the card is 480 px and
 the side goes, as Discord's does), is "Log in with QR Code": its square
 holds "Show the code" until asked, then the code. The card's fields are
@@ -318,6 +318,35 @@ through `i18n::tr`; tips about what BACKCORD lacks are left out), not the card: 
 would show for a moment at each start, and its
 text, at sizes the workspace doesn't use, would stay in the renderer's
 glyph cache. The card shows if the restore fails.
+
+### Registering
+
+Register puts Discord's register form on the card (`signin/register.rs`,
+`application/registration.rs`): an email, a display name (optional), a
+username, a password with its eye, a date of birth as day, month and year
+(digits only; a date that isn't on the calendar says so and can't go),
+and agreeing to Discord's Terms of Service and Privacy Policy, with a link
+to read them. As the username is typed, Discord is asked whether it's free
+(`POST /unique-username/username-attempt-unauthed`, 400 ms after the
+last key, each new name replacing the check before) and the answer shows
+under it. Continue, once every needed field is filled in and the terms
+ticked, sends the form (`POST /auth/register`, with the fingerprint from
+`/experiments` and the date as `YYYY-MM-DD`) once; the check takes the
+card over. Discord's captcha opens in BACKCORD's web view, or the browser
+without one, and the form goes again with its solution; the new account's
+login then links it as a pasted token does. What Discord finds wrong comes
+back field by field (code 50035's `errors`) and shows under each field in
+red, Discord's own words (translated where BACKCORD knows them); a mistake
+about a field the form doesn't have shows over Continue. The form keeps
+what was typed, so only the field refused is fixed. "Register on Discord's
+page in the browser instead" opens `discord.com/register`, and "Already
+have an account?" goes back to signing in, the password typed let go.
+Every word wraps inside the card, from a phone's window to a wide one,
+with long names that have no spaces and long Italian words under every
+field (`the_register_form_keeps_its_words_inside_the_card`); the fake
+server's routes and `registers_an_account_with_its_captcha` test the
+requests, `a_register_form_goes_complete_shows_discords_mistakes_and_links_the_account`
+the core.
 
 Every Discord account that connects keeps its login to switch back to
 (`DiscordCommand::Remember`, as it connects and when its name or avatar

@@ -2,8 +2,9 @@
 //! Matrix links Discord on a card laid out as Discord's own: an email or
 //! phone number and a password (with the two-factor code after, when the
 //! account has one), under "or" a pasted token, and beside them the QR code
-//! Discord's phone app scans; Discord's captcha opens in the browser when
-//! it asks for one, and the local preview sits under the card. A build with Matrix signs in with a
+//! Discord's phone app scans, and Register's form for a new account
+//! (`register`); Discord's captcha opens in the browser when it asks for
+//! one, and the local preview sits under the card. A build with Matrix signs in with a
 //! homeserver, Matrix ID and password, and offers the saved session again;
 //! once in, the verify banner stays over the conversation until the device
 //! is verified. Everything goes to the core.
@@ -35,6 +36,7 @@ pub const RECOVERY: &str = "sign-in-recovery";
 pub const MFA: &str = "sign-in-mfa";
 
 pub(crate) mod recover;
+pub(crate) mod register;
 
 /// What the sign-in screen holds as it's filled in.
 pub struct SignIn {
@@ -82,6 +84,8 @@ pub struct SignIn {
     /// The reset after which the saved accounts were last asked for, so
     /// the credential store is read once each time the screen comes.
     pub accounts_for: Option<u64>,
+    /// The register form, while it takes the card's place.
+    pub register: Option<register::Form>,
 }
 
 impl Default for SignIn {
@@ -108,6 +112,7 @@ impl Default for SignIn {
             tip: 0,
             reset: 0,
             accounts_for: None,
+            register: None,
         }
     }
 }
@@ -166,8 +171,16 @@ pub enum Event {
     RefreshTrust,
     /// Sign in again with a saved account's kept login, by its id.
     UseSaved(String),
-    /// Discord's page for a new account, in the browser.
+    /// Discord's register form, on the card; Discord's page for a new
+    /// account in the browser; back to signing in. A field of the form
+    /// typed in, the terms ticked, the password shown, the form sent.
     Register,
+    RegisterBrowser,
+    RegisterLeave,
+    RegisterText(register::Field, String),
+    RegisterConsent,
+    RegisterTogglePassword,
+    RegisterSend,
     /// Discord's recovery screens: forgotten password; a link from one of
     /// its emails; the link, code or email typed and the new password typed;
     /// send them; text the code again.
@@ -219,6 +232,15 @@ impl std::fmt::Debug for Event {
             Event::RefreshTrust => "RefreshTrust",
             Event::UseSaved(id) => return write!(formatter, "UseSaved({id:?})"),
             Event::Register => "Register",
+            Event::RegisterBrowser => "RegisterBrowser",
+            Event::RegisterLeave => "RegisterLeave",
+            Event::RegisterText(register::Field::Password, _) => "RegisterText(Password, ..)",
+            Event::RegisterText(field, text) => {
+                return write!(formatter, "RegisterText({field:?}, {text:?})");
+            }
+            Event::RegisterConsent => "RegisterConsent",
+            Event::RegisterTogglePassword => "RegisterTogglePassword",
+            Event::RegisterSend => "RegisterSend",
             Event::Forgot => "Forgot",
             Event::OpenLink => "OpenLink",
             Event::RecoverText(_) => "RecoverText(..)",
@@ -343,7 +365,41 @@ impl SignIn {
                 cx.dispatch(Action::UseSavedAccount(id));
                 return Task::none();
             }
-            Event::Register => crate::browser::open(REGISTER_PAGE),
+            Event::Register => {
+                self.register = Some(register::Form::default());
+                return operation::focus(register::EMAIL);
+            }
+            Event::RegisterBrowser => crate::browser::open(REGISTER_PAGE),
+            Event::RegisterLeave => {
+                if let Some(mut form) = self.register.take() {
+                    form.forget();
+                }
+            }
+            Event::RegisterText(which, words) => {
+                if let Some(form) = &mut self.register {
+                    if which == register::Field::Username {
+                        cx.dispatch(Action::CheckUsername(words.clone()));
+                    }
+                    form.set(which, words);
+                }
+            }
+            Event::RegisterConsent => {
+                if let Some(form) = &mut self.register {
+                    form.consent = !form.consent;
+                }
+            }
+            Event::RegisterTogglePassword => {
+                if let Some(form) = &mut self.register {
+                    form.show_password = !form.show_password;
+                }
+            }
+            // The form stays as typed, so a field Discord refused is
+            // fixed without typing the rest again.
+            Event::RegisterSend => {
+                if let Some(form) = &self.register {
+                    cx.dispatch(Action::RegisterDiscord(form.account()));
+                }
+            }
             Event::Forgot | Event::OpenLink => {
                 self.forget_recovery();
                 cx.dispatch(Action::OpenDiscordRecover(forgot));
@@ -654,7 +710,8 @@ fn backcord_view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
                 | DiscordLink::Suspended(_)
         )
     );
-    let wide = !step && window.width >= QR_FROM;
+    let registering = cx.sign_in.register.is_some();
+    let wide = !step && !registering && window.width >= QR_FROM;
     let inside: Element<'a, Message> = if step {
         column![
             link_panel(cx),
@@ -669,6 +726,8 @@ fn backcord_view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         .spacing(20)
         .width(Length::Fill)
         .into()
+    } else if registering {
+        register::view(cx)
     } else if wide {
         // Shrink, so the line between takes the height of what's beside it.
         row![
@@ -795,6 +854,9 @@ fn likely_height(cx: Ctx<'_>, step: bool, wide: bool) -> f32 {
     let footer = 110.0;
     if step {
         return 64.0 + 260.0 + footer;
+    }
+    if cx.sign_in.register.is_some() {
+        return 64.0 + 860.0 + footer;
     }
     let mut form = 64.0 + 70.0 + 2.0 * 72.0 + 30.0 + 44.0 + 40.0 + 40.0;
     form += if cx.sign_in.token_open { 190.0 } else { 44.0 };

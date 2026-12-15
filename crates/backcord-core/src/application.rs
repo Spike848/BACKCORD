@@ -82,6 +82,7 @@ pub use scheduled::{SCHEDULE_DELAYS, ScheduleAction, ScheduleDialog, Scheduled, 
 pub use sendguard_hold::{HeldSend, MassMentions, MassRole, SendguardAct};
 mod app_directory;
 mod app_purchase;
+mod registration;
 mod shop;
 pub mod steal;
 mod view_as;
@@ -206,6 +207,7 @@ pub use reactions::{ReactionTip, ReactionsWindow, TIP_PEOPLE};
 pub use recovery::{
     Done, LinkIntent, LinkStep, PasswordKind, Recover, ResetMfa, Secret, Suspension,
 };
+pub use registration::{NewAccount, Registration, UsernameCheck};
 pub use reporting::{
     Button as ReportButton, Choice as ReportChoice, Element as ReportElement,
     ElementKind as ReportElementKind, FreeText as ReportFreeText, Menu as ReportMenu,
@@ -953,6 +955,8 @@ pub struct AppState {
     /// connected, and linking one, while that's under way.
     pub discord_linked: bool,
     pub discord_link: Option<DiscordLink>,
+    /// The register form's username check and Discord's mistakes in it.
+    pub registration: Registration,
     pub add_friend: Option<AddFriend>,
     /// A screen of the DM list open in place of a conversation.
     pub dm_screen: Option<DmScreen>,
@@ -3350,6 +3354,10 @@ pub enum Action {
         login: String,
         password: String,
     },
+    /// Make a Discord account from the register form, then link it; ask
+    /// whether a username for it can still be had.
+    RegisterDiscord(NewAccount),
+    CheckUsername(String),
     LinkDiscordMfa(String),
     /// Sign in to Discord with a passkey: on the two-factor step, as its
     /// second factor; on the sign-in form, with no password.
@@ -3718,6 +3726,11 @@ pub enum Effect {
         login: String,
         password: String,
     },
+    /// Make a Discord account, its progress arriving as the others' (and
+    /// Discord's mistakes in the form with it); ask whether a username is
+    /// free, the answer arriving the same way.
+    RegisterDiscord(NewAccount),
+    CheckUsername(String),
     /// The two-factor step's answer: the code, or with none the passkey
     /// whose request `passkey` is.
     LinkDiscordMfa {
@@ -6014,6 +6027,8 @@ impl Application {
                 self.state.discord_link = Some(DiscordLink::Checking);
                 vec![Effect::LinkDiscordPassword { login, password }]
             }
+            Action::RegisterDiscord(account) => self.register_discord(account),
+            Action::CheckUsername(name) => self.check_username(name),
             Action::LinkDiscordMfa(code) => {
                 let Some(DiscordLink::Mfa {
                     ticket, passkey, ..

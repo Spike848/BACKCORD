@@ -301,6 +301,18 @@ impl Application {
     #[cfg(feature = "discord")]
     pub fn linking(&mut self, progress: crate::discord_link::Progress) -> Vec<Effect> {
         use crate::discord_link::Progress;
+        let progress = match progress {
+            // A username's check goes beside linking.
+            Progress::Username { name, free } => {
+                self.new_username_checked(name, free);
+                return vec![];
+            }
+            Progress::Refused(errors) => {
+                self.registration_refused(errors);
+                return vec![];
+            }
+            progress => progress,
+        };
         // Linking that was stopped says nothing more.
         let Some(link) = &mut self.state.discord_link else {
             return vec![];
@@ -356,6 +368,7 @@ impl Application {
                 return vec![Effect::LinkDiscord];
             }
             Progress::Failed(error) => *link = DiscordLink::Failed(error),
+            Progress::Refused(_) | Progress::Username { .. } => {}
             Progress::Linked => {
                 self.state.discord_link = None;
                 self.state.discord_linked = true;

@@ -258,6 +258,56 @@ pub struct Passwordless {
     fingerprint: Option<String>,
 }
 
+/// A new Discord account, as its register form is filled in: the date of
+/// birth as `YYYY-MM-DD`, and whether Discord's terms were agreed to.
+pub struct NewAccount<'a> {
+    pub email: &'a str,
+    pub display_name: &'a str,
+    pub username: &'a str,
+    pub password: &'a str,
+    pub date_of_birth: &'a str,
+    pub consent: bool,
+}
+
+/// What Discord found wrong in a register form, field by field: the
+/// field's name as Discord sends it (`email`, `username`, `password`,
+/// `date_of_birth`, `global_name`, `consent`, ...) and its own words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RegisterRefused(pub Vec<(String, String)>);
+
+impl RegisterRefused {
+    /// The fields of a refusal's `errors`, each with its first message; a
+    /// field nested deeper (`date_of_birth.0`) goes by its outer name.
+    pub fn from_body(body: &Value) -> Self {
+        fn first(value: &Value) -> Option<String> {
+            if let Some(message) = value["_errors"][0]["message"].as_str() {
+                return Some(message.to_owned());
+            }
+            value
+                .as_object()?
+                .iter()
+                .filter(|(key, _)| *key != "_errors")
+                .find_map(|(_, value)| first(value))
+        }
+        let fields = body["errors"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(field, value)| Some((field.clone(), first(value)?)))
+            .collect();
+        Self(fields)
+    }
+}
+
+impl std::fmt::Display for RegisterRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let words: Vec<&str> = self.0.iter().map(|(_, words)| words.as_str()).collect();
+        f.write_str(&words.join(" "))
+    }
+}
+
+impl std::error::Error for RegisterRefused {}
+
 /// The login in a sign-in's answer.
 fn login_token(answer: &Value) -> Result<String> {
     answer["token"]
@@ -792,6 +842,78 @@ impl Api {
             }),
             _ => bail!("Discord didn't hand over the login."),
         }
+    }
+
+    /// Makes a Discord account, as Discord's register page does (`POST
+    /// /auth/register`, docs.discord.food's "Register"): the new account's
+    /// login comes back. Discord may ask for a [`Captcha`] first, whose
+    /// solution goes with the next try; what it finds wrong in the form
+    /// comes back as [`RegisterRefused`], field by field.
+    pub async fn register(
+        &self,
+        account: &NewAccount<'_>,
+        solved: Option<(&Captcha, &str)>,
+    ) -> Result<String> {
+        let fingerprint = self.fingerprint().await;
+        let form = json!({
+            "fingerprint": fingerprint,
+            "email": account.email,
+            "username": account.username,
+            "global_name": (!account.display_name.trim().is_empty())
+                .then_some(account.display_name.trim()),
+            "password": account.password,
+            "date_of_birth": account.date_of_birth,
+            "consent": account.consent,
+            "invite": null,
+            "gift_code_sku_id": null,
+            "promotional_email_opt_in": false,
+            "unique_username_registration": true,
+        });
+        let mut request = self.request(Method::POST, "/auth/register");
+        if let Some(fingerprint) = &fingerprint {
+            request = request.header("X-Fingerprint", fingerprint);
+        }
+        if let Some((captcha, solution)) = solved {
+            for (name, value) in captcha.headers(solution) {
+                request = request.header(name, value);
+            }
+        }
+        let response = self
+            .send_checked(with_json(request, &form), true, false)
+            .await?;
+        let status = response.status();
+        let answer = body(response).await;
+        if status.is_success() {
+            return login_token(&answer);
+        }
+        if status == StatusCode::BAD_REQUEST
+            && answer["captcha_key"].is_array()
+            && let Some(captcha) = Captcha::from_body(&answer)
+        {
+            return Err(anyhow::Error::new(captcha).context("Discord asked for a captcha."));
+        }
+        let fields = RegisterRefused::from_body(&answer);
+        if !fields.0.is_empty() {
+            return Err(anyhow::Error::new(fields));
+        }
+        Err(refusal(status, &answer))
+    }
+
+    /// Whether a username can still be had, asked before an account
+    /// exists (`POST /unique-username/username-attempt-unauthed`): Discord
+    /// answers whether it's taken.
+    pub async fn username_free(&self, username: &str) -> Result<bool> {
+        let mut request = self.request(Method::POST, "/unique-username/username-attempt-unauthed");
+        if let Some(fingerprint) = self.fingerprint().await {
+            request = request.header("X-Fingerprint", fingerprint);
+        }
+        let answer = self
+            .json(with_json(request, &json!({ "username": username })))
+            .await?;
+        answer["taken"]
+            .as_bool()
+            .map(|taken| !taken)
+            .context("Discord didn't say whether the username is taken.")
     }
 
     /// Finishes a sign-in that wanted a two-factor code: the six digits of

@@ -374,6 +374,8 @@ mod quests;
 #[cfg(feature = "discord")]
 mod recovery;
 #[cfg(feature = "discord")]
+mod registration;
+#[cfg(feature = "discord")]
 mod relationships;
 #[cfg(feature = "discord")]
 mod reporting;

@@ -478,7 +478,14 @@
 // 60008, and three in a row are rate limited (429) until a right one.
 // POST /auth/revert "revert-token" with a password and
 // answers with alice@example.com, and POST /reporting/review
-// "review-token". GET /_control/sign-ins lists what came to each of them.
+// "review-token". POST /unique-username/username-attempt-unauthed says
+// whether a new account's username is taken (alice, sam and taken are),
+// and POST /auth/register makes an account: it answers a form's mistakes
+// field by field (an email not well formed or alice@example.com's, a
+// taken username, a password not 8 to 72 long, a date of birth under 13
+// years ago, no consent), then asks for the captcha above until a try
+// brings X-Captcha-Key "solved", then gives Alice's token.
+// GET /_control/sign-ins lists what came to each of them.
 // Alice's devices, username, email, phone, password and two-factor
 // authentication, her standing, her connections and authorized apps, her
 // Server Boosts and gifts, and stages with their controls
@@ -7965,6 +7972,8 @@ const SUSPENDED_TOKEN = "suspended-token";
 const SUSPENDED_VIOLATION = "1400000000000000000";
 const LOGIN_PHONE = "+393331234567";
 const signIns: { path: string; body: Record<string, unknown> }[] = [];
+/** The usernames a new account can't have. */
+const TAKEN_USERNAMES = new Set(["alice", "sam", "taken"]);
 // The two-factor password reset's ticket, its texted code, whether the
 // code went out, and the wrong codes in a row.
 const RESET_TICKET = "reset-ticket";
@@ -8024,6 +8033,32 @@ async function signInRoutes(req: Request, method: string, path: string): Promise
       return json({ user_id: ALICE, mfa: true, totp: true, sms: false, backup: true, webauthn: passkeyOptions("bG9naW4", [PASSKEY_ID]), ticket: "login-ticket", login_instance_id: "instance" });
     }
     return json({ user_id: ALICE, token: TOKEN, user_settings: { locale: "en-US", theme: "dark" } });
+  }
+  if (method === "POST" && path === "/unique-username/username-attempt-unauthed") {
+    note();
+    return json({ taken: TAKEN_USERNAMES.has(String(body.username).toLowerCase()) });
+  }
+  if (method === "POST" && path === "/auth/register") {
+    note();
+    const errors: Record<string, unknown> = {};
+    const wrong = (field: string, code: string, message: string) => {
+      errors[field] = { _errors: [{ code, message }] };
+    };
+    const email = String(body.email ?? "");
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) wrong("email", "EMAIL_TYPE_INVALID_EMAIL", "Not a well formed email address.");
+    else if (email === "alice@example.com") wrong("email", "EMAIL_ALREADY_REGISTERED", "Email is already registered.");
+    if (TAKEN_USERNAMES.has(String(body.username).toLowerCase())) wrong("username", "USERNAME_ALREADY_TAKEN", "Username is unavailable. Try adding numbers, letters, underscores _ , or periods.");
+    if (!password(body.password)) wrong("password", "BASE_TYPE_BAD_LENGTH", "Must be between 8 and 72 in length.");
+    const born = Date.parse(String(body.date_of_birth));
+    if (Number.isNaN(born)) wrong("date_of_birth", "DATE_OF_BIRTH_INVALID", "Not a valid date.");
+    else if (Date.now() - born < 13 * 365.25 * 24 * 3600 * 1000) wrong("date_of_birth", "DATE_OF_BIRTH_IS_UNDERAGE", "You need to be 13 or older in order to use Discord.");
+    if (body.consent !== true) wrong("consent", "CONSENT_REQUIRED", "You must agree to Discord's Terms of Service and Privacy Policy.");
+    if (Object.keys(errors).length) return json({ message: "Invalid Form Body", code: 50035, errors }, 400);
+    const solved = req.headers.get("x-captcha-key") === "solved"
+      && req.headers.get("x-captcha-rqtoken") === TICKET_CAPTCHA.captcha_rqtoken
+      && req.headers.get("x-captcha-session-id") === TICKET_CAPTCHA.captcha_session_id;
+    if (!solved) return json(TICKET_CAPTCHA, 400);
+    return json({ token: TOKEN });
   }
   if (method === "POST" && path === "/auth/mfa/totp") {
     note();

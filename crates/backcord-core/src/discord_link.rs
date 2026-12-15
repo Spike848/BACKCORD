@@ -64,6 +64,14 @@ pub enum Progress {
     /// The code expired before anyone confirmed it.
     Expired,
     Failed(String),
+    /// Discord refused a register form: its mistakes, field by field.
+    Refused(Vec<(String, String)>),
+    /// Whether a username can be had, by the name asked about: none when
+    /// Discord didn't say.
+    Username {
+        name: String,
+        free: Option<bool>,
+    },
 }
 
 /// Starts linking an account on `runtime`: by QR code, or with `token`
@@ -132,6 +140,103 @@ pub fn start_password(
         runtime.spawn(with_password(login, password, report)),
         progress,
     )
+}
+
+/// Starts making a Discord account from its register form, then links it.
+/// The progress arrives as it does for [`start`], with
+/// [`Progress::Refused`] for the form's mistakes.
+pub fn start_register(
+    runtime: &BackgroundRuntime,
+    account: crate::application::NewAccount,
+) -> (BackgroundTask<()>, UnboundedReceiver<Progress>) {
+    let (sender, progress) = mpsc::unbounded_channel();
+    let report = move |step| {
+        let _ = sender.send(step);
+    };
+    (runtime.spawn(with_register(account, report)), progress)
+}
+
+/// Asks Discord whether a username can be had, after a moment: a check
+/// started while typing replaces this one, so only the name typed last is
+/// asked about.
+pub fn start_username(
+    runtime: &BackgroundRuntime,
+    name: String,
+) -> (BackgroundTask<()>, UnboundedReceiver<Progress>) {
+    let (sender, progress) = mpsc::unbounded_channel();
+    (
+        runtime.spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            let free = match Api::anonymous() {
+                Ok(api) => api.username_free(&name).await,
+                Err(error) => Err(error),
+            };
+            if let Err(error) = &free {
+                tracing::warn!(error = format!("{error:#}"), "could not check a username");
+            }
+            let _ = sender.send(Progress::Username {
+                name,
+                free: free.ok(),
+            });
+        }),
+        progress,
+    )
+}
+
+/// Sends the register form, showing Discord's captcha when it asks for
+/// one, then links the new account with its login.
+async fn with_register(account: crate::application::NewAccount, progress: impl Fn(Progress)) {
+    use backcord_discord::api::{NewAccount, RegisterRefused};
+    let api = match Api::anonymous() {
+        Ok(api) => api,
+        Err(error) => return progress(Progress::Failed(error.to_string())),
+    };
+    let Some(date_of_birth) = account.date_of_birth() else {
+        return progress(Progress::Refused(vec![(
+            "date_of_birth".into(),
+            "Not a valid date.".into(),
+        )]));
+    };
+    let form = NewAccount {
+        email: account.email.trim(),
+        display_name: account.display_name.trim(),
+        username: account.username.trim(),
+        password: account.password.expose(),
+        date_of_birth: &date_of_birth,
+        consent: account.consent,
+    };
+    let (api_ref, form_ref) = (&api, &form);
+    let sent = captcha::solving(
+        |solved| async move {
+            api_ref
+                .register(
+                    form_ref,
+                    solved
+                        .as_ref()
+                        .map(|(captcha, solution)| (captcha, solution.as_str())),
+                )
+                .await
+        },
+        |page| progress(Progress::Captcha(page.to_owned())),
+    )
+    .await;
+    match sent {
+        Ok(token) => with_token(token, &progress).await,
+        Err(error) if error.downcast_ref::<RegisterRefused>().is_some() => {
+            let refused = error
+                .downcast_ref::<RegisterRefused>()
+                .map(|refused| refused.0.clone())
+                .unwrap_or_default();
+            progress(Progress::Refused(refused));
+        }
+        Err(error) => {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                "could not make a Discord account"
+            );
+            progress(Progress::Failed(error.to_string()));
+        }
+    }
 }
 
 /// Finishes a sign-in that wanted a two-factor code: with `code`, or with

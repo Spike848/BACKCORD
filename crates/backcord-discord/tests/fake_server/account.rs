@@ -2630,3 +2630,75 @@ async fn joins_and_leaves_a_hypesquad_house() {
     assert!(discord.set_hypesquad(Some(9)).await.is_err());
     assert_eq!(control(server, "GET", "/_control/hypesquad", ""), "[2,0]");
 }
+
+/// A Discord account made from BACKCORD's register form: the username's
+/// check before it, the form's mistakes field by field, the captcha Discord
+/// asks for, and the login once it's solved.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn registers_an_account_with_its_captcha() {
+    use backcord_discord::{
+        api::{Api, NewAccount, RegisterRefused},
+        captcha::Captcha,
+    };
+    let fixture = Fixture::start("registers_an_account_with_its_captcha").await;
+    let server = fixture.server;
+    let api = Api::anonymous().unwrap();
+
+    assert!(!api.username_free("Alice").await.unwrap());
+    assert!(api.username_free("someone_new").await.unwrap());
+
+    // Every mistake comes back under its field.
+    let wrong = NewAccount {
+        email: "alice@example.com",
+        display_name: "",
+        username: "taken",
+        password: "short",
+        date_of_birth: "2020-01-01",
+        consent: false,
+    };
+    let refused = api.register(&wrong, None).await.unwrap_err();
+    let fields: Vec<&str> = refused
+        .downcast_ref::<RegisterRefused>()
+        .expect("the form's mistakes")
+        .0
+        .iter()
+        .map(|(field, _)| field.as_str())
+        .collect();
+    for field in ["email", "username", "password", "date_of_birth", "consent"] {
+        assert!(fields.contains(&field), "{field} in {fields:?}");
+    }
+
+    // A right form asks for the captcha, and with it solved gives the login.
+    let right = NewAccount {
+        email: "new@example.com",
+        display_name: "Nuova Persona",
+        username: "someone_new",
+        password: "a-long-password",
+        date_of_birth: "1990-05-17",
+        consent: true,
+    };
+    let asked = api.register(&right, None).await.unwrap_err();
+    let captcha = asked.downcast_ref::<Captcha>().expect("a captcha").clone();
+    assert_eq!(captcha.sitekey, "fake-sitekey");
+    let login = api
+        .register(&right, Some((&captcha, "solved")))
+        .await
+        .unwrap();
+    assert_eq!(login, client::TEST_TOKEN);
+
+    // The form went with the fingerprint, the date as Discord writes it and
+    // the display name.
+    let sent: serde_json::Value =
+        serde_json::from_str(&self::control(server, "GET", "/_control/sign-ins", "")).unwrap();
+    let last = sent
+        .as_array()
+        .unwrap()
+        .iter()
+        .rfind(|sent| sent["path"] == "/auth/register")
+        .unwrap();
+    assert_eq!(last["body"]["fingerprint"], "fake-fingerprint");
+    assert_eq!(last["body"]["date_of_birth"], "1990-05-17");
+    assert_eq!(last["body"]["global_name"], "Nuova Persona");
+    assert_eq!(last["body"]["consent"], true);
+}

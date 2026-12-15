@@ -247,6 +247,18 @@ impl Client {
                         password,
                     ));
                 }
+                Effect::RegisterDiscord(account) => {
+                    self.start_linking(backcord_core::discord_link::start_register(
+                        &self.runtime,
+                        account,
+                    ));
+                }
+                Effect::CheckUsername(name) => {
+                    self.start_linking(backcord_core::discord_link::start_username(
+                        &self.runtime,
+                        name,
+                    ));
+                }
                 Effect::LinkDiscordMfa {
                     ticket,
                     passkey,

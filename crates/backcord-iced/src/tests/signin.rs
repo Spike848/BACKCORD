@@ -647,3 +647,113 @@ fn a_two_factor_reset_asks_for_the_code() {
         Some(DiscordLink::Checking)
     ));
 }
+
+/// Register opens Discord's form on the card: its fields, the terms, the
+/// fallback to Discord's page and the way back. With long names that have
+/// no spaces and Discord's long Italian words under every field, from a
+/// phone's window to a wide one every word stays inside the card, wrapped.
+#[test]
+#[cfg(not(feature = "matrix"))]
+fn the_register_form_keeps_its_words_inside_the_card() {
+    use backcord_core::application::UsernameCheck;
+    use signin::register::Field;
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let mut app = start(&folder, false);
+    interact(&mut app, |ui| {
+        ui.click("Register").expect("Register");
+    });
+    assert!(app.sign_in.register.is_some());
+    for words in [
+        "Create an account",
+        "Email",
+        "Display Name",
+        "Username",
+        "Password",
+        "Date of Birth",
+        "I have read and agree to Discord's Terms of Service and Privacy Policy.",
+        "Continue",
+        "Register on Discord's page in the browser instead",
+        "Already have an account?",
+    ] {
+        assert!(present(&app, words), "{words:?}");
+    }
+    const LONG: &str = "UnNomeUtenteLunghissimoSenzaNessunoSpazioCheNonFinisceMai_1234567890";
+    const WORDS: &str = "L'indirizzo email è già registrato con un altro account: accedi oppure recupera la password dimenticata dalla pagina di accesso di Discord.";
+    let form = app.sign_in.register.as_mut().expect("the form");
+    for (which, words) in [
+        (Field::Email, format!("{LONG}@esempio.example.com")),
+        (Field::DisplayName, LONG.to_owned()),
+        (Field::Username, LONG.to_owned()),
+        (Field::Password, "una-password-lunga".to_owned()),
+        (Field::Day, "17a".to_owned()),
+        (Field::Month, "5".to_owned()),
+        (Field::Year, "19901".to_owned()),
+    ] {
+        form.set(which, words);
+    }
+    // The date's fields keep digits, as many as a date has.
+    assert_eq!((form.day.as_str(), form.year.as_str()), ("17", "1990"));
+    assert!(form.account().ready() == form.consent);
+    // The password typed doesn't show in a log line.
+    let typed = signin::Event::RegisterText(Field::Password, "una-password-lunga".into());
+    assert!(!format!("{typed:?}").contains("una-password"));
+    change(&mut app, |state| {
+        state.registration.username = Some(UsernameCheck {
+            name: LONG.into(),
+            free: Some(false),
+        });
+        state.registration.errors = [
+            "email",
+            "global_name",
+            "username",
+            "password",
+            "date_of_birth",
+            "consent",
+            "invite",
+        ]
+        .into_iter()
+        .map(|field| (field.to_owned(), format!("{WORDS} {LONG}")))
+        .collect();
+    });
+    assert!(present(
+        &app,
+        "This username is unavailable. Try adding numbers, letters, underscores _ , or periods."
+    ));
+    for width in [1120.0, 560.0, 360.0] {
+        let (card, texts) = sign_in_card(&mut app, width, 2400.0);
+        assert!(
+            card.x >= 0.0 && card.x + card.width <= width + 0.5,
+            "the card fits {width} px: {card:?}"
+        );
+        assert!(
+            texts
+                .iter()
+                .filter(|(words, _)| words.contains(WORDS))
+                .count()
+                >= 7,
+            "Discord's words under every field at {width} px"
+        );
+        for (words, bounds) in texts.iter().filter(|(_, bounds)| bounds.intersects(&card)) {
+            assert!(
+                bounds.x >= card.x - 0.5 && bounds.x + bounds.width <= card.x + card.width + 0.5,
+                "{words:?} stays in the card at {width} px: {bounds:?} in {card:?}"
+            );
+        }
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        let spilt: Vec<String> = super::shop::spilling(&mut ui, card)
+            .into_iter()
+            // The fields' own text scrolls inside them, as typed; the
+            // logo sits in the window's corner, not on the card.
+            .filter(|found| !found.contains(LONG) || found.contains(WORDS))
+            .filter(|found| !found.starts_with("\"BACKCORD\" at"))
+            .collect();
+        assert!(spilt.is_empty(), "at {width} px: {spilt:#?}");
+    }
+    // Already have an account? goes back to signing in, the password let go.
+    interact(&mut app, |ui| {
+        ui.click("Already have an account?").expect("the way back");
+    });
+    assert!(app.sign_in.register.is_none());
+    assert!(present(&app, "Welcome back!"));
+}
