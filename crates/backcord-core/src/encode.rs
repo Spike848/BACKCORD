@@ -80,6 +80,7 @@ unsafe extern "C" {
         aq: c_uint,
         keyint: c_uint,
         bt709: c_uint,
+        ip_percent: c_uint,
     ) -> *mut Raw;
     #[allow(clippy::too_many_arguments, reason = "the C function's parameters")]
     fn backcord_h264_encode(
@@ -110,6 +111,7 @@ unsafe extern "C" {
         fps: c_uint,
         kbps: c_uint,
         bt709: c_uint,
+        keyint: c_uint,
         report: *mut std::ffi::c_char,
         report_size: usize,
     ) -> *mut Raw;
@@ -161,6 +163,38 @@ pub struct X264 {
     pub aq: bool,
     /// The most frames between keyframes.
     pub keyint: u32,
+    /// How much finer a keyframe is quantized than the frames between, in
+    /// hundredths: x264's ipratio.
+    pub ip_percent: u32,
+}
+
+/// The frames between keyframes when the voice server names no interval:
+/// libwebrtc's default for H264 and VP8 (`keyFrameInterval`, 3000 frames),
+/// which Discord's client keeps, so its camera and Go Live send a keyframe
+/// when someone asks (a picture loss indication or a full intra request:
+/// a new viewer, or one who lost a packet), and almost never otherwise.
+pub const LONG_GOP: u32 = 3000;
+
+/// x264's ipratio for a keyframe, in hundredths, measured on a camera at
+/// 720p30 (docs/voice.md): x264's own 1.4 quantizes a keyframe asked for
+/// mid-call about 3 QP finer than the frames around it, 136 kB at 2.5
+/// Mbit/s, a burst of a hundred packets that the second's buffer pays for
+/// with the frames after it; at 1.0 it's 58 kB, still sharper than the
+/// frames around it, and those after it lose less.
+pub const KEYFRAME_IP_PERCENT: u32 = 100;
+
+/// The most frames between keyframes at `fps`: as often as the voice
+/// server says (`keyframe_interval` in its session description or session
+/// update, in milliseconds), and otherwise [`LONG_GOP`]. A keyframe asked
+/// for comes at once either way.
+pub fn keyframe_interval(fps: u32, server_ms: Option<u64>) -> u32 {
+    match server_ms.filter(|&ms| ms > 0) {
+        Some(ms) => {
+            let frames = (ms * u64::from(fps.max(1))).div_ceil(1000);
+            frames.clamp(1, u64::from(LONG_GOP)) as u32
+        }
+        None => LONG_GOP,
+    }
 }
 
 /// Pixels a second at 1280×720 and 30 frames, and at 1920×1080 and 30.
@@ -176,8 +210,16 @@ impl X264 {
     /// beats at the same bitrate), faster up to 1080p30 on 6 cores or more
     /// and for 720p30 on fewer, and veryfast beyond, so 1080p60 or the
     /// camera's 4K never takes the processor from the call. Keyframes come
-    /// at least every 6 s, and whenever someone asks.
-    pub fn choose(effort: Effort, width: u32, height: u32, fps: u32, cores: usize) -> Self {
+    /// as [`keyframe_interval`] says (`server_ms` is the voice server's),
+    /// and whenever someone asks, at [`KEYFRAME_IP_PERCENT`].
+    pub fn choose(
+        effort: Effort,
+        width: u32,
+        height: u32,
+        fps: u32,
+        cores: usize,
+        server_ms: Option<u64>,
+    ) -> Self {
         let rate = u64::from(width) * u64::from(height) * u64::from(fps.max(1));
         let preset = match effort {
             Effort::Light => "superfast",
@@ -189,7 +231,8 @@ impl X264 {
         Self {
             preset,
             aq: effort == Effort::Camera,
-            keyint: fps.max(1) * 6,
+            keyint: keyframe_interval(fps, server_ms),
+            ip_percent: KEYFRAME_IP_PERCENT,
         }
     }
 }
@@ -252,7 +295,8 @@ impl Encoder {
             bail!("{codec:?} frames need an even size, not {width}x{height}");
         }
         let bt709 = c_uint::from(colours == Colours::Bt709);
-        let opened = match hardware.then(|| open_hardware(codec, width, height, fps, kbps, bt709)) {
+        let opened = match hardware.then(|| open_hardware(codec, (width, height, fps), kbps, bt709))
+        {
             Some(Some(opened)) => opened,
             _ => open_software(codec, width, height, fps, kbps, effort, bt709)?,
         };
@@ -511,7 +555,14 @@ fn open_software(
         ),
         Codec::H264 => {
             let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
-            let settings = X264::choose(effort, width, height, fps, cores);
+            let settings = X264::choose(
+                effort,
+                width,
+                height,
+                fps,
+                cores,
+                backcord_discord::call_video::server_keyframe_ms(),
+            );
             let preset = std::ffi::CString::new(settings.preset).unwrap_or_default();
             tracing::info!(
                 width,
@@ -522,6 +573,7 @@ fn open_software(
                 preset = settings.preset,
                 aq = settings.aq,
                 keyint = settings.keyint,
+                ip_percent = settings.ip_percent,
                 threads,
                 cores,
                 bt709 = bt709 != 0,
@@ -541,6 +593,7 @@ fn open_software(
                         c_uint::from(settings.aq),
                         settings.keyint,
                         bt709,
+                        settings.ip_percent,
                     )
                 },
                 backcord_h264_encode,
@@ -564,12 +617,11 @@ fn open_software(
 #[cfg(hwenc)]
 fn open_hardware(
     codec: Codec,
-    width: u32,
-    height: u32,
-    fps: u32,
+    (width, height, fps): (u32, u32, u32),
     kbps: u32,
     bt709: c_uint,
 ) -> Option<Opened> {
+    let keyint = keyframe_interval(fps, backcord_discord::call_video::server_keyframe_ms());
     let number = match codec {
         Codec::H264 => 0,
         Codec::H265 => 1,
@@ -587,6 +639,7 @@ fn open_hardware(
             fps,
             kbps,
             bt709,
+            keyint,
             report.as_mut_ptr().cast(),
             report.len(),
         )
@@ -606,6 +659,7 @@ fn open_hardware(
         height,
         fps,
         kbps,
+        keyint,
         bt709 = bt709 != 0,
         "encoding on the GPU: low-latency preset, no B-frames, VBR capped at the target, Main profile for H264, limited range"
     );
@@ -619,7 +673,7 @@ fn open_hardware(
 }
 
 #[cfg(not(hwenc))]
-fn open_hardware(_: Codec, _: u32, _: u32, _: u32, _: u32, _: c_uint) -> Option<Opened> {
+fn open_hardware(_: Codec, _: (u32, u32, u32), _: u32, _: c_uint) -> Option<Opened> {
     None
 }
 
@@ -733,8 +787,9 @@ mod tests {
 
     #[test]
     fn x264_works_harder_on_a_camera_where_the_processor_has_room() {
-        let camera =
-            |width, height, fps, cores| X264::choose(Effort::Camera, width, height, fps, cores);
+        let camera = |width, height, fps, cores| {
+            X264::choose(Effort::Camera, width, height, fps, cores, None)
+        };
         assert_eq!(camera(1280, 720, 30, 8).preset, "medium");
         assert_eq!(camera(1280, 720, 30, 4).preset, "faster", "few cores");
         assert_eq!(camera(640, 360, 30, 2).preset, "faster");
@@ -751,17 +806,41 @@ mod tests {
             camera(1280, 720, 30, 8).aq,
             "faces and walls keep their detail"
         );
-        assert_eq!(camera(1280, 720, 30, 8).keyint, 180);
+        assert_eq!(camera(1280, 720, 30, 8).keyint, LONG_GOP);
+        assert_eq!(camera(1280, 720, 30, 8).ip_percent, KEYFRAME_IP_PERCENT);
+        assert_eq!(
+            X264::choose(Effort::Camera, 1280, 720, 30, 8, Some(2000)).keyint,
+            60,
+            "the voice server's interval"
+        );
         // A screen at the effort chosen, without adaptive quantization,
         // which blurs text.
         for (effort, preset) in [(Effort::Light, "superfast"), (Effort::High, "faster")] {
             for (width, height, fps) in [(1280, 720, 30), (1920, 1080, 60), (3840, 2160, 60)] {
-                let settings = X264::choose(effort, width, height, fps, 16);
+                let settings = X264::choose(effort, width, height, fps, 16, None);
                 assert_eq!(settings.preset, preset);
                 assert!(!settings.aq);
-                assert_eq!(settings.keyint, fps * 6);
+                assert_eq!(settings.keyint, LONG_GOP);
             }
         }
+    }
+
+    #[test]
+    fn keyframes_come_as_the_voice_server_says_or_when_asked() {
+        // Discord's client keeps libwebrtc's 3000 frames.
+        assert_eq!(keyframe_interval(30, None), 3000);
+        assert_eq!(keyframe_interval(60, None), 3000);
+        assert_eq!(keyframe_interval(30, Some(0)), 3000, "no interval");
+        assert_eq!(keyframe_interval(30, Some(5000)), 150);
+        assert_eq!(keyframe_interval(60, Some(1000)), 60);
+        assert_eq!(keyframe_interval(30, Some(1010)), 31, "rounded up");
+        assert_eq!(keyframe_interval(30, Some(10)), 1, "every frame at most");
+        assert_eq!(keyframe_interval(0, Some(2000)), 2);
+        assert_eq!(
+            keyframe_interval(30, Some(3_600_000)),
+            LONG_GOP,
+            "never longer than Discord's own"
+        );
     }
 
     /// x264 announces the matrix the picture was converted with, and the
@@ -898,5 +977,157 @@ mod tests {
     fn encodes_h264_on_the_gpu_or_falls_back() {
         let engine = check_h264(Effort::Light, (320, 180), true);
         eprintln!("encoded with {engine}");
+    }
+
+    /// A camera-like 720p picture: a textured wall panning a pixel a frame,
+    /// a face-sized ellipse crossing it, and a little sensor noise.
+    fn camera_scene(frame: u32, (width, height): (u32, u32)) -> Vec<u8> {
+        let (w, h) = (width as usize, height as usize);
+        let mut planes = vec![128u8; w * h * 3 / 2];
+        let mut seed = 0x9e37_79b9u32 ^ frame.wrapping_mul(2_654_435_761);
+        let (cx, cy) = (200.0 + 6.0 * f64::from(frame), f64::from(height) / 2.0);
+        for y in 0..h {
+            for x in 0..w {
+                let (fx, fy) = ((x as f64) + f64::from(frame), y as f64);
+                let wall = 70.0 + 0.05 * fx + 14.0 * (fx * 0.21).sin() * (fy * 0.17).cos();
+                let (dx, dy) = ((x as f64 - cx) / 140.0, (fy - cy) / 190.0);
+                let face = dx * dx + dy * dy < 1.0;
+                let value = if face {
+                    170.0 + 10.0 * ((x as f64) * 0.5).sin() + 8.0 * (fy * 0.4).cos()
+                } else {
+                    wall
+                };
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let noise = f64::from((seed >> 24) % 7) - 3.0;
+                planes[y * w + x] = (value + noise).clamp(16.0, 235.0) as u8;
+            }
+        }
+        for (index, value) in planes[w * h..].iter_mut().enumerate() {
+            *value = 120 + ((index % (w / 2)) / 40) as u8;
+        }
+        planes
+    }
+
+    /// x264 for `settings` at `kbps`, as a camera at 720p30.
+    fn camera_x264(size: (u32, u32), settings: X264, kbps: u32) -> Encoder {
+        let preset = std::ffi::CString::new(settings.preset).unwrap();
+        // SAFETY: plain values and a terminated string x264 copies.
+        let raw = unsafe {
+            backcord_h264_new(
+                size.0,
+                size.1,
+                30,
+                kbps,
+                4,
+                preset.as_ptr(),
+                c_uint::from(settings.aq),
+                settings.keyint,
+                0,
+                settings.ip_percent,
+            )
+        };
+        assert!(!raw.is_null());
+        Encoder {
+            raw,
+            codec: Codec::H264,
+            effort: Effort::Camera,
+            colours: Colours::Bt601,
+            engine: "x264".into(),
+            encode: backcord_h264_encode,
+            set_bitrate: backcord_h264_set_bitrate,
+            free: backcord_h264_free,
+            kbps,
+            width: size.0,
+            height: size.1,
+            fps: 30,
+            planes: Vec::new(),
+            bgra: Vec::new(),
+            out: vec![0; (size.0 * size.1 * 2 + 4096) as usize],
+        }
+    }
+
+    /// Each frame's size and luma PSNR, for `frames` frames at `kbps` with
+    /// keyframes asked for at `asked`.
+    fn camera_run(
+        settings: X264,
+        kbps: u32,
+        frames: u32,
+        asked: &[u32],
+    ) -> Vec<(usize, bool, f64)> {
+        let size = (1280, 720);
+        let (w, h) = (size.0 as usize, size.1 as usize);
+        let mut encoder = camera_x264(size, settings, kbps);
+        let mut decoder = Decoder::new(Codec::H264).unwrap();
+        let mut out = vec![];
+        for frame in 0..frames {
+            let source = camera_scene(frame, size);
+            let (y, chroma) = source.split_at(w * h);
+            let (u, v) = chroma.split_at(w * h / 4);
+            let planes = [(y, size.0), (u, size.0 / 2), (v, size.0 / 2)];
+            let (bytes, keyframe) = encoder
+                .encode_planes(planes, u64::from(frame) * 3000, asked.contains(&frame))
+                .unwrap()
+                .unwrap();
+            let picture = decoder.decode(&encoder.out[..bytes]).unwrap().unwrap();
+            let shown = picture.i420();
+            let stride = shown.strides[0] as usize;
+            let mut error = 0.0;
+            for row in 0..h {
+                for x in 0..w {
+                    let diff = f64::from(shown.y[row * stride + x]) - f64::from(y[row * w + x]);
+                    error += diff * diff;
+                }
+            }
+            let mse = (error / (w * h) as f64).max(1e-9);
+            out.push((bytes, keyframe, 10.0 * (255.0 * 255.0 / mse).log10()));
+        }
+        out
+    }
+
+    /// The numbers in docs/voice.md: what a keyframe asked for mid-call
+    /// costs at each ipratio, and what periodic keyframes every 6 s cost
+    /// against libwebrtc's long interval. `cargo test --profile fast -p
+    /// backcord-core --lib measure_camera_keyframes -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measurement, which takes a minute"]
+    fn measure_camera_keyframes() {
+        let base = X264::choose(Effort::Camera, 1280, 720, 30, 8, None);
+        let mean = |values: &[f64]| values.iter().sum::<f64>() / values.len() as f64;
+        for (kbps, ip_percent) in [140, 120, 110, 100, 90]
+            .into_iter()
+            .flat_map(|ip| [(2500, ip), (800, ip)])
+        {
+            let run = camera_run(X264 { ip_percent, ..base }, kbps, 150, &[0, 90]);
+            let after: Vec<f64> = run[91..106].iter().map(|f| f.2).collect();
+            let before: Vec<f64> = run[75..90].iter().map(|f| f.2).collect();
+            let deltas: Vec<f64> = run[60..90].iter().map(|f| f.0 as f64).collect();
+            eprintln!(
+                "{kbps} kbit/s, ipratio {:.2}: keyframe {} kB (deltas {:.1} kB), PSNR at the keyframe {:.2} dB, 15 frames before {:.2}, 15 after {:.2} (lowest {:.2}), overall {:.2}",
+                f64::from(ip_percent) / 100.0,
+                run[90].0 / 1000,
+                mean(&deltas) / 1000.0,
+                run[90].2,
+                mean(&before),
+                mean(&after),
+                after.iter().copied().fold(f64::MAX, f64::min),
+                mean(&run.iter().map(|f| f.2).collect::<Vec<_>>()),
+            );
+        }
+        for (kbps, keyint) in [(2500, 180), (2500, LONG_GOP), (800, 180), (800, LONG_GOP)] {
+            let run = camera_run(X264 { keyint, ..base }, kbps, 390, &[0]);
+            let keys = run.iter().filter(|f| f.1).count();
+            let around: Vec<f64> = run[180..195]
+                .iter()
+                .chain(&run[360..375])
+                .map(|f| f.2)
+                .collect();
+            let bytes: usize = run.iter().map(|f| f.0).sum();
+            eprintln!(
+                "{kbps} kbit/s, keyint {keyint}: {keys} keyframes in 13 s, {:.0} kbit/s, PSNR {:.2} dB overall, {:.2} in the half second after 6 s and 12 s",
+                bytes as f64 * 8.0 / 13.0 / 1000.0,
+                mean(&run.iter().map(|f| f.2).collect::<Vec<_>>()),
+                mean(&around),
+            );
+        }
     }
 }

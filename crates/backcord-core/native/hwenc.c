@@ -97,7 +97,7 @@ static int open_vaapi(struct backcord_hwenc *h, AVCodecContext *codec, struct va
 
 static int open_encoder(struct backcord_hwenc *h, const AVCodec *found, struct va_device device,
                         unsigned codec_id, unsigned width, unsigned height, unsigned fps,
-                        unsigned kbps, unsigned bt709) {
+                        unsigned kbps, unsigned bt709, unsigned keyint) {
   int vaapi = device.path != NULL, amf = strstr(found->name, "_amf") != NULL;
   AVCodecContext *codec = h->codec = avcodec_alloc_context3(found);
   if (!codec) return AVERROR(ENOMEM);
@@ -105,8 +105,9 @@ static int open_encoder(struct backcord_hwenc *h, const AVCodec *found, struct v
   codec->height = (int)height;
   codec->time_base = (AVRational){1, (int)fps};
   codec->framerate = (AVRational){(int)fps, 1};
-  /* A keyframe at least this often; a new viewer asks for one at once. */
-  codec->gop_size = (int)fps * 6;
+  /* A keyframe at least this often (encode.rs's keyframe_interval); a new
+   * viewer, or one who lost a packet, asks for one at once. */
+  codec->gop_size = keyint ? (int)keyint : (int)fps * 6;
   codec->max_b_frames = 0;
   codec->pix_fmt = vaapi ? AV_PIX_FMT_VAAPI : amf ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P;
   /* The colours the pixels were converted with, BT.601's or BT.709's. */
@@ -207,7 +208,7 @@ static void kernel_driver(int n, char *name, size_t size) {
 }
 
 struct opening {
-  unsigned codec_id, width, height, fps, kbps, bt709;
+  unsigned codec_id, width, height, fps, kbps, bt709, keyint;
   char *report;
   size_t report_size, used;
 };
@@ -226,7 +227,7 @@ static struct backcord_hwenc *try_open(struct opening *o, const AVCodec *found,
   if (!h) return NULL;
   first_error[0] = 0;
   int ret = open_encoder(h, found, device, o->codec_id, o->width, o->height, o->fps, o->kbps,
-                         o->bt709);
+                         o->bt709, o->keyint);
   if (ret >= 0) {
     snprintf(o->report, o->report_size, "%s", label);
     return h;
@@ -245,12 +246,13 @@ static struct backcord_hwenc *try_open(struct opening *o, const AVCodec *found,
  * failure when none does. */
 struct backcord_hwenc *backcord_hwenc_new(unsigned codec_id, unsigned width, unsigned height,
                                         unsigned fps, unsigned kbps, unsigned bt709,
-                                        char *report, size_t report_size) {
+                                        unsigned keyint, char *report, size_t report_size) {
   if (report_size) report[0] = 0;
   if (codec_id > CODEC_AV1) return NULL;
   av_log_set_level(AV_LOG_ERROR);
   av_log_set_callback(keep_error);
-  struct opening o = {codec_id, width, height, fps, kbps, bt709, report, report_size, 0};
+  struct opening o = {codec_id, width,  height,      fps, kbps,
+                      bt709,    keyint, report, report_size, 0};
   for (const char *const *name = ENCODERS[codec_id]; *name; name++) {
     const AVCodec *found = avcodec_find_encoder_by_name(*name);
     if (!found) continue;

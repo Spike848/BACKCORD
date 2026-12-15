@@ -31,7 +31,8 @@ static void set_rate(x264_param_t *param, unsigned kbps) {
  * least every `keyint` frames; parameter sets before each IDR. */
 struct backcord_h264 *backcord_h264_new(unsigned width, unsigned height, unsigned fps,
                                       unsigned kbps, unsigned threads, const char *preset,
-                                      unsigned aq, unsigned keyint, unsigned bt709) {
+                                      unsigned aq, unsigned keyint, unsigned bt709,
+                                      unsigned ip_percent) {
   struct backcord_h264 *h264 = calloc(1, sizeof *h264);
   if (!h264) return NULL;
   x264_param_t *param = &h264->param;
@@ -59,6 +60,11 @@ struct backcord_h264 *backcord_h264_new(unsigned width, unsigned height, unsigne
    * faces, skin and walls from going blocky where a webcam's noise takes
    * the bits; off for screens, whose text it blurs. */
   if (!aq) param->rc.i_aq_mode = X264_AQ_NONE;
+  /* How much finer a keyframe is quantized than the frames between, in
+   * hundredths (x264's ipratio, 140 by default): lower, a keyframe asked
+   * for mid-call costs less of the buffer, and the frames after it aren't
+   * starved for it (see encode.rs). */
+  if (ip_percent) param->rc.f_ip_factor = (float)ip_percent / 100.0f;
   /* The colours the pixels were converted with, in the limited range:
    * BT.601's (6), or BT.709's (1). */
   param->vui.i_colorprim = bt709 ? 1 : 6;

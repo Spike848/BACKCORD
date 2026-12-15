@@ -444,8 +444,8 @@ stream at rid "100", at most 1280×720 and 30 frames a second. Discord's
 clients offer a second layer at quality 50; BACKCORD sends one, as its Go Live
 does. Turning it off sends op 12 again with a video SSRC of 0 and no
 streams. BACKCORD offers H264 to encode, as for Go Live, and both H264 and VP8 to
-decode. The camera's pictures go to x264 on the camera's own thread, at Go
-Live's lighter effort and 1.5 Mbit/s, and each frame to the call's thread, which encrypts it with DAVE
+decode. The camera's pictures go to x264 on the camera's own thread, at
+2.5 Mbit/s for 720p30, and each frame to the call's thread, which encrypts it with DAVE
 and sends it as Go Live's packetizer does: sender reports, a resend from RTX
 for each NACK, and a keyframe when someone asks with a PLI. Its packets
 leave out the screen content type (extension 7) a stream's carry, as
@@ -540,8 +540,16 @@ beside BACKCORD:
 | Bandwidth | GCC: trendline on transport feedback, loss | trendline on transport feedback, round trip and loss from receiver reports, REMB |
 | Degradation | camera keeps its frame rate, a screen its resolution | the same |
 | Pacing | libwebrtc's pacer | a frame's first 8 packets, then 2.5 times the target |
-| Keyframes | as asked; `keyframe_interval` in op 4 and 14 | as asked, and every 6 s (x264) |
+| Keyframes | as asked; `keyframe_interval` in op 4 and 14; libwebrtc's 3000 frames otherwise | the same; a keyframe quantized as the frames around it (ipratio 1.0) |
 | Receiving | libwebrtc's jitter buffer, timed rendering | reordering, NACK, frames put together as their last packet comes and shown at their RTP time's pace (up to 80 ms later) |
+
+No voice server has yet given a `keyframe_interval` in the calls logged so
+far (December 2026: no "the voice server gives a keyframe interval" line), so
+the camera and Go Live keep libwebrtc's 3000 frames
+(`encode::LONG_GOP`) and send a keyframe whenever a PLI or FIR asks;
+whichever op 4 or 14 names one, its milliseconds take over for encoders
+opened after it (`call_video::server_keyframe_ms`). Discord-video-stream,
+which can't hear PLIs, sends a keyframe every second instead.
 
 As a receiver, BACKCORD tells the voice server what reaches it, as Discord's
 clients do: each packet that carries a transport sequence number (extension

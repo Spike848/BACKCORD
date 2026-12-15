@@ -797,10 +797,8 @@ impl Media {
     /// send no speaking message again; their video message, sent for
     /// everyone in the call, names their audio too.
     fn learn(&mut self, op: u64, data: &Value) {
-        if op == 14
-            && let Some(ms) = data["keyframe_interval"].as_u64()
-        {
-            tracing::info!(ms, "the voice server gives a keyframe interval");
+        if op == 14 {
+            crate::call_video::learn_keyframe_interval(data);
         }
         let ssrc = match op {
             5 => &data["ssrc"],

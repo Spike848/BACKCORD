@@ -1059,6 +1059,9 @@ async fn sending(
                     let mut text = data.to_string();
                     text.truncate(400);
                     tracing::debug!(op, data = %text, "the stream server said");
+                    if op == 14 {
+                        crate::call_video::learn_keyframe_interval(&data);
+                    }
                     // Session update: a viewer can't decode the codec, or the
                     // one who couldn't left.
                     if op == 14

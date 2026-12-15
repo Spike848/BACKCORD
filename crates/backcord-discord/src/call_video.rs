@@ -34,6 +34,26 @@ const RESENDS: usize = 128;
 /// The sender reports remembered, for the receiver reports that echo them.
 const ECHOED: usize = 4;
 
+/// The keyframe interval a voice server last gave, in milliseconds (op 4's
+/// or op 14's `keyframe_interval`); 0 while none has.
+static SERVER_KEYFRAME_MS: AtomicU64 = AtomicU64::new(0);
+
+/// The keyframe interval a voice server gave, in milliseconds, which the
+/// camera's and Go Live's encoders keep to (see backcord-core's
+/// `encode::keyframe_interval`); None while none has.
+pub fn server_keyframe_ms() -> Option<u64> {
+    Some(SERVER_KEYFRAME_MS.load(Ordering::Relaxed)).filter(|&ms| ms > 0)
+}
+
+/// Keeps the keyframe interval a voice server gave in `data`, op 4's
+/// session description or op 14's session update, and logs it.
+pub(crate) fn learn_keyframe_interval(data: &Value) {
+    if let Some(ms) = data["keyframe_interval"].as_u64() {
+        tracing::info!(ms, "the voice server gives a keyframe interval");
+        SERVER_KEYFRAME_MS.store(ms, Ordering::Relaxed);
+    }
+}
+
 /// The camera's frames on their way to the call, and what the call asks of
 /// the encoder.
 pub struct Camera {
@@ -1068,6 +1088,21 @@ async fn ask_missing(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The interval a voice server gives is kept for the encoders; a
+    /// message without one leaves it.
+    #[test]
+    fn keeps_the_voice_servers_keyframe_interval() {
+        assert_eq!(server_keyframe_ms(), None);
+        learn_keyframe_interval(&json!({"video_codec": "H264"}));
+        assert_eq!(server_keyframe_ms(), None);
+        learn_keyframe_interval(&json!({"keyframe_interval": 5000}));
+        assert_eq!(server_keyframe_ms(), Some(5000));
+        learn_keyframe_interval(&json!({"media_session_id": "x"}));
+        assert_eq!(server_keyframe_ms(), Some(5000));
+        learn_keyframe_interval(&json!({"keyframe_interval": 0}));
+        assert_eq!(server_keyframe_ms(), None, "none again");
+    }
 
     /// This account's camera is announced as Discord's desktop client
     /// announces its own: one video stream at the size, rate and bitrate

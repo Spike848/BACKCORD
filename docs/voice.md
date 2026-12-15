@@ -120,7 +120,33 @@ picture goes at a bitrate that follows it (`CameraQuality::bitrate`):
 2.5 Mbit/s at 720p and 30 a second, growing with the pixels and, less, the
 frames. x264 encodes it (`encode::X264::choose`): medium up to 720p30 on 8
 cores or more, faster up to 1080p30, veryfast beyond, with adaptive
-quantization. The receiver reports about the camera drive the same uplink
+quantization.
+
+Keyframes come when someone asks (a PLI or FIR: a new viewer, or one who lost
+a packet) and otherwise as often as the voice server's `keyframe_interval`
+says (op 4 or 14, in milliseconds, `encode::keyframe_interval`); until a
+server names one, every 3000 frames, libwebrtc's default, which Discord's
+client keeps, as Go Live does. The fixed keyframe every 6 s is gone. A
+keyframe is quantized as finely as the frames around it (x264's ipratio 1.0,
+`encode::KEYFRAME_IP_PERCENT`), not x264's 1.4 finer, so one asked for
+mid-call doesn't starve those after it.
+
+Measured on a synthetic 720p camera (a panning textured wall, a face-sized
+ellipse crossing it, sensor noise; `cargo test -p backcord-core --lib
+measure_camera -- --ignored --nocapture`), luma PSNR against the source:
+
+| x264 at 720p30, keyframe asked at frame 90 | keyframe | PSNR of the 15 frames after (lowest) |
+|---|---|---|
+| 2.5 Mbit/s, ipratio 1.4 (x264's) | 136 kB | 40.92 dB (40.13) |
+| 2.5 Mbit/s, ipratio 1.0 | 58 kB | 41.21 dB (40.91) |
+| 800 kbit/s, ipratio 1.4 | 38 kB | 40.37 dB (40.30) |
+| 800 kbit/s, ipratio 1.0 | 35 kB | 40.25 dB (40.05) |
+
+Over 13 s at 2.5 Mbit/s, a keyframe every 6 s gave 41.29 dB in the half
+second after each and 2475 kbit/s; the long interval 41.40 dB and
+2461 kbit/s.
+
+The receiver reports about the camera drive the same uplink
 control as a stream's (`backcord_discord::congestion`), starting at the
 camera's own bitrate: lost packets or a growing round trip lower the
 encoder's bitrate, so the picture softens rather than smears, and it comes

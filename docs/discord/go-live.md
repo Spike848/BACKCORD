@@ -109,8 +109,10 @@ discovers its address, then uses `aead_aes256_gcm_rtpsize` transport
 encryption. BACKCORD offers H264, and AV1 then H265 before it where the GPU
 encodes them ([Encoding on the GPU](#encoding-on-the-gpu)), and announces its
 size with op 12, again whenever someone connects. H264 frames come from x264 (`vendor/x264-src`,
-built from source) through `native/h264.c`, with a keyframe at least every 3 s
-and whenever RTCP asks for one; [Choosing the H264
+built from source) through `native/h264.c`, with a keyframe whenever RTCP asks
+for one (a new viewer asks at once), and otherwise as often as the voice
+server's `keyframe_interval` says, or every 3000 frames, libwebrtc's default,
+as Discord's client does ([Cameras](../voice.md#cameras)); [Choosing the H264
 encoder](#choosing-the-h264-encoder) says how it's set up and why. BACKCORD also
 has VP8 (`native/vp8.c`, still built and tested); every Go Live sender known to
 work sends H264. H264 goes as whole NAL units or FU-A fragments, H265 as whole
@@ -455,7 +457,7 @@ and the Arch package lists it as optional.
 
 The settings match x264's where they can: low-latency tuning (NVENC's p4
 preset, `ll`; AMF's `lowlatency` usage and balanced preset), no B-frames, a
-frame out for each frame in, Main profile, keyframes every 3 seconds and when
+frame out for each frame in, Main profile, keyframes as x264's come and when
 asked, and variable bitrate capped at the target over half a second, which
 leaves a calm screen below the cap rather than padding it. NVENC, AMF and
 VA-API change their bitrate as they run, without the IDR frame FFmpeg would
