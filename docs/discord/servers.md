@@ -502,6 +502,16 @@ client keeps the servers agreed to on the device (its
 DM home. The gate asks Discord nothing; the channel opens behind it as
 any other.
 
+An account Discord doesn't let see age-restricted content (READY's and
+USER_UPDATE's `nsfw_allowed` false: its age unconfirmed, or a teen's)
+gets the gate whatever was agreed, saying Discord shows the channel once
+the age is confirmed, with Nope and Confirm Age in Continue's place.
+Confirm Age starts Discord's age check as Settings' does (`POST
+/age-verification/verify`, its page in the browser; see [the
+account](README.md)); the window coming back to the front reads the age
+group again, and Discord's `USER_UPDATE` with `nsfw_allowed` true lifts
+the gate. Until READY tells of the account, nothing is gated this way.
+
 ## The server header, events and private channels
 
 In Discord mode the sidebar header shows the server's banner (`guild.banner`,

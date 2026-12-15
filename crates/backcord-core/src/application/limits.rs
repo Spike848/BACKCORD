@@ -60,6 +60,22 @@ impl Application {
         Disabled::default()
     }
 
+    /// Whether `room` is an age-restricted channel this Discord account
+    /// may not see yet, as its age isn't confirmed: Discord's client shows
+    /// a notice that asks for the age check in its place. Until READY
+    /// tells of the account, and in the preview, nothing is gated.
+    pub fn age_gated(&self, room: &str) -> bool {
+        #[cfg(feature = "discord")]
+        let unconfirmed = self
+            .discord
+            .as_ref()
+            .and_then(|snapshot| snapshot.account.as_ref())
+            .is_some_and(|account| !account.nsfw_allowed);
+        #[cfg(not(feature = "discord"))]
+        let unconfirmed = false;
+        unconfirmed && !self.state.preview && self.channel_nsfw(room)
+    }
+
     /// Whether the Discord account may see age-restricted content.
     fn sees_age_restricted(&self) -> bool {
         #[cfg(feature = "discord")]

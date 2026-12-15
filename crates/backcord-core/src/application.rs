@@ -6387,6 +6387,7 @@ impl Application {
             Action::WindowFocused(focused) => {
                 let mut effects = self.window_focused(focused);
                 effects.extend(self.linked_refocused(focused));
+                effects.extend(self.age_check_returned(focused));
                 effects
             }
             Action::ActivityCardsHidden(hidden) => self.set_activity_cards_hidden(hidden),

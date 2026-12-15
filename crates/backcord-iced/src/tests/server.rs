@@ -40,6 +40,15 @@ pub(super) fn discord_server(
     extra: u64,
     change: impl FnOnce(&mut ready::Server, &mut ServerMarks),
 ) -> (App, tempfile::TempDir) {
+    discord_server_as(extra, change, None)
+}
+
+/// `discord_server`, with what READY says of the account.
+fn discord_server_as(
+    extra: u64,
+    change: impl FnOnce(&mut ready::Server, &mut ServerMarks),
+    account: Option<backcord_core::backcord_discord::service::Account>,
+) -> (App, tempfile::TempDir) {
     let folder = tempfile::tempdir_in(local()).expect("test folder");
     let mut app = start(&folder, false);
     let bits = |bits: u64| bits.to_string();
@@ -80,6 +89,7 @@ pub(super) fn discord_server(
             server: Arc::new(server),
             marks: Arc::new(marks),
         }],
+        account,
         ..Default::default()
     })));
     // Signed in, as `Connected` leaves it, so the window shows the
@@ -640,6 +650,60 @@ fn an_age_restricted_channel_asks_first_and_the_server_is_remembered() {
     assert_eq!(
         layout["age_restricted_servers"],
         serde_json::json!([SERVER])
+    );
+}
+
+/// An account whose age Discord hasn't confirmed can't go on into an
+/// age-restricted channel: the gate offers Confirm Age, which starts
+/// Discord's age check, in place of Continue.
+#[test]
+fn an_age_restricted_channel_asks_an_unconfirmed_account_to_confirm_its_age() {
+    use backcord_core::{
+        application::{Action, Navigation},
+        chat::{AccountChange, Command, DiscordCommand},
+    };
+    let account = backcord_core::backcord_discord::service::Account {
+        username: "alice".into(),
+        name: "Alice".into(),
+        avatar: String::new(),
+        decoration: None,
+        nameplate: None,
+        premium_type: 0,
+        mfa_enabled: false,
+        has_email: true,
+        nsfw_allowed: false,
+        nsfw_commands_in_dms: false,
+        reaction_notifications: 0,
+        convert_emoticons: true,
+        email_verified: true,
+        auth_session: None,
+    };
+    let (mut app, _folder) = discord_server_as(
+        0,
+        |server, _| {
+            server.text_channels[0].nsfw = true;
+        },
+        Some(account),
+    );
+    app.client
+        .dispatch(Action::Navigate(Navigation::Server(SERVER.into())));
+    app.client
+        .dispatch(Action::SelectRoom("discord:10:11".into()));
+    let _ = app.sync();
+    assert!(shows(
+        &app,
+        "This channel contains adult content marked as age-restricted. Discord shows it once you confirm your age."
+    ));
+    assert!(!shows(&app, "Continue"));
+    interact(&mut app, |ui| {
+        ui.click("Confirm Age").expect("Confirm Age");
+    });
+    assert!(
+        app.client.sent.iter().any(|command| matches!(
+            command,
+            Command::Discord(DiscordCommand::ChangeAccount(AccountChange::VerifyAge))
+        )),
+        "Discord's age check is asked for"
     );
 }
 

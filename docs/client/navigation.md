@@ -322,7 +322,8 @@ An age-restricted channel of a server not yet agreed to shows Discord's
 gate (`age_gate.rs`) in the place of its messages and the composer, under
 its header: "Age-Restricted Channel", with Nope, which goes back, and
 Continue, which `layout.json`'s `age_restricted_servers` keeps for every
-channel of that server; see [Channels and
+channel of that server. An account whose age Discord hasn't confirmed
+gets Confirm Age in Continue's place, which opens Discord's age check; see [Channels and
 categories](../discord/servers.md#channels-and-categories).
 
 Browse Channels (`browse_channels.rs`),

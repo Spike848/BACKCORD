@@ -553,6 +553,55 @@ fn a_review_takes_a_reason_and_the_age_check_opens_its_page() {
     assert!(app.state.security.editor.is_none());
 }
 
+/// An age-restricted channel is gated for an account whose age Discord
+/// hasn't confirmed; its Confirm Age starts the check at once, and the
+/// window coming back reads the age group again.
+#[test]
+fn the_age_check_starts_from_a_gated_channel_and_is_read_again_on_return() {
+    let mut app = linked(true);
+    change_server(&mut app, |server| {
+        let memes = server
+            .text_channels
+            .iter_mut()
+            .find(|channel| channel.id == "13")
+            .unwrap();
+        memes.nsfw = true;
+    });
+    assert!(app.age_gated("discord:10:13"));
+    assert!(!app.age_gated("discord:10:11"), "not age-restricted");
+
+    assert!(matches!(
+        change(input(&mut app, SecurityInput::VerifyAge)),
+        Some(AccountChange::VerifyAge)
+    ));
+    assert!(
+        app.dispatch(Action::WindowFocused(true))
+            .iter()
+            .all(|effect| !matches!(
+                effect,
+                Effect::Backend(Command::Discord(DiscordCommand::AccountInfo))
+            )),
+        "nothing opened yet"
+    );
+    app.apply(Event::AccountChanged(Ok(AccountAnswer::Page(
+        "https://example.org/age".into(),
+    ))));
+    assert!(app.state.security.age_check_open);
+    app.dispatch(Action::WindowFocused(false));
+    let effects = app.dispatch(Action::WindowFocused(true));
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Discord(DiscordCommand::AccountInfo))
+    )));
+    assert!(!app.state.security.age_check_open, "read once");
+
+    // Discord lets the account in: nothing is gated.
+    let mut snapshot = backcord_discord::service::Snapshot::clone(app.discord.as_ref().unwrap());
+    snapshot.account.as_mut().unwrap().nsfw_allowed = true;
+    app.apply(discord_event(snapshot));
+    assert!(!app.age_gated("discord:10:13"));
+}
+
 #[test]
 fn a_security_key_is_renamed_from_its_name() {
     let mut app = linked(true);

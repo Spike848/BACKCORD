@@ -437,6 +437,9 @@ pub struct Security {
     /// A dialog closed while Discord answered it: that answer is still to
     /// come, and is no other dialog's.
     pub(super) answer_owed: bool,
+    /// Discord's age check opened in the browser: the window coming back
+    /// to the front reads the age group again.
+    pub age_check_open: bool,
 }
 
 /// Something done on My Account's security or on Devices.
@@ -464,6 +467,9 @@ pub enum SecurityInput {
     EditFor(Dialog, String),
     /// Chooses why a review is asked for: Discord's appeal signal.
     Signal(u8),
+    /// Starts Discord's age check at once, as Confirm Age's dialog does
+    /// when sent: an age-restricted channel's notice asks it.
+    VerifyAge,
 }
 
 /// The address an authenticator app's QR code carries for `secret`, named
@@ -663,6 +669,11 @@ impl Application {
             }
             SecurityInput::Submit => self.submit_account(),
             SecurityInput::LoadAccount => self.load_account(),
+            SecurityInput::VerifyAge => {
+                let mut effects = self.edit_account(Some(Dialog::VerifyAge));
+                effects.extend(self.submit_account());
+                effects
+            }
             SecurityInput::LoadStanding => self.load_standing(),
             SecurityInput::EditFor(dialog, target) => {
                 let effects = self.edit_account(Some(dialog));
@@ -710,6 +721,16 @@ impl Application {
         vec![Effect::Backend(Command::Discord(
             DiscordCommand::AccountInfo,
         ))]
+    }
+
+    /// The window came back to the front after Discord's age check opened
+    /// in the browser: what Discord says of the account is read again, so
+    /// the age group shows as the check left it.
+    pub(super) fn age_check_returned(&mut self, focused: bool) -> Vec<Effect> {
+        if !focused || !std::mem::take(&mut self.state.security.age_check_open) {
+            return vec![];
+        }
+        self.load_account()
     }
 
     /// Reads the account's standing again; the preview has its own.
@@ -993,6 +1014,7 @@ impl Application {
             }
             (Some(_), _, AccountAnswer::Page(page)) => {
                 security.editor = None;
+                security.age_check_open = true;
                 security.notice = Some(
                     "Discord's age check opened in your browser. Your age group changes once it's done."
                         .into(),

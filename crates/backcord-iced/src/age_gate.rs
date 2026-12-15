@@ -4,6 +4,13 @@
 //! then on, as Discord's client keeps the servers agreed to on the device
 //! (`layout.json`'s `age_restricted_servers`); Nope goes back to where
 //! the person was.
+//!
+//! An account whose age Discord hasn't confirmed (READY's `nsfw_allowed`
+//! false) can't go on: the gate says so and offers Confirm Age instead,
+//! which opens Discord's age check in the browser, as Settings' Confirm
+//! Age does. Back in the window, the age group is read again, and once
+//! Discord lets the account in (its `USER_UPDATE`) the gate asks as
+//! before.
 
 use backcord_core::application::{Action, AppState, Navigation};
 use backcord_iced_kit::i18n::tr;
@@ -29,6 +36,17 @@ const SIGN: u32 = 64;
 pub enum Event {
     Continue,
     Nope,
+    /// Discord's age check opened in the browser.
+    ConfirmAge,
+}
+
+/// Whether the open channel is age-restricted and this account's age
+/// isn't confirmed, so it can't be shown at all.
+fn needs_age(app: &backcord_core::application::Application) -> bool {
+    app.state
+        .selected
+        .as_deref()
+        .is_some_and(|room| app.age_gated(room))
 }
 
 /// The server whose age-restricted channel is open without having been
@@ -54,6 +72,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 );
             }
         }
+        Event::ConfirmAge => {
+            app.client.dispatch(Action::Security(
+                backcord_core::application::SecurityInput::VerifyAge,
+            ));
+        }
         Event::Nope => {
             let gate = app.client.state().selected.clone();
             app.client.dispatch(Action::NavigateBack);
@@ -69,22 +92,27 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
 
 /// The gate, while the open channel asks for it.
 pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
-    gated(ctx.state, ctx.layout)?;
+    let age = needs_age(ctx.app);
+    if !age {
+        gated(ctx.state, ctx.layout)?;
+    }
     let theme = ctx.look.theme;
     let sign = Pic::square(
         ctx.look
             .icon(Icon::HashWarning, SIGN, crate::theme::rgb(theme.muted)),
         SIGN as f32,
     );
-    let body = column![
+    let mut body = column![
         sign,
         text(tr("Age-Restricted Channel"))
             .size(24)
             .font(BOLD)
             .color(theme.text),
-        text(tr(
-            "This channel contains adult content marked as age-restricted. Do you wish to proceed?"
-        ))
+        text(if age {
+            tr("This channel contains adult content marked as age-restricted. Discord shows it once you confirm your age.")
+        } else {
+            tr("This channel contains adult content marked as age-restricted. Do you wish to proceed?")
+        })
         .size(16)
         .color(theme.secondary)
         .align_x(Alignment::Center),
@@ -95,17 +123,39 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 Kind::Plain,
                 Some(Message::AgeGate(Event::Nope))
             ),
-            action(
-                theme,
-                tr("Continue"),
-                Kind::Primary,
-                Some(Message::AgeGate(Event::Continue))
-            ),
+            if age {
+                let security = &ctx.state.security;
+                let busy = security.editor.as_ref().is_some_and(|editor| editor.busy);
+                action(
+                    theme,
+                    tr("Confirm Age"),
+                    Kind::Primary,
+                    (!busy).then_some(Message::AgeGate(Event::ConfirmAge)),
+                )
+            } else {
+                action(
+                    theme,
+                    tr("Continue"),
+                    Kind::Primary,
+                    Some(Message::AgeGate(Event::Continue)),
+                )
+            },
         ]
         .spacing(12),
     ]
     .spacing(16)
     .max_width(WIDTH)
     .align_x(Alignment::Center);
+    // Once asked, where the check goes on.
+    if age && ctx.state.security.age_check_open {
+        body = body.push(
+        text(tr(
+            "Discord's age check opened in your browser. Your age group changes once it's done.",
+        ))
+        .size(14)
+        .color(theme.muted)
+        .align_x(Alignment::Center)
+        );
+    }
     Some(container(body).center(Length::Fill).into())
 }

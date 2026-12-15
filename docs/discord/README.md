@@ -242,8 +242,12 @@ page changes.
 - **Age group.** Confirm Age or Update Age asks `POST
   /age-verification/verify` for its partner's page
   (`verification_webview_url`), which opens in the browser
-  (`Effect::OpenPage`). Removing an age Discord assigned has no
-  documented endpoint, so it isn't offered.
+  (`Effect::OpenPage`); the window coming back to the front reads the
+  account again, so the age group shows as the check left it. An
+  age-restricted channel's gate offers the same check to an account
+  Discord doesn't let in ([servers](servers.md#channels-and-categories)).
+  Removing an age Discord assigned has no documented endpoint, so it
+  isn't offered.
 - **Disabling or deleting the account.** `POST /users/@me/disable` or
   `/users/@me/delete` with the password, after Discord's 2FA prompt when
   it asks; Discord ends every login, and BACKCORD signs out. An account
