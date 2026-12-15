@@ -9,7 +9,7 @@
 //! a gift has none. The core reads both (`AppState::inventory`) as their
 //! page shows. Nothing is bought here.
 
-use backcord_core::application::{BoostNotice, BoostQuestion, InventoryInput};
+use backcord_core::application::{BoostNotice, BoostQuestion, InventoryInput, NitroSquad};
 use backcord_core::chat::{BoostSlot, Gift, GiftLink};
 use iced::{
     Alignment, Element, Length,
@@ -130,6 +130,40 @@ impl<'a> Page<'a> {
         loading.then(|| form::note(theme, tr("Loading...")))
     }
 
+    /// The account's Nitro, as READY says it: its plan, and whether it
+    /// comes from a Nitro Squad, as its owner or a member. Read only: the
+    /// squad's members and invites have no documented endpoint, and
+    /// Discord ends Nitro Squads after December 2026.
+    fn nitro_card(&self) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let tr = backcord_iced_kit::i18n::tr;
+        let app = self.cx.app;
+        let plan = match app.premium_type() {
+            1 => tr("Nitro Classic"),
+            2 => tr("Nitro"),
+            3 => tr("Nitro Basic"),
+            _ => tr("No Nitro"),
+        };
+        let mut words = column![
+            text(tr("YOUR PLAN")).size(12).font(BOLD).color(theme.muted),
+            text(plan).size(16).color(theme.text),
+        ]
+        .spacing(2);
+        let squad = match app.nitro_squad() {
+            Some(NitroSquad::Owner) => Some(tr(
+                "From your Nitro Squad, which you pay for and share with up to 5 friends. Discord's app manages its members and invites.",
+            )),
+            Some(NitroSquad::Member) => Some(tr(
+                "From a Nitro Squad you are in: its owner's plan gives you Nitro, without Boosts. Discord's app manages the squad.",
+            )),
+            None => None,
+        };
+        if let Some(squad) = squad {
+            words = words.push(text(squad).size(14).color(theme.muted));
+        }
+        form::card(theme, words)
+    }
+
     pub(in crate::settings) fn server_boost_page(self) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let tr = backcord_iced_kit::i18n::tr;
@@ -146,6 +180,7 @@ impl<'a> Page<'a> {
                 "Boosting a server unlocks perks for everyone in that server. You can manage your Boosts here (add, subtract, cancel — just beware the 7 day cooldown).",
             ),
         ));
+        parts.push(self.nitro_card());
         if let Some(notice) = &shown.notice {
             let words = match notice {
                 BoostNotice::Boosted(name) if name.is_empty() => {

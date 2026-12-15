@@ -24,6 +24,7 @@ fn linked(verified: bool) -> Application {
         has_email: true,
         nsfw_allowed: false,
         nsfw_commands_in_dms: false,
+        premium_group: 0,
         reaction_notifications: 0,
         convert_emoticons: true,
         email_verified: verified,
@@ -600,6 +601,25 @@ fn the_age_check_starts_from_a_gated_channel_and_is_read_again_on_return() {
     snapshot.account.as_mut().unwrap().nsfw_allowed = true;
     app.apply(discord_event(snapshot));
     assert!(!app.age_gated("discord:10:13"));
+}
+
+/// The Server Boost page's plan card says whether the account's Nitro
+/// comes from a Nitro Squad, as READY's premium state gives it.
+#[test]
+fn a_nitro_squad_is_told_from_the_account() {
+    use crate::application::NitroSquad;
+    let mut app = linked(true);
+    assert_eq!(app.nitro_squad(), None);
+    for (role, squad) in [(1, NitroSquad::Owner), (2, NitroSquad::Member)] {
+        let mut snapshot =
+            backcord_discord::service::Snapshot::clone(app.discord.as_ref().unwrap());
+        let account = snapshot.account.as_mut().unwrap();
+        account.premium_type = 2;
+        account.premium_group = role;
+        app.apply(discord_event(snapshot));
+        assert_eq!(app.nitro_squad(), Some(squad));
+        assert_eq!(app.premium_type(), 2);
+    }
 }
 
 #[test]

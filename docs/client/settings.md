@@ -486,8 +486,10 @@ Something went wrong... with Retry when the read fails, and for an account
 with no Discord only "Link a Discord account to see this page." The
 preview has its own boosts and gifts, and says it can't change them.
 
-- Server Boost: Discord's words on boosting and its 7-day cooldown, what
-  the last change did (in the live colour); the unused boosts under "You
+- Server Boost: Discord's words on boosting and its 7-day cooldown; a
+  Your Plan card with the account's Nitro (Nitro, Nitro Basic, Nitro
+  Classic or No Nitro) and, when it comes from a Nitro Squad, whether as
+  its owner or a member; what the last change did (in the live colour); the unused boosts under "You
   have N unused Boosts", each with Select a Server; then Active Boosts,
   each card the server's icon and name (Unknown Server for one this
   account isn't in), Since its day, Cooldown until a day with Discord's

@@ -116,8 +116,10 @@ pub(super) struct Tracker {
     /// This gateway session, from READY; a voice state of this account with
     /// another is on another client.
     pub(super) session: Option<String>,
-    /// This account's Nitro, as [`Account::premium_type`].
+    /// This account's Nitro, as [`Account::premium_type`], and its place
+    /// in a Nitro Squad, as [`Account::premium_group`].
     premium: u8,
+    premium_group: u8,
     /// Whether this account has two-factor authentication on.
     mfa: bool,
     /// Whether it has an email address, as [`Account::has_email`], and
@@ -262,6 +264,24 @@ fn start_time(value: &Value) -> Option<u64> {
 }
 
 /// A user's Nitro from their user object, as [`Account::premium_type`].
+/// Discord's premium source for Nitro that comes from a premium
+/// subscription group, a Nitro Squad.
+const SUBSCRIPTION_GROUP: u64 = 4;
+
+/// The account's place in a Nitro Squad, as READY's `premium_state` gives
+/// it: its group role when its Nitro comes from a group, else 0. See
+/// https://docs.discord.food/resources/user#premium-state-structure.
+fn premium_group(user: &Value) -> u8 {
+    let state = &user["premium_state"];
+    if state["premium_source"].as_u64() != Some(SUBSCRIPTION_GROUP) {
+        return 0;
+    }
+    state["premium_subscription_group_role"]
+        .as_u64()
+        .and_then(|role| u8::try_from(role).ok())
+        .unwrap_or_default()
+}
+
 fn premium_type(user: &Value) -> u8 {
     user["premium_type"]
         .as_u64()
@@ -381,6 +401,7 @@ impl Tracker {
             me,
             session: ready["session_id"].as_str().map(str::to_owned),
             premium: premium_type(&ready["user"]),
+            premium_group: premium_group(&ready["user"]),
             mfa: ready["user"]["mfa_enabled"].as_bool().unwrap_or_default(),
             email: ready["user"]["email"].is_string(),
             email_verified: ready["user"]["verified"].as_bool().unwrap_or_default(),
@@ -2795,6 +2816,7 @@ impl Tracker {
                 decoration: names.decoration(None, &self.me),
                 nameplate: names.nameplate(None, &self.me),
                 premium_type: self.premium,
+                premium_group: self.premium_group,
                 mfa_enabled: self.mfa,
                 has_email: self.email,
                 email_verified: self.email_verified,
@@ -2850,6 +2872,21 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// READY's `premium_state` says the account's place in a Nitro Squad
+    /// only when its Nitro comes from one.
+    #[test]
+    fn a_nitro_squad_is_read_from_the_premium_state() {
+        let user = |state| json!({"id": "1", "premium_type": 2, "premium_state": state});
+        let owner = user(json!({"premium_source": 4, "premium_subscription_type": 4,
+                                "premium_subscription_group_role": 1}));
+        assert_eq!(premium_group(&owner), crate::service::SQUAD_OWNER);
+        let member = user(json!({"premium_source": 4, "premium_subscription_group_role": 2}));
+        assert_eq!(premium_group(&member), crate::service::SQUAD_MEMBER);
+        let own = user(json!({"premium_source": 1, "premium_subscription_group_role": 1}));
+        assert_eq!(premium_group(&own), 0, "its own subscription");
+        assert_eq!(premium_group(&json!({"id": "1"})), 0);
+    }
 
     /// A stage's live stage comes and goes with STAGE_INSTANCE_CREATE,
     /// _UPDATE and _DELETE, READY's `stage_instances` first; its voice

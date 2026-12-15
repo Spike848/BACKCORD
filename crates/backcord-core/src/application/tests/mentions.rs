@@ -132,6 +132,7 @@ fn discord_mentions_search_the_server_and_name_roles() {
             has_email: true,
             nsfw_allowed: false,
             nsfw_commands_in_dms: false,
+            premium_group: 0,
             reaction_notifications: 0,
             convert_emoticons: true,
             email_verified: false,

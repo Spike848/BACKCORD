@@ -2164,6 +2164,8 @@ fn server_boost_and_gift_inventory_show_what_was_bought() {
     open(&mut app, Section::Extras);
     assert!(shows(&app, "Billing Settings"));
     open(&mut app, Section::ServerBoost);
+    assert!(shows(&app, "YOUR PLAN"));
+    assert!(shows(&app, "No Nitro"), "the preview's account has none");
     assert!(shows(&app, "Active Boosts"));
     assert!(shows(&app, "You have 1 unused Boost"));
     assert!(shows(&app, "Looks like this Boost could use a new home!"));

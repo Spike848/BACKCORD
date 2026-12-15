@@ -107,6 +107,12 @@ pub struct VoiceMember {
     pub color: Option<u32>,
 }
 
+/// [`Account::premium_group`] of the account that pays for its Nitro
+/// Squad, and of one its plan gives Nitro to: Discord's premium
+/// subscription group roles.
+pub const SQUAD_OWNER: u8 = 1;
+pub const SQUAD_MEMBER: u8 = 2;
+
 /// The linked account, as Discord shows it outside any server.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Account {
@@ -125,6 +131,12 @@ pub struct Account {
     /// Its Nitro: 0 none, 1 Nitro Classic, 2 Nitro, 3 Nitro Basic; see
     /// [`crate::api::upload_limit`].
     pub premium_type: u8,
+    /// Its place in a Nitro Squad, Discord's group plan, as READY's
+    /// `premium_state` gives it when its Nitro comes from one
+    /// (`premium_source` 4): [`SQUAD_OWNER`], who pays for it, or
+    /// [`SQUAD_MEMBER`]; 0 when it isn't in one.
+    #[serde(default)]
+    pub premium_group: u8,
     /// It has two-factor authentication on, which a server owner needs to
     /// change whether moderators do.
     #[serde(default)]

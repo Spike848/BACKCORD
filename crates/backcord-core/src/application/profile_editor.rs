@@ -415,6 +415,15 @@ fn colour_text(accent: Option<u32>) -> String {
         .unwrap_or_default()
 }
 
+/// An account's place in a Nitro Squad, Discord's group plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NitroSquad {
+    /// It pays for the squad.
+    Owner,
+    /// The owner's plan gives it Nitro.
+    Member,
+}
+
 impl Application {
     /// Opens the editor of this account's main profile, as Edit Profile
     /// does, and asks Discord for it.
@@ -472,7 +481,7 @@ impl Application {
     }
 
     /// This account's Nitro, as `premium_type` gives it: 0 for none.
-    fn premium_type(&self) -> u8 {
+    pub fn premium_type(&self) -> u8 {
         #[cfg(feature = "discord")]
         if let Some(account) = self
             .discord
@@ -482,6 +491,25 @@ impl Application {
             return account.premium_type;
         }
         0
+    }
+
+    /// This account's place in a Nitro Squad, as READY gives it, if its
+    /// Nitro comes from one.
+    pub fn nitro_squad(&self) -> Option<NitroSquad> {
+        #[cfg(feature = "discord")]
+        if let Some(account) = self
+            .discord
+            .as_ref()
+            .and_then(|snapshot| snapshot.account.as_ref())
+        {
+            use backcord_discord::service::{SQUAD_MEMBER, SQUAD_OWNER};
+            return match account.premium_group {
+                SQUAD_OWNER => Some(NitroSquad::Owner),
+                SQUAD_MEMBER => Some(NitroSquad::Member),
+                _ => None,
+            };
+        }
+        None
     }
 
     /// Opens the editor's wishlist tab: asks Discord the first time, and again

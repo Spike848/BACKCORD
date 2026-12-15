@@ -334,6 +334,14 @@ Boost and Gift Inventory (`backcord-discord/src/inventory.rs`,
 read as its page shows (or with Retry), only for a Discord account.
 Nothing is bought here.
 
+- **Your plan.** READY's `user.premium_type` gives the Nitro, and its
+  `premium_state` whether it comes from a Nitro Squad, Discord's group
+  plan (`premium_source` 4), with `premium_subscription_group_role` 1
+  for the owner who pays, 2 for a member (`Account::premium_group`).
+  Only that is shown: the squad's members, invites and leaving have
+  endpoints only in Discord's client code (`/users/@me/premium-group/
+  membership`, `/invites`), undocumented, and Discord ends Nitro Squads
+  after December 2026, so BACKCORD doesn't call them.
 - **Server Boost.** `GET /users/@me/guilds/premium/subscription-slots`:
   each slot of the account's subscription, with the server its
   `premium_guild_subscription` boosts (none, or one that `ended`, is an

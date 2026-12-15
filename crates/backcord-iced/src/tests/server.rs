@@ -673,6 +673,7 @@ fn an_age_restricted_channel_asks_an_unconfirmed_account_to_confirm_its_age() {
         has_email: true,
         nsfw_allowed: false,
         nsfw_commands_in_dms: false,
+        premium_group: 0,
         reaction_notifications: 0,
         convert_emoticons: true,
         email_verified: true,

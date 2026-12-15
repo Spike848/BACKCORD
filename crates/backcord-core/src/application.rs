@@ -190,8 +190,8 @@ pub use polls::{
     ANSWER_LIMIT, DraftAnswer, POLL_ANSWERS, POLL_HOURS, PollDraft, PollEdit, QUESTION_LIMIT,
 };
 pub use profile_editor::{
-    BIO_LIMIT, NAME_LIMIT, NotAColour, PRONOUNS_LIMIT, PictureEdit, ProfileEditor, ProfileText,
-    parse_colour,
+    BIO_LIMIT, NAME_LIMIT, NitroSquad, NotAColour, PRONOUNS_LIMIT, PictureEdit, ProfileEditor,
+    ProfileText, parse_colour,
 };
 pub use questify::{
     QuestGroup, Questify, REWARD_KINDS, Subsort, TASK_KINDS, TOLD_COMPLETED, TOLD_EXCLUDED,
