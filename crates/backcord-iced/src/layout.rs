@@ -1677,6 +1677,9 @@ pub struct Voice {
     /// button: lines and frames a second, 0 (the default) for none.
     pub receive_height: u32,
     pub receive_fps: u32,
+    /// Upscale's Sharpness, in percent of RCAS's most;
+    /// `upscale::DEFAULT_SHARPNESS` unless set.
+    pub upscale_sharpness: Option<u8>,
     /// Room mode's places, by Discord user id (left -1 to right 1, front -1
     /// to back 1), and its reverb, 0 to 100.
     pub room_places: std::collections::BTreeMap<String, (f32, f32)>,
@@ -1799,6 +1802,10 @@ impl Voice {
         };
         backcord_core::volume::set_microphone(gain(self.microphone_volume));
         backcord_core::volume::set_speakers(gain(self.speaker_volume));
+        crate::upscale::set_sharpness(
+            self.upscale_sharpness
+                .unwrap_or(crate::upscale::DEFAULT_SHARPNESS),
+        );
         backcord_core::volume::set_voice_limit(f32::from(self.voice_limit.unwrap_or(0)));
         backcord_core::volume::set_voice_compressor(self.voice_compressor);
         backcord_core::volume::set_voice_compressor_preset(

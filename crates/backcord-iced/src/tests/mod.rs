@@ -655,6 +655,7 @@ mod threads;
 mod timeline;
 mod translate;
 mod tts_panel;
+mod upscale;
 mod vc_tools;
 mod widgets;
 mod writing;

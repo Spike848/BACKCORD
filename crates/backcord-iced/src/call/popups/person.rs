@@ -30,6 +30,8 @@ pub struct Volumes {
     /// Their voice's pitch on its slider: [`PITCH_OFF`] is as it comes,
     /// each step a semitone up or down.
     pub pitch: u32,
+    /// Upscale's Sharpness, in percent, while the menu offers Upscale.
+    pub sharpness: Option<u32>,
 }
 
 /// The pitch slider's middle, which leaves the voice as it comes; it goes
@@ -55,6 +57,20 @@ pub(in crate::call) fn person_pitch(app: &mut App, value: u32, done: bool) {
             kept.insert(person, semitones);
         }
         crate::layout::store(app.client.root(), "pitches", &*kept);
+    }
+}
+
+/// Upscale's Sharpness from a menu's slider, in percent: every upscaled
+/// picture follows it as it's dragged; the drag's last is kept.
+pub(in crate::call) fn sharpness(app: &mut App, value: u32, done: bool) {
+    let value = value.min(100) as u8;
+    if let Some(volumes) = app.win.menu.as_mut().and_then(|menu| menu.volumes.as_mut()) {
+        volumes.sharpness = Some(u32::from(value));
+    }
+    crate::upscale::set_sharpness(value);
+    if done {
+        app.layout.voice.upscale_sharpness = Some(value);
+        crate::layout::store(app.client.root(), "upscale_sharpness", value);
     }
 }
 
@@ -136,6 +152,8 @@ pub(in crate::call) fn open_voice_menu(
         stream: slider(backcord_core::volume::Kind::Stream),
         only_stream: false,
         pitch: (backcord_core::volume::pitch(&person) + PITCH_OFF as f32).round() as u32,
+        sharpness: (app.video.has(&tile) || app.video.has(&format!("stream:{tile}")))
+            .then(|| u32::from(crate::upscale::sharpness())),
     });
     let core = &app.client.app;
     // In the core's order, unlike the person menu's.
@@ -545,6 +563,23 @@ pub fn volumes_view<'a>(ctx: crate::ctx::Ctx<'a>, volumes: &'a Volumes) -> Eleme
             true,
             volumes.stream,
         ));
+    }
+    // How strongly Upscale sharpens their camera and stream, and every
+    // other upscaled.
+    if let Some(sharpness) = volumes.sharpness {
+        panel = panel.push(
+            controls::slider(
+                backcord_iced_kit::i18n::tr("Sharpness"),
+                sharpness,
+                100,
+                |value| Message::Call(Event::Sharpness(value, false)),
+            )
+            .step(1)
+            .mark(false)
+            .shown(format!("{sharpness}%"))
+            .on_release(Message::Call(Event::Sharpness(sharpness, true)))
+            .view(theme),
+        );
     }
     panel.into()
 }

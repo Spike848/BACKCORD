@@ -424,6 +424,9 @@ pub enum Event {
     /// Someone's voice's pitch in their menu, on its slider, and whether
     /// it's the drag's last.
     Pitch(u32, bool),
+    /// Upscale's Sharpness on a menu's slider, and whether it's the drag's
+    /// last.
+    Sharpness(u32, bool),
     /// Someone in a call right clicked, by the call's room and their id,
     /// where in the window.
     Person(String, String, Point),
@@ -870,6 +873,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Pitch(value, done) => {
             crate::call::popups::person::person_pitch(app, value, done);
+            return Task::none();
+        }
+        Event::Sharpness(value, done) => {
+            crate::call::popups::person::sharpness(app, value, done);
             return Task::none();
         }
         Event::LocalMute(user, muted) => {
@@ -1443,6 +1450,7 @@ fn open_stream_menu(app: &mut App, user: String) -> Task<Message> {
             stream,
             only_stream: true,
             pitch: crate::call::popups::person::PITCH_OFF,
+            sharpness: Some(u32::from(crate::upscale::sharpness())),
         }),
         ..Menu::new(app.pressed.get(), rows).width(crate::menus::FIELD_WIDTH)
     });

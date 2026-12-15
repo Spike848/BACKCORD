@@ -255,6 +255,7 @@ mod timeline;
 mod typing;
 mod updates;
 mod uploads;
+mod upscale;
 mod vc_tools;
 mod video;
 mod voice_note;

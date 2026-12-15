@@ -1457,7 +1457,7 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             } else {
                 app.call.upscaled.remove(&row.key);
             }
-            crate::video::keep_upscaled(&app.call.upscaled);
+            crate::upscale::keep_upscaled(&app.call.upscaled);
             app.dirty = true;
             focus
         }

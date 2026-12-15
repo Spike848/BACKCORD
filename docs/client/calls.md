@@ -392,12 +392,31 @@ sight when people leave keep their frames.
 Upscale, ticked in a watched stream's right-click menu (Upscale) or in
 someone's voice menu while their camera or stream shows (Upscale Camera,
 Upscale Stream), is kept by the video's key for the run
-(`Call::upscaled`). While a frame of an upscaled source is drawn larger
-than it came, `video::upscaled` makes it at the size drawn, at most
-2560 by 1440, with libyuv's filter (bilinear growing) and sharpens it with
-an unsharp mask over each pixel's 3 by 3 neighbourhood, on the processor's
-threads in bands; it's drawn one to one, with either renderer. Each frame
-is made once; a source no longer upscaled lets its picture go.
+(`Call::upscaled`), wherever the video shows: its tile on the stage, full
+screen, the call's corner and its Pop Out window all draw through
+`stage::frame_with`. While it's upscaled the core makes its frames no
+larger than they come (`Feed::grow` off), so the picture is grown from
+the frame as it was sent, not from one already stretched. Both menus have
+a Sharpness slider over their rows (Nitidezza, 75% unless moved), one for
+every upscaled video, followed as it's dragged and kept once let go
+(`upscale_sharpness`; `upscale::set_sharpness`).
+
+On the GPU (`upscale::gpu`) the frame is drawn by a wgpu primitive
+through AMD FidelityFX Super Resolution 1.0 (`upscale/fsr.wgsl`): drawn
+larger than it comes, it's uploaded as it is, smoothed by a 3 by 3
+bilateral pass that takes out a compressed frame's blocks and keeps its
+edges, grown to the size drawn by EASU, which follows the local edge, and
+sharpened by RCAS as it's drawn, cut round at a glowing tile's corners
+and faded with the picture. Drawn at its size or smaller, RCAS alone
+sharpens it. Each source keeps its textures for the size it's drawn at
+until it hasn't been drawn for two seconds; uploads and the passes run
+once per frame, RCAS at each redraw. On the CPU (`upscale::cpu`) it's cheaper:
+sharpened at its own size by an unsharp mask kept within each pixel's 3
+by 3 neighbourhood, so it draws no halo, and, drawn larger, grown to the
+size drawn, at most 2560 by 1440, by Lanczos 3 kept between each
+sample's two nearest so edges don't ring, on the processor's threads in
+bands, in the window's BGRA; it's drawn one to one, each frame made once.
+The log says once which passes are in use. A source no longer upscaled lets its picture go.
 
 ## Clips
 

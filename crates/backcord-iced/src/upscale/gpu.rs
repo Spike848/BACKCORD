@@ -1,0 +1,470 @@
+//! Upscale on the GPU: a frame drawn through `fsr.wgsl`'s passes as a
+//! primitive of iced's wgpu renderer. Each source keeps its textures for
+//! the size it's drawn at: the frame as it comes, uploaded once per frame,
+//! and while it's grown, the frame deblocked and EASU's picture, made once
+//! per frame too. RCAS runs as it's drawn, so the Sharpness slider and the
+//! fade cost no pass of their own.
+
+use std::{
+    collections::HashMap,
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
+
+use iced::{Rectangle, advanced::image as raster, wgpu, widget::shader};
+
+use super::{Pass, chain};
+
+/// The passes, in WGSL: AMD FidelityFX Super Resolution 1.0's EASU and
+/// RCAS, and the deblocking before them.
+pub const SHADER: &str = include_str!("fsr.wgsl");
+
+/// The largest side EASU's picture is made at; a picture drawn larger (a
+/// zoomed one) is made at this and stretched as it's drawn.
+const MOST_SIDE: u32 = 4096;
+
+/// How long a source's textures stay once it's no longer drawn.
+const KEPT: Duration = Duration::from_secs(2);
+
+/// How recently another window must have drawn a source at another size
+/// for its textures there to stay as it's drawn at a new one.
+const SHARED: Duration = Duration::from_millis(250);
+
+/// A frame of an upscaled source, as the GPU draws it.
+pub struct Upscaled {
+    key: String,
+    frame: raster::Id,
+    pixels: bytes::Bytes,
+    size: (u32, u32),
+    /// The whole picture, in the app's units: past the area drawn while
+    /// it's zoomed or cropped.
+    picture: Rectangle,
+    /// The tile it's cut round at, and the corners' radius, in the app's
+    /// units.
+    tile: Rectangle,
+    radius: f32,
+    opacity: f32,
+    /// RCAS's, 0 to 1: the Sharpness slider's as it's made.
+    pub(super) sharpness: f32,
+    /// The picture's size in the window's pixels, as `prepare` found it:
+    /// its textures' key.
+    target: OnceLock<(u32, u32)>,
+}
+
+impl std::fmt::Debug for Upscaled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Upscaled")
+            .field("key", &self.key)
+            .field("size", &self.size)
+            .field("picture", &self.picture)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Upscaled {
+    /// The frame `handle` of the source `key`, `size` pixels, drawn
+    /// over `picture`, cut round at `tile`'s corners of `radius`.
+    /// None for a handle that isn't pixels.
+    pub fn new(
+        key: &str,
+        handle: &raster::Handle,
+        size: (u32, u32),
+        picture: Rectangle,
+        (tile, radius): (Rectangle, f32),
+        opacity: f32,
+    ) -> Option<Self> {
+        let raster::Handle::Rgba { id, pixels, .. } = handle else {
+            return None;
+        };
+        Some(Self {
+            key: key.to_owned(),
+            frame: *id,
+            pixels: pixels.clone(),
+            size,
+            picture,
+            tile,
+            radius,
+            opacity,
+            sharpness: super::amount(),
+            target: OnceLock::new(),
+        })
+    }
+}
+
+/// The size of EASU's picture for a picture drawn over `target` pixels:
+/// that, or within `most` on its longer side, keeping its shape.
+fn easu_size(target: (u32, u32), most: u32) -> (u32, u32) {
+    let longer = target.0.max(target.1).max(1);
+    if longer <= most {
+        return target;
+    }
+    let shrink = f64::from(most) / f64::from(longer);
+    (
+        ((f64::from(target.0) * shrink).round() as u32).max(1),
+        ((f64::from(target.1) * shrink).round() as u32).max(1),
+    )
+}
+
+impl shader::Primitive for Upscaled {
+    type Pipeline = Pipeline;
+
+    fn prepare(
+        &self,
+        pipeline: &mut Pipeline,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        _bounds: &Rectangle,
+        viewport: &shader::Viewport,
+    ) {
+        let scale = viewport.scale_factor();
+        let pixels = |value: f32| (value * scale).round().max(1.0) as u32;
+        let target = (pixels(self.picture.width), pixels(self.picture.height));
+        self.target.get_or_init(|| target);
+        let passes = chain(self.size, target, true);
+        super::log_chain(passes, true);
+        let big = easu_size(target, pipeline.most);
+        let grown = (passes.contains(&Pass::Easu) && (big.0 > self.size.0 || big.1 > self.size.1))
+            .then_some(big);
+        let key = (self.key.clone(), target);
+        let fits = pipeline
+            .slots
+            .get(&key)
+            .is_some_and(|slot| slot.from == self.size && slot.grown == grown);
+        if !fits {
+            // The source's textures at other sizes go unless another window
+            // drew them just now: a picture zoomed by the wheel, or a tile
+            // resized, doesn't keep one set per size it passed through.
+            let now = Instant::now();
+            pipeline.slots.retain(|(key, _), slot| {
+                *key != self.key || now.saturating_duration_since(slot.used) < SHARED
+            });
+            let slot = Slot::new(device, pipeline, self.size, grown);
+            pipeline.slots.insert(key.clone(), slot);
+        }
+        let Some(slot) = pipeline.slots.get_mut(&key) else {
+            return;
+        };
+        slot.used = Instant::now();
+        let (width, height) = self.size;
+        let length = width as usize * height as usize * 4;
+        if slot.frame != Some(self.frame) && self.pixels.len() >= length {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &slot.source,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &self.pixels[..length],
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(width * 4),
+                    rows_per_image: Some(height),
+                },
+                wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+            );
+            slot.frame = Some(self.frame);
+            slot.made = false;
+        }
+        let uniforms: [f32; 16] = [
+            self.picture.x * scale,
+            self.picture.y * scale,
+            self.picture.width * scale,
+            self.picture.height * scale,
+            self.tile.x * scale,
+            self.tile.y * scale,
+            self.tile.width * scale,
+            self.tile.height * scale,
+            self.radius * scale,
+            self.opacity,
+            self.sharpness,
+            f32::from(u8::from(grown.is_some())),
+            big.0 as f32,
+            big.1 as f32,
+            0.0,
+            0.0,
+        ];
+        let bytes: Vec<u8> = uniforms
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect();
+        queue.write_buffer(&slot.uniforms, 0, &bytes);
+        // Grown: deblocked and grown once per frame, ahead of the window's
+        // own passes, which RCAS then draws from.
+        if let Some(passes) = slot.passes.as_ref().filter(|_| !slot.made) {
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("upscale"),
+            });
+            for (pipeline, target, bind) in [
+                (&pipeline.deblock, &passes.clean, &passes.deblock),
+                (&pipeline.easu, &passes.big, &passes.easu),
+            ] {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("upscale pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: target,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, bind, &[]);
+                pass.draw(0..3, 0..1);
+            }
+            queue.submit([encoder.finish()]);
+            slot.made = true;
+        }
+    }
+
+    fn draw(&self, pipeline: &Pipeline, pass: &mut wgpu::RenderPass<'_>) -> bool {
+        let Some(slot) = self
+            .target
+            .get()
+            .and_then(|target| pipeline.slots.get(&(self.key.clone(), *target)))
+        else {
+            return true;
+        };
+        if slot.frame.is_none() {
+            return true;
+        }
+        pass.set_pipeline(&pipeline.present);
+        pass.set_bind_group(0, &slot.present, &[]);
+        pass.draw(0..3, 0..1);
+        true
+    }
+}
+
+/// A source's textures at a size it's drawn at.
+struct Slot {
+    from: (u32, u32),
+    grown: Option<(u32, u32)>,
+    /// The frame in `source`, and whether `passes` have made it.
+    frame: Option<raster::Id>,
+    made: bool,
+    source: wgpu::Texture,
+    uniforms: wgpu::Buffer,
+    passes: Option<Grown>,
+    /// RCAS's, reading EASU's picture while grown, else the frame.
+    present: wgpu::BindGroup,
+    used: Instant,
+}
+
+/// The textures a grown frame passes through.
+struct Grown {
+    clean: wgpu::TextureView,
+    big: wgpu::TextureView,
+    deblock: wgpu::BindGroup,
+    easu: wgpu::BindGroup,
+}
+
+impl Slot {
+    fn new(
+        device: &wgpu::Device,
+        pipeline: &Pipeline,
+        from: (u32, u32),
+        grown: Option<(u32, u32)>,
+    ) -> Self {
+        let texture = |label, (width, height): (u32, u32), usage| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: width.max(1),
+                    height: height.max(1),
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | usage,
+                view_formats: &[],
+            })
+        };
+        let source = texture("upscale frame", from, wgpu::TextureUsages::COPY_DST);
+        let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("upscale uniforms"),
+            size: 64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind = |view: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("upscale bind group"),
+                layout: &pipeline.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniforms.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&pipeline.sampler),
+                    },
+                ],
+            })
+        };
+        let source_view = source.create_view(&wgpu::TextureViewDescriptor::default());
+        let passes = grown.map(|big| {
+            let drawn = wgpu::TextureUsages::RENDER_ATTACHMENT;
+            let clean = texture("upscale deblocked", from, drawn)
+                .create_view(&wgpu::TextureViewDescriptor::default());
+            let big = texture("upscale grown", big, drawn)
+                .create_view(&wgpu::TextureViewDescriptor::default());
+            Grown {
+                deblock: bind(&source_view),
+                easu: bind(&clean),
+                clean,
+                big,
+            }
+        });
+        let present = bind(passes.as_ref().map_or(&source_view, |passes| &passes.big));
+        Self {
+            from,
+            grown,
+            frame: None,
+            made: false,
+            source,
+            uniforms,
+            passes,
+            present,
+            used: Instant::now(),
+        }
+    }
+}
+
+/// The passes' pipelines, made once, and each source's textures by the
+/// size it's drawn at.
+pub struct Pipeline {
+    layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    deblock: wgpu::RenderPipeline,
+    easu: wgpu::RenderPipeline,
+    present: wgpu::RenderPipeline,
+    most: u32,
+    slots: HashMap<(String, (u32, u32)), Slot>,
+}
+
+impl shader::Pipeline for Pipeline {
+    fn new(device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("upscale"),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("upscale layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(64),
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("upscale sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("upscale pipeline layout"),
+            bind_group_layouts: &[&layout],
+            push_constant_ranges: &[],
+        });
+        let pipeline = |entry: &str, format, blend| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs"),
+                    buffers: &[],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some(entry),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            })
+        };
+        let own = wgpu::TextureFormat::Rgba8Unorm;
+        Self {
+            deblock: pipeline("deblock", own, None),
+            easu: pipeline("easu", own, None),
+            present: pipeline(
+                "present",
+                format,
+                Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            ),
+            most: device.limits().max_texture_dimension_2d.min(MOST_SIDE),
+            layout,
+            sampler,
+            slots: HashMap::new(),
+        }
+    }
+
+    fn trim(&mut self) {
+        let now = Instant::now();
+        self.slots
+            .retain(|_, slot| now.saturating_duration_since(slot.used) < KEPT);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_huge_picture_is_grown_within_the_largest_side() {
+        assert_eq!(easu_size((2560, 1440), 4096), (2560, 1440));
+        assert_eq!(easu_size((8192, 4608), 4096), (4096, 2304));
+        assert_eq!(easu_size((1000, 9000), 4096), (455, 4096));
+    }
+}

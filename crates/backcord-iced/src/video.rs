@@ -230,28 +230,7 @@ pub fn install() {
 mod yuv {
     use std::ffi::c_int;
 
-    /// libyuv's `FilterMode`: averages every pixel a smaller picture
-    /// covers, and is bilinear for a larger one.
-    pub const BOX: c_int = 3;
-
     unsafe extern "C" {
-        /// Scales a 4-byte-per-pixel picture, writing only `clip` of the
-        /// scaled one; channel order passes through.
-        pub fn ARGBScaleClip(
-            source: *const u8,
-            source_stride: c_int,
-            source_width: c_int,
-            source_height: c_int,
-            target: *mut u8,
-            target_stride: c_int,
-            target_width: c_int,
-            target_height: c_int,
-            clip_x: c_int,
-            clip_y: c_int,
-            clip_width: c_int,
-            clip_height: c_int,
-            filtering: c_int,
-        ) -> c_int;
         /// Swaps the first and third byte of each pixel; may work in place.
         pub fn ABGRToARGB(
             source: *const u8,
@@ -319,140 +298,6 @@ fn draw(draw: &mut iced_tiny_skia::video::Draw<'_>) -> bool {
         );
     }
     true
-}
-
-// ---------------------------------------------------------------------------
-// Upscale
-
-/// The largest picture Upscale makes, in pixels.
-const UPSCALE_MOST: (u32, u32) = (2560, 1440);
-/// How strongly Upscale sharpens, in sixteenths of the difference from a
-/// pixel's neighbourhood.
-const SHARPEN: i32 = 10;
-
-/// An upscaled source's last picture: the frame it was made from, the size
-/// it was made at, and it.
-type Upscaled = (raster::Id, (u32, u32), Handle);
-
-thread_local! {
-    /// Each upscaled source's last picture: the frame it was made from, the
-    /// size it was made at, and it, so each frame is made once.
-    static UPSCALED: std::cell::RefCell<HashMap<String, Upscaled>> = Default::default();
-}
-
-/// `handle`, a frame of `size` from the source `key`, made at `to` (at
-/// most [`UPSCALE_MOST`], keeping its shape) with libyuv's filter, which is
-/// bilinear growing, and sharpened by an unsharp mask, so a low quality
-/// stream or camera shown large looks crisper than the renderer's own
-/// stretch. None when it wouldn't grow, or its pixels can't be read.
-fn upscaled(key: &str, handle: &Handle, size: (u32, u32), to: (u32, u32)) -> Option<Handle> {
-    let Handle::Rgba { id, pixels, .. } = handle else {
-        return None;
-    };
-    let shrink = f64::min(
-        1.0,
-        f64::min(
-            f64::from(UPSCALE_MOST.0) / f64::from(to.0.max(1)),
-            f64::from(UPSCALE_MOST.1) / f64::from(to.1.max(1)),
-        ),
-    );
-    let to = (
-        ((f64::from(to.0) * shrink) as u32).max(1),
-        ((f64::from(to.1) * shrink) as u32).max(1),
-    );
-    let (width, height) = size;
-    if to.0 <= width || to.1 <= height || pixels.len() < width as usize * height as usize * 4 {
-        return None;
-    }
-    if let Some(made) = UPSCALED.with_borrow(|made| {
-        made.get(key)
-            .filter(|(from, at, _)| from == id && *at == to)
-            .map(|(.., made)| made.clone())
-    }) {
-        return Some(made);
-    }
-    let mut grown = vec![0_u8; to.0 as usize * to.1 as usize * 4];
-    // SAFETY: libyuv reads `height` rows of `width` 4-byte pixels from the
-    // frame, which holds at least that many (checked above), and writes the
-    // whole of `grown`, `to.1` rows of `to.0` pixels; they don't overlap.
-    unsafe {
-        yuv::ARGBScaleClip(
-            pixels.as_ptr(),
-            (width * 4) as _,
-            width as _,
-            height as _,
-            grown.as_mut_ptr(),
-            (to.0 * 4) as _,
-            to.0 as _,
-            to.1 as _,
-            0,
-            0,
-            to.0 as _,
-            to.1 as _,
-            yuv::BOX,
-        );
-    }
-    sharpen(&mut grown, to.0 as usize, to.1 as usize, SHARPEN);
-    let made = Handle::from_rgba(to.0, to.1, grown);
-    UPSCALED.with_borrow_mut(|kept| {
-        kept.insert(key.to_owned(), (*id, to, made.clone()));
-    });
-    Some(made)
-}
-
-/// Lets go of the upscaled pictures of sources no longer upscaled.
-pub fn keep_upscaled(upscaled: &std::collections::HashSet<String>) {
-    UPSCALED.with_borrow_mut(|kept| kept.retain(|key, _| upscaled.contains(key)));
-}
-
-/// Sharpens 4-byte pixels, `width` by `height`, with an unsharp mask: each
-/// of the first three bytes moves away from the average of its 3 by 3
-/// neighbourhood by `amount` sixteenths of the difference; the fourth, and
-/// the edge pixels, stay. Rows go to the processor's threads in bands.
-fn sharpen(pixels: &mut [u8], width: usize, height: usize, amount: i32) {
-    if width < 3 || height < 3 || pixels.len() < width * height * 4 {
-        return;
-    }
-    let source = pixels[..width * height * 4].to_vec();
-    let stride = width * 4;
-    let threads = std::thread::available_parallelism()
-        .map_or(1, std::num::NonZero::get)
-        .clamp(1, 8);
-    let band = (height - 2).div_ceil(threads).max(1);
-    let source = &source;
-    std::thread::scope(|scope| {
-        // The rows between the first and last, in bands of `band` rows.
-        let inner = &mut pixels[stride..(height - 1) * stride];
-        for (index, rows) in inner.chunks_mut(band * stride).enumerate() {
-            scope.spawn(move || {
-                let first = 1 + index * band;
-                for (offset, row) in rows.chunks_exact_mut(stride).enumerate() {
-                    let y = first + offset;
-                    let (up, here, down) = (
-                        &source[(y - 1) * stride..y * stride],
-                        &source[y * stride..(y + 1) * stride],
-                        &source[(y + 1) * stride..(y + 2) * stride],
-                    );
-                    for x in 1..width - 1 {
-                        for channel in 0..3 {
-                            let at = x * 4 + channel;
-                            let sum: i32 = [up, here, down]
-                                .iter()
-                                .map(|line| {
-                                    i32::from(line[at - 4])
-                                        + i32::from(line[at])
-                                        + i32::from(line[at + 4])
-                                })
-                                .sum();
-                            let centre = i32::from(here[at]);
-                            let blur = sum / 9;
-                            row[at] = (centre + (centre - blur) * amount / 16).clamp(0, 255) as u8;
-                        }
-                    }
-                }
-            });
-        }
-    });
 }
 
 // ---------------------------------------------------------------------------
@@ -801,8 +646,8 @@ pub struct Video {
     /// A camera's placeholder's ground, which its first picture fades in
     /// over.
     fade: Option<Color>,
-    /// Upscale: drawn larger than it was made, each frame is made at the
-    /// size drawn and sharpened first ([`upscaled`]).
+    /// Upscale: drawn sharper, and larger than it was made with more
+    /// detail than a stretch ([`crate::upscale`]).
     upscale: bool,
     /// The tile has its speaking ring and glow: its corners are cut by
     /// drawing nothing past them, not by painting what's behind over them,
@@ -853,8 +698,9 @@ impl Video {
         self
     }
 
-    /// Upscaled while it's drawn larger than its frames come, as a low
-    /// quality stream or camera in a large tile; see [`upscaled`].
+    /// Upscaled: sharpened, and grown with detail while it's drawn larger
+    /// than its frames come, as a low quality stream or camera in a large
+    /// tile; see [`crate::upscale`].
     pub fn upscale(mut self, upscale: bool) -> Self {
         self.upscale = upscale;
         self
@@ -1106,7 +952,7 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         _cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        use iced::advanced::{Renderer as _, image::Renderer as _};
+        use iced::advanced::Renderer as _;
         let (level, pan) = self.shared.zoom_of(&self.key);
         let tile = layout.bounds();
         // A stream's worker makes its frames at the tile's size, as Discord
@@ -1302,27 +1148,72 @@ impl<M> Widget<M, Theme, Renderer> for Video {
                 );
             }
         }
-        // Upscaled, a frame drawn larger than it came is drawn one to one,
-        // made at its drawn size and sharpened.
         let picture = whole;
         let cut = cut || cropped;
         if cropped && (clip.width < 0.5 || clip.height < 0.5) {
             return;
         }
-        let handle = if self.upscale && scale > 1.0 && !cut {
-            upscaled(
+        // Upscaled on the GPU: drawn through FSR's passes, on a layer of its
+        // own cut at what shows, and round at the tile's corners by the
+        // shader where the tile glows.
+        if self.upscale
+            && crate::renderer::gpu()
+            && let Some(frame) = crate::upscale::gpu::Upscaled::new(
                 &self.key,
                 &handle,
                 size,
-                (drawn_width as u32, drawn_height as u32),
+                picture,
+                round.map_or((picture, 0.0), |radius| (tile, radius)),
+                opacity,
             )
-            .unwrap_or(handle)
+        {
+            use iced_wgpu::primitive::Renderer as _;
+            renderer.start_layer(clip);
+            renderer.draw_primitive(clip, frame);
+            renderer.end_layer();
+        } else {
+            // Zoomed, the picture is cut at its tile; cropped, at its part.
+            let cut = cut.then_some(if cropped { clip } else { shown });
+            self.draw_picture(
+                renderer, handle, size, picture, clip, cut, tile, round, opacity,
+            );
+        }
+        self.draw_corners(renderer, tile, shown, round);
+    }
+}
+
+impl Video {
+    /// The frame drawn as a picture over `picture`, cut at `clip`, on a
+    /// layer cut at `cut` while zoomed or cropped: on the CPU, upscaled
+    /// first (made at its drawn size, or sharpened).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the parts of draw's layout it needs"
+    )]
+    fn draw_picture(
+        &self,
+        renderer: &mut Renderer,
+        handle: Handle,
+        size: (u32, u32),
+        picture: Rectangle,
+        clip: Rectangle,
+        cut: Option<Rectangle>,
+        tile: Rectangle,
+        round: Option<f32>,
+        opacity: f32,
+    ) {
+        use iced::advanced::{Renderer as _, image::Renderer as _};
+        let handle = if self.upscale && cut.is_none() {
+            let drawn = (
+                (picture.width * self.scale).round() as u32,
+                (picture.height * self.scale).round() as u32,
+            );
+            crate::upscale::cpu(&self.key, &handle, size, drawn).unwrap_or(handle)
         } else {
             handle
         };
-        // Zoomed, the picture is cut at its tile.
-        if cut {
-            renderer.start_layer(if cropped { clip } else { shown });
+        if let Some(cut) = cut {
+            renderer.start_layer(cut);
         }
         let image = raster::Image {
             handle,
@@ -1344,9 +1235,21 @@ impl<M> Widget<M, Theme, Renderer> for Video {
             }
             None => renderer.draw_image(image, picture, clip),
         }
-        if cut {
+        if cut.is_some() {
             renderer.end_layer();
         }
+    }
+
+    /// The tile's corners, cut round by drawing what's behind it over them,
+    /// unless the tile glows (`round`), whose picture is cut itself.
+    fn draw_corners(
+        &self,
+        renderer: &mut Renderer,
+        tile: Rectangle,
+        shown: Rectangle,
+        round: Option<f32>,
+    ) {
+        use iced::advanced::{Renderer as _, image::Renderer as _};
         if let Some((radius, behind)) = self.corners.filter(|_| round.is_none()) {
             // No rounder than the renderers draw the tile's own corners
             // and its speaking ring: half its short side at most.
@@ -1441,34 +1344,6 @@ mod frame_tests {
                 );
             }
         }
-    }
-
-    /// Upscale's sharpening leaves a flat picture as it is and deepens an
-    /// edge, the edge pixels and the fourth byte untouched.
-    #[test]
-    fn sharpening_deepens_edges_and_leaves_flat_ground() {
-        let (width, height) = (6, 5);
-        let mut flat = vec![100_u8; width * height * 4];
-        sharpen(&mut flat, width, height, SHARPEN);
-        assert!(flat.iter().all(|byte| *byte == 100));
-        // Dark on the left half, light on the right.
-        let mut edge: Vec<u8> = (0..height)
-            .flat_map(|_| {
-                (0..width).flat_map(|x| {
-                    if x < 3 {
-                        [50, 50, 50, 255]
-                    } else {
-                        [200, 200, 200, 255]
-                    }
-                })
-            })
-            .collect();
-        sharpen(&mut edge, width, height, SHARPEN);
-        let at = |x: usize, y: usize| edge[(y * width + x) * 4];
-        assert!(at(2, 2) < 50, "the dark side darker at the edge");
-        assert!(at(3, 2) > 200, "the light side lighter");
-        assert_eq!(at(0, 2), 50, "the edge pixels stay");
-        assert_eq!(edge[(2 * width + 2) * 4 + 3], 255, "the fourth byte stays");
     }
 
     fn fresh(key: &str, time: Option<u64>) -> Fresh {
