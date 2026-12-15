@@ -386,6 +386,8 @@ pub enum Event {
     Friends,
     Requests,
     Shop,
+    /// Open the App Directory.
+    Apps,
     Browse,
     /// The server's name: its menu, below it.
     Header,
@@ -575,6 +577,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             .client
             .dispatch(Action::OpenDmScreen(DmScreen::Requests)),
         Event::Shop => app.client.dispatch(Action::OpenDmScreen(DmScreen::Shop)),
+        Event::Apps => app.client.dispatch(Action::OpenDmScreen(DmScreen::Apps)),
         Event::Browse => app.client.dispatch(Action::BrowseChannels),
         Event::Header => {
             let Some(server) = app.sidebar.header.server.clone() else {

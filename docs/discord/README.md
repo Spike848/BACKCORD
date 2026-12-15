@@ -15,6 +15,7 @@
 | [Connections and authorized apps](#connections-and-authorized-apps) | Settings' Activities & Authorizations: the connected accounts, each one's choices, unlinking it, linking a new one or a revoked one again in the browser; the authorized apps with what they may do, deauthorizing them | Domain and Mastodon connections, which ask for a domain or a server first; Contact Sync; an app's other authorizations |
 | [Server Boosts and gifts](#server-boosts-and-gifts) | Settings' Billing Settings: where each boost is, moving one to another server or putting an unused one on one, canceling one and keeping it again; the gifts bought with their links, making, copying and revoking links; redeeming a gift code typed by hand | Buying boosts, Nitro or gifts; the cancellation's billing date and its invoice preview; the gift styles |
 | [Shop](shop.md) | The Shop in the DM list: categories, search, filters and sort, cards previewed on one's own avatar or name, prices in money and Orbs, Owned, details, Use Now; buying with a saved payment method at the total and taxes Discord's preview gives, once per Buy, claiming with Orbs, gifting to a friend; bank authentication and adding payment methods in the browser | A check against real Discord; variants past the first; verifying the purchase token |
+| [App Directory](#app-directory) | The DM list's App Directory: Discord's categories, searching apps by name, pages of results with each app's icon, summary and servers, an app's page with its description, screenshots, popular commands and links, Add to Server and Add to My Apps through the OAuth dialog or the app's own install link; the composer's App Launcher of the channel's apps' commands and Activities | A check against real Discord; the directory's collections and featured rows; ratings |
 | [Quests](quests.md) | The rail's Quests page: quests with their art, rewards, tasks, progress and end, All and Claimed, sorting and filters, Accept Quest, Claim Reward with its captcha in the browser and its code, Hide This, the details; video quests watched in BACKCORD's player, counting only what played | Game and stream quests, which Discord counts only from its desktop app; Activity, console and mobile quests; the Quest bar and Orbs shop |
 | [Mirroring](#mirroring-into-matrix) | | Planned and not started |
 
@@ -382,6 +383,33 @@ Nothing is bought here.
 - **Redeem Codes.** A code typed by hand, or a gift link pasted, opens the
   dialog a clicked gift link opens (`Action::OpenGiftCode`), which looks
   it up and redeems it as that does, naming no channel.
+
+## App Directory
+
+The DM list's App Directory row opens Discord's directory of apps
+(`backcord-discord/src/app_directory.rs`, the screen in
+`backcord-iced/src/app_directory.rs`). It asks for the categories once
+(`GET /application-directory-static/categories`) and searches with
+`GET /application-directory-static/search`, its words, its category and
+its page, 24 apps a page; each result shows its icon, name, summary, the
+servers it's in and its categories. An app's page
+(`GET /application-directory-static/applications/{id}`) shows its
+description, screenshots, popular commands and links. Add to Server and
+Add to My Apps go through the same OAuth dialog as a bot's invite link,
+asked for a server install (`integration_type=0`, with the permissions
+the app asks for) or a user install (`integration_type=1`); an app with an
+install link of its own opens that link instead, and one with neither says
+it can't be added from the directory.
+
+The composer's Apps button (`app_launcher.rs`) opens the App Launcher:
+the channel's apps, each with its slash commands, and the Activities
+Discord offers there, searched by name or description. A command chosen
+is written in the composer with its options as pills, as if picked after
+`/`; an Activity starts in the voice call this account is in on the same
+server, and otherwise the launcher says to join a voice channel. Every
+text of the directory and the launcher wraps inside its box, also a name
+with no spaces (`tests/shop.rs`). The fake server's directory and its test
+are `browses_the_app_directory` in `tests/fake_server/account.rs`.
 
 ## Account linking
 

@@ -1670,6 +1670,51 @@ impl Api {
             .map(drop)
     }
 
+    /// The App Directory's categories, as the client lists them; see
+    /// [`crate::app_directory`].
+    pub async fn directory_categories(&self) -> Result<Value> {
+        self.json(self.request(
+            Method::GET,
+            "/application-directory-static/categories?locale=en-US",
+        ))
+        .await
+    }
+
+    /// A page of the App Directory's search, by words, in a category or
+    /// all: `{results: [{type, data}], num_pages, ...}`.
+    pub async fn directory_search(
+        &self,
+        query: &str,
+        category: Option<u64>,
+        page: u32,
+    ) -> Result<Value> {
+        let path = {
+            let mut query_string = url::form_urlencoded::Serializer::new(String::new());
+            query_string
+                .append_pair("query", query)
+                .append_pair("page", &page.max(1).to_string())
+                .append_pair("page_size", &crate::app_directory::PAGE_SIZE.to_string())
+                .append_pair("locale", "en-US");
+            if let Some(category) = category {
+                query_string.append_pair("category_id", &category.to_string());
+            }
+            format!(
+                "/application-directory-static/search?{}",
+                query_string.finish()
+            )
+        };
+        self.json(self.request(Method::GET, &path)).await
+    }
+
+    /// An app's entry in the App Directory, with its install settings.
+    pub async fn directory_application(&self, application: &str) -> Result<Value> {
+        let path = format!(
+            "/application-directory-static/applications/{}?locale=en-US",
+            encode(application)
+        );
+        self.json(self.request(Method::GET, &path)).await
+    }
+
     /// The Activities Discord offers (its shelf), for a server or none:
     /// `{activities: [{application_id, ...}], applications: [{id, name, icon,
     /// description}], ...}`.

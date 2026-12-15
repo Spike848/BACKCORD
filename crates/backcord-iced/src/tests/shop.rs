@@ -513,3 +513,110 @@ fn an_effects_details_play_it_until_they_close() {
     )));
     assert!(!app.pointed.shop_effect.running(), "and stops");
 }
+
+/// A name with no spaces and long Italian-length words, for the screens
+/// whose texts must stay inside.
+const LONG_NAME: &str = "DiceyTheMostExtraordinarilyLongApplicationNameWithoutAnySpaces_1234567890";
+const LONG_WORDS: &str = "Tira i dadi con gli amici e tieni traccia dei punteggi della campagna più lunga che il tuo gruppo abbia mai giocato";
+
+/// What `view` shows, laid out `room` wide, that spills past it.
+fn spilt_in(view: iced::Element<'_, Message>, room: f32, expect: &str) -> Vec<String> {
+    let view: iced::Element<'_, Message> = iced::widget::container(view).width(room).into();
+    let mut ui = Simulator::with_size(
+        iced::Settings::default(),
+        Size::new(room + 200.0, 3000.0),
+        view,
+    );
+    assert!(ui.find(expect).is_ok(), "{expect:?} shows");
+    // An avatar's initial is laid out as wide as its glyph, which the
+    // estimate of a line's width overshoots; it sits inside its circle.
+    spilling(
+        &mut ui,
+        Rectangle::new(iced::Point::ORIGIN, Size::new(room, 3000.0)),
+    )
+    .into_iter()
+    .filter(|found| !found.starts_with("\"D\" at"))
+    .collect()
+}
+
+/// The App Directory's results and an app's page keep their words inside
+/// a narrow column: a name with no spaces, a long description, its
+/// command and its buttons wrap.
+#[test]
+fn the_app_directorys_words_stay_inside_a_narrow_column() {
+    use backcord_core::application::DirectoryInput;
+    let (mut app, _folder) = preview();
+    app.client
+        .dispatch(Action::Navigate(Navigation::DirectMessages));
+    app.client.dispatch(Action::OpenDmScreen(DmScreen::Apps));
+    let _ = app.sync();
+    change(&mut app, |state| {
+        let page = state
+            .app_directory
+            .results
+            .value
+            .as_mut()
+            .expect("the preview's apps");
+        page.apps[0].name = LONG_NAME.into();
+        page.apps[0].summary = LONG_WORDS.into();
+        page.pages = 3;
+    });
+    for room in [300.0, 520.0] {
+        let spilt = spilt_in(crate::app_directory::screen(app.ctx()), room, LONG_NAME);
+        assert!(spilt.is_empty(), "{room}: {spilt:#?}");
+    }
+    app.client
+        .dispatch(Action::AppDirectory(DirectoryInput::Open(Some(
+            "1450000000000000001".into(),
+        ))));
+    change(&mut app, |state| {
+        let (_, page) = state.app_directory.app.as_mut().expect("its page");
+        let found = page.value.as_mut().expect("the preview's page");
+        found.listing.name = LONG_NAME.into();
+        found.description = LONG_WORDS.repeat(3);
+        found.commands[0].name = LONG_NAME.to_lowercase();
+        found.commands[0].description = LONG_WORDS.into();
+    });
+    assert!(shows(&app, "Add to Server") || present_in(&app, "Add to Server"));
+    for room in [300.0, 520.0] {
+        let spilt = spilt_in(
+            crate::app_directory::screen(app.ctx()),
+            room,
+            "Popular Commands",
+        );
+        assert!(spilt.is_empty(), "{room}: {spilt:#?}");
+    }
+}
+
+/// Whether the view has `words` anywhere, in view or not.
+fn present_in(app: &App, words: &str) -> bool {
+    let mut ui = Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+    ui.find(words).is_ok()
+}
+
+/// The App Launcher keeps an Activity named with no spaces, its long
+/// description and the note to join a call inside it, as narrow as it
+/// goes.
+#[test]
+fn the_app_launchers_words_stay_inside_it() {
+    let (mut app, _folder) = preview();
+    app.composer.launcher = Some(crate::app_launcher::Launcher {
+        room: "discord:1:2".into(),
+        query: String::new(),
+        shelf: Some(Ok(vec![backcord_core::activity_host::Listed {
+            application: "9".into(),
+            name: LONG_NAME.into(),
+            description: LONG_WORDS.into(),
+            icon: None,
+            age_gated: false,
+        }])),
+    });
+    let open = app.composer.launcher.as_ref().unwrap();
+    let room = crate::shop::dialog_width(480.0, 0.0);
+    let spilt = spilt_in(
+        crate::app_launcher::view(app.ctx(), open, false),
+        room,
+        LONG_NAME,
+    );
+    assert!(spilt.is_empty(), "{spilt:#?}");
+}

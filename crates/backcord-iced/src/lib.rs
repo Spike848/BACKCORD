@@ -226,6 +226,8 @@ mod server_plugins;
 mod server_settings;
 mod settings;
 use backcord_iced_kit::sheet;
+mod app_directory;
+mod app_launcher;
 mod shell;
 mod shop;
 mod shortcuts;

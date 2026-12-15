@@ -451,6 +451,11 @@ impl App {
         if let Some(dialog) = crate::shop::view(self.ctx()) {
             layers = layers.push(self.popup(L(Layer::Shop), dialog));
         }
+        if let Some(open) = self.composer.launcher.as_ref() {
+            let here = crate::app_launcher::call_here(self, &open.room);
+            let dialog = crate::app_launcher::view(self.ctx(), open, here);
+            layers = layers.push(self.popup(L(Layer::AppLauncher), dialog));
+        }
         if let Some(dialog) = crate::chat_export::view(self.ctx()) {
             layers = layers.push(self.popup(L(Layer::ChatExport), dialog));
         }

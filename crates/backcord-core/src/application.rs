@@ -80,6 +80,7 @@ mod scheduled;
 mod sendguard_hold;
 pub use scheduled::{SCHEDULE_DELAYS, ScheduleAction, ScheduleDialog, Scheduled, ScheduledMessage};
 pub use sendguard_hold::{HeldSend, MassMentions, MassRole, SendguardAct};
+mod app_directory;
 mod shop;
 pub mod steal;
 mod view_as;
@@ -118,6 +119,7 @@ mod stickers;
 mod threads;
 
 pub use announcements::{FollowAction, FollowDialog, FollowTarget, PublishAction, PublishDialog};
+pub use app_directory::{AppDirectory, DirectoryInput};
 pub use arrange::{Landing, MoveSync, ReorderAsk, ReorderRefusal};
 pub use auto_purge::AutoPurgeInput;
 pub use badge_directory::{BadgeDirectory, BadgesOpen};
@@ -637,6 +639,8 @@ pub enum DmScreen {
     Requests,
     /// Discord's Shop.
     Shop,
+    /// Discord's App Directory.
+    Apps,
 }
 
 /// Somewhere the main area shows, which the title bar's back and forward
@@ -886,6 +890,8 @@ pub struct AppState {
     pub inventory: Inventory,
     /// Discord's Shop, a screen of the DM list.
     pub shop: Shop,
+    /// Discord's App Directory, a screen of the DM list.
+    pub app_directory: AppDirectory,
     /// The Quests page, from the rail, and the quests while it's shut.
     pub quests: QuestsPage,
     /// BadgeFarmer, from Extra Features.
@@ -2217,6 +2223,9 @@ pub enum Action {
     SlashQuery(String),
     /// One of the commands the picker offers, by its place.
     PickCommand(usize),
+    /// A command chosen in the App Launcher: it's written in the open
+    /// room's composer, its options as pills, as if picked after `/`.
+    LaunchCommand(SlashCommand),
     /// What the person entered for an option of the command being written.
     SetCommandOption {
         index: usize,
@@ -3241,6 +3250,8 @@ pub enum Action {
     Inventory(InventoryInput),
     /// Something done in Discord's Shop.
     Shop(ShopInput),
+    /// Something done in the App Directory.
+    AppDirectory(DirectoryInput),
     /// Something done on the Quests page.
     Quests(QuestInput),
     /// Something done in BadgeFarmer's dialog.
@@ -5031,6 +5042,7 @@ impl Application {
             Action::AddModalFiles { index, files } => self.add_modal_files(index, files),
             Action::RemoveModalFile { index, file } => self.remove_modal_file(index, file),
             Action::SubmitModal => self.submit_modal(),
+            Action::LaunchCommand(picked) => self.launch_command(picked),
             Action::SlashQuery(_)
             | Action::PickCommand(_)
             | Action::SetCommandOption { .. }
@@ -5915,6 +5927,7 @@ impl Application {
             Action::Linked(input) => self.linked_input(input),
             Action::Inventory(input) => self.inventory_input(input),
             Action::Shop(input) => self.shop_input(input),
+            Action::AppDirectory(input) => self.directory_input(input),
             Action::Quests(input) => self.quest_input(input),
             Action::BadgeFarm(input) => self.badge_farm_input(input),
             Action::Henchmen(input) => self.henchmen_input(input),
@@ -7319,6 +7332,7 @@ impl Application {
             Event::Linked(answer) => return self.linked_answered(answer),
             Event::Inventory(answer) => return self.inventory_answered(answer),
             Event::Shop(answer) => return self.shop_answered(answer),
+            Event::AppDirectory(answer) => return self.directory_answered(answer),
             Event::Quests(answer) => return self.quest_answered(answer),
             Event::BadgeFarm(answer) => return self.badge_farm_answered(answer),
             Event::Henchmen(answer) => return self.henchmen_answered(answer),

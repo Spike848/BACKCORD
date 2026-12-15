@@ -62,6 +62,9 @@ pub fn conversation(app: &App) -> Element<'_, Message> {
             }
             // The shop takes the whole column, without the header.
             backcord_core::application::DmScreen::Shop => return crate::shop::screen(app.ctx()),
+            backcord_core::application::DmScreen::Apps => {
+                return crate::app_directory::screen(app.ctx());
+            }
         };
         return column![
             crate::friends::friends_header(app.ctx(), screen),

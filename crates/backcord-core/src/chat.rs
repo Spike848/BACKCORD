@@ -38,6 +38,41 @@ pub use community::*;
 mod shop;
 pub use shop::*;
 
+pub use backcord_discord::app_directory::{
+    Category as DirectoryCategory, Command as DirectoryCommand, Details as DirectoryApp,
+    Listing as DirectoryListing, Page as DirectoryPage,
+};
+
+/// What the App Directory asks Discord.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DirectoryAsk {
+    Categories,
+    /// A page of the search, by words, in a category or all.
+    Search {
+        query: String,
+        category: Option<u64>,
+        page: u32,
+    },
+    /// An app's page, by its id.
+    App(String),
+}
+
+/// What Discord answered the App Directory with, each with what it asked.
+#[derive(Clone, Debug)]
+pub enum DirectoryAnswer {
+    Categories(Result<Vec<DirectoryCategory>, String>),
+    Searched {
+        query: String,
+        category: Option<u64>,
+        page: u32,
+        result: Result<DirectoryPage, String>,
+    },
+    App {
+        id: String,
+        result: Box<Result<DirectoryApp, String>>,
+    },
+}
+
 /// Only Discord says what people are doing.
 #[cfg(not(feature = "discord"))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -5279,6 +5314,8 @@ pub enum DiscordCommand {
     Inventory(InventoryAsk),
     /// Something of Discord's Shop; [`Event::Shop`] follows.
     Shop(ShopAsk),
+    /// Something of the App Directory; [`Event::AppDirectory`] follows.
+    AppDirectory(DirectoryAsk),
     /// Something on the Quests page; [`Event::Quests`] follows.
     Quests(crate::quests::QuestAsk),
     /// Something BadgeFarmer asks; [`Event::BadgeFarm`] follows.
@@ -7996,6 +8033,8 @@ pub enum Event {
     Inventory(InventoryAnswer),
     /// What Discord answered a [`DiscordCommand::Shop`] with.
     Shop(ShopAnswer),
+    /// What Discord answered a [`DiscordCommand::AppDirectory`] with.
+    AppDirectory(DirectoryAnswer),
     /// What Discord answered a [`DiscordCommand::Quests`] with, or told of
     /// quests itself.
     Quests(crate::quests::QuestAnswer),

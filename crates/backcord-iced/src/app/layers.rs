@@ -95,6 +95,8 @@ pub enum Layer {
     /// The badge directory, over the profile whose badge opened it.
     Badges,
     Shop,
+    /// The App Launcher, over the composer.
+    AppLauncher,
     StatusEditor,
     AccountPopover,
     HeaderPopover,
@@ -147,7 +149,7 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 77] = [
+const LAYERS: [Layer; 78] = [
     Layer::TtsPanel,
     // Over Schedule Message and Forward To, which it may ask about.
     Layer::Sendguard,
@@ -190,6 +192,7 @@ const LAYERS: [Layer; 77] = [
     Layer::SearchFilters,
     Layer::Badges,
     Layer::Shop,
+    Layer::AppLauncher,
     Layer::StatusEditor,
     Layer::AccountPopover,
     Layer::HeaderPopover,
@@ -335,6 +338,7 @@ impl Layer {
                 | Layer::SearchFilters
                 | Layer::Badges
                 | Layer::Shop
+                | Layer::AppLauncher
                 | Layer::StatusEditor
                 | Layer::HeaderPopover
                 | Layer::ProfileEditor
@@ -519,6 +523,7 @@ impl App {
             Layer::ModView => state.mod_view.is_some(),
             Layer::Badges => state.badges.is_some(),
             Layer::Shop => crate::shop::dialog_open(state),
+            Layer::AppLauncher => self.composer.launcher.is_some(),
             Layer::Settings => self.win.settings.is_open(),
             Layer::ServerSettings => self.server_screen.is_open(),
             Layer::ChannelSettings => self.channel_screen.is_open(),
@@ -977,6 +982,9 @@ impl App {
             Layer::Shop => {
                 let mut cx = crate::ctx::cx!(self);
                 crate::shop::escape(&mut cx)
+            }
+            Layer::AppLauncher => {
+                crate::app_launcher::update(self, crate::app_launcher::Event::Close)
             }
             Layer::Settings => self.settings_escape(),
             Layer::ServerSettings => self.server_settings_escape(),

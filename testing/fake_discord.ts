@@ -145,6 +145,14 @@
 // id and name, and GET /games?game_ids= the game objects with those ids,
 // without those there aren't; GET /_control/game-searches lists what was
 // searched for, oldest first.
+// The App Directory: GET /application-directory-static/categories lists
+// Games (1) and Moderation (2); GET .../search?query=&category_id=&page=
+// gives the apps whose names or descriptions hold the query, in that
+// category, two to a page (`page_size` aside) with `num_pages`; GET
+// .../applications/{id} an app's entry: Dicey (bot and user install,
+// screenshots, popular commands, a link) and Sitely (its own install page
+// only). GET /_control/directory-searches lists each search's query,
+// category and page.
 // POST /hypesquad/online joins the HypeSquad house `house_id` (1 to 3) and
 // DELETE leaves it; GET /_control/hypesquad lists the houses asked for,
 // oldest first, 0 for leaving.
@@ -4223,6 +4231,24 @@ async function accountSecurity(req: Request, method: string, path: string): Prom
     if (hashes.length === 0 || hashes.length > 64) return fieldError("session_id_hashes", "BASE_TYPE_BAD_LENGTH", "Must be between 1 and 64 in length.");
     authSessions = authSessions.filter((session) => !hashes.includes(session.id_hash));
     return empty();
+  }
+  if (method === "GET" && path === "/application-directory-static/categories") {
+    return json([{ id: 1, name: "Games" }, { id: 2, name: "Moderation" }]);
+  }
+  if (method === "GET" && path === "/application-directory-static/search") {
+    const params = new URL(req.url).searchParams;
+    const query = (params.get("query") ?? "").toLowerCase();
+    const category = params.get("category_id");
+    const page = Math.max(1, Number(params.get("page") ?? 1));
+    directorySearches.push({ query, category: category === null ? null : Number(category), page });
+    const found = DIRECTORY_APPS.filter((app) => (category === null || app.categories.some((each) => String(each.id) === category)) && (app.name.toLowerCase().includes(query) || app.directory_entry.short_description.toLowerCase().includes(query)));
+    const pages = Math.max(1, Math.ceil(found.length / 2));
+    return json({ results: found.slice((page - 1) * 2, page * 2).map((data) => ({ type: 1, data })), num_pages: pages, counts_by_category: {}, type: 1, load_id: "load" });
+  }
+  let directoryApp: RegExpMatchArray | null;
+  if (method === "GET" && (directoryApp = path.match(/^\/application-directory-static\/applications\/(\d+)$/))) {
+    const found = DIRECTORY_APPS.find((app) => app.id === directoryApp![1]);
+    return found ? json(found) : json({ message: "Unknown Application", code: 10002 }, 404);
   }
   if (method === "GET" && path === "/games/autocomplete") {
     const typed = (new URL(req.url).searchParams.get("q") ?? "").toLowerCase();
@@ -12617,6 +12643,41 @@ const MENTION_GAMES = [
   { id: "1158877933042143272", name: "Moss Garden", supplemental_game_data: { summary: "A quiet garden." } },
 ];
 const gameSearches: string[] = [];
+/** The App Directory's searches, oldest first. */
+const directorySearches: { query: string; category: number | null; page: number }[] = [];
+/** The App Directory's apps, as its entries read. */
+const DIRECTORY_APPS = [
+  {
+    id: "1450000000000000001", name: "Dicey", icon: "dicey", description: "Rolls dice",
+    categories: [{ id: 1, name: "Games" }],
+    install_params: { scopes: ["bot", "applications.commands"], permissions: "2048" },
+    integration_types_config: { "0": {}, "1": { oauth2_install_params: { scopes: ["applications.commands"], permissions: "0" } } },
+    directory_entry: {
+      guild_count: 1200, short_description: "Roll dice with friends", detailed_description: "Rolls **any** dice.", supported_locales: ["en-US"],
+      carousel_items: [{ type: 1, url: "https://example.org/dicey.png", proxy_url: "https://media.discordapp.net/dicey.png" }],
+      popular_application_commands: [{ id: "1", name: "roll", description: "Rolls a die" }],
+      external_urls: [{ name: "Website", url: "https://dicey.example" }],
+    },
+  },
+  {
+    id: "1450000000000000002", name: "Diceroller Pro", icon: null, description: "More dice",
+    categories: [{ id: 1, name: "Games" }],
+    install_params: { scopes: ["applications.commands"], permissions: "0" },
+    directory_entry: { guild_count: 50, short_description: "Even more dice", supported_locales: [] },
+  },
+  {
+    id: "1450000000000000003", name: "Dice Guard", icon: null, description: "Moderates dice",
+    categories: [{ id: 2, name: "Moderation" }],
+    install_params: { scopes: ["bot"], permissions: "8" },
+    directory_entry: { guild_count: 9, short_description: "Keeps dice fair", supported_locales: [] },
+  },
+  {
+    id: "1450000000000000004", name: "Sitely", icon: null, description: "A site",
+    categories: [{ id: 2, name: "Moderation" }],
+    custom_install_url: "https://sitely.example/add",
+    directory_entry: { guild_count: 3, short_description: "Installs from its site", supported_locales: [] },
+  },
+];
 // The HypeSquad houses Alice asked for, oldest first; 0 for leaving.
 const hypesquad: number[] = [];
 /** Each GET /users/@me/mentions's query string, oldest first, and the
@@ -13685,6 +13746,9 @@ const server = Bun.serve<SocketData>({
     }
     if (req.method === "GET" && path === "/_control/game-searches") {
       return Response.json(gameSearches);
+    }
+    if (req.method === "GET" && path === "/_control/directory-searches") {
+      return Response.json(directorySearches);
     }
     if (req.method === "GET" && path === "/_control/hypesquad") {
       return Response.json(hypesquad);

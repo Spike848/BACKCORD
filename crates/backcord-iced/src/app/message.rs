@@ -182,6 +182,10 @@ pub enum Message {
     Badges(crate::badge_directory::Event),
     /// Something done in Discord's Shop, its details or its checkout.
     Shop(crate::shop::Event),
+    /// Something done in the App Launcher (`app_launcher.rs`).
+    Launcher(crate::app_launcher::Event),
+    /// Something done in the App Directory.
+    AppDirectory(backcord_core::application::DirectoryInput),
     /// Something done in Export Chat's dialog.
     ChatExport(crate::chat_export::Event),
     /// Something done in the report dialog (Report Message, Report User).

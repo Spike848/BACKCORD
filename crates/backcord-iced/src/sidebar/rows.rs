@@ -263,6 +263,7 @@ pub enum SideRow {
         friends: bool,
         requests: bool,
         shop: bool,
+        apps: bool,
         badge: String,
     },
     /// "Direct Messages", with its buttons.
@@ -338,7 +339,7 @@ impl SideRow {
     pub fn height(&self) -> f32 {
         GAP + match self {
             SideRow::Screens { .. } => {
-                9.0 + NAV_ROW + GAP + NAV_ROW + GAP + NAV_ROW + GAP + NAV_ROW + 6.0
+                9.0 + NAV_ROW + GAP + NAV_ROW + GAP + NAV_ROW + GAP + NAV_ROW + GAP + NAV_ROW + 6.0
             }
             SideRow::DmHeading => 40.0,
             SideRow::Banner => super::BANNER - GAP,
@@ -606,6 +607,7 @@ pub fn sidebar(
                 friends: state.dm_screen == Some(DmScreen::Friends),
                 requests: state.dm_screen == Some(DmScreen::Requests),
                 shop: state.dm_screen == Some(DmScreen::Shop),
+                apps: state.dm_screen == Some(DmScreen::Apps),
                 badge: if extras.no_pending {
                     String::new()
                 } else {

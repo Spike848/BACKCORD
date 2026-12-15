@@ -34,6 +34,7 @@ impl<'a> super::View<'a> {
                 friends,
                 requests,
                 shop,
+                apps,
                 badge,
             } => column![
                 // The people seen in the servers, found by some of a name.
@@ -80,6 +81,18 @@ impl<'a> super::View<'a> {
                     *shop,
                     "",
                     Message::Side(Event::Shop),
+                    true
+                ),
+                // Discord's App Directory, of apps to add.
+                self.link_row(
+                    (
+                        "screen:apps",
+                        Icon::Explore,
+                        backcord_iced_kit::i18n::tr("App Directory")
+                    ),
+                    *apps,
+                    "",
+                    Message::Side(Event::Apps),
                     true
                 ),
             ]

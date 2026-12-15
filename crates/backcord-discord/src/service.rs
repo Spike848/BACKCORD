@@ -4559,6 +4559,39 @@ impl Discord {
         Ok(crate::security::backup_codes(&answer))
     }
 
+    /// The App Directory's categories.
+    pub async fn directory_categories(&self) -> Result<Vec<crate::app_directory::Category>> {
+        let answer = self.api.directory_categories().await?;
+        Ok(crate::app_directory::categories(&answer))
+    }
+
+    /// A page of the App Directory's search: by words (at most 100
+    /// characters), in a category or all.
+    pub async fn directory_search(
+        &self,
+        query: &str,
+        category: Option<u64>,
+        page: u32,
+    ) -> Result<crate::app_directory::Page> {
+        let query: String = query
+            .trim()
+            .chars()
+            .take(crate::app_directory::QUERY_LENGTH)
+            .collect();
+        let answer = self.api.directory_search(&query, category, page).await?;
+        Ok(crate::app_directory::page(&answer))
+    }
+
+    /// An app's page in the App Directory.
+    pub async fn directory_application(
+        &self,
+        application: &str,
+    ) -> Result<crate::app_directory::Details> {
+        let answer = self.api.directory_application(application).await?;
+        crate::app_directory::details(&answer)
+            .ok_or_else(|| anyhow::anyhow!("Discord's App Directory has no such app."))
+    }
+
     /// Removes a security key. Discord may hold it back for two-factor
     /// authentication: see [`Self::stepping_up`].
     pub async fn remove_security_key(&self, id: &str) -> Result<()> {

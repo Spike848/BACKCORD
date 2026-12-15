@@ -81,6 +81,8 @@ pub struct Composer {
     pub timed: bool,
     /// Word Suggestions' words (`predict.rs`).
     pub predict: crate::predict::Predict,
+    /// The App Launcher, while it's open (`app_launcher.rs`).
+    pub launcher: Option<crate::app_launcher::Launcher>,
 }
 
 /// Message Preview: lays out the draft again when it changed, and lets go
@@ -2014,6 +2016,21 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
             22,
             if lit { theme.accent } else { theme.secondary },
             Some(Message::Write(Event::ToggleTimed)),
+        )));
+    }
+    // The App Launcher: the channel's apps' commands and its Activities.
+    if look.enabled && crate::app_launcher::offered(ctx) && !hidden("apps") {
+        buttons = buttons.push(lift(composer_button(
+            ctx,
+            Icon::Slash,
+            backcord_iced_kit::i18n::tr("Apps"),
+            22,
+            if ctx.composer.launcher.is_some() {
+                theme.text
+            } else {
+                theme.secondary
+            },
+            Some(Message::Launcher(crate::app_launcher::Event::Open)),
         )));
     }
     // Silent Message Toggle's bell and Scheduled Messages' calendar.

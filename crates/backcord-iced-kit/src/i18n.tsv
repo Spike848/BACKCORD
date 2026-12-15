@@ -10855,3 +10855,18 @@ This passkey or security key is already on your account.	Questa passkey o chiave
 BACKCORD can add a passkey or security key only on Windows. Add one in Discord's web app.	BACKCORD può aggiungere una passkey o una chiave di sicurezza solo su Windows. Aggiungila dall'app web di Discord.
 Discord didn't start adding a passkey.	Discord non ha avviato l'aggiunta della passkey.
 Windows made a passkey Discord can't take.	Windows ha creato una passkey che Discord non accetta.
+App Directory	Directory delle app
+Search apps	Cerca app
+Add to Server	Aggiungi al server
+Add to My Apps	Aggiungi alle mie app
+Add App	Aggiungi app
+This app can't be added from the directory.	Questa app non si può aggiungere dalla directory.
+About	Informazioni
+Popular Commands	Comandi popolari
+Used in {} servers	Usata in {} server
+Search apps and commands	Cerca app e comandi
+No apps with commands here.	Nessuna app con comandi qui.
+Join a voice channel here to start an Activity.	Entra in un canale vocale qui per avviare un'attività.
+Couldn't search the App Directory: {}	Impossibile cercare nella directory delle app: {}
+Couldn't open the app's page: {}	Impossibile aprire la pagina dell'app: {}
+Discord's App Directory has no such app.	La directory delle app di Discord non ha questa app.

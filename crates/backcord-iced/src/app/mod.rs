@@ -1041,6 +1041,12 @@ impl App {
                 );
                 Task::batch([task, tick])
             }
+            Message::Launcher(event) => crate::app_launcher::update(self, event),
+            Message::AppDirectory(input) => {
+                self.client
+                    .dispatch(backcord_core::application::Action::AppDirectory(input));
+                self.sync()
+            }
             Message::Frames(clip_time) => crate::call::stage::frames_found(self, clip_time),
             Message::Call(event) => crate::call::update(self, event),
             Message::Clips(event) => crate::clips::update(self, event),

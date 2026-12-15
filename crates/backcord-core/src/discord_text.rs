@@ -80,6 +80,7 @@ mod roles;
 mod security;
 mod send_trail;
 pub(crate) use security::standing;
+mod app_directory;
 mod server_settings;
 mod shop;
 mod stage;

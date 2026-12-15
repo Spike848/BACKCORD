@@ -518,6 +518,7 @@ pub fn friends_pictures(app: &App) -> Vec<String> {
             }
         }
         Some(DmScreen::Shop) => urls.extend(crate::shop::pictures(app.ctx())),
+        Some(DmScreen::Apps) => urls.extend(crate::app_directory::pictures(app.ctx())),
         None => {}
     }
     urls
@@ -558,6 +559,7 @@ pub fn friends_header<'a>(ctx: crate::ctx::Ctx<'a>, screen: DmScreen) -> Element
         DmScreen::Friends => (Icon::Users, backcord_iced_kit::i18n::tr("Friends")),
         DmScreen::Requests => (Icon::Inbox, backcord_iced_kit::i18n::tr("Requests")),
         DmScreen::Shop => (Icon::Shop, backcord_iced_kit::i18n::tr("Shop")),
+        DmScreen::Apps => (Icon::Explore, backcord_iced_kit::i18n::tr("App Directory")),
     };
     let mut head = row![
         ctx.look.glyph(icon, 22, theme.channel_read),

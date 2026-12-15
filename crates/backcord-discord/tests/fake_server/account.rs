@@ -2470,6 +2470,40 @@ fn passkey(options: &str, key: &[u8]) -> String {
     .credential_json()
 }
 
+/// The App Directory: its categories, a search paged two at a time and
+/// narrowed to a category, and an app's page with the queries that add it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn browses_the_app_directory() {
+    let fixture = Fixture::start("browses_the_app_directory").await;
+    let (discord, server) = (&fixture.discord, fixture.server);
+    let categories = discord.directory_categories().await.unwrap();
+    assert_eq!(categories[0].name, "Games");
+    let first = discord.directory_search("dice", None, 1).await.unwrap();
+    assert_eq!(first.pages, 2);
+    assert_eq!(first.apps.len(), 2);
+    let games = discord.directory_search("dice", Some(1), 1).await.unwrap();
+    assert!(games.apps.iter().all(|app| app.categories == ["Games"]));
+    let dicey = discord
+        .directory_application("1450000000000000001")
+        .await
+        .unwrap();
+    assert_eq!(dicey.commands[0].name, "roll");
+    assert_eq!(dicey.pictures.len(), 1);
+    assert!(dicey.install.query(&dicey.listing.id, true).is_some());
+    let sitely = discord
+        .directory_application("1450000000000000004")
+        .await
+        .unwrap();
+    assert_eq!(sitely.install.query(&sitely.listing.id, false), None);
+    assert!(sitely.install.custom_url.is_some());
+    assert!(discord.directory_application("9").await.is_err());
+    assert_eq!(
+        control(server, "GET", "/_control/directory-searches", ""),
+        r#"[{"query":"dice","category":null,"page":1},{"query":"dice","category":1,"page":1}]"#
+    );
+}
+
 /// Game Mentions: the game search finds games by name, and games come by
 /// id with what their profile shows, without those Discord doesn't know.
 #[tokio::test(flavor = "multi_thread")]

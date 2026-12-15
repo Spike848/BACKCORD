@@ -26,6 +26,9 @@ impl Application {
         if screen == DmScreen::Shop {
             effects.extend(self.shop_input(ShopInput::Load));
         }
+        if screen == DmScreen::Apps {
+            effects.extend(self.directory_input(DirectoryInput::Load));
+        }
         effects
     }
 

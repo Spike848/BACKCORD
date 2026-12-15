@@ -934,6 +934,24 @@ impl Application {
         self.write_command(room, commands.swap_remove(index))
     }
 
+    /// [`Action::LaunchCommand`]: `picked`, one of the open room's
+    /// commands, written in its composer as if picked after `/`.
+    pub(super) fn launch_command(&mut self, picked: SlashCommand) -> Vec<Effect> {
+        let Some(room) = self.state.selected.clone() else {
+            return vec![];
+        };
+        // Only a command the room offers now.
+        if !self
+            .slash_commands(&room, "")
+            .iter()
+            .any(|offered| offered.command == picked.command && offered.path == picked.path)
+        {
+            return vec![];
+        }
+        self.state.slash.query = None;
+        self.write_command(room, picked)
+    }
+
     /// Starts writing `picked` in `room`'s composer, its options as pills.
     fn write_command(&mut self, room: String, picked: SlashCommand) -> Vec<Effect> {
         let Some((command, options)) = self.slash_command_spec(&room, &picked) else {
