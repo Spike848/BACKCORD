@@ -75,7 +75,8 @@ waits for its retry.
 A message shows the line above it (the reply it quotes, or who used the
 command it answers), the author line, its text, `(edited)`, its pictures,
 a file's card (its name and size; a sound file sent on Discord, by its
-extension, plays in place, with a button, a bar to move through it and its
+extension, plays in place, with a button, a bar to move through it (a
+knob in the text's colour at the time played, as the video's) and its
 time, on the voice messages' player, and their mute and volume at its
 end; a text or code file up to 512 KiB, by
 its extension, has Expand, which downloads it once from Discord's CDN

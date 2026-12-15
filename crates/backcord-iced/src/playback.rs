@@ -718,26 +718,38 @@ pub fn sound_player<'a>(
         }
         _ => 0.0,
     };
-    // The bar: the part played in the text's colour, the rest muted.
-    let done = (played * 1000.0).round() as u16;
-    let mut track = row![];
+    // The bar: the part played in the text's colour, the rest muted, and a
+    // knob at the time played, as the video's has: the fill reaches its
+    // middle, and it stays within the bar's ends.
+    let (done, left) = (
+        ((played * 1000.0).round() as u16).max(1),
+        ((1000.0 - played * 1000.0).round() as u16).max(1),
+    );
     let (ink, rest) = (theme.text, theme.line);
-    if done > 0 {
-        track = track.push(
-            container(Space::new())
-                .width(Length::FillPortion(done))
-                .height(SOUND_TRACK)
-                .style(move |_| rounded(ink, SOUND_TRACK / 2.0)),
-        );
-    }
-    if done < 1000 {
-        track = track.push(
-            container(Space::new())
-                .width(Length::FillPortion(1000 - done))
-                .height(SOUND_TRACK)
-                .style(move |_| rounded(rest, SOUND_TRACK / 2.0)),
-        );
-    }
+    let filled = row![
+        container(Space::new().height(SOUND_TRACK))
+            .width(Length::FillPortion(done))
+            .style(move |_| rounded(ink, SOUND_TRACK / 2.0)),
+        container(Space::new().height(SOUND_TRACK))
+            .width(KNOB / 2.0)
+            .style(move |_| rounded(ink, SOUND_TRACK / 2.0)),
+        Space::new().width(Length::FillPortion(left)),
+        Space::new().width(KNOB / 2.0),
+    ]
+    .align_y(Alignment::Center);
+    let knob = row![
+        Space::new().width(Length::FillPortion(done)),
+        container(Space::new().width(KNOB).height(KNOB)).style(move |_| rounded(ink, KNOB / 2.0)),
+        Space::new().width(Length::FillPortion(left)),
+    ]
+    .align_y(Alignment::Center);
+    let track = stack![
+        container(Space::new().width(Length::Fill).height(SOUND_TRACK))
+            .center_y(16)
+            .style(move |_| rounded(rest, SOUND_TRACK / 2.0)),
+        container(filled).center_y(16),
+        container(knob).center_y(16),
+    ];
     let track = container(track)
         .width(Length::Fill)
         .height(16)
