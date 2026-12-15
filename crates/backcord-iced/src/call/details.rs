@@ -126,6 +126,9 @@ pub enum LinkEvent {
     Trace,
     Traced(u32, Trace),
     CopyTrace,
+    /// Someone marked verified by the key their code was made with, or no
+    /// longer.
+    Verify(String, Option<String>),
 }
 
 /// The details, or the signal's tooltip, show.
@@ -174,6 +177,18 @@ pub(super) fn link_event(app: &mut App, event: LinkEvent) -> Task<Message> {
             };
             app.call.details.copied = true;
             return copied(code.join(" "));
+        }
+        LinkEvent::Verify(user, key) => {
+            let verified = &mut app.layout.dave_verified;
+            match key {
+                Some(key) => verified.insert(user, key),
+                None => verified.remove(&user),
+            };
+            crate::layout::store(
+                app.client.root(),
+                "dave_verified",
+                &app.layout.dave_verified,
+            );
         }
         LinkEvent::CopiedDone => {
             let details = &mut app.call.details;
@@ -1428,10 +1443,127 @@ fn privacy_page<'a>(ctx: crate::ctx::Ctx<'a>, code: Vec<String>) -> Element<'a, 
             backcord_iced_kit::i18n::tr(PRIVATE_NOTE).to_owned(),
             theme.secondary
         ),
+        peers(ctx),
     ]
     .spacing(10)
     .into()
 }
+
+/// How far the people's codes go before they scroll.
+const PEERS_HEIGHT: f32 = 260.0;
+
+/// Where someone stands with this device: verified by the key they have
+/// now, verified once by another key, or not verified.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verified {
+    Yes,
+    KeyChanged,
+    No,
+}
+
+/// Whether `peer` is verified on this device by the key they have now.
+pub fn verified(layout: &crate::layout::Layout, peer: &backcord_core::voice::PeerCode) -> Verified {
+    match layout.dave_verified.get(&peer.user) {
+        Some(key) if *key == peer.key => Verified::Yes,
+        Some(_) => Verified::KeyChanged,
+        None => Verified::No,
+    }
+}
+
+/// Everyone else in the end-to-end encryption's group, as Discord's
+/// person menu has their verification: their name, their code of 45
+/// digits once made, which they compare with what their client shows for
+/// this account, and Mark as Verified, which this device remembers with
+/// their key, or Verified with Unverify; a key changed since it was
+/// verified says so.
+fn peers<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let tr = backcord_iced_kit::i18n::tr;
+    let Some(stats) = ctx.call.details.stats.as_ref() else {
+        return column![].into();
+    };
+    if stats.peers.is_empty() {
+        return column![].into();
+    }
+    let participants = &ctx.state.voice.participants;
+    let mut list = column![].spacing(12);
+    for peer in &stats.peers {
+        let standing = verified(ctx.layout, peer);
+        let name = text(person(participants, &peer.user))
+            .size(14)
+            .font(BOLD)
+            .color(theme.text)
+            .width(Length::Fill);
+        let badge: Element<'a, Message> = match standing {
+            Verified::Yes => text(tr("Verified"))
+                .size(12)
+                .font(BOLD)
+                .color(theme.live)
+                .into(),
+            Verified::KeyChanged => text(tr("Key changed"))
+                .size(12)
+                .font(BOLD)
+                .color(theme.danger)
+                .into(),
+            Verified::No => Space::new().into(),
+        };
+        let code = match peer.code.as_deref() {
+            Some(code) => words::groups(code).join(" "),
+            None => tr("Making the code...").to_owned(),
+        };
+        let button = match standing {
+            Verified::Yes => controls::action(
+                theme,
+                tr("Unverify"),
+                Kind::Ghost,
+                Some(Message::Call(Event::Link(LinkEvent::Verify(
+                    peer.user.clone(),
+                    None,
+                )))),
+            ),
+            Verified::KeyChanged | Verified::No => controls::action(
+                theme,
+                tr("Mark as Verified"),
+                Kind::Plain,
+                peer.code.as_ref().map(|_| {
+                    Message::Call(Event::Link(LinkEvent::Verify(
+                        peer.user.clone(),
+                        Some(peer.key.clone()),
+                    )))
+                }),
+            ),
+        }
+        .small();
+        let mut entry = column![
+            row![name, badge].spacing(8).align_y(Alignment::Center),
+            text(code)
+                .size(13)
+                .color(theme.secondary)
+                .wrapping(text::Wrapping::Word),
+        ]
+        .spacing(4);
+        if standing == Verified::KeyChanged {
+            entry = entry.push(detail_note(tr(KEY_CHANGED).to_owned(), theme.danger));
+        }
+        list = list.push(entry.push(button));
+    }
+    column![
+        controls::bar(theme.line, Length::Fill, 1.0),
+        text(tr("Verify People"))
+            .size(16)
+            .font(BOLD)
+            .color(theme.text),
+        detail_note(tr(PEERS_NOTE).to_owned(), theme.secondary),
+        container(scrollable(list)).max_height(PEERS_HEIGHT),
+    ]
+    .spacing(10)
+    .into()
+}
+
+/// What Verify People says of the codes.
+const PEERS_NOTE: &str = "Compare each person's code with the one their Discord shows for you. If they match, your call with them is end-to-end encrypted with no one in between.";
+/// What a key changed since it was verified says.
+const KEY_CHANGED: &str = "Their key has changed since you verified them, as when they join from another device. Compare the code again.";
 
 /// A label and its value in bold, as the popout's rows are.
 fn detail_row<'a>(ctx: crate::ctx::Ctx<'a>, label: &'a str, value: String) -> Element<'a, Message> {

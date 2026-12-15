@@ -316,7 +316,12 @@ The call's views and what they do are in `call/`.
   minutes of pings with its top and middle marked, the average and last
   ping and the packets lost; Privacy, while the call is end-to-end
   encrypted with someone else in it, the voice privacy code in groups of
-  five with Copy; Stream, while this account's screen is live, its
+  five with Copy, then Verify People: each other person's verification
+  code (45 digits) with Mark as Verified, which `layout.json`'s
+  `dave_verified` keeps by their user id with their key, then Verified
+  and Unverify, or Key changed and a warning when their key isn't the
+  one verified (the person's call menu's Verify End-to-End Encryption
+  opens it there); Stream, while this account's screen is live, its
   encoder, codec, size, bitrate sent and aimed for, keyframes asked for and
   packets resent; and how the call is secured. What they show is copied
   out of the call only while they or the tooltip show, again each second.

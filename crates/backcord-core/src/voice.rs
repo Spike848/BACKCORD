@@ -280,6 +280,9 @@ pub struct LinkStats {
     pub pings: Vec<u16>,
     pub loss: Option<f32>,
     pub privacy_code: Option<String>,
+    /// Everyone else in the end-to-end encryption's group, with their key
+    /// and the code to verify them by, once made.
+    pub peers: Vec<PeerCode>,
     /// The screen this account shares, while it's live.
     pub stream: Option<StreamStats>,
     /// Each camera and stream coming in, as measured in the last seconds.
@@ -302,6 +305,16 @@ pub struct LinkStats {
     /// How long the call's own work took lately, task by task, and how
     /// late its timers fired.
     pub timings: Vec<Timing>,
+}
+
+/// Someone in the end-to-end encryption's group, by Discord user id: a
+/// short name for their key, which marking them verified remembers, and
+/// the 45 digits they and this account compare, once made.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PeerCode {
+    pub user: String,
+    pub key: String,
+    pub code: Option<String>,
 }
 
 /// Which of the debug panel's tabs a [`Section`] shows in.

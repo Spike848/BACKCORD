@@ -101,6 +101,15 @@ After 10 minutes without using BACKCORD, as in Discord. Either way, your phone g
 Age-Restricted Channel	Canale con limiti di età
 This channel contains adult content marked as age-restricted. Do you wish to proceed?	Questo canale contiene contenuti per adulti contrassegnati come soggetti a limiti di età. Vuoi procedere?
 Nope	No
+Verify People	Verifica persone
+Verified	Verificato
+Key changed	Chiave cambiata
+Unverify	Rimuovi verifica
+Mark as Verified	Segna come verificato
+Verify End-to-End Encryption	Verifica crittografia end-to-end
+Making the code...	Creazione del codice...
+Compare each person's code with the one their Discord shows for you. If they match, your call with them is end-to-end encrypted with no one in between.	Confronta il codice di ogni persona con quello che il suo Discord mostra per te. Se coincidono, la tua chiamata con lei è crittografata end-to-end senza nessuno in mezzo.
+Their key has changed since you verified them, as when they join from another device. Compare the code again.	La sua chiave è cambiata da quando l'hai verificata, come quando si collega da un altro dispositivo. Confronta di nuovo il codice.
 This channel contains adult content marked as age-restricted. Discord shows it once you confirm your age.	Questo canale contiene contenuti per adulti contrassegnati come soggetti a limiti di età. Discord lo mostra quando confermi la tua età.
 No Limit	Nessun limite
 USER LIMIT	LIMITE UTENTI

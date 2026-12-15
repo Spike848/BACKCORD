@@ -55,6 +55,31 @@ pub struct Stats {
     pub dave: DaveStats,
     /// Everyone else's cameras as they come in, by Discord user id.
     pub cameras_in: Vec<(u64, crate::inbound::InboundStats)>,
+    /// Everyone else in the end-to-end encryption's group, with their key
+    /// and verification code.
+    pub group: Group,
+}
+
+/// The end-to-end encryption's group as its codes go: everyone else in
+/// it as of its epoch, and whether a thread makes the codes not made yet.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Group {
+    pub peers: Vec<Peer>,
+    epoch: Option<u64>,
+    making_codes: bool,
+}
+
+/// Someone else in the end-to-end encryption's group: their Discord user
+/// id, a short name for their key ([`crate::dave::key_id`]), and the code
+/// they and this account compare to verify each other, once made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Peer {
+    pub user: u64,
+    pub key: String,
+    pub code: Option<String>,
+    /// The fingerprints of this account's key and theirs, the code's
+    /// makings, shared by the copies `read` gives.
+    fingerprints: std::sync::Arc<[Vec<u8>; 2]>,
 }
 
 /// How the voice connection carries the call: the socket's own address,
@@ -184,6 +209,77 @@ impl CallStats {
         let code = code.filter(|_| end_to_end);
         if stats.privacy_code.as_deref() != code {
             stats.privacy_code = code.map(str::to_owned);
+        }
+    }
+
+    /// The group's members as of `epoch`, from `peers` when the epoch
+    /// is a new one: a member whose key is the same keeps its code.
+    pub(crate) fn group_at(
+        &self,
+        epoch: Option<u64>,
+        peers: impl FnOnce() -> Vec<(u64, [Vec<u8>; 2])>,
+    ) {
+        let group = &mut lock(&self.0).group;
+        if group.epoch == epoch {
+            return;
+        }
+        group.epoch = epoch;
+        let before = std::mem::take(&mut group.peers);
+        group.peers = peers()
+            .into_iter()
+            .map(|(user, fingerprints)| {
+                let key = crate::dave::key_id(&fingerprints[1]);
+                let code = before
+                    .iter()
+                    .find(|peer| peer.user == user && peer.key == key)
+                    .and_then(|peer| peer.code.clone());
+                Peer {
+                    user,
+                    key,
+                    code,
+                    fingerprints: std::sync::Arc::new(fingerprints),
+                }
+            })
+            .collect();
+    }
+
+    /// Makes the verification codes not made yet, one after another on a
+    /// thread of their own, while none is making them: each takes scrypt's
+    /// time and memory, so only while the call's details ask.
+    pub fn make_codes(self: &std::sync::Arc<Self>) {
+        {
+            let group = &mut lock(&self.0).group;
+            if group.making_codes || group.peers.iter().all(|peer| peer.code.is_some()) {
+                return;
+            }
+            group.making_codes = true;
+        }
+        let this = self.clone();
+        let made = std::thread::Builder::new()
+            .name("dave-codes".into())
+            .spawn(move || {
+                loop {
+                    let next = lock(&this.0)
+                        .group
+                        .peers
+                        .iter()
+                        .find(|peer| peer.code.is_none())
+                        .map(|peer| (peer.key.clone(), peer.fingerprints.clone()));
+                    let Some((key, fingerprints)) = next else {
+                        break;
+                    };
+                    // Unmade, it reads as unknown rather than asked again.
+                    let code = crate::dave::verification_code(&fingerprints)
+                        .unwrap_or_else(|| "?".to_owned());
+                    let group = &mut lock(&this.0).group;
+                    for peer in group.peers.iter_mut().filter(|peer| peer.key == key) {
+                        peer.code = Some(code.clone());
+                    }
+                }
+                lock(&this.0).group.making_codes = false;
+            });
+        if made.is_err() {
+            lock(&self.0).group.making_codes = false;
         }
     }
 
@@ -389,6 +485,45 @@ impl Reported {
 mod tests {
     use super::*;
     use crate::rtp::receiver_report;
+
+    /// The group's members are read as its epoch changes; their codes are
+    /// made on a thread when asked, and kept by a member whose key stays.
+    #[test]
+    fn the_peers_codes_are_made_once_per_key() {
+        let stats = std::sync::Arc::new(CallStats::default());
+        let pair = |theirs: u8| {
+            [
+                vec![0, 0, 1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 1],
+                vec![0, 0, theirs, 0, 0, 0, 0, 0, 0, 0, 0, 2],
+            ]
+        };
+        stats.group_at(Some(1), || vec![(2, pair(9))]);
+        let read = stats.read();
+        assert_eq!(read.group.peers.len(), 1);
+        assert_eq!(read.group.peers[0].user, 2);
+        assert_eq!(read.group.peers[0].code, None, "not made until asked");
+        stats.make_codes();
+        let made = (0..200).find_map(|_| {
+            std::thread::sleep(Duration::from_millis(25));
+            stats.read().group.peers[0].code.clone()
+        });
+        let code = made.expect("the code, made");
+        assert_eq!(code.len(), 45);
+        assert_eq!(Some(code.clone()), crate::dave::verification_code(&pair(9)));
+        stats.group_at(Some(1), || unreachable!("the same epoch isn't read again"));
+        stats.group_at(Some(2), || vec![(2, pair(9)), (3, pair(7))]);
+        let read = stats.read();
+        assert_eq!(
+            read.group.peers[0].code.as_deref(),
+            Some(code.as_str()),
+            "the same key"
+        );
+        assert_eq!(read.group.peers[1].code, None);
+        stats.group_at(Some(3), || vec![(2, pair(8))]);
+        let read = stats.read();
+        assert_eq!(read.group.peers[0].code, None, "a new key, a new code");
+        assert_ne!(read.group.peers[0].key, crate::dave::key_id(&pair(9)[1]));
+    }
 
     #[test]
     fn keeps_the_last_pings() {

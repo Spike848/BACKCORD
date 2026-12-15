@@ -537,6 +537,11 @@ fn the_signal_opens_the_connections_details_with_their_tabs() {
         pings: vec![40, 80],
         loss: Some(1.5),
         privacy_code: Some("123456789012345678901234567890".into()),
+        peers: vec![voice::PeerCode {
+            user: "8".into(),
+            key: "k1".into(),
+            code: Some("111112222233333444445555566666777778888899999".into()),
+        }],
         stream: Some(voice::StreamStats {
             engine: "h264_nvenc".into(),
             codec: "H264".into(),
@@ -729,6 +734,25 @@ fn the_signal_opens_the_connections_details_with_their_tabs() {
     assert!(shows(&app, "Copied"));
     let _ = crate::call::update(&mut app, Event::Link(LinkEvent::CopiedDone));
     assert!(shows(&app, "Copy"));
+    // Each other person's code, to verify them by, remembered with their
+    // key; a key changed since says so.
+    assert!(shows(&app, "Verify People"));
+    assert!(shows(
+        &app,
+        "11111 22222 33333 44444 55555 66666 77777 88888 99999"
+    ));
+    interact(&mut app, |ui| {
+        ui.click("Mark as Verified").expect("Mark as Verified");
+    });
+    assert_eq!(
+        app.layout.dave_verified.get("8").map(String::as_str),
+        Some("k1")
+    );
+    assert!(shows(&app, "Verified"));
+    assert!(shows(&app, "Unverify"));
+    app.layout.dave_verified.insert("8".into(), "k0".into());
+    assert!(shows(&app, "Key changed"));
+    assert!(shows(&app, "Mark as Verified"));
     let _ = crate::call::update(&mut app, Event::Link(LinkEvent::Tab(LinkTab::Stream)));
     for words in [
         "NVENC on the GPU",

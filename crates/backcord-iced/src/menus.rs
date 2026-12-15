@@ -189,6 +189,9 @@ pub enum MenuAct {
     /// A camera or stream popped out into a window of its own, by its
     /// video's key.
     PopOut,
+    /// Someone's verification in the call's end-to-end encryption: the
+    /// call's details open on Privacy, where their code is.
+    VerifyEncryption,
     /// One of the call grid's choices, ticked or not, by its row's key
     /// (`call::popups::person::grid_choice`).
     Grid,
@@ -1434,6 +1437,12 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             focus
         }
         MenuAct::PopOut => Task::batch([focus, crate::call::popout::pop_out(app, row.key.clone())]),
+        MenuAct::VerifyEncryption => {
+            app.call.details.tab = crate::call::LinkTab::Privacy;
+            let opened =
+                crate::call::update(app, crate::call::Event::Open(crate::call::Popup::Link));
+            Task::batch([focus, opened])
+        }
         MenuAct::Spelling(spelling) => {
             Task::batch([focus, crate::spelling::act(app, spelling, &row.key)])
         }
@@ -1854,6 +1863,7 @@ pub fn act(
         | MenuAct::Upscale
         | MenuAct::Grid
         | MenuAct::PopOut
+        | MenuAct::VerifyEncryption
         | MenuAct::Notify(_)
         | MenuAct::MuteDm(_)
         | MenuAct::ShowAll

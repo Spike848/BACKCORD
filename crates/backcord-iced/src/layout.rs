@@ -95,6 +95,11 @@ pub struct Layout {
     /// The servers whose age-restricted channels open without asking, by
     /// id, as Discord keeps them on its device: agreed to at the gate.
     pub age_restricted_servers: BTreeSet<String>,
+    /// The people marked verified in a call's end-to-end encryption, by
+    /// Discord user id, with the key they were verified by
+    /// ([`backcord_core::voice::PeerCode::key`]), as Discord keeps its
+    /// verifications on the device.
+    pub dave_verified: std::collections::BTreeMap<String, String>,
     /// "Share with your followers!" under an announcement just written
     /// stays hidden: its Don't show again.
     pub publish_bump_hidden: bool,

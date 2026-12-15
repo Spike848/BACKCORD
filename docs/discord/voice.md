@@ -211,7 +211,22 @@ Connection tab with a graph of the ping over the last five minutes, the
 average and last ping, and the outbound packet loss rate; and while the call
 is end-to-end encrypted with someone else in it, a Privacy tab with the voice
 privacy code in six groups of five digits, to compare with the others, and
-a button that copies it. Discord's client shows its graph only in developer
+a button that copies it. Under it, Verify People has each other member of
+the DAVE group with their verification code, as Discord's person menu
+does: DAVE's displayable code (45 digits, groups of five) of the pairwise
+fingerprint of this account's key and theirs
+(`DaveSession::get_key_fingerprint_pair` and davey's scrypt, the same as
+its `get_verification_code`), which their client shows for this account.
+The call's thread reads the members' key fingerprints only when the
+group's epoch changes (`CallStats::group_at`); the codes, about 16 MB and
+tens of milliseconds of scrypt each, are made one at a time on a thread of
+their own while the details show, once per key. Mark as Verified keeps
+the person's key, a SHA-256 of its fingerprint cut to 16 bytes
+(`dave::key_id`), on this device; a later call where their key differs
+says Key changed until it's verified again. BACKCORD's own key is new each
+call, as Discord's web client's is, so the codes change from call to call;
+someone whose client keeps its key keeps their verification. Discord's
+client shows its graph only in developer
 mode; BACKCORD shows it to everyone. A notice at the bottom says "End-to-end
 encrypted" while DAVE encrypts the call's frames, and "Secure connection"
 otherwise, as Discord's does; the dock's detail line says the same.

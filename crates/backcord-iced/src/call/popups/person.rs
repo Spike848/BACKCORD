@@ -262,6 +262,17 @@ pub(in crate::call) fn open_voice_menu(
             });
         }
     }
+    // Their verification, while the call is end-to-end encrypted, as
+    // Discord's person menu offers it: the call's details on Privacy.
+    if !local && in_call.is_some() && state.voice.end_to_end {
+        rows.push(MenuRow {
+            key: person.clone(),
+            ..MenuRow::plain(
+                MenuAct::VerifyEncryption,
+                backcord_iced_kit::i18n::tr("Verify End-to-End Encryption"),
+            )
+        });
+    }
     // The call's grid, from any tile in it, as Phoenix's call menus have
     // it: one's own Show My Own Camera, then Show Non-Video Participants
     // and Hide Names.

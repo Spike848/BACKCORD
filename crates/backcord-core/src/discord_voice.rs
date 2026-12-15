@@ -624,6 +624,8 @@ pub(crate) async fn call(
             let joined = backcord_discord::traffic::totals();
             let udp_joined = crate::udp_health::udp_errors();
             move || {
+                // The details show: the verification codes not made yet are.
+                link.make_codes();
                 let read = link.read();
                 let sending = sending.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 // This process's calls, and the streams' workers.
@@ -649,6 +651,16 @@ pub(crate) async fn call(
                     pings: read.pings.into(),
                     loss: read.loss,
                     privacy_code: read.privacy_code,
+                    peers: read
+                        .group
+                        .peers
+                        .iter()
+                        .map(|peer| crate::voice::PeerCode {
+                            user: peer.user.to_string(),
+                            key: peer.key.clone(),
+                            code: peer.code.clone(),
+                        })
+                        .collect(),
                     // The worker says each second while the stream is live.
                     stream: sending
                         .as_ref()

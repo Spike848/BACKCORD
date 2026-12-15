@@ -782,11 +782,14 @@ impl Media {
         }
     }
 
-    /// Notes whether frames leave end-to-end encrypted, and the group's
+    /// Notes whether frames leave end-to-end encrypted, its members' keys
+    /// as its epoch changes, and the group's
     /// privacy code.
     fn secure(&self, connection: &Connection) {
         self.stats
             .encryption(connection.dave.encrypting(), connection.dave.privacy_code());
+        self.stats
+            .group_at(connection.dave.epoch(), || connection.dave.peers());
     }
 
     /// Learns whose audio each SSRC carries from their speaking messages

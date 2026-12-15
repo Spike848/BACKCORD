@@ -170,6 +170,33 @@ impl Dave {
             .and_then(DaveSession::voice_privacy_code)
     }
 
+    /// The group's epoch while frames leave end-to-end encrypted: the
+    /// members' keys change only with it.
+    pub fn epoch(&self) -> Option<u64> {
+        self.session
+            .as_ref()
+            .filter(|_| self.encrypting())
+            .and_then(DaveSession::epoch)
+            .map(|epoch| epoch.as_u64())
+    }
+
+    /// Everyone else in the group, by Discord user id, with the
+    /// fingerprints of this account's key and theirs, from which
+    /// [`verification_code`] makes the code the two compare; none until
+    /// frames leave end-to-end encrypted.
+    pub fn peers(&self) -> Vec<(u64, [Vec<u8>; 2])> {
+        let Some(session) = self.session.as_ref().filter(|_| self.encrypting()) else {
+            return vec![];
+        };
+        session
+            .get_user_ids()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|user| *user != self.user_id)
+            .filter_map(|user| Some((user, session.get_key_fingerprint_pair(0, user).ok()?)))
+            .collect()
+    }
+
     /// The group as the call's details show it.
     pub fn stats(&self) -> crate::call_stats::DaveStats {
         crate::call_stats::DaveStats {
@@ -511,6 +538,31 @@ fn vector(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
     (rest.len() >= length).then(|| rest.split_at(length))
 }
 
+/// Someone's verification code with this account, 45 digits in groups of
+/// five, as Discord's clients show it in a person's call menu: DAVE's
+/// displayable code of the pairwise fingerprint of the two keys
+/// (https://daveprotocol.com/#displayable-codes). Its scrypt takes about
+/// 16 MB and tens of milliseconds, so it's made once per key, off the
+/// call's thread.
+pub fn verification_code(fingerprints: &[Vec<u8>; 2]) -> Option<String> {
+    let pairwise = davey::pairwise_fingerprints_internal(fingerprints.clone()).ok()?;
+    davey::generate_displayable_code_internal(&pairwise, 45, 5).ok()
+}
+
+/// A short name for someone's key, from its fingerprint: the first 16
+/// bytes of its SHA-256, in hex. Marking someone verified remembers it, so
+/// a key that changes later shows.
+pub fn key_id(fingerprint: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write;
+    Sha256::digest(fingerprint)[..16]
+        .iter()
+        .fold(String::with_capacity(32), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use serenity_voice_model::payload::{DaveExecuteTransition, DavePrepareTransition};
@@ -796,6 +848,19 @@ mod tests {
             other.decrypt(me, MediaType::AUDIO, &sealed).unwrap(),
             b"my voice"
         );
+
+        // Each side's verification code for the other is the same, and
+        // names the friend's key apart from BACKCORD's.
+        let peers = dave.peers();
+        assert_eq!(peers.len(), 1);
+        let (user, fingerprints) = &peers[0];
+        assert_eq!(*user, friend);
+        let code = verification_code(fingerprints).unwrap();
+        assert_eq!(code.len(), 45);
+        assert_eq!(code, other.get_verification_code(me).unwrap());
+        assert_eq!(key_id(&fingerprints[1]).len(), 32);
+        assert_ne!(key_id(&fingerprints[1]), key_id(&fingerprints[0]));
+        assert!(dave.epoch().is_some());
     }
 
     #[test]

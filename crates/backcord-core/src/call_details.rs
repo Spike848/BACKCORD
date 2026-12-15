@@ -719,6 +719,7 @@ mod tests {
             pings: vec![40, 80],
             loss: Some(1.5),
             privacy_code: Some("123456789012345678901234567890".into()),
+            peers: vec![],
             stream: Some(StreamStats {
                 engine: "h264_nvenc".into(),
                 codec: "H264".into(),
