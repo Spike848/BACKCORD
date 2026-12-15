@@ -241,7 +241,8 @@ again, which hides it from then on (`layout.json`'s
   before them. While the
   pointer is on it, or it's paused, a bar along its foot plays or pauses
   it, goes back or ahead 10 seconds (Discord's SkipBackward and
-  SkipForward icons), shows its time, moves through it, changes its speed
+  SkipForward icons), shows its time, moves through it (a white knob on
+  the track where it's played to, as Discord's), changes its speed
   (the "1x" button, "Playback speed", through 1.25x, 1.5x, 2x, 0.5x and
   0.75x) and mutes it, what doesn't fit a narrow cell left out (the speed
   first, then rewind and skip, then the time); a volume slider rises

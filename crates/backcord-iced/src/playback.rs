@@ -131,6 +131,8 @@ const SKIP_BUTTON_MS: i64 = 10_000;
 const CLIP_BAR: f32 = 36.0;
 const CLIP_BUTTON: f32 = 28.0;
 const TRACK: f32 = 4.0;
+/// The knob on a video's track, where it's played to.
+const KNOB: f32 = 12.0;
 /// A note's and the volume slider's ground over a video.
 pub const CLIP_SHADE: Color = Color::from_rgba8(0, 0, 0, 0.8);
 const TRACK_REST: Color = Color::from_rgba8(255, 255, 255, 0.3);
@@ -1242,20 +1244,36 @@ pub fn clip_controls<'a>(
     if show_time {
         bar = bar.push(text(time).size(12).color(Color::WHITE));
     }
+    // The knob rides the track as Discord's does, at the time played: the
+    // fill reaches its middle, and it stays within the track's ends.
+    let (done, left) = (
+        ((progress * 1000.0).round() as u16).max(1),
+        ((1000.0 - progress * 1000.0).round() as u16).max(1),
+    );
     let filled = row![
         container(Space::new().height(TRACK))
-            .width(Length::FillPortion(
-                ((progress * 1000.0).round() as u16).max(1)
-            ))
+            .width(Length::FillPortion(done))
             .style(|_| rounded(Color::WHITE, TRACK / 2.0)),
-        Space::new().width(Length::FillPortion(
-            ((1000.0 - progress * 1000.0).round() as u16).max(1)
-        )),
-    ];
+        container(Space::new().height(TRACK))
+            .width(KNOB / 2.0)
+            .style(|_| rounded(Color::WHITE, TRACK / 2.0)),
+        Space::new().width(Length::FillPortion(left)),
+        Space::new().width(KNOB / 2.0),
+    ]
+    .align_y(Alignment::Center);
+    let knob = row![
+        Space::new().width(Length::FillPortion(done)),
+        container(Space::new().width(KNOB).height(KNOB))
+            .style(|_| rounded(Color::WHITE, KNOB / 2.0)),
+        Space::new().width(Length::FillPortion(left)),
+    ]
+    .align_y(Alignment::Center);
     let track = stack![
         container(Space::new().width(Length::Fill).height(TRACK))
+            .center_y(KNOB)
             .style(|_| rounded(TRACK_REST, TRACK / 2.0)),
-        filled,
+        container(filled).center_y(KNOB),
+        knob,
     ];
     bar = bar.push(Scrub::new(
         container(track)
