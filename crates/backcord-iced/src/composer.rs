@@ -1375,6 +1375,29 @@ fn lift<'a>(button: Element<'a, Message>) -> Element<'a, Message> {
         .into()
 }
 
+/// This account's timeout in a server, ending at `until` (Unix
+/// milliseconds): for how much longer, in whole minutes rounded up, and
+/// until when, as the composer and the call's dock say it.
+pub(crate) fn timed_out_line(until: u64, twelve_hour: bool) -> String {
+    let minutes = until
+        .saturating_sub(backcord_core::clock::now_ms())
+        .div_ceil(60_000)
+        .max(1);
+    let (days, hours, rest) = (minutes / 1440, minutes / 60 % 24, minutes % 60);
+    let left = if days > 0 {
+        format!("{days}d {hours}h {rest}m")
+    } else if hours > 0 {
+        format!("{hours}h {rest}m")
+    } else {
+        format!("{rest}m")
+    };
+    backcord_iced_kit::i18n::t(format!(
+        "You're timed out in this server for {}, until {}.",
+        left,
+        crate::place_menus::until(until / 1000, twelve_hour)
+    ))
+}
+
 /// What the composer shows for the open room.
 pub fn composer_look(ctx: crate::ctx::Ctx<'_>) -> Look {
     let state = ctx.state;
@@ -1393,12 +1416,7 @@ pub fn composer_look(ctx: crate::ctx::Ctx<'_>) -> Look {
     let timed_out = room
         .and_then(|room| room.timed_out_until)
         .filter(|_| discord)
-        .map(|until| {
-            backcord_iced_kit::i18n::t(format!(
-                "You're timed out in this server until {}.",
-                crate::place_menus::until(until / 1000, ctx.layout.prefs.twelve_hour_clock)
-            ))
-        });
+        .map(|until| timed_out_line(until, ctx.layout.prefs.twelve_hour_clock));
     let request = room.filter(|room| room.request).map(|room| {
         if room.category == backcord_core::discord::SPAM {
             backcord_iced_kit::i18n::t(format!("Discord thinks {} may be spam", room.name))

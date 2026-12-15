@@ -2769,7 +2769,7 @@ Hide {} messages from blocked and ignored users	Nascondi {} messaggi di utenti b
 We've hidden {} from users you've blocked.	Abbiamo nascosto {} di utenti che hai bloccato.
 We’ve hidden {} from users you’ve ignored.	Abbiamo nascosto {} di utenti che hai ignorato.
 We’ve hidden {} messages from users you’ve blocked and ignored.	Abbiamo nascosto {} messaggi di utenti che hai bloccato e ignorato.
-You're timed out in this server until {}.	Sei in timeout in questo server fino a {}.
+You're timed out in this server for {}, until {}.	Sei in timeout in questo server per {}, fino a {}.
 Discord thinks {} may be spam	Discord pensa che {} possa essere spam
 {} wants to message you	{} vuole scriverti
 Discord · not end-to-end encrypted. Enter to send, Shift+Enter for a new line.	Discord · non crittografato end-to-end. Invio per inviare, Maiusc+Invio per andare a capo.

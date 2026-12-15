@@ -281,7 +281,10 @@ The call's views and what they do are in `call/`.
   Cameras are asked for (op 15) at the ladder's highest step within it, so
   their senders film smaller; streams come at their streamer's quality and
   are shown no larger and no oftener (`Control::Limit`), every frame
-  still decoded; and the soundboard. Then an error, with Dismiss.
+  still decoded; and the soundboard. Then an error, with Dismiss; when the
+  call's server has this account timed out, under the error the timeout's
+  line as the composer says it (`composer::timed_out_line`): for how much
+  longer and until when, since Discord takes a timed-out account out of voice.
   With Call Timer on (Plugins, on unless turned off), the call's time
   shows beside the status too, a `LiveText` read each second
   (`dock::clock`). With VC Panel Settings on (Plugins, off unless turned

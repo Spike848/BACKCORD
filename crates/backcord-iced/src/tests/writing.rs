@@ -682,29 +682,51 @@ fn the_command_list_scrolls_past_its_eight_rows() {
     );
 }
 
+/// A timeout says for how much longer, in minutes rounded up, and until
+/// when, by the twelve-hour clock when chosen: under the composer, and in
+/// the call's dock when it took this account out of voice.
 #[test]
-fn the_timed_out_line_follows_the_twelve_hour_clock() {
+fn the_timed_out_line_says_for_how_long_and_until_when() {
     use std::sync::Arc;
     let (mut app, _folder) = with_commands(0);
     app.layout.prefs.twelve_hour_clock = true;
-    let at = chrono::Local::now()
-        .date_naive()
-        .and_hms_opt(14, 30, 0)
-        .and_then(|at| at.and_local_timezone(chrono::Local).single())
-        .expect("half past two today")
-        .timestamp() as u64;
+    let until = backcord_core::clock::now_ms() + 90 * 60_000;
     super::change(&mut app, |state| {
         let room = state
             .rooms
             .iter_mut()
             .find(|room| room.id == "discord:10:11")
             .expect("#general");
-        Arc::make_mut(room).timed_out_until = Some(at * 1000);
+        Arc::make_mut(room).timed_out_until = Some(until);
     });
-    assert!(shows(
-        &app,
-        "You're timed out in this server until 2:30 PM."
-    ));
+    let line = format!(
+        "You're timed out in this server for 1h 30m, until {}.",
+        crate::place_menus::until(until / 1000, true)
+    );
+    assert!(line.contains(" PM.") || line.contains(" AM."), "{line}");
+    assert!(shows(&app, &line), "under the composer: {line}");
+    super::change(&mut app, |state| {
+        state.voice.room = Some("discord:10:11".into());
+        state.voice.error = Some("You were disconnected from the voice channel.".into());
+    });
+    assert!(shows(&app, "You were disconnected from the voice channel."));
+    assert_eq!(
+        crate::composer::timed_out_line(until, true),
+        line,
+        "the dock says it the same"
+    );
+    let mut ui =
+        super::Simulator::with_size(super::Settings::default(), app.shell.frame, app.view());
+    let mut lines = 0;
+    let _ = ui.find(|candidate: super::Candidate<'_>| {
+        if let super::Candidate::Text { content, .. } = candidate
+            && content == line
+        {
+            lines += 1;
+        }
+        None::<()>
+    });
+    assert_eq!(lines, 2, "the composer's and the dock's");
 }
 
 /// With Matrix, the line under the composer says whether the room is

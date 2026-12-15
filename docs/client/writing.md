@@ -8,8 +8,8 @@ with "@ On" or "@ Off" (whether the reply mentions its author) and its
 cancel; in a channel this account may not write in, Discord's one bar
 saying so; in a one-to-one Discord DM with someone this account blocked
 (`AppState::recipient_blocked`), that bar says "You cannot send messages to
-a user you have blocked." with Unblock, and nothing sends; under it, why it can't send (timed out until a time in the
-clock Settings chose, Discord disconnected) when it can't, and in a build
+a user you have blocked." with Unblock, and nothing sends; under it, why it can't send (timed out: for how much longer,
+in minutes rounded up, and until a time in the clock Settings chose, Discord disconnected) when it can't, and in a build
 with Matrix whether the room is end-to-end encrypted (with a lock if it
 is; an unencrypted Matrix room is read only). The field writes the core's
 draft for the open room, which

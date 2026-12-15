@@ -442,6 +442,25 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 .color(theme.text)
                 .into(),
         ));
+        // A timeout takes the account out of voice: say for how long.
+        let timeout = voice
+            .room
+            .as_deref()
+            .and_then(|id| state.rooms.iter().find(|room| room.id == id))
+            .and_then(|room| room.timed_out_until)
+            .filter(|until| *until > backcord_core::clock::now_ms());
+        if let Some(until) = timeout {
+            dock = dock.push(indent(
+                text(crate::composer::timed_out_line(
+                    until,
+                    ctx.layout.prefs.twelve_hour_clock,
+                ))
+                .size(14)
+                .line_height(text::LineHeight::Absolute(18.0.into()))
+                .color(theme.danger)
+                .into(),
+            ));
+        }
     } else if let Some(warning) = &voice.warning {
         dock = dock.push(indent(
             text(backcord_iced_kit::i18n::t(warning))
