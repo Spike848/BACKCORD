@@ -188,6 +188,9 @@ impl App {
             .extend(crate::free_layout::bar(self))
             .extend(crate::fun::overlays(self))
             .extend(crate::mp3_confetti::overlay(self))
+            // A point drawing nothing, which has the GPU let go of what it
+            // kept for a video whose Upscale or AI Smoothness went off.
+            .extend(crate::upscale::gpu::letting_go().then(|| crate::upscale::gpu::Releaser.into()))
             .width(Length::Fill)
             .height(Length::Fill);
         // Black Glass: a screen over the whole window (Settings, a server's or

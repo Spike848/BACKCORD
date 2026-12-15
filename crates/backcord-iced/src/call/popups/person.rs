@@ -136,7 +136,9 @@ pub(crate) fn smooth_row(app: &App, video: &str, label: &'static str) -> MenuRow
 }
 
 /// AI Smoothness of the video `video` ticked (`ticked`, or flipped when
-/// None) from its menu, kept for the run; the open menu's row follows.
+/// None) from its menu, for this viewing of it only
+/// ([`crate::call::viewing`]); the open menu's row follows. Off, what
+/// the GPU kept for it goes.
 pub(crate) fn choose_smooth(app: &mut App, video: &str, ticked: Option<bool>) {
     let on = ticked.unwrap_or(!app.call.smoothed.contains(video));
     if on {
@@ -154,12 +156,18 @@ pub(crate) fn choose_smooth(app: &mut App, video: &str, ticked: Option<bool>) {
         }
     }
     crate::smooth::keep_smoothed(&app.call.smoothed);
+    if !on {
+        let drawn = app.call.upscaled.contains_key(video);
+        crate::upscale::gpu::let_go(video, !drawn, true);
+    }
+    crate::call::viewing::chosen(app, video);
     app.dirty = true;
 }
 
 /// Upscale (`kind`) of the video `video` ticked (`ticked`, or flipped
-/// when None) from its menu: one Upscale at a time, so choosing one takes
-/// the other off, and the open menu's rows follow.
+/// when None) from its menu, for this viewing of it only
+/// ([`crate::call::viewing`]): one Upscale at a time, so choosing one
+/// takes the other off, and the open menu's rows follow.
 pub(crate) fn choose_upscale(
     app: &mut App,
     video: &str,
@@ -185,6 +193,10 @@ pub(crate) fn choose_upscale(
         }
     }
     crate::upscale::keep_upscaled(&app.call.upscaled);
+    if chosen.is_none() && !app.call.smoothed.contains(video) {
+        crate::upscale::gpu::let_go(video, true, false);
+    }
+    crate::call::viewing::chosen(app, video);
     app.dirty = true;
 }
 

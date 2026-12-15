@@ -321,6 +321,25 @@ fn prepare_one(
     frame.prepare(pipeline, device, queue, &picture, &viewport);
 }
 
+/// A video's options turned off: its textures go at once, not two
+/// seconds after it was last drawn; only its own, and only when asked.
+#[test]
+fn turned_off_a_sources_textures_go_at_once() {
+    use shader::Pipeline as _;
+    let Some((device, queue, _)) = device() else {
+        return;
+    };
+    let gpu = (&device, &queue);
+    let mut pipeline = gpu::Pipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+    prepare_one(&mut pipeline, gpu, ((320, 180), (640, 360)), false);
+    assert!(pipeline.keeps("test"));
+    pipeline.let_go_of("other", true, true);
+    pipeline.let_go_of("test", false, true);
+    assert!(pipeline.keeps("test"), "still drawn, smoothed or not");
+    pipeline.let_go_of("test", true, false);
+    assert!(!pipeline.keeps("test"));
+}
+
 /// Plain Upscale never builds AI Upscale's passes, and the first frame
 /// asking for AI Upscale doesn't wait for them: it's drawn through
 /// Upscale's passes while they're built on a thread of their own.

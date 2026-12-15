@@ -1012,6 +1012,11 @@ impl Smoother {
         UNAVAILABLE.store(true, Ordering::Relaxed);
     }
 
+    /// Lets go of the source `key`'s frames, no longer smoothed.
+    pub fn forget(&mut self, key: &str) {
+        self.sources.remove(key);
+    }
+
     /// Lets go of the frames of sources no longer drawn.
     pub fn trim(&mut self) {
         let now = Instant::now();

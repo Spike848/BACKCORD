@@ -10,7 +10,7 @@
 use std::{
     collections::HashMap,
     sync::{
-        OnceLock,
+        Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -44,6 +44,101 @@ static FAILED: AtomicBool = AtomicBool::new(false);
 /// without them.
 pub fn failed() -> bool {
     FAILED.load(Ordering::Relaxed)
+}
+
+/// Set once the window's [`Pipeline`] is made: until then the GPU keeps
+/// nothing of any source.
+static MADE: AtomicBool = AtomicBool::new(false);
+
+/// The sources whose options were turned off, for the pipeline to let go
+/// of at once: their textures, and their frames kept for AI Smoothness.
+static LET_GO: Mutex<Vec<(String, bool, bool)>> = Mutex::new(Vec::new());
+
+/// The video `key`'s options went off: what the GPU keeps for it goes at
+/// the next frame drawn ([`Release`] is drawn for it while one is due),
+/// its textures where `textures`, its frames for AI Smoothness where
+/// `frames`.
+pub fn let_go(key: &str, textures: bool, frames: bool) {
+    if !MADE.load(Ordering::Relaxed) || !(textures || frames) {
+        return;
+    }
+    LET_GO
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push((key.to_owned(), textures, frames));
+}
+
+/// Whether something is waiting to be let go of.
+pub fn letting_go() -> bool {
+    !LET_GO
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_empty()
+}
+
+/// Draws nothing; its preparing lets go of what [`let_go`] asked for,
+/// though no upscaled or smoothed video is drawn any more.
+#[derive(Debug)]
+pub struct Release;
+
+impl shader::Primitive for Release {
+    type Pipeline = Pipeline;
+
+    fn prepare(
+        &self,
+        pipeline: &mut Pipeline,
+        _device: &wgpu::Device,
+        _queue: &wgpu::Queue,
+        _bounds: &Rectangle,
+        _viewport: &shader::Viewport,
+    ) {
+        pipeline.let_go();
+    }
+
+    fn draw(&self, _pipeline: &Pipeline, _pass: &mut wgpu::RenderPass<'_>) -> bool {
+        true
+    }
+}
+
+/// A point the window draws, which draws [`Release`] while something is
+/// to be let go of.
+pub struct Releaser;
+
+impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Releaser {
+    fn size(&self) -> iced::Size<iced::Length> {
+        iced::Size::new(iced::Length::Fixed(1.0), iced::Length::Fixed(1.0))
+    }
+
+    fn layout(
+        &mut self,
+        _tree: &mut iced::advanced::widget::Tree,
+        _renderer: &iced::Renderer,
+        _limits: &iced::advanced::layout::Limits,
+    ) -> iced::advanced::layout::Node {
+        iced::advanced::layout::Node::new(iced::Size::new(1.0, 1.0))
+    }
+
+    fn draw(
+        &self,
+        _tree: &iced::advanced::widget::Tree,
+        renderer: &mut iced::Renderer,
+        _theme: &iced::Theme,
+        _style: &iced::advanced::renderer::Style,
+        layout: iced::advanced::Layout<'_>,
+        _cursor: iced::advanced::mouse::Cursor,
+        _viewport: &Rectangle,
+    ) {
+        if crate::renderer::gpu() && letting_go() {
+            use iced_wgpu::primitive::Renderer as _;
+            renderer.draw_primitive(layout.bounds(), Release);
+        }
+    }
+}
+
+impl<'a, M: 'a> From<Releaser> for iced::Element<'a, M> {
+    fn from(releaser: Releaser) -> Self {
+        Self::new(releaser)
+    }
 }
 
 /// A future that's ready at once, as wgpu's native ones are; None if not.
@@ -196,6 +291,7 @@ impl shader::Primitive for Upscaled {
         _bounds: &Rectangle,
         viewport: &shader::Viewport,
     ) {
+        pipeline.let_go();
         if failed() {
             return;
         }
@@ -705,10 +801,45 @@ impl Pipeline {
         matches!(self.ai, Networks::Ready(_))
     }
 
+    /// Lets go of what [`let_go`] asked for.
+    fn let_go(&mut self) {
+        let asked = std::mem::take(
+            &mut *LET_GO
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        self.release(asked);
+    }
+
+    /// Lets go of each source's textures and frames, as asked.
+    fn release(&mut self, asked: Vec<(String, bool, bool)>) {
+        for (key, textures, frames) in asked {
+            if textures {
+                self.slots.retain(|(kept, _), _| *kept != key);
+            }
+            if frames {
+                self.smoother.forget(&key);
+            }
+        }
+    }
+
     /// AI Smoothness's, for tests.
     #[cfg(test)]
     pub fn smoother(&mut self) -> &mut crate::smooth::gpu::Smoother {
         &mut self.smoother
+    }
+
+    /// Whether the source `key` has textures kept, at any size.
+    #[cfg(test)]
+    pub fn keeps(&self, key: &str) -> bool {
+        self.slots.keys().any(|(kept, _)| kept == key)
+    }
+
+    /// [`let_go`]'s work for the source `key`, without the window's
+    /// queue other tests' pipelines share.
+    #[cfg(test)]
+    pub fn let_go_of(&mut self, key: &str, textures: bool, frames: bool) {
+        self.release(vec![(key.to_owned(), textures, frames)]);
     }
 
     /// Has the next frame's passes report an error, as a GPU might.
@@ -726,6 +857,7 @@ impl Pipeline {
 
 impl shader::Pipeline for Pipeline {
     fn new(device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+        MADE.store(true, Ordering::Relaxed);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("upscale"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
@@ -821,6 +953,7 @@ impl shader::Pipeline for Pipeline {
     }
 
     fn trim(&mut self) {
+        self.let_go();
         let now = Instant::now();
         self.slots
             .retain(|_, slot| now.saturating_duration_since(slot.used) < KEPT);

@@ -37,6 +37,7 @@ pub mod popout;
 pub(crate) mod popups;
 pub mod stage;
 pub mod stage_channel;
+pub mod viewing;
 
 use std::{cell::Cell, sync::Arc};
 
@@ -121,11 +122,14 @@ pub struct Call {
     pub stream_apps: Option<Vec<String>>,
     /// The cameras and streams upscaled from their menus, by their video's
     /// key (a participant's id, or `stream:` and the streamer's), and
-    /// which Upscale each has, for this run only.
+    /// which Upscale each has, while that viewing of it lasts
+    /// ([`viewing`]).
     pub upscaled: std::collections::HashMap<String, crate::upscale::Kind>,
     /// The cameras and streams AI Smoothness smooths, ticked in their
-    /// menus, by their video's key, for this run only.
+    /// menus, by their video's key, while that viewing of it lasts.
     pub smoothed: std::collections::HashSet<String>,
+    /// The viewing each of those was chosen for, by its video's key.
+    pub viewings: std::collections::HashMap<String, viewing::Viewing>,
     /// Where each stage tile was last placed, to slide from when people
     /// come or go.
     pub glides: std::cell::RefCell<Glides>,
@@ -1040,6 +1044,8 @@ pub fn call_sync(app: &mut App) {
         play(app, sound);
     }
     ask_previews(app);
+    // Upscale, AI Upscale and AI Smoothness end with their video's viewing.
+    viewing::follow(app);
     let voice = &app.client.state().voice;
     let watching: Vec<String> = voice
         .watching

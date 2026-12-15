@@ -391,10 +391,29 @@ sight when people leave keep their frames.
 
 Upscale, ticked in a watched stream's right-click menu (Upscale) or in
 someone's voice menu while their camera or stream shows (Upscale Camera,
-Upscale Stream), is kept by the video's key for the run
-(`Call::upscaled`, with which Upscale it is, `upscale::Kind`), wherever the video shows: its tile on the stage, full
-screen, the call's corner and its Pop Out window all draw through
-`stage::frame_with`. While it's upscaled the core makes its frames no
+Upscale Stream), is kept by the video's key (`Call::upscaled`, with
+which Upscale it is, `upscale::Kind`) for that one viewing of that video
+only, wherever it shows: its tile on the stage, full screen, the call's
+corner and its Pop Out window all draw through `stage::frame_with`.
+
+Upscale, AI Upscale and AI Smoothness are chosen once per stream or
+camera, so none is left on for videos no one picked it for
+(`call::viewing`). Each is for one video, a person's camera (its key
+their participant id) or a watched Go Live stream (`stream:` and the
+streamer's id), and for that viewing of it: `Call::viewings` keeps what
+was shown when it was ticked, the camera's `Feed` or the stream watched
+since it opened. At each sync (`call_sync`, `viewing::follow`) a video
+whose camera turned off or came back with another feed, whose stream ended,
+stopped being watched or is opening again, or every video once the call is
+left, has all three forgotten, an open menu's rows unticked, so the next
+camera or stream always starts with all three off. Turning one on for a
+video changes no other tile. Nothing is saved, so a restart starts with
+all off; the Sharpness and AI Strength sliders are kept as preferences.
+When a video's options go off, the GPU lets go of what it kept for it at
+the next frame drawn (`upscale::gpu::let_go`), its textures once neither
+Upscale nor AI Smoothness draws it, its frames once it's not smoothed, a
+point in the window (`upscale::gpu::Releaser`) drawing the
+`Release` primitive for it while no upscaled video is drawn. While it's upscaled the core makes its frames no
 larger than they come (`Feed::grow` off), so the picture is grown from
 the frame as it was sent, not from one already stretched. Both menus have
 a Sharpness slider over their rows (Nitidezza, 75% unless moved), one for
@@ -457,7 +476,8 @@ is drawn as it is without it. The log says which, with the error.
 AI Smoothness (Fluidità IA) is a third choice beside them in the same
 menus (AI Smoothness, AI Smoothness Camera, AI Smoothness Stream), off
 unless ticked, and with either Upscale or alone: kept by the video's key
-for the run (`Call::smoothed`; `person::choose_smooth`). It runs on the
+for that viewing of it, as Upscale (`Call::smoothed`;
+`person::choose_smooth`). It runs on the
 GPU only (greyed on the CPU renderer, "Requires the graphics card"). It
 makes pictures between a camera's or stream's frames so a source filmed
 at 20 or 30 a second moves at the screen's rate (the main display's, as

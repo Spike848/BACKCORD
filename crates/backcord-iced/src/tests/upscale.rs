@@ -2,7 +2,9 @@
 //! they're dragged, kept once let go, and played again by a new window.
 //! Upscale and AI Upscale: one at a time, greyed on the CPU, and their rows
 //! fit their menus in Italian. AI Smoothness: off by default, with either
-//! Upscale or alone, kept for the run, greyed on the CPU, and fitting too.
+//! Upscale or alone, greyed on the CPU, and fitting too. All three for one
+//! viewing of one video only: another video's are its own, and a camera
+//! turned off, a stream ended, the call left or a new window forgets them.
 
 use super::preview;
 use crate::call::Event;
@@ -74,7 +76,7 @@ fn ai_upscale_strength_is_followed_and_remembered() {
 }
 
 #[test]
-fn upscale_and_ai_upscale_are_one_at_a_time_and_kept_for_the_run() {
+fn upscale_and_ai_upscale_are_one_at_a_time_and_kept_while_shown() {
     use crate::{
         call::popups::person::{choose_upscale, upscale_rows},
         controls::Check,
@@ -201,7 +203,7 @@ fn the_upscale_rows_fit_their_menus_in_italian() {
 }
 
 #[test]
-fn ai_smoothness_goes_with_either_upscale_and_is_kept_for_the_run() {
+fn ai_smoothness_goes_with_either_upscale_and_is_kept_while_shown() {
     use crate::{
         call::popups::person::{choose_smooth, choose_upscale, smooth_row},
         controls::Check,
@@ -245,4 +247,196 @@ fn ai_smoothness_is_greyed_on_the_cpu_with_why() {
     let row = crate::call::popups::person::smooth_row(&app, "1", "AI Smoothness Camera");
     assert!(row.disabled);
     assert_eq!(row.subtitle.as_deref(), Some("Requires the graphics card"));
+}
+
+/// In the preview's call, with Amy's stream watched and Bob's camera on.
+fn watching_amy_and_bob() -> (
+    crate::app::App,
+    tempfile::TempDir,
+    backcord_core::picture::Feed,
+) {
+    use backcord_core::application::Action;
+    let (mut app, folder) = preview();
+    app.client.dispatch(Action::SelectRoom("lounge".into()));
+    let _ = app.sync();
+    assert!(app.client.state().voice.active(), "the preview joins");
+    let camera = backcord_core::picture::Feed::new();
+    let feed = camera.clone();
+    super::change(&mut app, move |state| {
+        let me = state.voice.participants[0].clone();
+        for (id, name) in [("preview-amy", "Amy"), ("preview-bob", "Bob")] {
+            let mut person = me.clone();
+            person.id = id.into();
+            person.person = id.into();
+            person.user = name.into();
+            person.local = false;
+            person.streaming = id == "preview-amy";
+            person.video = (id == "preview-bob").then(|| feed.clone());
+            state.voice.participants.push(person);
+        }
+        state.voice.watching.push(amys_stream(false));
+    });
+    (app, folder, camera)
+}
+
+fn amys_stream(opening: bool) -> backcord_core::voice::Watching {
+    backcord_core::voice::Watching {
+        user: "preview-amy".into(),
+        name: "Amy".into(),
+        opening,
+        frames: None,
+        viewers: Vec::new(),
+        quality: None,
+        paused: false,
+    }
+}
+
+/// Whether `video` has any of the three on.
+fn any_on(app: &crate::app::App, video: &str) -> bool {
+    app.call.upscaled.contains_key(video) || app.call.smoothed.contains(video)
+}
+
+#[test]
+fn options_are_for_one_video_and_kept_wherever_it_shows() {
+    use crate::{
+        call::popups::person::{choose_smooth, choose_upscale, smooth_row, upscale_rows},
+        controls::Check,
+        upscale::Kind,
+    };
+    let (mut app, _folder, _camera) = watching_amy_and_bob();
+    let (stream, camera) = ("stream:preview-amy", "preview-bob");
+    choose_upscale(&mut app, stream, Kind::Ai, Some(true));
+    choose_smooth(&mut app, stream, Some(true));
+    // Bob's camera, and Amy's own camera row, start off.
+    assert!(!any_on(&app, camera));
+    assert_eq!(
+        upscale_rows(&app, camera, ("Upscale", "AI Upscale")).map(|row| row.check),
+        [Check::Box(false), Check::Box(false)]
+    );
+    assert_eq!(
+        smooth_row(&app, camera, "AI Smoothness").check,
+        Check::Box(false)
+    );
+    // Bob's camera's own choice leaves the stream's as it was.
+    choose_upscale(&mut app, camera, Kind::Plain, Some(true));
+    assert_eq!(app.call.upscaled.get(stream), Some(&Kind::Ai));
+    assert!(app.call.smoothed.contains(stream));
+    // The call going on, the same stream popped out and back, shown over
+    // the whole window: still on.
+    super::change(&mut app, |_| {});
+    let _ = crate::call::update(&mut app, crate::call::Event::PopOut(stream.into()));
+    assert!(app.call.popout.is_some(), "popped out");
+    let _ = app.sync();
+    assert_eq!(app.call.upscaled.get(stream), Some(&Kind::Ai));
+    assert!(app.call.smoothed.contains(stream));
+    let id = app
+        .call
+        .popout
+        .as_ref()
+        .map(|popout| popout.id)
+        .expect("popped out");
+    let _ = app.update(crate::app::Message::Shell(
+        crate::shell::Event::CloseRequested(id),
+    ));
+    app.call.focus = Some(crate::call::Focus::Stream("preview-amy".into()));
+    app.call.full = true;
+    let _ = app.sync();
+    assert_eq!(app.call.upscaled.get(stream), Some(&Kind::Ai));
+    assert!(app.call.smoothed.contains(stream));
+    assert_eq!(app.call.upscaled.get(camera), Some(&Kind::Plain));
+}
+
+#[test]
+fn a_stream_or_camera_that_ends_starts_again_with_all_off() {
+    use crate::{
+        call::popups::person::{choose_smooth, choose_upscale, smooth_row, upscale_rows},
+        controls::Check,
+        upscale::Kind,
+    };
+    let (mut app, _folder, _camera) = watching_amy_and_bob();
+    let (stream, camera) = ("stream:preview-amy", "preview-bob");
+    choose_upscale(&mut app, stream, Kind::Plain, Some(true));
+    choose_smooth(&mut app, stream, Some(true));
+    choose_upscale(&mut app, camera, Kind::Ai, Some(true));
+    // An open menu's rows untick as the stream ends.
+    let mut rows = upscale_rows(&app, stream, ("Upscale", "AI Upscale")).to_vec();
+    rows.push(smooth_row(&app, stream, "AI Smoothness"));
+    app.win.menu = Some(crate::menus::Menu::new(iced::Point::ORIGIN, rows));
+    super::change(&mut app, |state| state.voice.watching.clear());
+    assert!(!any_on(&app, stream), "forgotten as it ends");
+    let ticks: Vec<Check> = app.win.menu.as_ref().map_or_else(Vec::new, |menu| {
+        menu.rows.iter().map(|row| row.check).collect()
+    });
+    assert_eq!(ticks, [Check::Box(false); 3]);
+    assert_eq!(
+        app.call.upscaled.get(camera),
+        Some(&Kind::Ai),
+        "Bob's is his"
+    );
+    // Watched again: off.
+    super::change(&mut app, |state| {
+        state.voice.watching.push(amys_stream(true));
+    });
+    assert!(!any_on(&app, stream));
+    // Stopped and watched again before the window looked: a stream
+    // opening again is another.
+    super::change(&mut app, |state| {
+        state.voice.watching[0].opening = false;
+    });
+    choose_smooth(&mut app, stream, Some(true));
+    super::change(&mut app, |state| {
+        state.voice.watching[0].opening = false;
+    });
+    assert!(app.call.smoothed.contains(stream), "the same stream, kept");
+    super::change(&mut app, |state| {
+        state.voice.watching[0] = amys_stream(true);
+    });
+    assert!(!any_on(&app, stream));
+    // Bob's camera turned off and on again between two looks: another
+    // camera, off.
+    super::change(&mut app, |state| {
+        if let Some(bob) = state
+            .voice
+            .participants
+            .iter_mut()
+            .find(|person| person.id == "preview-bob")
+        {
+            bob.video = Some(backcord_core::picture::Feed::new());
+        }
+    });
+    assert!(!any_on(&app, camera));
+    // And off.
+    choose_upscale(&mut app, camera, Kind::Plain, Some(true));
+    super::change(&mut app, |state| {
+        for person in &mut state.voice.participants {
+            person.video = None;
+        }
+    });
+    assert!(!any_on(&app, camera));
+    assert!(app.call.viewings.is_empty());
+}
+
+#[test]
+fn leaving_the_call_or_a_new_window_forgets_every_choice() {
+    use crate::{
+        call::popups::person::{choose_smooth, choose_upscale},
+        upscale::Kind,
+    };
+    let (mut app, folder, _camera) = watching_amy_and_bob();
+    let (stream, camera) = ("stream:preview-amy", "preview-bob");
+    choose_upscale(&mut app, stream, Kind::Ai, Some(true));
+    choose_smooth(&mut app, camera, Some(true));
+    // Not saved: a new window on the same folder has none.
+    let again = super::start(&folder, true);
+    assert!(again.call.upscaled.is_empty() && again.call.smoothed.is_empty());
+    drop(again);
+    app.client
+        .dispatch(backcord_core::application::Action::Voice(
+            backcord_core::voice::Command::Leave,
+        ));
+    let _ = app.sync();
+    assert!(!app.client.state().voice.active());
+    assert!(app.call.upscaled.is_empty());
+    assert!(app.call.smoothed.is_empty());
+    assert!(app.call.viewings.is_empty());
 }
