@@ -38,7 +38,7 @@ fn bounds(app: &App, words: &str) -> Rectangle {
 
 /// How wide `words` are on one line at 12 px, the least the Shop writes
 /// in: a text shown narrower on one line spills past its room.
-fn one_line_width(words: &str) -> f32 {
+pub(super) fn one_line_width(words: &str) -> f32 {
     iced::advanced::graphics::text::Paragraph::with_text(iced::advanced::Text {
         content: words,
         bounds: Size::INFINITE,
@@ -56,7 +56,7 @@ fn one_line_width(words: &str) -> f32 {
 /// The words `ui` shows that don't stay inside `area`: past its sides, or
 /// on one line wider than the room they were given, so drawn past it
 /// (neither wrapped nor ended in "…").
-fn spilling(ui: &mut Simulator<'_, Message>, area: Rectangle) -> Vec<String> {
+pub(super) fn spilling(ui: &mut Simulator<'_, Message>, area: Rectangle) -> Vec<String> {
     let mut found = Vec::new();
     let _ = ui.find(|candidate: Candidate<'_>| {
         if let Candidate::Text {

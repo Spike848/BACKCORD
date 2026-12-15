@@ -10831,3 +10831,17 @@ Stopped: {} of {} members changed. Not done: {}	Fermato: {} di {} membri modific
 Discord kept asking to slow down.	Discord ha continuato a chiedere di rallentare.
 Studio mode bit rate	Bitrate della modalità studio
 320 kbit/s unless you choose another, from 1 to 510, the most Discord takes. Lower uses less of your connection, higher sounds better. A call going on switches straight away.	320 kbit/s se non ne scegli un altro, da 1 a 510, il massimo che Discord accetta. Più basso usa meno connessione, più alto suona meglio. Una chiamata in corso cambia subito.
+{} played	{} ha giocato a
+{} is watching	{} sta guardando
+{} watched	{} ha guardato
+{} is listening to	{} sta ascoltando
+{} listened to	{} ha ascoltato
+{}'s most played game this week	Il gioco più giocato da {} questa settimana
+{}'s top artist this week	L'artista più ascoltato da {} questa settimana
+{} launched	{} ha avviato
+Minutes in voice	Minuti in vocale
+Emoji sent	Emoji inviate
+Top server	Server preferito
+Top game	Gioco preferito
+Top emoji	Emoji preferita
+Your Discord Checkpoint	Il tuo Checkpoint di Discord

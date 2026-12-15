@@ -32,7 +32,12 @@ const THUMBNAIL: u64 = 11;
 const MEDIA_GALLERY: u64 = 12;
 const FILE: u64 = 13;
 const SEPARATOR: u64 = 14;
+/// What someone did, as the Activity feed has it: a reply to it carries
+/// the entry it answers.
+const CONTENT_INVENTORY_ENTRY: u64 = 16;
 const CONTAINER: u64 = 17;
+/// A year's recap of the account, as Discord's Checkpoint sends it.
+const CHECKPOINT_CARD: u64 = 20;
 
 /// The separator spacing that leaves a large gap.
 const LARGE: u64 = 2;
@@ -101,8 +106,44 @@ pub enum Row {
         #[serde(default)]
         max_values: u64,
     },
+    /// What someone did, from the Activity feed: the entry a reply to
+    /// their activity answers.
+    Activity(Box<ActivityEntry>),
+    /// The account's year in Discord, from Checkpoint.
+    Checkpoint(Box<Checkpoint>),
     /// Components of a kind BACKCORD can't show, one or more.
     Unknown,
+}
+
+/// A content inventory entry as a message shows it: who, what they did and
+/// to what, with its picture beside.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ActivityEntry {
+    /// The user's id.
+    pub author: String,
+    pub kind: crate::activity_feed::Kind,
+    /// The game, what was watched, the artist or the Activity.
+    pub title: String,
+    pub live: bool,
+    /// The hours a top game was played this week.
+    pub hours: Option<u32>,
+    /// The tracks of a top artist heard this week.
+    pub tracks: Option<u32>,
+    /// The picture placed [`Shown::Component`] with this slot.
+    pub thumbnail: Option<usize>,
+}
+
+/// A Checkpoint card's numbers and favourites, as its `checkpoint_data`
+/// gives them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Checkpoint {
+    pub messages: u64,
+    pub voice_minutes: u64,
+    pub emojis: u64,
+    pub top_server: Option<String>,
+    pub top_game: Option<String>,
+    /// In Discord's markup: the emoji itself, or `<:name:id>`.
+    pub top_emoji: Option<String>,
 }
 
 /// What a section shows beside its text.
@@ -280,11 +321,79 @@ impl Parsed {
                     _ => None,
                 }
             }
-            // Content inventory entries, checkpoint cards and kinds newer
-            // than BACKCORD, told of once for a run of them.
+            CONTENT_INVENTORY_ENTRY => self
+                .activity(&component["content_inventory_entry"])
+                .or_else(|| (rows.last() != Some(&Row::Unknown)).then_some(Row::Unknown)),
+            CHECKPOINT_CARD => Some(Row::Checkpoint(Box::new(checkpoint(
+                &component["checkpoint_data"],
+            )))),
+            // Kinds newer than BACKCORD, told of once for a run of them.
             _ => (rows.last() != Some(&Row::Unknown)).then_some(Row::Unknown),
         };
         rows.extend(row);
+    }
+}
+
+impl Parsed {
+    /// A content inventory entry's row, its picture placed as a thumbnail;
+    /// none for a kind the Activity feed doesn't show either.
+    fn activity(&mut self, entry: &Value) -> Option<Row> {
+        let entry = crate::activity_feed::parse_entry(entry)?;
+        let thumbnail = entry.picture.as_deref().map(|picture| {
+            let slot = self.slot();
+            self.media.push(Attachment {
+                name: "image".to_owned(),
+                size: None,
+                url: picture.into(),
+                image: true,
+                dimensions: None,
+                preview_url: Some(picture.to_owned()),
+                view_url: None,
+                still_url: None,
+                video_url: None,
+                link_url: None,
+                animated: false,
+                shown: Shown::Component(slot),
+                spoiler: false,
+                description: None,
+            });
+            slot
+        });
+        Some(Row::Activity(Box::new(ActivityEntry {
+            author: entry.author.to_string(),
+            kind: entry.kind,
+            title: entry.title.into(),
+            live: entry.live,
+            hours: entry.hours,
+            tracks: entry.tracks,
+            thumbnail,
+        })))
+    }
+}
+
+/// A Checkpoint card's `checkpoint_data`: its counts, rounded, and the
+/// favourites it names.
+fn checkpoint(data: &Value) -> Checkpoint {
+    let named = |value: &Value| {
+        value
+            .as_str()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+    };
+    let emoji = &data["top_emoji"];
+    Checkpoint {
+        messages: data["num_messages_sent"].as_u64().unwrap_or_default(),
+        voice_minutes: data["total_voice_minutes"]
+            .as_f64()
+            .map_or(0, |minutes| minutes.max(0.0).round() as u64),
+        emojis: data["num_emojis_sent"].as_u64().unwrap_or_default(),
+        top_server: named(&data["top_guild"]["guild_name"]),
+        top_game: named(&data["top_game"]["application_name"]),
+        top_emoji: match (emoji["emoji_id"].as_str(), named(&emoji["emoji_name"])) {
+            (Some(id), name) => Some(format!("<:{}:{id}>", name.as_deref().unwrap_or("emoji"))),
+            (None, name) => name,
+        },
     }
 }
 
@@ -501,8 +610,8 @@ mod tests {
                     {"type": 2, "style": 6, "sku_id": "1"},
                 ]},
             ]},
-            {"type": 20},
             {"type": 21},
+            {"type": 99},
             {"type": 1, "components": [{"type": 3, "custom_id": "pick", "placeholder": "Pick one",
                                          "options": [{"label": "A", "value": "a"}]}]},
         ]));
@@ -637,6 +746,45 @@ mod tests {
                 .as_deref()
                 .unwrap()
                 .contains("format=webp")
+        );
+    }
+    #[test]
+    fn reads_an_activity_entry_and_a_checkpoint_card() {
+        let parsed = parse(&json!([
+            {"type": 16, "content_inventory_entry": {
+                "id": "1522378878083924051", "author_id": "7", "content_type": 1,
+                "traits": [{"type": 3, "is_live": true}],
+                "extra": {"game_name": "Factorio", "application_id": "42"},
+            }},
+            {"type": 16, "content_inventory_entry": {"id": "1", "author_id": "7", "content_type": 99}},
+            {"type": 20, "checkpoint_data": {
+                "num_messages_sent": 1234, "total_voice_minutes": 60.6, "num_emojis_sent": 9,
+                "top_guild": {"guild_id": "1", "guild_name": "Hangout"},
+                "top_emoji": {"emoji_id": "5", "emoji_name": "wave"},
+                "top_game": {"application_id": "42", "application_name": "Factorio"},
+            }},
+        ]));
+        let rows = &parsed.cards[0].rows;
+        let Row::Activity(entry) = &rows[0] else {
+            panic!("an activity: {rows:?}");
+        };
+        assert_eq!(entry.author, "7");
+        assert_eq!(entry.title, "Factorio");
+        assert!(entry.live);
+        assert_eq!(entry.thumbnail, Some(0));
+        assert_eq!(parsed.media.len(), 1);
+        // A kind the feed doesn't show either is told of as unknown.
+        assert_eq!(rows[1], Row::Unknown);
+        assert_eq!(
+            rows[2],
+            Row::Checkpoint(Box::new(Checkpoint {
+                messages: 1234,
+                voice_minutes: 61,
+                emojis: 9,
+                top_server: Some("Hangout".into()),
+                top_game: Some("Factorio".into()),
+                top_emoji: Some("<:wave:5>".into()),
+            }))
         );
     }
 }

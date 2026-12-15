@@ -320,7 +320,13 @@ again, which hides it from then on (`layout.json`'s
   room): its options with their emoji and descriptions, a search for
   members, roles and channels, a tick by those picked; a menu of one
   option sends the one clicked, one of several what changed when it
-  closes, by a press outside or Escape.
+  closes, by a press outside or Escape. A reply to someone's activity
+  carries its content inventory entry, which shows as the Activity panel
+  words it ("Ann played", the game in bold, a week's hours or tracks) with
+  its picture beside; a Checkpoint card lists the year's messages, voice
+  minutes and emoji and the top server, game and emoji, a label and its
+  value to a line. Both wrap long names inside the card. Only a kind newer
+  than BACKCORD shows "BACKCORD can't show this part of the message yet."
 - With `collapse_long` in `layout.json`, a long message folds to its first
   lines with Show more.
 - Under the pointer a message shows its hover bar: the three reactions

@@ -1081,6 +1081,25 @@ pub(super) fn chat_card(
                     min_values: *min_values,
                     max_values: *max_values,
                 },
+                Row::Activity(entry) => {
+                    let name = discord.render(server, &format!("<@{}>", entry.author));
+                    CardRow::Activity(Box::new(crate::chat::CardActivity {
+                        author: name.trim_start_matches('@').to_owned(),
+                        kind: entry.kind,
+                        title: entry.title.clone(),
+                        live: entry.live,
+                        hours: entry.hours,
+                        tracks: entry.tracks,
+                        thumbnail: entry.thumbnail,
+                    }))
+                }
+                Row::Checkpoint(checkpoint) => {
+                    let mut checkpoint = checkpoint.clone();
+                    checkpoint.top_emoji = checkpoint
+                        .top_emoji
+                        .map(|emoji| discord.render(server, &emoji));
+                    CardRow::Checkpoint(checkpoint)
+                }
                 Row::Unknown => CardRow::Unknown,
             })
             .collect(),

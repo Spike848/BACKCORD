@@ -2964,8 +2964,27 @@ pub enum CardRow {
         min_values: u64,
         max_values: u64,
     },
+    /// What someone did, from the Activity feed, by the name they show as.
+    Activity(Box<CardActivity>),
+    /// The account's year in Discord, from Checkpoint, its top emoji's
+    /// markup written as text.
+    Checkpoint(Box<backcord_discord::components::Checkpoint>),
     /// Components of a kind BACKCORD can't show.
     Unknown,
+}
+
+/// A content inventory entry on a message: who, by the name they show as,
+/// what they did and to what, with its picture beside.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CardActivity {
+    pub author: String,
+    pub kind: backcord_discord::activity_feed::Kind,
+    pub title: String,
+    pub live: bool,
+    pub hours: Option<u32>,
+    pub tracks: Option<u32>,
+    /// The picture placed [`Placement::Component`] with this slot.
+    pub thumbnail: Option<usize>,
 }
 
 /// What a section shows beside its text.

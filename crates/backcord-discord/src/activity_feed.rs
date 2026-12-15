@@ -24,7 +24,7 @@ const RANGE_WEEK: u64 = 1;
 const AGGREGATE_COUNT: u64 = 12;
 
 /// What an entry is about; each shows differently.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     /// A game played, or being played.
     Game,
@@ -108,7 +108,7 @@ pub fn parse(value: &Value) -> Feed {
     }
 }
 
-fn parse_entry(content: &Value) -> Option<Entry> {
+pub(crate) fn parse_entry(content: &Value) -> Option<Entry> {
     let extra = &content["extra"];
     let text = |value: &Value| -> Option<Box<str>> {
         value

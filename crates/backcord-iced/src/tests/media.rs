@@ -1347,3 +1347,63 @@ fn a_cut_of_a_replaced_picture_doesnt_close_the_editor() {
     );
     assert!(slot.is_none(), "the new picture's cut applies");
 }
+
+/// A reply's activity and a Checkpoint card keep their words inside a
+/// narrow message, wrapped: a name with no spaces, a long game and long
+/// Italian-length favourites.
+#[test]
+fn an_activity_and_a_checkpoint_stay_inside_a_narrow_card() {
+    use backcord_core::{
+        backcord_discord::{activity_feed::Kind, components::Checkpoint},
+        chat::{Card, CardActivity, CardRow},
+    };
+    let (app, _folder) = preview();
+    let long = "Massimiliano_DellaRovereDiSanGiovanniInPersicetoEDintorni_1234567890";
+    let card = Card {
+        framed: true,
+        color: None,
+        rows: vec![
+            CardRow::Activity(Box::new(CardActivity {
+                author: long.into(),
+                kind: Kind::TopGame,
+                title:
+                    "La leggenda degli eroi dimenticati nelle terre di mezzo, edizione definitiva"
+                        .into(),
+                live: false,
+                hours: Some(12),
+                tracks: None,
+                thumbnail: None,
+            })),
+            CardRow::Checkpoint(Box::new(Checkpoint {
+                messages: 1_234_567,
+                voice_minutes: 98_765,
+                emojis: 4321,
+                top_server: Some(long.into()),
+                top_game: Some(
+                    "Simulatore di agricoltura con trattori particolarmente lunghi".into(),
+                ),
+                top_emoji: Some("🎉".into()),
+            })),
+        ],
+    };
+    let message = ChatMessage {
+        bot: true,
+        cards: vec![card.clone()],
+        ..Default::default()
+    };
+    let room = 300.0;
+    let view: iced::Element<'_, crate::app::Message> = iced::widget::container(
+        crate::components::app_card(app.ctx(), 0, &message, &card, &[]),
+    )
+    .width(room)
+    .into();
+    let mut ui = iced_test::Simulator::with_size(
+        iced::Settings::default(),
+        iced::Size::new(600.0, 2000.0),
+        view,
+    );
+    assert!(ui.find("Your Discord Checkpoint").is_ok());
+    let area = iced::Rectangle::new(iced::Point::ORIGIN, iced::Size::new(room, 2000.0));
+    let spilt = super::shop::spilling(&mut ui, area);
+    assert!(spilt.is_empty(), "{spilt:#?}");
+}

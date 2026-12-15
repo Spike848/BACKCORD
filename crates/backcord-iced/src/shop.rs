@@ -282,7 +282,7 @@ pub fn money(amount: i64, currency: &str, exponent: u8) -> String {
 }
 
 /// A count with its thousands apart: "1,200".
-fn grouped(count: u64) -> String {
+pub(crate) fn grouped(count: u64) -> String {
     let digits = count.to_string();
     let mut out = String::new();
     for (at, digit) in digits.chars().enumerate() {

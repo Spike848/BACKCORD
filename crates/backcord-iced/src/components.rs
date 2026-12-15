@@ -7,7 +7,8 @@
 //! opens its dropdown (`bot_select.rs`).
 
 use backcord_core::chat::{
-    Beside, ButtonStyle, Card, CardButton, CardRow, ChatMessage, CustomEmoji, Placement,
+    Beside, ButtonStyle, Card, CardActivity, CardButton, CardRow, ChatMessage, CustomEmoji,
+    Placement,
 };
 use iced::{
     Alignment, Element, Length, Padding, Point, Size,
@@ -30,6 +31,8 @@ const WIDTH: f32 = 600.0;
 const THUMBNAIL: f32 = 85.0;
 const GALLERY: f32 = 566.0;
 const SELECT: f32 = 400.0;
+/// The picture beside a reply's activity.
+const ACTIVITY_PICTURE: f32 = 56.0;
 /// An emoji's side on a button, in a menu's box and its options.
 pub const EMOJI: u32 = 18;
 /// Its text's pieces in the selection, after the message's and its
@@ -64,6 +67,8 @@ pub fn estimate(card: &Card) -> f32 {
             }
             CardRow::Buttons(_) => 28.0,
             CardRow::Select { .. } => 40.0,
+            CardRow::Activity(_) => 72.0,
+            CardRow::Checkpoint(_) => 200.0,
             CardRow::Unknown => 52.0,
         })
         .sum();
@@ -150,6 +155,146 @@ pub fn select_box<'a>(
     .into()
 }
 
+/// The picture placed in component `slot`, `side` square, which opens it
+/// when pressed; none when the message has none there.
+fn thumbnail<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    index: usize,
+    message: &'a ChatMessage,
+    slot: usize,
+    side: f32,
+) -> Option<Element<'a, Message>> {
+    let at = message
+        .attachments
+        .iter()
+        .position(|attachment| attachment.placement == Placement::Component(slot))?;
+    let attachment = &message.attachments[at];
+    let shot = ctx.shot(
+        Shot::new(attachment.preview.as_ref(), Size::new(side, side))
+            .fit(Fit::Cover)
+            .radius(PICTURE_RADIUS)
+            .covered(attachments::covered(ctx, message, at)),
+    );
+    Some(attachments::pressed(ctx, index, message, at, shot))
+}
+
+/// What someone did, as a reply to their activity carries it: what they
+/// did, in words, the game or the music in bold, how much this week for a
+/// week's top one, and its picture beside. Long names wrap inside the row.
+fn activity_row<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    index: usize,
+    message: &'a ChatMessage,
+    entry: &'a CardActivity,
+) -> Element<'a, Message> {
+    use backcord_core::backcord_discord::activity_feed::Kind;
+    use backcord_iced_kit::i18n::t;
+    let theme = ctx.look.theme;
+    let who = &entry.author;
+    let did = match (entry.kind, entry.live) {
+        (Kind::Game, true) => t(format!("{who} is playing")),
+        (Kind::Game, false) => t(format!("{who} played")),
+        (Kind::Watched, true) => t(format!("{who} is watching")),
+        (Kind::Watched, false) => t(format!("{who} watched")),
+        (Kind::Listened, true) => t(format!("{who} is listening to")),
+        (Kind::Listened, false) => t(format!("{who} listened to")),
+        (Kind::TopGame, _) => t(format!("{who}'s most played game this week")),
+        (Kind::TopArtist, _) => t(format!("{who}'s top artist this week")),
+        (Kind::Launched, _) => t(format!("{who} launched")),
+    };
+    let mut words = column![
+        text(did)
+            .size(14)
+            .color(theme.secondary)
+            .wrapping(text::Wrapping::WordOrGlyph),
+        text(entry.title.as_str())
+            .size(16)
+            .font(crate::fonts::BOLD)
+            .color(theme.text)
+            .wrapping(text::Wrapping::WordOrGlyph),
+    ]
+    .spacing(2)
+    .width(Length::Fill);
+    let detail = match (entry.kind, entry.hours, entry.tracks) {
+        (Kind::TopGame, Some(hours), _) => Some(t(format!("Most played: {hours}h"))),
+        (Kind::TopArtist, _, Some(tracks)) => Some(t(format!("{tracks} tracks this week"))),
+        _ => None,
+    };
+    if let Some(detail) = detail {
+        words = words.push(
+            text(detail)
+                .size(14)
+                .color(theme.secondary)
+                .wrapping(text::Wrapping::WordOrGlyph),
+        );
+    }
+    let mut line = row![words].spacing(12).align_y(Alignment::Center);
+    if let Some(shown) = entry
+        .thumbnail
+        .and_then(|slot| thumbnail(ctx, index, message, slot, ACTIVITY_PICTURE))
+    {
+        line = line.push(shown);
+    }
+    line.into()
+}
+
+/// A Checkpoint card: the year's counts and favourites, a label and its
+/// value to a line; a long value wraps under its label's line.
+fn checkpoint_card<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    checkpoint: &'a backcord_core::backcord_discord::components::Checkpoint,
+) -> Element<'a, Message> {
+    use backcord_iced_kit::i18n::tr;
+    let theme = ctx.look.theme;
+    let number = crate::shop::grouped;
+    let mut facts: Vec<(&str, String)> = vec![
+        (tr("Messages sent"), number(checkpoint.messages)),
+        (tr("Minutes in voice"), number(checkpoint.voice_minutes)),
+        (tr("Emoji sent"), number(checkpoint.emojis)),
+    ];
+    for (label, value) in [
+        (tr("Top server"), &checkpoint.top_server),
+        (tr("Top game"), &checkpoint.top_game),
+        (tr("Top emoji"), &checkpoint.top_emoji),
+    ] {
+        if let Some(value) = value {
+            facts.push((label, value.clone()));
+        }
+    }
+    let mut card = column![
+        text(tr("Your Discord Checkpoint"))
+            .size(16)
+            .font(crate::fonts::BOLD)
+            .color(theme.text)
+            .wrapping(text::Wrapping::WordOrGlyph)
+    ]
+    .spacing(6)
+    .width(Length::Fill);
+    for (label, value) in facts {
+        card = card.push(
+            row![
+                container(
+                    text(label)
+                        .size(14)
+                        .color(theme.secondary)
+                        .wrapping(text::Wrapping::WordOrGlyph)
+                )
+                .width(Length::FillPortion(1)),
+                container(
+                    text(value)
+                        .size(14)
+                        .font(crate::fonts::MEDIUM)
+                        .color(theme.text)
+                        .wrapping(text::Wrapping::WordOrGlyph)
+                )
+                .width(Length::FillPortion(1)),
+            ]
+            .spacing(12),
+        );
+    }
+    card.into()
+}
+
 /// A message's card at `place`, its text laid out in `bodies`.
 pub fn app_card<'a>(
     ctx: crate::ctx::Ctx<'a>,
@@ -182,20 +327,8 @@ pub fn app_card<'a>(
                         .spacing(12);
                 match beside {
                     Some(Beside::Thumbnail(slot)) => {
-                        if let Some(at) = message.attachments.iter().position(|attachment| {
-                            attachment.placement == Placement::Component(*slot)
-                        }) {
-                            let attachment = &message.attachments[at];
-                            let shot = ctx.shot(
-                                Shot::new(
-                                    attachment.preview.as_ref(),
-                                    Size::new(THUMBNAIL, THUMBNAIL),
-                                )
-                                .fit(Fit::Cover)
-                                .radius(PICTURE_RADIUS)
-                                .covered(attachments::covered(ctx, message, at)),
-                            );
-                            line = line.push(attachments::pressed(ctx, index, message, at, shot));
+                        if let Some(shown) = thumbnail(ctx, index, message, *slot, THUMBNAIL) {
+                            line = line.push(shown);
                         }
                     }
                     Some(Beside::Button(button)) => {
@@ -274,6 +407,8 @@ pub fn app_card<'a>(
                     custom_id,
                 )
             }
+            CardRow::Activity(entry) => activity_row(ctx, index, message, entry),
+            CardRow::Checkpoint(checkpoint) => checkpoint_card(ctx, checkpoint),
             // As Discord's client tells of components it doesn't know.
             CardRow::Unknown => {
                 let accent = theme.accent;
