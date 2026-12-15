@@ -455,9 +455,44 @@ pub fn username_variants(base: &str) -> impl Iterator<Item = String> + '_ {
         .filter(|name| valid_username(name))
 }
 
+/// The usernames to try, in turn, for an identity whose own is `base`:
+/// `base` and those like it, then other random ones and those like them,
+/// each once, up to `most`.
+pub fn username_candidates(rng: &mut impl Rng, base: &str, most: usize) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut names: Vec<String> = username_variants(base)
+        .filter(|name| seen.insert(name.clone()))
+        .take(most)
+        .collect();
+    // A few rounds with nothing new end it, should the words run out.
+    let mut idle = 0;
+    while names.len() < most && idle < 50 {
+        let other = random(rng).username;
+        let before = names.len();
+        for name in username_variants(&other).take(3) {
+            if names.len() < most && seen.insert(name.clone()) {
+                names.push(name);
+            }
+        }
+        idle = if names.len() == before { idle + 1 } else { 0 };
+    }
+    names
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn username_candidates_start_with_the_identitys_own_and_go_on_unrepeated() {
+        let names = username_candidates(&mut rand::rng(), "evadendo", 200);
+        assert_eq!(names[0], "evadendo");
+        assert!(names.len() > 40, "past the identity's own: {}", names.len());
+        assert!(names.len() <= 200);
+        let unique: std::collections::HashSet<_> = names.iter().collect();
+        assert_eq!(unique.len(), names.len(), "each once");
+        assert!(names.iter().all(|name| valid_username(name)));
+    }
 
     #[test]
     fn identities_are_what_discord_takes() {

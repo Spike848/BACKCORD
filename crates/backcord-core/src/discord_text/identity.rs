@@ -10,9 +10,10 @@ use super::*;
 use crate::chat::{PickedPicture, ProfileChange};
 use crate::identity::{IdentityAnswer, IdentityAsk, IdentityDone};
 
-/// Usernames tried, the identity's and those like it, before giving up on
-/// changing it.
-const TRIES: usize = 12;
+/// The most usernames checked for a free one: the identity's and those like
+/// it, then other random ones. Discord's own limit on checking them usually
+/// ends it first: its "slow down" stops the search, said in a note.
+const TRIES: usize = 200;
 
 /// The Pinterest search the avatars come from.
 const PFP_SEARCH: &str = "dox pfp";
@@ -145,7 +146,9 @@ pub(super) fn command(ask: IdentityAsk, discord: &Discord, events: &UnboundedSen
             let mut free = None;
             // Checking failed, which a note already says.
             let mut check_failed = false;
-            for name in crate::identity::username_variants(&identity.username).take(TRIES) {
+            let names =
+                crate::identity::username_candidates(&mut rand::rng(), &identity.username, TRIES);
+            for name in names {
                 match discord.username_taken(&name).await {
                     Ok(false) => {
                         free = Some(name);

@@ -175,7 +175,10 @@ page changes.
   it's written, half a second after the last key, `POST
   /users/@me/pomelo-attempt` says whether it's taken, as Discord's client
   asks; letters other than lowercase ones, digits, `_` and `.`, or a
-  length outside 2 to 32, are said before asking. The display name is the
+  length outside 2 to 32, are said before asking. The title bar's Identity
+  asks the same of up to 200 names (its own, those like it, then other
+  random ones) until one is free, or until Discord asks it to slow down,
+  which a note says. The display name is the
   profile editor's ([people](people.md#editing-ones-main-profile)).
 - **Email.** A verified address changes in two steps, as
   [docs.discord.food](https://docs.discord.food/topics/email-verification#changing-your-email-address)
