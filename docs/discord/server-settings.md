@@ -919,6 +919,39 @@ and `welcome_channels`, up to five, each a channel with its `description`
 (1 to 50) and a Unicode emoji's `emoji_name`, moved up and down or removed.
 Members don't see the Welcome Screen in BACKCORD.
 
+## Server Insights
+
+Those whose roles give View Server Insights see Server Insights at the
+end of the settings' list, under INSIGHTS, also with no other right to
+the settings (`server_settings/insights.rs` in each crate, the lists in
+`backcord-discord/src/insights.rs`). It only shows: nothing on it changes
+the server. Its tabs, Overview, Growth, Engagement and Audience, each
+read Discord's lists under `GET /guilds/{id}/analytics/` for the last 28
+days, a day at a time (`start`, `end`, `interval=1`), all at once, as
+the tab first opens; a tab read is kept while the page is open.
+
+- Overview: new members and those of them who talked
+  (`growth-activation/overview`), visitors and members who talked a day,
+  messages and minutes in voice (`engagement/overview`).
+- Growth: the members there are now (`membership`), joins, the share of
+  new members who stayed (`retention`), how people joined
+  (`joins-by-source`), joins by invite and leavers by days in the server.
+- Engagement: the share of visitors who talked and messages per member
+  who talked (`engagement/base`), text channels by messages with the most
+  who talked in a day, voice channels by the most who joined and talked
+  in a day, and those who muted the server by days in it.
+- Audience: the members as they are now by platform, by country and by
+  time in the server, and new members by time on Discord.
+
+A chart shows its figure (in all, now, or a day on average) and a bar a
+day, its first and last day under it; a table its rows, the largest
+first where the order isn't Discord's own buckets, at most 20. A list
+Discord doesn't answer leaves its chart saying it has no figures; if none
+of a tab's lists comes, the tab says why with Reload. The tabs' names, the
+titles and a channel's name wrap inside their cards in a narrow window
+(`server_insights_stay_inside_a_narrow_window`). The fake server's
+Insights and their test are `reads_server_insights_tab_by_tab`.
+
 ## Delete Server and Transfer Ownership
 
 Both are the owner's, as in Discord's client: an owner who may give the

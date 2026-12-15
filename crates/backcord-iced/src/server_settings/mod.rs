@@ -17,6 +17,7 @@ mod automod;
 mod command_permissions;
 mod community;
 mod expressions;
+mod insights;
 mod moderation;
 mod official;
 mod ownership;
@@ -151,6 +152,8 @@ pub enum Event {
     CopyWebhook(String),
     Sound(SoundInput),
     Application(ApplicationInput),
+    /// A Server Insights tab, or reading it again.
+    Insights(backcord_core::application::InsightsInput),
     /// Upload a Sound's Browse: the system's dialog for a sound file.
     PickSound,
     Ban(BanInput),
@@ -392,6 +395,7 @@ impl Screen {
             }
             Event::Sound(input) => Action::Sounds(input),
             Event::Application(input) => Action::Applications(input),
+            Event::Insights(input) => Action::Insights(input),
             Event::PickSound => {
                 return Task::perform(
                     async {
@@ -610,6 +614,7 @@ impl<'a> View<'a> {
                 SettingsPage::WelcomeScreen(page) => (self.welcome_page(core, page), false),
                 SettingsPage::Onboarding(page) => (self.onboarding_page(core, page), false),
                 SettingsPage::Template(page) => (self.template_page(core, page), false),
+                SettingsPage::Insights(page) => (self.insights_page(page), false),
             };
             fill = fills;
             page = page.push(view);
@@ -719,6 +724,7 @@ impl<'a> View<'a> {
                 SettingsSection::Community
                 | SettingsSection::Onboarding
                 | SettingsSection::WelcomeScreen => backcord_iced_kit::i18n::tr("COMMUNITY"),
+                SettingsSection::Insights => backcord_iced_kit::i18n::tr("INSIGHTS"),
                 _ => "",
             };
             if heading != group {
@@ -804,6 +810,10 @@ fn section_look(section: SettingsSection) -> (&'static str, Icon) {
             (backcord_iced_kit::i18n::tr("Welcome Screen"), Icon::Hand)
         }
         SettingsSection::Template => (backcord_iced_kit::i18n::tr("Server Template"), Icon::Copy),
+        SettingsSection::Insights => (
+            backcord_iced_kit::i18n::tr("Server Insights"),
+            Icon::ChartBar,
+        ),
     }
 }
 

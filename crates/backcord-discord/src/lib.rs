@@ -46,6 +46,7 @@ pub mod guild_template;
 pub mod hench_react;
 pub mod henchman_profile;
 pub mod inbound;
+pub mod insights;
 pub mod interactions;
 pub mod inventory;
 pub mod invite;

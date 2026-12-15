@@ -133,6 +133,10 @@ pub(super) fn command(
                     | SettingsSection::Template => {
                         super::community::load(&discord, &guild, section).await
                     }
+                    SettingsSection::Insights => discord
+                        .insights(&guild, crate::chat::InsightsTab::Overview)
+                        .await
+                        .map(|insights| ServerSettingsPage::Insights(Box::new(insights))),
                     SettingsSection::Safety | SettingsSection::Official => discord
                         .guild_settings(&guild)
                         .await

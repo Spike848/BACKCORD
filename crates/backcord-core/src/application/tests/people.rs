@@ -100,6 +100,65 @@ fn listing(app: &mut Application, listed: Vec<ListedMember>, total: Option<u64>)
     });
 }
 
+/// Server Insights shows to those with View Server Insights alone, opens
+/// on Overview as Discord read it, and reads another tab once.
+#[test]
+fn server_insights_opens_on_overview_and_reads_each_tab_once() {
+    use crate::chat::{Insights, InsightsTab};
+    assert!(
+        !discord_server()
+            .settings_sections(SERVER)
+            .contains(&SettingsSection::Insights)
+    );
+    let mut app = granting(permission::VIEW_GUILD_ANALYTICS);
+    assert_eq!(app.settings_sections(SERVER), [SettingsSection::Insights]);
+    // It's the first page, so the settings open on it.
+    let effects = app.dispatch(Action::OpenServerSettings(SERVER.into()));
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Discord(DiscordCommand::ServerSettings {
+            section: SettingsSection::Insights,
+            ..
+        }))
+    )));
+    app.apply(Event::ServerSettingsLoaded {
+        server: SERVER.into(),
+        section: SettingsSection::Insights,
+        result: Ok(ServerSettingsPage::Insights(Box::default())),
+    });
+    let insights = |app: &Application| match &app.state.server_settings.as_ref().unwrap().page {
+        Some(SettingsPage::Insights(page)) => (**page).clone(),
+        _ => panic!("Server Insights isn't open"),
+    };
+    assert_eq!(insights(&app).tab, InsightsTab::Overview);
+    let asked = app.dispatch(Action::Insights(InsightsInput::Tab(InsightsTab::Growth)));
+    assert!(matches!(
+        asked.as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::Insights {
+            server,
+            tab: InsightsTab::Growth
+        }))] if server == SERVER
+    ));
+    app.apply(Event::InsightsLoaded {
+        server: SERVER.into(),
+        tab: InsightsTab::Growth,
+        result: Ok(Box::new(Insights {
+            tab: InsightsTab::Growth,
+            ..Insights::default()
+        })),
+    });
+    assert!(insights(&app).shown().is_some());
+    // Overview is kept: going back asks for nothing.
+    assert!(
+        app.dispatch(Action::Insights(InsightsInput::Tab(InsightsTab::Overview)))
+            .is_empty()
+    );
+    assert!(
+        app.state.server_settings.as_ref().unwrap().ready(),
+        "no bar to save"
+    );
+}
+
 #[test]
 fn members_shows_for_moderators_and_invites_for_manage_server() {
     // Alice's Mods kick and manage roles; kicking reviews applications.

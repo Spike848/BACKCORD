@@ -2,6 +2,7 @@
 
 use super::applications::{ApplicationInput, ApplicationsPage};
 use super::command_permissions::{CommandContext, CommandInput, CommandPerms};
+use super::insights::InsightsInput;
 use super::members::{
     BULK_ROLES_LIMIT, BulkDialog, BulkKind, ListDialog, PRUNE_DAYS, PruneDialog, bulk_notice,
     list_entries,
@@ -750,6 +751,41 @@ impl Application {
                 ))]
             })
             .unwrap_or_default()
+    }
+
+    /// Something done on Server Insights: a tab not read yet is asked for.
+    pub(in crate::application) fn insights_input(&mut self, input: InsightsInput) -> Vec<Effect> {
+        let Some(settings) = self.state.server_settings.as_mut() else {
+            return vec![];
+        };
+        let server = settings.server.clone();
+        let Some(Page::Insights(page)) = settings.page.as_mut() else {
+            return vec![];
+        };
+        page.input(input)
+            .map(|tab| {
+                vec![Effect::Backend(Command::Discord(
+                    DiscordCommand::Insights { server, tab },
+                ))]
+            })
+            .unwrap_or_default()
+    }
+
+    pub(in crate::application) fn insights_loaded(
+        &mut self,
+        server: &str,
+        tab: crate::chat::InsightsTab,
+        result: Result<Box<crate::chat::Insights>, String>,
+    ) {
+        if let Some(settings) = self
+            .state
+            .server_settings
+            .as_mut()
+            .filter(|settings| settings.server == server)
+            && let Some(Page::Insights(page)) = settings.page.as_mut()
+        {
+            page.loaded(tab, result);
+        }
     }
 
     pub(in crate::application) fn applications_loaded(

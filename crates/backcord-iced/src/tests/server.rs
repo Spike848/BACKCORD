@@ -1741,3 +1741,78 @@ fn official_messages_page_lists_for_a_verified_server_and_previews_its_colour() 
         assert!(shows(&app, words), "{words}");
     }
 }
+
+/// Server Insights, for one who may only view them: its tabs, a chart's
+/// figure and bars, and a table whose channel has a long name with no
+/// spaces, all inside a narrow window, with Italian words as long as
+/// Discord's own.
+#[test]
+fn server_insights_stay_inside_a_narrow_window() {
+    use backcord_core::chat::{
+        Insights, InsightsChart, InsightsFigure, InsightsTab, InsightsTable,
+    };
+    const CHANNEL: &str =
+        "canale-generale-dei-membri-più-attivi-della-comunità_senza_spazi_1234567890";
+    const TITLE: &str = "Membri che hanno parlato almeno una volta nei canali vocali durante le ultime quattro settimane";
+    let (mut app, _folder) = discord_server(permission::VIEW_GUILD_ANALYTICS, |_, _| {});
+    app.shell.frame = iced::Size::new(520.0, 900.0);
+    crate::window_bar::fit_window(&mut app);
+    open_settings(&mut app);
+    assert!(shows(&app, "Server Insights"));
+    let days = |values: &[f64]| {
+        values
+            .iter()
+            .enumerate()
+            .map(|(at, value)| (format!("2026-12-{:02}", at + 1), *value))
+            .collect()
+    };
+    load(
+        &mut app,
+        SettingsSection::Insights,
+        ServerSettingsPage::Insights(Box::new(Insights {
+            tab: InsightsTab::Overview,
+            charts: vec![
+                InsightsChart {
+                    title: TITLE,
+                    percent: false,
+                    figure: InsightsFigure::Total,
+                    days: days(&[3.0, 0.0, 12.0, 1234567.0]),
+                },
+                InsightsChart {
+                    title: "Visitors who talked",
+                    percent: true,
+                    figure: InsightsFigure::Mean,
+                    days: days(&[12.5, 40.0]),
+                },
+            ],
+            tables: vec![InsightsTable {
+                title: TITLE,
+                columns: vec!["Channel", "Messages", "Most who talked in a day"],
+                rows: vec![(CHANNEL.into(), vec![123456789.0, 42.0])],
+            }],
+        })),
+    );
+    assert!(super::present(&app, "1234582"), "the total over the chart");
+    let window = app.ctx().look.window;
+    let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), window, app.view());
+    assert!(ui.find(CHANNEL).is_ok(), "the channel shows");
+    let spilt: Vec<String> = super::shop::spilling(&mut ui, iced::Rectangle::with_size(window))
+        .into_iter()
+        .filter(|found| {
+            [
+                CHANNEL,
+                TITLE,
+                "Overview",
+                "Growth",
+                "Engagement",
+                "Audience",
+                "Server Insights",
+                "123456789",
+                "Most who talked",
+            ]
+            .iter()
+            .any(|words| found.contains(words))
+        })
+        .collect();
+    assert!(spilt.is_empty(), "{spilt:#?}");
+}

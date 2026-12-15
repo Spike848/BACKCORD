@@ -43,6 +43,11 @@ pub use backcord_discord::app_directory::{
     Listing as DirectoryListing, Page as DirectoryPage,
 };
 
+pub use backcord_discord::insights::{
+    Chart as InsightsChart, Figure as InsightsFigure, Insights, Tab as InsightsTab,
+    Table as InsightsTable,
+};
+
 /// What the App Directory asks Discord.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DirectoryAsk {
@@ -911,6 +916,8 @@ pub enum Permission {
     DeafenMembers,
     MoveMembers,
     ViewAuditLog,
+    /// Server Insights: Discord's View Server Insights.
+    ViewInsights,
     /// Change and delete any of a server's emoji and stickers, and add
     /// them and change one's own.
     ManageExpressions,
@@ -5421,6 +5428,11 @@ pub enum DiscordCommand {
         room: String,
         action: Option<WebhooksAction>,
     },
+    /// A tab of Server Insights; [`Event::InsightsLoaded`] follows.
+    Insights {
+        server: String,
+        tab: InsightsTab,
+    },
     /// What Review Applications asks of Discord;
     /// [`Event::ApplicationsLoaded`] follows with the tab's list.
     Applications {
@@ -6472,6 +6484,8 @@ pub enum SettingsSection {
     /// Official Messages, on a verified server: the colour its official
     /// messages show in.
     Official,
+    /// Server Insights, read-only, for those with View Server Insights.
+    Insights,
 }
 
 /// A picture of a Discord server's.
@@ -6536,6 +6550,8 @@ pub enum ServerSettingsPage {
     Templates(Vec<ServerTemplate>),
     WelcomeScreen(WelcomeScreen),
     Onboarding(OnboardingSetup),
+    /// Server Insights' first tab, Overview.
+    Insights(Box<Insights>),
 }
 
 /// A page of a Discord server's audit log, as Discord sends it: its
@@ -8165,6 +8181,12 @@ pub enum Event {
     ChannelWebhooksLoaded {
         room: String,
         result: Result<Vec<Webhook>, String>,
+    },
+    /// A tab of a server's Server Insights, or why it couldn't be read.
+    InsightsLoaded {
+        server: String,
+        tab: InsightsTab,
+        result: Result<Box<Insights>, String>,
     },
     /// A tab of a server's applications to join, with how many it has,
     /// or why it failed.

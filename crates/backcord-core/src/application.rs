@@ -231,16 +231,16 @@ pub use server_settings::{
     BAN_REASONS, BANS_BATCH, BANS_PER_PAGE, BOOSTED, BULK_ROLES_LIMIT, BanInput, BansPage,
     BoostPage, BulkDialog, BulkKind, DEFAULT_ROLE_COLOR, DESCRIPTION_LIMIT, DeleteAsk,
     EMOJI_NAME_LIMIT, EmojiInput, EmojiPage, EmojiUpload, EngagementPage, ExpressionRules,
-    FILTER_ALL, HIGHEST_VERIFICATION, HOLOGRAPHIC, InviteInput, InvitesPage, LEVEL_BOOSTS,
-    ListDialog, MEMBER_DATES, MEMBER_JOIN_METHODS, MEMBER_PAGE_SIZES, MEMBER_SIGNALS, MEMBER_SORTS,
-    MEMBERS_CHUNK, MemberFilters, MemberInput, MembersPage, MfaRule, OFFICIAL_DEFAULT_COLOR,
-    OfficialPage, Ownership, OwnershipInput, PAUSE_HOURS, PRUNE_DAYS, Page as SettingsPage,
-    PermissionGroup, PermissionInfo, PermissionLock, ProfilePage, PruneDialog, ROLE_COLORS,
-    ROLE_NAME_LIMIT, ROLE_PERMISSIONS, RoleConfirm, RoleDraft, RoleInput, RoleLock, RoleRules,
-    RoleStyle, RoleTab, RolesPage, SELECT_LIMIT, SETUP_TIPS, SOUND_NAME_LIMIT, SOUND_NAME_MIN,
-    STICKER_DESCRIPTION_LIMIT, STICKER_NAME_LIMIT, SafetyChoice, SafetyPage, SecurityDraft,
-    ServerSettings, SettingsChoice, SettingsText, SettingsToggle, SoundForm, SoundInput,
-    SoundsPage, StickerCard, StickerDraft, StickerInput, StickersPage, TransferAsk,
+    FILTER_ALL, HIGHEST_VERIFICATION, HOLOGRAPHIC, InsightsInput, InsightsPage, InviteInput,
+    InvitesPage, LEVEL_BOOSTS, ListDialog, MEMBER_DATES, MEMBER_JOIN_METHODS, MEMBER_PAGE_SIZES,
+    MEMBER_SIGNALS, MEMBER_SORTS, MEMBERS_CHUNK, MemberFilters, MemberInput, MembersPage, MfaRule,
+    OFFICIAL_DEFAULT_COLOR, OfficialPage, Ownership, OwnershipInput, PAUSE_HOURS, PRUNE_DAYS,
+    Page as SettingsPage, PermissionGroup, PermissionInfo, PermissionLock, ProfilePage,
+    PruneDialog, ROLE_COLORS, ROLE_NAME_LIMIT, ROLE_PERMISSIONS, RoleConfirm, RoleDraft, RoleInput,
+    RoleLock, RoleRules, RoleStyle, RoleTab, RolesPage, SELECT_LIMIT, SETUP_TIPS, SOUND_NAME_LIMIT,
+    SOUND_NAME_MIN, STICKER_DESCRIPTION_LIMIT, STICKER_NAME_LIMIT, SafetyChoice, SafetyPage,
+    SecurityDraft, ServerSettings, SettingsChoice, SettingsText, SettingsToggle, SoundForm,
+    SoundInput, SoundsPage, StickerCard, StickerDraft, StickerInput, StickersPage, TransferAsk,
     WEBHOOK_NAME_LIMIT, WEBHOOK_NAMES, WELCOME, WELCOME_STICKER, WebhookDraft, WebhookInput,
     WebhooksPage, elevated_permissions, emoji_name, list_entries,
 };
@@ -3215,6 +3215,8 @@ pub enum Action {
     CallSound(CallSoundInput),
     /// Something done on Review Applications in a server's settings.
     Applications(ApplicationInput),
+    /// Something done on Server Insights in a server's settings.
+    Insights(InsightsInput),
     /// Something done on Bans in a server's settings.
     Bans(BanInput),
     /// Something done on AutoMod in a server's settings.
@@ -4207,6 +4209,7 @@ fn pictures_on_screen<'a>(
                     | server_settings::Page::Onboarding(_)
                     | server_settings::Page::Template(_)
                     | server_settings::Page::Official(_)
+                    | server_settings::Page::Insights(_)
                     | server_settings::Page::Bans(_),
                 )
                 | None => (None, None),
@@ -5904,6 +5907,7 @@ impl Application {
             Action::Sounds(input) => self.sound_input(input),
             Action::CallSound(input) => self.call_sound_input(input),
             Action::Applications(input) => self.application_input(input),
+            Action::Insights(input) => self.insights_input(input),
             Action::Bans(input) => self.ban_input(input),
             Action::Automod(input) => self.automod_input(input),
             Action::AuditLog(input) => self.audit_log_input(input),
@@ -7427,6 +7431,11 @@ impl Application {
                 status,
                 result,
             } => self.applications_loaded(server, status, result),
+            Event::InsightsLoaded {
+                server,
+                tab,
+                result,
+            } => self.insights_loaded(&server, tab, result),
             Event::InviteRevoked {
                 server,
                 code,

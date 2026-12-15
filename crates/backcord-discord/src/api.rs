@@ -1680,6 +1680,14 @@ impl Api {
         .await
     }
 
+    /// One of a server's Server Insights lists
+    /// (`/guilds/{id}/analytics/{path}`), `query` its days and interval;
+    /// see [`crate::insights`].
+    pub async fn guild_analytics(&self, guild: &str, path: &str, query: &str) -> Result<Value> {
+        let path = format!("/guilds/{}/analytics/{path}?{query}", encode(guild));
+        self.json(self.request(Method::GET, &path)).await
+    }
+
     /// A page of the App Directory's search, by words, in a category or
     /// all: `{results: [{type, data}], num_pages, ...}`.
     pub async fn directory_search(

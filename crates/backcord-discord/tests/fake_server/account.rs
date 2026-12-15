@@ -2504,6 +2504,53 @@ async fn browses_the_app_directory() {
     );
 }
 
+/// Server Insights: each tab asks for its lists over the last four weeks
+/// by day and reads them; a server without the permission says why.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn reads_server_insights_tab_by_tab() {
+    use backcord_discord::insights::Tab;
+    let fixture = Fixture::start("reads_server_insights_tab_by_tab").await;
+    let (discord, server) = (&fixture.discord, fixture.server);
+    let overview = discord
+        .insights("1400000000000000100", Tab::Overview)
+        .await
+        .unwrap();
+    assert_eq!(overview.charts[0].title, "New members");
+    assert_eq!(overview.charts[0].value(), Some(7.0));
+    assert_eq!(overview.charts[2].value(), Some(45.0), "visitors a day");
+    let growth = discord
+        .insights("1400000000000000100", Tab::Growth)
+        .await
+        .unwrap();
+    assert_eq!(growth.charts[0].value(), Some(251.0), "members now");
+    assert_eq!(growth.tables[0].rows[0], ("Invites".to_owned(), vec![6.0]));
+    let engagement = discord
+        .insights("1400000000000000100", Tab::Engagement)
+        .await
+        .unwrap();
+    assert_eq!(
+        engagement.tables[0].rows[0],
+        ("general".to_owned(), vec![200.0, 6.0])
+    );
+    let audience = discord
+        .insights("1400000000000000100", Tab::Audience)
+        .await
+        .unwrap();
+    assert_eq!(audience.tables[1].rows[0], ("IT".to_owned(), vec![25.0]));
+    let refused = discord.insights("1400000000000000999", Tab::Overview).await;
+    assert!(format!("{:#}", refused.unwrap_err()).contains("Missing Permissions"));
+    let asked: serde_json::Value =
+        serde_json::from_str(&control(server, "GET", "/_control/insights", "")).unwrap();
+    assert_eq!(asked[0]["list"], "growth-activation/overview");
+    assert_eq!(asked[1]["list"], "engagement/overview");
+    let query = asked[0]["query"].as_str().unwrap();
+    assert!(
+        query.starts_with("start=") && query.ends_with("&interval=1"),
+        "{query}"
+    );
+}
+
 /// Game Mentions: the game search finds games by name, and games come by
 /// id with what their profile shows, without those Discord doesn't know.
 #[tokio::test(flavor = "multi_thread")]

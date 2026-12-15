@@ -66,6 +66,10 @@ pub(super) fn command(
             applications(discord, events, server, action);
             return None;
         }
+        Command::Discord(DiscordCommand::Insights { server, tab }) => {
+            insights(discord, events, server, tab);
+            return None;
+        }
         Command::Discord(DiscordCommand::Sounds { server, action }) => {
             super::expressions::sounds(discord, events, server, *action);
             return None;
@@ -899,6 +903,36 @@ fn webhooks(
             format!("Couldn't change the webhooks: {error}")
         });
         let _ = events.send(Event::WebhooksLoaded { server, result });
+    });
+}
+
+/// Reads a tab of Server Insights.
+fn insights(
+    discord: Result<&Discord, &str>,
+    events: &UnboundedSender<Event>,
+    server: String,
+    tab: crate::chat::InsightsTab,
+) {
+    let Some((discord, guild)) = discord.ok().zip(discord::parse_server(&server)) else {
+        let _ = events.send(Event::InsightsLoaded {
+            server,
+            tab,
+            result: Err(NOT_DISCORD.to_owned()),
+        });
+        return;
+    };
+    let (discord, guild, events) = (discord.clone(), guild.to_owned(), events.clone());
+    tokio::spawn(async move {
+        let result = discord
+            .insights(&guild, tab)
+            .await
+            .map(Box::new)
+            .map_err(|error| format!("Couldn't read Server Insights: {error}"));
+        let _ = events.send(Event::InsightsLoaded {
+            server,
+            tab,
+            result,
+        });
     });
 }
 

@@ -149,6 +149,11 @@
 // Games (1) and Moderation (2); GET .../search?query=&category_id=&page=
 // gives the apps whose names or descriptions hold the query, in that
 // category, two to a page (`page_size` aside) with `num_pages`; GET
+// GET /guilds/{id}/analytics/{group}/{list} is Server Insights: for
+// "Server" each list has two days of figures (overview, membership, joins,
+// joins by source and invite, leavers, text channels, platforms...); any
+// other server answers 403. GET /_control/insights lists each asked list
+// with its query, oldest first.
 // .../applications/{id} an app's entry: Dicey (bot and user install,
 // screenshots, popular commands, a link) and Sitely (its own install page
 // only). GET /_control/directory-searches lists each search's query,
@@ -4231,6 +4236,12 @@ async function accountSecurity(req: Request, method: string, path: string): Prom
     if (hashes.length === 0 || hashes.length > 64) return fieldError("session_id_hashes", "BASE_TYPE_BAD_LENGTH", "Must be between 1 and 64 in length.");
     authSessions = authSessions.filter((session) => !hashes.includes(session.id_hash));
     return empty();
+  }
+  let analytics: RegExpMatchArray | null = null;
+  if (method === "GET" && (analytics = path.match(/^\/guilds\/(\d+)\/analytics\/([a-z-]+\/[a-z-]+)$/))) {
+    insightsAsks.push({ list: analytics[2], query: new URL(req.url).search.slice(1) });
+    if (analytics[1] !== GUILD) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    return json(INSIGHTS[analytics[2]] ?? []);
   }
   if (method === "GET" && path === "/application-directory-static/categories") {
     return json([{ id: 1, name: "Games" }, { id: 2, name: "Moderation" }]);
@@ -12643,6 +12654,31 @@ const MENTION_GAMES = [
   { id: "1158877933042143272", name: "Moss Garden", supplemental_game_data: { summary: "A quiet garden." } },
 ];
 const gameSearches: string[] = [];
+/** Server Insights' lists asked for, oldest first. */
+const insightsAsks: { list: string; query: string }[] = [];
+/** "Server"'s Server Insights, by list, two days of each. */
+const INSIGHTS: Record<string, unknown[]> = (() => {
+  const days = ["2026-12-01T00:00:00", "2026-12-02T00:00:00"];
+  const both = (each: (day: string, at: number) => Record<string, unknown>[]) => days.flatMap((day, at) => each(day, at).map((row) => ({ day_pt: day, ...row })));
+  return {
+    "growth-activation/overview": both((_, at) => [{ new_members: 3 + at, new_communicators: 1 }]),
+    "engagement/overview": both((_, at) => [{ visitors: 40 + 10 * at, communicators: 8, messages: 120, speaking_minutes: 30 }]),
+    "growth-activation/membership": both((_, at) => [{ total_membership: 250 + at }]),
+    "growth-activation/joins": both((_, at) => [{ joins: 4 + at }]),
+    "growth-activation/retention": both(() => [{ new_members: 4, pct_retained: 0.25 }]),
+    "growth-activation/joins-by-source": both(() => [{ invites: 3, discovery_joins: 1, vanity_joins: 0, hubs_joins: 0, bot_joins: 0, integration_joins: 0, other_joins: 0, total_joins: 4 }]),
+    "growth-activation/joins-by-invite-link": both(() => [{ invite_link: "fakeinvite", joins: 2 }]),
+    "growth-activation/leavers": both(() => [{ days_in_guild: "0-1", leavers: 1 }, { days_in_guild: "30+", leavers: 2 }]),
+    "engagement/base": both(() => [{ visitors: 40, communicators: 8, pct_communicators: 0.2, messages: 120, messages_per_communicator: 15, speaking_minutes: 30 }]),
+    "engagement/text-channels": both((_, at) => [{ channel_id: "1400000000000000101", channel_name: "general", participators: 20, communicators: 5 + at, messages_sent: 100 }]),
+    "engagement/voice-channels": both(() => [{ channel_id: "1400000000000000102", channel_name: "Lounge", participators: 3, communicators: 2, messages_sent: 0 }]),
+    "engagement/muters": both(() => [{ days_in_guild: "7-30", muters: 1 }]),
+    "audience/participators-by-platform": both(() => [{ platform: "desktop", participators: 30 }, { platform: "mobile", participators: 12 }]),
+    "audience/participators-by-reg-country": both(() => [{ country_code: "IT", participators: 25 }, { country_code: "US", participators: 17 }]),
+    "audience/new-members-by-discord-tenure": both(() => [{ tenure: "0-30 days", new_members: 1 }]),
+    "audience/participators-by-guild-tenure": both(() => [{ tenure: "1 year+", participators: 20 }]),
+  };
+})();
 /** The App Directory's searches, oldest first. */
 const directorySearches: { query: string; category: number | null; page: number }[] = [];
 /** The App Directory's apps, as its entries read. */
@@ -13746,6 +13782,9 @@ const server = Bun.serve<SocketData>({
     }
     if (req.method === "GET" && path === "/_control/game-searches") {
       return Response.json(gameSearches);
+    }
+    if (req.method === "GET" && path === "/_control/insights") {
+      return Response.json(insightsAsks);
     }
     if (req.method === "GET" && path === "/_control/directory-searches") {
       return Response.json(directorySearches);

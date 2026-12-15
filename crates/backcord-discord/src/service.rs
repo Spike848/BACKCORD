@@ -4565,6 +4565,35 @@ impl Discord {
         Ok(crate::app_directory::categories(&answer))
     }
 
+    /// A tab of Server Insights over the last four weeks: each of its lists
+    /// asked at once. A list that fails leaves its charts empty; if they
+    /// all do, the first one's error is the tab's (no View Server
+    /// Insights, or a server too small for them).
+    pub async fn insights(
+        &self,
+        guild: &str,
+        tab: crate::insights::Tab,
+    ) -> Result<crate::insights::Insights> {
+        let query = crate::insights::query(chrono::Utc::now());
+        let sources = crate::insights::sources(tab);
+        let answers = futures_util::future::join_all(
+            sources
+                .iter()
+                .map(|source| self.api.guild_analytics(guild, source.path, &query)),
+        )
+        .await;
+        if let Some(Err(_)) = answers.first()
+            && answers.iter().all(Result::is_err)
+        {
+            return Err(answers.into_iter().find_map(Result::err).expect("an error"));
+        }
+        let answers: Vec<Value> = answers
+            .into_iter()
+            .map(|answer| answer.unwrap_or(Value::Null))
+            .collect();
+        Ok(crate::insights::read(tab, &answers))
+    }
+
     /// A page of the App Directory's search: by words (at most 100
     /// characters), in a category or all.
     pub async fn directory_search(

@@ -24,6 +24,7 @@ mod command_permissions;
 mod community;
 mod engagement;
 mod expressions;
+mod insights;
 mod invites;
 mod members;
 mod official;
@@ -64,6 +65,7 @@ pub use expressions::{
     STICKER_DESCRIPTION_LIMIT, STICKER_NAME_LIMIT, StickerCard, StickerDraft, StickerInput,
     StickersPage, emoji_name,
 };
+pub use insights::{InsightsInput, InsightsPage};
 pub use invites::{InviteInput, InvitesPage, PAUSE_HOURS, SecurityDraft};
 pub use members::{
     BAN_REASONS, BULK_ROLES_LIMIT, BulkDialog, BulkKind, ListDialog, MEMBER_DATES,
@@ -139,6 +141,7 @@ pub enum Page {
     Onboarding(Box<OnboardingPage>),
     Template(Box<TemplatePage>),
     Official(OfficialPage),
+    Insights(Box<InsightsPage>),
 }
 
 /// A switch of a settings page: one of Engagement's system messages, by
@@ -211,7 +214,8 @@ impl ServerSettings {
             | Page::Bans(_)
             | Page::Webhooks(_)
             | Page::Soundboard(_)
-            | Page::Applications(_) => None,
+            | Page::Applications(_)
+            | Page::Insights(_) => None,
         }
     }
 
@@ -231,6 +235,7 @@ impl ServerSettings {
                 | SettingsSection::Soundboard
                 | SettingsSection::Applications
                 | SettingsSection::Template
+                | SettingsSection::Insights
         )
     }
 
@@ -257,7 +262,8 @@ impl ServerSettings {
             | Page::Bans(_)
             | Page::Webhooks(_)
             | Page::Soundboard(_)
-            | Page::Applications(_) => None,
+            | Page::Applications(_)
+            | Page::Insights(_) => None,
         }
     }
 
@@ -336,11 +342,16 @@ impl Application {
         // Administrator, or once it's on, its Overview, Onboarding and
         // Welcome Screen.
         let community = self.community_server(server);
+        // Server Insights, read-only, for those who may view them.
+        let insights = self.may(server, Permission::ViewInsights);
         if manage && (community || self.may(server, Permission::Administrator)) {
             sections.push(SettingsSection::Community);
         }
         if community && manage {
             sections.extend([SettingsSection::Onboarding, SettingsSection::WelcomeScreen]);
+        }
+        if insights {
+            sections.push(SettingsSection::Insights);
         }
         sections
     }
@@ -1096,7 +1107,8 @@ impl Application {
                 | Page::Webhooks(_)
                 | Page::Soundboard(_)
                 | Page::Applications(_)
-                | Page::Template(_),
+                | Page::Template(_)
+                | Page::Insights(_),
             )
             | None => {}
         }
@@ -1205,7 +1217,8 @@ impl Application {
                 | Page::Applications(_)
                 | Page::WelcomeScreen(_)
                 | Page::Onboarding(_)
-                | Page::Template(_),
+                | Page::Template(_)
+                | Page::Insights(_),
             )
             | None => {}
         }
@@ -1301,6 +1314,9 @@ impl Page {
             }
             (SettingsSection::Official, ServerSettingsPage::Guild(settings)) => {
                 Self::Official(OfficialPage::new(settings.official_color))
+            }
+            (SettingsSection::Insights, ServerSettingsPage::Insights(read)) => {
+                Self::Insights(Box::new(InsightsPage::new(*read)))
             }
             (SettingsSection::ServerTag, ServerSettingsPage::Tag(tag)) => {
                 Self::ServerTag(TagPage::new(tag))
