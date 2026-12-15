@@ -201,31 +201,51 @@ fn cells<'a>(
         // Image Filename: the file's name, or a GIF's from its link, while
         // the pointer rests on it, inside the picture's bottom left corner:
         // a tooltip under it would lie over the composer when the picture
-        // reaches the bottom of the list.
-        if pointed && !covered && ctx.layout.prefs.image_filename.unwrap_or(true) {
-            let label = attachment
-                .gif
-                .as_ref()
-                .and_then(|gif| gif_title(&gif.url))
-                .unwrap_or_else(|| attachment.name.clone());
-            if !label.trim().is_empty() {
-                let (ground, ink) = (ctx.look.theme.raised, ctx.look.theme.text);
-                let tip = container(text(label).size(13).color(ink))
-                    .padding([4, 8])
-                    .max_width(360)
-                    .style(move |_| rounded(ground, 6));
-                let corner = container(tip)
-                    .padding(PICTURE_INSET)
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .align_x(iced::alignment::Horizontal::Left)
-                    .align_y(iced::alignment::Vertical::Bottom);
-                shot = iced::widget::hover(shot, corner);
-            }
+        // reaches the bottom of the list. One line cut with "…" to the
+        // picture's width, so a long name never spills out of it; never on
+        // a video, whose controls take that corner.
+        if pointed
+            && !covered
+            && ctx.layout.prefs.image_filename.unwrap_or(true)
+            && let Some(label) = filename_label(attachment)
+        {
+            let (ground, ink) = (ctx.look.theme.raised, ctx.look.theme.text);
+            let tip = container(backcord_iced_kit::elide::elide(label).size(13).color(ink))
+                .padding([4, 8])
+                .width(Length::Shrink)
+                .max_width(filename_room(cell.size().width))
+                .style(move |_| rounded(ground, 6));
+            let corner = container(tip)
+                .padding(PICTURE_INSET)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(iced::alignment::Horizontal::Left)
+                .align_y(iced::alignment::Vertical::Bottom);
+            shot = iced::widget::hover(shot, corner);
         }
         cells = cells.push(placed(shot, cell.x, cell.y));
     }
     cells.into()
+}
+
+/// The name Image Filename shows on a picture: a GIF's from its link, or
+/// the file's; none on a video, whose controls lie where it would.
+fn filename_label(attachment: &Attachment) -> Option<String> {
+    if attachment.video {
+        return None;
+    }
+    let label = attachment
+        .gif
+        .as_ref()
+        .and_then(|gif| gif_title(&gif.url))
+        .unwrap_or_else(|| attachment.name.clone());
+    (!label.trim().is_empty()).then_some(label)
+}
+
+/// The widest the name's pill may be on a picture `width` across: the
+/// picture less its inset on both sides, and at most 360.
+fn filename_room(width: f32) -> f32 {
+    (width - 2.0 * PICTURE_INSET).clamp(0.0, 360.0)
 }
 
 /// A Save button's side over a picture, and its inset from the corner.

@@ -592,6 +592,63 @@ fn a_picture_of_the_message_under_the_pointer_has_save() {
     );
 }
 
+/// Texts in view whose content starts with `start`, with their bounds.
+fn texts_from(app: &crate::app::App, start: &str) -> Vec<(String, iced::Rectangle)> {
+    use iced_test::selector::Candidate;
+    let mut ui =
+        iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+    let mut found = Vec::new();
+    let _ = ui.find(|candidate: Candidate<'_>| {
+        if let Candidate::Text {
+            content, bounds, ..
+        } = candidate
+            && content.starts_with(start)
+        {
+            found.push((content.to_owned(), bounds));
+        }
+        None::<()>
+    });
+    found
+}
+
+/// A long name with no spaces, as a TikTok video's.
+const LONG_NAME: &str =
+    "v26044gc0000dcg4f2fog65mtbnq8a3l0i9n7xq2p4r6s8t0u2w4y6z8a0c2e4g6i8k0m2o4.mp4";
+
+#[test]
+fn a_pictures_long_name_is_cut_inside_it_and_a_video_shows_none() {
+    let (mut app, _folder) = preview();
+    let corner = a_sent_picture(
+        &mut app,
+        picture_at(LONG_NAME, 200, Placement::Message, false),
+    );
+    assert!(
+        texts_from(&app, "v26044").is_empty(),
+        "only under the pointer"
+    );
+    app.pointed.message = Some("i0".into());
+    let shown = texts_from(&app, "v26044");
+    let [(content, bounds)] = shown.as_slice() else {
+        panic!("one name, on one line: {shown:?}");
+    };
+    assert!(content.ends_with('…'), "cut, not wrapped: {content:?}");
+    assert!(
+        bounds.x >= corner.x && bounds.x + bounds.width <= corner.x + 200.0,
+        "inside the picture: {bounds:?} from {corner:?}"
+    );
+    assert!(bounds.height < 2.0 * 13.0, "one line: {bounds:?}");
+
+    let (mut app, _folder) = preview();
+    let mut clip = picture_at(LONG_NAME, 200, Placement::Message, false);
+    (clip.image, clip.video, clip.preview, clip.preview_failed) = (false, true, None, true);
+    let _ = a_sent_picture(&mut app, clip);
+    app.pointed.message = Some("i0".into());
+    assert!(
+        texts_from(&app, "v26044").is_empty(),
+        "nothing over a video's controls"
+    );
+}
+
 #[test]
 fn a_messages_gif_has_a_star_that_makes_it_a_favourite() {
     let (mut app, _folder) = preview();
