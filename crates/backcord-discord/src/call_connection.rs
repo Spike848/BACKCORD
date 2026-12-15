@@ -33,8 +33,6 @@ use crate::{
 /// mode, as songbird sent it when it ran calls, and as BACKCORD's voice
 /// processing was tuned with.
 const BITRATE: i32 = 128_000;
-/// Studio mode's bit rate: Opus's stereo music mode at 320 kbit/s.
-const STUDIO_BITRATE: i32 = 320_000;
 /// 20 ms of Opus silence, which Discord's clients send five of when they
 /// stop talking.
 const SILENCE: [u8; 3] = [0xf8, 0xff, 0xfe];
@@ -926,9 +924,9 @@ impl Media {
         if playing {
             let studio = opus::studio();
             let bitrate = if studio {
-                STUDIO_BITRATE
+                opus::studio_bitrate()
             } else {
-                opus::mic_bitrate().unwrap_or(BITRATE)
+                BITRATE
             };
             if studio != self.studio || bitrate != self.bitrate {
                 self.studio = studio;

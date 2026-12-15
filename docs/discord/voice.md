@@ -894,7 +894,10 @@ own effects unless asked; see [Windows](../windows-beta.md#discord-voice-on-wind
 No automatic gain control runs: what's sent moves only with the
 microphone's volume.
 
-Studio mode (`studio_voice`) sends with Opus at its best: 320 kbit/s, complexity 10, fullband, in its music mode, rather
+Studio mode (`studio_voice`) sends with Opus at its best: 320 kbit/s unless
+another is chosen under its switch (`studio_bitrate`, 1 to 510 kbit/s, the
+most Discord takes; `studio::set_bitrate`, which a call going on takes at its
+next block), complexity 10, fullband, in its music mode, rather
 than 128 kbit/s with the bandwidth and signal left to Opus. Noise
 suppression and echo reduction stay as chosen, so a noisy or echoey room can
 have it too; with both off the microphone goes out as it came, at its volume.

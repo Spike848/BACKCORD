@@ -447,8 +447,6 @@ pub enum Pref {
     SoundboardEverywhere(bool),
     BulkActions(bool),
     FreeVoiceActivity(bool),
-    MicBitrateOn(bool),
-    MicBitrate(i32),
     StreamBitrateOn(bool),
     StreamBitrate(u32),
     StreamPreviewOn(bool),
@@ -1731,17 +1729,6 @@ impl Settings {
                 prefs.silent_calls = Some(on);
                 apply_av(prefs);
                 cx.keep("silent_calls", on);
-            }
-            Pref::MicBitrateOn(on) => {
-                prefs.mic_bitrate_on = Some(on);
-                prefs.mic_bitrate.get_or_insert(128);
-                apply_av(prefs);
-                cx.keep("mic_bitrate_on", on);
-            }
-            Pref::MicBitrate(kbps) => {
-                prefs.mic_bitrate = Some(kbps);
-                apply_av(prefs);
-                cx.keep("mic_bitrate", kbps);
             }
             Pref::StreamBitrateOn(on) => {
                 prefs.stream_bitrate_on = Some(on);

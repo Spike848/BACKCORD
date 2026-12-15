@@ -38,7 +38,6 @@ pub enum Extra {
     AutoVoiceStatus,
     CustomActivity,
     MusicPresence,
-    MicBitrate,
     StreamBitrate,
     StreamPreview,
     SoundPad,
@@ -222,7 +221,7 @@ pub fn apply_av(prefs: &crate::layout::Prefs) {
     crate::mq9::configure(prefs);
     super::tool_plugins::apply(prefs);
     super::presence_plugins::apply(prefs);
-    use backcord_core::backcord_discord::{opus, stream_connection};
+    use backcord_core::backcord_discord::stream_connection;
     backcord_core::extras::set_screen_share_alert(prefs.screen_share_alert.unwrap_or(false));
     backcord_core::extras::set_silent_calls(prefs.silent_calls.unwrap_or(false));
     backcord_core::camera::set_virtual(
@@ -283,11 +282,6 @@ pub fn apply_av(prefs: &crate::layout::Prefs) {
     backcord_core::backcord_discord::unread::set_counts(prefs.unread_count_badge.unwrap_or(false));
     backcord_core::backcord_discord::peek::set_on(
         prefs.message_peek.unwrap_or(false) || prefs.ghosted.unwrap_or(false),
-    );
-    opus::set_mic_bitrate(
-        prefs
-            .mic_bitrate
-            .filter(|_| prefs.mic_bitrate_on.unwrap_or(false)),
     );
     stream_connection::set_stream_bitrate(
         prefs
@@ -898,7 +892,6 @@ impl PluginGroup {
             | Pref::SoundboardEverywhere(..)
             | Pref::VoiceWatch(..)
             | Pref::SilentCalls(..)
-            | Pref::MicBitrateOn(..)
             | Pref::SoundPad(..)
             | Pref::VoiceChatUtilities(..)
             | Pref::StaffScanner(..)
@@ -1171,7 +1164,6 @@ impl<'a> Page<'a> {
         let soundboard_everywhere = prefs.soundboard_everywhere.unwrap_or(false);
         let bulk_actions = prefs.bulk_actions.unwrap_or(false);
         let free_voice_activity = prefs.free_voice_activity.unwrap_or(false);
-        let mic_bitrate = prefs.mic_bitrate_on.unwrap_or(false);
         let stream_bitrate = prefs.stream_bitrate_on.unwrap_or(false);
         let stream_preview = prefs.custom_stream_preview_on.unwrap_or(false);
         let soundpad = prefs.soundpad.unwrap_or(false);
@@ -1869,13 +1861,6 @@ impl<'a> Page<'a> {
                 silent_calls,
                 Pref::SilentCalls(!silent_calls),
                 None,
-            ),
-            self.plugin(
-                tr("Microphone Bitrate"),
-                tr("Sends your microphone at the bit rate you choose, from 32 to 510 kbit/s. Studio mode goes before it."),
-                mic_bitrate,
-                Pref::MicBitrateOn(!mic_bitrate),
-                Some(Extra::MicBitrate),
             ),
             self.plugin(
                 tr("Stream Bitrate"),
@@ -3646,40 +3631,6 @@ impl<'a> Page<'a> {
                         "Shows the Discord badges you choose on your own profile, as if you had them. Only you see them, in BACKCORD on this computer: nothing is sent to Discord.",
                     ),
                     options,
-                )
-            }
-            Extra::MicBitrate => {
-                use backcord_core::backcord_discord::opus::MIC_BITRATES;
-                let names = MIC_BITRATES.map(|kbps| match kbps {
-                    32 => "32 kbit/s",
-                    64 => "64 kbit/s",
-                    96 => "96 kbit/s",
-                    128 => "128 kbit/s",
-                    256 => "256 kbit/s",
-                    _ => "510 kbit/s",
-                });
-                let chosen = prefs.mic_bitrate.unwrap_or(128);
-                let current = MIC_BITRATES
-                    .iter()
-                    .position(|kbps| *kbps == chosen)
-                    .unwrap_or(3);
-                (
-                    tr("Microphone Bitrate"),
-                    tr(
-                        "Sends your microphone at the bit rate you choose, from 32 to 510 kbit/s. Studio mode goes before it.",
-                    ),
-                    vec![
-                        form::heading(theme, tr("BIT RATE")),
-                        choices_within(theme, &names, current, 480.0, |at| {
-                            pref(Pref::MicBitrate(MIC_BITRATES[at]))
-                        }),
-                        form::note(
-                            theme,
-                            tr(
-                                "BACKCORD's own is 128 kbit/s. More sounds better on a good connection; Discord's servers may lower it.",
-                            ),
-                        ),
-                    ],
                 )
             }
             Extra::StreamBitrate => {

@@ -667,7 +667,7 @@ pub struct Prefs {
     /// Security's Clean Delete: one's own messages edited to a dot first.
     pub clean_delete: Option<bool>,
     /// Extra Features' audio and video: Screen Share Alert, Silent Calls,
-    /// Microphone Bitrate (kbit/s, none for BACKCORD's own), Stream Bitrate
+    /// Stream Bitrate
     /// (Mbit/s, none for Discord's), Custom Stream Preview (the picture's
     /// path) and SoundPad (its sounds' paths), each off unless turned on.
     pub screen_share_alert: Option<bool>,
@@ -710,8 +710,6 @@ pub struct Prefs {
     pub bulk_actions: Option<bool>,
     /// Free Voice Activity: push to talk isn't forced where a channel denies Use Voice Activity; off unless turned on.
     pub free_voice_activity: Option<bool>,
-    pub mic_bitrate_on: Option<bool>,
-    pub mic_bitrate: Option<i32>,
     pub stream_bitrate_on: Option<bool>,
     pub stream_bitrate: Option<u32>,
     pub custom_stream_preview_on: Option<bool>,
@@ -1589,6 +1587,8 @@ pub struct Voice {
     pub echo_reduction: Option<u8>,
     /// Discord calls send the microphone untouched at 320 kbit/s.
     pub studio_voice: bool,
+    /// Studio mode's bit rate in kbit/s, 1 to 510; 320 unless chosen.
+    pub studio_bitrate: Option<u16>,
     /// Discord calls send the microphone widened: on unless turned off
     /// ([`Voice::microphone_wide`]). Kept under its own key: the old
     /// `microphone_wide`, off by default then, isn't read, so a widener
@@ -1720,6 +1720,10 @@ impl Voice {
         noise::set_strength(self.noise_strength);
         noise::set_echo(self.echo_reduction.unwrap_or(2));
         backcord_core::studio::set(self.studio_voice);
+        backcord_core::studio::set_bitrate(
+            self.studio_bitrate
+                .unwrap_or(backcord_core::studio::DEFAULT_KBPS),
+        );
         // Windows' and the driver's own microphone effects always run.
         backcord_core::set_windows_effects(true);
         let sensitivity = self

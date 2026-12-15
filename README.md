@@ -141,7 +141,6 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Sblocca anteprime** | Immagini e video linkati dove Discord non mostra l'anteprima, come nei server che non permettono gli embed, si vedono comunque. |
 | **Camera virtuale** | Manda un'immagine o una GIF animata a tua scelta al posto della webcam, in chiamata e in Go Live. |
 | **Chiamate silenziose** | Avviare una chiamata in un DM o in un gruppo non fa squillare nessuno: vedono la chiamata ed entrano quando vogliono. |
-| **Bitrate del microfono** | Invia il microfono al bitrate che scegli, da 32 a 510 kbit/s. |
 | **Bitrate della diretta** | La condivisione dello schermo può usare fino al bitrate che scegli, da 2 a 20 Mbit/s. |
 | **Anteprima diretta personalizzata** | L'anteprima che gli altri vedono della tua diretta è un'immagine scelta da te, non il tuo schermo. |
 | **SoundPad** | Riproduce i tuoi file audio nella chiamata attraverso il microfono, dalle impostazioni di questa funzione. |
@@ -319,7 +318,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Clip** | Salva gli ultimi secondi della chiamata, fino a 5 minuti, con la galleria delle clip. |
 | **Stage** | Pubblico, mano alzata, inviti a parlare e gestione da moderatore. |
 | **Soundboard** | Suoni, volume, suoni d'entrata ed emoji in chiamata. |
-| **Microfono da studio** | Soppressione del rumore, cancellazione dell'eco, compressore, gate, passa-alto, tono della voce, allargamento stereo e modalità studio. |
+| **Microfono da studio** | Soppressione del rumore, cancellazione dell'eco, compressore, gate, passa-alto, tono della voce, allargamento stereo e modalità studio, con il bitrate che scegli da 1 a 510 kbit/s (320 se non lo cambi). |
 | **Le voci degli altri** | Limitatore, compressore, passa-alto e gate su chi parla troppo forte. |
 | **Finto muto e finte cuffie** | Gli altri ti vedono mutato, ma senti e parli lo stesso. |
 | **Scorciatoie globali** | Push to talk, silenzia e togli l'audio da qualsiasi app. |

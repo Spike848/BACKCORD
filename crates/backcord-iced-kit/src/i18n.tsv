@@ -4931,7 +4931,7 @@ the cookies file doesn't open with this device's key	il file dei cookie non si a
 user	utente
 channel	canale
 Sends your microphone untouched in Discord calls: no echo cancellation, noise suppression or gain control, and Opus at 320 kbit/s stereo, fullband, the best the codec offers. Use a good microphone and headphones, as nothing hides noise or echo.	Invia il microfono intatto nelle chiamate Discord: niente cancellazione dell'eco, riduzione del rumore o controllo del guadagno, e Opus a 320 kbit/s stereo fullband, il massimo che il codec offre. Usa un buon microfono e le cuffie, perché niente nasconde rumore o eco.
-Sends your microphone in Discord calls at the best the codec offers: Opus at 320 kbit/s, fullband, tuned for music. Noise suppression and echo reduction below still apply as you choose them; with both off, your microphone goes out as it is.	Invia il microfono nelle chiamate Discord alla massima qualità del codec: Opus a 320 kbit/s, fullband, ottimizzato per la musica. Riduzione del rumore e dell'eco qui sotto restano attive come le imposti; con entrambe disattivate il microfono esce così com'è.
+Sends your microphone in Discord calls at the best the codec offers: Opus at the bit rate below, fullband, tuned for music. Noise suppression and echo reduction below still apply as you choose them; with both off, your microphone goes out as it is.	Invia il microfono nelle chiamate Discord alla massima qualità del codec: Opus al bitrate qui sotto, fullband, ottimizzato per la musica. Riduzione del rumore e dell'eco qui sotto restano attive come le imposti; con entrambe disattivate il microfono esce così com'è.
 Download	Scarica
 Open Original	Apri originale
 Switch Accounts	Cambia account
@@ -6862,16 +6862,12 @@ A notification tells you when someone in your call starts sharing their screen.	
 {} started sharing their screen.	{} ha iniziato a condividere lo schermo.
 Silent Calls	Chiamate silenziose
 Starting a call in a DM or a group doesn't ring anyone: they see the call and join when they like.	Avviare una chiamata in un DM o in un gruppo non fa squillare nessuno: vedono la chiamata ed entrano quando vogliono.
-Microphone Bitrate	Bitrate del microfono
-Sends your microphone at the bit rate you choose, from 32 to 510 kbit/s. Studio mode goes before it.	Invia il microfono al bitrate che scegli, da 32 a 510 kbit/s. La modalità Studio ha la precedenza.
 Stream Bitrate	Bitrate della diretta
 Lets your screen share use up to the bit rate you choose, from 2 to 20 Mbit/s. Your connection still sets the limit.	La condivisione dello schermo può usare fino al bitrate che scegli, da 2 a 20 Mbit/s. Il limite resta la tua connessione.
 Custom Stream Preview	Anteprima diretta personalizzata
 The preview others see of your stream is a picture you choose, not your screen.	L'anteprima che gli altri vedono della tua diretta è un'immagine scelta da te, non il tuo schermo.
 SoundPad	SoundPad
 Plays sound files of yours into the call through your microphone, from this feature's settings.	Riproduce tuoi file audio nella chiamata attraverso il microfono, dalle impostazioni di questa funzione.
-BIT RATE	BITRATE
-BACKCORD's own is 128 kbit/s. More sounds better on a good connection; Discord's servers may lower it.	Quello di BACKCORD è 128 kbit/s. Di più suona meglio con una buona connessione; i server di Discord possono ridurlo.
 MOST BIT RATE	BITRATE MASSIMO
 Discord's client uses 3.5 Mbit/s up to 720p and 9 Mbit/s above. It takes effect from the next stream.	Il client di Discord usa 3,5 Mbit/s fino a 720p e 9 Mbit/s sopra. Vale dalla prossima diretta.
 PICTURE	IMMAGINE
@@ -10802,3 +10798,5 @@ Stopped: {} of {} members moved. Not done: {}	Fermato: {} di {} membri spostati.
 Stopped: {} of {} members changed. Not done: {}	Fermato: {} di {} membri modificati. Non riusciti: {}
 {} of {} messages forwarded. {}	{} di {} messaggi inoltrati. {}
 Discord kept asking to slow down.	Discord ha continuato a chiedere di rallentare.
+Studio mode bit rate	Bitrate della modalità studio
+320 kbit/s unless you choose another, from 1 to 510, the most Discord takes. Lower uses less of your connection, higher sounds better. A call going on switches straight away.	320 kbit/s se non ne scegli un altro, da 1 a 510, il massimo che Discord accetta. Più basso usa meno connessione, più alto suona meglio. Una chiamata in corso cambia subito.

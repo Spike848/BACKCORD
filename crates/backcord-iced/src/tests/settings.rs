@@ -2319,6 +2319,47 @@ fn voice_advanced_mode_shows_backcords_audio_extras_and_hiding_keeps_them() {
     assert!(start(&folder, true).layout.prefs.voice_advanced());
 }
 
+/// Studio mode's bit rate: under its switch while it's on, 320 kbit/s
+/// unless chosen, from 1 to 510, taken at once and kept.
+#[test]
+fn studio_modes_bit_rate_is_320_unless_chosen_from_1_to_510() {
+    let (mut app, folder) = preview();
+    let _volumes = crate::layout::tests::hold_volumes();
+    change(&mut app, |state| state.discord_linked = true);
+    open(&mut app, Section::Voice);
+    let voice = |event| Message::Settings(Event::Voice(event));
+    let _ = app.update(voice(VoiceEvent::Advanced(true)));
+    assert!(
+        !shows(&app, "Studio mode bit rate"),
+        "only with studio mode on"
+    );
+    let _ = app.update(voice(VoiceEvent::Studio(true)));
+    assert!(shows(&app, "Studio mode bit rate"));
+    assert_eq!(backcord_core::studio::bitrate(), 320, "320 unless chosen");
+    let _ = app.update(voice(VoiceEvent::StudioBitrate(64, true)));
+    assert_eq!(backcord_core::studio::bitrate(), 64);
+    assert_eq!(stored(&folder)["studio_bitrate"], 64);
+    let _ = app.update(voice(VoiceEvent::StudioBitrate(0, true)));
+    assert_eq!(backcord_core::studio::bitrate(), 1, "1 kbit/s at the least");
+    assert_eq!(stored(&folder)["studio_bitrate"], 1);
+    let _ = app.update(voice(VoiceEvent::StudioBitrate(900, true)));
+    assert_eq!(backcord_core::studio::bitrate(), 510, "510 at the most");
+    assert_eq!(stored(&folder)["studio_bitrate"], 510);
+    let _ = app.update(voice(VoiceEvent::StudioBitrate(96, true)));
+    let kept = crate::layout::Layout::read(folder.path());
+    assert_eq!(kept.voice.studio_bitrate, Some(96));
+    kept.voice.apply();
+    assert_eq!(backcord_core::studio::bitrate(), 96);
+    crate::layout::Voice::default().apply();
+    assert_eq!(
+        backcord_core::studio::bitrate(),
+        320,
+        "back to 320 unless chosen"
+    );
+    let _ = app.update(voice(VoiceEvent::Studio(false)));
+    assert!(!shows(&app, "Studio mode bit rate"));
+}
+
 /// Advanced shows what the pictures kept on disk take, the sizes they may
 /// take, and Clear, which has nothing to clear in the preview.
 #[test]
@@ -3140,39 +3181,23 @@ fn avatar_neon_switch_its_colour_and_its_own_intensity() {
     assert!(present(&app, "Themes"), "a search finds it");
 }
 
-/// The audio and video extras start off, and Microphone Bitrate keeps the
-/// bit rate chosen in its dialog and its switch across a restart.
+/// The audio and video extras start off.
 #[test]
-fn audio_and_video_extras_start_off_and_keep_their_choices() {
-    let (mut app, folder) = preview();
+fn audio_and_video_extras_start_off() {
+    let (mut app, _folder) = preview();
     open(&mut app, Section::Extras);
     let prefs = &app.layout.prefs;
     assert_eq!(
         (
             prefs.screen_share_alert,
             prefs.silent_calls,
-            prefs.mic_bitrate_on,
             prefs.stream_bitrate_on,
             prefs.custom_stream_preview_on,
             prefs.soundpad
         ),
-        (None, None, None, None, None, None),
+        (None, None, None, None, None),
         "off unless turned on"
     );
-    let _ = app.update(Message::Settings(Event::Extra(Some(
-        crate::settings::Extra::MicBitrate,
-    ))));
-    assert!(shows(&app, "BIT RATE"));
-    interact(&mut app, |ui| {
-        ui.click("256 kbit/s").expect("the bit rate");
-    });
-    assert_eq!(app.layout.prefs.mic_bitrate, Some(256));
-    let _ = app.update(Message::Settings(Event::Pref(
-        crate::settings::Pref::MicBitrateOn(true),
-    )));
-    let again = start(&folder, true);
-    assert_eq!(again.layout.prefs.mic_bitrate_on, Some(true));
-    assert_eq!(stored(&folder)["mic_bitrate"], 256);
 }
 
 /// Status Cycler starts off; its dialog adds statuses, which are kept

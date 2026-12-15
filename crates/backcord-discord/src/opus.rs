@@ -72,22 +72,25 @@ pub fn studio() -> bool {
     STUDIO.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Microphone Bitrate, in Extra Features: the microphone's bit/s, none for
-/// BACKCORD's own. Studio mode's goes before it.
-static MIC_BITRATE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+/// Studio mode's bit rate when none is chosen, in kbit/s.
+pub const STUDIO_KBPS: i32 = 320;
 
-/// The bit rates Microphone Bitrate offers, in kbit/s.
-pub const MIC_BITRATES: [i32; 6] = [32, 64, 96, 128, 256, 510];
+/// Studio mode's bit rate, in bit/s.
+static STUDIO_BITRATE: std::sync::atomic::AtomicI32 =
+    std::sync::atomic::AtomicI32::new(STUDIO_KBPS * 1000);
 
-/// Sets the microphone's bit rate, in kbit/s, or BACKCORD's own with none.
-pub fn set_mic_bitrate(kbps: Option<i32>) {
-    let bps = kbps.map_or(0, |kbps| kbps.clamp(6, 510) * 1000);
-    MIC_BITRATE.store(bps, std::sync::atomic::Ordering::Relaxed);
+/// Sets studio mode's bit rate, in kbit/s, from 1 to 510 (the most Discord
+/// takes); a call going on takes it at its next block.
+pub fn set_studio_bitrate(kbps: i32) {
+    STUDIO_BITRATE.store(
+        kbps.clamp(1, 510) * 1000,
+        std::sync::atomic::Ordering::Relaxed,
+    );
 }
 
-/// The microphone's bit rate as chosen, if one is.
-pub fn mic_bitrate() -> Option<i32> {
-    Some(MIC_BITRATE.load(std::sync::atomic::Ordering::Relaxed)).filter(|bps| *bps > 0)
+/// Studio mode's bit rate, in bit/s.
+pub fn studio_bitrate() -> i32 {
+    STUDIO_BITRATE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// What an encoder is tuned for.

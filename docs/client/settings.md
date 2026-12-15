@@ -101,7 +101,9 @@ recording. Each change is kept at once in
   225), and under the camera Always preview video, whether turning the
   camera on in a call asks first with its preview (see
   [calls](calls.md)); under the microphone's volume, in its column beside the speakers',
-  the input mode and, for Discord calls, studio mode, noise suppression
+  the input mode and, for Discord calls, studio mode (with its bit rate
+  under it while on: a slider, or typed, from 1 to 510 kbit/s, 320 unless
+  chosen, kept as `studio_bitrate`), noise suppression
   and its strength, and echo reduction, the last two applying in studio
   mode too; under the mic test either the gate's sensitivity
   over the microphone's level as the gate hears it (read as it's drawn,
@@ -784,10 +786,7 @@ Local Blur and Auto Stream Proof on:
 - Screen Share Alert (`screen_share_alert`): a notification when someone
   in this account's call starts sharing their screen (`call_sounds`).
   Silent Calls (`silent_calls`): starting a DM or group call rings no one.
-- Microphone Bitrate (`mic_bitrate_on`, `mic_bitrate`): its dialog
-  chooses 32, 64, 96, 128 (by default), 256 or 510 kbit/s; the microphone's
-  encoder takes it at once (`opus::set_mic_bitrate`), Studio mode's before
-  it. Stream Bitrate (`stream_bitrate_on`, `stream_bitrate`): 2, 5, 10 (by
+- Stream Bitrate (`stream_bitrate_on`, `stream_bitrate`): 2, 5, 10 (by
   default), 15 or 20 Mbit/s as the most a stream's video may use, from the
   next stream (`stream_connection::set_stream_bitrate`).
 - Custom Stream Preview (`custom_stream_preview_on`,

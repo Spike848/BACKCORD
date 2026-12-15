@@ -302,6 +302,9 @@ pub enum Event {
     /// let go of.
     MicPitch(u32, bool),
     Studio(bool),
+    /// Studio mode's bit rate slider, in kbit/s (0 read as 1); and whether
+    /// it's let go of, or typed.
+    StudioBitrate(u32, bool),
     Noise(usize),
     Strength(usize),
     InputMode(usize),
@@ -621,6 +624,17 @@ impl Settings {
                 voice.studio_voice = on;
                 backcord_core::studio::set(on);
                 crate::layout::store(&root, "studio_voice", on);
+            }
+            Event::StudioBitrate(value, done) => {
+                use backcord_core::studio::MOST_KBPS;
+                // As typed, so a field emptied to type anew shows 0 and not
+                // 1; the call and `layout.json` take it from 1.
+                let kbps = value.min(u32::from(MOST_KBPS)) as u16;
+                voice.studio_bitrate = Some(kbps);
+                backcord_core::studio::set_bitrate(kbps);
+                if done {
+                    crate::layout::store(&root, "studio_bitrate", kbps.max(1));
+                }
             }
             Event::Noise(index) => {
                 let suppressor = SUPPRESSORS[index.min(2)];
@@ -1184,9 +1198,33 @@ impl<'a> Page<'a> {
                 studio,
                 Some(voice_message(Event::Studio(!studio))),
             )
-            .description(backcord_iced_kit::i18n::tr("Sends your microphone in Discord calls at the best the codec offers: Opus at 320 kbit/s, fullband, tuned for music. Noise suppression and echo reduction below still apply as you choose them; with both off, your microphone goes out as it is."))
+            .description(backcord_iced_kit::i18n::tr("Sends your microphone in Discord calls at the best the codec offers: Opus at the bit rate below, fullband, tuned for music. Noise suppression and echo reduction below still apply as you choose them; with both off, your microphone goes out as it is."))
             .view(self.cx.look),
         );
+            if studio {
+                use backcord_core::studio::{DEFAULT_KBPS, MOST_KBPS};
+                let kbps = u32::from(voice.studio_bitrate.unwrap_or(DEFAULT_KBPS));
+                parts.push(form::group([
+                    slider(
+                        backcord_iced_kit::i18n::tr("Studio mode bit rate"),
+                        kbps,
+                        u32::from(MOST_KBPS),
+                        |value| voice_message(Event::StudioBitrate(value, false)),
+                    )
+                    .step(1)
+                    .mark(false)
+                    .unit(" kbit/s")
+                    .on_release(voice_message(Event::StudioBitrate(kbps, true)))
+                    .typed(|value| voice_message(Event::StudioBitrate(value, true)))
+                    .view(theme),
+                    form::note(
+                        theme,
+                        backcord_iced_kit::i18n::tr(
+                            "320 kbit/s unless you choose another, from 1 to 510, the most Discord takes. Lower uses less of your connection, higher sounds better. A call going on switches straight away.",
+                        ),
+                    ),
+                ]));
+            }
         }
         let noise = SUPPRESSORS
             .iter()

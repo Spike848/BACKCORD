@@ -175,8 +175,6 @@ const VOICE: &[&str] = &[
     "Risky(On(RecentBan, ))",
     // Share Ban Permission
     "Risky(On(ShareBan, ))",
-    // Microphone Bitrate
-    "MicBitrateOn()",
     // Silent Calls
     "SilentCalls()",
     // Anti Group Call
