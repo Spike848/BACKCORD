@@ -669,6 +669,7 @@ fn streams_sound_as_others_start_and_stop_watching() {
                 frames: None,
                 viewers: viewers.iter().map(|&viewer| viewer.into()).collect(),
                 quality: None,
+                paused: false,
             })
             .collect(),
         ..Default::default()

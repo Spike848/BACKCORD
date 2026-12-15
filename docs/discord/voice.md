@@ -220,7 +220,8 @@ its `get_verification_code`), which their client shows for this account.
 The call's thread reads the members' key fingerprints only when the
 group's epoch changes (`CallStats::group_at`); the codes, about 16 MB and
 tens of milliseconds of scrypt each, are made one at a time on a thread of
-their own while the details show, once per key. Mark as Verified keeps
+their own while the details' Privacy tab shows (`Link::make_codes`),
+once per key. Mark as Verified keeps
 the person's key, a SHA-256 of its fingerprint cut to 16 bytes
 (`dave::key_id`), on this device; a later call where their key differs
 says Key changed until it's verified again. BACKCORD's own key is new each

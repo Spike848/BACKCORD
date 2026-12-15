@@ -663,6 +663,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             } else if app.call.pointed == Some(place) {
                 app.call.pointed = None;
             }
+            // A camera or stream under the pointer says its size, frame
+            // rate and codec at once.
+            details::read_link(app);
             return Task::none();
         }
         Event::Open(popup) => return crate::call::popups::open_popup(app, popup),

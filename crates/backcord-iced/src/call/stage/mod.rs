@@ -899,10 +899,21 @@ fn stage_tile(
     let mut viewers = None;
     let mut on_press = Message::Call(Event::Focus(Some(place)));
     let mut right = None;
+    // Phoenix's notices over a camera or stream, and its size, frame rate
+    // and codec while the pointer is on it.
+    let mut notes: Vec<String> = Vec::new();
+    let mut info: Option<String> = None;
     let mut tile = match slot {
         Slot::OwnScreen => {
             let sharing = voice.sharing.as_ref();
             let live = sharing.is_some_and(|sharing| sharing.phase == SharePhase::Live);
+            if live && let Some((said, held)) = super::details::sending_info(app) {
+                notes = held
+                    .into_iter()
+                    .map(|notice| backcord_iced_kit::i18n::tr(notice).to_owned())
+                    .collect();
+                info = pointed.then_some(said);
+            }
             let status = share_status(voice);
             let framed = frame(app, OWN_SCREEN, corners, false);
             let note = (!live && framed.is_some()).then_some(status);
@@ -928,6 +939,17 @@ fn stage_tile(
             let watched = watched_of(&person.id).is_some();
             right = Some(person.id.clone());
             let (content, ground) = if watched {
+                let key = format!("stream:{}", person.id);
+                let incoming = super::details::incoming_info(app, &key);
+                if watched_of(&person.id).is_some_and(|watching| watching.paused) {
+                    notes.push(backcord_iced_kit::i18n::t(format!(
+                        "{} minimised the app",
+                        person.user
+                    )));
+                } else if incoming.as_ref().is_some_and(|(_, reduced)| *reduced) {
+                    notes.push(backcord_iced_kit::i18n::tr(REDUCED).to_owned());
+                }
+                info = incoming.filter(|_| pointed).map(|(said, _)| said);
                 viewers = watch_viewers(&person.id);
                 stop_user = Some(person.id.clone());
                 stream_right = Some(person.id.clone());
@@ -968,6 +990,15 @@ fn stage_tile(
                 let ringed = speaking(person) && !app.video.zoomed(&person.id);
                 frame(app, &person.id, corners, ringed)
             });
+            if filmed.is_some()
+                && !person.local
+                && let Some((said, reduced)) = super::details::incoming_info(app, &person.id)
+            {
+                if reduced {
+                    notes.push(backcord_iced_kit::i18n::tr(REDUCED).to_owned());
+                }
+                info = pointed.then_some(said);
+            }
             let mut theme_colours = None;
             let (content, ground) = if let Some(filmed) = filmed {
                 (filmed, Some(Color::BLACK))
@@ -1106,6 +1137,9 @@ fn stage_tile(
             tile
         }
     };
+    if let Some(corner) = tile_notes(app, notes, info) {
+        tile = tile.top_left(corner);
+    }
     if full {
         tile = tile.square();
     } else {
@@ -1203,6 +1237,37 @@ fn stage_tile(
             Message::Call(Event::Point(place, false)),
         )
         .into()
+}
+
+/// What a camera or stream whose picture came much smaller says.
+const REDUCED: &str = "Reduced quality";
+
+/// A tile's notices, each in the danger's colour on the glass, and under
+/// them its size, frame rate and codec in white, in its top left corner.
+fn tile_notes<'a>(
+    app: &App,
+    notes: Vec<String>,
+    info: Option<String>,
+) -> Option<Element<'a, Message>> {
+    if notes.is_empty() && info.is_none() {
+        return None;
+    }
+    let warning = app.theme.danger;
+    let glass = |words: String, ink: Color| -> Element<'a, Message> {
+        container(text(words).size(12).font(crate::fonts::BOLD).color(ink))
+            .padding([2, 8])
+            .style(|_| iced::widget::container::Style {
+                background: Some(GLASS.into()),
+                border: iced::Border::default().rounded(11),
+                ..Default::default()
+            })
+            .into()
+    };
+    let lines = notes
+        .into_iter()
+        .map(|note| glass(note, warning))
+        .chain(info.map(|info| glass(info, Color::WHITE)));
+    Some(iced::widget::Column::with_children(lines).spacing(4).into())
 }
 
 /// Whether the call offers sending emoji to everyone in it: a Discord

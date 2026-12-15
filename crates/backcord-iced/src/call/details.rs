@@ -107,6 +107,10 @@ pub struct Details {
     /// so an earlier one's progress isn't taken for the latest's.
     pub trace: Option<Trace>,
     pub traces: u32,
+    /// The tallest picture each camera and stream coming in has had while
+    /// watched, by its video's key: one that comes much smaller since says
+    /// its quality dropped.
+    pub tallest: std::collections::HashMap<String, u32>,
 }
 
 /// What's done in the details.
@@ -131,25 +135,125 @@ pub enum LinkEvent {
     Verify(String, Option<String>),
 }
 
-/// The details, or the signal's tooltip, show.
+/// The details, or the signal's tooltip, show, or the stage's tiles read
+/// them ([`tiles_read`]).
 pub fn link_shown(app: &App) -> bool {
-    app.call.popup == Some(Popup::Link) || app.call.details.pointed
+    app.call.popup == Some(Popup::Link) || app.call.details.pointed || tiles_read(app)
 }
 
-/// The details read again from the call, while they show.
+/// The stage's tiles read what the details measure: a watched stream says
+/// when its quality drops, this account's live screen when the network or
+/// the encoder holds it back, and a tile under the pointer its size, frame
+/// rate and codec.
+fn tiles_read(app: &App) -> bool {
+    let voice = &app.client.state().voice;
+    app.call.pointed.is_some()
+        || !voice.watching.is_empty()
+        || voice
+            .sharing
+            .as_ref()
+            .is_some_and(|sharing| sharing.phase == backcord_core::voice::SharePhase::Live)
+}
+
+/// The details read again from the call, while they show; with Privacy
+/// showing, the verification codes not made yet are.
 pub(super) fn read_link(app: &mut App) {
     let shown = link_shown(app);
-    app.call.details.stats = shown
-        .then(|| {
-            app.client
-                .state()
-                .voice
-                .link
-                .as_ref()
-                .map(|link| link.read())
-        })
-        .flatten();
+    let link = app.client.state().voice.link.as_ref();
+    if shown
+        && app.call.popup == Some(Popup::Link)
+        && app.call.details.tab == Tab::Privacy
+        && let Some(link) = link
+    {
+        link.make_codes();
+    }
+    app.call.details.stats = shown.then(|| link.map(|link| link.read())).flatten();
+    let details = &mut app.call.details;
+    let incoming = details
+        .stats
+        .as_ref()
+        .map_or(&[][..], |stats| &stats.incoming[..]);
+    details
+        .tallest
+        .retain(|key, _| incoming.iter().any(|video| video_key(video) == *key));
+    for video in incoming {
+        let tallest = details.tallest.entry(video_key(video)).or_default();
+        *tallest = (*tallest).max(video.height);
+    }
 }
+
+/// The key a camera or stream coming in goes by in the window's videos.
+pub fn video_key(video: &backcord_core::voice::IncomingVideo) -> String {
+    if video.stream {
+        format!("stream:{}", video.user)
+    } else {
+        video.user.clone()
+    }
+}
+
+/// What a tile says of the camera or stream `key` coming in: its size,
+/// frame rate and codec, as the details measure them, and whether its
+/// picture came much smaller than it has been, as when the network holds
+/// it back.
+pub fn incoming_info(app: &App, key: &str) -> Option<(String, bool)> {
+    let details = &app.call.details;
+    let video = details
+        .stats
+        .as_ref()?
+        .incoming
+        .iter()
+        .find(|video| video_key(video) == key)?;
+    if video.height == 0 {
+        return None;
+    }
+    let codec = video
+        .inbound
+        .as_ref()
+        .map(|inbound| inbound.codec.as_str())
+        .filter(|codec| !codec.is_empty());
+    let mut words = format!("{}×{} · {} FPS", video.width, video.height, video.fps);
+    if let Some(codec) = codec {
+        words.push_str(" · ");
+        words.push_str(codec);
+    }
+    let tallest = details.tallest.get(key).copied().unwrap_or(video.height);
+    // A quarter shorter than it was, as from 1080p to 720p.
+    let reduced = video.height * 4 <= tallest * 3;
+    Some((words, reduced))
+}
+
+/// What this account's live screen says: its size, frame rate and codec
+/// as it goes out, and why its quality is held back, if it is: the
+/// network's estimate well under what it aims for, or encoding on the CPU
+/// though the GPU's encoder is chosen.
+pub fn sending_info(app: &App) -> Option<(String, Vec<&'static str>)> {
+    let stream = app.call.details.stats.as_ref()?.stream.as_ref()?;
+    let said = format!(
+        "{}×{} · {} FPS · {}",
+        stream.width, stream.height, stream.fps, stream.codec
+    );
+    let mut notices = Vec::new();
+    if stream
+        .pacing
+        .as_ref()
+        .and_then(|pacing| pacing.estimate_kbps)
+        .is_some_and(|estimate| estimate * 10 < stream.target_kbps * 8)
+    {
+        notices.push(NETWORK_REDUCING);
+    }
+    if app.layout.voice.gpu_encoding.unwrap_or(true)
+        && words::encoder(&stream.engine).ends_with("on the CPU")
+    {
+        notices.push(NO_HARDWARE);
+    }
+    Some((said, notices))
+}
+
+/// What this account's live screen says while the network's estimate
+/// holds it back, and while it's encoded on the CPU though the GPU's
+/// encoder is chosen, as Discord's stream notices.
+pub const NETWORK_REDUCING: &str = "Your network is reducing the stream's quality";
+pub const NO_HARDWARE: &str = "Hardware encoding unavailable";
 
 pub(super) fn link_event(app: &mut App, event: LinkEvent) -> Task<Message> {
     match event {

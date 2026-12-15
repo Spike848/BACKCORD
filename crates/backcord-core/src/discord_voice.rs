@@ -336,6 +336,7 @@ impl Watch {
             frames: None,
             viewers: vec![],
             quality: None,
+            paused: false,
         });
         let (discord, asked) = (discord.clone(), key.clone());
         Self {
@@ -624,8 +625,6 @@ pub(crate) async fn call(
             let joined = backcord_discord::traffic::totals();
             let udp_joined = crate::udp_health::udp_errors();
             move || {
-                // The details show: the verification codes not made yet are.
-                link.make_codes();
                 let read = link.read();
                 let sending = sending.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 // This process's calls, and the streams' workers.
@@ -670,6 +669,9 @@ pub(crate) async fn call(
                     server: Some(on_server.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()),
                 }
             }
+        }).with_codes({
+            let link = link.clone();
+            move || link.make_codes()
         }));
         // Silent Calls, in Extra Features: nobody is rung.
         if guild == PRIVATE
@@ -1508,7 +1510,16 @@ pub(crate) async fn call(
                         bail!("You were disconnected from the voice channel.");
                     }
                     // Who watches this account's stream, or the one it watches.
-                    Live::StreamUpdated { stream_key, viewers, .. } => {
+                    Live::StreamUpdated { stream_key, viewers, paused } => {
+                        // A watched stream paused, as its streamer's app
+                        // minimised; the tile says so.
+                        if let Some(user) = watches.iter().find(|watch| watch.key == stream_key).map(|watch| watch.user.clone())
+                            && let Some(watching) = state.watching.iter_mut().find(|watching| watching.user == user)
+                            && watching.paused != paused
+                        {
+                            watching.paused = paused;
+                            snapshots.send_replace(state.clone());
+                        }
                         let shown = if share.as_ref().is_some_and(|share| share.key.as_ref() == Some(&stream_key)) {
                             state.sharing.as_mut().map(|sharing| &mut sharing.viewers)
                         } else if let Some(user) = watches.iter().find(|watch| watch.key == stream_key).map(|watch| watch.user.clone()) {

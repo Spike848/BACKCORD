@@ -82,6 +82,18 @@ The call's views and what they do are in `call/`.
   `max_framerate`, the highest said, at Discord's preset that holds them)
   and LIVE; on the large tile, or under the pointer, its sound on or off,
   its menu (Stop Watching, Mute, its volume) and the full-screen button.
+  Phoenix's notices sit in its top left corner: "{name} minimised the
+  app" while STREAM_UPDATE's `paused` says its streamer paused it, and
+  "Reduced quality" on it, or on someone's camera, while the picture comes
+  a quarter shorter than the tallest it has had since watched (the
+  details' incoming video, `call::details::incoming_info`). This
+  account's live screen says "Your network is reducing the stream's
+  quality" while the uplink's estimate is under 80% of the bitrate aimed
+  for, and "Hardware encoding unavailable" while it's encoded on the CPU
+  though Settings choose the GPU's encoder (`sending_info`). Under the
+  pointer, each says its size, frame rate and codec, as the details
+  measure them; the details are read each second while a stream is
+  watched or shared, or a tile is under the pointer.
   A double click goes full screen too, the stage over the whole window and the window
   full screen on the desktop until Escape, the button, a double click, or
   the tile or the call going (`call::fit_screen`, after every update). A

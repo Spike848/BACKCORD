@@ -22,7 +22,9 @@ the grid back, still watched. Someone who films as well has a second tile
 for the stream. While the call is off
 screen, the large tile's stream or camera, or else the stream being watched,
 or this account's own, shows in a corner (`StreamPip`), as Discord's
-picture in picture does. STREAM_CREATE and STREAM_UPDATE name a stream's
+picture in picture does. STREAM_UPDATE's `paused` on a watched stream
+says its streamer paused it, as their app is minimised; the tile says so
+([calls](../client/calls.md)). STREAM_CREATE and STREAM_UPDATE name a stream's
 viewers in `viewer_ids`; BACKCORD keeps them for the stream it shares and the one
 it watches, and shows them over the stream (`ViewerStack`) and as a count in
 the voice panel; a click on it returns to the call. This account's

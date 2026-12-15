@@ -2311,6 +2311,7 @@ fn the_tiles_are_an_even_grid_until_one_is_clicked() {
             frames: None,
             viewers: Vec::new(),
             quality: None,
+            paused: false,
         });
     });
     assert_eq!(app.call.focus, None, "a stream watched isn't made large");
@@ -2369,6 +2370,7 @@ fn the_tiles_are_an_even_grid_until_one_is_clicked() {
             frames: None,
             viewers: Vec::new(),
             quality: None,
+            paused: false,
         });
     });
     assert_eq!(app.call.focus, large, "Watch Stream starts it large");
@@ -3089,6 +3091,109 @@ fn the_echo_says_who_played_the_sound() {
     );
 }
 
+/// A watched stream's tile says when its streamer minimised the app and
+/// when its picture comes much smaller than it was; under the pointer, its
+/// size, frame rate and codec, as the details measure them.
+#[test]
+fn a_watched_streams_tile_says_how_it_comes() {
+    let (mut app, _folder, _) = in_call();
+    change(&mut app, |state| {
+        let mut other = state.voice.participants[0].clone();
+        other.id = "bob".into();
+        other.person = "bob".into();
+        other.user = "Bob".into();
+        other.local = false;
+        other.streaming = true;
+        state.voice.participants.push(other);
+        state.voice.watching.push(voice::Watching {
+            user: "bob".into(),
+            name: "Bob".into(),
+            opening: false,
+            frames: None,
+            viewers: Vec::new(),
+            quality: None,
+            paused: false,
+        });
+    });
+    let link = |height: u32| {
+        voice::Link::new(move || voice::LinkStats {
+            incoming: vec![voice::IncomingVideo {
+                user: "bob".into(),
+                stream: true,
+                width: height * 16 / 9,
+                height,
+                fps: 30,
+                kbps: 2000,
+                decoded: None,
+                inbound: Some(backcord_core::backcord_discord::inbound::InboundStats {
+                    codec: "H264".into(),
+                    ..Default::default()
+                }),
+            }],
+            ..Default::default()
+        })
+    };
+    app.client.app.state.voice.link = Some(link(1080));
+    let _ = crate::call::update(&mut app, Event::Second);
+    assert!(!shows(&app, "Reduced quality"));
+    app.client.app.state.voice.link = Some(link(720));
+    let _ = crate::call::update(&mut app, Event::Second);
+    assert!(shows(&app, "Reduced quality"), "from 1080 to 720 lines");
+    change(&mut app, |state| state.voice.watching[0].paused = true);
+    assert!(shows(&app, "Bob minimised the app"));
+    let (slots, _, _, _) = crate::call::stage::stage(&app);
+    let place = slots
+        .iter()
+        .position(|slot| matches!(slot, crate::call::stage::Slot::Stream(_)))
+        .expect("the stream's tile");
+    assert!(!shows(&app, "1280×720 · 30 FPS · H264"));
+    let _ = crate::call::update(&mut app, Event::Point(place, true));
+    assert!(shows(&app, "1280×720 · 30 FPS · H264"));
+}
+
+/// This account's live screen says when the network's estimate holds it
+/// back, and when it's encoded on the CPU though the GPU's encoder is
+/// chosen.
+#[test]
+fn a_live_screen_says_what_holds_it_back() {
+    use crate::call::details::{NETWORK_REDUCING, NO_HARDWARE, sending_info};
+    let (mut app, _folder, _) = in_call();
+    let stream = |engine: &str, estimate| voice::StreamStats {
+        engine: engine.into(),
+        codec: "H264".into(),
+        width: 1920,
+        height: 1080,
+        fps: 60,
+        target_kbps: 4000,
+        pacing: Some(voice::Pacing {
+            target_kbps: 4000,
+            estimate_kbps: Some(estimate),
+            ..voice::Pacing::default()
+        }),
+        ..Default::default()
+    };
+    let shown = |app: &mut App, stream| {
+        app.call.details.stats = Some(voice::LinkStats {
+            stream: Some(stream),
+            ..Default::default()
+        });
+        sending_info(app).unwrap()
+    };
+    let (said, notices) = shown(&mut app, stream("h264_nvenc", 6000));
+    assert_eq!(said, "1920×1080 · 60 FPS · H264");
+    assert!(notices.is_empty());
+    assert_eq!(
+        shown(&mut app, stream("h264_nvenc", 2000)).1,
+        [NETWORK_REDUCING]
+    );
+    assert_eq!(shown(&mut app, stream("x264", 6000)).1, [NO_HARDWARE]);
+    app.layout.voice.gpu_encoding = Some(false);
+    assert!(
+        shown(&mut app, stream("x264", 6000)).1.is_empty(),
+        "the CPU, as chosen"
+    );
+}
+
 /// Clipping on and a stream watched, the call offers Save Clip with
 /// Discord's keybind in its tooltip; Save Clip asks the call for a clip
 /// in the clips' folder, and what became of it shows under the call, with
@@ -3104,6 +3209,7 @@ fn save_clip_is_offered_while_clipping_and_tells_of_the_clip() {
         frames: None,
         viewers: Vec::new(),
         quality: None,
+        paused: false,
     };
     change(&mut app, move |state| state.voice.watching.push(watched));
     assert!(!crate::clips::can_clip(app.ctx()), "off by default");

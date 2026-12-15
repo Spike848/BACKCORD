@@ -106,6 +106,9 @@ pub struct Watching {
     /// The quality its streamer chose: height (0 at the screen's own size)
     /// and frames a second, once it's known.
     pub quality: Option<(u32, u32)>,
+    /// Its streamer paused it, as Discord's STREAM_UPDATE says when their
+    /// app is minimised.
+    pub paused: bool,
 }
 
 /// How large a shared screen is sent, as Discord's client offers.
@@ -498,15 +501,33 @@ pub struct StreamStats {
 /// Reads the call's [`LinkStats`], which the call measures all along and
 /// the UI copies out only while it shows them.
 #[derive(Clone)]
-pub struct Link(Arc<dyn Fn() -> LinkStats + Send + Sync>);
+pub struct Link(
+    Arc<dyn Fn() -> LinkStats + Send + Sync>,
+    Option<Arc<dyn Fn() + Send + Sync>>,
+);
 
 impl Link {
     pub fn new(read: impl Fn() -> LinkStats + Send + Sync + 'static) -> Self {
-        Self(Arc::new(read))
+        Self(Arc::new(read), None)
+    }
+
+    /// With what makes the end-to-end encryption's verification codes not
+    /// made yet ([`PeerCode::code`]), each costly, which the details ask
+    /// for only while their Privacy tab shows.
+    #[must_use]
+    pub fn with_codes(mut self, make: impl Fn() + Send + Sync + 'static) -> Self {
+        self.1 = Some(Arc::new(make));
+        self
     }
 
     pub fn read(&self) -> LinkStats {
         (self.0)()
+    }
+
+    pub fn make_codes(&self) {
+        if let Some(make) = &self.1 {
+            make();
+        }
     }
 }
 
