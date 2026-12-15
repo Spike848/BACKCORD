@@ -52,9 +52,10 @@ pub struct Identity {
 const ADJECTIVES: &[&str] = &[
     "shadow", "dark", "silent", "toxic", "frozen", "lucky", "crazy", "lazy", "salty", "hyper",
     "neon", "ghost", "void", "cyber", "pixel", "turbo", "mad", "lil", "sad", "chill", "sleepy",
-    "wild", "broken", "lost", "nova", "astro", "ultra", "mega", "fake", "real", "cursed", "cosmic",
-    "feral", "spicy", "sneaky", "rusty", "golden", "silver", "crimson", "night", "storm", "frost",
-    "blaze", "venom", "lunar", "solar", "glitch", "retro", "smol", "big",
+    "quiet", "late", "numb", "cold", "faded", "hollow", "pale", "wild", "broken", "lost", "nova",
+    "astro", "ultra", "mega", "fake", "real", "cursed", "cosmic", "feral", "spicy", "sneaky",
+    "rusty", "golden", "silver", "crimson", "night", "storm", "frost", "blaze", "venom", "lunar",
+    "solar", "glitch", "retro", "smol", "big",
 ];
 const NOUNS: &[&str] = &[
     "wolf", "fox", "ninja", "gamer", "sniper", "viper", "panda", "demon", "reaper", "knight",
@@ -62,7 +63,7 @@ const NOUNS: &[&str] = &[
     "phantom", "rogue", "slayer", "hunter", "bandit", "pirate", "wizard", "golem", "kraken",
     "cactus", "toast", "falcon", "cobra", "shark", "yeti", "ronin", "spectre", "hydra", "gremlin",
     "pickle", "waffle", "mochi", "otter", "badger", "lynx", "orca", "moth", "crow", "bean", "taco",
-    "boi",
+    "boi", "comet", "echo", "ember", "drift", "static", "signal", "mirage", "shade", "rift",
 ];
 const GAMES: &[&str] = &[
     "valorant",
@@ -99,6 +100,12 @@ const VIBES: &[&str] = &[
     "night owl",
     "here for the memes",
     "chronically online",
+    "ranked è la mia terapia",
+    "solo duo, mai solo queue",
+    "gioco male ma con stile",
+    "aim da patata",
+    "mic sempre muto",
+    "afk per sempre",
 ];
 const PLACES: &[&str] = &[
     "Milano",
@@ -185,6 +192,26 @@ const EDGY: &[&str] = &[
     "omen",
     "ruin",
     "haze",
+    "nebbia",
+    "mezzanotte",
+    "silenzio",
+    "eclisse",
+    "notturno",
+    "sbando",
+    "stanchezza",
+    "ombra",
+    "lividi",
+    "afterhours",
+    "nosleep",
+    "lowbattery",
+    "offline",
+    "staticnoise",
+    "faded",
+    "numb",
+    "ghosted",
+    "cold",
+    "echo",
+    "drift",
 ];
 /// Short names put with a number, as many have.
 const SHORT: &[&str] = &[
@@ -216,6 +243,67 @@ const EDGY_LINES: &[&str] = &[
     "ɴᴏ ꜰᴇᴀʀ",
     "ᴅᴇᴀᴅ ɪɴꜱɪᴅᴇ",
     "ɪ'ᴍ ɴᴏᴛ ᴏᴋᴀʏ",
+];
+/// More lines, in the lowercase, half-Italian way bios are written.
+const MORE_LINES: &[&str] = &[
+    "parlo poco",
+    "solo per gli amici",
+    "non sono come pensi",
+    "sempre stanco",
+    "boh",
+    "va bene così",
+    "tra un anno non mi ricorderò di te",
+    "scrivimi solo se serve",
+    "ascolto musica troppo alta",
+    "insonne cronico",
+    "non sono online, sono in giro",
+    "rispondo quando voglio",
+    "ho perso il filo",
+    "non mi va",
+    "lowkey offline",
+    "ignore me",
+    "don't take it personal",
+    "bad at texting",
+    "music > people",
+    "headphones on, world off",
+    "lurker",
+    "here and there",
+    "no thoughts",
+    "idc",
+];
+/// Made-up crews and groups a bio may name, none a real one.
+const CREWS: &[&str] = &[
+    "nocturne",
+    "ashfall",
+    "hollow",
+    "eclipse",
+    "insonnia",
+    "voidclub",
+    "ghiaccio",
+    "zerodays",
+    "mezzanotte",
+    "cenere",
+    "nebbia",
+    "crowhouse",
+];
+/// Star signs, as bios often have.
+const SIGNS: &[&str] = &[
+    "♈", "♉", "♊", "♋", "♌", "♍", "♎", "♏", "♐", "♑", "♒", "♓",
+];
+/// Music a bio may say it listens to.
+const MUSIC: &[&str] = &[
+    "phonk",
+    "drill",
+    "trap",
+    "emo rap",
+    "lofi",
+    "metal",
+    "hyperpop",
+    "shoegaze",
+    "dark wave",
+    "rap ita",
+    "nightcore",
+    "jersey club",
 ];
 const DARK: &[&str] = &[
     "🥀", "⛓️", "🕸️", "🖤", "💀", "🩸", "⸸", "☠", "𖤐", "🦇", "🔪", "✝", "🌑", "🕯️", "⚰️",
@@ -391,9 +479,18 @@ fn edgy_display_name(rng: &mut impl Rng, word: &str) -> String {
     name.chars().take(32).collect()
 }
 
-/// A bio in the dark style: a line or two, maybe an age and a symbol.
+/// A bio in the dark style: a line or two, maybe an age and a symbol; or,
+/// as often, a single line of bits kept apart by a dot or a bar.
 fn edgy_bio(rng: &mut impl Rng) -> String {
-    let first = pick(rng, EDGY_LINES);
+    if rng.random_bool(0.4) {
+        return bits_bio(rng);
+    }
+    let lines = if rng.random_bool(0.5) {
+        EDGY_LINES
+    } else {
+        MORE_LINES
+    };
+    let first = pick(rng, lines);
     let mut lines = vec![match rng.random_range(0..3) {
         0 => format!("{} {first}", pick(rng, DARK)),
         _ => first.to_owned(),
@@ -416,6 +513,38 @@ fn edgy_bio(rng: &mut impl Rng) -> String {
         lines.push(pick(rng, DARK).repeat(rng.random_range(1..4)));
     }
     lines.join("\n").chars().take(190).collect()
+}
+
+/// A bio as one line of bits: an age or a year, a sign, a flag, music,
+/// a made-up crew, a short line, in any order.
+fn bits_bio(rng: &mut impl Rng) -> String {
+    use rand::seq::SliceRandom;
+    let mut bits: Vec<String> = Vec::new();
+    let age = rng.random_range(AGES);
+    bits.push(match rng.random_range(0..3) {
+        0 => format!("{age}"),
+        1 => format!("'{:02}", (2026 - age) % 100),
+        _ => format!("{age}y"),
+    });
+    if rng.random_bool(0.6) {
+        bits.push(pick(rng, SIGNS).to_owned());
+    }
+    if rng.random_bool(0.5) {
+        bits.push("🇮🇹".to_owned());
+    }
+    if rng.random_bool(0.5) {
+        bits.push(pick(rng, MUSIC).to_owned());
+    }
+    if rng.random_bool(0.5) {
+        bits.push(format!("/{}", pick(rng, CREWS)));
+    }
+    bits.push(pick(rng, MORE_LINES).to_owned());
+    if rng.random_bool(0.4) {
+        bits.push(pick(rng, DARK).to_owned());
+    }
+    bits.shuffle(rng);
+    let gap = pick(rng, &[" · ", " | ", " ✦ ", " / ", "  "]);
+    bits.join(gap).chars().take(190).collect()
 }
 
 /// A new random identity: mostly in the dark, terminally online style,
@@ -505,6 +634,16 @@ mod tests {
             assert!(identity.accent <= 0xff_ffff);
             let avatar = image::load_from_memory(&identity.avatar).unwrap();
             assert_eq!((avatar.width(), avatar.height()), (256, 256));
+        }
+    }
+
+    #[test]
+    fn bios_of_bits_say_a_few_things_within_discords_length() {
+        let mut rng = rand::rng();
+        for _ in 0..500 {
+            let bio = bits_bio(&mut rng);
+            assert!(!bio.is_empty() && bio.chars().count() <= 190, "{bio}");
+            assert!(!bio.contains('\n'), "one line: {bio}");
         }
     }
 
