@@ -117,6 +117,7 @@ fn the_window_and_account_keybinds_are_offered() {
         Action::ShowWindow,
         Action::NextAccount,
         Action::PreviousAccount,
+        Action::NavigateToCall,
     ] {
         assert!(Action::OFFERED.contains(&action));
         assert!(!action.holds());

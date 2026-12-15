@@ -33,6 +33,24 @@ fn in_call() -> (App, tempfile::TempDir, String) {
     (app, folder, room)
 }
 
+/// Navigate to Current Call shows the call from another channel, as the
+/// window's Ctrl+Shift+Alt+V does; out of a call it does nothing.
+#[test]
+fn navigate_to_current_call_shows_the_call() {
+    use crate::keybinds::Told;
+    use backcord_core::keybinds::Action as Bind;
+    let (mut app, _folder, room) = in_call();
+    app.client.dispatch(Action::SelectRoom("general".into()));
+    let _ = app.sync();
+    assert_ne!(app.client.state().selected.as_deref(), Some(room.as_str()));
+    let count = app.keybinds.count;
+    let _ = app.update(crate::app::Message::Keybinds(
+        count,
+        Told::Toggled(Bind::NavigateToCall),
+    ));
+    assert_eq!(app.client.state().selected.as_deref(), Some(room.as_str()));
+}
+
 /// The voice and video keybinds act on the call this account is in, as
 /// Discord's: the camera, the soundboard (held, or pressed again), the
 /// voice channel's chat, Go Live's window and leaving; out of a call they

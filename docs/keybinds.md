@@ -29,7 +29,9 @@ order:
   overlay](client/calls.md#clips).
 - In a call (out of one they do nothing, as Discord's): Toggle Voice
   Channel Chat (the chat beside the call's voice channel, which shows),
-  Toggle Camera, Toggle Screen Share, Disconnect From Voice Channel, Open
+  Navigate to Current Call (the call shown, the window brought to the
+  front from any app; unbound until given keys, as the window's own
+  Ctrl+Shift+Alt+V does the same while it's in front), Toggle Camera, Toggle Screen Share, Disconnect From Voice Channel, Open
   Soundboard (pressed again, it closes) and Open Soundboard (Hold), open
   while its keys are down. Toggle Screen Share stops a stream; else it goes
   live again with what the share window last shared in this run, at the

@@ -206,6 +206,10 @@ pub enum Action {
     /// kept, in turn.
     NextAccount,
     PreviousAccount,
+    /// The call this account is in shown in the window, which comes to
+    /// the front: Discord's Navigate to Current Call, a global keybind
+    /// beside the window's own Ctrl+Shift+Alt+V.
+    NavigateToCall,
     /// Does nothing, as a keybind just added; an action from a later
     /// build reads as this, so it's last.
     #[default]
@@ -215,7 +219,7 @@ pub enum Action {
 
 impl Action {
     /// The actions settings offer, in Discord's order.
-    pub const OFFERED: [Action; 23] = [
+    pub const OFFERED: [Action; 24] = [
         Action::Unassigned,
         Action::PushToTalk,
         Action::PushToTalkPriority,
@@ -226,6 +230,7 @@ impl Action {
         Action::ToggleVoiceMode,
         Action::ToggleStreamProof,
         Action::ToggleVoiceChannelChat,
+        Action::NavigateToCall,
         Action::ToggleCamera,
         Action::ToggleGoLive,
         Action::DisconnectVoice,
@@ -267,6 +272,7 @@ impl Action {
             Action::ShowWindow => "Show BACKCORD",
             Action::NextAccount => "Switch to Next Account",
             Action::PreviousAccount => "Switch to Previous Account",
+            Action::NavigateToCall => "Navigate to Current Call",
         }
     }
 
@@ -323,6 +329,9 @@ impl Action {
             }
             Action::PreviousAccount => {
                 "Switch to the previous of the Discord accounts BACKCORD keeps signed in, in turn."
+            }
+            Action::NavigateToCall => {
+                "Show the call you are in, bringing BACKCORD's window to the front."
             }
         }
     }
@@ -659,6 +668,7 @@ mod tests {
             (Action::ShowWindow, "show_window"),
             (Action::NextAccount, "next_account"),
             (Action::PreviousAccount, "previous_account"),
+            (Action::NavigateToCall, "navigate_to_call"),
         ] {
             assert_eq!(serde_json::to_value(action).unwrap(), saved);
             let read: Action = serde_json::from_value(saved.into()).unwrap();

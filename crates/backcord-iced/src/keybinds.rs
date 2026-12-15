@@ -217,6 +217,11 @@ fn toggled(app: &mut App, action: Action) -> Task<Message> {
         }
         Action::ToggleGoLive if in_call(app) => toggle_go_live(app),
         Action::ToggleVoiceChannelChat if in_call(app) => toggle_voice_chat(app),
+        Action::NavigateToCall if in_call(app) => {
+            let front = to_front(app);
+            let shown = crate::call::update(app, crate::call::Event::OpenCall);
+            Task::batch([front, shown])
+        }
         Action::Soundboard if in_call(app) => {
             if app.call.popup == Some(crate::call::Popup::Soundboard) {
                 crate::call::popups::close_popup(app);
@@ -245,6 +250,7 @@ fn toggled(app: &mut App, action: Action) -> Task<Message> {
         | Action::DisconnectVoice
         | Action::ToggleGoLive
         | Action::ToggleVoiceChannelChat
+        | Action::NavigateToCall
         | Action::Soundboard
         | Action::SoundboardHold
         | Action::Unassigned
