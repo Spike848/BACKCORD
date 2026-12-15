@@ -32,6 +32,9 @@ pub struct Volumes {
     pub pitch: u32,
     /// Upscale's Sharpness, in percent, while the menu offers Upscale.
     pub sharpness: Option<u32>,
+    /// AI Upscale's strength, in percent, while the menu offers it (on
+    /// the GPU).
+    pub ai_strength: Option<u32>,
 }
 
 /// The pitch slider's middle, which leaves the voice as it comes; it goes
@@ -72,6 +75,81 @@ pub(in crate::call) fn sharpness(app: &mut App, value: u32, done: bool) {
         app.layout.voice.upscale_sharpness = Some(value);
         crate::layout::store(app.client.root(), "upscale_sharpness", value);
     }
+}
+
+/// AI Upscale's strength from a menu's slider, in percent: every AI
+/// upscaled picture follows it from its next frame; the drag's last is
+/// kept.
+pub(in crate::call) fn ai_strength(app: &mut App, value: u32, done: bool) {
+    let value = value.min(100) as u8;
+    if let Some(volumes) = app.win.menu.as_mut().and_then(|menu| menu.volumes.as_mut()) {
+        volumes.ai_strength = Some(u32::from(value));
+    }
+    crate::upscale::ai::set_strength(value);
+    app.dirty = true;
+    if done {
+        app.layout.voice.ai_upscale_strength = Some(value);
+        crate::layout::store(app.client.root(), "ai_upscale_strength", value);
+    }
+}
+
+/// A camera's or stream's two Upscale rows, by its video's key: Upscale
+/// and AI Upscale, each ticked while it's the one chosen. On the CPU
+/// renderer AI Upscale is greyed, with why.
+pub(crate) fn upscale_rows(
+    app: &App,
+    video: &str,
+    (plain, ai): (&'static str, &'static str),
+) -> [MenuRow; 2] {
+    use crate::upscale::Kind;
+    let chosen = app.call.upscaled.get(video).copied();
+    let gpu = crate::renderer::gpu();
+    [
+        MenuRow {
+            key: video.to_owned(),
+            check: Check::Box(chosen == Some(Kind::Plain)),
+            ..MenuRow::plain(MenuAct::Upscale, plain)
+        },
+        MenuRow {
+            key: video.to_owned(),
+            check: Check::Box(chosen == Some(Kind::Ai)),
+            disabled: !gpu,
+            subtitle: (!gpu)
+                .then(|| backcord_iced_kit::i18n::tr("Requires the graphics card").into()),
+            ..MenuRow::plain(MenuAct::AiUpscale, ai)
+        },
+    ]
+}
+
+/// Upscale (`kind`) of the video `video` ticked (`ticked`, or flipped
+/// when None) from its menu: one Upscale at a time, so choosing one takes
+/// the other off, and the open menu's rows follow.
+pub(crate) fn choose_upscale(
+    app: &mut App,
+    video: &str,
+    kind: crate::upscale::Kind,
+    ticked: Option<bool>,
+) {
+    use crate::upscale::Kind;
+    let chosen = app.call.upscaled.get(video).copied();
+    if ticked.unwrap_or(chosen != Some(kind)) {
+        app.call.upscaled.insert(video.to_owned(), kind);
+    } else if chosen == Some(kind) {
+        app.call.upscaled.remove(video);
+    }
+    let chosen = app.call.upscaled.get(video).copied();
+    if let Some(menu) = &mut app.win.menu {
+        for row in menu.rows.iter_mut().filter(|row| row.key == video) {
+            let of = match row.act {
+                MenuAct::Upscale => Kind::Plain,
+                MenuAct::AiUpscale => Kind::Ai,
+                _ => continue,
+            };
+            row.check = Check::Box(chosen == Some(of));
+        }
+    }
+    crate::upscale::keep_upscaled(&app.call.upscaled);
+    app.dirty = true;
 }
 
 /// Someone's voice or stream volume from their menu: within a step of
@@ -144,6 +222,7 @@ pub(in crate::call) fn open_voice_menu(
     let slider = |kind| {
         backcord_core::volume::to_slider(backcord_core::volume::get(kind, &person)).round() as u32
     };
+    let upscales = app.video.has(&tile) || app.video.has(&format!("stream:{tile}"));
     let volumes = (!local).then(|| Volumes {
         person: person.clone(),
         name,
@@ -152,8 +231,9 @@ pub(in crate::call) fn open_voice_menu(
         stream: slider(backcord_core::volume::Kind::Stream),
         only_stream: false,
         pitch: (backcord_core::volume::pitch(&person) + PITCH_OFF as f32).round() as u32,
-        sharpness: (app.video.has(&tile) || app.video.has(&format!("stream:{tile}")))
-            .then(|| u32::from(crate::upscale::sharpness())),
+        sharpness: upscales.then(|| u32::from(crate::upscale::sharpness())),
+        ai_strength: (upscales && crate::renderer::gpu())
+            .then(|| u32::from(crate::upscale::ai::strength())),
     });
     let core = &app.client.app;
     // In the core's order, unlike the person menu's.
@@ -247,22 +327,27 @@ pub(in crate::call) fn open_voice_menu(
             },
         );
     }
-    // Their camera and stream, while they show, can be upscaled from here:
-    // drawn larger than they come, each frame is made at its drawn size and
-    // sharpened.
-    for (video, label) in [
-        (tile.clone(), backcord_iced_kit::i18n::tr("Upscale Camera")),
+    // Their camera and stream, while they show, can be upscaled from here,
+    // by Upscale or AI Upscale: drawn larger than they come, each frame is
+    // made at its drawn size and sharpened.
+    for (video, labels) in [
+        (
+            tile.clone(),
+            (
+                backcord_iced_kit::i18n::tr("Upscale Camera"),
+                backcord_iced_kit::i18n::tr("AI Upscale Camera"),
+            ),
+        ),
         (
             format!("stream:{tile}"),
-            backcord_iced_kit::i18n::tr("Upscale Stream"),
+            (
+                backcord_iced_kit::i18n::tr("Upscale Stream"),
+                backcord_iced_kit::i18n::tr("AI Upscale Stream"),
+            ),
         ),
     ] {
         if app.video.has(&video) {
-            rows.push(MenuRow {
-                key: video.clone(),
-                check: Check::Box(app.call.upscaled.contains(&video)),
-                ..MenuRow::plain(MenuAct::Upscale, label)
-            });
+            rows.extend(upscale_rows(app, &video, labels));
         }
     }
     // Their stream, or their camera, in a window of its own.
@@ -578,6 +663,23 @@ pub fn volumes_view<'a>(ctx: crate::ctx::Ctx<'a>, volumes: &'a Volumes) -> Eleme
             .mark(false)
             .shown(format!("{sharpness}%"))
             .on_release(Message::Call(Event::Sharpness(sharpness, true)))
+            .view(theme),
+        );
+    }
+    // How far AI Upscale takes their camera and stream's luma to its
+    // network's, and every other AI upscaled.
+    if let Some(strength) = volumes.ai_strength {
+        panel = panel.push(
+            controls::slider(
+                backcord_iced_kit::i18n::tr("AI Strength"),
+                strength,
+                100,
+                |value| Message::Call(Event::AiStrength(value, false)),
+            )
+            .step(1)
+            .mark(false)
+            .shown(format!("{strength}%"))
+            .on_release(Message::Call(Event::AiStrength(strength, true)))
             .view(theme),
         );
     }

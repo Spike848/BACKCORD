@@ -6227,6 +6227,11 @@ Upscale	Upscale
 Upscale Camera	Upscale videocamera
 Upscale Stream	Upscale stream
 Sharpness	Nitidezza
+AI Upscale	Upscale IA
+AI Upscale Camera	Upscale IA videocamera
+AI Upscale Stream	Upscale IA stream
+AI Strength	Intensità IA
+Requires the graphics card	Richiede la scheda video
 Pop Out Stream	Apri lo stream in una finestra
 Pop Out User	Apri l'utente in una finestra
 Stay on Top	Resta in primo piano

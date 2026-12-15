@@ -302,7 +302,7 @@ pub fn place_videos(app: &mut App) {
         let at = if zoomed { at.map(zoomed_bounds) } else { at };
         // Made at the tile's size, larger too, as Discord draws a camera;
         // no larger than it comes while Upscale grows it, or zoomed.
-        feed.grow(!zoomed && !app.call.upscaled.contains(&person.id));
+        feed.grow(!zoomed && !app.call.upscaled.contains_key(&person.id));
         feed.show_at(at);
         feed.show_large(shown && !in_corner && focused == Some(place));
         if at.is_some() {
@@ -435,7 +435,7 @@ pub fn frame_with<'a>(
         let camera = key != OWN_SCREEN && !key.starts_with("stream:") && !key.starts_with("clip:");
         let mut video = Video::new(&app.video, key, Color::BLACK)
             .scale(app.device_scale())
-            .upscale(app.call.upscaled.contains(key))
+            .upscale(app.call.upscaled.get(key).copied())
             .ringed(ringed)
             .pan(pan)
             // Stream Crop: a watched stream cut to the shape chosen.

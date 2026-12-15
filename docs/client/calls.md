@@ -392,7 +392,7 @@ sight when people leave keep their frames.
 Upscale, ticked in a watched stream's right-click menu (Upscale) or in
 someone's voice menu while their camera or stream shows (Upscale Camera,
 Upscale Stream), is kept by the video's key for the run
-(`Call::upscaled`), wherever the video shows: its tile on the stage, full
+(`Call::upscaled`, with which Upscale it is, `upscale::Kind`), wherever the video shows: its tile on the stage, full
 screen, the call's corner and its Pop Out window all draw through
 `stage::frame_with`. While it's upscaled the core makes its frames no
 larger than they come (`Feed::grow` off), so the picture is grown from
@@ -417,6 +417,32 @@ size drawn, at most 2560 by 1440, by Lanczos 3 kept between each
 sample's two nearest so edges don't ring, on the processor's threads in
 bands, in the window's BGRA; it's drawn one to one, each frame made once.
 The log says once which passes are in use. A source no longer upscaled lets its picture go.
+
+AI Upscale is the menus' other choice, beside each Upscale row (AI
+Upscale, AI Upscale Camera, AI Upscale Stream; Upscale IA), off unless
+ticked: one of the two at a time, so ticking one takes the other off, in
+the open menu too (`person::choose_upscale`). It runs on the GPU only: on
+the CPU renderer its row is greyed, with "Requires the graphics card"
+under it. On the GPU both menus also have an AI Strength slider (Intensità IA,
+100% unless moved; `ai_upscale_strength`; `upscale::ai::set_strength`).
+Drawn at its size or smaller, the frame is only sharpened by RCAS, as
+Upscale's. Drawn larger, it's deblocked as Upscale's, then doubled by
+ArtCNN C4F16 (`upscale::ai`, `upscale/cnn.wgsl`), a convolutional
+network of about 12 thousand weights made for real-time video, which
+come with the app (`upscale/artcnn_c4f16.bin`, written from ArtCNN's
+ONNX model by `scripts/artcnn-weights`). Its seven 3 by 3 convolutions
+run as wgpu compute passes over the frame's luma (BT.709), keeping 16
+channels a pixel as half floats in two textures in turn (about 30 MB each
+for a 720p frame); the colour is the frame's grown bilinearly, its luma
+moved to the network's by the AI Strength. The network's picture, twice
+the frame's size, is taken to the size drawn by EASU (unless that is
+twice the frame's size) and sharpened by RCAS as it's drawn, by the
+Sharpness slider. The first time a source's frames come at a size, the
+network is timed over a frame of it, waited for; if it takes more than
+4 ms (`ai::BUDGET`), or the frame is too large for its textures (more
+than 128 MB of channels), frames of that size go through Upscale's
+passes, and the log says so. Where the GPU runs no compute passes, the
+same.
 
 ## Clips
 

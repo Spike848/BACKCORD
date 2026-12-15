@@ -646,9 +646,9 @@ pub struct Video {
     /// A camera's placeholder's ground, which its first picture fades in
     /// over.
     fade: Option<Color>,
-    /// Upscale: drawn sharper, and larger than it was made with more
-    /// detail than a stretch ([`crate::upscale`]).
-    upscale: bool,
+    /// Upscale or AI Upscale: drawn sharper, and larger than it was made
+    /// with more detail than a stretch ([`crate::upscale`]).
+    upscale: Option<crate::upscale::Kind>,
     /// The tile has its speaking ring and glow: its corners are cut by
     /// drawing nothing past them, not by painting what's behind over them,
     /// which would cover the glow.
@@ -673,7 +673,7 @@ impl Video {
             corners: None,
             scale: 1.0,
             fade: None,
-            upscale: false,
+            upscale: None,
             ringed: false,
             crop: None,
             pan: true,
@@ -700,8 +700,8 @@ impl Video {
 
     /// Upscaled: sharpened, and grown with detail while it's drawn larger
     /// than its frames come, as a low quality stream or camera in a large
-    /// tile; see [`crate::upscale`].
-    pub fn upscale(mut self, upscale: bool) -> Self {
+    /// tile, by the upscale chosen in its menu; see [`crate::upscale`].
+    pub fn upscale(mut self, upscale: Option<crate::upscale::Kind>) -> Self {
         self.upscale = upscale;
         self
     }
@@ -963,7 +963,8 @@ impl<M> Widget<M, Theme, Renderer> for Video {
                 (tile.height * self.scale).round() as u32,
             )
         });
-        self.shared.show_at(&self.key, shown, !self.upscale);
+        self.shared
+            .show_at(&self.key, shown, self.upscale.is_none());
         // What of the tile shows: a card or a scrolled list around it may
         // cut it, and nothing it draws, the black bars included, goes past.
         let Some(shown) = tile.intersection(viewport) else {
@@ -1153,10 +1154,11 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         if cropped && (clip.width < 0.5 || clip.height < 0.5) {
             return;
         }
-        // Upscaled on the GPU: drawn through FSR's passes, on a layer of its
+        // Upscaled on the GPU: drawn through FSR's passes (AI Upscale's
+        // network first), on a layer of its
         // own cut at what shows, and round at the tile's corners by the
         // shader where the tile glows.
-        if self.upscale
+        if let Some(kind) = self.upscale
             && crate::renderer::gpu()
             && let Some(frame) = crate::upscale::gpu::Upscaled::new(
                 &self.key,
@@ -1165,6 +1167,7 @@ impl<M> Widget<M, Theme, Renderer> for Video {
                 picture,
                 round.map_or((picture, 0.0), |radius| (tile, radius)),
                 opacity,
+                kind == crate::upscale::Kind::Ai,
             )
         {
             use iced_wgpu::primitive::Renderer as _;
@@ -1203,7 +1206,7 @@ impl Video {
         opacity: f32,
     ) {
         use iced::advanced::{Renderer as _, image::Renderer as _};
-        let handle = if self.upscale && cut.is_none() {
+        let handle = if self.upscale.is_some() && cut.is_none() {
             let drawn = (
                 (picture.width * self.scale).round() as u32,
                 (picture.height * self.scale).round() as u32,

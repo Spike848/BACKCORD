@@ -186,6 +186,8 @@ pub enum ServerPrivacy {
 pub enum MenuAct {
     /// A camera's or stream's Upscale, by its video's key.
     Upscale,
+    /// A camera's or stream's AI Upscale, by its video's key.
+    AiUpscale,
     /// A camera or stream popped out into a window of its own, by its
     /// video's key.
     PopOut,
@@ -1450,15 +1452,13 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             crate::call::popups::person::grid_choice(app, &row.key, ticked);
             focus
         }
-        MenuAct::Upscale => {
-            let on = ticked.unwrap_or(!app.call.upscaled.contains(&row.key));
-            if on {
-                app.call.upscaled.insert(row.key.clone());
+        MenuAct::Upscale | MenuAct::AiUpscale => {
+            let kind = if row.act == MenuAct::AiUpscale {
+                crate::upscale::Kind::Ai
             } else {
-                app.call.upscaled.remove(&row.key);
-            }
-            crate::upscale::keep_upscaled(&app.call.upscaled);
-            app.dirty = true;
+                crate::upscale::Kind::Plain
+            };
+            crate::call::popups::person::choose_upscale(app, &row.key, kind, ticked);
             focus
         }
         act => {
@@ -1861,6 +1861,7 @@ pub fn act(
         | MenuAct::StopWatchingStream
         | MenuAct::MuteStream
         | MenuAct::Upscale
+        | MenuAct::AiUpscale
         | MenuAct::Grid
         | MenuAct::PopOut
         | MenuAct::VerifyEncryption
@@ -2217,7 +2218,7 @@ fn ticks(rows: &[MenuRow]) -> bool {
 /// How wide a menu of `rows` has to be to show each whole: a row's padding,
 /// its icon or tick's room, its words, and its checkbox or chevron, inside
 /// the panel's padding.
-fn fit(rows: &[MenuRow], slot: bool) -> f32 {
+pub(crate) fn fit(rows: &[MenuRow], slot: bool) -> f32 {
     width_of(
         rows.iter()
             .map(|row| (row, if row.inside { INDENT } else { 0.0 })),

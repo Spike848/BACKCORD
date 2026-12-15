@@ -3,7 +3,9 @@
 //! the size it's drawn at: the frame as it comes, uploaded once per frame,
 //! and while it's grown, the frame deblocked and EASU's picture, made once
 //! per frame too. RCAS runs as it's drawn, so the Sharpness slider and the
-//! fade cost no pass of their own.
+//! fade cost no pass of their own. With AI Upscale the deblocked frame is
+//! doubled by [`super::ai`]'s network before EASU (or, drawn at exactly
+//! twice its size, RCAS) reads it.
 
 use std::{
     collections::HashMap,
@@ -13,7 +15,7 @@ use std::{
 
 use iced::{Rectangle, advanced::image as raster, wgpu, widget::shader};
 
-use super::{Pass, chain};
+use super::{Pass, ai, chain};
 
 /// The passes, in WGSL: AMD FidelityFX Super Resolution 1.0's EASU and
 /// RCAS, and the deblocking before them.
@@ -46,6 +48,9 @@ pub struct Upscaled {
     opacity: f32,
     /// RCAS's, 0 to 1: the Sharpness slider's as it's made.
     pub(super) sharpness: f32,
+    /// AI Upscale asked for, and its strength, 0 to 1.
+    ai: bool,
+    pub(super) strength: f32,
     /// The picture's size in the window's pixels, as `prepare` found it:
     /// its textures' key.
     target: OnceLock<(u32, u32)>,
@@ -63,8 +68,8 @@ impl std::fmt::Debug for Upscaled {
 
 impl Upscaled {
     /// The frame `handle` of the source `key`, `size` pixels, drawn
-    /// over `picture`, cut round at `tile`'s corners of `radius`.
-    /// None for a handle that isn't pixels.
+    /// over `picture`, cut round at `tile`'s corners of `radius`, by
+    /// AI Upscale where `ai`. None for a handle that isn't pixels.
     pub fn new(
         key: &str,
         handle: &raster::Handle,
@@ -72,6 +77,7 @@ impl Upscaled {
         picture: Rectangle,
         (tile, radius): (Rectangle, f32),
         opacity: f32,
+        ai: bool,
     ) -> Option<Self> {
         let raster::Handle::Rgba { id, pixels, .. } = handle else {
             return None;
@@ -86,6 +92,8 @@ impl Upscaled {
             radius,
             opacity,
             sharpness: super::amount(),
+            ai,
+            strength: f32::from(ai::strength()) / 100.0,
             target: OnceLock::new(),
         })
     }
@@ -120,16 +128,21 @@ impl shader::Primitive for Upscaled {
         let pixels = |value: f32| (value * scale).round().max(1.0) as u32;
         let target = (pixels(self.picture.width), pixels(self.picture.height));
         self.target.get_or_init(|| target);
-        let passes = chain(self.size, target, true);
+        let grows = target.0 > self.size.0 || target.1 > self.size.1;
+        let ai = self.ai && grows && pipeline.ai_runs(device, queue, self.size);
+        let passes = chain(self.size, target, true, ai);
         super::log_chain(passes, true);
         let big = easu_size(target, pipeline.most);
-        let grown = (passes.contains(&Pass::Easu) && (big.0 > self.size.0 || big.1 > self.size.1))
+        let doubled = passes
+            .contains(&Pass::Cnn)
+            .then_some((self.size.0 * 2, self.size.1 * 2));
+        let grown = (passes.contains(&Pass::Easu)
+            && (doubled.is_some() || big.0 > self.size.0 || big.1 > self.size.1))
             .then_some(big);
         let key = (self.key.clone(), target);
-        let fits = pipeline
-            .slots
-            .get(&key)
-            .is_some_and(|slot| slot.from == self.size && slot.grown == grown);
+        let fits = pipeline.slots.get(&key).is_some_and(|slot| {
+            slot.from == self.size && slot.grown == grown && slot.doubled == doubled
+        });
         if !fits {
             // The source's textures at other sizes go unless another window
             // drew them just now: a picture zoomed by the wheel, or a tile
@@ -138,7 +151,7 @@ impl shader::Primitive for Upscaled {
             pipeline.slots.retain(|(key, _), slot| {
                 *key != self.key || now.saturating_duration_since(slot.used) < SHARED
             });
-            let slot = Slot::new(device, pipeline, self.size, grown);
+            let slot = Slot::new(device, pipeline, self.size, doubled, grown);
             pipeline.slots.insert(key.clone(), slot);
         }
         let Some(slot) = pipeline.slots.get_mut(&key) else {
@@ -170,6 +183,16 @@ impl shader::Primitive for Upscaled {
             slot.frame = Some(self.frame);
             slot.made = false;
         }
+        if let Some(network) = slot
+            .passes
+            .as_ref()
+            .and_then(|passes| passes.network.as_ref())
+            && slot.strength != self.strength
+        {
+            network.set_strength(queue, self.strength);
+            slot.strength = self.strength;
+            slot.made = false;
+        }
         let uniforms: [f32; 16] = [
             self.picture.x * scale,
             self.picture.y * scale,
@@ -182,7 +205,7 @@ impl shader::Primitive for Upscaled {
             self.radius * scale,
             self.opacity,
             self.sharpness,
-            f32::from(u8::from(grown.is_some())),
+            f32::from(u8::from(grown.is_some() || doubled.is_some())),
             big.0 as f32,
             big.1 as f32,
             0.0,
@@ -193,16 +216,17 @@ impl shader::Primitive for Upscaled {
             .flat_map(|value| value.to_le_bytes())
             .collect();
         queue.write_buffer(&slot.uniforms, 0, &bytes);
-        // Grown: deblocked and grown once per frame, ahead of the window's
-        // own passes, which RCAS then draws from.
+        // Grown: deblocked and grown once per frame (doubled by the network
+        // first with AI Upscale), ahead of the window's own passes, which
+        // RCAS then draws from.
         if let Some(passes) = slot.passes.as_ref().filter(|_| !slot.made) {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("upscale"),
             });
-            for (pipeline, target, bind) in [
-                (&pipeline.deblock, &passes.clean, &passes.deblock),
-                (&pipeline.easu, &passes.big, &passes.easu),
-            ] {
+            let draw = |encoder: &mut wgpu::CommandEncoder,
+                        pipeline: &wgpu::RenderPipeline,
+                        target: &wgpu::TextureView,
+                        bind: &wgpu::BindGroup| {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("upscale pass"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -221,6 +245,18 @@ impl shader::Primitive for Upscaled {
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, bind, &[]);
                 pass.draw(0..3, 0..1);
+            };
+            draw(
+                &mut encoder,
+                &pipeline.deblock,
+                &passes.clean,
+                &passes.deblock,
+            );
+            if let (Some(network), Some(networks)) = (&passes.network, &pipeline.ai) {
+                network.record(networks, &mut encoder);
+            }
+            if let Some((big, easu)) = &passes.easu {
+                draw(&mut encoder, &pipeline.easu, big, easu);
             }
             queue.submit([encoder.finish()]);
             slot.made = true;
@@ -248,24 +284,31 @@ impl shader::Primitive for Upscaled {
 /// A source's textures at a size it's drawn at.
 struct Slot {
     from: (u32, u32),
+    /// The network's picture's size, with AI Upscale.
+    doubled: Option<(u32, u32)>,
     grown: Option<(u32, u32)>,
+    /// The AI Strength its network's picture was last made at.
+    strength: f32,
     /// The frame in `source`, and whether `passes` have made it.
     frame: Option<raster::Id>,
     made: bool,
     source: wgpu::Texture,
     uniforms: wgpu::Buffer,
     passes: Option<Grown>,
-    /// RCAS's, reading EASU's picture while grown, else the frame.
+    /// RCAS's, reading EASU's picture while grown, else the network's
+    /// while doubled, else the frame.
     present: wgpu::BindGroup,
     used: Instant,
 }
 
-/// The textures a grown frame passes through.
+/// The textures a grown frame passes through: deblocked, doubled by the
+/// network with AI Upscale, then EASU's picture unless the network's is the
+/// size drawn.
 struct Grown {
     clean: wgpu::TextureView,
-    big: wgpu::TextureView,
     deblock: wgpu::BindGroup,
-    easu: wgpu::BindGroup,
+    network: Option<ai::Network>,
+    easu: Option<(wgpu::TextureView, wgpu::BindGroup)>,
 }
 
 impl Slot {
@@ -273,6 +316,7 @@ impl Slot {
         device: &wgpu::Device,
         pipeline: &Pipeline,
         from: (u32, u32),
+        doubled: Option<(u32, u32)>,
         grown: Option<(u32, u32)>,
     ) -> Self {
         let texture = |label, (width, height): (u32, u32), usage| {
@@ -319,23 +363,38 @@ impl Slot {
             })
         };
         let source_view = source.create_view(&wgpu::TextureViewDescriptor::default());
-        let passes = grown.map(|big| {
+        let passes = (doubled.is_some() || grown.is_some()).then(|| {
             let drawn = wgpu::TextureUsages::RENDER_ATTACHMENT;
             let clean = texture("upscale deblocked", from, drawn)
                 .create_view(&wgpu::TextureViewDescriptor::default());
-            let big = texture("upscale grown", big, drawn)
-                .create_view(&wgpu::TextureViewDescriptor::default());
+            let network = doubled
+                .and(pipeline.ai.as_ref())
+                .map(|passes| ai::Network::new(device, passes, &clean, &pipeline.sampler, from));
+            let easu = grown.map(|big| {
+                let big = texture("upscale grown", big, drawn)
+                    .create_view(&wgpu::TextureViewDescriptor::default());
+                let read = network.as_ref().map_or(&clean, |network| &network.out);
+                (big, bind(read))
+            });
             Grown {
                 deblock: bind(&source_view),
-                easu: bind(&clean),
                 clean,
-                big,
+                network,
+                easu,
             }
         });
-        let present = bind(passes.as_ref().map_or(&source_view, |passes| &passes.big));
+        let present = bind(passes.as_ref().map_or(&source_view, |passes| {
+            match (&passes.easu, &passes.network) {
+                (Some((big, _)), _) => big,
+                (None, Some(network)) => &network.out,
+                (None, None) => &passes.clean,
+            }
+        }));
         Self {
             from,
+            doubled,
             grown,
+            strength: f32::from(ai::DEFAULT_STRENGTH) / 100.0,
             frame: None,
             made: false,
             source,
@@ -357,10 +416,60 @@ pub struct Pipeline {
     present: wgpu::RenderPipeline,
     most: u32,
     slots: HashMap<(String, (u32, u32)), Slot>,
+    /// AI Upscale's network, where the device runs compute passes, and
+    /// what it cost the GPU over a frame of each size it was asked for.
+    ai: Option<ai::Passes>,
+    costs: HashMap<(u32, u32), std::time::Duration>,
+}
+
+impl Pipeline {
+    /// Whether AI Upscale's network runs over frames of `size`: on a
+    /// device with compute passes, within its buffers' limits, and within
+    /// [`ai::BUDGET`], timed the first time each size is asked for. The log
+    /// says why not, once each.
+    fn ai_runs(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, size: (u32, u32)) -> bool {
+        let Some(passes) = &self.ai else {
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| {
+                tracing::warn!("AI Upscale: the GPU runs no compute passes; Upscale instead");
+            });
+            return false;
+        };
+        if let Some(cost) = self.costs.get(&size) {
+            return *cost <= ai::BUDGET;
+        }
+        if !ai::fits(size, &device.limits()) {
+            tracing::warn!(
+                ?size,
+                "AI Upscale: a frame too large for the GPU's buffers; Upscale instead"
+            );
+            self.costs.insert(size, std::time::Duration::MAX);
+            return false;
+        }
+        let cost = passes.cost(device, queue, &self.sampler, size);
+        if cost <= ai::BUDGET {
+            tracing::info!(?size, ?cost, "AI Upscale: the network's cost over a frame");
+        } else {
+            tracing::warn!(
+                ?size,
+                ?cost,
+                budget = ?ai::BUDGET,
+                "AI Upscale: over its budget at this size; FidelityFX Super Resolution instead"
+            );
+        }
+        self.costs.insert(size, cost);
+        cost <= ai::BUDGET
+    }
+
+    /// What AI Upscale's network was timed at over a frame of `size`.
+    #[cfg(test)]
+    pub fn ai_cost(&self, size: (u32, u32)) -> Option<std::time::Duration> {
+        self.costs.get(&size).copied()
+    }
 }
 
 impl shader::Pipeline for Pipeline {
-    fn new(device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("upscale"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
@@ -447,6 +556,8 @@ impl shader::Pipeline for Pipeline {
             layout,
             sampler,
             slots: HashMap::new(),
+            ai: ai::Passes::new(device, queue),
+            costs: HashMap::new(),
         }
     }
 

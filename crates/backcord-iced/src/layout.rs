@@ -1680,6 +1680,9 @@ pub struct Voice {
     /// Upscale's Sharpness, in percent of RCAS's most;
     /// `upscale::DEFAULT_SHARPNESS` unless set.
     pub upscale_sharpness: Option<u8>,
+    /// AI Upscale's strength, in percent of its network's luma;
+    /// `upscale::ai::DEFAULT_STRENGTH` unless set.
+    pub ai_upscale_strength: Option<u8>,
     /// Room mode's places, by Discord user id (left -1 to right 1, front -1
     /// to back 1), and its reverb, 0 to 100.
     pub room_places: std::collections::BTreeMap<String, (f32, f32)>,
@@ -1805,6 +1808,10 @@ impl Voice {
         crate::upscale::set_sharpness(
             self.upscale_sharpness
                 .unwrap_or(crate::upscale::DEFAULT_SHARPNESS),
+        );
+        crate::upscale::ai::set_strength(
+            self.ai_upscale_strength
+                .unwrap_or(crate::upscale::ai::DEFAULT_STRENGTH),
         );
         backcord_core::volume::set_voice_limit(f32::from(self.voice_limit.unwrap_or(0)));
         backcord_core::volume::set_voice_compressor(self.voice_compressor);

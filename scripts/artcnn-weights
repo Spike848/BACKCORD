@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Writes AI Upscale's weights, `crates/backcord-iced/src/upscale/artcnn_c4f16.bin`,
+from ArtCNN's ONNX model (https://github.com/Artoriuz/ArtCNN, MIT licence):
+
+    scripts/artcnn-weights path/to/ArtCNN/ONNX/ArtCNN_C4F16.onnx
+
+The file is the model's seven convolutions in order, each its kernel (output,
+input, row, column) then its bias, as little-endian f32s, which
+`upscale::ai` reads. It reads the ONNX file with no library: a protobuf's
+fields are few enough to walk, and it checks the graph is the one the shader
+runs (seven 3 by 3 convolutions, a skip from the first to the sixth, a depth
+to space by 2, clipped to 0 to 1)."""
+
+import struct
+import sys
+from pathlib import Path
+
+OUT = Path(__file__).resolve().parent.parent / 'crates/backcord-iced/src/upscale/artcnn_c4f16.bin'
+SHAPES = [(16, 1)] + [(16, 16)] * 5 + [(4, 16)]
+
+
+def varint(data, at):
+    value = shift = 0
+    while True:
+        byte = data[at]
+        at += 1
+        value |= (byte & 0x7F) << shift
+        shift += 7
+        if byte < 0x80:
+            return value, at
+
+
+def fields(data):
+    """A message's fields: (number, wire type, value) in order."""
+    at, out = 0, []
+    while at < len(data):
+        key, at = varint(data, at)
+        number, kind = key >> 3, key & 7
+        if kind == 0:
+            value, at = varint(data, at)
+        elif kind == 1:
+            value, at = data[at:at + 8], at + 8
+        elif kind == 5:
+            value, at = data[at:at + 4], at + 4
+        elif kind == 2:
+            length, at = varint(data, at)
+            value, at = data[at:at + length], at + length
+        else:
+            raise ValueError(f'wire type {kind}')
+        out.append((number, kind, value))
+    return out
+
+
+def tensor(data):
+    """A TensorProto's name, dims and float32 values."""
+    name, dims, values = '', [], None
+    for number, kind, value in fields(data):
+        if number == 8:
+            name = value.decode()
+        elif number == 1:
+            if kind == 0:
+                dims.append(value)
+            else:
+                at = 0
+                while at < len(value):
+                    dim, at = varint(value, at)
+                    dims.append(dim)
+        elif number == 2 and value != 1:
+            raise ValueError(f'{name}: not float32')
+        elif number == 9:
+            values = struct.unpack(f'<{len(value) // 4}f', value)
+        elif number == 4:
+            values = struct.unpack(f'<{len(value) // 4}f', value)
+    return name, dims, values
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit('usage: scripts/artcnn-weights ArtCNN_C4F16.onnx')
+    model = Path(sys.argv[1]).read_bytes()
+    graph = next(value for number, _, value in fields(model) if number == 7)
+    nodes, weights = [], {}
+    for number, _, value in fields(graph):
+        if number == 1:
+            node = fields(value)
+            ops = [v.decode() for n, _, v in node if n == 4]
+            inputs = [v.decode() for n, _, v in node if n == 1]
+            nodes.append((ops[0], inputs))
+        elif number == 5:
+            name, dims, values = tensor(value)
+            weights[name] = (dims, values)
+    ops = [op for op, _ in nodes]
+    wanted = ['Conv', 'Conv', 'Relu'] + ['Conv', 'Relu'] * 3 + ['Conv', 'Add', 'Conv', 'DepthToSpace', 'Clip']
+    if ops != wanted:
+        sys.exit(f'not ArtCNN C4F16: {ops}')
+    clip = [weights[name][1][0] for name in nodes[-1][1][1:]]
+    if clip != [0.0, 1.0]:
+        sys.exit(f'clipped to {clip}, not 0 to 1')
+    out = bytearray()
+    convs = [inputs for op, inputs in nodes if op == 'Conv']
+    for (outputs, inputs), (_, kernel, bias) in zip(SHAPES, convs):
+        dims, values = weights[kernel]
+        if dims != [outputs, inputs, 3, 3]:
+            sys.exit(f'{kernel}: {dims}')
+        out += struct.pack(f'<{len(values)}f', *values)
+        dims, values = weights[bias]
+        if dims != [outputs]:
+            sys.exit(f'{bias}: {dims}')
+        out += struct.pack(f'<{len(values)}f', *values)
+    OUT.write_bytes(out)
+    print(f'{OUT}: {len(out) // 4} weights')
+
+
+main()

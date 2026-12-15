@@ -120,9 +120,9 @@ pub struct Call {
     /// list is open in the live menu.
     pub stream_apps: Option<Vec<String>>,
     /// The cameras and streams upscaled from their menus, by their video's
-    /// key (a participant's id, or `stream:` and the streamer's), for this
-    /// run only.
-    pub upscaled: std::collections::HashSet<String>,
+    /// key (a participant's id, or `stream:` and the streamer's), and
+    /// which Upscale each has, for this run only.
+    pub upscaled: std::collections::HashMap<String, crate::upscale::Kind>,
     /// Where each stage tile was last placed, to slide from when people
     /// come or go.
     pub glides: std::cell::RefCell<Glides>,
@@ -427,6 +427,9 @@ pub enum Event {
     /// Upscale's Sharpness on a menu's slider, and whether it's the drag's
     /// last.
     Sharpness(u32, bool),
+    /// AI Upscale's strength on a menu's slider, and whether it's the
+    /// drag's last.
+    AiStrength(u32, bool),
     /// Someone in a call right clicked, by the call's room and their id,
     /// where in the window.
     Person(String, String, Point),
@@ -877,6 +880,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Sharpness(value, done) => {
             crate::call::popups::person::sharpness(app, value, done);
+            return Task::none();
+        }
+        Event::AiStrength(value, done) => {
+            crate::call::popups::person::ai_strength(app, value, done);
             return Task::none();
         }
         Event::LocalMute(user, muted) => {
@@ -1414,7 +1421,8 @@ fn open_stream_menu(app: &mut App, user: String) -> Task<Message> {
     .round() as u32;
     let user_id = user.clone();
     let video = format!("stream:{user}");
-    let upscaled = app.call.upscaled.contains(&video);
+    let [upscale, ai_upscale] =
+        crate::call::popups::person::upscale_rows(app, &video, (tr("Upscale"), tr("AI Upscale")));
     let rows = vec![
         MenuRow {
             key: user,
@@ -1431,11 +1439,8 @@ fn open_stream_menu(app: &mut App, user: String) -> Task<Message> {
             separated: true,
             ..MenuRow::plain(MenuAct::MuteStream, tr("Mute"))
         },
-        MenuRow {
-            key: video,
-            check: Check::Box(upscaled),
-            ..MenuRow::plain(MenuAct::Upscale, tr("Upscale"))
-        },
+        upscale,
+        ai_upscale,
         MenuRow {
             key: format!("stream:{user_id}"),
             ..MenuRow::plain(MenuAct::PopOut, tr("Pop Out Stream"))
@@ -1451,6 +1456,7 @@ fn open_stream_menu(app: &mut App, user: String) -> Task<Message> {
             only_stream: true,
             pitch: crate::call::popups::person::PITCH_OFF,
             sharpness: Some(u32::from(crate::upscale::sharpness())),
+            ai_strength: crate::renderer::gpu().then(|| u32::from(crate::upscale::ai::strength())),
         }),
         ..Menu::new(app.pressed.get(), rows).width(crate::menus::FIELD_WIDTH)
     });

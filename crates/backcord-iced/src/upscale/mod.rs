@@ -11,7 +11,13 @@
 //! is uploaded at the size it comes (`Feed::grow` off while upscaled), and
 //! [`chain`] picks the passes. How strongly either sharpens is the menu's
 //! Sharpness slider ([`set_sharpness`]).
+//!
+//! AI Upscale, the menus' other choice ([`Kind::Ai`]), runs on the GPU
+//! only: a frame drawn larger than it comes is deblocked, doubled by a small
+//! neural network ([`ai`]), then taken to the size drawn by EASU and
+//! sharpened by RCAS as Upscale's is.
 
+pub mod ai;
 pub mod gpu;
 
 use std::{
@@ -25,12 +31,23 @@ use std::{
 
 use iced::advanced::image::{self as raster, Handle};
 
+/// Which Upscale a camera or stream has, chosen in its menu: one at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// FidelityFX Super Resolution on the GPU, Lanczos on the CPU.
+    Plain,
+    /// AI Upscale: doubled by [`ai`]'s network first, on the GPU only.
+    Ai,
+}
+
 /// One of Upscale's passes over a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pass {
     /// A 3 by 3 bilateral filter: a compressed frame's blocks smoothed,
     /// its edges kept, before EASU would grow them.
     Deblock,
+    /// AI Upscale's network, doubling the frame's luma.
+    Cnn,
     /// FSR's edge adaptive upsampling, to the size drawn.
     Easu,
     /// Lanczos 3, kept within the nearest two pixels, to the size drawn.
@@ -43,29 +60,41 @@ pub enum Pass {
 }
 
 /// The passes a frame of `from` pixels drawn over `to` pixels goes
-/// through, by the renderer: grown on either side, it's made at the size
-/// drawn (on the GPU deblocked first, on the CPU sharpened first); else
-/// only sharpened.
-pub fn chain(from: (u32, u32), to: (u32, u32), gpu: bool) -> &'static [Pass] {
+/// through, by the renderer and whether AI Upscale's network may run:
+/// grown on either side, it's made at the size drawn (on the GPU deblocked
+/// first, and with `ai` doubled by the network, then taken by EASU to the
+/// size drawn unless that's twice its own; on the CPU sharpened first);
+/// else only sharpened.
+pub fn chain(from: (u32, u32), to: (u32, u32), gpu: bool, ai: bool) -> &'static [Pass] {
     let grows = to.0 > from.0 || to.1 > from.1;
-    match (grows, gpu) {
-        (true, true) => &[Pass::Deblock, Pass::Easu, Pass::Rcas],
-        (true, false) => &[Pass::Unsharp, Pass::Lanczos],
-        (false, true) => &[Pass::Rcas],
-        (false, false) => &[Pass::Unsharp],
+    match (grows, gpu, ai) {
+        (true, true, true) if to == (from.0 * 2, from.1 * 2) => {
+            &[Pass::Deblock, Pass::Cnn, Pass::Rcas]
+        }
+        (true, true, true) => &[Pass::Deblock, Pass::Cnn, Pass::Easu, Pass::Rcas],
+        (true, true, false) => &[Pass::Deblock, Pass::Easu, Pass::Rcas],
+        (true, false, _) => &[Pass::Unsharp, Pass::Lanczos],
+        (false, true, _) => &[Pass::Rcas],
+        (false, false, _) => &[Pass::Unsharp],
     }
 }
 
 /// Says once in the log which passes Upscale runs, the first time each
 /// kind of chain is used.
 fn log_chain(passes: &'static [Pass], gpu: bool) {
-    static LOGGED: [Once; 4] = [Once::new(), Once::new(), Once::new(), Once::new()];
-    let which = usize::from(gpu) * 2 + usize::from(passes.len() > 1);
+    static LOGGED: [Once; 6] = [const { Once::new() }; 6];
+    let ai = passes.contains(&Pass::Cnn);
+    let which = usize::from(gpu) * 3 + if ai { 2 } else { usize::from(passes.len() > 1) };
     LOGGED[which].call_once(|| {
         tracing::info!(
             renderer = if gpu { "wgpu" } else { "tiny-skia" },
             ?passes,
-            "Upscale: drawing through FidelityFX Super Resolution 1.0's passes"
+            "{}",
+            if ai {
+                "AI Upscale: drawing through ArtCNN C4F16 and FidelityFX Super Resolution 1.0's passes"
+            } else {
+                "Upscale: drawing through FidelityFX Super Resolution 1.0's passes"
+            }
         );
     });
 }
@@ -106,8 +135,8 @@ thread_local! {
 }
 
 /// Lets go of the pictures of sources no longer upscaled.
-pub fn keep_upscaled(upscaled: &std::collections::HashSet<String>) {
-    MADE.with_borrow_mut(|kept| kept.retain(|key, _| upscaled.contains(key)));
+pub fn keep_upscaled(upscaled: &HashMap<String, Kind>) {
+    MADE.with_borrow_mut(|kept| kept.retain(|key, _| upscaled.contains_key(key)));
 }
 
 /// On the CPU, `handle`, a frame of `size` from the source `key`, drawn
@@ -134,7 +163,7 @@ pub fn cpu(key: &str, handle: &Handle, size: (u32, u32), to: (u32, u32)) -> Opti
         ((f64::from(to.0) * shrink) as u32).max(1),
         ((f64::from(to.1) * shrink) as u32).max(1),
     );
-    let passes = chain(size, to, false);
+    let passes = chain(size, to, false, false);
     log_chain(passes, false);
     let to = if passes.contains(&Pass::Lanczos) {
         to
