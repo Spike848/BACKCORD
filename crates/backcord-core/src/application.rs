@@ -3883,9 +3883,12 @@ pub struct Application {
     /// The composer text of the message being sent, which `Event::SendResult` clears
     /// once sent; the backend has it with its mentions in the network's form.
     sent_draft: Option<String>,
-    /// It went as the reply the composer held, which `Event::SendResult`
-    /// lets go once sent; a message sent beside the composer leaves it.
-    sent_reply: bool,
+    /// The reply the composer held, which the message being sent answers:
+    /// it leaves the composer as the message goes, as Discord's does, so
+    /// the next one isn't a reply unless chosen again; `Event::SendResult`
+    /// puts it back if the message couldn't be sent. None for a message
+    /// sent beside the composer, which leaves the composer's be.
+    sent_reply: Option<(String, Compose)>,
     /// Until when [`Action::SendHeld`] holds back the message it sends.
     send_hold: Option<std::time::SystemTime>,
     /// How many parts of it are still to be answered for: more than one
@@ -7712,11 +7715,7 @@ impl Application {
                         if let Some(staged) = self.state.staged.get_mut(&room) {
                             staged.retain(|file| !files.contains(&file.path));
                         }
-                        if std::mem::take(&mut self.sent_reply)
-                            && matches!(self.state.compose.get(&room), Some(Compose::Reply { .. }))
-                        {
-                            self.state.compose.remove(&room);
-                        }
+                        self.sent_reply = None;
                         self.state.notice = None;
                         // Nor is it kept for the next start.
                         if cleared {
@@ -7726,7 +7725,17 @@ impl Application {
                             })];
                         }
                     }
-                    Err(error) => self.state.notice = Some(error.into()),
+                    Err(error) => {
+                        // Not sent: the reply comes back, to try again,
+                        // unless another was chosen since.
+                        if let Some((replied, compose)) = self.sent_reply.take()
+                            && replied == room
+                            && !self.state.compose.contains_key(&room)
+                        {
+                            self.state.compose.insert(room, compose);
+                        }
+                        self.state.notice = Some(error.into());
+                    }
                 }
             }
             Event::EditResult { room, item, result } => {

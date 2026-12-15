@@ -301,6 +301,7 @@ impl Application {
         self.state.sending = None;
         self.burst_from = burst;
         self.sent_draft = None;
+        self.sent_reply = None;
         self.sent_parts = 0;
         let paths = std::mem::take(&mut self.sent_files);
         let (sends, mut effects): (Vec<Effect>, Vec<Effect>) =

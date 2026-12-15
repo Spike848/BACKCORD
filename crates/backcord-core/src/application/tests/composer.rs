@@ -153,6 +153,51 @@ fn replies_and_saved_drafts_share_one_composer() {
     assert!(app.state.compose().is_none() && app.state.draft().is_empty());
 }
 
+#[test]
+fn a_reply_leaves_the_composer_as_its_message_goes_and_comes_back_if_not_sent() {
+    let mut app = connected();
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(vec![message("e:$bob", false)]),
+    });
+    app.dispatch(Action::Reply("e:$bob".into()));
+    app.dispatch(Action::SetDraft("Answer".into()));
+    assert!(matches!(
+        send_command(app.dispatch(Action::Send)),
+        Command::Send { reply: Some(item), .. } if item == "e:$bob"
+    ));
+    // Gone at once, as the message goes, and the next is a reply only if
+    // chosen again.
+    assert!(app.state.compose().is_none());
+    app.apply(Event::SendResult {
+        room: "dm".into(),
+        body: "Answer".into(),
+        result: Ok(()),
+    });
+    assert!(app.state.compose().is_none());
+    app.dispatch(Action::SetDraft("Next".into()));
+    assert!(matches!(
+        send_command(app.dispatch(Action::Send)),
+        Command::Send { reply: None, .. }
+    ));
+    app.apply(Event::SendResult {
+        room: "dm".into(),
+        body: "Next".into(),
+        result: Ok(()),
+    });
+    // A message that couldn't go gives its reply back, to try again.
+    app.dispatch(Action::Reply("e:$bob".into()));
+    app.dispatch(Action::SetDraft("Lost".into()));
+    let _ = send_command(app.dispatch(Action::Send));
+    assert!(app.state.compose().is_none());
+    app.apply(Event::SendResult {
+        room: "dm".into(),
+        body: "Lost".into(),
+        result: Err("offline"),
+    });
+    assert!(matches!(app.state.compose(), Some(Compose::Reply { item, .. }) if item == "e:$bob"));
+}
+
 /// A room with a message of Bob's and one of this account's. An open edit is
 /// its own field, as in Discord's inline editor, so the composer keeps its
 /// draft and its reply.

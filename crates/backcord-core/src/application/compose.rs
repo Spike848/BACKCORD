@@ -688,7 +688,7 @@ impl Application {
         } else {
             self.send_in(room.clone())
         };
-        self.sent_reply = false;
+        self.sent_reply = None;
         self.state.compose.remove(&room);
         match draft {
             Some(draft) => self.state.drafts.insert(room.clone(), draft),
@@ -893,7 +893,15 @@ impl Application {
             Some(Compose::Reply { item, .. }) => Some(item),
             _ => None,
         };
-        self.sent_reply = reply.is_some();
+        // The reply leaves the composer as the message goes.
+        self.sent_reply = match reply {
+            Some(_) => self
+                .state
+                .compose
+                .remove(&id)
+                .map(|compose| (id.clone(), compose)),
+            None => None,
+        };
         let mut files = Some(files);
         let last = parts.len().saturating_sub(1);
         for (at, body) in parts.into_iter().enumerate() {

@@ -390,7 +390,10 @@ a blank line, a line's end or a space in the second half of what fits, and
 inside a word only when nothing else does; a mention, emoji or channel
 (`<...>`) and a link are never cut, and a code block cut in two is closed
 and opened again with its language. The reply goes with the first part, the
-files with the last, and the composer clears once the last is sent. A
+files with the last, and the composer clears once the last is sent. The
+reply leaves the composer as the message goes, as Discord's does, so the
+next message is a reply only if one is chosen again; it comes back if the
+message couldn't be sent. A
 channel's sends go to Discord one after another, in order.
 
 In a Discord channel or thread whose slowmode this account waits out
