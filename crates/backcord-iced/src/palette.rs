@@ -318,6 +318,7 @@ pub fn commands(app: &App) -> Vec<Command> {
                 detail,
                 tag: None,
                 heading: Some(heading),
+                marks: Vec::new(),
                 join: None,
                 run: None,
             },

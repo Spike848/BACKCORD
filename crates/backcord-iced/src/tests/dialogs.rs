@@ -285,6 +285,7 @@ fn the_quick_switcher_finds_a_place_and_goes_there() {
         backcord_core::application::Place::Room(room) => room.id.clone(),
         backcord_core::application::Place::Server(server) => server.id.clone(),
         backcord_core::application::Place::Person(person) => person.id.clone(),
+        backcord_core::application::Place::Friend(friend) => friend.id.clone(),
     };
     press(&mut app, key::Named::Enter);
     let state = app.client.state();

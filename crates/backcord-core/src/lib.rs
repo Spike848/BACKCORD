@@ -102,6 +102,7 @@ pub mod mic_gain;
 pub mod mp3_scope;
 #[cfg(feature = "discord")]
 pub mod mutual_scanner;
+pub mod name_search;
 pub mod network;
 pub mod new_tags;
 pub mod noise;

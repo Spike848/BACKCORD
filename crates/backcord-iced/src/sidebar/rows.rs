@@ -555,9 +555,19 @@ pub fn sidebar(
     } else {
         HashMap::new()
     };
+    // Names folded as a search folds them: fancy letters, accents and case
+    // match plain ones, one buffer for all.
+    let wanted = backcord_core::name_search::fold(filter);
+    let mut folded = String::new();
     let mut listed: Vec<&ChatRoom> = state
         .scoped_rooms()
-        .filter(|room| room.name.to_lowercase().contains(&query))
+        .filter(|room| {
+            if wanted.is_empty() {
+                return true;
+            }
+            backcord_core::name_search::fold_into(&room.name, &mut folded);
+            backcord_core::name_search::holds(&folded, &wanted)
+        })
         .collect();
     // A forum's row counts its posts that are unread, and its badge the
     // mentions in them, as Discord's does. Only the row: the server's badge

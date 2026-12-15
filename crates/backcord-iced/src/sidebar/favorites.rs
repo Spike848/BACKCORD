@@ -88,8 +88,12 @@ pub fn rows(
         if !item.name.is_empty() {
             row.name.clone_from(&item.name);
         }
-        if !row.name.to_lowercase().contains(&query) {
-            return None;
+        if !query.is_empty() {
+            let name = backcord_core::name_search::fold(&row.name);
+            if !backcord_core::name_search::holds(&name, &backcord_core::name_search::fold(filter))
+            {
+                return None;
+            }
         }
         row.folder = item
             .parent

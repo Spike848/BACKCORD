@@ -49,6 +49,10 @@ pub struct Elide<'a> {
     glow: f32,
     /// The glow's own colour, if not the text's.
     glow_ink: Option<Color>,
+    /// Parts of the text lit in another colour, as byte ranges of it: what
+    /// a search matched.
+    marks: &'a [std::ops::Range<usize>],
+    mark_ink: Color,
 }
 
 /// One line of `content`, cut to its room: its line breaks show as spaces.
@@ -65,6 +69,8 @@ pub fn elide<'a>(content: impl Into<Cow<'a, str>>) -> Elide<'a> {
         reserve: 0.0,
         glow: 0.0,
         glow_ink: None,
+        marks: &[],
+        mark_ink: Color::WHITE,
     }
 }
 
@@ -117,6 +123,14 @@ impl<'a> Elide<'a> {
     /// drawn with it, so it costs nothing while nothing changes.
     pub fn glow(mut self, strength: f32) -> Self {
         self.glow = strength.clamp(0.0, 1.0);
+        self
+    }
+
+    /// Lights `marks`, byte ranges of the text, in `ink`: what a search
+    /// matched. A part cut off by the ellipsis isn't lit.
+    pub fn marks(mut self, marks: &'a [std::ops::Range<usize>], ink: Color) -> Self {
+        self.marks = marks;
+        self.mark_ink = ink;
         self
     }
 
@@ -353,6 +367,38 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
             );
         }
         renderer.fill_paragraph(&state.shown, iced::Point::new(x, y), self.color, clip);
+        // Each part lit: the text drawn again in its ink, clipped across to
+        // the glyphs it covers. Only what shows of a cut text counts.
+        let kept = state
+            .cut
+            .as_ref()
+            .map_or(self.content.len(), |cut| cut.len() - ELLIPSIS.len());
+        for mark in self.marks {
+            let (start, end) = (mark.start.min(kept), mark.end.min(kept));
+            if start >= end {
+                continue;
+            }
+            let mut across: Option<(f32, f32)> = None;
+            for run in state.shown.buffer().layout_runs() {
+                for glyph in run.glyphs {
+                    if glyph.start < end && start < glyph.end {
+                        let (left, right) = across.unwrap_or((f32::MAX, f32::MIN));
+                        across = Some((left.min(glyph.x), right.max(glyph.x + glyph.w)));
+                    }
+                }
+            }
+            let Some((left, right)) = across else {
+                continue;
+            };
+            let lit = Rectangle {
+                x: x + left,
+                width: right - left,
+                ..clip
+            };
+            if let Some(lit) = lit.intersection(&clip) {
+                renderer.fill_paragraph(&state.shown, iced::Point::new(x, y), self.mark_ink, lit);
+            }
+        }
     }
 
     /// What shows of it, for operations that look for text: cut, its

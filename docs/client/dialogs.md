@@ -33,7 +33,10 @@ scrolls them when the window is shorter than they are.
   channel icon, where it is and its mentions; a Discord link pasted shows
   first the row `switcher_link` makes of it, with the link icon; Up, Down
   and Tab move to the place Enter goes to, keeping a section's heading in
-  view with its first place. With Voice Channel Search on (Plugins, off
+  view with its first place. Each row's name lights what the search
+  matched (`Found::marks`, from `name_search::marks`, drawn by
+  `Elide::marks`); only the rows in view and four either side are made,
+  the rest kept as space. With Voice Channel Search on (Plugins, off
   unless turned on), a search starting with `!` is the window's own
   (`switcher::voice_places`): each voice channel of the servers whose
   name, server or someone in it holds what follows (each one for nothing),

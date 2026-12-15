@@ -1559,13 +1559,22 @@ again to each count that comes, as Discord's client does until it saves
 its own. BACKCORD doesn't save them.
 
 A search lists every place whose name matches, ranked as Discord's search
-ranks them. A channel or group DM scores 10 for its whole name, 7 for its
-start, 5 for a part, 3 when each word is in its name or server's name,
-and 1 for its letters in order; a dash in a channel's name matches a
-space. A person's DM scores 10 for the start of their name, 1 for its
-letters in order. Each score is raised by up to double for a place used
-most, and a person's by 0.2 more for a friend and 0.1 for the DM. `@`
-searches people only, `#` channels only. Choosing a place clears the
+ranks them. Names and the search are compared folded
+(`backcord_core::name_search`): in lower case, accents dropped, fancy
+letters (small capitals such as ᴄᴇɴᴇʀᴇ, mathematical, fullwidth, circled
+and enclosed ones) as plain ones, and whatever isn't a letter or digit,
+such as a dash, an emoji or a decoration's ꧁ ꧂, as one space between
+words. A channel or group DM scores 10 for its whole name, 8 for its
+start, 6 for a word's start, 5 for a part, 4 for the search within it
+with its spaces left out, 3 when each word is in its name or server's
+name, and 1 for its letters in order. A person's DM scores 10 for the
+start of their name or username, 7 for a word's start, 4 for a part, 3
+for the spaces left out or each word, 1 for its letters in order. Only a
+place that matched is weighed: its score is raised by up to double for a
+place used most, by up to 0.3 for one opened lately (the latest most), 0.2
+for unread mentions or 0.05 for unread messages, and a person's by 0.2 more
+for a friend and 0.1 for the DM. `@` searches people only, `#` channels
+only. Choosing a place clears the
 search. Discord's search also finds people with no DM yet and opens one
 to forward to; BACKCORD lists only DMs that exist.
 

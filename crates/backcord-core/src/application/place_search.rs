@@ -9,11 +9,18 @@
 //! Forward To lists its rooms as the sidebar does, those whose name holds
 //! the search.
 
-use std::{cell::OnceCell, collections::HashMap, sync::Arc};
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use super::{AppState, Application, Effect, PlacesUsed};
-use crate::chat::{ChatRoom, ChatServer, Command, DiscordCommand, PlaceUses, SwitcherPerson};
+use crate::chat::{
+    ChatRoom, ChatServer, Command, DiscordCommand, Friend, PlaceUses, SwitcherPerson,
+};
 use crate::discord;
+use crate::name_search::{self, EXACT, JOINED, LETTERS, PREFIX, WITHIN, WORD, WORDS};
 use crate::network::Network;
 
 /// The most places listed before a search.
@@ -175,46 +182,30 @@ pub(super) fn rank_emojis(used: Vec<(String, PlaceUses)>, now: u64) -> Vec<Strin
     ranked.into_iter().map(|(name, _)| name).collect()
 }
 
-/// `text` as a search compares it: its letters in their plain form, so a
-/// name written in fancy letters, such as 𝖊𝖒𝖆, matches `ema`; in lower case.
+/// `text` as a search compares it: see [`name_search::fold`].
 fn fold(text: &str) -> String {
-    use unicode_normalization::UnicodeNormalization;
-    text.nfkc().flat_map(char::to_lowercase).collect()
+    name_search::fold(text)
 }
 
-/// How well `name` matches `query`, both in lower case, as Discord's search
-/// scores a channel or group: the whole name, its start, within it, each
-/// word within it, its letters in order. A channel's dashes match spaces.
+/// How well `name` matches `query`, both folded, as Discord's search
+/// scores a channel or group: the whole name, its start, a word's start,
+/// within it, each word within it, its letters in order. A channel's
+/// dashes match spaces, as folding makes them.
 fn name_score(name: &str, query: &str) -> u32 {
-    let name = name.replace('-', " ");
-    if name == query {
-        10
-    } else if name.starts_with(query) {
-        7
-    } else if name.contains(query) {
-        5
-    } else if query
-        .split([',', ' '])
-        .filter(|word| !word.is_empty())
-        .all(|word| name.contains(word))
-    {
-        3
-    } else if in_order(&name, query) {
-        1
-    } else {
-        0
-    }
+    name_search::score(name, query)
 }
 
-/// How well a person's `name` matches `query`, as Discord's search scores
-/// people: by its start, or its letters in order.
+/// How well a person's `name` matches `query`, both folded, as Discord's
+/// search scores people: by its start most, then a word's start, within
+/// it, and its letters in order.
 fn person_score(name: &str, query: &str) -> u32 {
-    if name.starts_with(query) {
-        10
-    } else if in_order(name, query) {
-        1
-    } else {
-        0
+    match name_search::score(name, query) {
+        EXACT | PREFIX => 10,
+        WORD => 7,
+        WITHIN => 4,
+        JOINED | WORDS => 3,
+        LETTERS => 1,
+        _ => 0,
     }
 }
 
@@ -223,22 +214,16 @@ fn channel(room: &ChatRoom) -> Option<&str> {
     discord::parse_room(&room.id).map(|(_, channel)| channel)
 }
 
-/// `query`'s letters all come in `name`, in order.
-fn in_order(name: &str, query: &str) -> bool {
-    let mut letters = name.chars();
-    query
-        .chars()
-        .filter(|letter| !letter.is_whitespace())
-        .all(|wanted| letters.any(|letter| letter == wanted))
-}
-
 /// A place the quick switcher goes to: a conversation, a server, or
-/// someone on Discord without a DM listed, whose DM opens.
+/// someone on Discord without a DM listed, whose DM opens: found by
+/// Discord's search, or a friend this account knows already, found as the
+/// search is typed.
 #[derive(Clone, Copy)]
 pub enum Place<'a> {
     Room(&'a ChatRoom),
     Server(&'a ChatServer),
     Person(&'a SwitcherPerson),
+    Friend(&'a Friend),
 }
 
 impl Place<'_> {
@@ -247,6 +232,7 @@ impl Place<'_> {
             Place::Room(room) => &room.name,
             Place::Server(server) => &server.name,
             Place::Person(person) => &person.name,
+            Place::Friend(friend) => &friend.name,
         }
     }
 }
@@ -331,9 +317,18 @@ struct Ranking<'a> {
     /// The most used places' frecency, by Discord id, and the highest.
     frequent: HashMap<&'a str, u32>,
     highest: u32,
-    /// The servers' names in lower case, by their place in
-    /// [`AppState::servers`], made the first time a search needs them.
+    /// The conversations opened lately, the latest first, by room id.
+    visited: HashMap<&'a str, usize>,
+    /// Discord friends, and the people Discord's search found, by user id.
+    friends: HashSet<&'a str>,
+    found: HashMap<&'a str, &'a SwitcherPerson>,
+    /// The servers' names folded, and each Discord server's place in
+    /// [`AppState::servers`] by its guild id, made the first time a search
+    /// needs them.
     server_names: OnceCell<Vec<String>>,
+    guilds: OnceCell<HashMap<&'a str, usize>>,
+    /// A name folded, reused from one place to the next.
+    folded: RefCell<String>,
 }
 
 impl<'a> Ranking<'a> {
@@ -343,7 +338,22 @@ impl<'a> Ranking<'a> {
             state,
             frequent,
             highest,
+            visited: state
+                .places_used
+                .visited
+                .iter()
+                .enumerate()
+                .map(|(at, id)| (id.as_str(), at))
+                .collect(),
+            friends: state.discord_friends.iter().map(String::as_str).collect(),
+            found: state
+                .switcher_people
+                .iter()
+                .map(|person| (person.id.as_str(), person))
+                .collect(),
             server_names: OnceCell::new(),
+            guilds: OnceCell::new(),
+            folded: RefCell::new(String::new()),
         }
     }
 
@@ -354,6 +364,31 @@ impl<'a> Ranking<'a> {
         1.0 + used.map_or(0.0, |used| {
             f64::from(*used) / f64::from(self.highest.max(1))
         })
+    }
+
+    /// What a conversation's state raises its score by, as Discord's
+    /// switcher favours them: opened lately, the latest most, and its
+    /// mentions or unread messages.
+    fn lately(&self, room: &ChatRoom) -> f64 {
+        let opened = self
+            .visited
+            .get(room.id.as_str())
+            .map_or(0.0, |at| 0.3 * (1.0 - *at as f64 / VISITED_KEPT as f64));
+        let unread = if room.mentions > 0 {
+            0.2
+        } else if room.unread > 0 && !room.muted {
+            0.05
+        } else {
+            0.0
+        };
+        opened + unread
+    }
+
+    /// `name` folded, scored by `score` against `query`, without allocating.
+    fn folded(&self, name: &str, query: &str, score: fn(&str, &str) -> u32) -> u32 {
+        let mut folded = self.folded.borrow_mut();
+        name_search::fold_into(name, &mut folded);
+        score(&folded, query)
     }
 
     /// Those listed with nothing searched for: `first`, then the
@@ -398,8 +433,8 @@ impl<'a> Ranking<'a> {
             .collect()
     }
 
-    /// How well a conversation matches `query`, in lower case; not at all
-    /// if it isn't what the search looks for.
+    /// How well a conversation matches `query`, folded; not at all if it
+    /// isn't what the search looks for.
     fn room(&self, room: &ChatRoom, only: Only, query: &str) -> f64 {
         let person = room.person.as_deref().filter(|_| room.direct);
         let wanted = match only {
@@ -413,74 +448,83 @@ impl<'a> Ranking<'a> {
         if !wanted {
             return 0.0;
         }
-        let name = fold(&room.name);
-        let boost = self.boost(channel(room));
-        match person {
+        let (score, boost) = match person {
             Some(person) => {
-                // People get more for being friends, and for a DM.
-                let friend = self
-                    .state
-                    .discord_friends
-                    .iter()
-                    .any(|friend| friend == person);
-                let boost = boost + if friend { 0.2 } else { 0.0 } + 0.1;
                 // Their username counts as their name does, as Discord's:
                 // the search for people knows it.
-                let username = self
-                    .state
-                    .switcher_people
-                    .iter()
-                    .find(|found| found.id == person)
-                    .and_then(|found| found.username.as_deref())
-                    .map(fold)
-                    .unwrap_or_default();
-                let score = person_score(&name, query).max(person_score(&username, query));
-                f64::from(score) * boost
+                let mut score = self.folded(&room.name, query, person_score);
+                if score < 10
+                    && let Some(username) = self
+                        .found
+                        .get(person)
+                        .and_then(|found| found.username.as_deref())
+                {
+                    score = score.max(self.folded(username, query, person_score));
+                }
+                // People get more for being friends, and for a DM.
+                let friend = self.friends.contains(person);
+                (score, if friend { 0.3 } else { 0.1 })
             }
-            None if room.direct => f64::from(name_score(&name, query)) * boost,
+            None if room.direct => (self.folded(&room.name, query, name_score), 0.0),
             None => {
-                // A channel's server's name may hold words of it too.
-                let in_server = || {
-                    let servers = &self.state.servers;
-                    let Some(at) = servers
-                        .iter()
-                        .position(|server| server.channels.contains(&room.id))
-                    else {
-                        return false;
-                    };
-                    let names = self.server_names.get_or_init(|| {
-                        servers
-                            .iter()
-                            .map(|server| server.name.to_lowercase())
-                            .collect()
-                    });
-                    let server = &names[at];
-                    query
-                        .split(' ')
-                        .filter(|word| !word.is_empty())
-                        .all(|word| name.contains(word) || server.contains(word))
-                };
-                let score = match name_score(&name, query) {
-                    0 if query.contains(' ') && in_server() => 3,
+                let score = match self.folded(&room.name, query, name_score) {
+                    // A channel's server's name may hold words of it too.
+                    0 if query.contains(' ') && self.in_server(room, query) => WORDS,
                     score => score,
                 };
-                f64::from(score) * boost
+                (score, 0.0)
             }
+        };
+        // Only what matched is weighed by its use.
+        if score == 0 {
+            return 0.0;
         }
+        f64::from(score) * (self.boost(channel(room)) + self.lately(room) + boost)
     }
 
-    /// How well someone found on Discord matches `query`, in lower case: by
-    /// their name or username, or found in a server by a nickname. A
-    /// little below a DM with them as good, which is listed first.
-    /// `found_for`: the people were found for this very search, so those
-    /// matching by a nickname alone still count.
+    /// Each word of `query` is in the channel's name or its server's.
+    fn in_server(&self, room: &ChatRoom, query: &str) -> bool {
+        let servers = &self.state.servers;
+        let guilds = self.guilds.get_or_init(|| {
+            servers
+                .iter()
+                .enumerate()
+                .filter_map(|(at, server)| Some((server.id.strip_prefix(discord::PREFIX)?, at)))
+                .collect()
+        });
+        // A Discord channel's server by the guild its id names, checked;
+        // else by looking for it.
+        let at = discord::parse_room(&room.id)
+            .and_then(|(guild, _)| guilds.get(guild).copied())
+            .filter(|at| servers[*at].channels.contains(&room.id))
+            .or_else(|| self.state.server_at(&room.id));
+        let Some(at) = at else {
+            return false;
+        };
+        let names = self
+            .server_names
+            .get_or_init(|| servers.iter().map(|server| fold(&server.name)).collect());
+        let server = &names[at];
+        let mut name = self.folded.borrow_mut();
+        name_search::fold_into(&room.name, &mut name);
+        query
+            .split(' ')
+            .all(|word| name.contains(word) || server.contains(word))
+    }
+
+    /// How well someone found on Discord matches `query`, folded: by their
+    /// name or username, or found in a server by a nickname. A little
+    /// below a DM with them as good, which is listed first. `found_for`:
+    /// the people were found for this very search, so those matching by a
+    /// nickname alone still count.
     fn person(&self, person: &SwitcherPerson, only: Only, query: &str, found_for: bool) -> f64 {
         if !matches!(only, Only::Everything | Only::People) {
             return 0.0;
         }
         let username = person.username.as_deref().unwrap_or_default();
-        let score =
-            person_score(&fold(&person.name), query).max(person_score(&fold(username), query));
+        let score = self
+            .folded(&person.name, query, person_score)
+            .max(self.folded(username, query, person_score));
         let score = match score {
             0 if found_for && person.server.is_some() => 5,
             score => score,
@@ -488,9 +532,23 @@ impl<'a> Ranking<'a> {
         f64::from(score) * if person.friend { 1.2 } else { 1.0 }
     }
 
-    /// How well a server matches `query`, in lower case.
+    /// How well a friend with no DM listed matches `query`, folded: by the
+    /// name this account knows them by, or the one they gave themselves; as
+    /// a friend Discord found would.
+    fn friend(&self, friend: &Friend, only: Only, query: &str) -> f64 {
+        if !matches!(only, Only::Everything | Only::People) {
+            return 0.0;
+        }
+        let mut score = self.folded(&friend.name, query, person_score);
+        if let Some(nickname) = friend.nickname.as_deref() {
+            score = score.max(self.folded(nickname, query, person_score));
+        }
+        f64::from(score) * 1.2
+    }
+
+    /// How well a server matches `query`, folded.
     fn server(&self, server: &ChatServer, query: &str) -> f64 {
-        let score = name_score(&server.name.to_lowercase(), query);
+        let score = self.folded(&server.name, query, name_score);
         f64::from(score) * self.boost(server.id.strip_prefix(discord::PREFIX))
     }
 }
@@ -501,14 +559,33 @@ fn lower(name: &str) -> impl Iterator<Item = char> + '_ {
 }
 
 /// The places that matched, the best first, and those as good by `name`
-/// regardless of case.
-fn found<T>(scored: impl Iterator<Item = (f64, T)>, name: impl Fn(&T) -> &str) -> Vec<T> {
-    let mut found: Vec<(f64, T)> = scored.filter(|(score, _)| *score > 0.0).collect();
-    found.sort_by(|a, b| {
+/// regardless of case; `keep` at most. Only those kept are put in order:
+/// the rest are left behind as they're found.
+fn found<T>(
+    scored: impl Iterator<Item = (f64, T)>,
+    name: impl Fn(&T) -> &str,
+    keep: usize,
+) -> Vec<T> {
+    let mut found: Vec<(f64, usize, T)> = scored
+        .enumerate()
+        .filter(|(_, (score, _))| *score > 0.0)
+        .map(|(at, (score, place))| (score, at, place))
+        .collect();
+    // As found, among those as good and named alike.
+    let order = |a: &(f64, usize, T), b: &(f64, usize, T)| {
         b.0.total_cmp(&a.0)
-            .then_with(|| lower(name(&a.1)).cmp(lower(name(&b.1))))
-    });
-    found.into_iter().map(|(_, place)| place).collect()
+            .then_with(|| lower(name(&a.2)).cmp(lower(name(&b.2))))
+            .then(a.1.cmp(&b.1))
+    };
+    if keep == 0 {
+        return Vec::new();
+    }
+    if found.len() > keep {
+        found.select_nth_unstable_by(keep - 1, order);
+        found.truncate(keep);
+    }
+    found.sort_unstable_by(order);
+    found.into_iter().map(|(_, _, place)| place).collect()
 }
 
 impl Application {
@@ -596,6 +673,24 @@ impl AppState {
             .to_lowercase();
         let (only, name) = Only::of(&lower, true);
         (only, name.to_owned())
+    }
+
+    /// The place in [`Self::servers`] of the server `room` is a channel
+    /// of: a Discord channel's by the server its id names, without looking
+    /// through every server's channels.
+    pub(crate) fn server_at(&self, room: &str) -> Option<usize> {
+        let in_it = |server: &ChatServer| server.channels.iter().any(|channel| channel == room);
+        if let Some((guild, _)) = discord::parse_room(room) {
+            return self.servers.iter().position(|server| {
+                server.id.strip_prefix(discord::PREFIX) == Some(guild) && in_it(server)
+            });
+        }
+        self.servers.iter().position(|server| in_it(server))
+    }
+
+    /// The server `room` is a channel of.
+    pub fn server_of(&self, room: &str) -> Option<&ChatServer> {
+        self.server_at(room).map(|at| self.servers[at].as_ref())
     }
 
     /// The Discord link the quick switcher's search is, when it's one of a
@@ -726,9 +821,11 @@ impl AppState {
             return ranking.unsearched(places.filter(|room| !own(room)), &first);
         }
         let (only, query) = Only::of(&query, false);
+        let query = fold(query);
         found(
-            places.map(|room| (ranking.room(room, only, query), room)),
+            places.map(|room| (ranking.room(room, only, &query), room)),
             |room| &room.name,
+            usize::MAX,
         )
     }
 
@@ -745,7 +842,7 @@ impl AppState {
         let places = self.rooms.iter().map(Arc::as_ref).filter(|room| {
             !room.locked && room.category != discord::REQUESTS && room.category != discord::SPAM
         });
-        let query = fold(query.trim());
+        let query = query.trim();
         if query.is_empty() {
             return self
                 .switcher_sections()
@@ -757,33 +854,53 @@ impl AppState {
             return vec![];
         }
         let ranking = Ranking::new(self);
-        let (only, query) = Only::of(&query, true);
+        let (only, rest) = Only::of(query, true);
+        let query = fold(rest);
+        let query = query.as_str();
         let rooms = places.map(|room| (ranking.room(room, only, query), Place::Room(room)));
         let servers = self
             .servers
             .iter()
             .filter(|_| matches!(only, Only::Everything | Only::Servers))
             .map(|server| (ranking.server(server, query), Place::Server(server)));
-        // Those found on Discord, but those with a DM listed, which is.
-        let has_dm = |user: &str| {
+        // Those found on Discord, but those with a DM listed, which is; and
+        // friends neither has, found as the search is typed rather than once
+        // Discord answers.
+        let people_wanted = matches!(only, Only::Everything | Only::People);
+        let with_dm: HashSet<&str> = if people_wanted {
             self.rooms
                 .iter()
-                .any(|room| room.direct && room.person.as_deref() == Some(user))
+                .filter(|room| room.direct)
+                .filter_map(|room| room.person.as_deref())
+                .collect()
+        } else {
+            HashSet::new()
         };
+        let found_for = rest.to_lowercase() == self.switcher_people_for;
         let people = self
             .switcher_people
             .iter()
-            .filter(|person| !has_dm(&person.id))
+            .filter(|person| people_wanted && !with_dm.contains(person.id.as_str()))
             .map(|person| {
-                let found_for = query == self.switcher_people_for;
                 (
                     ranking.person(person, only, query, found_for),
                     Place::Person(person),
                 )
             });
-        let mut found = found(rooms.chain(servers).chain(people), Place::name);
-        found.truncate(FOUND);
-        found
+        let friends = self
+            .friends
+            .iter()
+            .filter(|friend| {
+                people_wanted
+                    && !with_dm.contains(friend.id.as_str())
+                    && !ranking.found.contains_key(friend.id.as_str())
+            })
+            .map(|friend| (ranking.friend(friend, only, query), Place::Friend(friend)));
+        found(
+            rooms.chain(servers).chain(people).chain(friends),
+            Place::name,
+            FOUND,
+        )
     }
 }
 
@@ -792,6 +909,104 @@ mod tests {
     use super::*;
 
     const NOW: u64 = 1_800_000_000_000;
+
+    /// A large account: 5,000 DMs, 300 servers with 20,000 channels,
+    /// a thousand friends and a hundred people found.
+    fn crowded() -> AppState {
+        use crate::chat::ChatServer;
+        let syllables = [
+            "ka", "ri", "no", "ve", "lu", "ma", "to", "se", "gen", "ral", "chat", "bo", "ann",
+            "ze", "pi", "ce", "ne", "re", "dra", "go",
+        ];
+        let name = |seed: usize, parts: usize| -> String {
+            let mut seed = seed.wrapping_mul(2_654_435_761) ^ 0x9e37;
+            (0..parts)
+                .map(|_| {
+                    seed = seed
+                        .wrapping_mul(6_364_136_223_846_793_005)
+                        .wrapping_add(1_442_695_040_888_963_407);
+                    syllables[(seed >> 33) % syllables.len()]
+                })
+                .collect::<Vec<_>>()
+                .join("")
+        };
+        let mut state = AppState::default();
+        for index in 0..5_000 {
+            let mut room = super::super::preview::preview_room(
+                &discord::room_id("@me", &format!("{index}")),
+                &name(index, 3),
+                true,
+                2,
+            );
+            room.person = Some(format!("u{index}"));
+            state.rooms.push(Arc::new(room));
+        }
+        for server in 0..300 {
+            let guild = format!("g{server}");
+            let mut channels = Vec::new();
+            for channel in 0..67 {
+                let id = discord::room_id(&guild, &format!("{server}-{channel}"));
+                let mut room = super::super::preview::preview_room(
+                    &id,
+                    &format!("{}-{}", name(server * 100 + channel, 2), name(channel, 1)),
+                    false,
+                    40,
+                );
+                room.voice = channel % 7 == 0;
+                room.category = name(channel / 10, 2);
+                channels.push(id);
+                state.rooms.push(Arc::new(room));
+            }
+            state.servers.push(Arc::new(ChatServer {
+                id: discord::server_id(&guild),
+                name: name(server + 77_777, 2),
+                channels,
+                ..ChatServer::default()
+            }));
+        }
+        state.discord_friends = (0..1_000).map(|index| format!("u{}", index * 5)).collect();
+        state.switcher_people = (0..100)
+            .map(|index| SwitcherPerson {
+                id: format!("p{index}"),
+                name: name(index + 999, 2),
+                username: Some(name(index + 555, 3)),
+                avatar: None,
+                friend: index % 3 == 0,
+                server: Some("Club".into()),
+                tag: None,
+            })
+            .collect();
+        state
+    }
+
+    /// How long the quick switcher takes for each search, as each letter
+    /// typed makes it again.
+    #[test]
+    fn the_switcher_is_quick_over_a_large_account() {
+        let mut state = crowded();
+        let queries = [
+            "", "k", "ka", "kar", "gen", "general", "gen chat", "@an", "#ge", "!lu", "*ka", "zzqx",
+            "kaçe",
+        ];
+        let mut slowest = std::time::Duration::ZERO;
+        for query in queries {
+            state.switcher = Some(query.into());
+            let started = std::time::Instant::now();
+            let found = state.switcher_places().len();
+            let took = started.elapsed();
+            eprintln!("switcher {query:?}: {found} in {took:?}");
+            slowest = slowest.max(took);
+        }
+        eprintln!("switcher slowest: {slowest:?}");
+        // About 3 ms a search with the fast profile, 6 for one of two words,
+        // where each took 20 ms and one of two words 300 before the names
+        // were scored folded in place and a channel's server found by its
+        // id. The bound leaves room for a slow or busy machine, and for an
+        // unoptimised build.
+        let bound =
+            std::time::Duration::from_millis(if cfg!(debug_assertions) { 1_000 } else { 60 });
+        assert!(slowest < bound, "the slowest search took {slowest:?}");
+    }
 
     #[test]
     fn frecency_weighs_uses_by_age_as_discord_does() {
@@ -865,16 +1080,23 @@ mod tests {
 
     #[test]
     fn names_score_as_discords_search_does() {
+        let name_score = |name: &str, query: &str| name_score(&fold(name), &fold(query));
         assert_eq!(name_score("general", "general"), 10);
         assert_eq!(name_score("general-chat", "general chat"), 10);
-        assert_eq!(name_score("general", "gen"), 7);
-        assert_eq!(name_score("off-topic", "topic"), 5);
+        assert_eq!(name_score("general", "gen"), 8);
+        assert_eq!(name_score("off-topic", "topic"), 6);
+        assert_eq!(name_score("lightopic", "topic"), 5);
         assert_eq!(name_score("weekend plans", "plans week"), 3);
         assert_eq!(name_score("general", "gnl"), 1);
         assert_eq!(name_score("general", "xyz"), 0);
         assert_eq!(person_score("bob", "bo"), 10);
+        assert_eq!(person_score("mary ann", "ann"), 7);
+        assert_eq!(person_score("joanna", "ann"), 4);
         assert_eq!(person_score("bob", "bb"), 1);
         assert_eq!(person_score("bob", "x"), 0);
+        // Small capitals and accents too.
+        assert_eq!(person_score(&fold("ᴄᴇɴᴇʀᴇ"), "cenere"), 10);
+        assert_eq!(name_score("Café-Crème", "cafe creme"), 10);
         // Fancy letters match plain ones.
         assert_eq!(person_score(&fold("𝖊𝖒𝖆"), "ema"), 10);
         assert_eq!(fold("Ｅｍａ"), "ema");

@@ -188,15 +188,16 @@ fn the_quick_switcher_finds_places_as_discords_does() {
     // Those opened lately, but not the one open.
     assert_eq!(listed(&app), ["games", "DM"]);
     // A search finds servers too, those as good by name, but not what this
-    // account can't read, nor message requests.
+    // account can't read, nor message requests; of those as good, the
+    // conversations opened lately first, the latest first.
     app.dispatch(Action::SearchSwitcher("s".into()));
-    assert_eq!(listed(&app), ["Friends", "games"]);
+    assert_eq!(listed(&app), ["games", "Friends"]);
     app.dispatch(Action::SearchSwitcher("g".into()));
-    assert_eq!(listed(&app), ["games", "general", "Lounge"]);
+    assert_eq!(listed(&app), ["general", "games", "Lounge"]);
     app.dispatch(Action::SearchSwitcher("ronja".into()));
     assert!(listed(&app).is_empty());
     app.dispatch(Action::SearchSwitcher("#g".into()));
-    assert_eq!(listed(&app), ["games", "general"]);
+    assert_eq!(listed(&app), ["general", "games"]);
     app.dispatch(Action::SearchSwitcher("!".into()));
     assert_eq!(listed(&app), ["Lounge", "Party"]);
     app.dispatch(Action::SearchSwitcher("*f".into()));

@@ -121,6 +121,8 @@ pub struct Found {
     pub tag: Option<(String, Option<String>)>,
     /// The heading of the section it starts, before a search.
     pub heading: Option<&'static str>,
+    /// What of its name the search matched, lit: byte ranges of `name`.
+    pub marks: Vec<std::ops::Range<usize>>,
     /// Voice Channel Search: a voice channel's Join, by its room id; none
     /// where this account may not join or is already in its call.
     pub join: Option<String>,
@@ -181,8 +183,19 @@ impl Quick {
                 }
             }
             Event::Search(query) => {
+                // A new search lists its best at the top, lit.
                 self.chosen = 0;
                 cx.dispatch(Action::SearchSwitcher(query));
+                if self.offset > 0.0 {
+                    self.offset = 0.0;
+                    return operation::scroll_to(
+                        LIST,
+                        scrollable::AbsoluteOffset {
+                            x: None,
+                            y: Some(0.0),
+                        },
+                    );
+                }
             }
             Event::Step(by) => {
                 let count = self.places.len();
@@ -312,17 +325,6 @@ impl Quick {
             self.made_for = Some(made_for);
             return;
         }
-        // Each channel's server, found once.
-        let servers: std::collections::HashMap<&str, &str> = state
-            .servers
-            .iter()
-            .flat_map(|server| {
-                server
-                    .channels
-                    .iter()
-                    .map(|channel| (channel.as_str(), server.name.as_str()))
-            })
-            .collect();
         // Before a search, by section, each headed; a Discord link pasted
         // first.
         let listed: Vec<(Option<SwitcherSection>, Place<'_>)> = if query.trim().is_empty() {
@@ -350,9 +352,31 @@ impl Quick {
             listed.retain(|(_, place)| match place {
                 Place::Server(server) => !hidden.contains(&server.id),
                 Place::Room(room) => !gone.contains(room.id.as_str()),
-                Place::Person(_) => true,
+                Place::Person(_) | Place::Friend(_) => true,
             });
         }
+        // The usernames of the DMs' people Discord's search didn't find, as
+        // the member lists loaded know them: looked for once, for all.
+        let wanted: std::collections::HashSet<&str> = listed
+            .iter()
+            .filter_map(|(_, place)| match place {
+                Place::Room(room) if room.direct => room.person.as_deref(),
+                _ => None,
+            })
+            .filter(|user| {
+                !state
+                    .switcher_people
+                    .iter()
+                    .any(|person| person.id == *user)
+            })
+            .collect();
+        let usernames = usernames(state, &wanted);
+        // What of each name the search matched, lit as Discord's does.
+        let search = search_name(query);
+        let marks = |name: &str| match &search {
+            Some(search) => backcord_core::name_search::marks(name, search),
+            None => Vec::new(),
+        };
         let mut last = None;
         let rows = listed.iter().map(|(section, place)| {
             let heading = (*section != last)
@@ -376,11 +400,10 @@ impl Quick {
                                     .switcher_people
                                     .iter()
                                     .find(|person| person.id == user);
-                                found
-                                    .and_then(|person| person.username.clone())
-                                    .or_else(|| {
-                                        state.person(user).and_then(|person| person.username)
-                                    })
+                                match found {
+                                    Some(person) => person.username.clone(),
+                                    None => usernames.get(user).map(|name| (*name).to_owned()),
+                                }
                             })
                             .unwrap_or_default()
                     } else {
@@ -389,11 +412,12 @@ impl Quick {
                     place: if room.direct {
                         String::new()
                     } else {
-                        servers.get(room.id.as_str()).map_or_else(
+                        state.server_of(&room.id).map_or_else(
                             || backcord_iced_kit::i18n::tr("Channel").to_owned(),
-                            |name| (*name).to_owned(),
+                            |server| server.name.clone(),
                         )
                     },
+                    marks: marks(&room.name),
                     unread: room.unread > 0 && !room.muted,
                     mentions: room.mentions,
                     face: if room.direct {
@@ -408,6 +432,7 @@ impl Quick {
                 },
                 Place::Server(server) => Found {
                     id: server.id.clone(),
+                    marks: marks(&server.name),
                     name: server.name.clone(),
                     detail: String::new(),
                     place: backcord_iced_kit::i18n::tr("Server").to_owned(),
@@ -426,6 +451,7 @@ impl Quick {
                         backcord_core::application::SWITCHER_PERSON,
                         person.id
                     ),
+                    marks: marks(&person.name),
                     name: person.name.clone(),
                     detail: person.username.clone().unwrap_or_default(),
                     place: match (&person.server, person.friend) {
@@ -442,6 +468,26 @@ impl Quick {
                             tag.badge.as_deref().map(str::to_owned),
                         )
                     }),
+                    heading,
+                    join: None,
+                    run: None,
+                },
+                // A friend with no DM listed, known already: Enter starts
+                // the DM, as with someone Discord found.
+                Place::Friend(friend) => Found {
+                    id: format!(
+                        "{}{}",
+                        backcord_core::application::SWITCHER_PERSON,
+                        friend.id
+                    ),
+                    marks: marks(&friend.name),
+                    name: friend.name.clone(),
+                    detail: String::new(),
+                    place: backcord_iced_kit::i18n::tr("Discord friend").to_owned(),
+                    unread: false,
+                    mentions: 0,
+                    face: Face::Avatar(friend.avatar.clone()),
+                    tag: None,
                     heading,
                     join: None,
                     run: None,
@@ -513,6 +559,60 @@ impl Quick {
     }
 }
 
+/// What the switcher's `query` looks for by name, folded, for lighting
+/// what matched: none before a search, nor for a link or the command
+/// palette; without the `@ # ! *` it may start with.
+fn search_name(query: &str) -> Option<String> {
+    let query = query.trim();
+    if query.is_empty() || query.starts_with('>') {
+        return None;
+    }
+    let rest = query
+        .strip_prefix(['@', '#', '!', '*'])
+        .map_or(query, str::trim_start);
+    let folded = backcord_core::name_search::fold(rest);
+    (!folded.is_empty()).then_some(folded)
+}
+
+/// The usernames of `users`, as the member lists loaded know them, in one
+/// pass over them however many are wanted; the first each is found in, as
+/// [`AppState::person`] goes by.
+fn usernames<'s>(
+    state: &'s AppState,
+    users: &std::collections::HashSet<&str>,
+) -> std::collections::HashMap<&'s str, &'s str> {
+    let mut found: std::collections::HashMap<&str, Option<&str>> = std::collections::HashMap::new();
+    if users.is_empty() {
+        return std::collections::HashMap::new();
+    }
+    let members = state
+        .members
+        .iter()
+        .flatten()
+        .flat_map(|members| members.iter())
+        .chain(&state.found_members)
+        .chain(
+            state
+                .role
+                .iter()
+                .flat_map(|role| role.members.iter().flatten()),
+        );
+    for member in members {
+        if users.contains(member.id.as_str()) {
+            found
+                .entry(member.id.as_str())
+                .or_insert(member.username.as_deref());
+            if found.len() == users.len() {
+                break;
+            }
+        }
+    }
+    found
+        .into_iter()
+        .filter_map(|(user, name)| Some((user, name?)))
+        .collect()
+}
+
 /// The most voice channels Voice Channel Search lists.
 const VOICE_FOUND: usize = 200;
 
@@ -564,6 +664,7 @@ fn voice_places(state: &AppState, query: &str) -> Vec<Found> {
             detail: voice_detail(&room.people),
             tag: None,
             heading: None,
+            marks: Vec::new(),
             join: (state.can_join_voice(&room.id) && !here(&room.id)).then(|| room.id.clone()),
             run: None,
         })
@@ -640,6 +741,7 @@ fn link_found(state: &AppState, link: SwitcherLink) -> Found {
         detail,
         tag: None,
         heading: None,
+        marks: Vec::new(),
         join: None,
         run: None,
     }
@@ -701,7 +803,41 @@ impl<'a> View<'a> {
         .on_submit(message(Event::Go));
         let mut body = column![field].spacing(12).padding(16);
         let mut list = column![];
+        // Only the rows in view, and a few either side, are made: the rest
+        // keep their room as space, so scrolling and the scrollbar are as
+        // with all of them, and no picture is asked for a row out of view.
+        let height = list_height(self.cx.look.window.height);
+        let total: f32 = places
+            .iter()
+            .map(|place| {
+                PITCH
+                    + if place.heading.is_some() {
+                        HEADING
+                    } else {
+                        0.0
+                    }
+            })
+            .sum();
+        let offset = self.s.offset.min((total - height).max(0.0));
+        let (from, to) = (offset - 4.0 * PITCH, offset + height + 4.0 * PITCH);
+        let (mut y, mut skipped) = (0.0_f32, 0.0_f32);
         for (index, place) in places.iter().enumerate() {
+            let tall = PITCH
+                + if place.heading.is_some() {
+                    HEADING
+                } else {
+                    0.0
+                };
+            let shown = y + tall >= from && y <= to;
+            y += tall;
+            if !shown {
+                skipped += tall;
+                continue;
+            }
+            if skipped > 0.0 {
+                list = list.push(Space::new().height(skipped));
+                skipped = 0.0;
+            }
             if let Some(heading) = place.heading {
                 list = list.push(
                     container(
@@ -721,6 +857,9 @@ impl<'a> View<'a> {
             }
             list = list.push(self.switcher_row(place, index == current));
         }
+        if skipped > 0.0 {
+            list = list.push(Space::new().height(skipped));
+        }
         if places.is_empty() && !query.is_empty() {
             list = list.push(
                 container(
@@ -739,7 +878,7 @@ impl<'a> View<'a> {
             scroll_view(list)
                 .id(LIST)
                 .on_scroll(|viewport| message(Event::Scrolled(viewport.absolute_offset().y)))
-                .height(list_height(self.cx.look.window.height))
+                .height(height)
                 .style(scrollbar(theme)),
         );
         body = body.push(
@@ -772,7 +911,10 @@ impl<'a> View<'a> {
             found.unread,
             found.mentions,
         );
-        let ink = if unread || current {
+        // With a search, what matched lights up, as Discord's: the rest of
+        // the name fainter, unless it's unread.
+        let lit = !found.marks.is_empty();
+        let ink = if unread || (current && !lit) {
             theme.text
         } else {
             theme.secondary
@@ -784,6 +926,7 @@ impl<'a> View<'a> {
                 .size(16)
                 .font(if unread { BOLD } else { MEDIUM })
                 .color(ink)
+                .marks(&found.marks, theme.text)
         ]
         .spacing(6)
         .align_y(Alignment::Center);

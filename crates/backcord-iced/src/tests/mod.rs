@@ -640,6 +640,7 @@ mod profile_plugins;
 mod quick_tools;
 mod reporting;
 mod rows;
+mod search_speed;
 mod sendguard;
 mod server;
 mod server_dialogs;

@@ -155,6 +155,7 @@ pub fn tag_places(state: &AppState, query: &str) -> Vec<crate::switcher::Found> 
                     .join(" "),
                 tag: None,
                 heading: None,
+                marks: Vec::new(),
                 join: None,
                 run: None,
             }

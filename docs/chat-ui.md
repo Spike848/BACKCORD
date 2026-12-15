@@ -32,7 +32,10 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
 
 - Show existing DMs behind the upper-left button and joined Matrix Spaces as
   servers below it. Scope the channel list to the selected server, with a name
-  filter that resets when switching servers or DMs.
+  filter that resets when switching servers or DMs. The filter (Find DMs)
+  keeps the names holding what's typed, or each of its words, compared
+  folded as the quick switcher compares them: fancy letters, accents and
+  case match plain ones.
 - Flatten channels in joined subspaces, deduplicate shared links, and tolerate
   cyclic Space relationships. A shared channel can appear in multiple servers.
   Removed child links update the channel list during sync.
@@ -55,9 +58,15 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   channel or a server; or "You don't have access to this link", which goes
   nowhere, for a place this account can't open. An invite while Discord
   is offline isn't one, and a link isn't searched for. A search lists up to 50
-  conversations and servers, ranked as Forward To ranks them
+  conversations, servers and people, ranked as Forward To ranks them
   ([Forwarding](discord/messages.md#forwarding)), and those as good by name;
-  `@` finds people, `#` text channels, `!` voice channels and `*` servers.
+  fancy letters, accents and case match plain ones, and what matched in
+  each name is lit. People are those Discord's search finds as the search
+  is typed and friends with no DM listed, found at once; Enter on either
+  opens their DM, or starts it. `@` finds people, `#` text channels, `!`
+  voice channels and `*` servers. Only the rows in view (and a few either
+  side) are made, so a long list costs a frame no more than a short one,
+  and a new search goes back to the top.
   Channels this account may not read stay out, and so do message requests.
   The arrow keys or Tab choose, and Enter or a click goes there: a server
   opens on its channel shown last. Unread places show bold, and mentions as
