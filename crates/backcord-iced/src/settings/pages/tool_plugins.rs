@@ -14,7 +14,9 @@ use std::{
 };
 
 use backcord_core::backcord_discord::{live_watch, obs, webhook_send};
-use backcord_core::{calendar, member_profiles, message_stats, plugin_url, tool_track};
+use backcord_core::{
+    calendar, member_collect, member_profiles, message_stats, plugin_url, tool_track,
+};
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{
     Element, Subscription, Task,
@@ -458,8 +460,8 @@ static SOCKET_SENT: Mutex<Option<Instant>> = Mutex::new(None);
 /// listener.
 pub fn subscriptions(prefs: &Prefs) -> Vec<Subscription<Message>> {
     let mut subscriptions = Vec::new();
-    // Member Export's progress, while profiles are asked for.
-    if member_profiles::progress().is_some() {
+    // Member Export's progress, while members or profiles are asked for.
+    if exporting() {
         subscriptions.push(
             iced::time::every(Duration::from_millis(500)).map(|_| Message::ToolJob(Job::Progress)),
         );
@@ -559,6 +561,8 @@ pub enum Job {
     /// Member Export's Export; Stop for Include profiles, its progress
     /// shown again, and the members to save.
     ExportMembers,
+    /// Every member of the server collected, or why not.
+    MembersCollected(Box<Collection>),
     StopProfiles,
     Progress,
     SaveMembers(Box<MembersOut>),
@@ -578,6 +582,92 @@ pub enum Job {
     Tick,
     /// A message from Socket for the chat open.
     Socket(String),
+}
+
+/// Member Export's collection of a server's members, done: where from,
+/// and whether profiles are asked for next.
+#[derive(Clone, Debug)]
+pub struct Collection {
+    guild: String,
+    place: String,
+    with_profiles: bool,
+    collected: Result<member_collect::Collected, String>,
+}
+
+/// Whether Member Export is asking for members or profiles.
+pub fn exporting() -> bool {
+    member_collect::progress().is_some() || member_profiles::progress().is_some()
+}
+
+/// What a collection found, against the server's count, and why some may
+/// be missing.
+pub fn collected_report(collected: &member_collect::Collected) -> String {
+    let found = collected.members.len();
+    let mut words = vec![match collected.total {
+        Some(total) => t(format!("Found {found} members of about {total}.")),
+        None => t(format!("Found {found} members.")),
+    }];
+    let gap = collected.gap();
+    if !collected.finished {
+        words.push(tr("Stopped before the end: export again to carry on from there.").to_owned());
+    } else if gap > 0 && collected.by_name {
+        words.push(t(format!(
+            "{gap} not found: without Manage Server, Kick, Ban or Manage Roles, Discord searches members only by name and hides some from non-moderators, and its count is approximate."
+        )));
+    } else if gap > 0 {
+        words.push(t(format!(
+            "{gap} not listed: Discord's count is approximate and counts members who haven't finished joining."
+        )));
+    }
+    if collected.missed > 0 {
+        let missed = collected.missed;
+        words.push(t(format!("{missed} searches went unanswered.")));
+    }
+    words.join(" ")
+}
+
+/// Exports `members` of `place`: with their profiles asked for first,
+/// when chosen, then saved.
+fn export_members(
+    members: Vec<backcord_core::chat::ChatMember>,
+    place: String,
+    guild: Option<String>,
+    with_profiles: bool,
+) -> Task<Message> {
+    if !with_profiles {
+        return Task::done(Message::ToolJob(Job::SaveMembers(Box::new(MembersOut {
+            members,
+            place,
+            profiles: None,
+            guild,
+            report: None,
+        }))));
+    }
+    let users: Vec<String> = members
+        .iter()
+        .filter(|member| !member.bot)
+        .map(|member| member.id.clone())
+        .collect();
+    Task::perform(
+        member_profiles::fetch(users, guild.clone()),
+        move |profiles| {
+            Message::ToolJob(Job::SaveMembers(Box::new(MembersOut {
+                members,
+                place,
+                profiles: Some(profiles),
+                guild,
+                report: None,
+            })))
+        },
+    )
+}
+
+/// A collection's progress: "N of ~M", the server's count.
+pub fn members_found(found: usize, total: Option<u64>) -> String {
+    match total {
+        Some(total) => t(format!("Members: {found} of ~{total}")),
+        None => t(format!("Members: {found}")),
+    }
 }
 
 /// Plugin from URL's download, until it's installed or let go.
@@ -654,51 +744,75 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
             }
         },
         Job::ExportMembers => {
-            if !is_on(prefs, Tool::MemberExport) || member_profiles::progress().is_some() {
+            if !is_on(prefs, Tool::MemberExport) || exporting() {
                 return Task::none();
             }
             let with_profiles = !text_of(prefs, "member_export_profiles").is_empty();
             let state = app.client.state();
+            let room = state.selected.clone().unwrap_or_default();
+            let guild = backcord_core::discord::parse_room(&room)
+                .map(|(guild, channel)| (guild.to_owned(), channel.to_owned()))
+                .filter(|(guild, _)| guild.bytes().all(|b| b.is_ascii_digit()));
+            // A server's: every member this account can get, not only the
+            // member list's loaded rows.
+            if let Some((guild, channel)) = guild {
+                let server = backcord_core::discord::server_id(&guild);
+                let place = state
+                    .servers
+                    .iter()
+                    .find(|known| known.id == server)
+                    .map(|server| server.name.clone())
+                    .unwrap_or_default();
+                status(app, "~member_export_status", String::new());
+                return Task::perform(
+                    member_collect::collect(guild.clone(), Some(channel)),
+                    move |collected| {
+                        Message::ToolJob(Job::MembersCollected(Box::new(Collection {
+                            guild,
+                            place,
+                            with_profiles,
+                            collected,
+                        })))
+                    },
+                );
+            }
             let Some(Ok(members)) = state.members.clone() else {
                 return notice("Open a channel whose member list has loaded first.");
             };
-            let room = state.selected.clone().unwrap_or_default();
             let place = state
                 .rooms
                 .iter()
                 .find(|known| known.id == room)
                 .map(|room| room.name.clone())
                 .unwrap_or_default();
-            let members = members.to_vec();
-            let guild = backcord_core::discord::parse_room(&room)
-                .map(|(guild, _)| guild.to_owned())
-                .filter(|guild| guild.bytes().all(|b| b.is_ascii_digit()));
-            if !with_profiles {
-                return Task::done(Message::ToolJob(Job::SaveMembers(Box::new(MembersOut {
-                    members,
-                    place,
-                    profiles: None,
-                    guild,
-                }))));
-            }
-            let users: Vec<String> = members
-                .iter()
-                .filter(|member| !member.bot)
-                .map(|member| member.id.clone())
-                .collect();
-            Task::perform(
-                member_profiles::fetch(users, guild.clone()),
-                move |profiles| {
-                    Message::ToolJob(Job::SaveMembers(Box::new(MembersOut {
-                        members,
-                        place,
-                        profiles: Some(profiles),
-                        guild,
-                    })))
+            export_members(members.to_vec(), place, None, with_profiles)
+        }
+        Job::MembersCollected(collection) => {
+            let Collection {
+                guild,
+                place,
+                with_profiles,
+                collected,
+            } = *collection;
+            let (members, words) = match collected {
+                Ok(collected) => {
+                    let words = collected_report(&collected);
+                    (collected.members, words)
+                }
+                // Not connected: the member list's loaded rows, as before.
+                Err(why) => match app.client.state().members.clone() {
+                    Some(Ok(members)) => (
+                        members.to_vec(),
+                        t(format!("Couldn't collect every member: {why}")),
+                    ),
+                    _ => return notice(t(format!("Couldn't collect every member: {why}"))),
                 },
-            )
+            };
+            status(app, "~member_export_status", words);
+            export_members(members, place, Some(guild), with_profiles)
         }
         Job::StopProfiles => {
+            member_collect::stop();
             member_profiles::stop();
             Task::none()
         }
@@ -940,9 +1054,23 @@ pub struct MembersOut {
     place: String,
     profiles: Option<HashMap<String, member_profiles::Profile>>,
     guild: Option<String>,
+    /// How many of the server's members were found, as said when they
+    /// were collected.
+    report: Option<String>,
 }
 
 impl MembersOut {
+    /// With what was said of how many were found.
+    pub fn reporting(mut self, report: String) -> Self {
+        self.report = Some(report);
+        self
+    }
+
+    /// What was said of how many were found, if anything.
+    pub fn report(&self) -> Option<&str> {
+        self.report.as_deref()
+    }
+
     /// `members` of `place`, the server `guild`, with their `profiles`, as
     /// Backy Scanner's Export and analyse hands them over.
     pub fn new(
@@ -956,6 +1084,7 @@ impl MembersOut {
             place,
             profiles,
             guild,
+            report: None,
         }
     }
 
@@ -1347,7 +1476,7 @@ impl<'a> Page<'a> {
             Tool::MemberExport => {
                 options.push(form::note(
                     theme,
-                    tr("Open a channel and its member list first: what's loaded of it is saved."),
+                    tr("Open a channel of the server first: every member this account can get is saved. With Manage Server, Kick, Ban or Manage Roles, Discord's list of members for moderators; without, members searched by name a little at a time, within Discord's limits. A run stopped carries on from where it stopped."),
                 ));
                 let profiles = !text_of(prefs, "member_export_profiles").is_empty();
                 options.push(
@@ -1365,17 +1494,27 @@ impl<'a> Page<'a> {
                     .view(self.cx.look),
                 );
                 let running = member_profiles::progress();
+                let collecting = member_collect::progress();
                 options.push(
                     action(
                         theme,
                         tr("Export Members…"),
                         Kind::Primary,
-                        job(Job::ExportMembers).filter(|_| running.is_none()),
+                        job(Job::ExportMembers).filter(|_| !exporting()),
                     )
                     .into(),
                 );
+                let said = text_of(prefs, "~member_export_status");
+                if !said.is_empty() {
+                    options.push(small(said.to_owned()));
+                }
+                if let Some((found, total)) = collecting {
+                    options.push(small(members_found(found, total)));
+                }
                 if let Some((done, total)) = running {
                     options.push(small(t(format!("Profiles: {done} of {total}"))));
+                }
+                if collecting.is_some() || running.is_some() {
                     options.push(
                         action(
                             theme,

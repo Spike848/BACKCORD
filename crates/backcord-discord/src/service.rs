@@ -41,6 +41,7 @@ mod community;
 mod keep_nick;
 mod live;
 mod marks;
+mod member_harvest;
 mod member_lists;
 mod member_search;
 pub mod mq9_auto;
@@ -1171,6 +1172,19 @@ enum Request {
         guild: String,
         query: String,
         reply: oneshot::Sender<Vec<String>>,
+    },
+    /// Member Export: a query for every member, and the member list's rows
+    /// from a row (none: the usual rows again).
+    Harvest {
+        guild: String,
+        query: String,
+        reply: member_search::Harvested,
+    },
+    ListRows {
+        guild: String,
+        channel: String,
+        from: Option<usize>,
+        reply: member_search::Harvested,
     },
     /// Looks for people in every server.
     SearchPeople {

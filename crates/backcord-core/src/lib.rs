@@ -90,6 +90,8 @@ mod matrix_video;
 #[cfg(feature = "matrix")]
 mod matrix_voice;
 #[cfg(feature = "discord")]
+pub mod member_collect;
+#[cfg(feature = "discord")]
 pub mod member_profiles;
 pub mod memory;
 pub mod mention;

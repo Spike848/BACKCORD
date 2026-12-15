@@ -8509,7 +8509,7 @@ Discord answered {}: {}	Discord ha risposto {}: {}
 Star	Stella
 Starred	Preferiti
 Saves the open channel's member list, as far as it's loaded, to a JSON or CSV file: ids, names, avatars, roles, status, server tags and boosts; with Include profiles, bios and badges too.	Salva la lista membri del canale aperto, per quanto è caricata, in un file JSON o CSV: ID, nomi, avatar, ruoli, stato, tag del server e potenziamenti; con Includi profili, anche bio e badge.
-Open a channel and its member list first: what's loaded of it is saved.	Apri prima un canale e la sua lista membri: si salva quello che ne è caricato.
+Open a channel of the server first: every member this account can get is saved. With Manage Server, Kick, Ban or Manage Roles, Discord's list of members for moderators; without, members searched by name a little at a time, within Discord's limits. A run stopped carries on from where it stopped.	Apri prima un canale del server: si salvano tutti i membri che questo account può ottenere. Con Gestisci server, Espelli, Banna o Gestisci ruoli, la lista dei membri che Discord dà ai moderatori; senza, i membri cercati per nome un po' alla volta, entro i limiti di Discord. Un'esportazione fermata riprende da dove si era fermata.
 Include profiles (bio, badges)	Includi profili (bio, badge)
 Asks Discord for each member's profile, one after another, and adds their bio and badges to the file.	Chiede a Discord il profilo di ogni membro, uno dopo l'altro, e aggiunge bio e badge al file.
 Profiles: {} of {}	Profili: {} di {}
@@ -10270,7 +10270,7 @@ Backy Send Trail	Backy Send Trail
 Mutual Scanner	Mutual Scanner
 Scan cached members	Analizza i membri in cache
 Lists the members of the servers you choose who share mutual friends or other servers with you.	Elenca i membri dei server che scegli che hanno amici in comune o altri server in comune con te.
-Refresh from cache only uses people BACKCORD has already loaded: the member lists you opened, your friends and the profiles you opened, and asks Discord for nothing. Export and analyse runs Member Export on a chosen server: it asks for each member's profile, one after another, then reads the file in. Import an export reads in one made before.	Aggiorna dalla cache usa solo le persone che BACKCORD ha già caricato: le liste dei membri che hai aperto, i tuoi amici e i profili che hai aperto, e non chiede nulla a Discord. Esporta e analizza esegue Member Export su un server scelto: chiede il profilo di ogni membro, uno dopo l'altro, poi legge il file. Importa un'esportazione legge una fatta in precedenza.
+Refresh from cache only uses people BACKCORD has already loaded: the member lists you opened, your friends and the profiles you opened, and asks Discord for nothing. Export and analyse runs Member Export on a chosen server: it collects every member this account can get, a little at a time within Discord's limits, asks for each one's profile, one after another, then reads the file in. Import an export reads in one made before.	Aggiorna dalla cache usa solo le persone che BACKCORD ha già caricato: le liste dei membri che hai aperto, i tuoi amici e i profili che hai aperto, e non chiede nulla a Discord. Esporta e analizza esegue Member Export su un server scelto: raccoglie tutti i membri che questo account può ottenere, un po' alla volta entro i limiti di Discord, chiede il profilo di ognuno, uno dopo l'altro, poi legge il file. Importa un'esportazione legge una fatta in precedenza.
 No Discord servers yet.	Ancora nessun server Discord.
 Include bots	Includi i bot
 Skip existing friends	Salta chi è già amico
@@ -10507,6 +10507,14 @@ Import an export…	Importa un'esportazione…
 Import an export	Importa un'esportazione
 Read {} members, {} with their profiles.	Letti {} membri, {} con il loro profilo.
 Couldn't read the export: {}	Impossibile leggere l'esportazione: {}
+Couldn't collect every member: {}	Impossibile raccogliere tutti i membri: {}
+Found {} members of about {}.	Trovati {} membri su circa {}.
+Found {} members.	Trovati {} membri.
+Stopped before the end: export again to carry on from there.	Fermata prima della fine: esporta di nuovo per riprendere da lì.
+{} not found: without Manage Server, Kick, Ban or Manage Roles, Discord searches members only by name and hides some from non-moderators, and its count is approximate.	{} non trovati: senza Gestisci server, Espelli, Banna o Gestisci ruoli, Discord cerca i membri solo per nome e ne nasconde alcuni a chi non è moderatore, e il suo conteggio è approssimativo.
+{} not listed: Discord's count is approximate and counts members who haven't finished joining.	{} non elencati: il conteggio di Discord è approssimativo e include i membri che non hanno finito di entrare.
+{} searches went unanswered.	{} ricerche sono rimaste senza risposta.
+Members: {} of ~{}	Membri: {} di ~{}
 Follow Me	Seguimi
 Anchor	Ancora
 Follow Me in someone's menu: whenever you join or change voice channel in a server, they're moved along into yours. Only where you may move members; the menu item shows only there.	Seguimi nel menu di qualcuno: ogni volta che entri o cambi canale vocale in un server, viene spostato con te nel tuo. Solo dove puoi spostare i membri; la voce del menu compare solo lì.

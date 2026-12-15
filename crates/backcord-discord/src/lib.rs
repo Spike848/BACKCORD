@@ -60,6 +60,7 @@ pub mod local_notes;
 pub mod localedit;
 pub mod marked;
 pub mod media_presence;
+pub mod member_harvest;
 pub mod member_list;
 pub mod membership;
 pub mod message;

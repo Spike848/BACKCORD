@@ -363,7 +363,7 @@ pub fn subscription(app: &App) -> Option<Subscription<Message>> {
 /// minutes asking for. The rest are the page's own, and go with it.
 pub fn closed(event: Event, cx: &mut Cx<'_>) -> Task<Message> {
     match event {
-        Event::Mutual(event @ mutual::Event::Exported(_)) => {
+        Event::Mutual(event @ (mutual::Event::Collected(..) | mutual::Event::Exported(_))) => {
             mutual::update(&mut mutual::Mutual::default(), event, cx)
         }
         _ => Task::none(),

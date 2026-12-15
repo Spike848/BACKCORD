@@ -1851,8 +1851,8 @@ normal use and keeps what it finds on this computer, sealed for the login;
 nothing is uploaded. None makes a request of its own: no member list
 request, no cache warmup. The requests on the pages are Backy Scanner's,
 each made by the user's click: **Load profile**, one profile, and
-**Export and analyse**, Member Export's own profile requests for a chosen
-server.
+**Export and analyse**, Member Export's collection of a chosen server's
+members and its profile requests.
 
 Each page is a dashboard (`backy/kit.rs`) in the theme's colours alone: a
 hero card with Backy's mark (his 48-pixel drawing in the accent), its
@@ -1918,11 +1918,14 @@ profile said, searched by name or id. Runs and what profiles said live in
 `discord-mutual-scanner.json`.
 
 Backy Scanner also drives Member Export (`settings/pages/tool_plugins.rs`).
-A chosen server's **Export and analyse** takes the members BACKCORD holds
-of it (`Application::mutual_export`, the scan's own list) and runs Member
+A chosen server's **Export and analyse** collects its members as Member
+Export does (`member_collect::collect`, below; not connected, the members
+BACKCORD holds of it, `Application::mutual_export`) and runs Member
 Export's Include profiles on them: `member_profiles::fetch`, one profile
 after another through the account's API, which waits out Discord's limits,
-with its progress ("Profiles: N of M") and Stop on the page. The same
+with its progress ("Members: N of ~M", then "Profiles: N of M") and Stop
+on the page, and what the collection found against the server's count
+kept in the page's note. The same
 answer's `mutual_guilds` and `mutual_friends` are kept with each profile,
 and Member Export's JSON gains `server_id`, `mutual_servers` (ids) and
 `mutual_friends` (id and name; null for a member whose profile didn't
@@ -1934,6 +1937,40 @@ name, and the file is then saved as Member Export saves it. **Import an
 export…** reads in a Member Export JSON file made before the same way, its
 run kept under the file's name. The matches of an export read in are made
 again as profiles say more, until the next Refresh from cache.
+
+**Member Export** (Settings › Tools) saves every member of the server whose
+channel is open, not only the member list's loaded rows (a group DM's
+list is saved as loaded). `backcord_core::member_collect` keeps the
+connection, the progress, Stop and the last run stopped; the collecting is
+`backcord_discord::member_harvest`, through `Discord::collect_members`:
+
+- The members BACKCORD already knows of (`Names::known_members`: member
+  lists, message authors, voice channels) are in from the start.
+- With Manage Server, Kick, Ban or Manage Roles
+  (`Discord::may_list_members`), Discord's moderators' list,
+  `POST /guilds/{id}/members-search`, 1000 a page, each page `after`
+  the last member (joined, id), until a page comes back short. Refused,
+  it falls back to the rest.
+- Otherwise the channel's member list is walked first: op 37 with the
+  ranges `[0, 99]` and `[from, from + 99]`, `from` stepping by 100 until
+  a SYNC comes back short (`Gateway::subscribe_rows`; the SYNC is caught by
+  `MemberSearches::list_update`), and the usual rows are asked for again
+  after. Then Request Guild Members (op 8) by name, which a user account
+  can't send empty and which answers at most 100 a query: every username
+  character (`a`–`z`, `0`–`9`, `_`, `.`) and every other first character
+  of a name seen, breadth first; a query answered with 100 is asked again
+  one character longer (each username character, and those the names it
+  found have next), up to 32, until none comes back full. Members are kept
+  once, by id. A query Discord holds back (RATE_LIMITED) waits 15 s, and
+  one unanswered three times is given up and counted.
+- Every request waits 1.5 s after the one before (`Pacer`): 40 a minute,
+  a third of the 120 commands a minute a gateway connection may send,
+  leaving the rest to everything else.
+- Stop keeps what was found and what was left to ask; the next export of
+  the same server carries on from it. The card shows "Members: N of ~M",
+  M the server's `member_count`, and at the end how many were found of
+  it and, when fewer, why: without the permissions Discord hides some
+  members from non-moderators' searches and its count is approximate.
 
 ### Stalking
 

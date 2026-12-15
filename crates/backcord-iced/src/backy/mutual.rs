@@ -10,7 +10,7 @@
 
 use backcord_core::{
     application::Action,
-    member_profiles,
+    member_collect, member_profiles,
     mutual_scanner::{self, Match, Options, Run},
 };
 use backcord_iced_kit::i18n::{t, tr};
@@ -33,7 +33,10 @@ use crate::{
     form::{self, switch},
     layout::Prefs,
     pictures::Icon,
-    settings::{Event as SettingsEvent, ToolJob as Job, tool_plugins::MembersOut},
+    settings::{
+        Event as SettingsEvent, ToolJob as Job,
+        tool_plugins::{MembersOut, collected_report, exporting, members_found},
+    },
 };
 
 /// The most matches, and profiles kept, the page shows.
@@ -193,12 +196,15 @@ pub enum Event {
     ClearServers,
     RunsQuery(String),
     CacheQuery(String),
-    /// A chosen server's Export and analyse, by the window's id: Member
-    /// Export's export of its members with their profiles, then read in.
+    /// A chosen server's Export and analyse, by the window's id: every
+    /// member this account can get, as Member Export collects them, with
+    /// their profiles, then read in.
     ExportAnalyse(String),
+    /// Its members collected, or why not; their profiles are asked next.
+    Collected(String, Box<Result<member_collect::Collected, String>>),
     /// The export done: read in, then saved as Member Export saves it.
     Exported(Box<MembersOut>),
-    /// Stop, while the export asks for profiles.
+    /// Stop, while the export collects members or asks for profiles.
     StopExport,
     /// Import an export…: a Member Export file to pick, and what was in
     /// it (none when none was picked).
@@ -304,14 +310,49 @@ pub fn update(mutual: &mut Mutual, event: Event, cx: &mut Cx<'_>) -> Task<Messag
         Event::RunsQuery(query) => mutual.runs_query = query,
         Event::CacheQuery(query) => mutual.cache_query = query,
         Event::ExportAnalyse(server) => {
-            if !cx.layout.prefs.mutual_scanner.unwrap_or(false)
-                || member_profiles::progress().is_some()
-            {
+            if !cx.layout.prefs.mutual_scanner.unwrap_or(false) || exporting() {
                 return Task::none();
             }
-            let Some((guild, place, members)) = cx.client.app.mutual_export(&server) else {
+            let Some(guild) = backcord_core::discord::parse_server(&server).map(str::to_owned)
+            else {
                 return Task::none();
             };
+            // One of its channels, whose member list's rows are asked for
+            // too: the one open, else its first.
+            let state = cx.state();
+            let channel = state
+                .selected
+                .iter()
+                .chain(
+                    state
+                        .servers
+                        .iter()
+                        .filter(|known| known.id == server)
+                        .flat_map(|known| &known.channels),
+                )
+                .filter_map(|room| backcord_core::discord::parse_room(room))
+                .find(|(of, _)| *of == guild)
+                .map(|(_, channel)| channel.to_owned());
+            mutual.note = None;
+            // Every member this account can get, as Member Export collects
+            // them.
+            return Task::perform(member_collect::collect(guild, channel), move |collected| {
+                message(Event::Collected(server, Box::new(collected)))
+            });
+        }
+        Event::Collected(server, collected) => {
+            // Not connected: the members BACKCORD holds, as before.
+            let Some((guild, place, held)) = cx.client.app.mutual_export(&server) else {
+                return Task::none();
+            };
+            let (members, report) = match *collected {
+                Ok(collected) => {
+                    let report = collected_report(&collected);
+                    (collected.members, report)
+                }
+                Err(why) => (held, t(format!("Couldn't collect every member: {why}"))),
+            };
+            mutual.note = Some(report.clone());
             // Member Export's own profile requests: one after another,
             // waiting out Discord's limits, with its progress and Stop.
             let users: Vec<String> = members
@@ -319,27 +360,32 @@ pub fn update(mutual: &mut Mutual, event: Event, cx: &mut Cx<'_>) -> Task<Messag
                 .filter(|member| !member.bot)
                 .map(|member| member.id.clone())
                 .collect();
-            mutual.note = None;
             return Task::perform(
                 member_profiles::fetch(users, Some(guild.clone())),
                 move |profiles| {
-                    message(Event::Exported(Box::new(MembersOut::new(
-                        members,
-                        place,
-                        Some(profiles),
-                        Some(guild),
-                    ))))
+                    message(Event::Exported(Box::new(
+                        MembersOut::new(members, place, Some(profiles), Some(guild))
+                            .reporting(report),
+                    )))
                 },
             );
         }
         Event::Exported(out) => {
             let label = out.place().to_owned();
             analyse(mutual, &out.json(), label, cx);
+            // How many were found, against the server's count, stays said.
+            if let Some(report) = out.report() {
+                let read = mutual.note.take().unwrap_or_default();
+                mutual.note = Some(format!("{report} {read}").trim().to_owned());
+            }
             mutual.fresh();
             // Saved as Member Export saves it, the file chosen.
             return Task::done(Message::ToolJob(Job::SaveMembers(out)));
         }
-        Event::StopExport => member_profiles::stop(),
+        Event::StopExport => {
+            member_collect::stop();
+            member_profiles::stop();
+        }
         Event::Import => {
             return Task::perform(
                 async {
@@ -456,7 +502,7 @@ pub fn page<'a>(mutual: &'a Mutual, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
         kit::notice(
             look,
             tr(
-                "Refresh from cache only uses people BACKCORD has already loaded: the member lists you opened, your friends and the profiles you opened, and asks Discord for nothing. Export and analyse runs Member Export on a chosen server: it asks for each member's profile, one after another, then reads the file in. Import an export reads in one made before.",
+                "Refresh from cache only uses people BACKCORD has already loaded: the member lists you opened, your friends and the profiles you opened, and asks Discord for nothing. Export and analyse runs Member Export on a chosen server: it collects every member this account can get, a little at a time within Discord's limits, asks for each one's profile, one after another, then reads the file in. Import an export reads in one made before.",
             ),
         ),
         scope(mutual, cx),
@@ -530,11 +576,17 @@ fn scope<'a>(mutual: &'a Mutual, cx: Ctx<'a>) -> Element<'a, Message> {
         ));
     }
     let on = cx.layout.prefs.mutual_scanner.unwrap_or(false);
-    let exporting = member_profiles::progress();
-    if let Some((done, total)) = exporting {
+    let busy = exporting();
+    let said = member_collect::progress()
+        .map(|(found, total)| members_found(found, total))
+        .or_else(|| {
+            member_profiles::progress()
+                .map(|(done, total)| t(format!("Profiles: {done} of {total}")))
+        });
+    if let Some(said) = said {
         body = body.push(
             row![
-                text(t(format!("Profiles: {done} of {total}")))
+                text(said)
                     .size(13)
                     .color(theme.secondary)
                     .width(Length::Fill),
@@ -560,8 +612,7 @@ fn scope<'a>(mutual: &'a Mutual, cx: Ctx<'a>) -> Element<'a, Message> {
                 theme,
                 tr("Export and analyse"),
                 Kind::Plain,
-                (on && exporting.is_none())
-                    .then(|| message(Event::ExportAnalyse(server.id.clone()))),
+                (on && !busy).then(|| message(Event::ExportAnalyse(server.id.clone()))),
             )
             .small()
         });

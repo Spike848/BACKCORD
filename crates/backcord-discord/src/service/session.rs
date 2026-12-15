@@ -769,6 +769,21 @@ impl Session<'_> {
                 query,
                 reply,
             } => self.searches.start(gateway, &guild, &query, reply).await,
+            Request::Harvest {
+                guild,
+                query,
+                reply,
+            } => self.searches.harvest(gateway, &guild, &query, reply).await,
+            Request::ListRows {
+                guild,
+                channel,
+                from,
+                reply,
+            } => {
+                self.searches
+                    .rows(gateway, &guild, &channel, from, reply)
+                    .await
+            }
             Request::SearchPeople { query, reply } => {
                 let guilds: Vec<String> = self
                     .tracker
@@ -954,6 +969,7 @@ impl Session<'_> {
                 self.bot_members.note(event, data);
             }
             Event::GuildMemberListUpdate => {
+                self.searches.list_update(data);
                 if self.shared.lists.update(&self.tracker, data) {
                     self.publisher.changed();
                 }

@@ -510,6 +510,36 @@ impl Gateway {
         .await
     }
 
+    /// Member Export: subscribes to `channel`'s member list from row
+    /// `from`, [`crate::member_harvest::ROWS`] of them, as scrolling down
+    /// the list does: the first rows stay asked for. Discord answers with a
+    /// GUILD_MEMBER_LIST_UPDATE whose SYNC has them; [`Self::subscribe`]
+    /// with the channel asks for the usual rows again.
+    pub async fn subscribe_rows(
+        &mut self,
+        guild_id: &str,
+        channel: &str,
+        from: usize,
+    ) -> Result<()> {
+        let rows = crate::member_harvest::ROWS;
+        let ranges = if from == 0 {
+            json!([[0, rows - 1]])
+        } else {
+            json!([[0, rows - 1], [from, from + rows - 1]])
+        };
+        self.send(
+            GUILD_SUBSCRIPTIONS_BULK,
+            json!({"subscriptions": {guild_id: {
+                "typing": true,
+                "activities": true,
+                "threads": true,
+                "member_updates": true,
+                "channels": {channel: ranges},
+            }}}),
+        )
+        .await
+    }
+
     /// Starts sharing to the voice channel this account is in, or with no
     /// server, the DM call. Discord answers with STREAM_CREATE and then
     /// STREAM_SERVER_UPDATE.

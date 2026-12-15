@@ -274,6 +274,7 @@ impl Chat {
             Err(error) => return Err(error),
         };
         let discord = Discord::start(token)?;
+        crate::member_collect::serve(discord.clone());
         let (done, finished) = tokio::sync::mpsc::unbounded_channel();
         let auto_bump = auto_bump::Task::start(discord.clone(), done.clone());
         Ok(Some(Self {

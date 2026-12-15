@@ -27,10 +27,20 @@ struct Spread {
     reply: PeopleFound,
 }
 
+/// Member Export's queries and member list rows, waiting for their
+/// answer: the members as Discord sent them, or none when Discord held
+/// the request back.
+pub(crate) type Harvested = oneshot::Sender<Option<Vec<serde_json::Value>>>;
+
 /// Member searches waiting for their answer, by nonce.
 #[derive(Default)]
 pub(super) struct MemberSearches {
     waiting: HashMap<String, oneshot::Sender<Vec<String>>>,
+    /// Member Export's queries, by nonce.
+    harvest: HashMap<String, Harvested>,
+    /// Member Export's member list rows: the server, the first row
+    /// asked for, and who waits for them.
+    rows: Option<(String, usize, Harvested)>,
     /// Searches for people across servers, by nonce.
     spread: HashMap<String, Spread>,
     nonce: u64,
@@ -98,6 +108,88 @@ impl MemberSearches {
         gateway.request_members(guild, users, Some(&nonce)).await
     }
 
+    /// Member Export: asks Discord for up to [`crate::member_harvest::LIMIT`]
+    /// members of `guild` whose names start with `query`; `reply` hears
+    /// them as Discord sent them, or none when it holds requests back.
+    pub(super) async fn harvest(
+        &mut self,
+        gateway: &mut Gateway,
+        guild: &str,
+        query: &str,
+        reply: Harvested,
+    ) -> Result<()> {
+        if gateway.members_held(guild) {
+            let _ = reply.send(None);
+            return Ok(());
+        }
+        self.nonce += 1;
+        let nonce = format!("backcord-harvest-{}", self.nonce);
+        self.harvest.retain(|_, reply| !reply.is_closed());
+        self.harvest.insert(nonce.clone(), reply);
+        let limit = crate::member_harvest::LIMIT as u64;
+        gateway.search_members(guild, query, limit, &nonce).await
+    }
+
+    /// Member Export: asks for `channel`'s member list from row `from`;
+    /// `reply` hears its rows once Discord syncs them. With no `from`,
+    /// the usual rows are asked for again, and `reply` hears nothing.
+    pub(super) async fn rows(
+        &mut self,
+        gateway: &mut Gateway,
+        guild: &str,
+        channel: &str,
+        from: Option<usize>,
+        reply: Harvested,
+    ) -> Result<()> {
+        let Some(from) = from else {
+            self.rows = None;
+            let _ = reply.send(None);
+            return gateway.subscribe(guild, Some(channel)).await;
+        };
+        self.rows = Some((guild.to_owned(), from, reply));
+        gateway.subscribe_rows(guild, channel, from).await
+    }
+
+    /// Member Export: hands the rows of a GUILD_MEMBER_LIST_UPDATE to the
+    /// request waiting for them, when it syncs the row asked for.
+    pub(super) fn list_update(&mut self, data: &serde_json::Value) {
+        let Some((guild, from, _)) = self.rows.as_ref() else {
+            return;
+        };
+        if data["guild_id"].as_str() != Some(guild) {
+            return;
+        }
+        let synced = data["ops"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|op| op["op"] == "SYNC" && op["range"][0].as_u64() == Some(*from as u64));
+        if let Some(op) = synced
+            && let Some((_, _, reply)) = self.rows.take()
+        {
+            let rows = op["items"].as_array().cloned().unwrap_or_default();
+            let _ = reply.send(Some(rows));
+        }
+    }
+
+    /// [`Self::answer`] for Member Export's query.
+    fn answer_harvest(&mut self, tracker: &mut Tracker, event: &Dispatch) -> Option<bool> {
+        if event.event == Event::RateLimited {
+            let nonce = event.data["meta"]["nonce"].as_str()?;
+            let _ = self.harvest.remove(nonce)?.send(None);
+            return Some(false);
+        }
+        let nonce = event.data["nonce"].as_str()?;
+        let reply = self.harvest.remove(nonce)?;
+        let changed = tracker.apply(&event.event, &event.data);
+        let members = event.data["members"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let _ = reply.send(Some(members));
+        Some(changed)
+    }
+
     /// [`Self::answer`] for a search for people: a server's chunk, or the
     /// request dropped.
     fn answer_people(&mut self, tracker: &mut Tracker, event: &Dispatch) -> Option<bool> {
@@ -145,6 +237,9 @@ impl MemberSearches {
     /// that changed the tracker, and the chunk needn't be applied again.
     pub(super) fn answer(&mut self, tracker: &mut Tracker, event: &Dispatch) -> Option<bool> {
         if let Some(changed) = self.answer_people(tracker, event) {
+            return Some(changed);
+        }
+        if let Some(changed) = self.answer_harvest(tracker, event) {
             return Some(changed);
         }
         if event.event == Event::RateLimited {
