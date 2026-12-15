@@ -681,6 +681,42 @@ fn a_status_chosen_for_a_while_says_until_when() {
     assert!(shows(&app, &format!("Until {when}")));
 }
 
+/// The account's popover taller than a short window leaves it scrolls by
+/// the wheel, so its last rows can be reached.
+#[test]
+fn the_account_popover_scrolls_when_the_window_is_short() {
+    use iced::mouse;
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| state.discord_linked = true);
+    app.shell.frame = iced::Size::new(1000.0, 420.0);
+    crate::window_bar::fit_window(&mut app);
+    let _ = app.update(Message::Status(crate::status::Event::Toggle));
+    assert!(super::present(&app, "User Settings"));
+    assert!(!shows(&app, "User Settings"), "past the window's room");
+    // The wheel over the card brings its last rows up.
+    let window = iced::Rectangle::with_size(app.shell.frame);
+    let mut ui = super::Simulator::with_size(super::Settings::default(), window.size(), app.view());
+    ui.point_at(iced::Point::new(120.0, 150.0));
+    let _ = ui.simulate([iced::Event::Mouse(mouse::Event::WheelScrolled {
+        delta: mouse::ScrollDelta::Lines { x: 0.0, y: -20.0 },
+    })]);
+    let mut seen = false;
+    let _ = ui.find(|candidate: super::Candidate<'_>| {
+        if let super::Candidate::Text {
+            content,
+            visible_bounds: Some(bounds),
+            ..
+        } = candidate
+            && content == "User Settings"
+            && window.contains(bounds.center())
+        {
+            seen = true;
+        }
+        None::<()>
+    });
+    assert!(seen, "scrolled into view");
+}
+
 /// Focus Mode turned on in Do Not Disturb asks, as Phoenix does, whether
 /// to switch to Online; either answer turns it on, and Okay goes Online.
 #[test]

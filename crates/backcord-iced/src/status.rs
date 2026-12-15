@@ -703,15 +703,32 @@ impl<'a> View<'a> {
         let layout = self.cx.layout;
         let left = crate::free_layout::card_column_x(layout, self.cx.look.window.width)
             + crate::account::INSET;
-        Some(if crate::free_layout::card_top(layout) {
+        let height = self.cx.look.window.height;
+        let top = crate::free_layout::card_top(layout);
+        let (at, room) = if top {
             let top = crate::account::HEIGHT + crate::account::INSET + 4.0;
-            Place::new(opaque(card), Point::new(left, top), 8.0).into()
+            (top, height - top - 8.0)
         } else {
-            let bottom =
-                self.cx.look.window.height - crate::account::HEIGHT - crate::account::INSET - 4.0;
-            Place::new(opaque(card), Point::new(left, bottom), 8.0)
-                .anchor(Anchor::Bottom)
-                .into()
+            let bottom = height - crate::account::HEIGHT - crate::account::INSET - 4.0;
+            (bottom, bottom - 8.0)
+        };
+        // Taller than the window leaves it, the card scrolls by the wheel,
+        // a thin scrollbar over its right edge.
+        let card = container(
+            iced::widget::scrollable(card).direction(
+                iced::widget::scrollable::Direction::Vertical(
+                    iced::widget::scrollable::Scrollbar::new()
+                        .width(4)
+                        .scroller_width(4),
+                ),
+            ),
+        )
+        .max_height(room.max(120.0));
+        let place = Place::new(opaque(card), Point::new(left, at), 8.0);
+        Some(if top {
+            place.into()
+        } else {
+            place.anchor(Anchor::Bottom).into()
         })
     }
 
