@@ -444,8 +444,9 @@ stream at rid "100", at most 1280×720 and 30 frames a second. Discord's
 clients offer a second layer at quality 50; BACKCORD sends one, as its Go Live
 does. Turning it off sends op 12 again with a video SSRC of 0 and no
 streams. BACKCORD offers H264 to encode, as for Go Live, and both H264 and VP8 to
-decode. The camera's pictures go to x264 on the camera's own thread, at
-2.5 Mbit/s for 720p30, and each frame to the call's thread, which encrypts it with DAVE
+decode. The camera's pictures go to x264 on the camera's own thread (above
+720p30, or at 720p30 on a busy processor, to the GPU's encoder; see
+[Cameras](../voice.md#cameras)), at 2.5 Mbit/s for 720p30, and each frame to the call's thread, which encrypts it with DAVE
 and sends it as Go Live's packetizer does: sender reports, a resend from RTX
 for each NACK, and a keyframe when someone asks with a PLI. Its packets
 leave out the screen content type (extension 7) a stream's carry, as
@@ -541,6 +542,7 @@ beside BACKCORD:
 | Degradation | camera keeps its frame rate, a screen its resolution | the same |
 | Pacing | libwebrtc's pacer | a frame's first 8 packets, then 2.5 times the target |
 | Keyframes | as asked; `keyframe_interval` in op 4 and 14; libwebrtc's 3000 frames otherwise | the same; a keyframe quantized as the frames around it (ipratio 1.0) |
+| Camera encoder | OpenH264 or the GPU's | x264 up to 720p30, the GPU's above or when x264 is busy |
 | Receiving | libwebrtc's jitter buffer, timed rendering | reordering, NACK, frames put together as their last packet comes and shown at their RTP time's pace (up to 80 ms later) |
 
 No voice server has yet given a `keyframe_interval` in the calls logged so

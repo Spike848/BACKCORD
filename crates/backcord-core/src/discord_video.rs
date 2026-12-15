@@ -25,7 +25,7 @@ use tokio::sync::Notify;
 use crate::{
     camera::{self, Camera},
     decode::Decoder,
-    encode::{CLOCK, Colours, Effort, Encoder},
+    encode::{CLOCK, Colours, Effort, EncodeLoad, Encoder, camera_on_gpu},
     picture::{Feed, I420, Turn},
     voice::CameraQuality,
 };
@@ -136,6 +136,13 @@ impl Filming {
         let mut scaled = Vec::new();
         // The frames a second last measured, once two seconds have passed.
         let mut measured: Option<f64> = None;
+        // How hard x264 works, and whether it has been seen to keep the
+        // processor busy, which sends a 720p30 camera to the GPU too; and
+        // whether the GPU was tried at this size, so a GPU without an
+        // encoder isn't asked again each frame.
+        let mut load = EncodeLoad::default();
+        let mut busy = false;
+        let mut gpu_tried = false;
         Box::new(move |picture: &I420<'_>| {
             let captured = Instant::now();
             backcord_discord::timing::time("camera: preview", || view(picture));
@@ -150,22 +157,41 @@ impl Filming {
                     picture.scaled(&mut scaled, size.0, size.1)
                 })
             };
-            let fresh = encoder
+            let resized = encoder
                 .as_ref()
                 .is_none_or(|encoder| encoder.size() != size);
             let fps = quality.size().2;
             let target = CameraQuality::bitrate(size.0, size.1, fps);
+            // Above 720p, or at 720p on a busy processor, the GPU encodes,
+            // with x264 taking over wherever it can't.
+            let gpu = camera_on_gpu(size.0, size.1, fps, busy);
+            if resized {
+                gpu_tried = false;
+            }
+            let to_gpu = gpu
+                && !gpu_tried
+                && encoder
+                    .as_ref()
+                    .is_some_and(|encoder| encoder.engine() == "x264");
+            let fresh = resized || to_gpu;
             if fresh {
+                gpu_tried |= gpu;
                 rate = FrameRate::default();
                 measured = None;
+                // The bitrate the old encoder followed the uplink at, for
+                // one swapped at the same size.
+                let kbps = encoder
+                    .as_ref()
+                    .filter(|_| !resized)
+                    .map_or(target, Encoder::bitrate);
                 encoder = Encoder::new(
                     SEND_CODEC,
                     size.0,
                     size.1,
                     fps,
-                    target,
+                    kbps,
                     Effort::Camera,
-                    false,
+                    gpu,
                     // camera.cc converts with BT.601's colours.
                     Colours::Bt601,
                 )
@@ -186,7 +212,9 @@ impl Filming {
                     network_kbps = network,
                     fps,
                     kbps = target,
-                    "encoding the camera"
+                    gpu,
+                    busy,
+                    "encoding the camera: on the GPU above 720p30, or at 720p30 once x264 kept the processor busy; x264 otherwise, and wherever the GPU can't"
                 );
             }
             // x264 shares the bitrate among the frames a second it was told
@@ -214,9 +242,20 @@ impl Filming {
             }
             let keyframe = sender.take_keyframe_request() || fresh;
             let pts = started.elapsed().as_micros() as u64 * CLOCK / 1_000_000;
+            let x264 = encoder.engine() == "x264";
+            let encoding = Instant::now();
             let encoded = backcord_discord::timing::time("camera: encode", || {
                 encoder.encode_picture(&picture, pts, keyframe)
             });
+            if x264 && !busy && load.busy(captured, encoding.elapsed(), fps) {
+                busy = true;
+                tracing::info!(
+                    width = size.0,
+                    height = size.1,
+                    fps,
+                    "x264 takes over half the time between the camera's frames"
+                );
+            }
             match encoded {
                 Ok(Some(frame)) => sender.send(Frame {
                     data: frame.data.to_vec(),

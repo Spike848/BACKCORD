@@ -118,9 +118,17 @@ stream, 144p to 1080p and the source (up to 4K, the camera's own largest),
 at 15, 30 or 60 frames a second. A Discord call is told the size, and the
 picture goes at a bitrate that follows it (`CameraQuality::bitrate`):
 2.5 Mbit/s at 720p and 30 a second, growing with the pixels and, less, the
-frames. x264 encodes it (`encode::X264::choose`): medium up to 720p30 on 8
-cores or more, faster up to 1080p30, veryfast beyond, with adaptive
-quantization.
+frames. Up to 720p30 x264 encodes it (`encode::X264::choose`): medium on 8
+cores or more, faster on fewer, with adaptive quantization. Above 720p30's
+pixels a second (1080p, 720p60, the source), and at 720p30 once x264 has
+taken over half the time between frames for three seconds
+(`encode::EncodeLoad`, a processor shared with a game), the GPU's encoder
+takes it (`encode::camera_on_gpu`): NVENC at preset p5 with spatial
+adaptive quantization (strength 8), AMF at its balanced preset with VBAQ,
+VA-API on Linux; each with low-latency tuning, no B-frames, and VBR capped at
+the target over a second's buffer. Where none opens, or one fails mid-call,
+x264 takes over with a keyframe. "encoding the camera" logs the engine,
+whether the GPU was asked for and whether x264 was busy.
 
 Keyframes come when someone asks (a PLI or FIR: a new viewer, or one who lost
 a packet) and otherwise as often as the voice server's `keyframe_interval`
@@ -144,7 +152,19 @@ measure_camera -- --ignored --nocapture`), luma PSNR against the source:
 
 Over 13 s at 2.5 Mbit/s, a keyframe every 6 s gave 41.29 dB in the half
 second after each and 2475 kbit/s; the long interval 41.40 dB and
-2461 kbit/s.
+2461 kbit/s. On an RTX 4080 SUPER (Windows, release build), five seconds of
+the same camera at its `CameraQuality::bitrate`:
+
+| | engine | ms a frame | PSNR | kbit/s |
+|---|---|---|---|---|
+| 720p30 | x264 medium | 7.7–12.0 | 41.21 dB | 2391 |
+| 720p30 | h264_nvenc p5 | 1.9 | 41.52 dB | 2704 |
+| 1080p30 | x264 faster | 7.0–7.4 | 41.24 dB | 4394 |
+| 1080p30 | h264_nvenc p5 | 3.7 | 41.50 dB | 4753 |
+
+x264's milliseconds are wall time on four threads; NVENC's are mostly the
+frame's copy to the GPU. NVENC let peak a quarter above the target went
+1.3 times over it, so its VBR is capped at the target.
 
 The receiver reports about the camera drive the same uplink
 control as a stream's (`backcord_discord::congestion`), starting at the

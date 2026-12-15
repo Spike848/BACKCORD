@@ -9,7 +9,9 @@
  * (docs/discord/go-live.md):
  * low-latency tuning, no B-frames, a frame out for each frame in, the
  * bitrate capped over half a second without padding a calm screen, H264's
- * Main profile, and parameter sets before each IDR. */
+ * Main profile, and parameter sets before each IDR. A camera (docs/voice.md)
+ * gets a slower preset with spatial adaptive quantization, which keeps
+ * faces and walls from going blocky. */
 #define _POSIX_C_SOURCE 200809L
 #include <stdarg.h>
 #include <stdint.h>
@@ -53,6 +55,9 @@ static void keep_error(void *context, int level, const char *format, va_list arg
   if (length && first_error[length - 1] == '\n') first_error[length - 1] = 0;
 }
 
+/* VBR never above the target over a second's buffer: the target is what
+ * the uplink carries. NVENC's VBR, let peak a quarter above it, measured
+ * 1.3 times the target on a camera (docs/voice.md). */
 static void set_rate(AVCodecContext *codec, unsigned kbps) {
   codec->bit_rate = (int64_t)kbps * 1000;
   codec->rc_max_rate = (int64_t)kbps * 1000;
@@ -97,7 +102,7 @@ static int open_vaapi(struct backcord_hwenc *h, AVCodecContext *codec, struct va
 
 static int open_encoder(struct backcord_hwenc *h, const AVCodec *found, struct va_device device,
                         unsigned codec_id, unsigned width, unsigned height, unsigned fps,
-                        unsigned kbps, unsigned bt709, unsigned keyint) {
+                        unsigned kbps, unsigned bt709, unsigned camera, unsigned keyint) {
   int vaapi = device.path != NULL, amf = strstr(found->name, "_amf") != NULL;
   AVCodecContext *codec = h->codec = avcodec_alloc_context3(found);
   if (!codec) return AVERROR(ENOMEM);
@@ -129,6 +134,8 @@ static int open_encoder(struct backcord_hwenc *h, const AVCodec *found, struct v
     codec->flags |= AV_CODEC_FLAG_LOW_DELAY;
     av_opt_set(options, "usage", "lowlatency", 0);
     av_opt_set(options, "quality", "balanced", 0);
+    /* Variance-based adaptive quantization, AMF's spatial AQ. */
+    if (camera && codec_id != CODEC_AV1) av_opt_set_int(options, "vbaq", 1, 0);
     av_opt_set(options, "rc", "vbr_peak", 0);
     av_opt_set_int(options, "enforce_hrd", 1, 0);
     av_opt_set_int(options, "filler_data", 0, 0);
@@ -150,7 +157,13 @@ static int open_encoder(struct backcord_hwenc *h, const AVCodec *found, struct v
     }
     h->poll = 1;
   } else {
-    av_opt_set(options, "preset", "p4", 0);
+    /* A camera's few pixels a second take p5's slower search; spatial AQ
+     * spends a face's bits where noise would take them. */
+    av_opt_set(options, "preset", camera ? "p5" : "p4", 0);
+    if (camera) {
+      av_opt_set_int(options, "spatial-aq", 1, 0);
+      av_opt_set_int(options, "aq-strength", 8, 0);
+    }
     av_opt_set(options, "tune", "ll", 0);
     av_opt_set(options, "rc", "vbr", 0);
     av_opt_set_int(options, "zerolatency", 1, 0);
@@ -208,7 +221,7 @@ static void kernel_driver(int n, char *name, size_t size) {
 }
 
 struct opening {
-  unsigned codec_id, width, height, fps, kbps, bt709, keyint;
+  unsigned codec_id, width, height, fps, kbps, bt709, camera, keyint;
   char *report;
   size_t report_size, used;
 };
@@ -227,7 +240,7 @@ static struct backcord_hwenc *try_open(struct opening *o, const AVCodec *found,
   if (!h) return NULL;
   first_error[0] = 0;
   int ret = open_encoder(h, found, device, o->codec_id, o->width, o->height, o->fps, o->kbps,
-                         o->bt709, o->keyint);
+                         o->bt709, o->camera, o->keyint);
   if (ret >= 0) {
     snprintf(o->report, o->report_size, "%s", label);
     return h;
@@ -246,13 +259,14 @@ static struct backcord_hwenc *try_open(struct opening *o, const AVCodec *found,
  * failure when none does. */
 struct backcord_hwenc *backcord_hwenc_new(unsigned codec_id, unsigned width, unsigned height,
                                         unsigned fps, unsigned kbps, unsigned bt709,
-                                        unsigned keyint, char *report, size_t report_size) {
+                                        unsigned camera, unsigned keyint, char *report,
+                                        size_t report_size) {
   if (report_size) report[0] = 0;
   if (codec_id > CODEC_AV1) return NULL;
   av_log_set_level(AV_LOG_ERROR);
   av_log_set_callback(keep_error);
-  struct opening o = {codec_id, width,  height,      fps, kbps,
-                      bt709,    keyint, report, report_size, 0};
+  struct opening o = {codec_id, width,  height,      fps, kbps, bt709, camera,
+                      keyint,   report, report_size, 0};
   for (const char *const *name = ENCODERS[codec_id]; *name; name++) {
     const AVCodec *found = avcodec_find_encoder_by_name(*name);
     if (!found) continue;

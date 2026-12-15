@@ -111,6 +111,7 @@ unsafe extern "C" {
         fps: c_uint,
         kbps: c_uint,
         bt709: c_uint,
+        camera: c_uint,
         keyint: c_uint,
         report: *mut std::ffi::c_char,
         report_size: usize,
@@ -194,6 +195,49 @@ pub fn keyframe_interval(fps: u32, server_ms: Option<u64>) -> u32 {
             frames.clamp(1, u64::from(LONG_GOP)) as u32
         }
         None => LONG_GOP,
+    }
+}
+
+/// Whether a camera of `width` by `height` at `fps` goes to the GPU's
+/// encoder: above 720p30's pixels a second, where x264 would have to drop to
+/// veryfast and take cores from the call, and at 720p30 itself once x264
+/// has been seen to keep the processor `busy` ([`EncodeLoad`]). Below,
+/// x264's medium beats the GPU at the same bitrate for almost nothing.
+pub fn camera_on_gpu(width: u32, height: u32, fps: u32, busy: bool) -> bool {
+    let rate = u64::from(width) * u64::from(height) * u64::from(fps.max(1));
+    rate > HD30 || (busy && rate >= HD30)
+}
+
+/// How long a camera's frames take to encode, against the time between
+/// them: busy once x264 has taken more than [`Self::BUSY`] of it over
+/// [`Self::SPAN`] (a processor shared with a game or a build, or one too
+/// slow for medium at 720p30).
+#[derive(Default)]
+pub struct EncodeLoad {
+    spent: std::time::Duration,
+    frames: u32,
+    since: Option<std::time::Instant>,
+}
+
+impl EncodeLoad {
+    /// The share of the time between frames that makes x264 busy.
+    pub const BUSY: f64 = 0.5;
+    /// How long the share is measured over before it counts.
+    pub const SPAN: std::time::Duration = std::time::Duration::from_secs(3);
+
+    /// Counts a frame that took `spent` to encode at `now`, from a camera
+    /// at `fps`: true once a span shows the encoder busy.
+    pub fn busy(&mut self, now: std::time::Instant, spent: std::time::Duration, fps: u32) -> bool {
+        let since = *self.since.get_or_insert(now);
+        self.spent += spent;
+        self.frames += 1;
+        if now.duration_since(since) < Self::SPAN {
+            return false;
+        }
+        let share =
+            self.spent.as_secs_f64() * f64::from(fps.max(1)) / f64::from(self.frames.max(1));
+        (self.spent, self.frames, self.since) = (std::time::Duration::ZERO, 0, Some(now));
+        share > Self::BUSY
     }
 }
 
@@ -295,7 +339,9 @@ impl Encoder {
             bail!("{codec:?} frames need an even size, not {width}x{height}");
         }
         let bt709 = c_uint::from(colours == Colours::Bt709);
-        let opened = match hardware.then(|| open_hardware(codec, (width, height, fps), kbps, bt709))
+        let camera = effort == Effort::Camera;
+        let opened = match hardware
+            .then(|| open_hardware(codec, (width, height, fps), kbps, bt709, camera))
         {
             Some(Some(opened)) => opened,
             _ => open_software(codec, width, height, fps, kbps, effort, bt709)?,
@@ -614,12 +660,14 @@ fn open_software(
 }
 
 /// The GPU's encoder for `codec`, if it has one that opens.
+/// A `camera`'s gets camera settings (see native/hwenc.c).
 #[cfg(hwenc)]
 fn open_hardware(
     codec: Codec,
     (width, height, fps): (u32, u32, u32),
     kbps: u32,
     bt709: c_uint,
+    camera: bool,
 ) -> Option<Opened> {
     let keyint = keyframe_interval(fps, backcord_discord::call_video::server_keyframe_ms());
     let number = match codec {
@@ -639,6 +687,7 @@ fn open_hardware(
             fps,
             kbps,
             bt709,
+            c_uint::from(camera),
             keyint,
             report.as_mut_ptr().cast(),
             report.len(),
@@ -660,8 +709,9 @@ fn open_hardware(
         fps,
         kbps,
         keyint,
+        camera,
         bt709 = bt709 != 0,
-        "encoding on the GPU: low-latency preset, no B-frames, VBR capped at the target, Main profile for H264, limited range"
+        "encoding on the GPU: low-latency preset (a camera's slower, with spatial AQ), no B-frames, VBR capped at the target, Main profile for H264, limited range"
     );
     Some((
         raw,
@@ -673,7 +723,7 @@ fn open_hardware(
 }
 
 #[cfg(not(hwenc))]
-fn open_hardware(_: Codec, _: (u32, u32, u32), _: u32, _: c_uint) -> Option<Opened> {
+fn open_hardware(_: Codec, _: (u32, u32, u32), _: u32, _: c_uint, _: bool) -> Option<Opened> {
     None
 }
 
@@ -841,6 +891,45 @@ mod tests {
             LONG_GOP,
             "never longer than Discord's own"
         );
+    }
+
+    #[test]
+    fn a_camera_above_720p_goes_to_the_gpu() {
+        assert!(!camera_on_gpu(1280, 720, 30, false), "x264's medium");
+        assert!(!camera_on_gpu(640, 360, 30, true), "small, even when busy");
+        assert!(!camera_on_gpu(1280, 720, 15, true), "below 720p30");
+        assert!(
+            camera_on_gpu(1280, 720, 30, true),
+            "720p30 on a busy processor"
+        );
+        assert!(camera_on_gpu(1280, 720, 60, false), "720p60");
+        assert!(camera_on_gpu(1920, 1080, 30, false));
+        assert!(
+            camera_on_gpu(1920, 1080, 15, false),
+            "more pixels than 720p30"
+        );
+        assert!(camera_on_gpu(3840, 2160, 30, false));
+    }
+
+    #[test]
+    fn x264_is_busy_past_half_the_time_between_frames() {
+        let start = std::time::Instant::now();
+        let frame = std::time::Duration::from_millis(33);
+        let run = |took: u64| {
+            let mut load = EncodeLoad::default();
+            let mut verdicts = vec![];
+            for n in 0..=200u32 {
+                let now = start + frame * n;
+                verdicts.push(load.busy(now, std::time::Duration::from_millis(took), 30));
+            }
+            verdicts
+        };
+        let calm = run(10);
+        assert!(calm.iter().all(|busy| !busy), "10 ms of 33");
+        let busy = run(20);
+        let first = busy.iter().position(|&busy| busy).expect("20 ms of 33");
+        assert_eq!(first, 91, "once three seconds have passed");
+        assert!(!busy[..first].iter().any(|&busy| busy));
     }
 
     /// x264 announces the matrix the picture was converted with, and the
@@ -1128,6 +1217,82 @@ mod tests {
                 mean(&run.iter().map(|f| f.2).collect::<Vec<_>>()),
                 mean(&around),
             );
+        }
+    }
+
+    /// What a camera costs each engine at `size` and 30 frames a second:
+    /// milliseconds a frame, luma PSNR and kbit/s over five seconds.
+    fn camera_engine(size: (u32, u32), hardware: bool) -> (String, f64, f64, f64) {
+        let (w, h) = (size.0 as usize, size.1 as usize);
+        let kbps = crate::voice::CameraQuality::bitrate(size.0, size.1, 30);
+        let mut encoder = Encoder::new(
+            Codec::H264,
+            size.0,
+            size.1,
+            30,
+            kbps,
+            Effort::Camera,
+            hardware,
+            Colours::Bt601,
+        )
+        .unwrap();
+        let mut decoder = Decoder::new(Codec::H264).unwrap();
+        let (mut spent, mut bytes, mut psnr, mut shown) = (0.0, 0, 0.0, 0);
+        let frames = 150;
+        let sources: Vec<Vec<u8>> = (0..frames).map(|frame| camera_scene(frame, size)).collect();
+        for (frame, source) in sources.iter().enumerate() {
+            let (y, chroma) = source.split_at(w * h);
+            let (u, v) = chroma.split_at(w * h / 4);
+            let planes = [(y, size.0), (u, size.0 / 2), (v, size.0 / 2)];
+            let started = std::time::Instant::now();
+            let encoded = encoder
+                .encode_planes(planes, frame as u64 * 3000, frame == 0)
+                .unwrap();
+            spent += started.elapsed().as_secs_f64();
+            let Some((size_out, _)) = encoded else {
+                continue;
+            };
+            bytes += size_out;
+            let Some(picture) = decoder.decode(&encoder.out[..size_out]).unwrap() else {
+                continue;
+            };
+            let shown_picture = picture.i420();
+            let stride = shown_picture.strides[0] as usize;
+            let mut error = 0.0;
+            for row in 0..h {
+                for x in 0..w {
+                    let diff =
+                        f64::from(shown_picture.y[row * stride + x]) - f64::from(y[row * w + x]);
+                    error += diff * diff;
+                }
+            }
+            psnr += 10.0 * (255.0 * 255.0 / (error / (w * h) as f64).max(1e-9)).log10();
+            shown += 1;
+        }
+        (
+            encoder.engine().to_owned(),
+            spent * 1000.0 / f64::from(frames),
+            psnr / f64::from(shown.max(1)),
+            bytes as f64 * 8.0 / 5.0 / 1000.0,
+        )
+    }
+
+    /// The numbers in docs/voice.md for the camera's engines: x264 as
+    /// [`X264::choose`] picks it on this processor, and the GPU's encoder
+    /// with the camera's settings, at 720p30 and 1080p30.
+    #[test]
+    #[ignore = "a measurement, on the GPU where there is one"]
+    fn measure_camera_engines() {
+        for size in [(1280, 720), (1920, 1080)] {
+            for hardware in [false, true] {
+                let (engine, ms, psnr, kbps) = camera_engine(size, hardware);
+                eprintln!(
+                    "{}x{} at 30: {engine}, {ms:.2} ms a frame ({:.0}% of the time between frames), PSNR {psnr:.2} dB, {kbps:.0} kbit/s",
+                    size.0,
+                    size.1,
+                    ms * 30.0 / 10.0,
+                );
+            }
         }
     }
 }
