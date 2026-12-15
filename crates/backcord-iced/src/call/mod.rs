@@ -123,6 +123,9 @@ pub struct Call {
     /// key (a participant's id, or `stream:` and the streamer's), and
     /// which Upscale each has, for this run only.
     pub upscaled: std::collections::HashMap<String, crate::upscale::Kind>,
+    /// The cameras and streams AI Smoothness smooths, ticked in their
+    /// menus, by their video's key, for this run only.
+    pub smoothed: std::collections::HashSet<String>,
     /// Where each stage tile was last placed, to slide from when people
     /// come or go.
     pub glides: std::cell::RefCell<Glides>,
@@ -1423,6 +1426,7 @@ fn open_stream_menu(app: &mut App, user: String) -> Task<Message> {
     let video = format!("stream:{user}");
     let [upscale, ai_upscale] =
         crate::call::popups::person::upscale_rows(app, &video, (tr("Upscale"), tr("AI Upscale")));
+    let smooth = crate::call::popups::person::smooth_row(app, &video, tr("AI Smoothness"));
     let rows = vec![
         MenuRow {
             key: user,
@@ -1441,6 +1445,7 @@ fn open_stream_menu(app: &mut App, user: String) -> Task<Message> {
         },
         upscale,
         ai_upscale,
+        smooth,
         MenuRow {
             key: format!("stream:{user_id}"),
             ..MenuRow::plain(MenuAct::PopOut, tr("Pop Out Stream"))

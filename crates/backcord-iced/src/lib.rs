@@ -251,6 +251,7 @@ mod thread;
 mod translate;
 use backcord_iced_kit::tile;
 mod icon_viewer;
+mod smooth;
 mod stream_proof;
 mod timeline;
 mod typing;

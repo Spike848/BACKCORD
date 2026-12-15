@@ -1,0 +1,1099 @@
+//! AI Smoothness's network on the GPU: [`super::rife`]'s layers as
+//! `rife.wgsl`'s compute passes over a pair of frames, making the picture
+//! at a time between them, the frames' own size, in a texture of its own.
+
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
+};
+
+use iced::{advanced::image::Id, wgpu};
+
+use super::{
+    Show,
+    rife::{self, Layer},
+};
+
+/// The most one picture may cost the GPU at a size: past it, that size is
+/// shown without pictures between its frames.
+pub const BUDGET: Duration = Duration::from_millis(6);
+
+/// The most the network's buffers and textures may take at a size, its
+/// weights included.
+pub const MOST_BYTES: u64 = 256 << 20;
+
+/// How far apart the two frames warped to the time may be on average, 0 to
+/// 1 a channel, before the picture is taken for a wrong one (a cut, or what
+/// the flow can't follow), and the nearer real frame shown instead.
+pub const MOST_ERROR: f32 = 0.08;
+
+/// How far the flow may move a pixel on average, as a share of the frame's
+/// width, before the same.
+pub const MOST_FLOW: f32 = 0.125;
+
+/// How many rows, 8 apart, each invocation of `conv_s1` and `conv_s2`
+/// makes, as `rife.wgsl` has them.
+const CONV_S1_ROWS: u32 = 4;
+const CONV_S2_ROWS: u32 = 2;
+
+/// Where each pass's parameters are, apart, in the uniform buffer.
+const PARAMS_STRIDE: u64 = 256;
+/// The parameters' size, as `rife.wgsl`'s `Params`.
+const PARAMS_BYTES: u64 = 80;
+
+/// The weights, as f32s: about 21 MB.
+fn weight_bytes() -> u64 {
+    rife::model()
+        .iter()
+        .map(|layer| packed_len(layer) as u64 * 16)
+        .sum()
+}
+
+/// Whether a device of `limits` runs the passes.
+pub fn runs_on(limits: &wgpu::Limits) -> bool {
+    limits.max_storage_buffers_per_shader_stage >= 6
+        && limits.max_storage_textures_per_shader_stage >= 1
+        && limits.max_dynamic_uniform_buffers_per_pipeline_layout >= 1
+        && limits.max_compute_invocations_per_workgroup >= 64
+        && limits.max_compute_workgroup_size_x >= 8
+        && limits.max_compute_workgroup_size_y >= 8
+        && u64::from(limits.max_storage_buffer_binding_size) >= weight_bytes()
+}
+
+/// How the passes are compiled: their workgroup memory isn't zeroed first
+/// (`blend` sets its own), which Direct3D 12's compiler is slow over.
+fn compilation() -> wgpu::PipelineCompilationOptions<'static> {
+    wgpu::PipelineCompilationOptions {
+        zero_initialize_workgroup_memory: false,
+        ..Default::default()
+    }
+}
+
+/// A layer's vectors as the shader reads them, its bias after.
+fn packed_len(layer: &Layer) -> usize {
+    let groups_in = layer.inputs.div_ceil(4);
+    if layer.transposed() {
+        groups_in * 16 * 6 * 4 + 6
+    } else {
+        layer.outputs / 8 * groups_in * 9 * 8 + layer.outputs / 4
+    }
+}
+
+/// `layer` as the shader reads it: a 3 by 3 convolution by group of 8
+/// outputs, group of 4 inputs and tap, two matrices whose columns are the
+/// inputs; the transposed convolution by group of 4 inputs and tap of 16,
+/// six; then its bias. Inputs past the layer's (the first block's eighth)
+/// weigh nothing.
+pub fn pack(layer: &Layer) -> Vec<f32> {
+    let groups_in = layer.inputs.div_ceil(4);
+    let mut out = Vec::with_capacity(packed_len(layer) * 4);
+    let weight = |output: usize, input: usize, y: usize, x: usize| {
+        if input < layer.inputs {
+            layer.weight(output, input, y, x)
+        } else {
+            0.0
+        }
+    };
+    if layer.transposed() {
+        for group in 0..groups_in {
+            for tap in 0..16 {
+                for outputs in 0..6 {
+                    for column in 0..4 {
+                        for row in 0..4 {
+                            out.push(weight(
+                                outputs * 4 + row,
+                                group * 4 + column,
+                                tap / 4,
+                                tap % 4,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        for eight in 0..layer.outputs / 8 {
+            for group in 0..groups_in {
+                for tap in 0..9 {
+                    for half in 0..2 {
+                        for column in 0..4 {
+                            for row in 0..4 {
+                                out.push(weight(
+                                    eight * 8 + half * 4 + row,
+                                    group * 4 + column,
+                                    tap / 3,
+                                    tap % 3,
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out.extend_from_slice(&layer.bias);
+    // The bias's last vector filled out.
+    out.resize(packed_len(layer) * 4, 0.0);
+    out
+}
+
+/// The passes' pipelines and the weights on the GPU, made once.
+pub struct Passes {
+    layout: wgpu::BindGroupLayout,
+    conv_s1: wgpu::ComputePipeline,
+    conv_s2: wgpu::ComputePipeline,
+    deconv: wgpu::ComputePipeline,
+    prep: wgpu::ComputePipeline,
+    blend: wgpu::ComputePipeline,
+    choose: wgpu::ComputePipeline,
+    weights: wgpu::Buffer,
+    /// Each layer's weights' and bias's first vector in `weights`.
+    offsets: Vec<(u32, u32)>,
+}
+
+impl Passes {
+    /// None on a device that can't run them, or where the GPU reports an
+    /// error making them, which the log tells. Built on a thread of their
+    /// own, as AI Upscale's are.
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<Self> {
+        if !runs_on(&device.limits()) {
+            tracing::warn!("AI Smoothness: the GPU can't run its passes");
+            return None;
+        }
+        let started = Instant::now();
+        let (passes, error) = crate::upscale::gpu::caught(device, || Self::make(device, queue));
+        if let Some(error) = error {
+            tracing::warn!(%error, "AI Smoothness: the GPU couldn't build its passes");
+            return None;
+        }
+        tracing::info!(took = ?started.elapsed(), "AI Smoothness: its passes are built");
+        Some(passes)
+    }
+
+    fn make(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("ai smoothness"),
+            source: wgpu::ShaderSource::Wgsl(rife::SHADER.into()),
+        });
+        let compute = wgpu::ShaderStages::COMPUTE;
+        let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: compute,
+            ty,
+            count: None,
+        };
+        let storage = |read_only| wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        };
+        let texture = wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("ai smoothness layout"),
+            entries: &[
+                entry(
+                    0,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: true,
+                        min_binding_size: wgpu::BufferSize::new(PARAMS_BYTES),
+                    },
+                ),
+                entry(1, storage(true)),
+                entry(2, storage(true)),
+                entry(3, storage(false)),
+                entry(4, texture),
+                entry(5, texture),
+                entry(6, storage(false)),
+                entry(7, storage(false)),
+                entry(
+                    8,
+                    wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
+                ),
+                entry(9, storage(false)),
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("ai smoothness pipeline layout"),
+            bind_group_layouts: &[&layout],
+            push_constant_ranges: &[],
+        });
+        let pipeline = |entry: &str| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&pipeline_layout),
+                module: &module,
+                entry_point: Some(entry),
+                compilation_options: compilation(),
+                cache: None,
+            })
+        };
+        let mut floats = Vec::new();
+        let mut offsets = Vec::new();
+        for layer in rife::model() {
+            let start = floats.len() / 4;
+            floats.extend(pack(layer));
+            let bias = floats.len() / 4 - layer.outputs.div_ceil(4);
+            offsets.push((start as u32, bias as u32));
+        }
+        let weights = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ai smoothness weights"),
+            size: floats.len() as u64 * 4,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bytes: Vec<u8> = floats
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect();
+        queue.write_buffer(&weights, 0, &bytes);
+        Self {
+            conv_s1: pipeline("conv_s1"),
+            conv_s2: pipeline("conv_s2"),
+            deconv: pipeline("deconv"),
+            prep: pipeline("prep"),
+            blend: pipeline("blend"),
+            choose: pipeline("choose"),
+            layout,
+            weights,
+            offsets,
+        }
+    }
+
+    /// How long one picture at `size` takes the GPU: the middle of three,
+    /// each waited for, after one to warm up, between two blank frames.
+    pub fn cost(&self, device: &wgpu::Device, queue: &wgpu::Queue, size: (u32, u32)) -> Duration {
+        self.cost_upto(device, queue, size, usize::MAX)
+    }
+
+    /// As [`Self::cost`], the first `upto` dispatches only.
+    pub(crate) fn cost_upto(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        size: (u32, u32),
+        upto: usize,
+    ) -> Duration {
+        let frame =
+            || frame_texture(device, size).create_view(&wgpu::TextureViewDescriptor::default());
+        let (first, second) = (frame(), frame());
+        let mut network = Network::new(device, self, size);
+        network.upto = upto;
+        network.bind(device, self, (&first, &second));
+        let mut times: Vec<Duration> = (0..4)
+            .map(|_| {
+                let started = Instant::now();
+                let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("ai smoothness timing"),
+                });
+                network.record(queue, self, &mut encoder, 0.5);
+                let index = queue.submit([encoder.finish()]);
+                match device.poll(wgpu::PollType::Wait {
+                    submission_index: Some(index),
+                    timeout: Some(Duration::from_secs(1)),
+                }) {
+                    Ok(_) => started.elapsed(),
+                    Err(_) => Duration::MAX,
+                }
+            })
+            .skip(1)
+            .collect();
+        times.sort();
+        times[1]
+    }
+}
+
+/// A texture for a frame of `size`, to upload into and the passes to read.
+pub fn frame_texture(device: &wgpu::Device, size: (u32, u32)) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("ai smoothness frame"),
+        size: wgpu::Extent3d {
+            width: size.0.max(1),
+            height: size.1.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    })
+}
+
+/// Which pass a dispatch runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pass {
+    ConvS1,
+    ConvS2,
+    Deconv,
+    Prep,
+    Blend,
+    Choose,
+}
+
+/// One dispatch: its pass, its parameters' place, whether it reads the
+/// first activation buffer and writes the second (else the other way),
+/// and its workgroups.
+#[derive(Clone, Copy, Debug)]
+struct Dispatch {
+    pass: Pass,
+    params: u32,
+    a_to_b: bool,
+    groups: (u32, u32, u32),
+}
+
+/// One pass's parameters, as `rife.wgsl`'s `Params`.
+#[derive(Clone, Copy, Default)]
+struct Params {
+    in_size: (u32, u32),
+    out_size: (u32, u32),
+    in_groups: u32,
+    out_groups: u32,
+    weights: u32,
+    bias: u32,
+    down: f32,
+    first: bool,
+    residual: bool,
+    block: u32,
+}
+
+/// The network over frames of one size: its buffers, its passes'
+/// parameters, and the picture it makes.
+pub struct Network {
+    /// Every pass's parameters, as written, and the time they were written
+    /// for.
+    params_bytes: Vec<u8>,
+    params: wgpu::Buffer,
+    written: Option<f32>,
+    dispatches: Vec<Dispatch>,
+    a: wgpu::Buffer,
+    b: wgpu::Buffer,
+    bout_flow: wgpu::Buffer,
+    bout_mask: wgpu::Buffer,
+    stats: wgpu::Buffer,
+    /// The picture, the frames' size.
+    pub picture: wgpu::Texture,
+    picture_view: wgpu::TextureView,
+    /// Reading `a` and writing `b`, and the other way, over the frames
+    /// bound last.
+    bound: Option<[wgpu::BindGroup; 2]>,
+    /// How many of the dispatches run: all but while one's timed alone.
+    upto: usize,
+}
+
+/// A dispatch as planned: its pass, its parameters, whether it reads the
+/// first activation buffer, and its workgroups.
+type Planned = (Pass, Params, bool, (u32, u32, u32));
+
+/// The sizes of the network's buffers over frames of `size`, in vec4s:
+/// the two activation buffers, the padded frame, and the blocks' outputs
+/// together; and the dispatches.
+fn plan(size: (u32, u32), offsets: &[(u32, u32)]) -> ((u64, u64, u64, u64), Vec<Planned>) {
+    let scale = rife::scale_for(size);
+    let padded = rife::padded(size, scale);
+    let (mut a, mut b, mut out) = (0_u64, 0_u64, 0_u64);
+    let mut dispatches = Vec::new();
+    let area = |(w, h): (u32, u32)| u64::from(w) * u64::from(h);
+    let over = |n: u32, by: u32| n.div_ceil(by);
+    for block in 0..4 {
+        let down = rife::SCALES[block] * scale;
+        let small = (padded.0 / down, padded.1 / down);
+        let width = rife::WIDTHS[block] as u32;
+        let inputs = rife::INPUTS[block].div_ceil(4) as u32;
+        let layer = |index: usize| offsets[block * rife::BLOCK_LAYERS + index];
+        b = b.max(area(small) * u64::from(inputs.max(3)));
+        dispatches.push((
+            Pass::Prep,
+            Params {
+                out_size: small,
+                down: down as f32,
+                first: block == 0,
+                block: block as u32,
+                ..Params::default()
+            },
+            true,
+            (over(small.0, 8), over(small.1, 8), 1),
+        ));
+        let half = (small.0 / 2, small.1 / 2);
+        let quarter = (small.0 / 4, small.1 / 4);
+        a = a
+            .max(area(half) * u64::from(width / 8))
+            .max(area(quarter) * u64::from(width / 4));
+        b = b.max(area(quarter) * u64::from(width / 4));
+        let conv =
+            |from, to, groups_in, groups_out, (weights, bias): (u32, u32), residual| Params {
+                in_size: from,
+                out_size: to,
+                in_groups: groups_in,
+                out_groups: groups_out,
+                weights,
+                bias,
+                residual,
+                ..Params::default()
+            };
+        let groups = |to: (u32, u32), groups_out: u32, rows: u32| {
+            (over(to.0, 8), over(to.1, 8 * rows), groups_out / 2)
+        };
+        dispatches.push((
+            Pass::ConvS2,
+            conv(small, half, inputs, width / 8, layer(0), false),
+            false,
+            groups(half, width / 8, CONV_S2_ROWS),
+        ));
+        dispatches.push((
+            Pass::ConvS2,
+            conv(half, quarter, width / 8, width / 4, layer(1), false),
+            true,
+            groups(quarter, width / 4, CONV_S2_ROWS),
+        ));
+        for index in 0..8 {
+            dispatches.push((
+                Pass::ConvS1,
+                conv(
+                    quarter,
+                    quarter,
+                    width / 4,
+                    width / 4,
+                    layer(2 + index),
+                    true,
+                ),
+                index % 2 == 1,
+                groups(quarter, width / 4, CONV_S1_ROWS),
+            ));
+        }
+        let (weights, bias) = layer(10);
+        dispatches.push((
+            Pass::Deconv,
+            Params {
+                in_size: quarter,
+                in_groups: width / 4,
+                weights,
+                bias,
+                block: block as u32,
+                ..Params::default()
+            },
+            false,
+            (over(quarter.0 * 2, 8), over(quarter.1 * 2, 8), 1),
+        ));
+        out += area(small);
+    }
+    for pass in [Pass::Blend, Pass::Choose] {
+        dispatches.push((
+            pass,
+            Params::default(),
+            true,
+            (over(size.0, 8), over(size.1, 8), 1),
+        ));
+    }
+    ((a, b, area(padded), out), dispatches)
+}
+
+/// What the network takes of the GPU's memory over frames of `size`, its
+/// weights, its picture and three frames included.
+pub fn bytes_for(size: (u32, u32)) -> u64 {
+    let offsets = vec![(0, 0); 44];
+    let ((a, b, padded, out), _) = plan(size, &offsets);
+    let frame = u64::from(size.0) * u64::from(size.1) * 4;
+    let _ = padded;
+    (a + b) * 16 + out * 20 + 4 * frame + weight_bytes()
+}
+
+impl Network {
+    pub fn new(device: &wgpu::Device, passes: &Passes, size: (u32, u32)) -> Self {
+        let scale = rife::scale_for(size);
+        let padded = rife::padded(size, scale);
+        let ((a, b, _, out), planned) = plan(size, &passes.offsets);
+        let buffer = |label, vectors: u64| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: (vectors * 16).max(16),
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_DST
+                    | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            })
+        };
+        let mut params_bytes = vec![0_u8; planned.len() * PARAMS_STRIDE as usize];
+        let mut dispatches = Vec::new();
+        for (index, (pass, params, a_to_b, groups)) in planned.into_iter().enumerate() {
+            let words: [u32; 20] = [
+                params.in_size.0,
+                params.in_size.1,
+                params.out_size.0,
+                params.out_size.1,
+                params.in_groups,
+                params.out_groups,
+                params.weights,
+                params.bias,
+                size.0,
+                size.1,
+                padded.0,
+                padded.1,
+                params.down.to_bits(),
+                0.5_f32.to_bits(),
+                u32::from(params.first),
+                u32::from(params.residual),
+                MOST_ERROR.to_bits(),
+                (MOST_FLOW * size.0 as f32).to_bits(),
+                params.block,
+                scale,
+            ];
+            let at = index * PARAMS_STRIDE as usize;
+            for (word, value) in words.iter().enumerate() {
+                params_bytes[at + word * 4..at + word * 4 + 4]
+                    .copy_from_slice(&value.to_le_bytes());
+            }
+            dispatches.push(Dispatch {
+                pass,
+                params: index as u32,
+                a_to_b,
+                groups,
+            });
+        }
+        let params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ai smoothness params"),
+            size: params_bytes.len() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let picture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("ai smoothness picture"),
+            size: wgpu::Extent3d {
+                width: size.0.max(1),
+                height: size.1.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        Self {
+            params_bytes,
+            params,
+            written: None,
+            dispatches,
+            a: buffer("ai smoothness a", a),
+            b: buffer("ai smoothness b", b),
+            bout_flow: buffer("ai smoothness block flow", out),
+            bout_mask: buffer("ai smoothness block mask", out.div_ceil(4)),
+            stats: buffer("ai smoothness stats", 1),
+            picture_view: picture.create_view(&wgpu::TextureViewDescriptor::default()),
+            picture,
+            bound: None,
+            upto: usize::MAX,
+        }
+    }
+
+    /// Binds the two frames the next pictures are made between.
+    pub fn bind(
+        &mut self,
+        device: &wgpu::Device,
+        passes: &Passes,
+        (first, second): (&wgpu::TextureView, &wgpu::TextureView),
+    ) {
+        let group = |read: &wgpu::Buffer, write: &wgpu::Buffer| {
+            fn buffer(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
+                wgpu::BindGroupEntry {
+                    binding,
+                    resource: buffer.as_entire_binding(),
+                }
+            }
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("ai smoothness"),
+                layout: &passes.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: &self.params,
+                            offset: 0,
+                            size: wgpu::BufferSize::new(PARAMS_BYTES),
+                        }),
+                    },
+                    buffer(1, &passes.weights),
+                    buffer(2, read),
+                    buffer(3, write),
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(first),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::TextureView(second),
+                    },
+                    buffer(6, &self.bout_flow),
+                    buffer(7, &self.bout_mask),
+                    wgpu::BindGroupEntry {
+                        binding: 8,
+                        resource: wgpu::BindingResource::TextureView(&self.picture_view),
+                    },
+                    buffer(9, &self.stats),
+                ],
+            })
+        };
+        self.bound = Some([group(&self.a, &self.b), group(&self.b, &self.a)]);
+    }
+
+    /// The passes making the picture at `time` between the frames bound,
+    /// into [`Self::picture`].
+    pub fn record(
+        &mut self,
+        queue: &wgpu::Queue,
+        passes: &Passes,
+        encoder: &mut wgpu::CommandEncoder,
+        time: f32,
+    ) {
+        let Some([a_to_b, b_to_a]) = &self.bound else {
+            return;
+        };
+        if self.written != Some(time) {
+            for at in (0..self.params_bytes.len()).step_by(PARAMS_STRIDE as usize) {
+                self.params_bytes[at + 52..at + 56].copy_from_slice(&time.to_le_bytes());
+            }
+            queue.write_buffer(&self.params, 0, &self.params_bytes);
+            self.written = Some(time);
+        }
+        encoder.clear_buffer(&self.stats, 0, None);
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("ai smoothness"),
+            timestamp_writes: None,
+        });
+        for dispatch in self.dispatches.iter().take(self.upto) {
+            pass.set_pipeline(match dispatch.pass {
+                Pass::ConvS1 => &passes.conv_s1,
+                Pass::ConvS2 => &passes.conv_s2,
+                Pass::Deconv => &passes.deconv,
+                Pass::Prep => &passes.prep,
+                Pass::Blend => &passes.blend,
+                Pass::Choose => &passes.choose,
+            });
+            pass.set_bind_group(
+                0,
+                if dispatch.a_to_b { a_to_b } else { b_to_a },
+                &[dispatch.params * PARAMS_STRIDE as u32],
+            );
+            pass.dispatch_workgroups(dispatch.groups.0, dispatch.groups.1, dispatch.groups.2);
+        }
+    }
+
+    /// Tests: the last picture's measures, waited for: how far apart the
+    /// warped frames were on average (0 to 1), how far the flow moved a
+    /// pixel on average, and whether the real frame was shown instead.
+    #[cfg(test)]
+    pub fn measures(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> (f32, f32, bool) {
+        let read = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 16,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encoder.copy_buffer_to_buffer(&self.stats, 0, &read, 0, 16);
+        queue.submit([encoder.finish()]);
+        read.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("the GPU finishes");
+        let words: Vec<u32> = read
+            .slice(..)
+            .get_mapped_range()
+            .chunks_exact(4)
+            .map(|bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+            .collect();
+        let count = words[2].max(1) as f32;
+        (
+            words[0] as f32 / 256.0 / count,
+            words[1] as f32 / count,
+            words[3] == 1,
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The window's smoothed sources
+
+/// Set once the GPU can't run the passes, couldn't build them, or reported
+/// an error running them: from then on no source is smoothed.
+static UNAVAILABLE: AtomicBool = AtomicBool::new(false);
+
+/// The sizes found over [`BUDGET`] or [`MOST_BYTES`], shown unsmoothed.
+static REFUSED: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
+
+/// Whether frames of `size` are smoothed: while the GPU runs the passes,
+/// and they were found within their budget at that size (or haven't been
+/// timed there yet).
+pub fn smooths(size: (u32, u32)) -> bool {
+    !UNAVAILABLE.load(Ordering::Relaxed)
+        && !REFUSED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&size)
+}
+
+fn refuse(size: (u32, u32)) {
+    REFUSED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(size);
+}
+
+/// How many frames each source keeps on the GPU: the two a picture is
+/// made between, and the newest, come before its time.
+const KEPT_FRAMES: usize = 3;
+
+/// How long a source's frames stay once it's no longer drawn.
+const KEPT: Duration = Duration::from_secs(2);
+
+/// The passes, built on a thread of their own the first time a source is
+/// smoothed: Direct3D 12's compiler takes a while over them, and the
+/// window mustn't wait. Until they're built, each frame shows as it comes.
+enum Build {
+    Unasked,
+    Building(Mutex<mpsc::Receiver<Option<Passes>>>),
+    Ready(Passes),
+    Unavailable,
+}
+
+/// A smoothed source on the GPU: its newest frames, and the network over
+/// their size.
+struct Source {
+    size: (u32, u32),
+    frames: VecDeque<(Id, wgpu::Texture, wgpu::TextureView)>,
+    network: Option<Network>,
+    /// The frames the network has bound.
+    bound: Option<(Id, Id)>,
+    used: Instant,
+}
+
+/// AI Smoothness on the GPU for the window: its passes, each smoothed
+/// source's frames, and what a picture cost at each size.
+pub struct Smoother {
+    build: Build,
+    sources: HashMap<String, Source>,
+    costs: HashMap<(u32, u32), Duration>,
+}
+
+impl Default for Smoother {
+    fn default() -> Self {
+        Self {
+            build: Build::Unasked,
+            sources: HashMap::new(),
+            costs: HashMap::new(),
+        }
+    }
+}
+
+impl Smoother {
+    /// Puts into `target` (a texture of `size`, as the frames) what `show`
+    /// asks of the source `key`, whose newest frame is `newest`, its
+    /// pixels `pixels` (uploaded once): a frame, or the picture between
+    /// two. A picture whose frames aren't both on the GPU, or before the
+    /// passes are built, is the nearer frame. False when nothing was put.
+    #[allow(clippy::too_many_arguments, reason = "what a frame's drawn from")]
+    pub fn put(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        key: &str,
+        size: (u32, u32),
+        (newest, pixels): (Id, &[u8]),
+        show: Show,
+        target: &wgpu::Texture,
+    ) -> bool {
+        let length = size.0 as usize * size.1 as usize * 4;
+        if pixels.len() < length || size.0 == 0 || size.1 == 0 {
+            return false;
+        }
+        let source = self
+            .sources
+            .entry(key.to_owned())
+            .or_insert_with(|| Source {
+                size,
+                frames: VecDeque::new(),
+                network: None,
+                bound: None,
+                used: Instant::now(),
+            });
+        if source.size != size {
+            *source = Source {
+                size,
+                frames: VecDeque::new(),
+                network: None,
+                bound: None,
+                used: Instant::now(),
+            };
+        }
+        source.used = Instant::now();
+        if !source.frames.iter().any(|(id, ..)| *id == newest) {
+            // The oldest goes, unless it's one shown now.
+            let (texture, view) = if source.frames.len() >= KEPT_FRAMES {
+                let keep = match show {
+                    Show::Real(id) => [id, id],
+                    Show::Between { first, second, .. } => [first, second],
+                };
+                let at = source
+                    .frames
+                    .iter()
+                    .position(|(id, ..)| !keep.contains(id))
+                    .unwrap_or(0);
+                let (_, texture, view) = source.frames.remove(at).expect("a frame kept");
+                if source
+                    .bound
+                    .is_some_and(|(a, b)| !keep.contains(&a) || !keep.contains(&b))
+                {
+                    source.bound = None;
+                }
+                (texture, view)
+            } else {
+                let texture = frame_texture(device, size);
+                let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                (texture, view)
+            };
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &pixels[..length],
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(size.0 * 4),
+                    rows_per_image: Some(size.1),
+                },
+                wgpu::Extent3d {
+                    width: size.0,
+                    height: size.1,
+                    depth_or_array_layers: 1,
+                },
+            );
+            source.frames.push_back((newest, texture, view));
+        }
+        let at = |source: &Source, id: Id| source.frames.iter().position(|(kept, ..)| *kept == id);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("ai smoothness"),
+        });
+        let extent = wgpu::Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: 1,
+        };
+        let copy = |encoder: &mut wgpu::CommandEncoder, from: &wgpu::Texture| {
+            encoder.copy_texture_to_texture(from.as_image_copy(), target.as_image_copy(), extent);
+        };
+        let real = match show {
+            Show::Real(id) => Some(id),
+            Show::Between {
+                first,
+                second,
+                time,
+            } => {
+                let pair = at(source, first).zip(at(source, second));
+                let passes = match &self.build {
+                    Build::Ready(passes) => Some(passes),
+                    _ => None,
+                };
+                let ready = pair.is_some()
+                    && passes
+                        .is_some_and(|passes| within(&mut self.costs, device, queue, passes, size));
+                match (pair, passes) {
+                    (Some(_), Some(passes)) if ready => {
+                        let source = self.sources.get_mut(key).expect("the source just kept");
+                        let network = source
+                            .network
+                            .get_or_insert_with(|| Network::new(device, passes, size));
+                        if source.bound != Some((first, second)) {
+                            let view = |id: Id| {
+                                source
+                                    .frames
+                                    .iter()
+                                    .find(|(kept, ..)| *kept == id)
+                                    .map(|(_, _, view)| view)
+                                    .expect("both frames kept")
+                            };
+                            network.bind(device, passes, (view(first), view(second)));
+                            source.bound = Some((first, second));
+                        }
+                        network.record(queue, passes, &mut encoder, time);
+                        copy(&mut encoder, &network.picture);
+                        None
+                    }
+                    _ => Some(if time < 0.5 && pair.is_some() {
+                        first
+                    } else {
+                        second
+                    }),
+                }
+            }
+        };
+        let source = self.sources.get(key).expect("the source just kept");
+        if let Some(id) = real {
+            let Some(found) = at(source, id).or_else(|| at(source, newest)) else {
+                return false;
+            };
+            copy(&mut encoder, &source.frames[found].1);
+        }
+        queue.submit([encoder.finish()]);
+        true
+    }
+
+    /// Asks for the passes, the first time; takes them once built. Whether
+    /// smoothing goes on.
+    pub fn ask(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> bool {
+        if matches!(self.build, Build::Unasked) {
+            self.build = build(device, queue);
+        }
+        if let Build::Building(built) = &self.build {
+            let built = built
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .try_recv();
+            match built {
+                Ok(Some(passes)) => self.build = Build::Ready(passes),
+                Ok(None) | Err(mpsc::TryRecvError::Disconnected) => self.fail(None),
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        !matches!(self.build, Build::Unavailable)
+    }
+
+    /// Waits for the passes to be built: whether they were.
+    #[cfg(test)]
+    pub fn wait(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> bool {
+        self.ask(device, queue);
+        if let Build::Building(built) = &self.build {
+            let built = built
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .recv();
+            self.build = built
+                .ok()
+                .flatten()
+                .map_or(Build::Unavailable, Build::Ready);
+        }
+        matches!(self.build, Build::Ready(_))
+    }
+
+    /// The GPU reported an error smoothing: no source is smoothed from now
+    /// on, which the log tells.
+    pub fn fail(&mut self, error: Option<&wgpu::Error>) {
+        match error {
+            Some(error) => {
+                tracing::warn!(%error, "AI Smoothness: the GPU reported an error; video shown without it");
+            }
+            None => tracing::warn!(
+                "AI Smoothness: the GPU runs none of its passes; video shown without it"
+            ),
+        }
+        self.build = Build::Unavailable;
+        self.sources.clear();
+        UNAVAILABLE.store(true, Ordering::Relaxed);
+    }
+
+    /// Lets go of the frames of sources no longer drawn.
+    pub fn trim(&mut self) {
+        let now = Instant::now();
+        self.sources
+            .retain(|_, source| now.saturating_duration_since(source.used) < KEPT);
+    }
+
+    /// What a picture was timed at over frames of `size`.
+    #[cfg(test)]
+    pub fn cost(&self, size: (u32, u32)) -> Option<Duration> {
+        self.costs.get(&size).copied()
+    }
+}
+
+/// Whether pictures are made over frames of `size`: within [`MOST_BYTES`]
+/// and [`BUDGET`], timed the first time each size is asked for. The log
+/// says what each size cost, and those refused are shown unsmoothed.
+fn within(
+    costs: &mut HashMap<(u32, u32), Duration>,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    passes: &Passes,
+    size: (u32, u32),
+) -> bool {
+    if let Some(cost) = costs.get(&size) {
+        return *cost <= BUDGET;
+    }
+    let bytes = bytes_for(size);
+    let limits = device.limits();
+    let largest = plan(size, &passes.offsets).0;
+    let fits = bytes <= MOST_BYTES
+        && [largest.0, largest.1, largest.3]
+            .iter()
+            .all(|vectors| vectors * 16 <= u64::from(limits.max_storage_buffer_binding_size));
+    if !fits {
+        tracing::warn!(
+            ?size,
+            mb = bytes >> 20,
+            most_mb = MOST_BYTES >> 20,
+            "AI Smoothness: too much of the GPU's memory at this size; shown unsmoothed"
+        );
+        costs.insert(size, Duration::MAX);
+        refuse(size);
+        return false;
+    }
+    let cost = passes.cost(device, queue, size);
+    costs.insert(size, cost);
+    if cost <= BUDGET {
+        tracing::info!(
+            ?size,
+            ?cost,
+            mb = bytes >> 20,
+            "AI Smoothness: a picture's cost at this size"
+        );
+        true
+    } else {
+        tracing::warn!(
+            ?size,
+            ?cost,
+            budget = ?BUDGET,
+            "AI Smoothness: over its budget at this size; shown unsmoothed"
+        );
+        refuse(size);
+        false
+    }
+}
+
+fn build(device: &wgpu::Device, queue: &wgpu::Queue) -> Build {
+    let (send, built) = mpsc::channel();
+    let (device, queue) = (device.clone(), queue.clone());
+    let spawned = std::thread::Builder::new()
+        .name("ai smoothness passes".into())
+        .spawn(move || {
+            if send.send(Passes::new(&device, &queue)).is_err() {
+                tracing::debug!("AI Smoothness: its passes built after the window let go");
+            }
+        });
+    match spawned {
+        Ok(_) => Build::Building(Mutex::new(built)),
+        Err(error) => {
+            tracing::warn!(%error, "AI Smoothness: no thread to build its passes on");
+            Build::Unavailable
+        }
+    }
+}

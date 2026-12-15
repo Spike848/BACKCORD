@@ -454,6 +454,51 @@ that network out from then on, FSR's passes drawing instead; any other
 stops Upscale on the GPU for the run (`upscale::gpu::failed`), and video
 is drawn as it is without it. The log says which, with the error.
 
+AI Smoothness (Fluidità IA) is a third choice beside them in the same
+menus (AI Smoothness, AI Smoothness Camera, AI Smoothness Stream), off
+unless ticked, and with either Upscale or alone: kept by the video's key
+for the run (`Call::smoothed`; `person::choose_smooth`). It runs on the
+GPU only (greyed on the CPU renderer, "Requires the graphics card"). It
+makes pictures between a camera's or stream's frames so a source filmed
+at 20 or 30 a second moves at the screen's rate (the main display's, as
+Windows says it, else 60): RIFE v4.6 (`smooth::rife`, about 5.3 million
+weights in `smooth/rife_v4_6.bin`, written by `scripts/rife-weights`
+from rife-ncnn-vulkan's model; MIT, see THIRD_PARTY.md), its four flow
+blocks run as wgpu compute passes (`smooth/rife.wgsl`, `smooth::gpu`),
+no ONNX runtime. From 720p each block works at half the model's scale,
+from 1080p at a quarter, as RIFE's own players do for large frames.
+
+Each smoothed source's frames wait one for the next (`smooth::Pacer`):
+when a frame comes, the one before shows, then the pictures between them
+at even steps across the time they were filmed apart, then it, by when the
+next comes. A camera's frames are stamped by their RTP time
+(`picture::Stamp`, set by the decoding thread with
+`Feed::stamp_next`); a stream's by when the window takes them. The steps
+are the gap times the screen's rate, rounded: 20 to 60 shows two
+pictures each gap, 30 to 60 one, never more than three, none when the
+frames already come at the screen's rate. Video shows one frame later
+(the log says by how much, once per source); sound isn't delayed. A frame
+that comes 1.7 times the usual gap late or more (one went missing), more
+than 200 ms after the last, out of order, at a new size, or first from a
+camera's new decoder (a keyframe after a loss) shows at once, nothing
+made before it. Each picture's two warped frames are compared: far apart
+on average (a cut) or moved far (more than an eighth of the width on
+average), the nearer real frame shows instead.
+
+The frames go up to the GPU once each, three kept by source; the picture
+or frame shown is copied into the source's texture, then drawn as
+Upscale's are (deblocked and grown with Upscale, through AI Upscale's
+network with AI Upscale), or with neither drawn as it is: smoothed at
+the frames' size, upscaled after. The first time frames come at a size
+the network is timed over a picture, waited for: past 6 ms
+(`smooth::gpu::BUDGET`) or 256 MB of the GPU's memory (`MOST_BYTES`),
+frames of that size show unsmoothed, and the log says so. Its passes are
+built the first time a source is smoothed, on a thread of their own, the
+frames showing as they come meanwhile; an error the GPU reports in them
+is caught and stops AI Smoothness for the run, the log saying why. On
+the RTX 4080 SUPER a picture costs 3.7 ms at 720p and 3.9 ms at 1080p
+on Direct3D 12 (3.2 and 3.5 ms on Vulkan), with 59 and 65 MB.
+
 ## Clips
 
 Clips, as Discord's, keep the last seconds of a stream and save them on

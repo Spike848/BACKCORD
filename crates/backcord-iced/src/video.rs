@@ -37,7 +37,7 @@ use std::{
 
 use backcord_core::{
     frames::Frames,
-    picture::{self, Feed, FrameBuffer},
+    picture::{self, Feed, FrameBuffer, Stamp},
 };
 use iced::futures::{Stream, future, stream};
 use iced::{
@@ -346,6 +346,8 @@ struct Newest {
     size: (u32, u32),
     /// When its first frame came, which fades in from then.
     first: std::time::Instant,
+    /// When it was filmed, as its source said, for AI Smoothness.
+    stamp: Option<Stamp>,
     /// How far the wheel zoomed it: 1 is the whole picture in its tile.
     level: f32,
     /// The picture's shift from the tile's middle, in app units.
@@ -381,6 +383,9 @@ struct Fresh {
     /// For a worker's frame, how far into a message's video it is, in
     /// milliseconds (0 for a stream's).
     time: Option<u64>,
+    /// When it was filmed: as a camera's decoder said, else as it was
+    /// taken in.
+    stamp: Option<Stamp>,
 }
 
 /// What new frames ask of the window.
@@ -420,6 +425,7 @@ impl Shared {
             handle: Handle::from_rgba(size.0, size.1, pixels),
             size,
             time: None,
+            stamp: None,
         }]);
     }
 
@@ -430,6 +436,15 @@ impl Shared {
             .expect("video frames")
             .get(key)
             .map(|newest| (newest.handle.clone(), newest.size))
+    }
+
+    /// A source's newest frame, its size, and when it was filmed.
+    fn stamped(&self, key: &str) -> Option<(Handle, (u32, u32), Option<Stamp>)> {
+        self.newest
+            .lock()
+            .expect("video frames")
+            .get(key)
+            .map(|newest| (newest.handle.clone(), newest.size, newest.stamp))
     }
 
     /// When a source's first frame came, while it has one.
@@ -499,7 +514,8 @@ impl Shared {
             // Its zoom and when it first came stay with it.
             let first = match newest.get_mut(&fresh.key) {
                 Some(newest) => {
-                    (newest.handle, newest.size) = (fresh.handle, fresh.size);
+                    (newest.handle, newest.size, newest.stamp) =
+                        (fresh.handle, fresh.size, fresh.stamp);
                     false
                 }
                 None => {
@@ -509,6 +525,7 @@ impl Shared {
                             handle: fresh.handle,
                             size: fresh.size,
                             first: std::time::Instant::now(),
+                            stamp: fresh.stamp,
                             level: 1.0,
                             pan: (0.0, 0.0),
                         },
@@ -540,16 +557,17 @@ impl Shared {
         let sources = self.sources.lock().expect("video sources");
         let mut found = Vec::new();
         for (key, feed) in &sources.feeds {
-            let taken = feed.take(|buffer| {
+            let taken = feed.take_stamped(|buffer, stamp| {
                 let frame = (buffer as &dyn Any).downcast_ref::<Frame>()?;
-                Some((frame.handle(), frame.size))
+                Some((frame.handle(), frame.size, stamp))
             });
-            if let Some(Some((handle, size))) = taken {
+            if let Some(Some((handle, size, stamp))) = taken {
                 found.push(Fresh {
                     key: key.clone(),
                     handle,
                     size,
                     time: None,
+                    stamp: Some(stamp),
                 });
             }
         }
@@ -580,6 +598,10 @@ impl Shared {
                     handle,
                     size,
                     time: Some(time),
+                    stamp: Some(Stamp {
+                        filmed: std::time::Instant::now(),
+                        restart: false,
+                    }),
                 });
             }
         }
@@ -649,6 +671,9 @@ pub struct Video {
     /// Upscale or AI Upscale: drawn sharper, and larger than it was made
     /// with more detail than a stretch ([`crate::upscale`]).
     upscale: Option<crate::upscale::Kind>,
+    /// AI Smoothness: pictures made between its frames, shown at the
+    /// screen's rate ([`crate::smooth`]).
+    smooth: bool,
     /// The tile has its speaking ring and glow: its corners are cut by
     /// drawing nothing past them, not by painting what's behind over them,
     /// which would cover the glow.
@@ -674,6 +699,7 @@ impl Video {
             scale: 1.0,
             fade: None,
             upscale: None,
+            smooth: false,
             ringed: false,
             crop: None,
             pan: true,
@@ -704,6 +730,32 @@ impl Video {
     pub fn upscale(mut self, upscale: Option<crate::upscale::Kind>) -> Self {
         self.upscale = upscale;
         self
+    }
+
+    /// AI Smoothness, as chosen in its menu; see the field.
+    pub fn smooth(mut self, smooth: bool) -> Self {
+        self.smooth = smooth;
+        self
+    }
+
+    /// Whether frames of `size` are smoothed as they're drawn: on the GPU,
+    /// while its passes run there and within their budget at that size.
+    fn smoothing(&self, size: (u32, u32)) -> bool {
+        self.smooth
+            && crate::renderer::gpu()
+            && !crate::upscale::gpu::failed()
+            && crate::smooth::gpu::smooths(size)
+    }
+
+    /// What of the source shows at `now` while it's smoothed, its newest
+    /// frame taken in: a frame, or a picture between two.
+    fn smoothed(&self, now: std::time::Instant) -> Option<crate::smooth::Show> {
+        let (handle, size, stamp) = self.shared.stamped(&self.key)?;
+        let raster::Handle::Rgba { id, .. } = handle else {
+            return None;
+        };
+        self.smoothing(size)
+            .then(|| crate::smooth::shown(&self.key, id, size, stamp, now))
     }
 
     /// Its first picture fades in over `ground`, as a camera's does over
@@ -871,6 +923,13 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         {
             shell.request_redraw();
         }
+        // Smoothed: drawn again as each picture between its frames is due.
+        if let iced::Event::Window(iced::window::Event::RedrawRequested(now)) = event
+            && self.smoothed(*now).is_some()
+            && let Some(next) = crate::smooth::next_change(&self.key, *now)
+        {
+            shell.request_redraw_at(next);
+        }
         match event {
             iced::Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
                 let Some(at) = cursor.position_over(tile) else {
@@ -964,7 +1023,7 @@ impl<M> Widget<M, Theme, Renderer> for Video {
             )
         });
         self.shared
-            .show_at(&self.key, shown, self.upscale.is_none());
+            .show_at(&self.key, shown, self.upscale.is_none() && !self.smooth);
         // What of the tile shows: a card or a scrolled list around it may
         // cut it, and nothing it draws, the black bars included, goes past.
         let Some(shown) = tile.intersection(viewport) else {
@@ -1158,7 +1217,10 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         // network first), on a layer of its
         // own cut at what shows, and round at the tile's corners by the
         // shader where the tile glows.
-        if let Some(kind) = self.upscale
+        // Smoothed, its frames and the pictures between them go the same
+        // way, upscaled or drawn as they are.
+        let smoothed = self.smoothed(now);
+        if (self.upscale.is_some() || smoothed.is_some())
             && crate::renderer::gpu()
             && !crate::upscale::gpu::failed()
             && let Some(frame) = crate::upscale::gpu::Upscaled::new(
@@ -1168,9 +1230,10 @@ impl<M> Widget<M, Theme, Renderer> for Video {
                 picture,
                 round.map_or((picture, 0.0), |radius| (tile, radius)),
                 opacity,
-                kind == crate::upscale::Kind::Ai,
+                self.upscale == Some(crate::upscale::Kind::Ai),
             )
         {
+            let frame = frame.upscaled(self.upscale.is_some()).smoothed(smoothed);
             use iced_wgpu::primitive::Renderer as _;
             renderer.start_layer(clip);
             renderer.draw_primitive(clip, frame);
@@ -1356,6 +1419,7 @@ mod frame_tests {
             handle: Handle::from_rgba(1, 1, vec![0; 4]),
             size: (1, 1),
             time,
+            stamp: None,
         }
     }
 
@@ -1373,6 +1437,7 @@ mod frame_tests {
             handle: Handle::from_rgba(wide, tall, white),
             size: (wide, tall),
             time: None,
+            stamp: None,
         }]);
         let video = Video::new(&shared, "bob", Color::BLACK).corners(12, 0x00_ff_00);
         let tile: Element<'_, crate::app::Message> = Element::from(video);

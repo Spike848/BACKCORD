@@ -58,7 +58,7 @@ fn now<T>(future: impl std::future::Future<Output = T>) -> Option<T> {
 /// Runs `make` with the device's errors caught in error scopes of this
 /// thread, rather than told to its handler for errors no one caught: what
 /// it made, and the first error the GPU reported meanwhile.
-pub(super) fn caught<T>(
+pub(crate) fn caught<T>(
     device: &wgpu::Device,
     make: impl FnOnce() -> T,
 ) -> (T, Option<wgpu::Error>) {
@@ -96,9 +96,14 @@ pub struct Upscaled {
     opacity: f32,
     /// RCAS's, 0 to 1: the Sharpness slider's as it's made.
     pub(super) sharpness: f32,
-    /// AI Upscale asked for, and its strength, 0 to 1.
+    /// Upscaled (else drawn as it comes, only smoothed), and by AI
+    /// Upscale where `ai`, its strength 0 to 1.
+    upscale: bool,
     ai: bool,
     pub(super) strength: f32,
+    /// AI Smoothness: what of the source shows now, a frame or a
+    /// picture between two ([`crate::smooth`]).
+    smooth: Option<crate::smooth::Show>,
     /// The picture's size in the window's pixels, as `prepare` found it:
     /// its textures' key.
     target: OnceLock<(u32, u32)>,
@@ -140,10 +145,25 @@ impl Upscaled {
             radius,
             opacity,
             sharpness: super::amount(),
+            upscale: true,
             ai,
             strength: f32::from(ai::strength()) / 100.0,
+            smooth: None,
             target: OnceLock::new(),
         })
+    }
+
+    /// Upscaled, or only drawn as it comes (for AI Smoothness alone).
+    pub fn upscaled(mut self, upscale: bool) -> Self {
+        self.upscale = upscale;
+        self.ai &= upscale;
+        self
+    }
+
+    /// Smoothed by AI Smoothness, showing `show`.
+    pub fn smoothed(mut self, show: Option<crate::smooth::Show>) -> Self {
+        self.smooth = show;
+        self
     }
 }
 
@@ -184,7 +204,9 @@ impl shader::Primitive for Upscaled {
             return;
         };
         pipeline.slots.retain(|(key, _), _| *key != self.key);
-        if self.ai && pipeline.networks().is_some() {
+        if self.smooth.is_some() && pipeline.smoother.ask(device, queue) {
+            pipeline.smoother.fail(Some(&error));
+        } else if self.ai && pipeline.networks().is_some() {
             tracing::warn!(%error, "AI Upscale: the GPU reported an error; Upscale instead");
             pipeline.ai = Networks::Unavailable;
         } else {
@@ -201,7 +223,7 @@ impl shader::Primitive for Upscaled {
         else {
             return true;
         };
-        if slot.frame.is_none() {
+        if slot.shows.is_none() {
             return true;
         }
         pass.set_pipeline(&pipeline.present);
@@ -244,15 +266,21 @@ impl Upscaled {
         self.target.get_or_init(|| target);
         let grows = target.0 > self.size.0 || target.1 > self.size.1;
         let ai = self.ai && grows && pipeline.ai_runs(device, queue, self.size);
-        let passes = chain(self.size, target, true, ai);
-        super::log_chain(passes, true);
-        let big = easu_size(target, pipeline.most);
-        let doubled = passes
-            .contains(&Pass::Cnn)
-            .then_some((self.size.0 * 2, self.size.1 * 2));
-        let grown = (passes.contains(&Pass::Easu)
-            && (doubled.is_some() || big.0 > self.size.0 || big.1 > self.size.1))
-            .then_some(big);
+        let (big, doubled, grown) = if self.upscale {
+            let passes = chain(self.size, target, true, ai);
+            super::log_chain(passes, true);
+            let big = easu_size(target, pipeline.most);
+            let doubled = passes
+                .contains(&Pass::Cnn)
+                .then_some((self.size.0 * 2, self.size.1 * 2));
+            let grown = (passes.contains(&Pass::Easu)
+                && (doubled.is_some() || big.0 > self.size.0 || big.1 > self.size.1))
+                .then_some(big);
+            (big, doubled, grown)
+        } else {
+            // Drawn as it comes: RCAS at no sharpness is a plain stretch.
+            (self.size, None, None)
+        };
         let key = (self.key.clone(), target);
         let fits = pipeline.slots.get(&key).is_some_and(|slot| {
             slot.from == self.size && slot.grown == grown && slot.doubled == doubled
@@ -268,13 +296,33 @@ impl Upscaled {
             let slot = Slot::new(device, pipeline, self.size, doubled, grown);
             pipeline.slots.insert(key.clone(), slot);
         }
-        let Some(slot) = pipeline.slots.get_mut(&key) else {
+        let smooth = self.smooth.filter(|_| pipeline.smoother.ask(device, queue));
+        let Pipeline {
+            slots, smoother, ..
+        } = pipeline;
+        let Some(slot) = slots.get_mut(&key) else {
             return;
         };
         slot.used = Instant::now();
         let (width, height) = self.size;
         let length = width as usize * height as usize * 4;
-        if slot.frame != Some(self.frame) && self.pixels.len() >= length {
+        // Smoothed: the frame or picture shown now, from the source's own.
+        let shows = smooth.unwrap_or(crate::smooth::Show::Real(self.frame));
+        if let Some(show) = smooth
+            && slot.shows != Some(show)
+            && smoother.put(
+                device,
+                queue,
+                &self.key,
+                self.size,
+                (self.frame, &self.pixels),
+                show,
+                &slot.source,
+            )
+        {
+            slot.shows = Some(show);
+            slot.made = false;
+        } else if slot.shows != Some(shows) && self.pixels.len() >= length {
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture: &slot.source,
@@ -294,7 +342,7 @@ impl Upscaled {
                     depth_or_array_layers: 1,
                 },
             );
-            slot.frame = Some(self.frame);
+            slot.shows = Some(crate::smooth::Show::Real(self.frame));
             slot.made = false;
         }
         if let Some(network) = slot
@@ -318,7 +366,7 @@ impl Upscaled {
             self.tile.height * scale,
             self.radius * scale,
             self.opacity,
-            self.sharpness,
+            if self.upscale { self.sharpness } else { 0.0 },
             f32::from(u8::from(grown.is_some() || doubled.is_some())),
             big.0 as f32,
             big.1 as f32,
@@ -386,8 +434,9 @@ struct Slot {
     grown: Option<(u32, u32)>,
     /// The AI Strength its network's picture was last made at.
     strength: f32,
-    /// The frame in `source`, and whether `passes` have made it.
-    frame: Option<raster::Id>,
+    /// The frame in `source` (or AI Smoothness's picture), and whether
+    /// `passes` have made it.
+    shows: Option<crate::smooth::Show>,
     made: bool,
     source: wgpu::Texture,
     uniforms: wgpu::Buffer,
@@ -492,7 +541,7 @@ impl Slot {
             doubled,
             grown,
             strength: f32::from(ai::DEFAULT_STRENGTH) / 100.0,
-            frame: None,
+            shows: None,
             made: false,
             source,
             uniforms,
@@ -558,6 +607,8 @@ pub struct Pipeline {
     /// what it cost the GPU over a frame of each size it was asked for.
     ai: Networks,
     costs: HashMap<(u32, u32), std::time::Duration>,
+    /// AI Smoothness's passes and its sources' frames.
+    smoother: crate::smooth::gpu::Smoother,
     /// Tests: the next frame's passes report an error.
     #[cfg(test)]
     spoiled: bool,
@@ -652,6 +703,12 @@ impl Pipeline {
                 .map_or(Networks::Unavailable, Networks::Ready);
         }
         matches!(self.ai, Networks::Ready(_))
+    }
+
+    /// AI Smoothness's, for tests.
+    #[cfg(test)]
+    pub fn smoother(&mut self) -> &mut crate::smooth::gpu::Smoother {
+        &mut self.smoother
     }
 
     /// Has the next frame's passes report an error, as a GPU might.
@@ -757,6 +814,7 @@ impl shader::Pipeline for Pipeline {
             slots: HashMap::new(),
             ai: Networks::Unasked,
             costs: HashMap::new(),
+            smoother: crate::smooth::gpu::Smoother::default(),
             #[cfg(test)]
             spoiled: false,
         }
@@ -766,6 +824,7 @@ impl shader::Pipeline for Pipeline {
         let now = Instant::now();
         self.slots
             .retain(|_, slot| now.saturating_duration_since(slot.used) < KEPT);
+        self.smoother.trim();
     }
 }
 

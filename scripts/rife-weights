@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Writes AI Smoothness's weights, `crates/backcord-iced/src/smooth/rife_v4_6.bin`,
+from RIFE v4.6 (Practical-RIFE, https://github.com/hzwer/Practical-RIFE, MIT
+licence, code and trained models) as rife-ncnn-vulkan ships it
+(https://github.com/nihui/rife-ncnn-vulkan, MIT, `models/rife-v4.6`):
+
+    scripts/rife-weights path/to/rife-v4.6/flownet.param path/to/rife-v4.6/flownet.bin
+
+The file is the network's 44 layers in order, four flow blocks of: two
+stride 2 convolutions, eight residual convolutions, a 4 by 4 stride 2
+transposed convolution to 24 channels; each layer its weights (output,
+input, row, column) as little-endian f16s, as ncnn keeps them, then its bias
+as little-endian f32s. `smooth::rife` reads it. It reads ncnn's files with
+no library, and checks the graph is the one the shaders run: the layers'
+shapes and activations, the blocks' scales (1/8, 1/4, 1/2, 1), eight warps."""
+
+import struct
+import sys
+from pathlib import Path
+
+OUT = Path(__file__).resolve().parent.parent / 'crates/backcord-iced/src/smooth/rife_v4_6.bin'
+FP16 = 0x01306B47
+WIDTHS = [192, 128, 96, 64]
+INPUTS = [7, 12, 12, 12]
+
+
+def expected():
+    """Each layer: (type, outputs, inputs, kernel, stride, activation)."""
+    layers = []
+    for width, inputs in zip(WIDTHS, INPUTS):
+        layers.append(('Convolution', width // 2, inputs, 3, 2, 2))
+        layers.append(('Convolution', width, width // 2, 3, 2, 2))
+        layers += [('Convolution', width, width, 3, 1, 0)] * 8
+        layers.append(('Deconvolution', 24, width, 4, 2, 0))
+    return layers
+
+
+def parse(param):
+    lines = param.read_text().split('\n')
+    if lines[0].strip() != '7767517':
+        raise ValueError('not an ncnn param file')
+    layers = []
+    for line in lines[2:]:
+        parts = line.split()
+        if not parts:
+            continue
+        kind, name = parts[0], parts[1]
+        inputs, outputs = int(parts[2]), int(parts[3])
+        values = {}
+        for item in parts[4 + inputs + outputs:]:
+            key, value = item.split('=', 1)
+            values[int(key)] = value
+        layers.append((kind, name, values))
+    return layers
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    layers = parse(Path(sys.argv[1]))
+    data = Path(sys.argv[2]).read_bytes()
+    weighted = [layer for layer in layers if layer[0] in ('Convolution', 'Deconvolution')]
+    wanted = expected()
+    if len(weighted) != len(wanted):
+        sys.exit(f'{len(weighted)} weighted layers, not {len(wanted)}')
+    interps = [float(values.get(1, '1')) for kind, _, values in layers if kind == 'Interp']
+    if interps != [0.125, 8.0, 0.25, 0.25, 4.0, 0.5, 0.5, 2.0]:
+        sys.exit(f'scales {interps}')
+    if sum(1 for kind, _, _ in layers if kind == 'rife.Warp') != 8:
+        sys.exit('not eight warps')
+    shuffles = [values.get(0) for kind, _, values in layers if kind == 'PixelShuffle']
+    if shuffles != ['2'] * 4:
+        sys.exit(f'pixel shuffles {shuffles}')
+    at, out = 0, bytearray()
+    for (kind, name, values), (want, outputs, inputs, kernel, stride, act) in zip(weighted, wanted):
+        size = outputs * inputs * kernel * kernel
+        got = (kind, int(values[0]), int(values[6]), int(values.get(1, 0)),
+               int(values.get(3, 1)), int(values.get(9, 0)))
+        if got != (want, outputs, size, kernel, stride, act) or values.get(5) != '1':
+            sys.exit(f'{name}: {got}, wanted {(want, outputs, size, kernel, stride, act)}')
+        if act == 2 and values.get(-23310) != '1,2.000000e-01':
+            sys.exit(f'{name}: leaky slope {values.get(-23310)}')
+        if kind == 'Convolution' and values.get(4) != '1':
+            sys.exit(f'{name}: padding {values.get(4)}')
+        (flag,) = struct.unpack_from('<I', data, at)
+        at += 4
+        if flag != FP16:
+            sys.exit(f'{name}: weights not f16 ({flag:#x})')
+        out += data[at:at + size * 2]
+        at += (size * 2 + 3) // 4 * 4
+        out += data[at:at + outputs * 4]
+        at += outputs * 4
+    if at != len(data):
+        sys.exit(f'{len(data) - at} bytes left over')
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    OUT.write_bytes(out)
+    print(f'{OUT}: {len(weighted)} layers, {len(out)} bytes')
+
+
+if __name__ == '__main__':
+    main()

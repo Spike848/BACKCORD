@@ -187,6 +187,10 @@ impl backcord_iced::Desktop for Shell {
         crate::sysplus_awake::set(wanted);
     }
 
+    fn display_rate(&self) -> Option<u32> {
+        display_rate()
+    }
+
     fn notifier(&self, root: &Path, tell: Tell) -> Option<Box<dyn backcord_iced::Notifier>> {
         let notifier = crate::notify::Notifier::start(
             Arc::new(move |click| {
@@ -533,6 +537,26 @@ impl backcord_iced::Desktop for Shell {
             false
         }
     }
+}
+
+/// The main display's refresh rate, as Windows has it set.
+#[cfg(windows)]
+fn display_rate() -> Option<u32> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW,
+    };
+    // SAFETY: a zeroed DEVMODEW, its size set, is what the call fills.
+    let mut mode: DEVMODEW = unsafe { std::mem::zeroed() };
+    mode.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+    // SAFETY: no device name means the main display; `mode` lives
+    // through the call.
+    let found = unsafe { EnumDisplaySettingsW(std::ptr::null(), ENUM_CURRENT_SETTINGS, &mut mode) };
+    (found != 0).then_some(mode.dmDisplayFrequency)
+}
+
+#[cfg(not(windows))]
+fn display_rate() -> Option<u32> {
+    None
 }
 
 /// The window's Win32 handle.

@@ -1,7 +1,8 @@
 //! Upscale's Sharpness slider and AI Upscale's strength: followed as
 //! they're dragged, kept once let go, and played again by a new window.
 //! Upscale and AI Upscale: one at a time, greyed on the CPU, and their rows
-//! fit their menus in Italian.
+//! fit their menus in Italian. AI Smoothness: off by default, with either
+//! Upscale or alone, kept for the run, greyed on the CPU, and fitting too.
 
 use super::preview;
 use crate::call::Event;
@@ -175,7 +176,73 @@ fn the_upscale_rows_fit_their_menus_in_italian() {
             crate::menus::FIELD_WIDTH
         );
     }
+    for smooth in [
+        "AI Smoothness",
+        "AI Smoothness Camera",
+        "AI Smoothness Stream",
+    ] {
+        let rows = [MenuRow {
+            check: crate::controls::Check::Box(true),
+            disabled: true,
+            subtitle: Some(italian("Requires the graphics card").into()),
+            ..MenuRow::plain(MenuAct::Smooth, italian(smooth))
+        }];
+        let width = crate::menus::fit(&rows, false);
+        assert!(
+            width <= crate::menus::FIELD_WIDTH,
+            "{}: {width} past the menu's {}",
+            italian(smooth),
+            crate::menus::FIELD_WIDTH
+        );
+    }
     for slider in ["Sharpness", "AI Strength"] {
         assert!(italian(slider).chars().count() <= 16, "{slider}'s label");
     }
+}
+
+#[test]
+fn ai_smoothness_goes_with_either_upscale_and_is_kept_for_the_run() {
+    use crate::{
+        call::popups::person::{choose_smooth, choose_upscale, smooth_row},
+        controls::Check,
+        upscale::Kind,
+    };
+    let (mut app, _folder) = preview();
+    let (video, other) = ("stream:1", "2");
+    let row = smooth_row(&app, video, "AI Smoothness");
+    assert_eq!(row.check, Check::Box(false), "off by default");
+    app.win.menu = Some(crate::menus::Menu::new(iced::Point::ORIGIN, vec![row]));
+    choose_smooth(&mut app, video, None);
+    assert!(app.call.smoothed.contains(video));
+    let ticked = app.win.menu.as_ref().map(|menu| menu.rows[0].check);
+    assert_eq!(ticked, Some(Check::Box(true)), "the open menu follows");
+    // With Upscale, then AI Upscale: both stay.
+    choose_upscale(&mut app, video, Kind::Plain, Some(true));
+    assert!(app.call.smoothed.contains(video));
+    choose_upscale(&mut app, video, Kind::Ai, Some(true));
+    assert!(app.call.smoothed.contains(video));
+    assert_eq!(app.call.upscaled.get(video), Some(&Kind::Ai));
+    // Upscale off leaves it on.
+    choose_upscale(&mut app, video, Kind::Ai, Some(false));
+    assert!(app.call.smoothed.contains(video));
+    // Another video's is its own; a menu opened again shows each.
+    assert_eq!(
+        smooth_row(&app, other, "AI Smoothness").check,
+        Check::Box(false)
+    );
+    assert_eq!(
+        smooth_row(&app, video, "AI Smoothness").check,
+        Check::Box(true)
+    );
+    choose_smooth(&mut app, video, Some(false));
+    assert!(!app.call.smoothed.contains(video));
+}
+
+#[test]
+fn ai_smoothness_is_greyed_on_the_cpu_with_why() {
+    let (app, _folder) = preview();
+    assert!(!crate::renderer::gpu());
+    let row = crate::call::popups::person::smooth_row(&app, "1", "AI Smoothness Camera");
+    assert!(row.disabled);
+    assert_eq!(row.subtitle.as_deref(), Some("Requires the graphics card"));
 }

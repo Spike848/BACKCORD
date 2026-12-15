@@ -6231,6 +6231,9 @@ AI Upscale	Upscale IA
 AI Upscale Camera	Upscale IA videocamera
 AI Upscale Stream	Upscale IA stream
 AI Strength	Intensità IA
+AI Smoothness	Fluidità IA
+AI Smoothness Camera	Fluidità IA videocamera
+AI Smoothness Stream	Fluidità IA stream
 Requires the graphics card	Richiede la scheda video
 Pop Out Stream	Apri lo stream in una finestra
 Pop Out User	Apri l'utente in una finestra

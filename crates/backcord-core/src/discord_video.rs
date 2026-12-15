@@ -26,7 +26,7 @@ use crate::{
     camera::{self, Camera},
     decode::Decoder,
     encode::{CLOCK, Colours, Effort, EncodeLoad, Encoder, camera_on_gpu},
-    picture::{Feed, I420, Turn},
+    picture::{Feed, I420, Stamp, Turn},
     voice::CameraQuality,
 };
 
@@ -562,6 +562,9 @@ fn decode(
     // Each camera's pacing, and the frames waiting for their time.
     let mut pacing: HashMap<u64, Playout> = HashMap::new();
     let mut waiting: Vec<(Instant, VideoFrame)> = Vec::new();
+    // Each camera's last frame shown: its RTP time, and when it was
+    // filmed, which its next is stamped from.
+    let mut filmed: HashMap<u64, (u32, Instant)> = HashMap::new();
     loop {
         if reported.elapsed() >= REPORT_EVERY {
             reported = Instant::now();
@@ -599,6 +602,7 @@ fn decode(
             last_shown.retain(|user, _| decoders.contains_key(user));
             sizes.retain(|user, _| decoders.contains_key(user));
             pacing.retain(|user, _| decoders.contains_key(user));
+            filmed.retain(|user, _| decoders.contains_key(user));
         }
         // The next frame whose time has come; until then, more arrive.
         let Some(frame) = take_due(&mut waiting, Instant::now()) else {
@@ -653,6 +657,8 @@ fn decode(
                     Ok(decoder) => {
                         let sink = Box::new(feed.coloured_sink());
                         decoders.insert(frame.user, (decoder, feed, sink));
+                        // Its pictures start over from this keyframe.
+                        filmed.remove(&frame.user);
                     }
                     Err(error) => {
                         tracing::warn!(%error, "could not decode a camera");
@@ -660,7 +666,7 @@ fn decode(
                     }
                 }
             }
-            let Some((decoder, _, sink)) = decoders.get_mut(&frame.user) else {
+            let Some((decoder, stamped, sink)) = decoders.get_mut(&frame.user) else {
                 continue;
             };
             // A phone films on its side, and says how to turn it.
@@ -706,6 +712,13 @@ fn decode(
                     if !early {
                         last_shown.insert(frame.user, Instant::now());
                         count[3] += 1;
+                        let stamp = stamp_of(
+                            filmed.get(&frame.user).copied(),
+                            frame.timestamp,
+                            frame.whole,
+                        );
+                        filmed.insert(frame.user, (frame.timestamp, stamp.filmed));
+                        stamped.stamp_next(stamp);
                         sink(&picture.i420(), turn, colours);
                         crate::video_in::camera_shown(&frame.user.to_string());
                     }
@@ -829,6 +842,34 @@ fn take_due(waiting: &mut Vec<(Instant, VideoFrame)>, now: Instant) -> Option<Vi
     (*due <= now || waiting.len() > MOST_WAITING).then(|| waiting.remove(at).1)
 }
 
+/// When a camera's frame of RTP time `timestamp`, whole at `whole`, was
+/// filmed, from the frame shown before it (its RTP time, and when it was
+/// filmed): that much later by RTP time. The first after a new decoder, or
+/// past a jump of more than a second, starts over from when it was whole.
+fn stamp_of(last: Option<(u32, Instant)>, timestamp: u32, whole: Instant) -> Stamp {
+    let restart = Stamp {
+        filmed: whole,
+        restart: true,
+    };
+    let Some((was, at)) = last else {
+        return restart;
+    };
+    let ticks = i64::from(timestamp.wrapping_sub(was) as i32);
+    if ticks.unsigned_abs() > CLOCK {
+        return restart;
+    }
+    let apart = Duration::from_micros(ticks.unsigned_abs() * 1_000_000 / CLOCK);
+    let filmed = if ticks >= 0 {
+        at + apart
+    } else {
+        at.checked_sub(apart).unwrap_or(at)
+    };
+    Stamp {
+        filmed,
+        restart: false,
+    }
+}
+
 /// The size `user`'s tile shows at, for the log.
 fn feed_size(feeds: &Mutex<HashMap<u64, Feed>>, user: u64) -> Option<(u32, u32)> {
     lock(feeds).get(&user).and_then(Feed::shown_at)
@@ -879,6 +920,27 @@ mod tests {
 
     /// On a steady connection nothing waits, and after a pause the pace
     /// starts over from the frame that came.
+    #[test]
+    fn a_cameras_frames_are_stamped_by_their_rtp_time() {
+        let whole = Instant::now();
+        let first = stamp_of(None, 1000, whole);
+        assert!(first.restart, "a decoder's first frame starts over");
+        // 50 ms later by RTP time (90 kHz), whenever it came.
+        let next = stamp_of(
+            Some((1000, whole)),
+            1000 + 4500,
+            whole + Duration::from_millis(5),
+        );
+        assert!(!next.restart);
+        assert_eq!(next.filmed, whole + Duration::from_millis(50));
+        // Across the RTP time's wrap.
+        let wrapped = stamp_of(Some((u32::MAX - 899, whole)), 2700, whole);
+        assert_eq!(wrapped.filmed, whole + Duration::from_millis(40));
+        // A jump of more than a second starts over.
+        let jumped = stamp_of(Some((0, whole)), 2 * CLOCK as u32, whole);
+        assert!(jumped.restart);
+    }
+
     #[test]
     fn a_steady_camera_waits_for_nothing_and_a_pause_starts_over() {
         let start = Instant::now();

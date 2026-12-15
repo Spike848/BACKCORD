@@ -188,6 +188,8 @@ pub enum MenuAct {
     Upscale,
     /// A camera's or stream's AI Upscale, by its video's key.
     AiUpscale,
+    /// A camera's or stream's AI Smoothness, by its video's key.
+    Smooth,
     /// A camera or stream popped out into a window of its own, by its
     /// video's key.
     PopOut,
@@ -1461,6 +1463,10 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             crate::call::popups::person::choose_upscale(app, &row.key, kind, ticked);
             focus
         }
+        MenuAct::Smooth => {
+            crate::call::popups::person::choose_smooth(app, &row.key, ticked);
+            focus
+        }
         act => {
             let item = menu.item.clone().unwrap_or_default();
             self::act(app, act, item, menu.at, menu.place)
@@ -1862,6 +1868,7 @@ pub fn act(
         | MenuAct::MuteStream
         | MenuAct::Upscale
         | MenuAct::AiUpscale
+        | MenuAct::Smooth
         | MenuAct::Grid
         | MenuAct::PopOut
         | MenuAct::VerifyEncryption

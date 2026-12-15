@@ -121,6 +121,42 @@ pub(crate) fn upscale_rows(
     ]
 }
 
+/// A camera's or stream's AI Smoothness row, by its video's key: ticked
+/// while it's on, with either Upscale or none. On the CPU renderer it's
+/// greyed, with why.
+pub(crate) fn smooth_row(app: &App, video: &str, label: &'static str) -> MenuRow {
+    let gpu = crate::renderer::gpu();
+    MenuRow {
+        key: video.to_owned(),
+        check: Check::Box(app.call.smoothed.contains(video)),
+        disabled: !gpu,
+        subtitle: (!gpu).then(|| backcord_iced_kit::i18n::tr("Requires the graphics card").into()),
+        ..MenuRow::plain(MenuAct::Smooth, label)
+    }
+}
+
+/// AI Smoothness of the video `video` ticked (`ticked`, or flipped when
+/// None) from its menu, kept for the run; the open menu's row follows.
+pub(crate) fn choose_smooth(app: &mut App, video: &str, ticked: Option<bool>) {
+    let on = ticked.unwrap_or(!app.call.smoothed.contains(video));
+    if on {
+        app.call.smoothed.insert(video.to_owned());
+    } else {
+        app.call.smoothed.remove(video);
+    }
+    if let Some(menu) = &mut app.win.menu {
+        for row in menu
+            .rows
+            .iter_mut()
+            .filter(|row| row.key == video && row.act == MenuAct::Smooth)
+        {
+            row.check = Check::Box(on);
+        }
+    }
+    crate::smooth::keep_smoothed(&app.call.smoothed);
+    app.dirty = true;
+}
+
 /// Upscale (`kind`) of the video `video` ticked (`ticked`, or flipped
 /// when None) from its menu: one Upscale at a time, so choosing one takes
 /// the other off, and the open menu's rows follow.
@@ -329,14 +365,16 @@ pub(in crate::call) fn open_voice_menu(
     }
     // Their camera and stream, while they show, can be upscaled from here,
     // by Upscale or AI Upscale: drawn larger than they come, each frame is
-    // made at its drawn size and sharpened.
-    for (video, labels) in [
+    // made at its drawn size and sharpened. And smoothed by AI Smoothness,
+    // with either or alone.
+    for (video, labels, smooth) in [
         (
             tile.clone(),
             (
                 backcord_iced_kit::i18n::tr("Upscale Camera"),
                 backcord_iced_kit::i18n::tr("AI Upscale Camera"),
             ),
+            backcord_iced_kit::i18n::tr("AI Smoothness Camera"),
         ),
         (
             format!("stream:{tile}"),
@@ -344,10 +382,12 @@ pub(in crate::call) fn open_voice_menu(
                 backcord_iced_kit::i18n::tr("Upscale Stream"),
                 backcord_iced_kit::i18n::tr("AI Upscale Stream"),
             ),
+            backcord_iced_kit::i18n::tr("AI Smoothness Stream"),
         ),
     ] {
         if app.video.has(&video) {
             rows.extend(upscale_rows(app, &video, labels));
+            rows.push(smooth_row(app, &video, smooth));
         }
     }
     // Their stream, or their camera, in a window of its own.

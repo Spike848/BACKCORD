@@ -306,6 +306,11 @@ pub trait Desktop: Send + Sync {
     /// Keep Awake in Calls: keeps the system from sleeping while idle, and
     /// with `true` the display on too; none lets both go again.
     fn keep_awake(&self, _wanted: Option<bool>) {}
+    /// How many times a second the main display shows a new picture, where
+    /// the system says.
+    fn display_rate(&self) -> Option<u32> {
+        None
+    }
     fn notifier(&self, _root: &Path, _tell: Tell) -> Option<Box<dyn Notifier>> {
         None
     }

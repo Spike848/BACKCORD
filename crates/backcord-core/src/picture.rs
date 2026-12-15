@@ -9,6 +9,7 @@ use std::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
+    time::Instant,
 };
 
 /// A picture's planes as native code lays them out; see `native/picture.c`.
@@ -457,6 +458,16 @@ fn make_frame(width: u32, height: u32) -> Box<dyn FrameBuffer> {
     }
 }
 
+/// When a frame was filmed, as its source's clock says, in this machine's
+/// time; and whether its source started over with it (a camera's decoder
+/// from a keyframe after a loss), so nothing is made between it and the
+/// frames before. AI Smoothness paces the pictures it makes by these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    pub filmed: Instant,
+    pub restart: bool,
+}
+
 /// The most buffers a feed keeps: one being written, one waiting for the
 /// UI, the one on screen, and the one before it, which the renderer may
 /// still hold until it draws the new one.
@@ -487,8 +498,11 @@ struct Shared {
 
 #[derive(Default)]
 struct Buffers {
-    /// Written and not taken yet.
+    /// Written and not taken yet, and when it was filmed.
     fresh: Option<Box<dyn FrameBuffer>>,
+    fresh_stamp: Option<Stamp>,
+    /// What the next frame written was filmed at, as its source said.
+    next_stamp: Option<Stamp>,
     /// On screen, and the one before it.
     shown: Option<Box<dyn FrameBuffer>>,
     retired: Option<Box<dyn FrameBuffer>>,
@@ -612,9 +626,17 @@ impl Feed {
             let mut buffers = self.lock();
             // Released while this one was written: it counts again.
             buffers.made = buffers.made.max(1);
+            // Unstamped, it was filmed as it was made.
+            let mut stamp = buffers.next_stamp.take().unwrap_or(Stamp {
+                filmed: Instant::now(),
+                restart: false,
+            });
             if let Some(older) = buffers.fresh.replace(buffer) {
                 buffers.give_back(older);
+                // A start over the UI never took is this one's.
+                stamp.restart |= buffers.fresh_stamp.is_some_and(|older| older.restart);
             }
+            buffers.fresh_stamp = Some(stamp);
         }
         frame_made();
     }
@@ -688,12 +710,26 @@ impl Feed {
         }
     }
 
+    /// The next frame written was filmed as `stamp` says.
+    pub fn stamp_next(&self, stamp: Stamp) {
+        self.lock().next_stamp = Some(stamp);
+    }
+
     /// Calls `show` with the newest frame, if one came since the last call.
     /// The UI shows it until the next frame it takes.
     pub fn take<T>(&self, show: impl FnOnce(&dyn FrameBuffer) -> T) -> Option<T> {
+        self.take_stamped(|buffer, _| show(buffer))
+    }
+
+    /// As [`Self::take`], with when the frame was filmed.
+    pub fn take_stamped<T>(&self, show: impl FnOnce(&dyn FrameBuffer, Stamp) -> T) -> Option<T> {
         let mut buffers = self.lock();
         let fresh = buffers.fresh.take()?;
-        let shown = show(fresh.as_ref());
+        let stamp = buffers.fresh_stamp.take().unwrap_or(Stamp {
+            filmed: Instant::now(),
+            restart: false,
+        });
+        let shown = show(fresh.as_ref(), stamp);
         // The one before last can't be on screen any more.
         let retired = buffers.shown.replace(fresh);
         if let Some(gone) = std::mem::replace(&mut buffers.retired, retired) {
