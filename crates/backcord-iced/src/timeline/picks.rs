@@ -61,7 +61,8 @@ pub fn toggle(app: &mut App, item: Arc<str>) {
 }
 
 /// A box dragged over the channel's rows, `area` among what the list
-/// holds, however far it's scrolled:
+/// holds, however far it's scrolled, its start kept on its row
+/// ([`box_start`]):
 /// the messages it touches picked, with those picked before it when Ctrl
 /// was held as it started. Let go of, it's done.
 pub fn boxed(app: &mut App, area: iced::Rectangle, done: bool) {
@@ -97,7 +98,36 @@ pub fn boxed(app: &mut App, area: iced::Rectangle, done: bool) {
     timeline.picked = picked;
     if done {
         timeline.boxing = None;
+        timeline.box_from = None;
     }
+}
+
+/// A box starts `y` down what the list holds: the row there, and how far
+/// into it, which it keeps to as history comes above or below.
+pub fn box_from(app: &mut App, y: f32) {
+    let timeline = &mut app.timeline;
+    let y = y - timeline.lead();
+    let count = timeline.messages.len().min(timeline.heights.len());
+    timeline.box_from = (count > 0).then(|| {
+        let index = timeline.tops[1..=count]
+            .partition_point(|end| *end <= y)
+            .min(count - 1);
+        (
+            Arc::from(timeline.messages[index].item.as_str()),
+            y - timeline.tops[index],
+        )
+    });
+}
+
+/// Where the box being dragged starts now among what the list holds, down
+/// from its top: on the row it started on, wherever that row went.
+pub fn box_start(timeline: &crate::timeline::Timeline) -> Option<f32> {
+    let (item, into) = timeline.box_from.as_ref()?;
+    let index = timeline
+        .messages
+        .iter()
+        .position(|message| *message.item == **item)?;
+    Some(timeline.tops.get(index)? + into + timeline.lead())
 }
 
 /// The messages picked that still show, as they're ordered in the timeline.

@@ -251,7 +251,10 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   top or bottom edge, or past it, the pointer scrolls the list on, faster
   the further it goes, and the box keeps its start on the row pressed, so
   it picks messages that weren't in view (`widgets/marquee.rs`, for the
-  rail's and the sidebar's boxes too). A right click on one
+  rail's and the sidebar's boxes too). It goes on each frame while the
+  button is held, the pointer still or out of the window, and loads earlier
+  or newer messages at the history's ends as scrolling does, the box's
+  start kept on its message as they come. A right click on one
   of two or more picked opens one menu for them all: how many, Copy text
   (each as "author: text", a line each), Copy Message Links, "Delete my
   messages (N)" (this account's own, of those it may delete), "Delete all

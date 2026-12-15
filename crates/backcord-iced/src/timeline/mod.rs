@@ -188,6 +188,10 @@ pub struct Timeline {
     /// While a box is dragged over the rows, the messages picked before it
     /// (those picked with Ctrl held as it started, else none).
     pub boxing: Option<Vec<Arc<str>>>,
+    /// While a box is dragged over the rows, the message it started on,
+    /// by item, and how far into it: earlier history coming above moves
+    /// the start with its row.
+    pub box_from: Option<(Arc<str>, f32)>,
     /// The times the rows show, and their timers.
     pub clocks: Clocks,
     /// The Discord messages the rows link to, laid out for their cards.
@@ -274,6 +278,7 @@ impl Timeline {
             selecting: false,
             picked: Vec::new(),
             boxing: None,
+            box_from: None,
             clocks: Clocks::default(),
             linked: Default::default(),
             translations: Default::default(),
@@ -434,6 +439,9 @@ pub enum Event {
     /// A box dragged over the list, in its viewport's terms, and whether
     /// it was let go of: the messages it touches picked.
     Boxed(iced::Rectangle, bool),
+    /// Where a box dragged over the list starts, among what it holds,
+    /// down from its top.
+    BoxFrom(f32),
 }
 
 /// What each of the timeline's events does.
@@ -530,6 +538,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Boxed(area, done) => {
             picks::boxed(app, area, done);
+            Task::none()
+        }
+        Event::BoxFrom(y) => {
+            picks::box_from(app, y);
             Task::none()
         }
         Event::RowMenu(item, at) => {

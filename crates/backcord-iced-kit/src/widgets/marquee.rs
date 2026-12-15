@@ -5,7 +5,9 @@
 //! holds (its top left 0, 0, however far it's scrolled). Held near the
 //! list's top or bottom edge, or past it, the pointer scrolls the list, the
 //! faster the further it goes, and the box keeps its start where it was
-//! pressed among the rows, so it reaches rows that weren't in view.
+//! pressed among the rows, so it reaches rows that weren't in view. It
+//! goes on each frame while the button is held, whether the pointer moves
+//! or not, off the list and out of the window too, until it's let go.
 
 use iced::{
     Border, Color, Element, Length, Point, Rectangle, Size, Theme, Vector,
@@ -24,10 +26,15 @@ const SLOP: f32 = 4.0;
 /// How close to the list's top or bottom edge the pointer starts it
 /// scrolling.
 const EDGE: f32 = 36.0;
-/// How fast it scrolls, in pixels a second for each pixel the pointer is
-/// past the start of the edge, and at the most.
-const EDGE_SPEED: f32 = 14.0;
-const EDGE_FASTEST: f32 = 3000.0;
+/// How fast it scrolls, in pixels a second: as the pointer comes onto the
+/// edge, and at the most, which it reaches [`EDGE_RAMP`] px past the
+/// edge's start (outside the list, as a quick pointer is).
+const EDGE_SLOWEST: f32 = 120.0;
+const EDGE_FASTEST: f32 = 2400.0;
+const EDGE_RAMP: f32 = 160.0;
+/// How long the scrolling takes to come up to the speed the pointer asks
+/// for, in seconds: it starts and speeds up softly.
+const EDGE_EASE: f32 = 0.08;
 
 /// `content` with a selection box over it.
 pub struct Marquee<'a, M> {
@@ -43,6 +50,12 @@ pub struct Marquee<'a, M> {
     /// The list is held to its foot, so its scrollable counts its offset
     /// up from there.
     held_down: bool,
+    /// Hears where a box starts among what the list holds, once it's one.
+    on_start: Option<Box<dyn Fn(Point) -> M + 'a>>,
+    /// Where the box's start is now among what the list holds, as the
+    /// list's owner keeps it on the row it was pressed on (rows came above
+    /// it): over where the press was.
+    start: Option<f32>,
 }
 
 impl<'a, M> Marquee<'a, M> {
@@ -59,7 +72,26 @@ impl<'a, M> Marquee<'a, M> {
             forced: false,
             enabled: true,
             held_down: false,
+            on_start: None,
+            start: None,
         }
+    }
+
+    /// `on_start` hears where a box starts among what the list holds, as
+    /// the press becomes one, before `on_change` hears it.
+    #[must_use]
+    pub fn on_start(mut self, on_start: impl Fn(Point) -> M + 'a) -> Self {
+        self.on_start = Some(Box::new(on_start));
+        self
+    }
+
+    /// Where the box's start is now among what the list holds, its top
+    /// down, when the list's owner keeps it on its row
+    /// ([`Marquee::on_start`]): rows that come above move it.
+    #[must_use]
+    pub fn start(mut self, start: Option<f32>) -> Self {
+        self.start = start;
+        self
     }
 
     /// The list it's over is held to its foot (anchored to its bottom).
@@ -86,6 +118,48 @@ impl<'a, M> Marquee<'a, M> {
 }
 
 impl<M> Marquee<'_, M> {
+    /// A frame while a box is drawn: near or past the list's top or bottom
+    /// edge, the list scrolls on by the time since the last, eased up to
+    /// the speed the pointer asks for, and the box with it. Frames go on
+    /// while the pointer is there, even at the list's end, where more
+    /// rows may come.
+    fn edge_frame(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        shell: &mut Shell<'_, M>,
+        now: Instant,
+    ) {
+        let height = layout.bounds().height;
+        let held = tree.state.downcast_mut::<Held>();
+        let (Some(from), true) = (held.from, held.dragging) else {
+            return;
+        };
+        let wanted = edge_speed(held.to.y, height);
+        if wanted == 0.0 {
+            held.frame = None;
+            held.speed = 0.0;
+            return;
+        }
+        let since = held.frame.map_or(1.0 / 60.0, |last| {
+            now.saturating_duration_since(last).as_secs_f32().min(0.05)
+        });
+        held.frame = Some(now);
+        held.speed += (wanted - held.speed) * (1.0 - (-since / EDGE_EASE).exp());
+        let (to, before, by) = (held.to, held.scrolled, held.speed * since);
+        // Where it is then as it says it, in whole pixels, as every
+        // event finds it.
+        self.scroll(tree, layout, renderer, by);
+        let after = self.scroll(tree, layout, renderer, 0.0);
+        let held = tree.state.downcast_mut::<Held>();
+        held.scrolled = after;
+        if after != before {
+            shell.publish((self.on_change)(boxed(from, to + after), false));
+        }
+        shell.request_redraw();
+    }
+
     /// How far the list under the box is scrolled, after moving it by `by`
     /// (down positive).
     fn scroll(
@@ -121,6 +195,8 @@ struct Held {
     scrolled: Vector,
     /// The last frame that scrolled the list from its edge.
     frame: Option<Instant>,
+    /// How fast it's scrolling, up negative, in pixels a second.
+    speed: f32,
 }
 
 /// How fast the pointer at `y` in a view `height` tall scrolls it: up
@@ -134,7 +210,8 @@ fn edge_speed(y: f32, height: f32) -> f32 {
     } else {
         return 0.0;
     };
-    (past * EDGE_SPEED).clamp(-EDGE_FASTEST, EDGE_FASTEST)
+    let reach = (past.abs() / EDGE_RAMP).min(1.0);
+    (EDGE_SLOWEST + (EDGE_FASTEST - EDGE_SLOWEST) * reach * reach).copysign(past)
 }
 
 /// The first scrollable under the box: how far it's scrolled, and moved by
@@ -269,20 +346,29 @@ impl<M> Widget<M, Theme, Renderer> for Marquee<'_, M> {
         if held.from.is_some() {
             held.scrolled = scrolled;
         }
-        // A box whose release never came (let go outside the window, or
-        // the window lost the focus): the next press or the focus going
-        // ends it, so it never sticks to the pointer.
+        // Rows that came above the box's start move it with them, as its
+        // owner says.
+        if held.dragging
+            && let (Some(from), Some(start)) = (held.from, self.start)
+        {
+            held.from = Some(Point::new(from.x, start));
+        }
+        // A box whose release never came (the window lost the focus): the
+        // next press or the focus going ends it, so it never sticks to the
+        // pointer. The pointer leaving the window doesn't: the button held
+        // keeps it, and its release still comes.
         let lost = matches!(
             event,
             iced::Event::Mouse(mouse::Event::ButtonPressed(_))
                 | iced::Event::Window(iced::window::Event::Unfocused)
-                | iced::Event::Mouse(mouse::Event::CursorLeft)
         );
         if held.dragging && lost {
             if let Some(from) = held.from.take() {
                 shell.publish((self.on_change)(boxed(from, held.to + held.scrolled), true));
             }
             held.dragging = false;
+            held.frame = None;
+            held.speed = 0.0;
             shell.request_redraw();
         }
         let released = matches!(
@@ -299,11 +385,21 @@ impl<M> Widget<M, Theme, Renderer> for Marquee<'_, M> {
                 shell.capture_event();
             }
             held.dragging = false;
+            held.frame = None;
+            held.speed = 0.0;
         }
-        // While a box is being drawn, the list under it hears nothing but
-        // the button's release.
+        // Near or past the top or bottom edge, each frame scrolls the list
+        // on, the pointer moving or not, and the box grows over the rows
+        // that come. Before the list hears the frame, so it says where it
+        // is on this one.
+        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
+            self.edge_frame(tree, layout, renderer, shell, *now);
+        }
+        // While a box is being drawn, the list under it hears nothing of
+        // the pointer but the button's release; the window's events it
+        // does, so it says where it's scrolled and what it shows moves on.
         let held = tree.state.downcast_mut::<Held>();
-        if (!held.dragging || released)
+        if (!held.dragging || released || matches!(event, iced::Event::Window(_)))
             && let Some(inner) = layout.children().next()
         {
             self.content.as_widget_mut().update(
@@ -328,15 +424,15 @@ impl<M> Widget<M, Theme, Renderer> for Marquee<'_, M> {
                     *held = Held {
                         from: Some(local(at) + scrolled),
                         to: local(at),
-                        dragging: false,
                         scrolled,
-                        frame: None,
+                        ..Held::default()
                     };
                 }
             }
             iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                 // Where the pointer is in the space this sees, as the press
                 // took it, not the window's: a title bar above moves it.
+                // Off the list and out of the window too, while held.
                 if let Some(from) = held.from
                     && let Some(position) = cursor.land().position()
                 {
@@ -349,41 +445,20 @@ impl<M> Widget<M, Theme, Renderer> for Marquee<'_, M> {
                     let moved = (held.to + held.scrolled) - from;
                     if !held.dragging && moved.x.abs().max(moved.y.abs()) > SLOP {
                         held.dragging = true;
+                        if let Some(on_start) = &self.on_start {
+                            shell.publish(on_start(from));
+                        }
                     }
                     if held.dragging {
                         shell.publish((self.on_change)(
                             boxed(from, held.to + held.scrolled),
                             false,
                         ));
+                        // The frames that scroll it at the edge.
                         shell.request_redraw();
                         shell.capture_event();
                     }
                 }
-            }
-            // Near or past the top or bottom edge, each frame scrolls the
-            // list on and the box grows over the rows that come.
-            iced::Event::Window(window::Event::RedrawRequested(now)) => {
-                let (Some(from), true) = (held.from, held.dragging) else {
-                    return;
-                };
-                let speed = edge_speed(held.to.y, bounds.height);
-                if speed == 0.0 {
-                    held.frame = None;
-                    return;
-                }
-                let since = held.frame.map_or(1.0 / 60.0, |last| {
-                    now.saturating_duration_since(last).as_secs_f32().min(0.05)
-                });
-                held.frame = Some(*now);
-                let before = held.scrolled;
-                let after = self.scroll(tree, layout, renderer, speed * since);
-                let held = tree.state.downcast_mut::<Held>();
-                held.scrolled = after;
-                if after != before {
-                    shell.publish((self.on_change)(boxed(from, held.to + after), false));
-                }
-                // On until the pointer leaves the edge or the list its end.
-                shell.request_redraw();
             }
             _ => {}
         }
@@ -441,6 +516,7 @@ impl<M> Widget<M, Theme, Renderer> for Marquee<'_, M> {
             return;
         };
         let bounds = layout.bounds();
+        let from = Point::new(from.x, self.start.unwrap_or(from.y));
         let shown = boxed(from - held.scrolled, held.to) + Vector::new(bounds.x, bounds.y);
         let Some(shown) = shown.intersection(&bounds) else {
             return;
@@ -499,47 +575,91 @@ mod tests {
     };
     use iced_test::Simulator;
 
-    use super::Marquee;
+    use super::{EDGE, EDGE_FASTEST, EDGE_SLOWEST, Marquee, edge_speed};
     use crate::widgets::smooth::{Floor, held_scroll_view, scroll_view};
 
     #[derive(Clone, Debug)]
     enum Message {
         Boxed(Rectangle, bool),
+        Started(Point),
+        /// The list's offset from its foot, as it says it.
+        Scrolled(f32),
     }
 
-    /// A press at `from` on a 400 px list of 4000, the pointer held at
-    /// `edge` for half a second, and let go: the boxes it said, the last
-    /// the one let go of. A held-down list starts at its foot.
-    fn drag(held_down: bool, from: f32, edge: f32) -> Vec<Rectangle> {
+    /// A marquee over a 400 px list of 4000, in a window its size; a
+    /// held-down list starts at its foot.
+    fn list_ui(
+        held_down: bool,
+    ) -> Simulator<'static, Message, iced::Theme, crate::widgets::Renderer> {
         let rows = column![Space::new().height(4000.0)].width(Length::Fill);
-        let floor = Floor::default();
         let list: iced::Element<'_, Message, iced::Theme, crate::widgets::Renderer> = if held_down {
-            held_scroll_view(rows, &floor).width(300).height(400).into()
+            held_scroll_view(rows, &Floor::default())
+                .on_scroll(|viewport| Message::Scrolled(viewport.absolute_offset().y))
+                .width(300)
+                .height(400)
+                .into()
         } else {
             scroll_view(rows).width(300).height(400).into()
         };
-        let marquee = Marquee::new(list, iced::Color::WHITE, Message::Boxed).held_down(held_down);
-        let mut ui = Simulator::with_size(Settings::default(), Size::new(300.0, 400.0), marquee);
-        ui.point_at(Point::new(150.0, from));
-        ui.simulate([Event::Mouse(mouse::Event::ButtonPressed(
-            mouse::Button::Left,
-        ))]);
-        let edge = Point::new(150.0, edge);
-        ui.point_at(edge);
-        ui.simulate([Event::Mouse(mouse::Event::CursorMoved { position: edge })]);
-        let start = Instant::now();
-        for frame in 1..=30 {
+        let marquee = Marquee::new(list, iced::Color::WHITE, Message::Boxed)
+            .on_start(Message::Started)
+            .held_down(held_down);
+        Simulator::with_size(Settings::default(), Size::new(300.0, 400.0), marquee)
+    }
+
+    /// Frames `from..to`, 16 ms apart, with nothing else happening.
+    fn frames(
+        ui: &mut Simulator<'_, Message, iced::Theme, crate::widgets::Renderer>,
+        start: Instant,
+        from: u64,
+        to: u64,
+    ) {
+        for frame in from..to {
             ui.simulate([Event::Window(window::Event::RedrawRequested(
                 start + Duration::from_millis(16 * frame),
             ))]);
         }
+    }
+
+    fn press(ui: &mut Simulator<'_, Message, iced::Theme, crate::widgets::Renderer>, at: Point) {
+        ui.point_at(at);
+        ui.simulate([Event::Mouse(mouse::Event::ButtonPressed(
+            mouse::Button::Left,
+        ))]);
+    }
+
+    fn move_to(ui: &mut Simulator<'_, Message, iced::Theme, crate::widgets::Renderer>, to: Point) {
+        ui.point_at(to);
+        ui.simulate([Event::Mouse(mouse::Event::CursorMoved { position: to })]);
+    }
+
+    fn release(ui: &mut Simulator<'_, Message, iced::Theme, crate::widgets::Renderer>) {
         ui.simulate([Event::Mouse(mouse::Event::ButtonReleased(
             mouse::Button::Left,
         ))]);
-        let boxes: Vec<(Rectangle, bool)> = ui
-            .into_messages()
-            .map(|Message::Boxed(area, done)| (area, done))
-            .collect();
+    }
+
+    /// The boxes said, with whether each was let go of.
+    fn boxes(messages: &[Message]) -> Vec<(Rectangle, bool)> {
+        messages
+            .iter()
+            .filter_map(|message| match message {
+                Message::Boxed(area, done) => Some((*area, *done)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A press at `from` on the list, the pointer held at `edge` for a
+    /// second, and let go: the boxes it said, the last the one let go of.
+    fn drag(held_down: bool, from: f32, edge: f32) -> Vec<Rectangle> {
+        let mut ui = list_ui(held_down);
+        press(&mut ui, Point::new(150.0, from));
+        move_to(&mut ui, Point::new(150.0, edge));
+        frames(&mut ui, Instant::now(), 1, 61);
+        release(&mut ui);
+        let messages: Vec<Message> = ui.into_messages().collect();
+        let boxes = boxes(&messages);
         assert!(
             boxes.last().is_some_and(|(_, done)| *done),
             "let go of last"
@@ -586,6 +706,110 @@ mod tests {
         assert_eq!(
             boxes[1],
             Rectangle::new(Point::new(150.0, 100.0), Size::new(0.0, 100.0))
+        );
+    }
+
+    /// A pointer flung past the list's top and out of the window, then
+    /// still: the list scrolls on each frame with no more moves, says
+    /// where it's scrolled as it goes, and stops when the button lifts.
+    #[test]
+    fn a_box_flung_out_of_the_window_scrolls_on_until_let_go() {
+        let mut ui = list_ui(true);
+        press(&mut ui, Point::new(150.0, 300.0));
+        move_to(&mut ui, Point::new(150.0, 250.0));
+        // Out of the window above it: its last move, then it leaves.
+        move_to(&mut ui, Point::new(150.0, -300.0));
+        ui.simulate([Event::Mouse(mouse::Event::CursorLeft)]);
+        let start = Instant::now();
+        frames(&mut ui, start, 1, 61);
+        release(&mut ui);
+        frames(&mut ui, start, 61, 91);
+        let messages: Vec<Message> = ui.into_messages().collect();
+        assert!(
+            messages.iter().any(
+                |message| matches!(message, Message::Started(at) if (at.y - 3900.0).abs() < 0.5)
+            ),
+            "its start said: {messages:?}"
+        );
+        let boxes = boxes(&messages);
+        let let_go = boxes.iter().position(|(_, done)| *done).expect("let go of");
+        assert_eq!(let_go, boxes.len() - 1, "nothing after the release");
+        let tops: Vec<f32> = boxes.iter().map(|(area, _)| area.y).collect();
+        // A second of frames at the fastest, less its easing in.
+        assert!(tops[let_go] < 3600.0 - 1500.0, "{tops:?}");
+        assert!(tops.windows(2).all(|pair| pair[1] <= pair[0]), "{tops:?}");
+        // The list said it was scrolled up, frame by frame as it went
+        // (not only on the pointer's moves), and nothing once let go.
+        let said: Vec<(usize, f32)> = messages
+            .iter()
+            .enumerate()
+            .filter_map(|(index, message)| match message {
+                Message::Scrolled(offset) => Some((index, *offset)),
+                _ => None,
+            })
+            .collect();
+        let after = messages
+            .iter()
+            .position(|message| matches!(message, Message::Boxed(_, true)))
+            .expect("let go of");
+        let before: Vec<f32> = said
+            .iter()
+            .filter(|(index, _)| *index < after)
+            .map(|(_, offset)| *offset)
+            .collect();
+        assert!(before.len() > 30, "said each frame: {before:?}");
+        assert!(
+            before.last().is_some_and(|offset| *offset > 1500.0),
+            "{before:?}"
+        );
+        let last = *before.last().expect("said");
+        assert!(
+            said.iter()
+                .filter(|(index, _)| *index > after)
+                .all(|(_, offset)| (*offset - last).abs() < 0.5),
+            "still once let go: {said:?}"
+        );
+    }
+
+    /// Its owner moved the row the box started on (rows came above it):
+    /// the box starts where the owner says.
+    #[test]
+    fn a_box_starts_where_its_owner_keeps_its_row() {
+        let rows = column![Space::new().height(4000.0)].width(Length::Fill);
+        let list = held_scroll_view(rows, &Floor::default())
+            .width(300)
+            .height(400);
+        let marquee = Marquee::new(list, iced::Color::WHITE, Message::Boxed)
+            .held_down(true)
+            .start(Some(3000.0));
+        let mut ui = Simulator::with_size(Settings::default(), Size::new(300.0, 400.0), marquee);
+        press(&mut ui, Point::new(150.0, 300.0));
+        move_to(&mut ui, Point::new(150.0, 200.0));
+        move_to(&mut ui, Point::new(150.0, 100.0));
+        release(&mut ui);
+        let messages: Vec<Message> = ui.into_messages().collect();
+        let boxes = boxes(&messages);
+        let (last, done) = boxes[boxes.len() - 1];
+        assert!(done);
+        // From the pointer, 3700 among the rows, down to the start kept.
+        assert_eq!(
+            last,
+            Rectangle::new(Point::new(150.0, 3000.0), Size::new(0.0, 700.0)),
+            "{boxes:?}"
+        );
+    }
+
+    #[test]
+    fn the_edge_scrolls_faster_the_further_out_up_to_a_cap() {
+        assert_eq!(edge_speed(200.0, 400.0), 0.0, "away from the edges");
+        let near = edge_speed(EDGE - 1.0, 400.0);
+        assert!(near < 0.0 && near > -EDGE_SLOWEST - 50.0, "{near}");
+        assert!(edge_speed(-50.0, 400.0) < near, "further out, faster");
+        assert_eq!(edge_speed(-5000.0, 400.0), -EDGE_FASTEST);
+        assert_eq!(edge_speed(5400.0, 400.0), EDGE_FASTEST);
+        assert!(
+            edge_speed(400.0 - EDGE + 1.0, 400.0) > 0.0,
+            "down at the foot"
         );
     }
 }

@@ -108,7 +108,11 @@ pub(crate) fn timeline<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         |area, done| Message::Timeline(Event::Boxed(area, done)),
     )
     .forced(ctx.modifiers.control())
-    .held_down(true);
+    .held_down(true)
+    // Its start stays on the message it was pressed on as earlier history
+    // comes above it.
+    .on_start(|at| Message::Timeline(Event::BoxFrom(at.y)))
+    .start(crate::timeline::picks::box_start(ctx.lanes.timeline));
     let mut layers = stack![list].width(Length::Fill).height(Length::Fill);
     // What floats over the list, a card's video playing leaves out of its
     // web view (`web_video::cover`).

@@ -250,6 +250,155 @@ fn a_box_over_the_messages_picks_them() {
     assert!(app.timeline.picked.is_empty());
 }
 
+/// A box dragged past the timeline's top, the pointer flung out of the
+/// window and still there, scrolls it on frame by frame, which asks for
+/// earlier history at the top; the history come, the box still starts on
+/// the message it was pressed on.
+#[test]
+fn a_box_past_the_top_scrolls_on_asks_for_earlier_history_and_keeps_its_start() {
+    use iced::mouse::{Button, Event as Mouse};
+    let (mut app, _folder) = preview();
+    long_history(&mut app, 40);
+    // A channel with earlier history.
+    change(&mut app, |state| state.history_start = false);
+    let start = std::time::Instant::now();
+    let frame = |ms: u64| {
+        iced::Event::Window(iced::window::Event::RedrawRequested(
+            start + std::time::Duration::from_millis(ms),
+        ))
+    };
+    // A touch of the wheel: the list says where it is.
+    scroll_up(&mut app, 1.0);
+    let place = {
+        use iced_test::selector::Candidate;
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        ui.find(|candidate: Candidate<'_>| match candidate {
+            Candidate::Scrollable {
+                id: Some(id),
+                bounds,
+                ..
+            } if *id == Id::new(crate::timeline::TIMELINE) => Some(bounds),
+            _ => None,
+        })
+        .expect("the timeline")
+    };
+    assert!(place.height > 100.0, "the list's place: {place:?}");
+    let total = app.timeline.total_height();
+    assert!(total > place.height * 2.0, "a history to scroll: {total}");
+    // Pressed a third of the way down the view, with Ctrl, over a row.
+    let x = place.x + 300.0;
+    let pressed = place.y + place.height / 3.0;
+    let among = app.timeline.view_top() + pressed - place.y - app.timeline.lead();
+    let index = app.timeline.tops[1..].partition_point(|end| *end <= among);
+    let item = app.timeline.messages[index].item.clone();
+    app.modifiers = iced::keyboard::Modifiers::CTRL;
+    let messages: Vec<Message> = {
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        let to = |ui: &mut iced_test::Simulator<'_, Message>, y: f32| {
+            let at = iced::Point::new(x, y);
+            ui.point_at(at);
+            ui.simulate([iced::Event::Mouse(Mouse::CursorMoved { position: at })]);
+        };
+        ui.point_at(iced::Point::new(x, pressed));
+        ui.simulate([iced::Event::Mouse(Mouse::ButtonPressed(Button::Left))]);
+        to(&mut ui, pressed - 20.0);
+        // Flung up out of the window, then still.
+        to(&mut ui, -400.0);
+        ui.simulate([iced::Event::Mouse(Mouse::CursorLeft)]);
+        for at in 1..=150 {
+            ui.simulate([frame(16 * at)]);
+        }
+        ui.into_messages().collect()
+    };
+    let scrolled = messages
+        .iter()
+        .filter(|message| {
+            matches!(
+                message,
+                Message::Timeline(crate::timeline::Event::Scrolled(_))
+            )
+        })
+        .count();
+    assert!(scrolled > 1, "the list said it scrolled: {scrolled}");
+    // Not the preview, which has none: the core asks the backend for it.
+    app.client.app.state.preview = false;
+    for message in messages {
+        let _ = app.update(message);
+    }
+    // The last report, after the core's pause between them.
+    std::thread::sleep(crate::client::REPORT_EVERY);
+    let _ = app.update(Message::Report);
+    assert!(
+        app.timeline.view_top() < 1.0,
+        "at the top: {}",
+        app.timeline.view_top()
+    );
+    assert!(
+        app.client
+            .sent
+            .iter()
+            .any(|command| matches!(command, backcord_core::chat::Command::Earlier(_))),
+        "earlier history asked for: {} commands sent",
+        app.client.sent.len()
+    );
+    let (from, into) = app.timeline.box_from.clone().expect("the box's start");
+    assert_eq!(&*from, item.as_str(), "started on the row pressed");
+    // Earlier history comes above.
+    let before = crate::timeline::picks::box_start(&app.timeline).expect("its start");
+    change(&mut app, |state| {
+        let template = (*state.messages[0]).clone();
+        let mut messages: Vec<_> = (0..20)
+            .map(|index| {
+                let item = format!("older-{index}");
+                Arc::new(backcord_core::chat::ChatMessage {
+                    id: item.clone(),
+                    item,
+                    body: format!("Older message {index}"),
+                    ..template.clone()
+                })
+            })
+            .collect();
+        messages.extend(state.messages.iter().cloned());
+        state.messages = Arc::new(messages);
+        state.loading_history = false;
+        state.history_failed = false;
+    });
+    let now = app
+        .timeline
+        .messages
+        .iter()
+        .position(|message| message.item == item)
+        .expect("the row pressed");
+    assert_eq!(now, index + 20);
+    let after = crate::timeline::picks::box_start(&app.timeline).expect("its start");
+    assert!(
+        (after - (app.timeline.tops[now] + into + app.timeline.lead())).abs() < 0.5,
+        "on its row: {after}"
+    );
+    assert!(
+        after > before + 100.0,
+        "moved down with its row: {before} to {after}"
+    );
+    // Scrolled on into the older rows and let go: from them down to the
+    // row pressed, and none after it.
+    let area = iced::Rectangle::new(
+        iced::Point::new(x - place.x, 0.0),
+        iced::Size::new(0.0, after),
+    );
+    let _ = app.update(Message::Timeline(crate::timeline::Event::Boxed(area, true)));
+    let picked = |index: usize| {
+        crate::timeline::picks::picked(&app.timeline, &app.timeline.messages[index].item)
+    };
+    assert!(
+        picked(0) && picked(now),
+        "the older rows and the row pressed"
+    );
+    assert!(!picked(now + 1), "nothing after the row pressed");
+    assert!(app.timeline.box_from.is_none(), "let go of");
+}
+
 /// A click without Ctrl, or Escape, lets go of the messages picked.
 #[test]
 fn a_plain_click_or_escape_lets_go_of_messages_picked() {
