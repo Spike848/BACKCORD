@@ -561,9 +561,10 @@ pub fn shown(key: &str, id: Id, size: (u32, u32), stamp: Option<Stamp>, now: Ins
             .drawn(key, now, show, starved, delay, every, rate);
         if paced.last != Some(show) {
             paced.last = Some(show);
-            paced
-                .shown
-                .push_back((now, matches!(show, Show::Real(_))));
+            // A picture between frames counts as made only where the GPU
+            // makes it; else the nearer frame shows in its place.
+            let real = matches!(show, Show::Real(_)) || !gpu::makes(size);
+            paced.shown.push_back((now, real));
             while paced
                 .shown
                 .front()

@@ -325,9 +325,8 @@ impl Passes {
         }
     }
 
-    /// How long the network takes the GPU over a frame of `size`: the
-    /// middle of three runs, each waited for, after one to warm up, over a
-    /// blank frame of its own.
+    /// How long the network takes the GPU over a frame of `size`, over a
+    /// blank frame of its own, by [`crate::smooth::gpu::marginal`].
     pub fn cost(
         &self,
         device: &wgpu::Device,
@@ -352,27 +351,7 @@ impl Passes {
             })
             .create_view(&wgpu::TextureViewDescriptor::default());
         let network = Network::new(device, self, &frame, sampler, size);
-        let mut times: Vec<Duration> = (0..4)
-            .map(|_| {
-                let started = Instant::now();
-                let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("ai upscale timing"),
-                });
-                network.record(self, &mut encoder);
-                let index = queue.submit([encoder.finish()]);
-                // Not finished within a second, it's far over the budget.
-                match device.poll(wgpu::PollType::Wait {
-                    submission_index: Some(index),
-                    timeout: Some(Duration::from_secs(1)),
-                }) {
-                    Ok(_) => started.elapsed(),
-                    Err(_) => Duration::MAX,
-                }
-            })
-            .skip(1)
-            .collect();
-        times.sort();
-        times[1]
+        crate::smooth::gpu::marginal(device, queue, |encoder| network.record(self, encoder))
     }
 }
 

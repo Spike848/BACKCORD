@@ -275,8 +275,8 @@ impl Passes {
         }
     }
 
-    /// How long one picture at `size` takes the GPU: the middle of three,
-    /// each waited for, after one to warm up, between two blank frames.
+    /// How long one picture at `size` takes the GPU, by [`marginal`],
+    /// between two blank frames.
     pub fn cost(&self, device: &wgpu::Device, queue: &wgpu::Queue, size: (u32, u32)) -> Duration {
         self.cost_upto(device, queue, size, usize::MAX)
     }
@@ -295,27 +295,57 @@ impl Passes {
         let mut network = Network::new(device, self, size);
         network.upto = upto;
         network.bind(device, self, (&first, &second));
-        let mut times: Vec<Duration> = (0..4)
-            .map(|_| {
-                let started = Instant::now();
-                let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("ai smoothness timing"),
-                });
-                network.record(queue, self, &mut encoder, 0.5);
-                let index = queue.submit([encoder.finish()]);
-                match device.poll(wgpu::PollType::Wait {
-                    submission_index: Some(index),
-                    timeout: Some(Duration::from_secs(1)),
-                }) {
-                    Ok(_) => started.elapsed(),
-                    Err(_) => Duration::MAX,
-                }
-            })
-            .skip(1)
-            .collect();
-        times.sort();
-        times[1]
+        marginal(device, queue, |encoder| {
+            network.record(queue, self, encoder, 0.5);
+        })
     }
+}
+
+/// How many runs [`marginal`] submits together.
+const BATCH: u32 = 5;
+
+/// What one run of `record` costs the GPU: the time for [`BATCH`] runs
+/// in one submission less that for one, over the runs between, each the
+/// least of four (what else the GPU did only adds), after one to warm up. Timed in the window, waiting for a
+/// submission also waits for the window's own work queued before it (a
+/// frame of its own, the screen's next frame): measured whole, a 3.5 ms
+/// picture came out at 19 to 20 ms in the window at 160 Hz and AI
+/// Smoothness was turned off for that size. What's common to both cancels
+/// out. Duration::MAX when one isn't done within a second.
+pub(crate) fn marginal(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    mut record: impl FnMut(&mut wgpu::CommandEncoder),
+) -> Duration {
+    let mut run = |times: u32| {
+        let started = Instant::now();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("timing"),
+        });
+        for _ in 0..times {
+            record(&mut encoder);
+        }
+        let index = queue.submit([encoder.finish()]);
+        match device.poll(wgpu::PollType::Wait {
+            submission_index: Some(index),
+            timeout: Some(Duration::from_secs(1)),
+        }) {
+            Ok(_) => Some(started.elapsed()),
+            Err(_) => None,
+        }
+    };
+    if run(1).is_none() {
+        return Duration::MAX;
+    }
+    let (mut one, mut many) = (Duration::MAX, Duration::MAX);
+    for _ in 0..4 {
+        let (Some(single), Some(batch)) = (run(1), run(BATCH)) else {
+            return Duration::MAX;
+        };
+        one = one.min(single);
+        many = many.min(batch);
+    }
+    many.saturating_sub(one) / (BATCH - 1)
 }
 
 /// A texture for a frame of `size`, to upload into and the passes to read.
@@ -739,25 +769,49 @@ impl Network {
 /// an error running them: from then on no source is smoothed.
 static UNAVAILABLE: AtomicBool = AtomicBool::new(false);
 
-/// The sizes found over [`BUDGET`] or [`MOST_BYTES`], shown unsmoothed.
-static REFUSED: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
+/// The sizes found over [`BUDGET`] or [`MOST_BYTES`], shown unsmoothed:
+/// those over the budget until when they're timed again.
+static REFUSED: Mutex<Vec<Refusal>> = Mutex::new(Vec::new());
+
+/// A size refused, and when it's timed again (never: None).
+type Refusal = ((u32, u32), Option<Instant>);
+
+/// How long a size found over the budget is shown unsmoothed before it's
+/// timed again: the GPU may have been busy with something else.
+const RETRY: Duration = Duration::from_secs(30);
+
+/// Set once the passes are built: pictures are made from then on.
+static READY: AtomicBool = AtomicBool::new(false);
 
 /// Whether frames of `size` are smoothed: while the GPU runs the passes,
 /// and they were found within their budget at that size (or haven't been
-/// timed there yet).
+/// timed there yet, or are due to be timed again).
 pub fn smooths(size: (u32, u32)) -> bool {
     !UNAVAILABLE.load(Ordering::Relaxed)
         && !REFUSED
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(&size)
+            .iter()
+            .any(|(refused, again)| {
+                *refused == size && again.is_none_or(|again| Instant::now() < again)
+            })
 }
 
-fn refuse(size: (u32, u32)) {
-    REFUSED
+/// Whether pictures between frames of `size` are made now, not the
+/// nearer frame shown in their place: the passes are built, and the size
+/// is smoothed.
+pub fn makes(size: (u32, u32)) -> bool {
+    READY.load(Ordering::Relaxed) && smooths(size)
+}
+
+/// Frames of `size` show unsmoothed: for good where not `again`, else
+/// until [`RETRY`] from now.
+fn refuse(size: (u32, u32), again: bool) {
+    let mut refused = REFUSED
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push(size);
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    refused.retain(|(kept, _)| *kept != size);
+    refused.push((size, again.then(|| Instant::now() + RETRY)));
 }
 
 /// How many frames each source keeps on the GPU: those its pacer holds
@@ -974,7 +1028,10 @@ impl Smoother {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .try_recv();
             match built {
-                Ok(Some(passes)) => self.build = Build::Ready(passes),
+                Ok(Some(passes)) => {
+                    READY.store(true, Ordering::Relaxed);
+                    self.build = Build::Ready(passes);
+                }
                 Ok(None) | Err(mpsc::TryRecvError::Disconnected) => self.fail(None),
                 Err(mpsc::TryRecvError::Empty) => {}
             }
@@ -1045,7 +1102,10 @@ fn within(
     size: (u32, u32),
 ) -> bool {
     if let Some(cost) = costs.get(&size) {
-        return *cost <= BUDGET;
+        // Over the budget, timed again once it's due.
+        if *cost <= BUDGET || *cost == Duration::MAX || !smooths(size) {
+            return *cost <= BUDGET;
+        }
     }
     let bytes = bytes_for(size);
     let limits = device.limits();
@@ -1062,12 +1122,16 @@ fn within(
             "AI Smoothness: too much of the GPU's memory at this size; shown unsmoothed"
         );
         costs.insert(size, Duration::MAX);
-        refuse(size);
+        refuse(size, false);
         return false;
     }
     let cost = passes.cost(device, queue, size);
     costs.insert(size, cost);
     if cost <= BUDGET {
+        REFUSED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|(refused, _)| *refused != size);
         super::timed(cost);
         tracing::info!(
             ?size,
@@ -1081,9 +1145,10 @@ fn within(
             ?size,
             ?cost,
             budget = ?BUDGET,
-            "AI Smoothness: over its budget at this size; shown unsmoothed"
+            again_in_s = RETRY.as_secs(),
+            "AI Smoothness: over its budget at this size; shown unsmoothed, timed again later"
         );
-        refuse(size);
+        refuse(size, true);
         false
     }
 }

@@ -548,7 +548,10 @@ how many of the screen's frames a picture is made. While a video is
 smoothed and pictures are being made, the frame rate its tile shows (as
 the stats' "672×378 · 17 FPS · H264") counts what showed in the last
 second: the frames that came and the pictures made between them, "144
-FPS (17 + 127 AI)" (`smooth::rates`; "IA" in Italian). The
+FPS (17 + 127 AI)" (`smooth::rates`; "IA" in Italian). A picture counts
+as made only while the GPU makes it (`smooth::gpu::makes`): before the
+passes are built, or at a size refused, the nearer frame shows in its
+place and the tile says the frames' rate. The
 window's own lines (`backcord_iced`, `backcord_iced_kit`) reach the log
 too, Upscale's and AI Smoothness's among them; the log used to keep only
 the core's and Discord's, so none of theirs was ever written.
@@ -558,9 +561,15 @@ or frame shown is copied into the source's texture, then drawn as
 Upscale's are (deblocked and grown with Upscale, through AI Upscale's
 network with AI Upscale), or with neither drawn as it is: smoothed at
 the frames' size, upscaled after. The first time frames come at a size
-the network is timed over a picture, waited for: past 6 ms
-(`smooth::gpu::BUDGET`) or 256 MB of the GPU's memory (`MOST_BYTES`),
-frames of that size show unsmoothed, and the log says so. Its passes are
+the network is timed (`smooth::gpu::marginal`, which AI Upscale's timing
+uses too): five pictures in one submission against one, each the least of
+four, the difference over four. Timed whole in the window, a submission
+waited for also waits for the window's own work and the screen's next
+frame: a 3.5 ms picture came out at 19 to 20 ms at 160 Hz, every size was
+refused, and AI Smoothness never made a picture (the owner's log of 16
+December 2026). Past 6 ms (`smooth::gpu::BUDGET`) frames of that size
+show unsmoothed and the size is timed again 30 s later; past 256 MB of
+the GPU's memory (`MOST_BYTES`), for good. The log says so. Its passes are
 built the first time a source is smoothed, on a thread of their own, the
 frames showing as they come meanwhile; an error the GPU reports in them
 is caught and stops AI Smoothness for the run, the log saying why. On
