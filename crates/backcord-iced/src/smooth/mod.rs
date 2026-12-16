@@ -1,7 +1,7 @@
 //! AI Smoothness (Fluidità IA), from a camera's or stream's menu: between
 //! each two of its frames, pictures made by a neural network ([`rife`],
 //! on the GPU by [`gpu`]), so a camera filmed at 20 or 30 frames a second
-//! moves at the screen's rate. Off unless ticked, beside Upscale and AI
+//! moves at 60 pictures a second. Off unless ticked, beside Upscale and AI
 //! Upscale, and with either: the pictures are made at the frames' size
 //! and upscaled as they're drawn.
 //!
@@ -10,10 +10,12 @@
 //! after the one before it, so the next frame is there before the pictures
 //! towards it start. While it's smoothed, the source is drawn at every frame
 //! of the screen, each draw taken for the screen's frame it's nearest
-//! ([`Cadence`]), and shows the picture at that frame's time: pictures move
-//! at the screen's rate, by even steps, however unevenly frames came. Where
-//! the GPU can't make one a frame for each smoothed source, one every other
-//! frame of the screen ([`every`]). Video shows that delay later; sound
+//! ([`Cadence`]), and shows the picture of the last sixtieth of a second
+//! by that frame's time: pictures move
+//! at a steady 60 a second ([`MOST_RATE`], frames and pictures together,
+//! on any screen of 60 Hz or more), by even steps, however unevenly frames
+//! came. Only where the GPU can't make that many for each smoothed source,
+//! 30 or 20 a second ([`picture_rate`]). Video shows that delay later; sound
 //! doesn't wait. A frame that comes late (the source paused, or frames went
 //! missing past three times the usual gap) or at another size, or a camera's
 //! decoder starting over at a keyframe, shows at once, with nothing made
@@ -70,8 +72,8 @@ const SNAP: f32 = 0.02;
 const CLOCK_PULL: f64 = 1.0 / 16.0;
 const PACE_PULL: f64 = 1.0 / 64.0;
 
-/// How much of each of the screen's frames the GPU may spend making
-/// pictures; past it, a picture is made every other frame (or third...).
+/// How much of each second the GPU may spend making pictures; past it,
+/// fewer are made (30 a second, or 20...).
 const SHARE: f64 = 0.75;
 
 /// What a source shows now.
@@ -194,8 +196,9 @@ impl Pacer {
             {
                 Some(Skip::Late)
             }
-            // As fast as the screen: nothing to make between them.
-            _ if usual.unwrap_or(gap).as_secs_f64() * f64::from(rate.max(1)) < 1.5 => {
+            // As fast as the pictures shown, or nearly: nothing to make
+            // between them.
+            _ if usual.unwrap_or(gap).as_secs_f64() * f64::from(rate.max(1)) < 1.1 => {
                 Some(Skip::Fast)
             }
             _ => None,
@@ -329,11 +332,14 @@ impl Pacer {
 /// The screen's frames as a source's pictures are drawn: the draws keep
 /// time with the screen, a little early or late each; each is taken for
 /// the screen's frame it's nearest, on a clock that follows them slowly,
-/// so the pictures move by whole and even frames of the screen.
+/// and shows the picture of the last tick of a steady clock of pictures
+/// (60 a second) by then: the pictures move by even steps, exactly as
+/// many a second as asked, whatever the screen's rate.
 #[derive(Debug, Default)]
 pub struct Cadence {
     anchor: Option<Instant>,
     period: Duration,
+    picture: Duration,
     /// The last picture's place among the screen's frames, and its time:
     /// the same for every draw of it, so it's made once, though the clock
     /// moves a little at each draw.
@@ -341,12 +347,16 @@ pub struct Cadence {
 }
 
 impl Cadence {
-    /// The time of the screen's frame drawn at `now`, the screen showing
-    /// one every `period`, a picture made every `every` of them.
-    pub fn tick(&mut self, now: Instant, period: Duration, every: u32) -> Instant {
-        let Some(anchor) = self.anchor.filter(|_| self.period == period) else {
+    /// The time of the picture shown on the screen's frame drawn at `now`,
+    /// the screen showing one every `period`, a picture every `picture`.
+    pub fn tick(&mut self, now: Instant, period: Duration, picture: Duration) -> Instant {
+        let Some(anchor) = self
+            .anchor
+            .filter(|_| self.period == period && self.picture == picture)
+        else {
             self.anchor = Some(now);
             self.period = period;
+            self.picture = picture;
             self.last = Some((0.0, now));
             return now;
         };
@@ -355,12 +365,14 @@ impl Cadence {
         let n = (since / frame).round();
         // The clock follows the draws by a sixteenth of how far off each is.
         self.anchor = Some(shift(anchor, (since - n * frame) / 16.0));
-        let every = f64::from(every.max(1));
-        let group = (n / every).floor();
+        // The last of the pictures' ticks by this frame of the screen; a
+        // hair over, for a tick on the frame itself.
+        let step = picture.as_secs_f64().max(frame);
+        let group = (n * frame / step + 1e-6).floor();
         match self.last {
             Some((last, time)) if last == group => time,
             _ => {
-                let time = shift(anchor, group * every * frame);
+                let time = shift(anchor, group * step);
                 self.last = Some((group, time));
                 time
             }
@@ -404,23 +416,21 @@ pub fn timed(cost: Duration) {
     COST.fetch_max(micros, Ordering::Relaxed);
 }
 
-/// The most pictures a second a smoothed video shows, frames that came
-/// and pictures made together, whatever the screen's rate: past it the
-/// GPU works hard for little to see.
+/// How many pictures a second a smoothed video shows, frames that came
+/// and pictures made together, whatever the screen's rate: exactly this
+/// many, so the GPU never works harder for little to see.
 pub const MOST_RATE: u32 = 60;
 
-/// Of a screen of `rate` frames a second, every how many frames a
-/// picture is made, for `sources` smoothed at `cost` a picture: as often
-/// as keeps within [`MOST_RATE`] a second, by whole frames of the screen
-/// so they stay even (60 Hz and 120 Hz 60, 144 Hz 48, 160 Hz 53, 165 Hz
-/// 55), and less often while that would take more than [`SHARE`] of each
-/// frame.
-pub fn every(rate: u32, cost: Duration, sources: usize) -> u32 {
-    let rate = rate.max(1);
-    let frame = 1.0 / f64::from(rate);
-    let needed = cost.as_secs_f64() * sources.max(1) as f64;
-    let busy = (needed / (frame * SHARE)).ceil() as u32;
-    busy.max(rate.div_ceil(MOST_RATE)).clamp(1, 16)
+/// How many pictures a second a smoothed video shows on a screen of
+/// `rate` frames a second, for `sources` smoothed at `cost` a picture:
+/// [`MOST_RATE`] on any screen as fast (60 at 60, 75, 120, 144, 165 or
+/// 240 Hz), the screen's own on a slower one; a half, a third... of it
+/// only while making them would take more than [`SHARE`] of each second.
+pub fn picture_rate(rate: u32, cost: Duration, sources: usize) -> u32 {
+    let most = MOST_RATE.min(rate.max(1));
+    let needed = cost.as_secs_f64() * sources.max(1) as f64 * f64::from(most);
+    let fewer = ((needed / SHARE).ceil() as u32).clamp(1, 6);
+    most / fewer
 }
 
 /// How often the log says how a smoothed source showed.
@@ -451,7 +461,7 @@ impl Report {
         show: Show,
         starved: bool,
         delay: Option<Duration>,
-        every: u32,
+        pictures: u32,
         rate: u32,
     ) {
         let since = *self.since.get_or_insert(now);
@@ -483,7 +493,7 @@ impl Report {
             delay_ms = delay.map_or(0, |delay| delay.as_millis() as u64),
             starved = self.starved,
             skipped = self.skipped,
-            every,
+            pictures,
             rate,
             "AI Smoothness: how the video showed"
         );
@@ -504,38 +514,53 @@ struct Paced {
     pacer: Pacer,
     cadence: Cadence,
     report: Report,
-    /// What showed over the last second: when each new picture first
-    /// showed, and whether it was a frame as it came.
+    /// What showed lately: each new picture's time on the pictures'
+    /// clock, and whether it was a frame as it came.
     shown: VecDeque<(Instant, bool)>,
+    /// When each of its frames came lately.
+    came: VecDeque<Instant>,
+    /// When it was last drawn, and at how many pictures a second.
+    drawn: Option<(Instant, u32)>,
+    /// The pictures' last tick, and what it showed.
+    ticked: Option<(Instant, Show)>,
     last: Option<Show>,
 }
 
 /// Over how long [`rates`] counts what showed.
 const COUNTED: Duration = Duration::from_secs(1);
 
-/// How many of the source `key`'s frames, and of the pictures made
-/// between them, showed in the last second: what its tile's frame rate
-/// says while it's smoothed. None while it isn't drawn smoothed.
+/// How many of the source `key`'s frames came in the last second, and
+/// how many pictures made between them showed besides: what its tile's
+/// frame rate says while it's smoothed, together the pictures it showed
+/// (60 while it's smoothed at 60). None while it isn't drawn smoothed.
 pub fn rates(key: &str, now: Instant) -> Option<(u32, u32)> {
     PACERS.with_borrow(|pacers| {
         let paced = pacers.get(key)?;
+        let (drawn, pictures) = paced.drawn?;
         let (newest, _) = paced.shown.back()?;
-        if now.saturating_duration_since(*newest) > COUNTED {
+        if now.saturating_duration_since(drawn) > COUNTED {
             return None;
         }
-        let recent = paced
+        // A second of the pictures' clock, by their ticks: half a tick
+        // short of it, so the tick a second before isn't counted too.
+        let half = Duration::from_secs_f64(0.5 / f64::from(pictures.max(1)));
+        let recent: Vec<bool> = paced
             .shown
             .iter()
-            .filter(|(at, _)| now.saturating_duration_since(*at) <= COUNTED);
-        let (mut frames, mut made) = (0, 0);
-        for (_, real) in recent {
-            if *real {
-                frames += 1;
-            } else {
-                made += 1;
-            }
+            .filter(|(at, _)| newest.saturating_duration_since(*at) < COUNTED - half)
+            .map(|(_, real)| *real)
+            .collect();
+        let total = recent.len() as u32;
+        if recent.iter().all(|real| *real) {
+            return Some((total, 0));
         }
-        Some((frames, made))
+        let came = paced
+            .came
+            .iter()
+            .filter(|at| now.saturating_duration_since(**at) <= COUNTED)
+            .count() as u32;
+        let frames = came.min(total);
+        Some((frames, total - frames))
     })
 }
 
@@ -555,12 +580,20 @@ pub fn shown(key: &str, id: Id, size: (u32, u32), stamp: Option<Stamp>, now: Ins
         let paced = pacers.entry(key.to_owned()).or_default();
         let rate = screen_rate();
         let cost = Duration::from_micros(u64::from(COST.load(Ordering::Relaxed)));
-        let every = every(rate, cost, sources);
+        let pictures = picture_rate(rate, cost, sources);
         if paced.newest != Some(id) {
             paced.newest = Some(id);
             paced.report.frames += 1;
+            paced.came.push_back(now);
+            while paced
+                .came
+                .front()
+                .is_some_and(|at| now.saturating_duration_since(*at) > COUNTED)
+            {
+                paced.came.pop_front();
+            }
             // Frames as fast as the pictures shown need none between them.
-            let skip = paced.pacer.came(id, size, stamp, now, rate / every);
+            let skip = paced.pacer.came(id, size, stamp, now, pictures);
             if let Some(skip) = skip.filter(|skip| *skip != Skip::First) {
                 paced.report.skipped += u32::from(skip != Skip::Fast);
                 tracing::trace!(key, ?skip, "AI Smoothness: a frame shown as it came");
@@ -576,23 +609,32 @@ pub fn shown(key: &str, id: Id, size: (u32, u32), stamp: Option<Stamp>, now: Ins
             }
         }
         let period = Duration::from_secs_f64(1.0 / f64::from(rate.max(1)));
-        let time = paced.cadence.tick(now, period, every);
-        let show = paced.pacer.show(time).unwrap_or(Show::Real(id));
+        let picture = Duration::from_secs_f64(1.0 / f64::from(pictures.max(1)));
+        let time = paced.cadence.tick(now, period, picture);
+        paced.drawn = Some((now, pictures));
+        // A picture shows the same at each draw of it, though a frame came
+        // or the delay eased between them: it's made once, and the
+        // pictures stay as many as the clock's ticks.
+        let show = match paced.ticked {
+            Some((at, show)) if at == time => show,
+            _ => paced.pacer.show(time).unwrap_or(Show::Real(id)),
+        };
+        paced.ticked = Some((time, show));
         let starved = !paced.pacer.at_once && !paced.pacer.ahead(time);
         let delay = paced.pacer.delay();
         paced
             .report
-            .drawn(key, now, show, starved, delay, every, rate);
+            .drawn(key, now, show, starved, delay, pictures, rate);
         if paced.last != Some(show) {
             paced.last = Some(show);
             // A picture between frames counts as made only where the GPU
             // makes it; else the nearer frame shows in its place.
             let real = matches!(show, Show::Real(_)) || !gpu::makes(size);
-            paced.shown.push_back((now, real));
+            paced.shown.push_back((time, real));
             while paced
                 .shown
                 .front()
-                .is_some_and(|(at, _)| now.saturating_duration_since(*at) > COUNTED)
+                .is_some_and(|(at, _)| time.saturating_duration_since(*at) > COUNTED)
             {
                 paced.shown.pop_front();
             }

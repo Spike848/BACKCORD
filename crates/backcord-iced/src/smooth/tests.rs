@@ -183,6 +183,7 @@ fn shown_times(
     let mut next = 0;
     let mut times = Vec::new();
     let mut k = 0.0;
+    let mut ticked: Option<(Instant, Show)> = None;
     while k * period < 1000.0 * seconds {
         let now = k * period + drawn * dice.roll();
         k += 1.0;
@@ -198,11 +199,19 @@ fn shown_times(
                 filmed: start + ms(stamp + 1000.0),
                 restart: false,
             });
-            pacer.came(id, (640, 360), stamp, at + ms(1000.0), rate);
+            pacer.came(id, (640, 360), stamp, at + ms(1000.0), MOST_RATE.min(rate));
         }
-        let Some(show) = pacer.show(cadence.tick(at + ms(1000.0), ms(period), 1)) else {
+        let picture = ms(1000.0 / f64::from(MOST_RATE.min(rate)));
+        let tick = cadence.tick(at + ms(1000.0), ms(period), picture);
+        // As the window does: what a tick shows is kept for its draws.
+        let show = match ticked {
+            Some((at, show)) if at == tick => Some(show),
+            _ => pacer.show(tick),
+        };
+        let Some(show) = show else {
             continue;
         };
+        ticked = Some((tick, show));
         let film = |id: Id| {
             frames
                 .iter()
@@ -237,15 +246,21 @@ fn steps(times: &[f64]) -> (f64, f64, f64) {
 
 /// A camera at 30 a second whose frames come up to 15 ms apart from
 /// when they should, drawn up to 2 ms off the screen's frames: what shows
-/// moves on by the same time at each of the screen's frames, 1/144 or 1/60
-/// of a second, never back, with or without stamps from its source's clock.
+/// moves on by the same time at each picture, 1/60 of a second on any
+/// screen, never back, with or without stamps from its source's clock.
 #[test]
 fn frames_come_unevenly_and_the_pictures_move_evenly() {
-    for rate in [60, 144, 165] {
+    for rate in [60, 75, 144, 165] {
         for (stamped, which) in [(Some(2.0), "stamped"), (None, "as they came")] {
             let times = shown_times(30.0, rate, (25.0, 15.0, stamped, 2.0), 6.0);
+            let times: Vec<f64> = times
+                .iter()
+                .zip(times.iter().skip(1))
+                .filter(|(a, b)| a != b)
+                .map(|(_, b)| *b)
+                .collect();
             let (mean, spread, least) = steps(&times);
-            let frame = 1000.0 / f64::from(rate);
+            let frame = 1000.0 / 60.0;
             eprintln!(
                 "{rate} Hz, {which}: steps of {mean:.3} ms, spread {spread:.3} ms, least {least:.3} ms"
             );
@@ -264,10 +279,12 @@ fn frames_come_unevenly_and_the_pictures_move_evenly() {
 fn any_rate_of_frames_moves_evenly() {
     for fps in [15.0, 24.0, 25.0] {
         let times = shown_times(fps, 144, (25.0, 10.0, Some(1.0), 1.5), 6.0);
-        let (mean, spread, least) = steps(&times);
+        let mut changed = times.clone();
+        changed.dedup();
+        let (mean, spread, least) = steps(&changed);
         eprintln!("{fps} a second: steps of {mean:.3} ms, spread {spread:.3} ms");
         assert!(least >= 0.0);
-        assert!((mean - 1000.0 / 144.0).abs() < 0.2, "{fps}: {mean} ms");
+        assert!((mean - 1000.0 / 60.0).abs() < 0.2, "{fps}: {mean} ms");
         assert!(spread < 1.0, "{fps}: spread {spread} ms");
     }
 }
@@ -284,7 +301,7 @@ fn draws_keep_to_the_screens_frames() {
         let mut last: Option<Instant> = None;
         for k in 0..400_u32 {
             let now = start + period * k + ms(2.5 * dice.roll());
-            let time = cadence.tick(now, period, every);
+            let time = cadence.tick(now, period, period * every);
             if let Some(last) = last.filter(|_| k > 20) {
                 let step = time.duration_since(last).as_secs_f64() * 1000.0;
                 let expected = if k % every == 0 { every } else { 0 };
@@ -298,40 +315,88 @@ fn draws_keep_to_the_screens_frames() {
     }
 }
 
-/// Never more than 60 pictures a second, frames and pictures made
-/// together, on any screen, by whole frames of it; fewer while the GPU
-/// would take more than three quarters of each frame.
+/// Exactly 60 pictures a second, frames and pictures made together, on
+/// any screen of 60 Hz or more, each 1/60 of a second on from the last;
+/// fewer (30, 20...) only while the GPU would take more than three
+/// quarters of each second.
 #[test]
-fn pictures_are_made_as_often_as_the_gpu_can_up_to_sixty() {
-    assert_eq!(every(60, ms(3.5), 1), 1);
-    assert_eq!(every(120, ms(3.5), 1), 2);
-    assert_eq!(every(144, ms(3.5), 1), 3, "48 a second");
-    assert_eq!(every(160, ms(3.5), 1), 3, "53 a second");
-    assert_eq!(every(165, ms(3.9), 1), 3, "55 a second");
-    assert_eq!(every(240, ms(3.9), 1), 4);
-    assert_eq!(every(60, ms(14.0), 1), 2, "too dear for each frame");
-    assert_eq!(every(60, ms(7.0), 2), 2);
+fn pictures_are_made_sixty_a_second_on_any_screen() {
+    for rate in [60, 75, 120, 144, 160, 165, 240] {
+        assert_eq!(picture_rate(rate, ms(3.5), 1), 60, "{rate} Hz");
+    }
+    assert_eq!(picture_rate(50, ms(3.5), 1), 50, "a slower screen's own");
+    assert_eq!(
+        picture_rate(144, ms(6.0), 2),
+        60,
+        "two at 6 ms: 720 ms a second"
+    );
+    assert_eq!(picture_rate(60, ms(14.0), 1), 30, "too dear for 60");
+    assert_eq!(picture_rate(144, ms(7.0), 2), 30);
     let start = Instant::now();
     let mut dice = Dice(5);
     for rate in [60_u32, 75, 120, 144, 160, 165, 240] {
-        let every = every(rate, ms(3.5), 1);
         let period = ms(1000.0 / f64::from(rate));
+        let picture = ms(1000.0 / 60.0);
         let mut cadence = Cadence::default();
         let mut times = Vec::new();
-        for k in 0..rate * 2 {
-            let time = cadence.tick(start + period * k + ms(1.5 * dice.roll()), period, every);
+        for k in 0..rate * 4 {
+            let time = cadence.tick(start + period * k + ms(1.5 * dice.roll()), period, picture);
             if times.last() != Some(&time) {
                 times.push(time);
             }
         }
-        let shown = times.len() as f64 / 2.0;
-        assert!(shown <= 61.0, "{rate} Hz: {shown} pictures a second");
-        let even = f64::from(rate) / f64::from(every);
+        let shown = times.len() as f64 / 4.0;
         assert!(
-            (shown - even).abs() <= 1.0,
-            "{rate} Hz: {shown}, not {even}"
+            (shown - 60.0).abs() <= 0.25,
+            "{rate} Hz: {shown} pictures a second"
         );
+        for pair in times.windows(2).skip(4) {
+            let step = pair[1].duration_since(pair[0]).as_secs_f64() * 1000.0;
+            assert!(
+                (step - 1000.0 / 60.0).abs() < 0.3,
+                "{rate} Hz: a step of {step} ms"
+            );
+        }
     }
+}
+
+/// A camera at 30 a second smoothed on a 144 Hz screen: its tile says 60
+/// a second, the frames that came and the pictures between them together,
+/// second after second.
+#[test]
+fn a_smoothed_tile_says_sixty_a_second() {
+    RATE.store(144, Ordering::Relaxed);
+    let start = Instant::now();
+    let key = "a_smoothed_tile_says_sixty";
+    let mut dice = Dice(11);
+    let period = 1000.0 / 144.0;
+    let mut frame = None;
+    let mut said = Vec::new();
+    for k in 0..(144 * 6) {
+        let now = k as f64 * period + dice.roll();
+        let n = (now / (1000.0 / 30.0)).floor() as u64;
+        if frame.is_none_or(|(at, _)| at != n) {
+            frame = Some((n, id()));
+        }
+        let (n, id) = frame.expect("a frame");
+        let stamp = Some(Stamp {
+            filmed: start + ms(n as f64 * 1000.0 / 30.0),
+            restart: false,
+        });
+        shown(key, id, (640, 360), stamp, start + ms(now));
+        if now > 2000.0 {
+            let (frames, made) = rates(key, start + ms(now)).expect("smoothed");
+            said.push(frames + made);
+        }
+    }
+    keep_smoothed(&HashSet::new());
+    assert!(
+        said.iter().all(|total| *total == 60),
+        "said {:?}",
+        said.iter()
+            .filter(|total| **total != 60)
+            .collect::<Vec<_>>()
+    );
 }
 
 #[test]

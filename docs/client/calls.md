@@ -519,40 +519,44 @@ While a source is smoothed and a later frame's time is still to come, it's
 drawn at every frame of the screen (iced's redraw at the next frame, paced
 by the swap chain's vsync), and each draw is taken for the screen's frame
 it's nearest (`smooth::Cadence`: a clock at the screen's rate that follows
-the draws by a sixteenth of how far off each is). What shows is the
-picture at that frame's time between the frames around it, at whatever
-fraction of the gap it falls (within 2% of a frame, the frame). Each step of
-the screen (or of the pictures, below) is the same step of the film, and an
-unevenly arriving frame moves nothing: fed frames 25 to 40 ms late and
-drawn up to 2 ms off the screen's frames, the time shown steps by 6.94 ms
-at 144 Hz with a spread of 0.12 to 0.16 ms (`frames_come_unevenly_and_the_pictures_move_evenly`),
-where the pacer before moved by the frames' arrival and showed at most
-three pictures a gap at uneven steps. Never more than 60 pictures a second show, frames that came and
-pictures made together (`smooth::MOST_RATE`), so the GPU isn't worked
-hard for little to see: a picture every so many frames of the screen,
-whole frames so the steps stay even (60 and 120 Hz 60 a second, 144 Hz
-48, 160 Hz 53, 165 Hz 55, 240 Hz 60), and less often while the pictures
-of every smoothed source would cost more than three quarters of those
-frames (`smooth::every`, from the cost timed below). Each picture is
-made once, however many times it's drawn (`Cadence` gives each draw of
-it the same time). A frame more than
+the draws by a sixteenth of how far off each is). Pictures tick on a
+steady clock of exactly 60 a second (`smooth::MOST_RATE`, frames that
+came and pictures made together, so the GPU isn't worked hard for little
+to see), on any screen of 60 Hz or more (60, 75, 120, 144, 165, 240): a
+draw shows the picture of the last tick by its frame's time, between
+the frames around it at whatever fraction of the gap it falls (within 2%
+of a frame, the frame). On a screen that isn't a multiple of 60 a
+picture stays two or three of its frames, but each picture is the same
+1/60 s on in the film, and an unevenly arriving frame moves nothing: fed
+frames 25 to 40 ms late and drawn up to 2 ms off the screen's frames, the
+time shown steps by 16.67 ms at 60, 75, 144 and 165 Hz with a spread of
+0.1 to 0.3 ms (`frames_come_unevenly_and_the_pictures_move_evenly`).
+It was a picture every whole number of the screen's frames (48 a second
+at 144 Hz, 55 at 165 Hz). Fewer (30, 20... a second) show only while the
+pictures of every smoothed source would cost more than three quarters of
+each second (`smooth::picture_rate`, from the cost timed below; a 720p
+picture costs about 3 ms on an RTX 4080). Each picture is made once,
+however many times it's drawn, and shows the same at each draw though a
+frame came or the delay eased between them (`Cadence` gives each draw
+of it the same time, and what that time showed is kept). A frame more than
 three times the usual gap late (frames lost, the source paused), more
 than 200 ms after the last, out of order, at a new size, or first from a
 camera's new decoder (a keyframe after a loss) shows at once, nothing
 made before it; one frame lost (twice the gap) is smoothed over. Frames
-that come as fast as the pictures would show (a 60 a second stream, or
-50 at 160 Hz) show as they come, with no delay. Each picture's two warped frames are compared: far apart on
+that come nearly as fast as the pictures would show (from 55 a second)
+show as they come, with no delay; a 50 a second stream is smoothed to 60. Each picture's two warped frames are compared: far apart on
 average (more than 0.1 a channel: a cut; `smooth::gpu::MOST_ERROR`) or
 moved far (more than an eighth of the width on average), the nearer real
 frame shows instead. Every ten seconds the log says how each smoothed
 source showed (`AI Smoothness: how the video showed`): pictures and
 frames a second, the draws' mean gap and its spread, the delay, draws
-with no later frame come yet (`starved`), frames shown at once, and every
-how many of the screen's frames a picture is made. While a video is
+with no later frame come yet (`starved`), frames shown at once, and how
+many pictures a second it ticks at (`pictures`). While a video is
 smoothed and pictures are being made, the frame rate its tile shows (as
 the stats' "672×378 · 17 FPS · H264") counts what showed in the last
-second: the frames that came and the pictures made between them, "53
-FPS (17 + 36 AI)" at 160 Hz (`smooth::rates`; "IA" in Italian). A picture counts
+second of the pictures' clock: the frames that came and the pictures
+made between them besides, "60 FPS (17 + 43 AI)", 60 steady on any
+screen (`a_smoothed_tile_says_sixty_a_second`) (`smooth::rates`; "IA" in Italian). A picture counts
 as made only while the GPU makes it (`smooth::gpu::makes`): before the
 passes are built, or at a size refused, the nearer frame shows in its
 place and the tile says the frames' rate. The
