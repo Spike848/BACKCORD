@@ -923,12 +923,13 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         {
             shell.request_redraw();
         }
-        // Smoothed: drawn again as each picture between its frames is due.
+        // Smoothed: drawn again at the screen's next frame while what it
+        // shows still changes, each frame of the screen a picture.
         if let iced::Event::Window(iced::window::Event::RedrawRequested(now)) = event
-            && self.smoothed(*now).is_some()
-            && let Some(next) = crate::smooth::next_change(&self.key, *now)
+            && self.smooth
+            && crate::smooth::ahead(&self.key, *now)
         {
-            shell.request_redraw_at(next);
+            shell.request_redraw();
         }
         match event {
             iced::Event::Mouse(mouse::Event::WheelScrolled { delta }) => {

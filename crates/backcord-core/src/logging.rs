@@ -103,15 +103,22 @@ fn filter() -> tracing_subscriber::filter::FilterFn<impl Fn(&tracing::Metadata<'
 }
 
 /// Whether `target` is BACKCORD's own: `backcord`, `backcord_core`,
-/// `backcord_discord` and their modules, as `Targets` matched them.
+/// `backcord_discord`, the window's `backcord_iced` and
+/// `backcord_iced_kit`, and their modules, as `Targets` matched them.
 fn ours(target: &str) -> bool {
-    ["backcord", "backcord_core", "backcord_discord"]
-        .iter()
-        .any(|crate_name| {
-            target
-                .strip_prefix(crate_name)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
-        })
+    [
+        "backcord",
+        "backcord_core",
+        "backcord_discord",
+        "backcord_iced",
+        "backcord_iced_kit",
+    ]
+    .iter()
+    .any(|crate_name| {
+        target
+            .strip_prefix(crate_name)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
+    })
 }
 
 #[cfg(test)]
@@ -123,6 +130,10 @@ mod tests {
         assert!(super::ours("backcord"));
         assert!(super::ours("backcord_core::voice"));
         assert!(super::ours("backcord_discord::api"));
+        assert!(
+            super::ours("backcord_iced::smooth"),
+            "the window's own: Upscale's and AI Smoothness's lines"
+        );
         assert!(!super::ours("backcord_discordx"));
         assert!(!super::ours("reqwest::connect"));
     }

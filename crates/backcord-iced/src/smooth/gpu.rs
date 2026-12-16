@@ -29,8 +29,10 @@ pub const MOST_BYTES: u64 = 256 << 20;
 
 /// How far apart the two frames warped to the time may be on average, 0 to
 /// 1 a channel, before the picture is taken for a wrong one (a cut, or what
-/// the flow can't follow), and the nearer real frame shown instead.
-pub const MOST_ERROR: f32 = 0.08;
+/// the flow can't follow), and the nearer real frame shown instead. A quick
+/// move uncovers more of the picture, where the two disagree, and is still
+/// made: a held frame in the middle of a move shows as a stutter.
+pub const MOST_ERROR: f32 = 0.1;
 
 /// How far the flow may move a pixel on average, as a share of the frame's
 /// width, before the same.
@@ -758,9 +760,10 @@ fn refuse(size: (u32, u32)) {
         .push(size);
 }
 
-/// How many frames each source keeps on the GPU: the two a picture is
-/// made between, and the newest, come before its time.
-const KEPT_FRAMES: usize = 3;
+/// How many frames each source keeps on the GPU: those its pacer holds
+/// (the two a picture is made between, and those come before their
+/// time), and one more.
+const KEPT_FRAMES: usize = super::HELD + 1;
 
 /// How long a source's frames stay once it's no longer drawn.
 const KEPT: Duration = Duration::from_secs(2);
@@ -1065,6 +1068,7 @@ fn within(
     let cost = passes.cost(device, queue, size);
     costs.insert(size, cost);
     if cost <= BUDGET {
+        super::timed(cost);
         tracing::info!(
             ?size,
             ?cost,

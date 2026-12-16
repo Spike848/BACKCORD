@@ -499,24 +499,57 @@ blocks run as wgpu compute passes (`smooth/rife.wgsl`, `smooth::gpu`),
 no ONNX runtime. From 720p each block works at half the model's scale,
 from 1080p at a quarter, as RIFE's own players do for large frames.
 
-Each smoothed source's frames wait one for the next (`smooth::Pacer`):
-when a frame comes, the one before shows, then the pictures between them
-at even steps across the time they were filmed apart, then it, by when the
-next comes. A camera's frames are stamped by their RTP time
-(`picture::Stamp`, set by the decoding thread with
-`Feed::stamp_next`); a stream's by when the window takes them. The steps
-are the gap times the screen's rate, rounded: 20 to 60 shows two
-pictures each gap, 30 to 60 one, never more than three, none when the
-frames already come at the screen's rate. Video shows one frame later
-(the log says by how much, once per source); sound isn't delayed. A frame
-that comes 1.7 times the usual gap late or more (one went missing), more
+Each smoothed source is paced by its frames' times (`smooth::Pacer`). A
+camera's frames are stamped by their RTP time (`picture::Stamp`, set by
+the decoding thread with `Feed::stamp_next`); a stream's by when the
+window takes them. The stamps are evened out on a steady clock of the
+source's own: each frame a usual gap after the one before, pulled a
+sixteenth of the way to its stamp, the gap itself following slowly; a
+stamp half a gap off or more (a frame lost, the camera's rate changed)
+is taken as it is. Each frame shows at its clock time plus a delay: the
+latest any frame came, over the last two seconds, after the frame before
+it by the clock, and 3 ms, so the next frame is always there before the
+pictures towards it start. The delay rises at once when a frame comes
+later than that and comes down by 0.2 ms a frame, so motion doesn't
+visibly speed up; it's the latency added (about one frame and the
+network's jitter; the log says it once per source). Sound isn't delayed.
+Up to four frames are held (`smooth::HELD`), five on the GPU.
+
+While a source is smoothed and a later frame's time is still to come, it's
+drawn at every frame of the screen (iced's redraw at the next frame, paced
+by the swap chain's vsync), and each draw is taken for the screen's frame
+it's nearest (`smooth::Cadence`: a clock at the screen's rate that follows
+the draws by a sixteenth of how far off each is). What shows is the
+picture at that frame's time between the frames around it, at whatever
+fraction of the gap it falls (within 2% of a frame, the frame). So at
+144 Hz a 30 a second camera shows about 4.8 pictures a gap, 24 or 25 a
+second 5.8, each step of the screen the same step of the film, and an
+unevenly arriving frame moves nothing: fed frames 25 to 40 ms late and
+drawn up to 2 ms off the screen's frames, the time shown steps by 6.94 ms
+at 144 Hz with a spread of 0.12 to 0.16 ms (`frames_come_unevenly_and_the_pictures_move_evenly`),
+where the pacer before moved by the frames' arrival and showed at most
+three pictures a gap at uneven steps. A picture is made every frame of
+the screen while the pictures of every smoothed source cost at most three
+quarters of a frame (`smooth::every`, from the cost timed below), else
+every second frame or more, on the same even clock. A frame more than
+three times the usual gap late (frames lost, the source paused), more
 than 200 ms after the last, out of order, at a new size, or first from a
 camera's new decoder (a keyframe after a loss) shows at once, nothing
-made before it. Each picture's two warped frames are compared: far apart
-on average (a cut) or moved far (more than an eighth of the width on
-average), the nearer real frame shows instead.
+made before it; one frame lost (twice the gap) is smoothed over. Frames
+that come as fast as the screen shows them show as they come, with no
+delay. Each picture's two warped frames are compared: far apart on
+average (more than 0.1 a channel: a cut; `smooth::gpu::MOST_ERROR`) or
+moved far (more than an eighth of the width on average), the nearer real
+frame shows instead. Every ten seconds the log says how each smoothed
+source showed (`AI Smoothness: how the video showed`): pictures and
+frames a second, the draws' mean gap and its spread, the delay, draws
+with no later frame come yet (`starved`), frames shown at once, and every
+how many of the screen's frames a picture is made. The
+window's own lines (`backcord_iced`, `backcord_iced_kit`) reach the log
+too, Upscale's and AI Smoothness's among them; the log used to keep only
+the core's and Discord's, so none of theirs was ever written.
 
-The frames go up to the GPU once each, three kept by source; the picture
+The frames go up to the GPU once each, five kept by source; the picture
 or frame shown is copied into the source's texture, then drawn as
 Upscale's are (deblocked and grown with Upscale, through AI Upscale's
 network with AI Upscale), or with neither drawn as it is: smoothed at
@@ -527,8 +560,11 @@ frames of that size show unsmoothed, and the log says so. Its passes are
 built the first time a source is smoothed, on a thread of their own, the
 frames showing as they come meanwhile; an error the GPU reports in them
 is caught and stops AI Smoothness for the run, the log saying why. On
-the RTX 4080 SUPER a picture costs 3.7 ms at 720p and 3.9 ms at 1080p
-on Direct3D 12 (3.2 and 3.5 ms on Vulkan), with 59 and 65 MB.
+the RTX 4080 SUPER a picture costs 3.5 ms at 720p and 3.5 ms at 1080p
+on Direct3D 12 (3.2 and 3.5 ms on Vulkan), with 59 and 65 MB: a picture
+every frame at 144 and 165 Hz for one source, every other frame at 240
+Hz. Working at the model's full scale would take 7.7 ms at 720p and
+15.2 ms at 1080p, at half 3.9 and 5.7 ms, so the scales stay as they are.
 
 ## Clips
 

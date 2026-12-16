@@ -138,24 +138,184 @@ fn stamp(start: Instant, ms: u64) -> Option<Stamp> {
     })
 }
 
-/// What shows at each of the screen's frames (`rate` a second) from
-/// `from` for `frames` of them.
-fn shown_over(pacer: &Pacer, from: Instant, rate: u32, frames: u32) -> Vec<Show> {
-    (0..frames)
-        .map(|k| {
-            let at = from + Duration::from_secs(1) * k / rate;
-            pacer.show(at).0.expect("something shows")
-        })
-        .collect()
+/// A small random number generator, the same numbers each run.
+struct Dice(u64);
+
+impl Dice {
+    /// A number from 0 to 1.
+    fn roll(&mut self) -> f64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 11) as f64 / (1u64 << 53) as f64
+    }
 }
 
-/// A camera filmed at 20 a second on a 60 Hz screen: each gap shows its
-/// first frame, then the pictures a third and two thirds of the way, 16.7
-/// ms apart, then the next frame, which comes as the gap's time ends.
+fn ms(value: f64) -> Duration {
+    Duration::from_secs_f64(value / 1000.0)
+}
+
+/// How a source filmed at `fps` shows on a screen of `rate`: its frames
+/// coming `transit` ms after they're filmed and up to `late` ms more,
+/// stamped when they're filmed up to `stamped` ms off (or as they came),
+/// drawn at each of the screen's frames up to `drawn` ms late. The time
+/// in the film each of the screen's frames shows, from its second second.
+fn shown_times(
+    fps: f64,
+    rate: u32,
+    (transit, late, stamped, drawn): (f64, f64, Option<f64>, f64),
+    seconds: f64,
+) -> Vec<f64> {
+    let start = Instant::now();
+    let mut dice = Dice(7);
+    let frames: Vec<(Id, f64, f64, f64)> = (0..(seconds * fps) as usize)
+        .map(|n| {
+            let filmed = 1000.0 * n as f64 / fps;
+            let came = filmed + transit + late * dice.roll();
+            let stamp = stamped.map_or(came, |off| filmed + off * (dice.roll() - 0.5));
+            (id(), filmed, came, stamp)
+        })
+        .collect();
+    let mut pacer = Pacer::default();
+    let mut cadence = Cadence::default();
+    let period = 1000.0 / f64::from(rate);
+    let mut next = 0;
+    let mut times = Vec::new();
+    let mut k = 0.0;
+    while k * period < 1000.0 * seconds {
+        let now = k * period + drawn * dice.roll();
+        k += 1.0;
+        // The newest frame come by now, as the window takes it in.
+        let mut newest = None;
+        while next < frames.len() && frames[next].2 <= now {
+            newest = Some(frames[next]);
+            next += 1;
+        }
+        let at = start + ms(now);
+        if let Some((id, _, _, stamp)) = newest {
+            let stamp = Some(Stamp {
+                filmed: start + ms(stamp + 1000.0),
+                restart: false,
+            });
+            pacer.came(id, (640, 360), stamp, at + ms(1000.0), rate);
+        }
+        let Some(show) = pacer.show(cadence.tick(at + ms(1000.0), ms(period), 1)) else {
+            continue;
+        };
+        let film = |id: Id| {
+            frames
+                .iter()
+                .find(|frame| frame.0 == id)
+                .expect("a frame")
+                .1
+        };
+        let time = match show {
+            Show::Real(id) => film(id),
+            Show::Between {
+                first,
+                second,
+                time,
+            } => film(first) + f64::from(time) * (film(second) - film(first)),
+        };
+        if now >= 1000.0 {
+            times.push(time);
+        }
+    }
+    times
+}
+
+/// The mean and the standard deviation of the steps between `times`.
+fn steps(times: &[f64]) -> (f64, f64, f64) {
+    let steps: Vec<f64> = times.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    let mean = steps.iter().sum::<f64>() / steps.len() as f64;
+    let spread =
+        (steps.iter().map(|step| (step - mean).powi(2)).sum::<f64>() / steps.len() as f64).sqrt();
+    let least = steps.iter().copied().fold(f64::MAX, f64::min);
+    (mean, spread, least)
+}
+
+/// A camera at 30 a second whose frames come up to 15 ms apart from
+/// when they should, drawn up to 2 ms off the screen's frames: what shows
+/// moves on by the same time at each of the screen's frames, 1/144 or 1/60
+/// of a second, never back, with or without stamps from its source's clock.
+#[test]
+fn frames_come_unevenly_and_the_pictures_move_evenly() {
+    for rate in [60, 144, 165] {
+        for (stamped, which) in [(Some(2.0), "stamped"), (None, "as they came")] {
+            let times = shown_times(30.0, rate, (25.0, 15.0, stamped, 2.0), 6.0);
+            let (mean, spread, least) = steps(&times);
+            let frame = 1000.0 / f64::from(rate);
+            eprintln!(
+                "{rate} Hz, {which}: steps of {mean:.3} ms, spread {spread:.3} ms, least {least:.3} ms"
+            );
+            assert!(least >= 0.0, "{rate} Hz, {which}: never back");
+            assert!(
+                (mean - frame).abs() < frame * 0.02,
+                "{rate} Hz, {which}: {mean} ms a step"
+            );
+            assert!(spread < 1.0, "{rate} Hz, {which}: spread {spread} ms");
+        }
+    }
+}
+
+/// At 24, 25 and 15 a second too.
+#[test]
+fn any_rate_of_frames_moves_evenly() {
+    for fps in [15.0, 24.0, 25.0] {
+        let times = shown_times(fps, 144, (25.0, 10.0, Some(1.0), 1.5), 6.0);
+        let (mean, spread, least) = steps(&times);
+        eprintln!("{fps} a second: steps of {mean:.3} ms, spread {spread:.3} ms");
+        assert!(least >= 0.0);
+        assert!((mean - 1000.0 / 144.0).abs() < 0.2, "{fps}: {mean} ms");
+        assert!(spread < 1.0, "{fps}: spread {spread} ms");
+    }
+}
+
+/// Each draw is taken for the screen's frame nearest it, however early or
+/// late it is; making a picture every other frame, by twos.
+#[test]
+fn draws_keep_to_the_screens_frames() {
+    let start = Instant::now();
+    let period = ms(1000.0 / 144.0);
+    let mut dice = Dice(3);
+    for every in [1, 2] {
+        let mut cadence = Cadence::default();
+        let mut last: Option<Instant> = None;
+        for k in 0..400_u32 {
+            let now = start + period * k + ms(2.5 * dice.roll());
+            let time = cadence.tick(now, period, every);
+            if let Some(last) = last.filter(|_| k > 20) {
+                let step = time.duration_since(last).as_secs_f64() * 1000.0;
+                let expected = if k % every == 0 { every } else { 0 };
+                assert!(
+                    (step - expected as f64 * 1000.0 / 144.0).abs() < 0.3,
+                    "every {every}, frame {k}: a step of {step} ms"
+                );
+            }
+            last = Some(time);
+        }
+    }
+}
+
+/// A picture every frame while each smoothed source's cost a frame stays
+/// within three quarters of it; every other frame past that.
+#[test]
+fn pictures_are_made_as_often_as_the_gpu_can() {
+    assert_eq!(every(144, ms(3.5), 1), 1);
+    assert_eq!(every(165, ms(3.9), 1), 1);
+    assert_eq!(every(240, ms(3.9), 1), 2);
+    assert_eq!(every(144, ms(3.5), 2), 2);
+    assert_eq!(every(60, Duration::ZERO, 1), 1);
+}
+
+/// A camera filmed at 20 a second, its frames on time, on a 60 Hz
+/// screen: each gap shows its first frame, then the pictures a third and
+/// two thirds of the way, then the next frame.
 #[test]
 fn twenty_a_second_shows_two_pictures_between_frames_at_sixty() {
     let start = Instant::now();
-    let ids: Vec<Id> = (0..4).map(|_| id()).collect();
+    let ids: Vec<Id> = (0..6).map(|_| id()).collect();
     let mut pacer = Pacer::default();
     assert_eq!(
         pacer.came(ids[0], (640, 360), stamp(start, 0), start, 60),
@@ -167,69 +327,44 @@ fn twenty_a_second_shows_two_pictures_between_frames_at_sixty() {
             pacer.came(*id, (640, 360), stamp(start, 50 * n as u64), came, 60),
             None
         );
-        assert_eq!(
-            pacer.delay(),
-            Some(Duration::from_millis(50)),
-            "one frame later"
-        );
-        let shown = shown_over(&pacer, came, 60, 3);
-        let (first, second) = (ids[n - 1], *id);
-        assert_eq!(shown[0], Show::Real(first));
-        assert_eq!(
-            shown[1],
-            Show::Between {
-                first,
-                second,
-                time: 1.0 / 3.0
-            }
-        );
-        assert_eq!(
-            shown[2],
-            Show::Between {
-                first,
-                second,
-                time: 2.0 / 3.0
-            }
-        );
-        // Each due as the one before ends: 50 ms / 3 apart.
-        let (_, next) = pacer.show(came);
-        assert_eq!(next, Some(came + Duration::from_millis(50) / 3));
-        let (last, after) = pacer.show(came + Duration::from_millis(50));
-        assert_eq!((last, after), (Some(Show::Real(second)), None));
     }
+    let delay = pacer.delay().expect("smoothed");
+    assert!(
+        delay >= Duration::from_millis(50),
+        "a frame later: {delay:?}"
+    );
+    // The gap from frame 3 to 4.
+    let from = start + Duration::from_millis(150) + delay;
+    let at = |ms: f64| pacer.show(from + Duration::from_secs_f64(ms / 1000.0));
+    assert_eq!(at(0.0), Some(Show::Real(ids[3])));
+    for (ms, time) in [(50.0 / 3.0, 1.0 / 3.0), (100.0 / 3.0, 2.0 / 3.0)] {
+        let Some(Show::Between {
+            first,
+            second,
+            time: shown,
+        }) = at(ms)
+        else {
+            panic!("a picture between at {ms} ms");
+        };
+        assert_eq!((first, second), (ids[3], ids[4]));
+        assert!((shown - time).abs() < 1e-3, "{shown} at {ms} ms");
+    }
+    assert_eq!(at(50.0), Some(Show::Real(ids[4])));
+    assert!(
+        pacer.ahead(from),
+        "the newest frame's time is still to come"
+    );
+    assert!(
+        !pacer.ahead(from + Duration::from_secs(1)),
+        "then it waits for the next"
+    );
 }
 
-/// At 30 a second, one picture halfway; at 60, none (the frames come as
-/// fast as the screen shows them); and never more than three made, nor
-/// past the screen's rate.
-#[test]
-fn the_pictures_between_follow_the_frames_and_the_screens_rates() {
-    let start = Instant::now();
-    let steps = |gap_ms: u64, rate: u32| {
-        let mut pacer = Pacer::default();
-        let (a, b) = (id(), id());
-        pacer.came(a, (64, 64), stamp(start, 0), start, rate);
-        let skip = pacer.came(b, (64, 64), stamp(start, gap_ms), start, rate);
-        (skip, pacer.pair.map(|pair| pair.steps))
-    };
-    assert_eq!(steps(33, 60), (None, Some(2)), "30 to 60: one picture");
-    assert_eq!(steps(50, 60), (None, Some(3)), "20 to 60: two");
-    assert_eq!(steps(17, 60), (Some(Skip::Fast), None), "60 to 60: none");
-    assert_eq!(
-        steps(33, 144),
-        (None, Some(MOST_STEPS)),
-        "at most three made"
-    );
-    assert_eq!(
-        steps(50, 30),
-        (None, Some(2)),
-        "no more than the screen shows"
-    );
-}
-
-/// A frame late (one went missing), or a decoder starting over at a
-/// keyframe, or a frame at another size, shows as it comes, nothing made
-/// before it; the next steady gap is smoothed again.
+/// A frame late (the source paused, or frames lost), or a decoder starting
+/// over at a keyframe, or a frame at another size, shows as it comes,
+/// nothing made before it; the next steady gap is smoothed again. One
+/// frame lost is smoothed over. Frames as fast as the screen show as they
+/// come.
 #[test]
 fn a_late_frame_or_a_restart_shows_as_it_comes() {
     let start = Instant::now();
@@ -243,13 +378,15 @@ fn a_late_frame_or_a_restart_shows_as_it_comes() {
             restart,
         });
         let skip = pacer.came(id, size, stamp, start + Duration::from_millis(at), 60);
-        (skip, pacer.show(start + Duration::from_millis(at)).0, id)
+        (skip, pacer.show(start + Duration::from_millis(at)), id)
     };
     for _ in 0..5 {
         next(&mut pacer, 50, false, (640, 360));
     }
-    // A frame lost: 100 ms after the last.
-    let (skip, shown, late) = next(&mut pacer, 100, false, (640, 360));
+    let (skip, ..) = next(&mut pacer, 100, false, (640, 360));
+    assert_eq!(skip, None, "one frame lost: smoothed over");
+    // Several lost: 160 ms after the last.
+    let (skip, shown, late) = next(&mut pacer, 160, false, (640, 360));
     assert_eq!(skip, Some(Skip::Late));
     assert_eq!(shown, Some(Show::Real(late)), "shown at once");
     assert_eq!(pacer.delay(), None);
@@ -267,6 +404,8 @@ fn a_late_frame_or_a_restart_shows_as_it_comes() {
     assert_eq!(skip, Some(Skip::Late));
     let (skip, ..) = next(&mut pacer, 400, false, (1280, 720));
     assert_eq!(skip, Some(Skip::Late));
+    let (skip, shown, fast) = next(&mut pacer, 17, false, (1280, 720));
+    assert_eq!((skip, shown), (Some(Skip::Fast), Some(Show::Real(fast))));
 }
 
 // ---------------------------------------------------------------------------
