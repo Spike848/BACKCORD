@@ -491,13 +491,16 @@ for that viewing of it, as Upscale (`Call::smoothed`;
 `person::choose_smooth`). It runs on the
 GPU only (greyed on the CPU renderer, "Requires the graphics card"). It
 makes pictures between a camera's or stream's frames so a source filmed
-at 20 or 30 a second moves at the screen's rate (the main display's, as
-Windows says it, else 60): RIFE v4.6 (`smooth::rife`, about 5.3 million
+at any rate (5, 15, 24, 25, 30, 50, 55, 60 a second...) moves at 60
+pictures a second, always, on any screen of 60 Hz or more: RIFE v4.6 (`smooth::rife`, about 5.3 million
 weights in `smooth/rife_v4_6.bin`, written by `scripts/rife-weights`
 from rife-ncnn-vulkan's model; MIT, see THIRD_PARTY.md), its four flow
 blocks run as wgpu compute passes (`smooth/rife.wgsl`, `smooth::gpu`),
-no ONNX runtime. From 720p each block works at half the model's scale,
-from 1080p at a quarter, as RIFE's own players do for large frames.
+no ONNX runtime. From 1280 pixels across each block works at half the
+model's scale, from 1600 at a quarter, as RIFE's own players do for large
+frames (`rife::scale_for`); any size is padded with its edge pixels to
+what the blocks need at that scale and the picture cut back to the frame
+(`rife::padded`): 1366×768, 720×1280 upright, 1179×661 as a tile cuts it.
 
 Each smoothed source is paced by its frames' times (`smooth::Pacer`). A
 camera's frames are stamped by their RTP time (`picture::Stamp`, set by
@@ -519,7 +522,9 @@ While a source is smoothed and a later frame's time is still to come, it's
 drawn at every frame of the screen (iced's redraw at the next frame, paced
 by the swap chain's vsync), and each draw is taken for the screen's frame
 it's nearest (`smooth::Cadence`: a clock at the screen's rate that follows
-the draws by a sixteenth of how far off each is). Pictures tick on a
+the draws by a sixteenth of how far off each is). While it's smoothed it's drawn at every frame of the screen whether or
+not a frame is still to come (`smooth::paced`), so each tick shows.
+Pictures tick on a
 steady clock of exactly 60 a second (`smooth::MOST_RATE`, frames that
 came and pictures made together, so the GPU isn't worked hard for little
 to see), on any screen of 60 Hz or more (60, 75, 120, 144, 165, 240): a
@@ -532,34 +537,52 @@ frames 25 to 40 ms late and drawn up to 2 ms off the screen's frames, the
 time shown steps by 16.67 ms at 60, 75, 144 and 165 Hz with a spread of
 0.1 to 0.3 ms (`frames_come_unevenly_and_the_pictures_move_evenly`).
 It was a picture every whole number of the screen's frames (48 a second
-at 144 Hz, 55 at 165 Hz). Fewer (30, 20... a second) show only while the
-pictures of every smoothed source would cost more than three quarters of
-each second (`smooth::picture_rate`, from the cost timed below; a 720p
-picture costs about 3 ms on an RTX 4080). Each picture is made once,
+at 144 Hz, 55 at 165 Hz). Never fewer than 60 (`smooth::picture_rate`):
+it used to drop to 30 or 20 while the pictures of every smoothed source
+would cost more than three quarters of each second; now the network
+works coarser instead (below). Each picture is made once,
 however many times it's drawn, and shows the same at each draw though a
 frame came or the delay eased between them (`Cadence` gives each draw
-of it the same time, and what that time showed is kept). A frame more than
+of it the same time, and what that time showed is kept). The usual gap is
+the middle of the last gaps each taken with the next, so frames that come
+in bursts (two close together, then none for two gaps) are paced by the
+gap they average, a frame early by up to two gaps keeping its place on
+the clock. A frame more than
 three times the usual gap late (frames lost, the source paused), more
-than 200 ms after the last, out of order, at a new size, or first from a
+than 600 ms after the last (`smooth::LONGEST_GAP`: a source at 2 a
+second is still smoothed), out of order, at a new size, or first from a
 camera's new decoder (a keyframe after a loss) shows at once, nothing
-made before it; one frame lost (twice the gap) is smoothed over. Frames
-that come nearly as fast as the pictures would show (from 55 a second)
-show as they come, with no delay; a 50 a second stream is smoothed to 60. Each picture's two warped frames are compared: far apart on
+made before it, and is held on the ticks until the next frame: the 60 a
+second goes on. One frame lost (twice the gap) is smoothed over. Sources
+at 55 or 60 a second (or more) are made over onto the 60 a second's
+ticks too, pictures between their frames where a tick falls between
+them; they used to show as they came, 55 a second at 55. While a video
+is smoothed a camera's frames are made as they come, and a stream's up
+to a large screen's size (`stage::zoomed_bounds`), whatever its tile's
+size: they used to be made at the tile's, so a tile moved or resized
+started the pictures over at every new size, and a stream in a tile of
+1180×662 was smoothed at the network's full scale. Each picture's two warped frames are compared: far apart on
 average (more than 0.1 a channel: a cut; `smooth::gpu::MOST_ERROR`) or
 moved far (more than an eighth of the width on average), the nearer real
 frame shows instead. Every ten seconds the log says how each smoothed
 source showed (`AI Smoothness: how the video showed`): pictures and
 frames a second, the draws' mean gap and its spread, the delay, draws
 with no later frame come yet (`starved`), frames shown at once, and how
-many pictures a second it ticks at (`pictures`). While a video is
-smoothed and pictures are being made, the frame rate its tile shows (as
-the stats' "672×378 · 17 FPS · H264") counts what showed in the last
-second of the pictures' clock: the frames that came and the pictures
-made between them besides, "60 FPS (17 + 43 AI)", 60 steady on any
-screen (`a_smoothed_tile_says_sixty_a_second`) (`smooth::rates`; "IA" in Italian). A picture counts
-as made only while the GPU makes it (`smooth::gpu::makes`): before the
-passes are built, or at a size refused, the nearer frame shows in its
-place and the tile says the frames' rate. The
+many pictures a second it ticks at (`pictures`), and the ticks drawn
+(`output_fps`, 60). While a video is smoothed, the frame rate its tile
+shows (as the stats' "672×378 · 17 FPS · H264") counts the ticks of the
+pictures' clock drawn in the last second: the frames that came and the
+pictures shown besides, "60 FPS (17 + 43 AI)", 60 steady on any screen
+(`a_smoothed_tile_says_sixty_a_second`) (`smooth::rates`; "IA" in
+Italian), a tick on which a frame is held (the passes still being built,
+a frame late, a cut) counted as one of the pictures. A source at 60 a
+second says "60 FPS". Tests drive sources at 5 to 60 a second, at
+1366×768, 720×1280, 2560×1440 and 3840×2160, on screens of 60, 144 and
+165 Hz, stamped or as they came, jittery, in bursts, with frames lost, a
+second's pause, sizes changing, decoders starting over: 60 ticks each
+second within half a picture and the tile saying 60 at every draw
+(`every_source_shows_sixty_a_second`,
+`late_bursty_lost_and_new_frames_keep_sixty_a_second`). The
 window's own lines (`backcord_iced`, `backcord_iced_kit`) reach the log
 too, Upscale's and AI Smoothness's among them; the log used to keep only
 the core's and Discord's, so none of theirs was ever written.
@@ -569,21 +592,37 @@ or frame shown is copied into the source's texture, then drawn as
 Upscale's are (deblocked and grown with Upscale, through AI Upscale's
 network with AI Upscale), or with neither drawn as it is: smoothed at
 the frames' size, upscaled after. The first time frames come at a size
-the network is timed (`smooth::gpu::marginal`, which AI Upscale's timing
+the network is timed at its scale (`smooth::gpu::marginal`, which AI Upscale's timing
 uses too): five pictures in one submission against one, each the least of
 four, the difference over four. Timed whole in the window, a submission
 waited for also waits for the window's own work and the screen's next
 frame: a 3.5 ms picture came out at 19 to 20 ms at 160 Hz, every size was
 refused, and AI Smoothness never made a picture (the owner's log of 16
-December 2026). Past 6 ms (`smooth::gpu::BUDGET`) frames of that size
-show unsmoothed and the size is timed again 30 s later; past 256 MB of
-the GPU's memory (`MOST_BYTES`), for good. The log says so. Its passes are
-built the first time a source is smoothed, on a thread of their own, the
-frames showing as they come meanwhile; an error the GPU reports in them
-is caught and stops AI Smoothness for the run, the log saying why. On
-the RTX 4080 SUPER a picture costs 3.5 ms at 720p and 3.5 ms at 1080p
-on Direct3D 12 (3.2 and 3.5 ms on Vulkan), with 59 and 65 MB, well within 60 a second. Working at the model's full scale would take 7.7 ms at 720p and
-15.2 ms at 1080p, at half 3.9 and 5.7 ms, so the scales stay as they are.
+December 2026). Past 6 ms (`smooth::gpu::BUDGET`; with several
+sources smoothed, less, so all of them take at most three quarters of
+each second, `smooth::gpu::budget`), or past 256 MB of the GPU's
+memory (`MOST_BYTES`), the network works twice as coarse, then four
+times..., up to a sixteenth of the model's scale
+(`smooth::gpu::choose_scale`, `rife::MOST_SCALE`), the first within;
+at the coarsest it's used whatever it costs. A size is never refused:
+the owner's log of 16 December 2026 had streams at 1178×662 and 1180×662
+timed at 6.5 to 6.6 ms at the network's full scale, shown unsmoothed and
+timed again every 30 s, still over (the tile said the stream's own
+rate); 1179×661 costs 6.3 ms at full scale and 3.1 ms at half. A size
+made coarser than its own is timed at its own again 30 s later. A size
+no larger than one timed within the budget at a scale isn't timed there
+again. The log says each size's scale and cost. Its passes are built the
+first time a source is smoothed, on a thread of their own, the nearer
+frame showing on each tick meanwhile; an error the GPU reports in them,
+or passes that couldn't be built, lets them go with every source's
+frames and builds them again 2 s later (4, 8... up to 64 s after more
+errors), the log saying why; it used to stop AI Smoothness for the run.
+Only a GPU that can't run the passes at all leaves video unsmoothed. On
+the RTX 4080 SUPER under Direct3D 12 a picture costs (its own scale; at
+an eighth; at a sixteenth): 1280×720 3.1 ms, 1366×768 3.4 ms, 720×1280
+3.2 ms, 1920×1080 2.9 ms, 2560×1440 3.3 ms (2.6, 2.4), 3840×2160 5.4 ms
+with 199 MB (3.2 ms, 2.7 ms), well within 60 a second (`smooth_cost`,
+`the_gpu_smooths_every_size_and_comes_back_after_an_error`).
 
 ## Clips
 

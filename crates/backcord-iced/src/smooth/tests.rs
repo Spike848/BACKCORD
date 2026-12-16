@@ -199,7 +199,7 @@ fn shown_times(
                 filmed: start + ms(stamp + 1000.0),
                 restart: false,
             });
-            pacer.came(id, (640, 360), stamp, at + ms(1000.0), MOST_RATE.min(rate));
+            pacer.came(id, (640, 360), stamp, at + ms(1000.0));
         }
         let picture = ms(1000.0 / f64::from(MOST_RATE.min(rate)));
         let tick = cadence.tick(at + ms(1000.0), ms(period), picture);
@@ -317,21 +317,13 @@ fn draws_keep_to_the_screens_frames() {
 
 /// Exactly 60 pictures a second, frames and pictures made together, on
 /// any screen of 60 Hz or more, each 1/60 of a second on from the last;
-/// fewer (30, 20...) only while the GPU would take more than three
-/// quarters of each second.
+/// never fewer, however many sources or whatever a picture costs.
 #[test]
 fn pictures_are_made_sixty_a_second_on_any_screen() {
     for rate in [60, 75, 120, 144, 160, 165, 240] {
-        assert_eq!(picture_rate(rate, ms(3.5), 1), 60, "{rate} Hz");
+        assert_eq!(picture_rate(rate), 60, "{rate} Hz");
     }
-    assert_eq!(picture_rate(50, ms(3.5), 1), 50, "a slower screen's own");
-    assert_eq!(
-        picture_rate(144, ms(6.0), 2),
-        60,
-        "two at 6 ms: 720 ms a second"
-    );
-    assert_eq!(picture_rate(60, ms(14.0), 1), 30, "too dear for 60");
-    assert_eq!(picture_rate(144, ms(7.0), 2), 30);
+    assert_eq!(picture_rate(50), 50, "a slower screen's own");
     let start = Instant::now();
     let mut dice = Dice(5);
     for rate in [60_u32, 75, 120, 144, 160, 165, 240] {
@@ -365,7 +357,6 @@ fn pictures_are_made_sixty_a_second_on_any_screen() {
 /// second after second.
 #[test]
 fn a_smoothed_tile_says_sixty_a_second() {
-    RATE.store(144, Ordering::Relaxed);
     let start = Instant::now();
     let key = "a_smoothed_tile_says_sixty";
     let mut dice = Dice(11);
@@ -383,7 +374,7 @@ fn a_smoothed_tile_says_sixty_a_second() {
             filmed: start + ms(n as f64 * 1000.0 / 30.0),
             restart: false,
         });
-        shown(key, id, (640, 360), stamp, start + ms(now));
+        shown_on(key, id, (640, 360), stamp, start + ms(now), 144);
         if now > 2000.0 {
             let (frames, made) = rates(key, start + ms(now)).expect("smoothed");
             said.push(frames + made);
@@ -405,13 +396,13 @@ fn twenty_a_second_shows_two_pictures_between_frames_at_sixty() {
     let ids: Vec<Id> = (0..6).map(|_| id()).collect();
     let mut pacer = Pacer::default();
     assert_eq!(
-        pacer.came(ids[0], (640, 360), stamp(start, 0), start, 60),
+        pacer.came(ids[0], (640, 360), stamp(start, 0), start),
         Some(Skip::First)
     );
     for (n, id) in ids.iter().enumerate().skip(1) {
         let came = start + Duration::from_millis(50 * n as u64);
         assert_eq!(
-            pacer.came(*id, (640, 360), stamp(start, 50 * n as u64), came, 60),
+            pacer.came(*id, (640, 360), stamp(start, 50 * n as u64), came),
             None
         );
     }
@@ -450,8 +441,8 @@ fn twenty_a_second_shows_two_pictures_between_frames_at_sixty() {
 /// A frame late (the source paused, or frames lost), or a decoder starting
 /// over at a keyframe, or a frame at another size, shows as it comes,
 /// nothing made before it; the next steady gap is smoothed again. One
-/// frame lost is smoothed over. Frames as fast as the screen show as they
-/// come.
+/// frame lost is smoothed over. Frames as fast as the screen are smoothed
+/// too, onto the 60 a second.
 #[test]
 fn a_late_frame_or_a_restart_shows_as_it_comes() {
     let start = Instant::now();
@@ -464,7 +455,7 @@ fn a_late_frame_or_a_restart_shows_as_it_comes() {
             filmed: start + Duration::from_millis(at),
             restart,
         });
-        let skip = pacer.came(id, size, stamp, start + Duration::from_millis(at), 60);
+        let skip = pacer.came(id, size, stamp, start + Duration::from_millis(at));
         (skip, pacer.show(start + Duration::from_millis(at)), id)
     };
     for _ in 0..5 {
@@ -489,10 +480,12 @@ fn a_late_frame_or_a_restart_shows_as_it_comes() {
     // Out of order, or a long pause.
     let (skip, ..) = next(&mut pacer, 0, false, (1280, 720));
     assert_eq!(skip, Some(Skip::Late));
-    let (skip, ..) = next(&mut pacer, 400, false, (1280, 720));
+    let (skip, ..) = next(&mut pacer, 700, false, (1280, 720));
     assert_eq!(skip, Some(Skip::Late));
-    let (skip, shown, fast) = next(&mut pacer, 17, false, (1280, 720));
-    assert_eq!((skip, shown), (Some(Skip::Fast), Some(Show::Real(fast))));
+    for _ in 0..5 {
+        let (skip, ..) = next(&mut pacer, 17, false, (1280, 720));
+        assert_eq!(skip, None, "60 a second: smoothed");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -602,7 +595,7 @@ fn on_gpu(
         upload(device, queue, second, size),
     );
     let view = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor::default());
-    let mut network = gpu::Network::new(device, passes, size);
+    let mut network = gpu::Network::new(device, passes, size, rife::scale_for(size));
     network.bind(device, passes, (&view(&a), &view(&b)));
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     network.record(queue, passes, &mut encoder, time);
@@ -812,7 +805,8 @@ fn the_window_draws_a_smoothed_sources_frames_and_pictures() {
     pipeline.trim();
 }
 
-/// What a picture costs at 720p and 1080p, and the memory it takes:
+/// What a picture costs at each size and scale, and the memory it takes,
+/// and the scale the window would choose within the budget:
 /// `cargo test --profile measure -p backcord-iced --lib smooth_cost --
 /// --ignored --nocapture`, WGPU_BACKEND=dx12 as the app draws on Windows.
 #[test]
@@ -826,14 +820,399 @@ fn smooth_cost() {
         return;
     };
     eprintln!("{name}: passes built in {:?}", started.elapsed());
-    for size in [(1280, 720), (1920, 1080), (640, 360)] {
-        let cost = passes.cost(&device, &queue, size);
-        eprintln!(
-            "{size:?}: a picture {cost:?} (budget {:?}), {} MB (most {} MB), flow at 1/{} of the model's scales",
-            gpu::BUDGET,
-            gpu::bytes_for(size) >> 20,
-            gpu::MOST_BYTES >> 20,
-            rife::scale_for(size),
+    for size in SIZES {
+        let own = rife::scale_for(size);
+        let mut scale = own;
+        while scale <= rife::MOST_SCALE {
+            let cost = passes.cost(&device, &queue, size, scale);
+            eprintln!(
+                "{size:?} at 1/{scale}{}: a picture {cost:?} (budget {:?}), {} MB",
+                if scale == own { " (its own)" } else { "" },
+                gpu::BUDGET,
+                gpu::bytes_for(size, scale) >> 20,
+            );
+            scale *= 2;
+        }
+    }
+}
+
+/// The sizes smoothed in the tests: a laptop's screen, a phone's camera
+/// upright, 1440p and 4K, odd sizes as a tile cuts them, and the usual.
+const SIZES: [(u32, u32); 8] = [
+    (1366, 768),
+    (720, 1280),
+    (2560, 1440),
+    (3840, 2160),
+    (1179, 661),
+    (234, 416),
+    (1280, 720),
+    (1920, 1080),
+];
+
+/// At every size the network's padded frame is a multiple of what each
+/// block needs at each scale, no smaller than the frame and less than one
+/// step larger; the picture is cut back to the frame.
+#[test]
+fn any_size_is_padded_for_the_network() {
+    for size in SIZES.into_iter().chain([(1, 1), (33, 17), (4095, 2161)]) {
+        let mut scale = rife::scale_for(size);
+        while scale <= rife::MOST_SCALE {
+            let (w, h) = rife::padded(size, scale);
+            let step = 32 * scale;
+            assert!(w % step == 0 && h % step == 0, "{size:?} at {scale}");
+            assert!(w >= size.0 && h >= size.1 && w - size.0 < step && h - size.1 < step);
+            scale *= 2;
+        }
+    }
+}
+
+/// Over its budget at a size, the network works coarser, never off: the
+/// finest scale within it, the coarsest where none is; with more sources
+/// each one's budget is less. A cost like the RTX 4080's (about 3.5 ms at
+/// 720p, most of it the full frame's passes).
+#[test]
+fn over_its_budget_it_works_coarser_never_off() {
+    let cost = |size: (u32, u32), scale: u32| {
+        let pixels = f64::from(size.0) * f64::from(size.1);
+        ms(1.0 + pixels / 1.2e6 + 2.0 * pixels / 0.9e6 / f64::from(scale * scale))
+    };
+    for size in SIZES {
+        for budget in [gpu::BUDGET, gpu::budget(4), ms(0.5), Duration::ZERO] {
+            let mut timed = Vec::new();
+            let scale = gpu::choose_scale(
+                size,
+                budget,
+                |_| true,
+                |scale| {
+                    timed.push(scale);
+                    cost(size, scale)
+                },
+            );
+            assert!(scale >= rife::scale_for(size) && scale <= rife::MOST_SCALE);
+            assert!(
+                cost(size, scale) <= budget || scale == rife::MOST_SCALE,
+                "{size:?} within {budget:?}: 1/{scale}"
+            );
+            // The finest within it.
+            if scale > rife::scale_for(size) {
+                assert!(cost(size, scale / 2) > budget || timed.is_empty());
+            }
+            eprintln!("{size:?} within {budget:?}: 1/{scale}, tried {timed:?}");
+        }
+    }
+    // Too large for the GPU's memory at its own scale: coarser too.
+    let scale = gpu::choose_scale((3840, 2160), gpu::BUDGET, |scale| scale >= 8, |_| ms(1.0));
+    assert_eq!(scale, 8);
+    // Four sources share three quarters of a second.
+    assert!(gpu::budget(1) == gpu::BUDGET && gpu::budget(4) < gpu::BUDGET);
+    assert!(gpu::budget(4).as_secs_f64() * 4.0 * 60.0 <= 0.75 + 1e-9);
+}
+
+/// A source drawn on a screen of `rate` Hz, each frame of it given by
+/// `frames` (when it's filmed and when it comes, in ms, its size and
+/// whether its decoder started over), and drawn up to 2 ms off the
+/// screen's frames, for `seconds`: the ticks drawn in each second after
+/// the first, and what its tile said at each draw after the first second.
+fn ticks_and_said(
+    key: &str,
+    rate: u32,
+    frames: &[(f64, f64, (u32, u32), bool)],
+    stamped: bool,
+    seconds: f64,
+) -> (Vec<u32>, Vec<(u32, u32)>, Vec<Show>) {
+    let start = Instant::now();
+    let mut dice = Dice(17);
+    let ids: Vec<Id> = frames.iter().map(|_| id()).collect();
+    let period = 1000.0 / f64::from(rate);
+    let mut next = 0;
+    let mut newest: Option<usize> = None;
+    let mut ticks = vec![0_u32; seconds as usize];
+    let mut said = Vec::new();
+    let mut shows = Vec::new();
+    let mut last_tick = None;
+    let mut k = 0.0;
+    while k * period < 1000.0 * seconds {
+        let now = k * period + 2.0 * dice.roll();
+        k += 1.0;
+        while next < frames.len() && frames[next].1 <= now {
+            newest = Some(next);
+            next += 1;
+        }
+        let Some(n) = newest else {
+            continue;
+        };
+        let (filmed, came, size, restart) = frames[n];
+        let stamp = Some(Stamp {
+            filmed: start + ms(if stamped { filmed } else { came }),
+            restart,
+        });
+        let at = start + ms(now);
+        let show = shown_on(key, ids[n], size, stamp, at, rate);
+        let tick = PACERS.with_borrow(|pacers| pacers[key].ticked.map(|(time, _)| time));
+        if tick != last_tick {
+            last_tick = tick;
+            let second = (now / 1000.0) as usize;
+            if second < ticks.len() {
+                ticks[second] += 1;
+            }
+            if now > 1000.0 {
+                shows.push(show);
+            }
+        }
+        if now > 1500.0 {
+            said.push(rates(key, at).expect("smoothed"));
+        }
+    }
+    keep_smoothed(&HashSet::new());
+    (ticks[1..].to_vec(), said, shows)
+}
+
+/// Frames filmed at `fps` of `size` for `seconds`, coming 20 ms later and up to
+/// `late` ms more.
+fn steady(
+    fps: f64,
+    size: (u32, u32),
+    late: f64,
+    seconds: f64,
+) -> Vec<(f64, f64, (u32, u32), bool)> {
+    let mut dice = Dice(23);
+    (0..(fps * seconds) as usize)
+        .map(|n| {
+            let filmed = 1000.0 * n as f64 / fps;
+            (filmed, filmed + 20.0 + late * dice.roll(), size, false)
+        })
+        .collect()
+}
+
+/// What the tile said and the ticks drawn, each second 60 (within half a
+/// picture), and the tile 60 at each draw.
+fn assert_sixty(what: &str, (ticks, said, _): &(Vec<u32>, Vec<(u32, u32)>, Vec<Show>)) {
+    for (second, ticks) in ticks.iter().enumerate() {
+        assert!(
+            (f64::from(*ticks) - 60.0).abs() <= 0.5,
+            "{what}: {ticks} pictures in second {}",
+            second + 1
         );
     }
+    let off: Vec<&(u32, u32)> = said.iter().filter(|(f, m)| f + m != 60).collect();
+    assert!(off.is_empty(), "{what}: the tile said {off:?}");
+}
+
+/// Whatever the source's rate (5 to 60 a second, 55 and 60 made over at
+/// 60 too) and size (a laptop's screen, a phone upright, 1440p, 4K), on
+/// screens of 60, 144 and 165 Hz: 60 pictures a second, the tile saying
+/// 60, pictures made between frames.
+#[test]
+fn every_source_shows_sixty_a_second() {
+    for fps in [5.0, 15.0, 24.0, 25.0, 30.0, 50.0, 55.0, 60.0] {
+        for (size, rate) in [
+            ((1366, 768), 144),
+            ((720, 1280), 60),
+            ((2560, 1440), 165),
+            ((3840, 2160), 144),
+        ] {
+            for stamped in [true, false] {
+                let what = format!("{fps} a second, {size:?}, {rate} Hz, stamped {stamped}");
+                let key = format!("sixty {what}");
+                let got = ticks_and_said(&key, rate, &steady(fps, size, 8.0, 6.0), stamped, 6.0);
+                assert_sixty(&what, &got);
+                let made = got
+                    .2
+                    .iter()
+                    .filter(|show| matches!(show, Show::Between { .. }))
+                    .count();
+                // Frames that don't fall on a tick are made over: at 60 a
+                // second too, most of the pictures.
+                assert!(
+                    made as f64 >= got.2.len() as f64 * if fps >= 50.0 { 0.5 } else { 0.6 },
+                    "{what}: {made} of {} pictures made",
+                    got.2.len()
+                );
+            }
+        }
+    }
+}
+
+/// Frames that come unevenly (up to 45 ms late), in bursts (two at once,
+/// then none for two gaps), with one lost here and there, a pause of a
+/// second, a scene's new size, a decoder starting over: still 60 pictures
+/// a second and the tile says 60, a frame held where none can be made.
+#[test]
+fn late_bursty_lost_and_new_frames_keep_sixty_a_second() {
+    let size = (1280, 720);
+    let jittery = steady(30.0, size, 45.0, 8.0);
+    let bursty: Vec<_> = steady(30.0, size, 0.0, 8.0)
+        .into_iter()
+        .enumerate()
+        .map(|(n, (filmed, came, size, restart))| {
+            // Each odd frame comes with the next.
+            let came = if n % 2 == 1 {
+                came + 1000.0 / 30.0
+            } else {
+                came
+            };
+            (filmed, came, size, restart)
+        })
+        .collect();
+    let lost: Vec<_> = steady(24.0, size, 5.0, 8.0)
+        .into_iter()
+        .enumerate()
+        .filter(|(n, _)| n % 7 != 3 && !(40..44).contains(n))
+        .map(|(_, frame)| frame)
+        .collect();
+    let paused: Vec<_> = steady(30.0, size, 5.0, 8.0)
+        .into_iter()
+        .filter(|(filmed, ..)| !(3000.0..4000.0).contains(filmed))
+        .collect();
+    let resized: Vec<_> = steady(30.0, size, 5.0, 8.0)
+        .into_iter()
+        .map(|(filmed, came, _, _)| {
+            let size = if ((filmed / 1500.0) as u32).is_multiple_of(2) {
+                (1280, 720)
+            } else {
+                (1180, 662)
+            };
+            (filmed, came, size, false)
+        })
+        .collect();
+    let restarted: Vec<_> = steady(30.0, size, 5.0, 8.0)
+        .into_iter()
+        .enumerate()
+        .map(|(n, (filmed, came, size, _))| (filmed, came, size, n % 45 == 44))
+        .collect();
+    let slow: Vec<_> = steady(3.0, (720, 1280), 30.0, 8.0);
+    for (what, frames) in [
+        ("jittery", jittery),
+        ("bursty", bursty),
+        ("lost", lost),
+        ("paused", paused),
+        ("resized", resized),
+        ("restarted", restarted),
+        ("three a second", slow),
+    ] {
+        for stamped in [true, false] {
+            for rate in [60, 144, 160] {
+                let key = format!("kept {what} {stamped} {rate}");
+                let got = ticks_and_said(&key, rate, &frames, stamped, 8.0);
+                assert_sixty(&format!("{what}, stamped {stamped}, {rate} Hz"), &got);
+            }
+        }
+    }
+}
+
+/// Bursty frames stamped as they came keep an even pace: two at once, then
+/// none for two gaps, and the time shown still steps 1/60 s, never back.
+#[test]
+fn bursty_frames_move_evenly() {
+    let start = Instant::now();
+    let mut pacer = Pacer::default();
+    let mut cadence = Cadence::default();
+    let ids: Vec<Id> = (0..240).map(|_| id()).collect();
+    // Each odd frame comes 3 ms before the next.
+    let came = |n: usize| 20.0 + 1000.0 / 30.0 * (n + n % 2) as f64 - 3.0 * (n % 2) as f64;
+    let mut next = 0;
+    let mut times = Vec::new();
+    let mut last_tick = None;
+    for k in 0..(144 * 7) {
+        let now = f64::from(k) * 1000.0 / 144.0;
+        while next < ids.len() && came(next) <= now {
+            let stamp = Some(Stamp {
+                filmed: start + ms(came(next)),
+                restart: false,
+            });
+            pacer.came(ids[next], (640, 360), stamp, start + ms(came(next)));
+            next += 1;
+        }
+        let tick = cadence.tick(start + ms(now), ms(1000.0 / 144.0), ms(1000.0 / 60.0));
+        if last_tick == Some(tick) || now < 2000.0 {
+            last_tick = Some(tick);
+            continue;
+        }
+        last_tick = Some(tick);
+        let film = |id: Id| {
+            ids.iter().position(|kept| *kept == id).expect("a frame") as f64 * 1000.0 / 30.0
+        };
+        let time = match pacer.show(tick) {
+            Some(Show::Real(id)) => film(id),
+            Some(Show::Between {
+                first,
+                second,
+                time,
+            }) => film(first) + f64::from(time) * (film(second) - film(first)),
+            None => continue,
+        };
+        times.push(time);
+    }
+    let (mean, spread, least) = steps(&times);
+    eprintln!("bursty: steps of {mean:.3} ms, spread {spread:.3} ms, least {least:.3}");
+    assert!(least >= 0.0, "never back");
+    assert!((mean - 1000.0 / 60.0).abs() < 0.5, "{mean} ms a step");
+    assert!(spread < 4.0, "spread {spread} ms");
+}
+
+/// On the GPU, through the window's pipeline: at each size, odd ones and
+/// 4K too, the picture halfway is made, not a frame and not refused; with
+/// a budget nothing meets, it's made all the same at the coarsest scale;
+/// and after an error the GPU reports, the passes are built again and
+/// pictures made again.
+#[test]
+fn the_gpu_smooths_every_size_and_comes_back_after_an_error() {
+    use iced::widget::shader::Pipeline as _;
+    let Some((device, queue, name)) = device() else {
+        return;
+    };
+    let gpu = (&device, &queue);
+    let mut pipeline =
+        crate::upscale::gpu::Pipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+    if !pipeline.smoother().wait(&device, &queue) {
+        return;
+    }
+    let made = |pipeline: &mut crate::upscale::gpu::Pipeline, size: (u32, u32)| {
+        let s = (size.0 as usize, size.1 as usize);
+        let first = scene(s, (0.0, 0.0), (50.0, 50.0));
+        let second = scene(s, (6.0, 4.0), (66.0, 44.0));
+        let (a, b) = (
+            Handle::from_rgba(size.0, size.1, first.clone()),
+            Handle::from_rgba(size.0, size.1, second.clone()),
+        );
+        draw_smoothed(gpu, pipeline, &a, size, Show::Real(a.id()));
+        let between = Show::Between {
+            first: a.id(),
+            second: b.id(),
+            time: 0.5,
+        };
+        let halfway = draw_smoothed(gpu, pipeline, &b, size, between);
+        assert!(
+            most_apart(&halfway, &first) > 8,
+            "{size:?}: not the first frame"
+        );
+        assert!(
+            most_apart(&halfway, &second) > 8,
+            "{size:?}: not the second frame"
+        );
+        pipeline.trim();
+    };
+    for size in SIZES {
+        made(&mut pipeline, size);
+        let smoother = pipeline.smoother();
+        eprintln!(
+            "{name}: {size:?} smoothed at 1/{:?}, a picture {:?}",
+            smoother.scale(size),
+            smoother.cost(size)
+        );
+        assert!(smoother.scale(size).is_some(), "{size:?}: a scale chosen");
+    }
+    // A budget nothing meets: the coarsest scale, pictures all the same.
+    pipeline.smoother().budget = Some(Duration::ZERO);
+    let size = (1000, 562);
+    made(&mut pipeline, size);
+    assert_eq!(pipeline.smoother().scale(size), Some(rife::MOST_SCALE));
+    pipeline.smoother().budget = None;
+    // An error: built again, and on.
+    pipeline.smoother().fail(None);
+    assert!(gpu::smooths(), "still smoothed");
+    assert!(pipeline.smoother().ask(&device, &queue), "not given up");
+    assert!(!pipeline.smoother().ready(), "built again shortly");
+    assert!(pipeline.smoother().wait(&device, &queue), "built again");
+    made(&mut pipeline, (640, 360));
 }

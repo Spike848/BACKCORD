@@ -738,13 +738,13 @@ impl Video {
         self
     }
 
-    /// Whether frames of `size` are smoothed as they're drawn: on the GPU,
-    /// while its passes run there and within their budget at that size.
-    fn smoothing(&self, size: (u32, u32)) -> bool {
+    /// Whether its frames are smoothed as they're drawn: on the GPU,
+    /// wherever its passes run, at any size.
+    fn smoothing(&self) -> bool {
         self.smooth
             && crate::renderer::gpu()
             && !crate::upscale::gpu::failed()
-            && crate::smooth::gpu::smooths(size)
+            && crate::smooth::gpu::smooths()
     }
 
     /// What of the source shows at `now` while it's smoothed, its newest
@@ -754,7 +754,7 @@ impl Video {
         let raster::Handle::Rgba { id, .. } = handle else {
             return None;
         };
-        self.smoothing(size)
+        self.smoothing()
             .then(|| crate::smooth::shown(&self.key, id, size, stamp, now))
     }
 
@@ -923,11 +923,11 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         {
             shell.request_redraw();
         }
-        // Smoothed: drawn again at the screen's next frame while what it
-        // shows still changes, each frame of the screen a picture.
-        if let iced::Event::Window(iced::window::Event::RedrawRequested(now)) = event
-            && self.smooth
-            && crate::smooth::ahead(&self.key, *now)
+        // Smoothed: drawn again at every frame of the screen, so each tick
+        // of its 60 a second shows, a frame come late or none come too.
+        if let iced::Event::Window(iced::window::Event::RedrawRequested(_)) = event
+            && self.smoothing()
+            && crate::smooth::paced(&self.key)
         {
             shell.request_redraw();
         }
@@ -1017,11 +1017,19 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         let tile = layout.bounds();
         // A stream's worker makes its frames at the tile's size, as Discord
         // draws them; zoomed in, as they come, so the wheel shows detail.
+        // Smoothed, as they come up to a large screen's size, whatever the
+        // tile: frames that change size as tiles move start the pictures
+        // over, and the network is timed at each.
         let shown = (level <= 1.0 && self.crop.is_none()).then(|| {
-            (
+            let tile = (
                 (tile.width * self.scale).round() as u32,
                 (tile.height * self.scale).round() as u32,
-            )
+            );
+            if self.smooth {
+                crate::call::stage::zoomed_bounds(tile)
+            } else {
+                tile
+            }
         });
         self.shared
             .show_at(&self.key, shown, self.upscale.is_none() && !self.smooth);

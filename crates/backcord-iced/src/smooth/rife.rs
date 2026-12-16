@@ -136,6 +136,12 @@ pub fn scale_for(size: (u32, u32)) -> u32 {
     }
 }
 
+/// The coarsest the blocks work at, where the GPU can't make a picture
+/// at a frame's usual scale within its budget (`smooth::gpu::BUDGET`):
+/// the flow's finest a sixteenth of what the model has (at 4K, 240
+/// pixels across), coarser for motion, but a picture all the same.
+pub const MOST_SCALE: u32 = 16;
+
 /// The size a frame of `size` is padded to (with its edge pixels) for
 /// the network at `scale`: each block's input a multiple of 4 pixels.
 pub fn padded(size: (u32, u32), scale: u32) -> (u32, u32) {
