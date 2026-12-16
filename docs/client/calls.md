@@ -544,7 +544,11 @@ frame shows instead. Every ten seconds the log says how each smoothed
 source showed (`AI Smoothness: how the video showed`): pictures and
 frames a second, the draws' mean gap and its spread, the delay, draws
 with no later frame come yet (`starved`), frames shown at once, and every
-how many of the screen's frames a picture is made. The
+how many of the screen's frames a picture is made. While a video is
+smoothed and pictures are being made, the frame rate its tile shows (as
+the stats' "672×378 · 17 FPS · H264") counts what showed in the last
+second: the frames that came and the pictures made between them, "144
+FPS (17 + 127 AI)" (`smooth::rates`; "IA" in Italian). The
 window's own lines (`backcord_iced`, `backcord_iced_kit`) reach the log
 too, Upscale's and AI Smoothness's among them; the log used to keep only
 the core's and Discord's, so none of theirs was ever written.

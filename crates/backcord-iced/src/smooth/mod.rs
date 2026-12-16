@@ -481,6 +481,39 @@ struct Paced {
     pacer: Pacer,
     cadence: Cadence,
     report: Report,
+    /// What showed over the last second: when each new picture first
+    /// showed, and whether it was a frame as it came.
+    shown: VecDeque<(Instant, bool)>,
+    last: Option<Show>,
+}
+
+/// Over how long [`rates`] counts what showed.
+const COUNTED: Duration = Duration::from_secs(1);
+
+/// How many of the source `key`'s frames, and of the pictures made
+/// between them, showed in the last second: what its tile's frame rate
+/// says while it's smoothed. None while it isn't drawn smoothed.
+pub fn rates(key: &str, now: Instant) -> Option<(u32, u32)> {
+    PACERS.with_borrow(|pacers| {
+        let paced = pacers.get(key)?;
+        let (newest, _) = paced.shown.back()?;
+        if now.saturating_duration_since(*newest) > COUNTED {
+            return None;
+        }
+        let recent = paced
+            .shown
+            .iter()
+            .filter(|(at, _)| now.saturating_duration_since(*at) <= COUNTED);
+        let (mut frames, mut made) = (0, 0);
+        for (_, real) in recent {
+            if *real {
+                frames += 1;
+            } else {
+                made += 1;
+            }
+        }
+        Some((frames, made))
+    })
 }
 
 thread_local! {
@@ -526,6 +559,19 @@ pub fn shown(key: &str, id: Id, size: (u32, u32), stamp: Option<Stamp>, now: Ins
         paced
             .report
             .drawn(key, now, show, starved, delay, every, rate);
+        if paced.last != Some(show) {
+            paced.last = Some(show);
+            paced
+                .shown
+                .push_back((now, matches!(show, Show::Real(_))));
+            while paced
+                .shown
+                .front()
+                .is_some_and(|(at, _)| now.saturating_duration_since(*at) > COUNTED)
+            {
+                paced.shown.pop_front();
+            }
+        }
         show
     })
 }

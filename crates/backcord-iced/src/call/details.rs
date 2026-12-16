@@ -211,7 +211,17 @@ pub fn incoming_info(app: &App, key: &str) -> Option<(String, bool)> {
         .as_ref()
         .map(|inbound| inbound.codec.as_str())
         .filter(|codec| !codec.is_empty());
-    let mut words = format!("{}×{} · {} FPS", video.width, video.height, video.fps);
+    // Smoothed: the frames that came and the pictures made between them,
+    // as they showed in the last second.
+    let fps = if app.call.smoothed.contains(key)
+        && let Some((frames, made)) = crate::smooth::rates(key, std::time::Instant::now())
+        && made > 0
+    {
+        backcord_iced_kit::i18n::t(format!("{} FPS ({} + {} AI)", frames + made, frames, made))
+    } else {
+        format!("{} FPS", video.fps)
+    };
+    let mut words = format!("{}×{} · {fps}", video.width, video.height);
     if let Some(codec) = codec {
         words.push_str(" · ");
         words.push_str(codec);
