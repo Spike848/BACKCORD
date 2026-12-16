@@ -427,7 +427,18 @@ bilateral pass that takes out a compressed frame's blocks and keeps its
 edges, grown to the size drawn by EASU, which follows the local edge, and
 sharpened by RCAS as it's drawn, cut round at a glowing tile's corners
 and faded with the picture. Drawn at its size or smaller, RCAS alone
-sharpens it. Each source keeps its textures for the size it's drawn at
+sharpens it. The picture covers exactly the pixels the frame would as an
+image, upscaled or not: the rectangle the video widget lays out, moved and
+scaled with its layer as the renderer moves the image (the stage's
+scrolled grid, a tile gliding), its corners on whole pixels as the image's
+are (`upscale::gpu::place`, from the bounds `prepare` is given). Earlier
+the primitive drew at the rectangle as laid out, so in the scrolled
+grid an upscaled picture moved up or down by the scroll against its tile.
+Each pass maps pixel centres to pixel centres, so a spot of light grown
+twice, by 1.5 or by 2.6 lands within a tenth of a pixel of where bilinear
+growing puts it, through Upscale's passes and through AI Upscale's network
+(`upscaling_moves_nothing_on_the_picture`; measured 0.03 px at most on the
+RTX 4080 SUPER under Direct3D 12). Each source keeps its textures for the size it's drawn at
 until it hasn't been drawn for two seconds; uploads and the passes run
 once per frame, RCAS at each redraw. On the CPU (`upscale::cpu`) it's cheaper:
 sharpened at its own size by an unsharp mask kept within each pixel's 3

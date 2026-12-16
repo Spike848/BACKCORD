@@ -1233,7 +1233,10 @@ impl<M> Widget<M, Theme, Renderer> for Video {
                 self.upscale == Some(crate::upscale::Kind::Ai),
             )
         {
-            let frame = frame.upscaled(self.upscale.is_some()).smoothed(smoothed);
+            let frame = frame
+                .within(clip)
+                .upscaled(self.upscale.is_some())
+                .smoothed(smoothed);
             use iced_wgpu::primitive::Renderer as _;
             renderer.start_layer(clip);
             renderer.draw_primitive(clip, frame);

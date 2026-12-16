@@ -572,6 +572,154 @@ fn the_gpu_grows_an_edge_sharper_than_bilinear_without_ringing() {
 }
 
 // ---------------------------------------------------------------------------
+// Where the picture lands: upscaled or not, the same place
+
+/// A soft round spot of light, a Gaussian of `sigma` pixels, centred at
+/// `centre` (pixel `i` spans `i` to `i + 1`) on a grey ground, as RGBA.
+fn spot((width, height): (usize, usize), centre: (f32, f32), sigma: f32) -> Vec<u8> {
+    let mut pixels = Vec::with_capacity(width * height * 4);
+    for y in 0..height {
+        for x in 0..width {
+            let (dx, dy) = (x as f32 + 0.5 - centre.0, y as f32 + 0.5 - centre.1);
+            let light = (-(dx * dx + dy * dy) / (2.0 * sigma * sigma)).exp();
+            let value = (40.0 + 200.0 * light).round() as u8;
+            pixels.extend([value, value, value, 255]);
+        }
+    }
+    pixels
+}
+
+/// The middle of the light over the grey ground in `pixels` (RGBA of
+/// `width`), in the same units as [`spot`]'s centre.
+fn centroid(pixels: &[u8], width: usize) -> (f32, f32) {
+    let (mut sum, mut x_sum, mut y_sum) = (0.0_f64, 0.0_f64, 0.0_f64);
+    for (index, pixel) in pixels.chunks_exact(4).enumerate() {
+        let light = (f64::from(pixel[1]) - 48.0).max(0.0);
+        let (x, y) = ((index % width) as f64 + 0.5, (index / width) as f64 + 0.5);
+        sum += light;
+        x_sum += light * x;
+        y_sum += light * y;
+    }
+    ((x_sum / sum) as f32, (y_sum / sum) as f32)
+}
+
+/// `pixels` (RGBA of `from`) grown bilinearly to `to`, pixel centres on
+/// pixel centres, as the window draws a frame it doesn't upscale.
+fn bilinear_to(pixels: &[u8], from: (usize, usize), to: (usize, usize)) -> Vec<u8> {
+    let sample = |x: f32, y: f32| {
+        let x = (x - 0.5).clamp(0.0, from.0 as f32 - 1.0);
+        let y = (y - 0.5).clamp(0.0, from.1 as f32 - 1.0);
+        let (x0, y0) = (x.floor() as usize, y.floor() as usize);
+        let (x1, y1) = ((x0 + 1).min(from.0 - 1), (y0 + 1).min(from.1 - 1));
+        let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+        let at = |x: usize, y: usize| f32::from(pixels[(y * from.0 + x) * 4 + 1]);
+        let top = at(x0, y0) * (1.0 - fx) + at(x1, y0) * fx;
+        let bottom = at(x0, y1) * (1.0 - fx) + at(x1, y1) * fx;
+        (top * (1.0 - fy) + bottom * fy).round() as u8
+    };
+    let mut out = Vec::with_capacity(to.0 * to.1 * 4);
+    for y in 0..to.1 {
+        for x in 0..to.0 {
+            let value = sample(
+                (x as f32 + 0.5) * from.0 as f32 / to.0 as f32,
+                (y as f32 + 0.5) * from.1 as f32 / to.1 as f32,
+            );
+            out.extend([value, value, value, 255]);
+        }
+    }
+    out
+}
+
+/// Turning Upscale or AI Upscale on moved the picture up or down. A spot
+/// of light, grown twice and by a fraction through Upscale's passes and AI
+/// Upscale's network, lands where bilinear growing puts it, within a tenth
+/// of a pixel of the picture drawn, across and down (half a pixel would be
+/// seen).
+#[test]
+fn upscaling_moves_nothing_on_the_picture() {
+    let Some((device, queue, name)) = device() else {
+        eprintln!("no GPU wgpu can open: skipped");
+        return;
+    };
+    let from = (96_usize, 64_usize);
+    for centre in [(37.3_f32, 21.7_f32), (60.5, 40.25)] {
+        let source = spot(from, centre, 2.0);
+        for to in [(192_u32, 128_u32), (144, 96), (250, 167)] {
+            let to_size = (to.0 as usize, to.1 as usize);
+            let bilinear = centroid(&bilinear_to(&source, from, to_size), to_size.0);
+            let scale = (to.0 as f32 / from.0 as f32, to.1 as f32 / from.1 as f32);
+            let exact = (centre.0 * scale.0, centre.1 * scale.1);
+            for ai in [false, true] {
+                let (grown, _, cost) = draw_on_gpu(
+                    (&device, &queue),
+                    std::slice::from_ref(&source),
+                    ((from.0 as u32, from.1 as u32), to),
+                    ai,
+                    DEFAULT,
+                );
+                let made = centroid(&grown, to_size.0);
+                eprintln!(
+                    "on {name}, {from:?} to {to:?}, {}: at {made:?}, bilinear {bilinear:?}, exact {exact:?}",
+                    if ai { "AI Upscale" } else { "Upscale" }
+                );
+                assert!(!ai || cost.is_some(), "the network ran");
+                for (made, bilinear) in [(made.0, bilinear.0), (made.1, bilinear.1)] {
+                    assert!(
+                        (made - bilinear).abs() < 0.1,
+                        "{from:?} to {to:?}, ai {ai}: {made} against {bilinear}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The picture is drawn where the window draws it as an image, to the
+/// pixel, with Upscale on or off: in a scrolled list or a gliding tile,
+/// whose layer moves it, and at any display scale. Before, the upscaled
+/// one was drawn where the list hadn't scrolled.
+#[test]
+fn the_upscaled_picture_takes_the_images_place() {
+    use iced::{Transformation, Vector};
+    // A tile and its picture as the video widget lays them out.
+    let tile = Rectangle::new(Point::new(12.0, 340.5), Size::new(633.6, 356.8));
+    for scale in [1.0_f32, 1.25, 1.5, 2.0] {
+        let drawn = (1280.0_f32 * scale * 0.4).round();
+        let height = (720.0_f32 * scale * 0.4).round();
+        let x = (tile.x * scale + (tile.width * scale - drawn) / 2.0).round() / scale;
+        let y = (tile.y * scale + (tile.height * scale - height) / 2.0).round() / scale;
+        let picture = Rectangle::new(Point::new(x, y), Size::new(drawn / scale, height / scale));
+        for moved in [
+            Transformation::IDENTITY,
+            Transformation::translate(0.0, -123.37),
+            Transformation::translate(7.25, 3.5),
+        ] {
+            let clip = picture;
+            let bounds = clip * moved;
+            let placed = gpu::place(picture, clip, bounds, scale, true);
+            // The image pipeline: the picture moved by its layer, at the
+            // display's scale, its corners on whole pixels.
+            let image = picture * moved;
+            let corner = |x: f32, y: f32| ((x * scale).round(), (y * scale).round());
+            let (left, top) = corner(image.x, image.y);
+            let (right, bottom) = corner(image.x + image.width, image.y + image.height);
+            assert_eq!(
+                (placed.x, placed.y, placed.width, placed.height),
+                (left, top, right - left, bottom - top),
+                "scale {scale}, moved {:?}",
+                moved.translation()
+            );
+            let shift: Vector = moved.translation();
+            assert_eq!(
+                placed.y,
+                ((picture.y + shift.y) * scale).round(),
+                "the picture scrolls with its tile"
+            );
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // AI Upscale's network, on the CPU as a reference
 
 /// BT.709's luma, as `cnn.wgsl`'s.

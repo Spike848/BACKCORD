@@ -187,6 +187,10 @@ pub struct Upscaled {
     /// The tile it's cut round at, and the corners' radius, in the app's
     /// units.
     tile: Rectangle,
+    /// The bounds it's drawn in as the widget gave them, in the app's
+    /// units: `prepare` gets them moved (and scaled) as its layer is, a
+    /// scrolled list's say, and moves the picture with them.
+    clip: Rectangle,
     radius: f32,
     opacity: f32,
     /// RCAS's, 0 to 1: the Sharpness slider's as it's made.
@@ -237,6 +241,7 @@ impl Upscaled {
             size,
             picture,
             tile,
+            clip: picture,
             radius,
             opacity,
             sharpness: super::amount(),
@@ -246,6 +251,12 @@ impl Upscaled {
             smooth: None,
             target: OnceLock::new(),
         })
+    }
+
+    /// Drawn within `clip` (the bounds given the renderer with it).
+    pub fn within(mut self, clip: Rectangle) -> Self {
+        self.clip = clip;
+        self
     }
 
     /// Upscaled, or only drawn as it comes (for AI Smoothness alone).
@@ -260,6 +271,38 @@ impl Upscaled {
         self.smooth = show;
         self
     }
+}
+
+/// `rect`, of a primitive drawn within `clip`, in the window's pixels
+/// (`scale` to the app's unit) where the renderer has the primitive: its
+/// `bounds`, `clip` moved and scaled by its layer's transformation (a
+/// scrolled list's offset, say). Where `snap`, its corners on whole
+/// pixels, as the renderer snaps a picture drawn as an image: the same
+/// pixels, upscaled or not.
+pub fn place(
+    rect: Rectangle,
+    clip: Rectangle,
+    bounds: Rectangle,
+    scale: f32,
+    snap: bool,
+) -> Rectangle {
+    let ratio = if clip.width > 0.0 {
+        bounds.width / clip.width
+    } else {
+        1.0
+    };
+    let x = |x: f32| ((x - clip.x) * ratio + bounds.x) * scale;
+    let y = |y: f32| ((y - clip.y) * ratio + bounds.y) * scale;
+    let round = |value: f32| if snap { value.round() } else { value };
+    let (left, top) = (round(x(rect.x)), round(y(rect.y)));
+    let (right, bottom) = (
+        round(x(rect.x + rect.width)),
+        round(y(rect.y + rect.height)),
+    );
+    Rectangle::new(
+        iced::Point::new(left, top),
+        iced::Size::new(right - left, bottom - top),
+    )
 }
 
 /// The size of EASU's picture for a picture drawn over `target` pixels:
@@ -288,14 +331,16 @@ impl shader::Primitive for Upscaled {
         pipeline: &mut Pipeline,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        _bounds: &Rectangle,
+        bounds: &Rectangle,
         viewport: &shader::Viewport,
     ) {
         pipeline.let_go();
         if failed() {
             return;
         }
-        let ((), error) = caught(device, || self.make(pipeline, device, queue, viewport));
+        let ((), error) = caught(device, || {
+            self.make(pipeline, device, queue, bounds, viewport);
+        });
         let Some(error) = error else {
             return;
         };
@@ -336,6 +381,7 @@ impl Upscaled {
         pipeline: &mut Pipeline,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        bounds: &Rectangle,
         viewport: &shader::Viewport,
     ) {
         #[cfg(test)]
@@ -357,8 +403,17 @@ impl Upscaled {
             });
         }
         let scale = viewport.scale_factor();
-        let pixels = |value: f32| (value * scale).round().max(1.0) as u32;
-        let target = (pixels(self.picture.width), pixels(self.picture.height));
+        // Where the image would be drawn, to the pixel; moved with its
+        // layer, as a scrolled list's pictures are.
+        let picture = place(self.picture, self.clip, *bounds, scale, true);
+        let tile = place(self.tile, self.clip, *bounds, scale, false);
+        let ratio = if self.clip.width > 0.0 {
+            bounds.width / self.clip.width
+        } else {
+            1.0
+        };
+        let pixels = |value: f32| value.round().max(1.0) as u32;
+        let target = (pixels(picture.width), pixels(picture.height));
         self.target.get_or_init(|| target);
         let grows = target.0 > self.size.0 || target.1 > self.size.1;
         let ai = self.ai && grows && pipeline.ai_runs(device, queue, self.size);
@@ -452,15 +507,15 @@ impl Upscaled {
             slot.made = false;
         }
         let uniforms: [f32; 16] = [
-            self.picture.x * scale,
-            self.picture.y * scale,
-            self.picture.width * scale,
-            self.picture.height * scale,
-            self.tile.x * scale,
-            self.tile.y * scale,
-            self.tile.width * scale,
-            self.tile.height * scale,
-            self.radius * scale,
+            picture.x,
+            picture.y,
+            picture.width.max(1.0),
+            picture.height.max(1.0),
+            tile.x,
+            tile.y,
+            tile.width,
+            tile.height,
+            self.radius * ratio * scale,
             self.opacity,
             if self.upscale { self.sharpness } else { 0.0 },
             f32::from(u8::from(grown.is_some() || doubled.is_some())),
