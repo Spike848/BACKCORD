@@ -510,6 +510,33 @@ impl Gateway {
         .await
     }
 
+    /// Subscribes to several servers in one command, as [`Self::subscribe`]
+    /// does to one: each with its channel's member list where it has one.
+    pub async fn subscribe_all(&mut self, guilds: &[(String, Option<String>)]) -> Result<()> {
+        if guilds.is_empty() {
+            return Ok(());
+        }
+        let mut subscriptions = serde_json::Map::new();
+        for (guild, channel) in guilds {
+            let mut subscription = json!({
+                "typing": true,
+                "activities": true,
+                "threads": true,
+                "member_updates": true,
+            });
+            if let Some(channel) = channel {
+                subscription["channels"] =
+                    json!({channel: [[0, 99], [100, 199], [200, member_list::ROWS - 1]]});
+            }
+            subscriptions.insert(guild.clone(), subscription);
+        }
+        self.send(
+            GUILD_SUBSCRIPTIONS_BULK,
+            json!({"subscriptions": subscriptions}),
+        )
+        .await
+    }
+
     /// Member Export: subscribes to `channel`'s member list from row
     /// `from`, [`crate::member_harvest::ROWS`] of them, as scrolling down
     /// the list does: the first rows stay asked for. Discord answers with a
@@ -1445,6 +1472,27 @@ mod tests {
         peer.send(json!({"op": RECONNECT})).await;
         let mut peer = discord.accept(SLOW_HEARTBEAT).await;
         assert_eq!(peer.command().await["op"], RESUME);
+    }
+
+    /// Several servers subscribed to again go in one command, each with
+    /// its member list where it has one, not one command each.
+    #[tokio::test]
+    async fn subscribes_to_several_servers_in_one_command() {
+        let discord = Discord::new().await;
+        let (mut gateway, mut peer) = discord.session(SLOW_HEARTBEAT, limiter()).await;
+        let guilds = [
+            ("1".to_owned(), None),
+            ("2".to_owned(), Some("20".to_owned())),
+            ("3".to_owned(), None),
+        ];
+        gateway.subscribe_all(&guilds).await.unwrap();
+        let sent = peer.command().await;
+        assert_eq!(sent["op"], GUILD_SUBSCRIPTIONS_BULK);
+        let subscriptions = sent["d"]["subscriptions"].as_object().unwrap();
+        assert_eq!(subscriptions.len(), 3);
+        assert_eq!(subscriptions["1"]["member_updates"], true);
+        assert!(subscriptions["1"].get("channels").is_none());
+        assert_eq!(subscriptions["2"]["channels"]["20"][0], json!([0, 99]));
     }
 
     #[tokio::test]

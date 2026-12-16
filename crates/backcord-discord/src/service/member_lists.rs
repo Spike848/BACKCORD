@@ -2,7 +2,7 @@
 //! kept for channels shown lately, and the subscriptions that bring them.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     pin::Pin,
     sync::{Arc, RwLock},
 };
@@ -34,12 +34,21 @@ const LISTS: usize = 40;
 /// How long a member list Discord sent stands without asking again. A list
 /// Discord still sends stays current however old.
 const LIST_FRESH: Duration = Duration::from_secs(10 * 60);
+/// The servers subscribed to again after reconnecting, at most: the latest
+/// opened or pointed at. Hours of pointing at servers on the rail added up
+/// to 50 and more, each sent on its own as the session came back, and
+/// Discord closed the new session (4000) within a second, again and again.
+const MOST_VIEWED: usize = 20;
+/// Servers in one GUILD_SUBSCRIPTIONS_BULK when subscribing again, as the
+/// web client sends them: well within the gateway's 4096 bytes a command.
+const SUBSCRIBED_AT_ONCE: usize = 10;
 
 pub(super) struct MemberLists {
     live: broadcast::Sender<Live>,
     names: Arc<RwLock<Names>>,
-    /// Servers with a channel on screen, subscribed again after reconnecting.
-    viewing: HashSet<String>,
+    /// Servers with a channel on screen or pointed at, the latest last;
+    /// the last [`MOST_VIEWED`] are subscribed again after reconnecting.
+    viewing: Vec<String>,
     /// The servers asked this session when their busy voice channels'
     /// calls started and their statuses, with op 43, and when; the server on
     /// screen, a forum's included, which a new session asks again; none for
@@ -74,7 +83,7 @@ impl MemberLists {
         Self {
             live,
             names,
-            viewing: HashSet::new(),
+            viewing: Vec::new(),
             asked: HashMap::new(),
             on_screen: None,
             listing: None,
@@ -141,10 +150,12 @@ impl MemberLists {
         Ok(())
     }
 
-    /// Subscribes to each server on screen or pointed at this session, the
-    /// one whose list is on screen with that list's channel.
+    /// Subscribes to the servers on screen or pointed at lately, the one
+    /// whose list is on screen with that list's channel: [`SUBSCRIBED_AT_ONCE`]
+    /// a command, not one each.
     async fn subscribe_viewed(&mut self, gateway: &mut Gateway) -> Result<()> {
         self.subscribed.clear();
+        let mut all = Vec::with_capacity(self.viewing.len());
         for guild in &self.viewing {
             let mut channel = None;
             if let Some(list) = self.shown.as_ref().filter(|list| list.guild() == guild) {
@@ -152,9 +163,31 @@ impl MemberLists {
                     .insert(guild.clone(), list.readers().to_owned());
                 channel = Some(list.channel().to_owned());
             }
-            gateway.subscribe(guild, channel.as_deref()).await?;
+            all.push((guild.clone(), channel));
+        }
+        for some in all.chunks(SUBSCRIBED_AT_ONCE) {
+            gateway.subscribe_all(some).await?;
         }
         Ok(())
+    }
+
+    /// Notes `guild` opened or pointed at, the latest; whether it's new.
+    /// Only the last [`MOST_VIEWED`] are kept.
+    fn note_viewed(&mut self, guild: &str) -> bool {
+        let new = match self.viewing.iter().position(|kept| kept == guild) {
+            Some(at) => {
+                let kept = self.viewing.remove(at);
+                self.viewing.push(kept);
+                false
+            }
+            None => {
+                self.viewing.push(guild.to_owned());
+                true
+            }
+        };
+        let over = self.viewing.len().saturating_sub(MOST_VIEWED);
+        self.viewing.drain(..over);
+        new
     }
 
     /// Drops what only a session had. The list on screen is kept with the
@@ -191,7 +224,7 @@ impl MemberLists {
     /// and then (PASSIVE_UPDATE), or not at all. Once a session, and again
     /// in the next with those opened.
     pub(super) async fn peek(&mut self, gateway: &mut Gateway, guild: String) -> Result<()> {
-        if !self.viewing.insert(guild.clone()) {
+        if !self.note_viewed(&guild) {
             return Ok(());
         }
         tracing::debug!(guild, "subscribing to a server pointed at");
@@ -272,7 +305,7 @@ impl MemberLists {
             self.listing = Some((guild.clone(), channel));
         }
         self.group = None;
-        self.viewing.insert(guild);
+        self.note_viewed(&guild);
     }
 
     /// Tells Discord a server's channel is on screen, and shows its member
@@ -294,7 +327,7 @@ impl MemberLists {
         }
         self.on_screen = Some(guild.clone());
         self.group = None;
-        let new = self.viewing.insert(guild.clone());
+        let new = self.note_viewed(&guild);
         // When its busy voice channels' calls started, which their rows show.
         self.ask(gateway, &guild).await?;
         let Some(channel) = channel else {
@@ -627,6 +660,24 @@ mod tests {
                 {"member": {"user": {"id": "2", "username": "bob"}, "roles": [], "nick": null}},
             ]}],
         })
+    }
+
+    /// Only the servers opened or pointed at latest are subscribed to again
+    /// after reconnecting: one opened again is the latest.
+    #[tokio::test]
+    async fn the_servers_subscribed_again_are_the_latest() {
+        let (live, _) = broadcast::channel(8);
+        let mut lists = MemberLists::new(Vec::new(), live, Arc::default(), Presence::Online);
+        for guild in 0..60 {
+            assert!(lists.note_viewed(&guild.to_string()));
+        }
+        assert_eq!(lists.viewing.len(), MOST_VIEWED);
+        assert_eq!(lists.viewing.first().map(String::as_str), Some("40"));
+        assert!(!lists.note_viewed("45"), "kept already");
+        assert_eq!(lists.viewing.last().map(String::as_str), Some("45"));
+        assert!(lists.note_viewed("3"), "forgotten, so new again");
+        assert_eq!(lists.viewing.len(), MOST_VIEWED);
+        assert_eq!(lists.viewing.first().map(String::as_str), Some("41"));
     }
 
     #[tokio::test]

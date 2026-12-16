@@ -176,7 +176,11 @@ server's `member_count` too, as Discord's client counts it. Presences go to
 the kept lists as well as the one on screen. A session that resumes
 subscribes again to the servers on screen or pointed at, and to the list on
 screen, as a new one does, so they don't go quiet after a dropped
-connection.
+connection: the latest 20 of them (`MOST_VIEWED`), ten to a command
+(`Gateway::subscribe_all`). Every server pointed at on the rail used to
+count, each in a command of its own; after hours that was 50 and more at
+once as the session came back from an outage, and Discord closed each new
+session with 4000 within a second, three times before it took.
 
 Discord's menu also has Invite to listen (Spotify), Apps and Open in
 moderator view, which BACKCORD leaves out for now.
