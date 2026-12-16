@@ -334,6 +334,10 @@ impl Pacer {
 pub struct Cadence {
     anchor: Option<Instant>,
     period: Duration,
+    /// The last picture's place among the screen's frames, and its time:
+    /// the same for every draw of it, so it's made once, though the clock
+    /// moves a little at each draw.
+    last: Option<(f64, Instant)>,
 }
 
 impl Cadence {
@@ -343,6 +347,7 @@ impl Cadence {
         let Some(anchor) = self.anchor.filter(|_| self.period == period) else {
             self.anchor = Some(now);
             self.period = period;
+            self.last = Some((0.0, now));
             return now;
         };
         let frame = period.as_secs_f64().max(1e-4);
@@ -351,7 +356,15 @@ impl Cadence {
         // The clock follows the draws by a sixteenth of how far off each is.
         self.anchor = Some(shift(anchor, (since - n * frame) / 16.0));
         let every = f64::from(every.max(1));
-        shift(anchor, (n / every).floor() * every * frame)
+        let group = (n / every).floor();
+        match self.last {
+            Some((last, time)) if last == group => time,
+            _ => {
+                let time = shift(anchor, group * every * frame);
+                self.last = Some((group, time));
+                time
+            }
+        }
     }
 }
 
@@ -391,13 +404,23 @@ pub fn timed(cost: Duration) {
     COST.fetch_max(micros, Ordering::Relaxed);
 }
 
+/// The most pictures a second a smoothed video shows, frames that came
+/// and pictures made together, whatever the screen's rate: past it the
+/// GPU works hard for little to see.
+pub const MOST_RATE: u32 = 60;
+
 /// Of a screen of `rate` frames a second, every how many frames a
-/// picture is made, for `sources` smoothed at `cost` a picture: every
-/// frame while that's within [`SHARE`] of one.
+/// picture is made, for `sources` smoothed at `cost` a picture: as often
+/// as keeps within [`MOST_RATE`] a second, by whole frames of the screen
+/// so they stay even (60 Hz and 120 Hz 60, 144 Hz 48, 160 Hz 53, 165 Hz
+/// 55), and less often while that would take more than [`SHARE`] of each
+/// frame.
 pub fn every(rate: u32, cost: Duration, sources: usize) -> u32 {
-    let frame = 1.0 / f64::from(rate.max(1));
+    let rate = rate.max(1);
+    let frame = 1.0 / f64::from(rate);
     let needed = cost.as_secs_f64() * sources.max(1) as f64;
-    ((needed / (frame * SHARE)).ceil() as u32).clamp(1, 8)
+    let busy = (needed / (frame * SHARE)).ceil() as u32;
+    busy.max(rate.div_ceil(MOST_RATE)).clamp(1, 16)
 }
 
 /// How often the log says how a smoothed source showed.
@@ -531,10 +554,13 @@ pub fn shown(key: &str, id: Id, size: (u32, u32), stamp: Option<Stamp>, now: Ins
         let sources = pacers.len().max(1);
         let paced = pacers.entry(key.to_owned()).or_default();
         let rate = screen_rate();
+        let cost = Duration::from_micros(u64::from(COST.load(Ordering::Relaxed)));
+        let every = every(rate, cost, sources);
         if paced.newest != Some(id) {
             paced.newest = Some(id);
             paced.report.frames += 1;
-            let skip = paced.pacer.came(id, size, stamp, now, rate);
+            // Frames as fast as the pictures shown need none between them.
+            let skip = paced.pacer.came(id, size, stamp, now, rate / every);
             if let Some(skip) = skip.filter(|skip| *skip != Skip::First) {
                 paced.report.skipped += u32::from(skip != Skip::Fast);
                 tracing::trace!(key, ?skip, "AI Smoothness: a frame shown as it came");
@@ -549,8 +575,6 @@ pub fn shown(key: &str, id: Id, size: (u32, u32), stamp: Option<Stamp>, now: Ins
                 );
             }
         }
-        let cost = Duration::from_micros(u64::from(COST.load(Ordering::Relaxed)));
-        let every = every(rate, cost, sources);
         let period = Duration::from_secs_f64(1.0 / f64::from(rate.max(1)));
         let time = paced.cadence.tick(now, period, every);
         let show = paced.pacer.show(time).unwrap_or(Show::Real(id));

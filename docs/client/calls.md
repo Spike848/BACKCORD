@@ -521,23 +521,27 @@ by the swap chain's vsync), and each draw is taken for the screen's frame
 it's nearest (`smooth::Cadence`: a clock at the screen's rate that follows
 the draws by a sixteenth of how far off each is). What shows is the
 picture at that frame's time between the frames around it, at whatever
-fraction of the gap it falls (within 2% of a frame, the frame). So at
-144 Hz a 30 a second camera shows about 4.8 pictures a gap, 24 or 25 a
-second 5.8, each step of the screen the same step of the film, and an
+fraction of the gap it falls (within 2% of a frame, the frame). Each step of
+the screen (or of the pictures, below) is the same step of the film, and an
 unevenly arriving frame moves nothing: fed frames 25 to 40 ms late and
 drawn up to 2 ms off the screen's frames, the time shown steps by 6.94 ms
 at 144 Hz with a spread of 0.12 to 0.16 ms (`frames_come_unevenly_and_the_pictures_move_evenly`),
 where the pacer before moved by the frames' arrival and showed at most
-three pictures a gap at uneven steps. A picture is made every frame of
-the screen while the pictures of every smoothed source cost at most three
-quarters of a frame (`smooth::every`, from the cost timed below), else
-every second frame or more, on the same even clock. A frame more than
+three pictures a gap at uneven steps. Never more than 60 pictures a second show, frames that came and
+pictures made together (`smooth::MOST_RATE`), so the GPU isn't worked
+hard for little to see: a picture every so many frames of the screen,
+whole frames so the steps stay even (60 and 120 Hz 60 a second, 144 Hz
+48, 160 Hz 53, 165 Hz 55, 240 Hz 60), and less often while the pictures
+of every smoothed source would cost more than three quarters of those
+frames (`smooth::every`, from the cost timed below). Each picture is
+made once, however many times it's drawn (`Cadence` gives each draw of
+it the same time). A frame more than
 three times the usual gap late (frames lost, the source paused), more
 than 200 ms after the last, out of order, at a new size, or first from a
 camera's new decoder (a keyframe after a loss) shows at once, nothing
 made before it; one frame lost (twice the gap) is smoothed over. Frames
-that come as fast as the screen shows them show as they come, with no
-delay. Each picture's two warped frames are compared: far apart on
+that come as fast as the pictures would show (a 60 a second stream, or
+50 at 160 Hz) show as they come, with no delay. Each picture's two warped frames are compared: far apart on
 average (more than 0.1 a channel: a cut; `smooth::gpu::MOST_ERROR`) or
 moved far (more than an eighth of the width on average), the nearer real
 frame shows instead. Every ten seconds the log says how each smoothed
@@ -547,8 +551,8 @@ with no later frame come yet (`starved`), frames shown at once, and every
 how many of the screen's frames a picture is made. While a video is
 smoothed and pictures are being made, the frame rate its tile shows (as
 the stats' "672×378 · 17 FPS · H264") counts what showed in the last
-second: the frames that came and the pictures made between them, "144
-FPS (17 + 127 AI)" (`smooth::rates`; "IA" in Italian). A picture counts
+second: the frames that came and the pictures made between them, "53
+FPS (17 + 36 AI)" at 160 Hz (`smooth::rates`; "IA" in Italian). A picture counts
 as made only while the GPU makes it (`smooth::gpu::makes`): before the
 passes are built, or at a size refused, the nearer frame shows in its
 place and the tile says the frames' rate. The
@@ -574,9 +578,7 @@ built the first time a source is smoothed, on a thread of their own, the
 frames showing as they come meanwhile; an error the GPU reports in them
 is caught and stops AI Smoothness for the run, the log saying why. On
 the RTX 4080 SUPER a picture costs 3.5 ms at 720p and 3.5 ms at 1080p
-on Direct3D 12 (3.2 and 3.5 ms on Vulkan), with 59 and 65 MB: a picture
-every frame at 144 and 165 Hz for one source, every other frame at 240
-Hz. Working at the model's full scale would take 7.7 ms at 720p and
+on Direct3D 12 (3.2 and 3.5 ms on Vulkan), with 59 and 65 MB, well within 60 a second. Working at the model's full scale would take 7.7 ms at 720p and
 15.2 ms at 1080p, at half 3.9 and 5.7 ms, so the scales stay as they are.
 
 ## Clips

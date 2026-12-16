@@ -298,20 +298,42 @@ fn draws_keep_to_the_screens_frames() {
     }
 }
 
-/// A picture every frame while each smoothed source's cost a frame stays
-/// within three quarters of it; every other frame past that.
+/// Never more than 60 pictures a second, frames and pictures made
+/// together, on any screen, by whole frames of it; fewer while the GPU
+/// would take more than three quarters of each frame.
 #[test]
-fn pictures_are_made_as_often_as_the_gpu_can() {
-    assert_eq!(every(144, ms(3.5), 1), 1);
-    assert_eq!(every(165, ms(3.9), 1), 1);
-    assert_eq!(every(240, ms(3.9), 1), 2);
-    assert_eq!(every(144, ms(3.5), 2), 2);
-    assert_eq!(every(60, Duration::ZERO, 1), 1);
+fn pictures_are_made_as_often_as_the_gpu_can_up_to_sixty() {
+    assert_eq!(every(60, ms(3.5), 1), 1);
+    assert_eq!(every(120, ms(3.5), 1), 2);
+    assert_eq!(every(144, ms(3.5), 1), 3, "48 a second");
+    assert_eq!(every(160, ms(3.5), 1), 3, "53 a second");
+    assert_eq!(every(165, ms(3.9), 1), 3, "55 a second");
+    assert_eq!(every(240, ms(3.9), 1), 4);
+    assert_eq!(every(60, ms(14.0), 1), 2, "too dear for each frame");
+    assert_eq!(every(60, ms(7.0), 2), 2);
+    let start = Instant::now();
+    let mut dice = Dice(5);
+    for rate in [60_u32, 75, 120, 144, 160, 165, 240] {
+        let every = every(rate, ms(3.5), 1);
+        let period = ms(1000.0 / f64::from(rate));
+        let mut cadence = Cadence::default();
+        let mut times = Vec::new();
+        for k in 0..rate * 2 {
+            let time = cadence.tick(start + period * k + ms(1.5 * dice.roll()), period, every);
+            if times.last() != Some(&time) {
+                times.push(time);
+            }
+        }
+        let shown = times.len() as f64 / 2.0;
+        assert!(shown <= 61.0, "{rate} Hz: {shown} pictures a second");
+        let even = f64::from(rate) / f64::from(every);
+        assert!(
+            (shown - even).abs() <= 1.0,
+            "{rate} Hz: {shown}, not {even}"
+        );
+    }
 }
 
-/// A camera filmed at 20 a second, its frames on time, on a 60 Hz
-/// screen: each gap shows its first frame, then the pictures a third and
-/// two thirds of the way, then the next frame.
 #[test]
 fn twenty_a_second_shows_two_pictures_between_frames_at_sixty() {
     let start = Instant::now();
