@@ -4726,7 +4726,7 @@ The stream is full.	La diretta è piena.
 You aren't allowed to stream or watch here.	Non hai il permesso di trasmettere o guardare dirette qui.
 The stream ended before it started.	La diretta è terminata prima di iniziare.
 Discord didn't assign a stream server. Try again.	Discord non ha assegnato un server per la diretta. Riprova.
-Discord refused the saved login. Link your Discord account again.	Discord ha rifiutato l'accesso salvato. Collega di nuovo il tuo account Discord.
+Discord ended this device's login (signed out from Devices, a new password, or a security check). Sign in again.	Discord ha chiuso l'accesso di questo dispositivo (disconnessione da Dispositivi, nuova password o controllo di sicurezza). Accedi di nuovo.
 Discord keeps ending the connection, so BACKCORD stopped reconnecting. Restart BACKCORD to try again.	Discord continua a chiudere la connessione, quindi BACKCORD ha smesso di riconnettersi. Riavvia BACKCORD per riprovare.
 Can't reach Discord. Reconnecting...	Impossibile raggiungere Discord. Riconnessione...
 Discord isn't connected right now. Try again in a moment.	Discord non è connesso al momento. Riprova tra poco.

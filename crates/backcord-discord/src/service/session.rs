@@ -162,7 +162,7 @@ pub(super) async fn run(
         let stopped = if replaced {
             None
         } else if error.downcast_ref::<Closed>().is_some_and(Closed::is_final) {
-            Some("Discord refused the saved login. Link your Discord account again.")
+            Some(super::REFUSED_LOGIN)
         } else if error.downcast_ref::<TooManyIdentifies>().is_some() {
             Some(
                 "Discord keeps ending the connection, so BACKCORD stopped reconnecting. Restart BACKCORD to try again.",

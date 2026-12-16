@@ -731,6 +731,9 @@ impl Application {
         crate::mutual_scanner::observe(&snapshot);
         // Stalking: where the people stalked are in voice.
         crate::stalking::observe(&snapshot);
+        if let Some(effects) = self.sign_in_again(&snapshot) {
+            return effects;
+        }
         self.state.discord_online = snapshot.status == backcord_discord::service::Status::Online;
         if let Some(account) = &snapshot.account {
             self.state.account_username =
@@ -1127,6 +1130,42 @@ impl Application {
     }
 
     /// Forgets the Discord account after it was unlinked.
+    /// Discord refused the saved login (4004): it was signed out, from
+    /// Devices, by a new password or a security check, and won't connect
+    /// again. Rather than "can't connect" under the profile and in every
+    /// conversation until the person signs out and in themselves, the dead
+    /// login is forgotten (here and among the accounts to switch to) and
+    /// the sign-in shows, saying why. Once: the sign-in's note marks it.
+    #[cfg(feature = "discord")]
+    fn sign_in_again(
+        &mut self,
+        snapshot: &backcord_discord::service::Snapshot,
+    ) -> Option<Vec<Effect>> {
+        use backcord_discord::service::{REFUSED_LOGIN, Status};
+        let refused =
+            matches!(&snapshot.status, Status::Offline(reason) if reason == REFUSED_LOGIN);
+        let noted = matches!(
+            &self.state.discord_link,
+            Some(DiscordLink::Failed(note)) if note == REFUSED_LOGIN
+        );
+        if !refused || noted || self.state.preview {
+            return None;
+        }
+        tracing::warn!("Discord refused the saved login: signing out, to sign in again");
+        self.state.discord_link = Some(DiscordLink::Failed(REFUSED_LOGIN.into()));
+        let mut effects = vec![Effect::Backend(Command::Discord(DiscordCommand::Unlink))];
+        if let Some(user) = snapshot
+            .user_id
+            .clone()
+            .or_else(|| self.state.discord_user.clone())
+        {
+            effects.push(Effect::Backend(Command::Discord(
+                DiscordCommand::ForgetAccount(user),
+            )));
+        }
+        Some(effects)
+    }
+
     pub(super) fn forget_discord(&mut self) -> Vec<Effect> {
         #[cfg(feature = "discord")]
         {

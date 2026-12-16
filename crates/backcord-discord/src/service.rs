@@ -63,6 +63,11 @@ pub use new_servers::{NewServerSettings, set_new_server_settings};
 use member_lists::MemberLists;
 use session::Shared;
 
+/// Why the session stopped when Discord refused the saved login (4004):
+/// it was signed out, so only signing in again brings it back, which the
+/// window takes the person to at once.
+pub const REFUSED_LOGIN: &str = "Discord ended this device's login (signed out from Devices, a new password, or a security check). Sign in again.";
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Status {
     #[default]

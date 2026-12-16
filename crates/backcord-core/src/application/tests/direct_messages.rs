@@ -1801,3 +1801,43 @@ fn solo_media_chats_kept_from_before_run_again() {
         [Effect::Backend(Command::Discord(DiscordCommand::AutoPurge { mode: PurgeMode::MediaOnly, after: Some(after), .. }))] if after == "77"
     ));
 }
+
+/// Discord refused the saved login (4004): rather than "can't connect"
+/// until signed out and in by hand, the dead login is forgotten, here and
+/// among the accounts to switch to, and the sign-in shows why; once.
+#[test]
+#[cfg(feature = "discord")]
+fn a_refused_login_takes_you_to_sign_in_again() {
+    use backcord_discord::service::{REFUSED_LOGIN, Status};
+    let mut app = discord_dms(vec![]);
+    let mut snapshot = (*app.discord.clone().expect("linked")).clone();
+    snapshot.status = Status::Offline(REFUSED_LOGIN.into());
+    let user = snapshot.user_id.clone().expect("signed in");
+    let snapshot = Arc::new(snapshot);
+    let effects = app.apply(Event::Discord(snapshot.clone()));
+    assert!(matches!(
+        effects.as_slice(),
+        [
+            Effect::Backend(Command::Discord(DiscordCommand::Unlink)),
+            Effect::Backend(Command::Discord(DiscordCommand::ForgetAccount(id))),
+        ] if *id == user
+    ));
+    assert!(matches!(
+        &app.state.discord_link,
+        Some(DiscordLink::Failed(note)) if note == REFUSED_LOGIN
+    ));
+    assert!(
+        app.apply(Event::Discord(snapshot)).is_empty(),
+        "signed out once"
+    );
+    app.apply(Event::DiscordUnlinked);
+    assert!(!app.state.discord_linked);
+    assert!(
+        app.state.may_link_discord(),
+        "the sign-in takes a new login"
+    );
+    assert!(
+        matches!(&app.state.discord_link, Some(DiscordLink::Failed(_))),
+        "saying why"
+    );
+}

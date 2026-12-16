@@ -291,7 +291,13 @@ member list, the DMs, and the lists still to come build on it.
 ## Sign-in
 
 Without a saved account the window opens on the sign-in screen
-(`signin.rs`). A build without Matrix lays it out as Discord's: one card
+(`signin.rs`). So does one whose saved login Discord refuses (gateway
+close 4004: signed out from Devices, a new password, a security check):
+the core forgets the dead login, here and among the accounts to switch
+to, and the sign-in says why ("Discord ended this device's login...";
+`Application::sign_in_again`), where before "can't connect" stayed
+under the profile and in every conversation until the person signed out
+and in themselves. A build without Matrix lays it out as Discord's: one card
 centred on the theme's ground (darkened towards its accent at the far
 corner), BACKCORD's logo and name in the top left corner, the local
 preview, the note that BACKCORD isn't Discord's and the version under the

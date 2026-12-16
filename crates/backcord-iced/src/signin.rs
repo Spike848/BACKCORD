@@ -1312,7 +1312,9 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             });
             let mut panel = column![warning].spacing(12).width(Length::Fill);
             if let Some(DiscordLink::Failed(note)) = link {
-                panel = panel.push(crate::form::error(theme, note.clone()).width(Length::Fill));
+                panel = panel.push(
+                    crate::form::error(theme, backcord_iced_kit::i18n::t(note)).width(Length::Fill),
+                );
             }
             let again = link.is_some() && !form.token_open;
             let mut buttons = row![action(
