@@ -68,7 +68,7 @@ Discord non vuole che tu faccia, e si accendono con un clic da **Impostazioni �
   camera virtuale, bitrate a piacere, scrittura finta e invisibile, azioni di massa…
 - **Plug-in tuoi**: carica plug-in in Luau scritti da te o da altri.
 
-## 🧰 Tutte le funzioni (649)
+## 🧰 Tutte le funzioni (650)
 
 Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 
@@ -251,6 +251,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **DNS cifrato** | Risolve i nomi con DNS over HTTPS. |
 | **Link senza tracciamento** | Toglie i parametri di tracciamento dai link che invii. |
 | **Account e dispositivi** | Cambi nome utente, email e password, 2FA con codice QR e codici di backup, disconnetti i dispositivi uno per uno o tutti, con l'orario esatto dell'ultimo uso. |
+| **Riaccesso guidato** | Se Discord chiude l'accesso di questo dispositivo (disconnessione da Dispositivi, nuova password o controllo di sicurezza), BACKCORD porta subito alla schermata di accesso e dice perché, invece di restare "non connesso". |
 | **Accesso con passkey** | Passkey e chiavi di sicurezza di Windows per entrare senza password, come secondo fattore, nel reset della password e nelle conferme. |
 | **Password Protect** | Server, canali e DM che scegli chiedono la password di Blocco app ogni volta che si aprono. |
 | **Invisible Chat** | Nasconde un messaggio segreto cifrato con password dentro uno normale, con caratteri invisibili, compatibile con Invisible Chat di Vencord: i messaggi che lo contengono mostrano Decifra. |
@@ -351,9 +352,9 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Rivendicazione automatica** | Quando il proprietario del tuo canale vocale personale se ne va, invia da solo il comando per rivendicarlo. Spento di default. |
 | **Ban recente** | Alt+Z banna e Alt+S espelle l'ultima persona entrata nel canale vocale di cui sei proprietario. Spento di default. |
 | **Camera come Discord** | La tua camera va almeno alla qualità di Discord: 720p a 30 fotogrammi fluidi, con il bitrate che segue la rete; Go Live parte subito nitido e le camere che ricevi hanno i loro colori giusti. |
-| **Upscale** | Dal menu di una camera o di una stream ingrandisce il video con AMD FidelityFX Super Resolution sulla scheda video (sul processore con nitidezza e Lanczos, senza aloni), con il cursore Nitidezza. Vale per quella camera o stream finché la guardi: la prossima parte spenta. |
+| **Upscale** | Dal menu di una camera o di una stream ingrandisce il video con AMD FidelityFX Super Resolution sulla scheda video (sul processore con nitidezza e Lanczos, senza aloni), con il cursore Nitidezza; l'immagine resta esattamente al suo posto nel riquadro, anche scorrendo. Vale per quella camera o stream finché la guardi: la prossima parte spenta. |
 | **Upscale IA** | Accanto a Upscale, raddoppia camere e stream con la rete neurale ArtCNN sulla scheda video, in uno o tre millisecondi, con il cursore Intensità IA; se la scheda non regge una misura, quella passa da sola a Upscale. |
-| **Fluidità IA** | Con RIFE sulla scheda video crea le immagini tra un fotogramma e l'altro di una camera o di una stream, fino alla frequenza dello schermo: 20 o 30 fotogrammi diventano 60. Da sola o con Upscale. |
+| **Fluidità IA** | Con RIFE sulla scheda video crea le immagini tra un fotogramma e l'altro di una camera o di una stream: 20 o 30 fotogrammi diventano 60 fissi e regolari su qualsiasi schermo, mai di più, per non affaticare la scheda. Il riquadro dice "60 FPS (30 + 30 IA)". Da sola o con Upscale. |
 | **Camera sulla scheda video** | Sopra i 720p, o quando il processore non ce la fa, la tua camera è codificata dalla scheda video (NVENC, AMF o VA-API); camera e Go Live mandano un fotogramma chiave appena chi guarda lo chiede, come Discord, e le immagini dopo restano nitide. |
 | **Avvisi su stream e camere** | Come su Discord, una stream dice se chi trasmette ha ridotto a icona o messo in pausa, e camere e stream se la qualità è ridotta; la tua diretta avvisa se la tua rete ne riduce la qualità o se manca la codifica hardware. Sotto il puntatore, risoluzione, fotogrammi e codec. |
 | **Verifica persone** | Nella scheda Privacy dei dettagli della chiamata, il codice di verifica della crittografia end-to-end di ogni persona, con Segna come verificato e un avviso se la sua chiave cambia; anche dal menu della persona in chiamata. |
@@ -370,6 +371,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | Funzione | Descrizione |
 |---|---|
 | **Profili completi** | Banner animati, badge, decorazioni, targhette, effetti, cornici e stili del nome. |
+| **Ruoli in tempo reale** | Il profilo aperto mostra subito un ruolo dato o tolto, a te o agli altri, e un ruolo rinominato o ricolorato, senza riaprirlo. |
 | **Modifica profilo** | Profilo principale e profilo di server, con anteprima. |
 | **Amici** | Richieste, link di amicizia, note, privacy, segnalazioni e ricerca tra gli account bloccati. |
 | **Dove è online** | Le piattaforme da cui le persone sono collegate. |
