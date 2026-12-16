@@ -885,3 +885,54 @@ fn a_server_mute_out_of_voice_waits_for_them_to_join() {
     assert!(app.send_pending_voice().is_empty(), "still out of voice");
     assert_eq!(app.state.pending_server_voice.len(), 1);
 }
+
+/// An open profile follows the roles its person has now: given or taken
+/// by anyone (GUILD_MEMBER_UPDATE), it shows at once, highest first, not
+/// the roles it came with until it's opened again.
+#[test]
+fn an_open_profile_shows_roles_given_or_taken_by_anyone_at_once() {
+    let mut app = staff();
+    app.state.selected = Some(GENERAL.into());
+    let mut view = ProfileView::default();
+    view.profile.id = "4".into();
+    view.profile.roles = vec![crate::chat::ProfileRole {
+        id: "99".into(),
+        name: "Gone".into(),
+        color: None,
+    }];
+    app.state.profile = Some(Arc::new(view));
+    let names = |app: &Application| -> Vec<String> {
+        let view = app.state.profile.as_ref().expect("still open");
+        view.profile
+            .roles
+            .iter()
+            .map(|role| role.name.clone())
+            .collect()
+    };
+    app.follow_profile_roles();
+    assert_eq!(names(&app), ["Crew"], "the roles she has now");
+    // Discord says she was given Wardens too.
+    let guild = app.discord_place(GENERAL).expect("a server").0.id.clone();
+    let wardens = app
+        .role_choices(GENERAL, "4")
+        .into_iter()
+        .find(|choice| choice.role.name == "Wardens")
+        .expect("Wardens")
+        .role
+        .id;
+    let learn = |app: &mut Application, roles: serde_json::Value| {
+        let mut names = backcord_discord::message::Names::default();
+        names.learn_member(
+            &guild,
+            &serde_json::json!({"user": {"id": "4"}, "roles": roles}),
+        );
+        Arc::make_mut(app.discord.as_mut().expect("signed in")).names =
+            backcord_discord::service::SharedNames::new(Arc::new(std::sync::RwLock::new(names)));
+        app.follow_profile_roles();
+    };
+    learn(&mut app, serde_json::json!(["20", wardens]));
+    assert_eq!(names(&app), ["Crew", "Wardens"]);
+    // And Crew taken away.
+    learn(&mut app, serde_json::json!([wardens]));
+    assert_eq!(names(&app), ["Wardens"]);
+}

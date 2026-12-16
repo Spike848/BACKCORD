@@ -829,6 +829,43 @@ impl Application {
         vec![]
     }
 
+    /// The open profile shows the roles its person has now in the server
+    /// it's open in, named and coloured as that server's roles are now: a
+    /// role given or taken by anyone, or renamed or recoloured, shows at
+    /// once, as GUILD_MEMBER_UPDATE and GUILD_ROLE_UPDATE reach the
+    /// snapshot. Before, its roles stayed as the profile came until it was
+    /// opened again. A member whose roles aren't known keeps those shown.
+    #[cfg(feature = "discord")]
+    pub(super) fn follow_profile_roles(&mut self) {
+        let (Some(place), Some(view)) = (self.state.selected.as_deref(), &self.state.profile)
+        else {
+            return;
+        };
+        let user = view.profile.id.as_str();
+        let Some((server, _, me)) = self.discord_place(place) else {
+            return;
+        };
+        let known = self
+            .discord
+            .as_ref()
+            .and_then(|snapshot| snapshot.names.read().shared_roles(&server.id, user))
+            .or_else(|| (user == me).then(|| server.marks.roles.as_slice().into()));
+        let Some(roles) = known else {
+            return;
+        };
+        let named: Vec<crate::chat::ProfileRole> = server
+            .named_roles(&roles)
+            .into_iter()
+            .map(|(id, name, color)| crate::chat::ProfileRole { id, name, color })
+            .collect();
+        if view.profile.roles == named {
+            return;
+        }
+        if let Some(view) = self.state.profile.as_mut().map(Arc::make_mut) {
+            view.profile.roles = named;
+        }
+    }
+
     /// The open profile of `user`, opened in `place`'s server, shows a
     /// role given or taken at once, in its place among the server's
     /// roles, as Discord's popout does; it was Discord's when it came.

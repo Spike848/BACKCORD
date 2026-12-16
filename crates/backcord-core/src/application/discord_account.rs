@@ -992,6 +992,7 @@ impl Application {
         });
         let watched = self.watch_relationships(&snapshot);
         self.discord = Some(snapshot);
+        self.follow_profile_roles();
         let mut effects = self.list_discord();
         // In the Favorites, a conversation taken out of them elsewhere
         // gives way to another of them.
