@@ -14,15 +14,18 @@
 //! by that frame's time: pictures move
 //! at a steady 60 a second ([`MOST_RATE`], frames and pictures together,
 //! on any screen of 60 Hz or more), by even steps, however unevenly frames
-//! came. Only where the GPU can't make that many for each smoothed source,
-//! 30 or 20 a second ([`picture_rate`]). Video shows that delay later; sound
-//! doesn't wait. A frame that comes late (the source paused, or frames went
-//! missing past three times the usual gap) or at another size, or a camera's
-//! decoder starting over at a keyframe, shows at once, with nothing made
-//! before it; a picture the network can't make well (a cut) is the nearer
+//! came, whatever the source's rate (5 a second to 60 and over: a source
+//! at 55 or 60 is made over at 60 too) and size. Where the GPU can't make
+//! a picture within its budget, the network works coarser
+//! ([`gpu::choose_scale`]), never fewer pictures. Video shows that delay
+//! later; sound doesn't wait. A frame that comes late (the source paused,
+//! or frames went missing past three times the usual gap) or at another
+//! size, or a camera's decoder starting over at a keyframe, shows at once,
+//! with nothing made before it, and stays on the 60 a second's ticks until
+//! the next; a picture the network can't make well (a cut) is the nearer
 //! real frame ([`gpu::MOST_ERROR`]). The log says every ten seconds how a
-//! smoothed source showed: pictures and frames a second, the draws' gaps
-//! and how much they varied, the delay.
+//! smoothed source showed: ticks, pictures and frames a second, the draws'
+//! gaps and how much they varied, the delay.
 
 pub mod gpu;
 pub mod rife;
@@ -40,28 +43,33 @@ use std::{
 use backcord_core::picture::Stamp;
 use iced::advanced::image::Id;
 
-/// The longest gap between two frames that pictures are made across.
-pub const LONGEST_GAP: Duration = Duration::from_millis(200);
-
-/// A gap this many times the usual, in tenths, is the source pausing or
-/// frames lost past what the network follows well: the frame after it
-/// shows at once. One frame lost (twice the usual) is still smoothed over.
-const LATE: u32 = 30;
+/// The longest gap between two frames that pictures are made across: a
+/// source at 2 frames a second is still smoothed; past it, the frame
+/// before stays until the next.
+pub const LONGEST_GAP: Duration = Duration::from_millis(600);
 
 /// The most frames a source's pacer holds: the two a picture shows
-/// between, and those come before their time.
-pub const HELD: usize = 4;
+/// between, and those come before their time: as many as the delay
+/// spans, a fifth of a second at 60 a second, as after the network held
+/// a few back and let them go together.
+pub const HELD: usize = 14;
 
-/// How long a frame's lateness counts towards the delay.
-const REMEMBERED: Duration = Duration::from_secs(2);
+/// How long a frame's lateness counts towards the delay: long enough that
+/// a network that stalls every few seconds finds the delay still there.
+const REMEMBERED: Duration = Duration::from_secs(10);
 
-/// Added to the latest a frame came lately, so a frame a little later
-/// still comes in time.
+/// Added to the latest a frame came lately, with a quarter of the usual
+/// gap, so a frame a little later still comes in time.
 const MARGIN: Duration = Duration::from_millis(3);
 
-/// How much the delay comes down for each frame once frames come earlier
-/// than it allows for: slowly, so pictures don't speed up visibly.
-const EASE: Duration = Duration::from_micros(200);
+/// How fast the delay grows towards what frames need, as a share of the
+/// time going by: the video plays a tenth slower meanwhile, never back.
+const RISE: f64 = 0.1;
+
+/// How fast the delay comes down once frames come earlier than it allows
+/// for, as a share of the time going by: slowly, so pictures don't speed
+/// up visibly.
+const FALL: f64 = 0.02;
 
 /// A picture this close to a frame, as a share of the gap, is that frame.
 const SNAP: f32 = 0.02;
@@ -71,10 +79,6 @@ const SNAP: f32 = 0.02;
 /// whose packets came unevenly, moves at an even pace all the same.
 const CLOCK_PULL: f64 = 1.0 / 16.0;
 const PACE_PULL: f64 = 1.0 / 64.0;
-
-/// How much of each second the GPU may spend making pictures; past it,
-/// fewer are made (30 a second, or 20...).
-const SHARE: f64 = 0.75;
 
 /// What a source shows now.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -95,18 +99,35 @@ struct Seen {
     clock: Instant,
 }
 
+/// Whether frames of sizes `a` and `b` have the same shape, within 2%: a
+/// sender that films smaller or larger as its network allows (Discord's
+/// cameras go from 416×234 to 1280×720 and back within seconds) keeps its
+/// shape, and its frames are smoothed across the change, the older made
+/// over at the newer's size; they used to start over at each, a frame held
+/// and the next shown at once.
+pub fn same_shape(a: (u32, u32), b: (u32, u32)) -> bool {
+    let (a0, a1, b0, b1) = (
+        f64::from(a.0),
+        f64::from(a.1),
+        f64::from(b.0),
+        f64::from(b.1),
+    );
+    a == b || (a0 * b1 - b0 * a1).abs() <= 0.02 * a0.max(1.0) * b1.max(1.0)
+}
+
 /// Why a frame shows at once, with nothing made before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Skip {
-    /// The source's first frame, or its first at a new size.
+    /// The source's first frame, or its first of a new shape (a phone
+    /// turned). A new size of the same shape (a sender filming smaller or
+    /// larger as its network allows) is smoothed across, the frames before
+    /// it made over at its size ([`same_shape`]).
     First,
     /// Its decoder started over (a keyframe after a loss).
     Restart,
     /// It came long after the one before, or out of order: frames went
     /// missing, or the source paused.
     Late,
-    /// The frames come as fast as the screen shows them.
-    Fast,
 }
 
 /// When a source's frames, and the pictures between them, show: each
@@ -119,8 +140,16 @@ pub struct Pacer {
     frames: VecDeque<Seen>,
     /// The last gaps between frames as they were filmed.
     gaps: VecDeque<Duration>,
-    /// How much later than its clock says each frame shows.
+    /// How much later than its clock frames need to show, so the next
+    /// frame is there when the pictures towards it start: what the delay
+    /// moves towards.
     offset: Duration,
+    /// How much later than its clock each frame shows now, in seconds: it
+    /// follows `offset` evenly, and grows while no frame comes, the
+    /// newest held, so the video never steps back nor jumps.
+    delay: f64,
+    /// The time last shown, and the place on the clock it showed.
+    played: Option<(Instant, Instant)>,
     /// Shown as it came: the source's first frame, after a restart, a
     /// late frame, or frames as fast as the screen.
     at_once: bool,
@@ -150,26 +179,32 @@ fn after(a: Instant, b: Instant) -> f64 {
 }
 
 impl Pacer {
-    /// The usual gap between frames lately: the middle of the last ones.
+    /// The usual gap between frames lately: the middle of the last ones,
+    /// each taken with the next, so frames that come in bursts (two close
+    /// together, then none for two gaps) have the gap they average, and a
+    /// frame lost now and then doesn't count.
     fn usual(&self) -> Option<Duration> {
         if self.gaps.len() < 3 {
             return None;
         }
-        let mut gaps: Vec<Duration> = self.gaps.iter().copied().collect();
-        gaps.sort();
-        Some(gaps[gaps.len() / 2])
+        let mut pairs: Vec<Duration> = self
+            .gaps
+            .iter()
+            .zip(self.gaps.iter().skip(1))
+            .map(|(a, b)| (*a + *b) / 2)
+            .collect();
+        pairs.sort();
+        Some(pairs[pairs.len() / 2])
     }
 
     /// A new frame `id` of `size` came at `now`, filmed when `stamp`
-    /// says (as it came without one), for a screen of `rate` frames a
-    /// second. Why it shows at once, if it does.
+    /// says (as it came without one). Why it shows at once, if it does.
     pub fn came(
         &mut self,
         id: Id,
         size: (u32, u32),
         stamp: Option<Stamp>,
         now: Instant,
-        rate: u32,
     ) -> Option<Skip> {
         let filmed = stamp.map_or(now, |stamp| stamp.filmed);
         let last = self.frames.back().copied();
@@ -185,22 +220,14 @@ impl Pacer {
         }
         let skip = match last {
             None => Some(Skip::First),
-            Some(last) if last.size != size => {
+            Some(last) if !same_shape(last.size, size) => {
                 self.gaps.clear();
                 Some(Skip::First)
             }
             _ if stamp.is_some_and(|stamp| stamp.restart) => Some(Skip::Restart),
-            _ if gap.is_zero()
-                || gap > LONGEST_GAP
-                || usual.is_some_and(|usual| gap * 10 > usual * LATE) =>
-            {
-                Some(Skip::Late)
-            }
-            // As fast as the pictures shown, or nearly: nothing to make
-            // between them.
-            _ if usual.unwrap_or(gap).as_secs_f64() * f64::from(rate.max(1)) < 1.1 => {
-                Some(Skip::Fast)
-            }
+            // Frames late or lost are smoothed across, up to the longest
+            // gap: the newest held while none comes, then on from it.
+            _ if gap.is_zero() || gap > LONGEST_GAP => Some(Skip::Late),
             _ => None,
         };
         let (Some(last), None) = (last, skip) else {
@@ -208,8 +235,10 @@ impl Pacer {
             return skip;
         };
         // On the source's steady clock: a usual gap after the frame before,
-        // pulled a little towards its stamp; half a gap off it or more (a
-        // frame lost, the source's rate changed), by its stamp.
+        // pulled a little towards its stamp; half a gap later or more (a
+        // frame lost, the source's rate changed), by its stamp. Early by up
+        // to two gaps (frames coming in bursts, stamped as they came), it
+        // keeps its place on the clock.
         let step = if self.pace > 0.0 {
             self.pace
         } else {
@@ -217,7 +246,13 @@ impl Pacer {
         };
         let predicted = shift(last.clock, step);
         let off = after(filmed, predicted);
-        let clock = if off.abs() > step / 2.0 {
+        // Stamped by its source's clock (a camera's or a stream's RTP
+        // time), a frame is where its stamp says: frames the source never
+        // sent (a game streamed at 60 that makes 40) leave their gap, and
+        // the pictures across it move as the film did.
+        let clock = if stamp.is_some() {
+            filmed
+        } else if off > 1.5 * step || off < -2.0 * step {
             self.pace = usual.unwrap_or(gap).as_secs_f64();
             filmed
         } else {
@@ -241,12 +276,13 @@ impl Pacer {
             .map(|(_, late)| *late)
             .max()
             .unwrap_or_default()
-            + MARGIN;
-        self.offset = if self.at_once || latest > self.offset {
-            latest
-        } else {
-            self.offset - EASE.min(self.offset - latest)
-        };
+            + MARGIN
+            + usual.unwrap_or_default() / 4;
+        self.offset = latest;
+        if self.played.is_none() {
+            // Nothing shown yet: the delay starts where frames need it.
+            self.delay = latest.as_secs_f64();
+        }
         self.at_once = false;
         self.frames.push_back(Seen {
             id,
@@ -270,6 +306,8 @@ impl Pacer {
             clock: filmed,
         });
         self.offset = now.saturating_duration_since(filmed);
+        self.delay = self.offset.as_secs_f64();
+        self.played = None;
         self.lateness.clear();
         self.pace = 0.0;
         self.at_once = true;
@@ -277,24 +315,53 @@ impl Pacer {
 
     /// When a frame shows.
     fn due(&self, seen: &Seen) -> Instant {
-        seen.clock + self.offset
+        shift(seen.clock, self.delay)
+    }
+
+    /// The place on the clock shown at `time`: the delay moved towards
+    /// what frames need by the time gone by since the last, and grown to
+    /// hold the newest frame while no later one has come.
+    fn play(&mut self, time: Instant) -> Option<Instant> {
+        let newest = self.frames.back()?.clock;
+        let target = self.offset.as_secs_f64();
+        let gone = self.played.map_or(0.0, |(at, _)| after(time, at).max(0.0));
+        self.delay = if self.delay < target {
+            (self.delay + gone * RISE).min(target)
+        } else {
+            (self.delay - gone * FALL).max(target)
+        };
+        let mut play = shift(time, -self.delay);
+        if play > newest {
+            play = newest;
+            self.delay = after(time, newest);
+        }
+        // Never back: a time asked again, or before, shows what it showed.
+        if let Some((_, played)) = self.played
+            && play < played
+        {
+            play = played;
+        }
+        self.played = Some((time, play));
+        Some(play)
     }
 
     /// What shows at `time`: the picture between the frames around it, a
-    /// frame as it came, or the newest while none comes after it.
-    pub fn show(&self, time: Instant) -> Option<Show> {
-        let newest = self.frames.back()?;
+    /// frame as it came, or the newest while none comes after it. Asked
+    /// once for each tick, in turn.
+    pub fn show(&mut self, time: Instant) -> Option<Show> {
+        let newest = self.frames.back()?.id;
         if self.at_once {
-            return Some(Show::Real(newest.id));
+            return Some(Show::Real(newest));
         }
+        let play = self.play(time)?;
         let first = self.frames.front()?;
-        if time < self.due(first) {
+        if play <= first.clock {
             return Some(Show::Real(first.id));
         }
         for (a, b) in self.frames.iter().zip(self.frames.iter().skip(1)) {
-            let (from, to) = (self.due(a), self.due(b));
-            if time >= from && time < to {
-                let at = (after(time, from) / after(to, from).max(1e-6)) as f32;
+            let (from, to) = (a.clock, b.clock);
+            if play >= from && play < to {
+                let at = (after(play, from) / after(to, from).max(1e-6)) as f32;
                 return Some(if at < SNAP {
                     Show::Real(a.id)
                 } else if at > 1.0 - SNAP {
@@ -308,7 +375,7 @@ impl Pacer {
                 });
             }
         }
-        Some(Show::Real(newest.id))
+        Some(Show::Real(newest))
     }
 
     /// Whether what shows still changes after `time`: the newest frame's
@@ -325,7 +392,8 @@ impl Pacer {
     /// How much later than it came video shows now: the delay, while
     /// pictures are made between frames.
     pub fn delay(&self) -> Option<Duration> {
-        (!self.at_once && !self.frames.is_empty()).then_some(self.offset)
+        (!self.at_once && !self.frames.is_empty())
+            .then(|| Duration::from_secs_f64(self.delay.max(0.0)))
     }
 }
 
@@ -406,31 +474,19 @@ pub fn screen_rate() -> u32 {
     }
 }
 
-/// What one picture cost the GPU, in microseconds: the most of the sizes
-/// timed.
-static COST: AtomicU32 = AtomicU32::new(0);
-
-/// A picture at some size was timed at `cost`.
-pub fn timed(cost: Duration) {
-    let micros = u32::try_from(cost.as_micros()).unwrap_or(u32::MAX);
-    COST.fetch_max(micros, Ordering::Relaxed);
-}
-
 /// How many pictures a second a smoothed video shows, frames that came
 /// and pictures made together, whatever the screen's rate: exactly this
 /// many, so the GPU never works harder for little to see.
 pub const MOST_RATE: u32 = 60;
 
 /// How many pictures a second a smoothed video shows on a screen of
-/// `rate` frames a second, for `sources` smoothed at `cost` a picture:
-/// [`MOST_RATE`] on any screen as fast (60 at 60, 75, 120, 144, 165 or
-/// 240 Hz), the screen's own on a slower one; a half, a third... of it
-/// only while making them would take more than [`SHARE`] of each second.
-pub fn picture_rate(rate: u32, cost: Duration, sources: usize) -> u32 {
-    let most = MOST_RATE.min(rate.max(1));
-    let needed = cost.as_secs_f64() * sources.max(1) as f64 * f64::from(most);
-    let fewer = ((needed / SHARE).ceil() as u32).clamp(1, 6);
-    most / fewer
+/// `rate` frames a second: [`MOST_RATE`] on any screen as fast (60 at 60,
+/// 75, 120, 144, 165 or 240 Hz), the screen's own on a slower one. However
+/// many sources are smoothed and whatever a picture costs: where the GPU
+/// would take too long, the network works coarser instead
+/// ([`gpu::choose_scale`]).
+pub fn picture_rate(rate: u32) -> u32 {
+    MOST_RATE.min(rate.max(1))
 }
 
 /// How often the log says how a smoothed source showed.
@@ -440,6 +496,8 @@ const REPORT: Duration = Duration::from_secs(10);
 #[derive(Debug, Default)]
 struct Report {
     since: Option<Instant>,
+    /// The pictures' clock's ticks drawn: what showed at 60 a second.
+    ticks: u32,
     frames: u32,
     skipped: u32,
     pictures: u32,
@@ -458,7 +516,7 @@ impl Report {
         &mut self,
         key: &str,
         now: Instant,
-        show: Show,
+        (show, tick): (Show, bool),
         starved: bool,
         delay: Option<Duration>,
         pictures: u32,
@@ -476,6 +534,7 @@ impl Report {
             self.pictures += 1;
         }
         self.starved += u32::from(starved);
+        self.ticks += u32::from(tick);
         let took = now.saturating_duration_since(since);
         if took < REPORT {
             return;
@@ -486,6 +545,7 @@ impl Report {
         let spread = (self.gaps.1 / draws - mean * mean).max(0.0).sqrt();
         tracing::info!(
             key,
+            output_fps = format!("{:.1}", f64::from(self.ticks) / secs),
             shown_fps = format!("{:.1}", f64::from(self.pictures) / secs),
             frames_fps = format!("{:.1}", f64::from(self.frames) / secs),
             draw_ms = format!("{:.2}", mean * 1000.0),
@@ -514,9 +574,9 @@ struct Paced {
     pacer: Pacer,
     cadence: Cadence,
     report: Report,
-    /// What showed lately: each new picture's time on the pictures'
-    /// clock, and whether it was a frame as it came.
-    shown: VecDeque<(Instant, bool)>,
+    /// The pictures' clock's ticks lately, each drawn once or more: what
+    /// showed at 60 a second, a frame, a picture made, or a frame held.
+    shown: VecDeque<Instant>,
     /// When each of its frames came lately.
     came: VecDeque<Instant>,
     /// When it was last drawn, and at how many pictures a second.
@@ -530,30 +590,27 @@ struct Paced {
 const COUNTED: Duration = Duration::from_secs(1);
 
 /// How many of the source `key`'s frames came in the last second, and
-/// how many pictures made between them showed besides: what its tile's
-/// frame rate says while it's smoothed, together the pictures it showed
-/// (60 while it's smoothed at 60). None while it isn't drawn smoothed.
+/// how many pictures showed besides: what its tile's frame rate says while
+/// it's smoothed, together the ticks of its pictures' clock drawn in that
+/// second (60 while it's smoothed at 60), whether each was a picture made
+/// between frames or a frame held a tick longer (the passes still being
+/// built, a frame late, a cut). None while it isn't drawn smoothed.
 pub fn rates(key: &str, now: Instant) -> Option<(u32, u32)> {
     PACERS.with_borrow(|pacers| {
         let paced = pacers.get(key)?;
         let (drawn, pictures) = paced.drawn?;
-        let (newest, _) = paced.shown.back()?;
+        let newest = *paced.shown.back()?;
         if now.saturating_duration_since(drawn) > COUNTED {
             return None;
         }
         // A second of the pictures' clock, by their ticks: half a tick
         // short of it, so the tick a second before isn't counted too.
         let half = Duration::from_secs_f64(0.5 / f64::from(pictures.max(1)));
-        let recent: Vec<bool> = paced
+        let total = paced
             .shown
             .iter()
-            .filter(|(at, _)| newest.saturating_duration_since(*at) < COUNTED - half)
-            .map(|(_, real)| *real)
-            .collect();
-        let total = recent.len() as u32;
-        if recent.iter().all(|real| *real) {
-            return Some((total, 0));
-        }
+            .filter(|at| newest.saturating_duration_since(**at) < COUNTED - half)
+            .count() as u32;
         let came = paced
             .came
             .iter()
@@ -575,12 +632,21 @@ thread_local! {
 /// says: taken in if it's new. What it shows on the screen's frame drawn
 /// at `now`.
 pub fn shown(key: &str, id: Id, size: (u32, u32), stamp: Option<Stamp>, now: Instant) -> Show {
+    shown_on(key, id, size, stamp, now, screen_rate())
+}
+
+/// As [`shown`], on a screen of `rate` frames a second.
+fn shown_on(
+    key: &str,
+    id: Id,
+    size: (u32, u32),
+    stamp: Option<Stamp>,
+    now: Instant,
+    rate: u32,
+) -> Show {
     PACERS.with_borrow_mut(|pacers| {
-        let sources = pacers.len().max(1);
         let paced = pacers.entry(key.to_owned()).or_default();
-        let rate = screen_rate();
-        let cost = Duration::from_micros(u64::from(COST.load(Ordering::Relaxed)));
-        let pictures = picture_rate(rate, cost, sources);
+        let pictures = picture_rate(rate);
         if paced.newest != Some(id) {
             paced.newest = Some(id);
             paced.report.frames += 1;
@@ -592,10 +658,9 @@ pub fn shown(key: &str, id: Id, size: (u32, u32), stamp: Option<Stamp>, now: Ins
             {
                 paced.came.pop_front();
             }
-            // Frames as fast as the pictures shown need none between them.
-            let skip = paced.pacer.came(id, size, stamp, now, pictures);
+            let skip = paced.pacer.came(id, size, stamp, now);
             if let Some(skip) = skip.filter(|skip| *skip != Skip::First) {
-                paced.report.skipped += u32::from(skip != Skip::Fast);
+                paced.report.skipped += 1;
                 tracing::trace!(key, ?skip, "AI Smoothness: a frame shown as it came");
             }
             if let Some(delay) = paced.pacer.delay()
@@ -615,6 +680,7 @@ pub fn shown(key: &str, id: Id, size: (u32, u32), stamp: Option<Stamp>, now: Ins
         // A picture shows the same at each draw of it, though a frame came
         // or the delay eased between them: it's made once, and the
         // pictures stay as many as the clock's ticks.
+        let tick = paced.ticked.is_none_or(|(at, _)| at != time);
         let show = match paced.ticked {
             Some((at, show)) if at == time => show,
             _ => paced.pacer.show(time).unwrap_or(Show::Real(id)),
@@ -624,17 +690,14 @@ pub fn shown(key: &str, id: Id, size: (u32, u32), stamp: Option<Stamp>, now: Ins
         let delay = paced.pacer.delay();
         paced
             .report
-            .drawn(key, now, show, starved, delay, pictures, rate);
-        if paced.last != Some(show) {
-            paced.last = Some(show);
-            // A picture between frames counts as made only where the GPU
-            // makes it; else the nearer frame shows in its place.
-            let real = matches!(show, Show::Real(_)) || !gpu::makes(size);
-            paced.shown.push_back((time, real));
+            .drawn(key, now, (show, tick), starved, delay, pictures, rate);
+        paced.last = Some(show);
+        if tick {
+            paced.shown.push_back(time);
             while paced
                 .shown
                 .front()
-                .is_some_and(|(at, _)| time.saturating_duration_since(*at) > COUNTED)
+                .is_some_and(|at| time.saturating_duration_since(*at) > COUNTED)
             {
                 paced.shown.pop_front();
             }
@@ -643,10 +706,11 @@ pub fn shown(key: &str, id: Id, size: (u32, u32), stamp: Option<Stamp>, now: Ins
     })
 }
 
-/// Whether the source `key` shows something else after `now`, while
-/// it's smoothed: it's drawn again at the screen's next frame.
-pub fn ahead(key: &str, now: Instant) -> bool {
-    PACERS.with_borrow(|pacers| pacers.get(key).is_some_and(|paced| paced.pacer.ahead(now)))
+/// Whether the source `key` is drawn smoothed: it's drawn again at the
+/// screen's next frame, so each tick of its pictures' clock shows, a
+/// frame, a picture or a frame held, whether or not a frame comes.
+pub fn paced(key: &str) -> bool {
+    PACERS.with_borrow(|pacers| pacers.contains_key(key))
 }
 
 /// Lets go of the pacers of sources no longer smoothed.

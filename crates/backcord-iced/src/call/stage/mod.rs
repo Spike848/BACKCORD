@@ -297,15 +297,18 @@ pub fn place_videos(app: &mut App) {
         // camera's own detail, not a picture made at the corner's size and
         // enlarged.
         let zoomed = app.video.zoomed(&person.id);
-        let at = if zoomed { at.map(zoomed_bounds) } else { at };
+        // Smoothed, the same: its frames as they come whatever its tile's
+        // size, so moving tiles don't start its pictures over.
+        let smoothed = app.call.smoothed.contains(&person.id);
+        let at = if zoomed || smoothed {
+            at.map(zoomed_bounds)
+        } else {
+            at
+        };
         // Made at the tile's size, larger too, as Discord draws a camera;
         // no larger than it comes while Upscale grows it, AI Smoothness
         // makes pictures between its frames, or it's zoomed.
-        feed.grow(
-            !zoomed
-                && !app.call.upscaled.contains_key(&person.id)
-                && !app.call.smoothed.contains(&person.id),
-        );
+        feed.grow(!zoomed && !app.call.upscaled.contains_key(&person.id) && !smoothed);
         feed.show_at(at);
         feed.show_large(shown && !in_corner && focused == Some(place));
         if at.is_some() {
@@ -389,7 +392,7 @@ pub fn frames_found(app: &mut App, clip_time: Option<u64>) -> iced::Task<crate::
 /// What a zoomed camera's frames are made to fit, for a tile `at` pixels:
 /// the tile grown to cover a 1920×1080 screen, so they're made as they
 /// come (the feed doesn't grow them) unless the camera films larger still.
-fn zoomed_bounds((width, height): (u32, u32)) -> (u32, u32) {
+pub(crate) fn zoomed_bounds((width, height): (u32, u32)) -> (u32, u32) {
     let grown = f64::max(
         1.0,
         f64::max(

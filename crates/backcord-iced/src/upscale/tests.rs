@@ -366,6 +366,32 @@ fn ai_upscales_passes_are_built_beside_the_window() {
     );
 }
 
+/// A size AI Upscale hasn't timed is drawn through Upscale's passes while
+/// it's timed on a thread of its own, the window not waiting, then through
+/// the network.
+#[test]
+fn a_new_size_is_timed_beside_the_window() {
+    use shader::Pipeline as _;
+    let Some((device, queue, _)) = device() else {
+        return;
+    };
+    let gpu = (&device, &queue);
+    let mut pipeline = gpu::Pipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+    if !pipeline.build_ai(&device, &queue) {
+        return;
+    }
+    pipeline.waits = false;
+    let sizes = ((320, 180), (640, 360));
+    prepare_one(&mut pipeline, gpu, sizes, true);
+    assert_eq!(pipeline.ai_cost(sizes.0), None, "not waited for");
+    let started = std::time::Instant::now();
+    while pipeline.ai_cost(sizes.0).is_none() {
+        assert!(started.elapsed().as_secs() < 30, "timed");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        prepare_one(&mut pipeline, gpu, sizes, true);
+    }
+}
+
 /// An error the GPU reports in AI Upscale's passes is caught, not a
 /// panic, and the video goes on through Upscale's passes.
 #[test]

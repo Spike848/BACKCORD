@@ -50,9 +50,15 @@ const LADDER: [(u8, u32); 9] = [
 ];
 /// The quality every camera in sight is asked for: the ladder's top.
 const TOP_QUALITY: u8 = LADDER[LADDER.len() - 1].0;
-/// The fewest pixels a camera in sight is asked for: the ladder's top,
-/// 1280×720, even for a small tile.
-const TOP_PIXELS: u32 = LADDER[LADDER.len() - 1].1;
+/// The fewest pixels a camera in sight is asked for: 1920×1080, past the
+/// ladder's top, even for a small tile, so a sender that films larger
+/// sends what it films, and a tile zoomed or grown up to that asks for
+/// nothing new. Asked for the ladder's 1280×720 under 1080p, a camera was
+/// asked again each time its tile grew past it and shrank back, and the
+/// sender changed its size each time, from 416×234 to 1280×720 within
+/// seconds, every picture between frames starting over (the owner's log of
+/// 17 December 2026).
+const TOP_PIXELS: u32 = 1920 * 1080;
 
 /// This account's camera, filming into the call until dropped or stopped.
 pub(crate) struct Filming {
@@ -482,7 +488,11 @@ impl Watching {
     /// Asks the call for each camera in sight at the top quality, and for
     /// none out of sight, when that changed.
     pub fn ask(&mut self, call: &mut Call) {
-        let wants = wants(&lock(&self.feeds));
+        let wants = steady(
+            wants(&lock(&self.feeds)),
+            &self.asked,
+            crate::voice::receive_limit().height,
+        );
         if wants != self.asked {
             for (user, (quality, pixels)) in &wants {
                 if self.asked.get(user) != Some(&(*quality, *pixels)) {
@@ -496,7 +506,7 @@ impl Watching {
 }
 
 /// The quality and pixels asked for each camera in sight: always the top
-/// of the ladder, 100 and at least 1280×720, so the sender films and the
+/// of the ladder, 100 and at least 1920×1080, so the sender films and the
 /// server forwards at its best whatever the tile's size, and the picture
 /// is never softer than Discord's own client shows it in focus. A larger
 /// tile (in physical pixels, at the window's scale, a turned phone's
@@ -514,6 +524,23 @@ fn wants(feeds: &HashMap<u64, Feed>) -> HashMap<u64, (u8, u32)> {
             ))
         })
         .collect()
+}
+
+/// What's asked for each camera, never fewer pixels than were asked for it
+/// before while it stays in sight (within the receive limit of `height`
+/// lines): a tile shrunk back after it was zoomed doesn't have the sender
+/// film smaller again, and change its size, a moment later.
+fn steady(
+    mut wants: HashMap<u64, (u8, u32)>,
+    asked: &HashMap<u64, (u8, u32)>,
+    height: u32,
+) -> HashMap<u64, (u8, u32)> {
+    for (user, want) in &mut wants {
+        if let Some(&(_, before)) = asked.get(user) {
+            *want = limited(TOP_QUALITY, want.1.max(before), height);
+        }
+    }
+    wants
 }
 
 /// `quality` and `pixels` kept within a limit of `height` lines (0 for
@@ -1120,7 +1147,7 @@ mod tests {
     }
 
     /// Every camera in sight is asked for at the top, 100 and at least
-    /// 1280×720, however small its tile and however many film; one out of
+    /// 1920×1080, however small its tile and however many film; one out of
     /// sight not at all.
     #[test]
     fn every_camera_in_sight_is_asked_for_at_the_top() {
@@ -1137,12 +1164,36 @@ mod tests {
             feeds.insert(user, feed);
         }
         let wants = wants(&feeds);
-        assert_eq!(wants[&1], (100, 1280 * 720), "a small tile");
-        assert_eq!(wants[&2], (100, 2560 * 1440), "a tile larger than 720p");
+        assert_eq!(wants[&1], (100, 1920 * 1080), "a small tile");
+        assert_eq!(wants[&2], (100, 2560 * 1440), "a tile larger than 1080p");
         assert!(!wants.contains_key(&3), "out of sight");
         for user in 4..10 {
-            assert_eq!(wants[&user], (100, 1280 * 720), "nine cameras");
+            assert_eq!(wants[&user], (100, 1920 * 1080), "nine cameras");
         }
+    }
+
+    /// A camera's tile zoomed past 1080p and back is still asked for at
+    /// the larger size while in sight, so the sender doesn't change its
+    /// size again; out of sight and back, from the floor; within a receive
+    /// limit, no more than it.
+    #[test]
+    fn a_camera_asked_for_more_isnt_asked_for_less_while_in_sight() {
+        let zoomed = HashMap::from([(1, (100, 3440 * 1440))]);
+        let small = HashMap::from([(1, (100, 1920 * 1080))]);
+        let asked = steady(zoomed.clone(), &HashMap::new(), 0);
+        assert_eq!(asked, zoomed);
+        assert_eq!(steady(small.clone(), &asked, 0), zoomed, "shrunk back");
+        assert_eq!(
+            steady(small.clone(), &HashMap::new(), 0),
+            small,
+            "out of sight and back"
+        );
+        let limit = steady(small, &asked, 720);
+        assert_eq!(
+            limit,
+            HashMap::from([(1, (100, 1280 * 720))]),
+            "within a limit"
+        );
     }
 
     /// A phone's camera, turned upright in its tile, is asked for by the
@@ -1184,7 +1235,7 @@ mod tests {
         let feeds = HashMap::from([(7, feed)]);
         assert_eq!(
             wants(&feeds)[&7],
-            (100, 1280 * 720),
+            (100, 1920 * 1080),
             "at the top, the tile being smaller"
         );
     }

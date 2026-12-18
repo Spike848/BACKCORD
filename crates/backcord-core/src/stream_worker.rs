@@ -1231,6 +1231,55 @@ impl Playout {
     }
 }
 
+/// When a stream's frames were filmed, on its source's clock (their RTP
+/// time, past wrapping, in microseconds), for the window to pace AI
+/// Smoothness by rather than by when each was decoded. A threaded decoder
+/// hands pictures back a few frames late, so each picture takes the oldest
+/// time waiting.
+#[derive(Default)]
+struct Film {
+    /// The RTP times of the frames given the decoder whose pictures haven't
+    /// come back yet.
+    waiting: std::collections::VecDeque<u32>,
+    /// The last RTP time shown, and it in ticks past wrapping.
+    last: Option<(u32, u64)>,
+}
+
+impl Film {
+    /// The frame at `timestamp` goes to the decoder.
+    fn decoding(&mut self, timestamp: u32) {
+        if self.waiting.len() > UNSIZED_MOST {
+            self.waiting.pop_front();
+        }
+        self.waiting.push_back(timestamp);
+    }
+
+    /// The decoder starts over: the frames it held won't come back.
+    fn start_over(&mut self) {
+        self.waiting.clear();
+        self.last = None;
+    }
+
+    /// A picture came back: when it was filmed, in microseconds, and
+    /// whether the clock started over or jumped (more than a second, or
+    /// back) at it.
+    fn shown(&mut self) -> Option<(u64, bool)> {
+        let timestamp = self.waiting.pop_front()?;
+        let (ticks, restart) = match self.last {
+            Some((was, ticks)) => {
+                let since = timestamp.wrapping_sub(was) as i32;
+                match u64::try_from(since) {
+                    Ok(since) if since <= VIDEO_CLOCK => (ticks + since, false),
+                    _ => (ticks + VIDEO_CLOCK, true),
+                }
+            }
+            None => (0, true),
+        };
+        self.last = Some((timestamp, ticks));
+        Some((ticks * 1_000_000 / VIDEO_CLOCK, restart))
+    }
+}
+
 /// Frames a clip waits to size before it keeps the oldest at the last size
 /// seen: a decoder that never hands a frame's picture back can't hold the
 /// clip up for longer.
@@ -1312,6 +1361,7 @@ fn watch(
     let mut shown = false;
     let mut failures = 0u64;
     let mut playout = Playout::default();
+    let mut film = Film::default();
     let mut held: std::collections::VecDeque<(Instant, stream_connection::ReceivedFrame)> =
         std::collections::VecDeque::new();
     let mut told_quality = None;
@@ -1371,12 +1421,14 @@ fn watch(
         {
             decoder = Some(Decoder::new(frame.codec)?);
             unsized_frames.clear();
+            film.start_over();
         }
         let Some(decoder) = decoder.as_mut() else {
             continue;
         };
         let bytes = frame.data.len();
         viewing.decoder(decoder.engine());
+        film.decoding(frame.timestamp);
         let picture = match decoder.decode(&frame.data) {
             Ok(Some(picture)) => {
                 if let Some((fps, kbps)) = second.frame(bytes) {
@@ -1429,6 +1481,7 @@ fn watch(
             Err(error) => {
                 failures += 1;
                 viewing.failed();
+                film.start_over();
                 // The first of a run, and then now and again.
                 if failures == 1 || failures.is_multiple_of(100) {
                     tracing::warn!(
@@ -1443,6 +1496,7 @@ fn watch(
                 continue;
             }
         };
+        let filmed = film.shown();
         // Every frame is decoded, each building on the last, but one
         // sooner than the limit's rate isn't shown.
         if limit_fps > 0
@@ -1480,9 +1534,11 @@ fn watch(
         } else {
             fit(width, height, max_width, max_height)
         };
-        writer.write(width, height, |pixels| {
-            picture.i420().to_rgba_as(pixels, width, height, colours);
-        });
+        let fill = |pixels: &mut [u8]| picture.i420().to_rgba_as(pixels, width, height, colours);
+        match filmed {
+            Some(filmed) => writer.write_filmed(width, height, filmed, fill),
+            None => writer.write(width, height, fill),
+        }
         if !shown {
             shown = true;
             tracing::info!(width, height, codec = ?frame.codec, "showing the stream");
@@ -2957,6 +3013,26 @@ impl Drop for Worker {
 
 #[cfg(test)]
 mod tests {
+
+    /// A threaded decoder hands pictures back frames late: each takes the
+    /// oldest frame's time; the RTP clock is followed past wrapping, and a
+    /// jump starts it over.
+    #[test]
+    fn a_streams_pictures_take_their_frames_times() {
+        let mut film = Film::default();
+        let start = u32::MAX - 3000;
+        for n in 0..3 {
+            film.decoding(start.wrapping_add(n * 1500));
+        }
+        assert_eq!(film.shown(), Some((0, true)));
+        assert_eq!(film.shown(), Some((16_666, false)));
+        film.decoding(start.wrapping_add(4500));
+        assert_eq!(film.shown(), Some((33_333, false)), "past wrapping");
+        assert_eq!(film.shown(), Some((50_000, false)));
+        assert_eq!(film.shown(), None, "no frame waiting");
+        film.decoding(start.wrapping_add(4500 + 5 * 90_000));
+        assert_eq!(film.shown().map(|(_, restart)| restart), Some(true));
+    }
     use super::*;
 
     /// A worker started while the pointer is on a video waits for its job,

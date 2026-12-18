@@ -301,6 +301,25 @@ impl Frames {
     }
 }
 
+/// Marks a frame's time as when a stream's frame was filmed, in
+/// microseconds on its source's clock, apart from a video file's
+/// milliseconds.
+const FILMED: u64 = 1 << 63;
+/// Its source's clock started over at it, or jumped.
+const RESTARTED: u64 = 1 << 62;
+
+/// A stream frame's time: filmed at `micros` on its source's clock, the
+/// clock started over or jumped at it if `restart`.
+pub fn filmed(micros: u64, restart: bool) -> u64 {
+    FILMED | if restart { RESTARTED } else { 0 } | (micros & (RESTARTED - 1))
+}
+
+/// When a frame was filmed, if its time says so ([`filmed`]): microseconds on
+/// its source's clock, and whether the clock started over at it.
+pub fn when_filmed(time: u64) -> Option<(u64, bool)> {
+    (time & FILMED != 0).then_some((time & (RESTARTED - 1), time & RESTARTED != 0))
+}
+
 /// The worker's side: it fills frames.
 pub struct Writer {
     mapping: Mapping,
@@ -340,6 +359,18 @@ impl Writer {
         self.write_timed(width, height, 0, fill);
     }
 
+    /// As [`Self::write`], for a stream's frame filmed at `micros` on its
+    /// source's clock ([`filmed`]).
+    pub fn write_filmed(
+        &mut self,
+        width: u32,
+        height: u32,
+        (micros, restart): (u64, bool),
+        fill: impl FnOnce(&mut [u8]),
+    ) {
+        self.write_timed(width, height, filmed(micros, restart), fill);
+    }
+
     /// As [`Self::write`], for a frame of a video file showing at `time_ms`.
     pub fn write_timed(
         &mut self,
@@ -368,6 +399,14 @@ impl Writer {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_streams_film_time_reads_back_apart_from_a_videos() {
+        assert_eq!(when_filmed(filmed(123_456, false)), Some((123_456, false)));
+        assert_eq!(when_filmed(filmed(7, true)), Some((7, true)));
+        assert_eq!(when_filmed(90_000), None, "a video file's milliseconds");
+        assert_eq!(when_filmed(0), None);
+    }
     use super::*;
 
     #[test]
