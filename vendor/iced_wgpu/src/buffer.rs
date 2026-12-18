@@ -65,7 +65,7 @@ impl<T: bytemuck::Pod> Buffer<T> {
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        belt: &mut wgpu::util::StagingBelt,
+        belt: &mut crate::belt::StagingBelt,
         offset: usize,
         contents: &[T],
     ) -> usize {

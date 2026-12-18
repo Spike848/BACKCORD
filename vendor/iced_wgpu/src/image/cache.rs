@@ -38,7 +38,7 @@ impl Cache {
             raster: Raster {
                 cache: crate::image::raster::Cache::default(),
                 pending: HashMap::new(),
-                belt: wgpu::util::StagingBelt::new(2 * 1024 * 1024),
+                belt: crate::belt::StagingBelt::new(2 * 1024 * 1024),
             },
             #[cfg(feature = "svg")]
             vector: crate::image::vector::Cache::default(),
@@ -204,7 +204,7 @@ impl Cache {
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        belt: &mut wgpu::util::StagingBelt,
+        belt: &mut crate::belt::StagingBelt,
         handle: &core::image::Handle,
     ) -> Option<(&atlas::Entry, &Arc<wgpu::BindGroup>)> {
         use crate::image::raster::Memory;
@@ -275,7 +275,7 @@ impl Cache {
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        belt: &mut wgpu::util::StagingBelt,
+        belt: &mut crate::belt::StagingBelt,
         handle: &core::svg::Handle,
         color: Option<core::Color>,
         size: Size,
@@ -377,7 +377,7 @@ impl Drop for Cache {
 struct Raster {
     cache: crate::image::raster::Cache,
     pending: HashMap<core::image::Id, Vec<Callback>>,
-    belt: wgpu::util::StagingBelt,
+    belt: crate::belt::StagingBelt,
 }
 
 #[cfg(feature = "image")]
@@ -449,7 +449,7 @@ mod worker {
                 backend,
                 texture_layout,
                 shell: shell.clone(),
-                belt: wgpu::util::StagingBelt::new(4 * 1024 * 1024),
+                belt: crate::belt::StagingBelt::new(4 * 1024 * 1024),
                 jobs: jobs_receiver,
                 output: work_sender,
                 quit: quit_receiver,
@@ -499,7 +499,7 @@ mod worker {
         backend: wgpu::Backend,
         texture_layout: wgpu::BindGroupLayout,
         shell: Shell,
-        belt: wgpu::util::StagingBelt,
+        belt: crate::belt::StagingBelt,
         jobs: mpsc::Receiver<Job>,
         output: mpsc::SyncSender<Work>,
         quit: mpsc::Receiver<()>,
@@ -635,6 +635,10 @@ mod worker {
                 submission_index: Some(submission),
                 timeout: None,
             });
+
+            // BACKCORD port: a picture larger than the belt's chunks had
+            // one of its own, given back now rather than kept mapped.
+            self.belt.drop_large();
         }
     }
 }

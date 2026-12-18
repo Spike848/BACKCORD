@@ -124,8 +124,13 @@ dependency in Cargo.toml:
   premultiplied alpha, so a transparent window (the game overlay) is;
   pictures staged for upload at 512-byte offsets, where DX12 copies from
   without a buffer of its own (each picture's upload made one, and running
-  out of memory for it ended BACKCORD); and the device's errors logged, not
-  a panic.
+  out of memory for it ended BACKCORD); on Windows an instance of Direct3D
+  12 alone when the machine has an adapter for it, so Vulkan's and OpenGL's
+  drivers aren't started too (about 35 MB less memory and a third less of
+  the start's CPU on an NVIDIA card); a staging belt that drops the chunks
+  unused for five seconds, and the image worker's chunks made for one large
+  picture as soon as it is uploaded, where wgpu's kept every chunk mapped
+  until the window closed; and the device's errors logged, not a panic.
 - `cosmic-text`: cosmic-text 0.15.0, the text shaper, telling
   the client which characters no loaded font has, so it can load a system
   font that covers them.

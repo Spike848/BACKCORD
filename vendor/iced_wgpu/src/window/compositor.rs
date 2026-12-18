@@ -278,6 +278,23 @@ fn dx12_adapter(
         .min_by_key(|adapter| rank(adapter.get_info().device_type))
 }
 
+/// BACKCORD port: whether this machine has a Direct3D 12 adapter, asked of
+/// an instance of that backend alone.
+fn dx12_present() -> bool {
+    #[cfg(windows)]
+    {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::DX12,
+            ..Default::default()
+        });
+        !instance.enumerate_adapters(wgpu::Backends::DX12).is_empty()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 /// Creates a [`Compositor`] with the given [`Settings`] and window.
 pub async fn new<W: compositor::Window>(
     settings: Settings,
@@ -356,6 +373,12 @@ impl graphics::Compositor for Compositor {
 
                 if let Some(backends) = wgpu::Backends::from_env() {
                     settings.backends = backends;
+                } else if cfg!(windows) && dx12_present() {
+                    // BACKCORD port: Direct3D 12 alone, which Windows draws
+                    // with (`dx12_adapter`): an instance of every backend
+                    // also starts Vulkan's and OpenGL's drivers, about 40 MB
+                    // and a second of the start's work for nothing.
+                    settings.backends = wgpu::Backends::DX12;
                 }
 
                 if let Some(present_mode) = settings::present_mode_from_env() {

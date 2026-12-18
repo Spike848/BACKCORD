@@ -49,6 +49,7 @@ pub use corners::{set_corner_scale, set_round_scale};
 #[cfg(feature = "geometry")]
 pub mod geometry;
 
+mod belt;
 mod buffer;
 mod color;
 mod engine;
@@ -111,7 +112,7 @@ pub struct Renderer {
     #[cfg(any(feature = "svg", feature = "image"))]
     image_cache: std::cell::RefCell<image::Cache>,
 
-    staging_belt: wgpu::util::StagingBelt,
+    staging_belt: crate::belt::StagingBelt,
 }
 
 impl Renderer {
@@ -142,7 +143,7 @@ impl Renderer {
             // TODO: Resize belt smartly (?)
             // It would be great if the `StagingBelt` API exposed methods
             // for introspection to detect when a resize may be worth it.
-            staging_belt: wgpu::util::StagingBelt::new(
+            staging_belt: crate::belt::StagingBelt::new(
                 buffer::MAX_WRITE_SIZE as u64,
             ),
 
