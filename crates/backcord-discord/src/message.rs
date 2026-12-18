@@ -2343,15 +2343,22 @@ impl Names {
 
     /// Learns a member object; its user id is in `user` or `user_id`.
     pub fn learn_member(&mut self, guild: &str, member: &Value) {
+        self.learn_member_as(guild, member, &member["user"]);
+    }
+
+    /// Learns a member object as [`Self::learn_member`] does, with `user`
+    /// in place of its own: a message's member object comes beside its
+    /// author, and needs no copy put together.
+    fn learn_member_as(&mut self, guild: &str, member: &Value, user_object: &Value) {
         let user = member["user_id"]
             .as_str()
-            .or_else(|| member["user"]["id"].as_str())
+            .or_else(|| user_object["id"].as_str())
             .and_then(id);
         let known = user.is_some_and(|user| self.seen.contains_key(&user));
-        self.learn_user(&member["user"]);
+        self.learn_user(user_object);
         if let Some(user) = member["user_id"]
             .as_str()
-            .or_else(|| member["user"]["id"].as_str())
+            .or_else(|| user_object["id"].as_str())
         {
             crate::chat_marks::saw_member(guild, user);
         }
@@ -2563,11 +2570,7 @@ impl Names {
     /// Learns a user, and their member object in `guild` when there is one.
     fn learn_with_member(&mut self, guild: Option<&str>, user: &Value, member: &Value) {
         match (guild, member) {
-            (Some(guild), Value::Object(member)) => {
-                let mut member = Value::Object(member.clone());
-                member["user"] = user.clone();
-                self.learn_member(guild, &member);
-            }
+            (Some(guild), Value::Object(_)) => self.learn_member_as(guild, member, user),
             _ => self.learn_user(user),
         }
     }
