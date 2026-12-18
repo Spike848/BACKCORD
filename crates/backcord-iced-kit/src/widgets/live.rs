@@ -49,6 +49,8 @@ type Paint<'a> = dyn Fn(&mut Renderer, Rectangle) + 'a;
 pub struct Gauge<'a> {
     paint: Box<Paint<'a>>,
     every: Duration,
+    /// Drawn every `every` in Game Mode too ([`Gauge::steady`]).
+    steady: bool,
     width: Length,
     height: Length,
 }
@@ -58,12 +60,21 @@ pub fn gauge<'a>(every: Duration, paint: impl Fn(&mut Renderer, Rectangle) + 'a)
     Gauge {
         paint: Box::new(paint),
         every,
+        steady: false,
         width: Length::Fill,
         height: Length::Shrink,
     }
 }
 
 impl Gauge<'_> {
+    /// Drawn every `every` even while Game Mode slows the rest
+    /// ([`paced`]): for what someone is watching live, as the mic test's
+    /// meter while they speak with the window behind another.
+    pub fn steady(mut self) -> Self {
+        self.steady = true;
+        self
+    }
+
     pub fn width(mut self, width: impl Into<Length>) -> Self {
         self.width = width.into();
         self
@@ -101,7 +112,12 @@ impl<M> Widget<M, Theme, Renderer> for Gauge<'_> {
         _viewport: &Rectangle,
     ) {
         if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
-            shell.request_redraw_at(*now + paced(self.every));
+            let every = if self.steady {
+                self.every
+            } else {
+                paced(self.every)
+            };
+            shell.request_redraw_at(*now + every);
         }
     }
 

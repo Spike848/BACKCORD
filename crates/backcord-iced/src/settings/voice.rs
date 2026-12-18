@@ -1697,6 +1697,8 @@ impl<'a> Page<'a> {
             let level = gate.map_or(-100.0, |gate| gate.level().max(-100.0));
             notches(renderer, bounds, level, lit, unlit);
         })
+        // It plays back the voice heard now, the window in front or not.
+        .steady()
         .height(24);
         let microphone = microphone_name(&self.cx.state.voice);
         // Discord's captions, the failures first.

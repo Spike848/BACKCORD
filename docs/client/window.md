@@ -249,8 +249,8 @@ own, which a stream hands to the event loop as messages; nothing polls.
   isn't in front, moving pictures hold still (`pictures::game_mode`) and
   what redraws on a timer of its own (meters, clocks, the typing dots,
   the Dynamic Island's glow, a DM call's ringing pulse) does so at most
-  four times a second (`widgets::paced`). Video tiles and streams keep
-  their frames. A game BACKCORD doesn't show (its activity sharing off)
+  four times a second (`widgets::paced`). Video tiles, streams and the
+  mic test's meter (`Gauge::steady`) keep their frames. A game BACKCORD doesn't show (its activity sharing off)
   doesn't count.
 - A later start of BACKCORD on the same data folder hands over to the
   running one and ends: the window comes forward with that start's token,
