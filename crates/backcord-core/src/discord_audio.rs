@@ -207,23 +207,24 @@ impl Listener for Hearing {
             if guarded.contains(&user) {
                 return 0.0;
             }
-            crate::volume::heard(crate::volume::Kind::Voice, &user.to_string())
-                * backcord_discord::priority::duck(user, ducking)
+            crate::volume::heard(
+                crate::volume::Kind::Voice,
+                &crate::volume::IdText::new(user),
+            ) * backcord_discord::priority::duck(user, ducking)
                 * crate::mq6_duck::gain(&mq6_ducked, user)
         };
         // Voices whose pitch is changed, shifted first.
         let mut pitched = self.pitched.lock().unwrap();
         let shifted = pitched.shift(voices);
-        let voices: Vec<(u64, &[i16])> = voices
-            .iter()
-            .map(|(user, samples)| {
-                let samples = shifted
-                    .iter()
-                    .find(|(shifted, _)| shifted == user)
-                    .map_or(*samples, |(_, samples)| samples.as_slice());
-                (*user, samples)
-            })
-            .collect();
+        // Swapped in only when someone's voice was changed, the rare case:
+        // the plain frame lends its voices as they came.
+        let pitched_voices: Vec<(u64, &[i16])>;
+        let voices = if shifted.is_empty() {
+            voices
+        } else {
+            pitched_voices = replaced(voices, &shifted);
+            pitched_voices.as_slice()
+        };
         // Room mode: each voice from where it was put.
         let mut room = self.room.lock().unwrap();
         let room_on = crate::room::on();
@@ -238,17 +239,13 @@ impl Listener for Hearing {
             room.clear();
             Vec::new()
         };
-        let voices: Vec<(u64, &[i16])> = voices
-            .iter()
-            .map(|(user, samples)| {
-                let samples = placed
-                    .iter()
-                    .find(|(placed, _)| placed == user)
-                    .map_or(*samples, |(_, samples)| samples.as_slice());
-                (*user, samples)
-            })
-            .collect();
-        let voices = voices.as_slice();
+        let placed_voices: Vec<(u64, &[i16])>;
+        let voices = if placed.is_empty() {
+            voices
+        } else {
+            placed_voices = replaced(voices, &placed);
+            placed_voices.as_slice()
+        };
         let mut frame = spare_frame();
         let mut sounds = self.sounds.lock().unwrap();
         let mut effects = self.effects.lock().unwrap();
@@ -357,7 +354,7 @@ impl Pitched {
         }
         let mut shifted = Vec::new();
         for (user, samples) in voices {
-            let semitones = crate::volume::pitch(&user.to_string());
+            let semitones = crate::volume::pitch(&crate::volume::IdText::new(*user));
             if semitones == 0.0 {
                 self.voices.remove(user);
                 continue;
@@ -374,6 +371,24 @@ impl Pitched {
         });
         shifted
     }
+}
+
+/// `voices` with the samples `changed` has for some of them in place of
+/// theirs.
+fn replaced<'a>(
+    voices: &[(u64, &'a [i16])],
+    changed: &'a [(u64, Vec<i16>)],
+) -> Vec<(u64, &'a [i16])> {
+    voices
+        .iter()
+        .map(|(user, samples)| {
+            let samples = changed
+                .iter()
+                .find(|(changed, _)| changed == user)
+                .map_or(*samples, |(_, samples)| samples.as_slice());
+            (*user, samples)
+        })
+        .collect()
 }
 
 /// Each voice's state for [`Chosen`]'s effects, by Discord user.
@@ -401,7 +416,8 @@ impl VoiceEffects {
     fn add(&mut self, user: u64, samples: &[i16], gain: f32, chosen: &Chosen, sum: &mut [f32]) {
         let effects = self.voices.entry(user).or_default();
         effects.idle = 0;
-        let filtered = chosen.filters() && !crate::volume::effects_bypassed(&user.to_string());
+        let filtered =
+            chosen.filters() && !crate::volume::effects_bypassed(&crate::volume::IdText::new(user));
         let samples = if filtered {
             self.frame.clear();
             self.frame.extend_from_slice(samples);

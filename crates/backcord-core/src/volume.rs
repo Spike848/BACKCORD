@@ -101,6 +101,40 @@ pub const VOICE_LIMIT_LOWEST: f32 = -40.0;
 static MICROPHONE: AtomicU32 = AtomicU32::new(1f32.to_bits());
 static SPEAKERS: AtomicU32 = AtomicU32::new(1f32.to_bits());
 
+/// A Discord user id as the text these tables are keyed by, written on the
+/// stack: the call's audio looks people up every 20 ms and allocates
+/// nothing for it.
+pub struct IdText {
+    digits: [u8; 20],
+    start: usize,
+}
+
+impl IdText {
+    pub fn new(mut id: u64) -> Self {
+        let mut digits = [b'0'; 20];
+        let mut start = digits.len();
+        loop {
+            start -= 1;
+            // A digit, 0 to 9, always fits in a byte.
+            digits[start] = b'0' + (id % 10) as u8;
+            id /= 10;
+            if id == 0 {
+                break;
+            }
+        }
+        Self { digits, start }
+    }
+}
+
+impl std::ops::Deref for IdText {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        // Only ASCII digits were written.
+        std::str::from_utf8(&self.digits[self.start..]).unwrap_or_default()
+    }
+}
+
 fn volumes(kind: Kind) -> &'static RwLock<HashMap<String, f32>> {
     &VOLUMES[kind as usize]
 }
@@ -553,6 +587,13 @@ mod tests {
 
     /// Held by the tests that set the speakers' volume or depend on it.
     static SPEAKERS_SET: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn id_text_writes_the_id_as_to_string_does() {
+        for id in [0, 7, 10, 1_234_567_890_123_456_789, u64::MAX] {
+            assert_eq!(&*IdText::new(id), id.to_string());
+        }
+    }
 
     #[test]
     fn remembers_each_persons_voice_and_stream() {

@@ -1070,14 +1070,14 @@ impl Transport {
                 nonce[..4].copy_from_slice(&counter);
                 cipher
                     .encrypt_in_place_detached(&nonce, header, body)
-                    .map(|tag| tag.to_vec())
+                    .map(|tag| tag_bytes(&tag))
             }
             Cipher::XChaCha(cipher) => {
                 let mut nonce = chacha20poly1305::XNonce::default();
                 nonce[..4].copy_from_slice(&counter);
                 cipher
                     .encrypt_in_place_detached(&nonce, header, body)
-                    .map(|tag| tag.to_vec())
+                    .map(|tag| tag_bytes(&tag))
             }
         }
         .map_err(|_| anyhow!("could not encrypt a stream packet"))?;
@@ -1093,25 +1093,33 @@ impl Transport {
         }
         let (rest, counter) = packet.split_at(packet.len() - 4);
         let (sealed, tag) = rest.split_at(rest.len() - TAG);
-        let (header, body) = sealed.split_at(clear);
-        let mut plain = body.to_vec();
+        let header = &sealed[..clear];
+        // The clear part and the body, decrypted in place after it: one
+        // allocation for each packet received.
+        let mut whole = sealed.to_vec();
+        let plain = &mut whole[clear..];
         let opened = match &self.cipher {
             Cipher::Aes(cipher) => {
                 let mut nonce = aes_gcm::Nonce::default();
                 nonce[..4].copy_from_slice(counter);
-                cipher.decrypt_in_place_detached(&nonce, header, &mut plain, tag.into())
+                cipher.decrypt_in_place_detached(&nonce, header, plain, tag.into())
             }
             Cipher::XChaCha(cipher) => {
                 let mut nonce = chacha20poly1305::XNonce::default();
                 nonce[..4].copy_from_slice(counter);
-                cipher.decrypt_in_place_detached(&nonce, header, &mut plain, tag.into())
+                cipher.decrypt_in_place_detached(&nonce, header, plain, tag.into())
             }
         };
         opened.ok()?;
-        let mut whole = header.to_vec();
-        whole.extend_from_slice(&plain);
         Some(whole)
     }
+}
+
+/// An AEAD tag as bytes, without a Vec for each packet sent.
+fn tag_bytes(tag: &[u8]) -> [u8; TAG] {
+    let mut bytes = [0; TAG];
+    bytes.copy_from_slice(tag);
+    bytes
 }
 
 /// Whether a decrypted compound RTCP packet asks for a keyframe, with a

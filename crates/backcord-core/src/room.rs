@@ -100,7 +100,7 @@ impl Room {
     /// `user`'s 20 ms of interleaved stereo, from where they were put; none
     /// when they're in the middle, as they come.
     pub fn place(&mut self, user: u64, samples: &[i16]) -> Option<Vec<i16>> {
-        let (x, y) = place(&user.to_string());
+        let (x, y) = place(&crate::volume::IdText::new(user));
         if x == 0.0 && y == 0.0 {
             self.voices.remove(&user);
             return None;
