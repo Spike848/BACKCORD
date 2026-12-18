@@ -609,17 +609,34 @@ impl Unreads {
 
     /// Whether a server is muted in the notification settings.
     pub fn server_muted(&self, guild: &str) -> bool {
+        self.server_muted_at(guild, now())
+    }
+
+    /// [`Self::server_muted`] at `now`, for a snapshot that asks for every
+    /// server at once.
+    pub fn server_muted_at(&self, guild: &str, now: u64) -> bool {
         self.settings
             .get(guild)
-            .is_some_and(|settings| settings.mute.active(now()))
+            .is_some_and(|settings| settings.mute.active(now))
     }
 
     /// A server's text channel's muted, unread and mention state, for an
     /// account with `access` to it, as a snapshot marks it. While Anti Ping
     /// hides the server's mentions, only those it let through count.
     pub fn channel(&self, guild: &str, channel: &Channel, access: Access) -> (bool, bool, u64) {
+        self.channel_at(guild, channel, access, now())
+    }
+
+    /// [`Self::channel`] at `now`: a snapshot asks for every channel, and
+    /// reads the clock once.
+    pub fn channel_at(
+        &self,
+        guild: &str,
+        channel: &Channel,
+        access: Access,
+        now: u64,
+    ) -> (bool, bool, u64) {
         let settings = self.settings.get(guild);
-        let now = now();
         let channel_muted =
             |id: &str| settings.is_some_and(|settings| settings.channel_muted(id, now));
         // A thread's parent is its channel, and it has a mute of its own.
@@ -649,10 +666,16 @@ impl Unreads {
     /// Whether a DM is muted and unread, its mentions and the last message
     /// read. A muted DM shows neither unread nor mentions, as in Discord.
     pub fn private_marks(&self, id: &str) -> (bool, bool, u64, u64) {
+        self.private_marks_at(id, now())
+    }
+
+    /// [`Self::private_marks`] at `now`, for a snapshot that asks for every
+    /// DM at once.
+    pub fn private_marks_at(&self, id: &str, now: u64) -> (bool, bool, u64, u64) {
         let muted = self
             .settings
             .get(PRIVATE)
-            .is_some_and(|settings| settings.channel_muted(id, now()));
+            .is_some_and(|settings| settings.channel_muted(id, now));
         let (unread, mentions) = self.state(PRIVATE, id);
         (
             muted,

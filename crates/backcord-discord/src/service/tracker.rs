@@ -2410,10 +2410,11 @@ impl Tracker {
             let opened = private.id.parse().unwrap_or_default();
             std::cmp::Reverse(self.unreads.last_message(&private.id).max(opened))
         });
+        let now = now_ms();
         let conversations: Vec<_> = private
             .into_iter()
             .map(|private| {
-                let marks = self.unreads.private_marks(&private.id);
+                let marks = self.unreads.private_marks_at(&private.id, now);
                 let inputs = self.conversation_inputs(private, marks, names);
                 let made = || Arc::new(self.conversation(private, marks, names));
                 match kept.get_mut(private.id.as_str()) {

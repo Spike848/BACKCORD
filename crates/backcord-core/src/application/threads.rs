@@ -216,11 +216,13 @@ impl AppState {
         }
         let channel = room.parent.as_deref().unwrap_or(&room.id);
         // A forum's posts show in it, and its posts have no threads.
+        // Only a thread has a parent to look for; a channel was asked above.
         let forum = room.forum
-            || self
-                .rooms
-                .iter()
-                .any(|listed| listed.id == channel && listed.forum);
+            || (room.parent.is_some()
+                && self
+                    .rooms
+                    .iter()
+                    .any(|listed| listed.id == channel && listed.forum));
         (!forum).then_some(channel)
     }
 
