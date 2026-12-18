@@ -594,11 +594,14 @@ mod worker {
                 },
             );
 
+            // BACKCORD port: the picture's own shape; stock made a square
+            // of its longer side, nearly twice the memory for a 16:9 one.
             let mut atlas = Atlas::with_size(
                 &self.device,
                 self.backend,
                 self.texture_layout.clone(),
-                width.max(height),
+                width,
+                height,
             );
 
             let Some(entry) = atlas.upload(

@@ -30,7 +30,10 @@ use std::sync::Arc;
 
 #[derive(Debug)]
 pub struct Atlas {
-    size: u32,
+    /// BACKCORD port: each layer's width and height, apart, so a picture's
+    /// own atlas (the image worker's) is the picture's shape rather than a
+    /// square of its longer side.
+    size: Size<u32>,
     backend: wgpu::Backend,
     texture: wgpu::Texture,
     texture_view: wgpu::TextureView,
@@ -45,16 +48,23 @@ impl Atlas {
         backend: wgpu::Backend,
         texture_layout: wgpu::BindGroupLayout,
     ) -> Self {
-        Self::with_size(device, backend, texture_layout, DEFAULT_SIZE)
+        Self::with_size(
+            device,
+            backend,
+            texture_layout,
+            DEFAULT_SIZE,
+            DEFAULT_SIZE,
+        )
     }
 
     pub fn with_size(
         device: &wgpu::Device,
         backend: wgpu::Backend,
         texture_layout: wgpu::BindGroupLayout,
-        size: u32,
+        width: u32,
+        height: u32,
     ) -> Self {
-        let size = size.min(MAX_SIZE);
+        let size = Size::new(width.clamp(1, MAX_SIZE), height.clamp(1, MAX_SIZE));
 
         let layers = match backend {
             // On the GL backend we start with 2 layers, to help wgpu figure
@@ -65,8 +75,8 @@ impl Atlas {
         };
 
         let extent = wgpu::Extent3d {
-            width: size,
-            height: size,
+            width: size.width,
+            height: size.height,
             depth_or_array_layers: layers.len() as u32,
         };
 
@@ -192,7 +202,7 @@ impl Atlas {
 
     fn allocate(&mut self, width: u32, height: u32) -> Option<Entry> {
         // Allocate one layer if texture fits perfectly
-        if width == self.size && height == self.size {
+        if width == self.size.width && height == self.size.height {
             let mut empty_layers = self
                 .layers
                 .iter_mut()
@@ -217,16 +227,16 @@ impl Atlas {
         }
 
         // Split big textures across multiple layers
-        if width > self.size || height > self.size {
+        if width > self.size.width || height > self.size.height {
             let mut fragments = Vec::new();
             let mut y = 0;
 
             while y < height {
-                let height = std::cmp::min(height - y, self.size);
+                let height = std::cmp::min(height - y, self.size.height);
                 let mut x = 0;
 
                 while x < width {
-                    let width = std::cmp::min(width - x, self.size);
+                    let width = std::cmp::min(width - x, self.size.width);
 
                     let allocation = self.allocate(width, height)?;
 
@@ -474,8 +484,8 @@ impl Atlas {
         let new_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("iced_wgpu::image texture atlas"),
             size: wgpu::Extent3d {
-                width: self.size,
-                height: self.size,
+                width: self.size.width,
+                height: self.size.height,
                 depth_or_array_layers,
             },
             mip_level_count: 1,
@@ -523,8 +533,8 @@ impl Atlas {
                     aspect: wgpu::TextureAspect::default(),
                 },
                 wgpu::Extent3d {
-                    width: self.size,
-                    height: self.size,
+                    width: self.size.width,
+                    height: self.size.height,
                     depth_or_array_layers: 1,
                 },
             );
