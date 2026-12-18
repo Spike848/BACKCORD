@@ -1064,7 +1064,7 @@ impl Media {
         };
         // Silence passes in the clear even while sealed audio fails.
         let sealed = packet.payload.ends_with(&[0xfa, 0xfa]);
-        let Some(opus) = connection.dave.decrypt_opus(user, packet.payload.to_vec()) else {
+        let Some(opus) = connection.dave.decrypt_opus(user, packet.payload) else {
             self.diagnostics.dave_dropped += 1;
             self.tally.dave_dropped += 1;
             let reason = connection.dave.unreadable.take().unwrap_or_default();

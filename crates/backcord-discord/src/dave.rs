@@ -4,6 +4,7 @@
 //! them.
 
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     num::NonZeroU16,
 };
@@ -121,25 +122,33 @@ impl Dave {
     /// voice server can't slip unencrypted frames into an encrypted call.
     /// Frames that can't be decrypted are dropped.
     pub fn decrypt(&mut self, sender: u64, frame: Vec<u8>) -> Option<Vec<u8>> {
-        self.decrypt_media(sender, MediaType::VIDEO, frame)
+        self.decrypt_media(sender, MediaType::VIDEO, Cow::Owned(frame))
     }
 
     /// Decrypts a received Opus frame from `sender`, as [`Self::decrypt`]
     /// does video.
-    pub fn decrypt_opus(&mut self, sender: u64, frame: Vec<u8>) -> Option<Vec<u8>> {
-        self.decrypt_media(sender, MediaType::AUDIO, frame)
+    /// Borrowed: while the call is end-to-end encrypted, as it usually is,
+    /// the frame decrypted is a new one, and only a frame passed on as it
+    /// came is copied.
+    pub fn decrypt_opus(&mut self, sender: u64, frame: &[u8]) -> Option<Vec<u8>> {
+        self.decrypt_media(sender, MediaType::AUDIO, Cow::Borrowed(frame))
     }
 
-    fn decrypt_media(&mut self, sender: u64, media: MediaType, frame: Vec<u8>) -> Option<Vec<u8>> {
+    fn decrypt_media(
+        &mut self,
+        sender: u64,
+        media: MediaType,
+        frame: Cow<'_, [u8]>,
+    ) -> Option<Vec<u8>> {
         // https://daveprotocol.com/#protocol-frame-check: a tag, a size
         // byte and the magic marker at least.
         if self.version == 0 {
-            return Some(frame);
+            return Some(frame.into_owned());
         }
         let failed = usize::from(media != MediaType::AUDIO);
         let Some(session) = self.session.as_mut().filter(|session| session.is_ready()) else {
             if frame.len() < 11 || !frame.ends_with(&[0xfa, 0xfa]) {
-                return Some(frame);
+                return Some(frame.into_owned());
             }
             self.unreadable = Some("not in the group yet".to_owned());
             self.decrypt_failures[failed] += 1;
@@ -834,11 +843,11 @@ mod tests {
 
         let sealed = other.encrypt_opus(b"friend's voice").unwrap().into_owned();
         assert_eq!(
-            dave.decrypt_opus(friend, sealed),
+            dave.decrypt_opus(friend, &sealed),
             Some(b"friend's voice".to_vec())
         );
         assert_eq!(
-            dave.decrypt_opus(friend, b"the server's voice".to_vec()),
+            dave.decrypt_opus(friend, b"the server's voice"),
             None,
             "an unencrypted frame in an encrypted call"
         );

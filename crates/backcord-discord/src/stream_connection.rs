@@ -1679,7 +1679,7 @@ async fn receiving(
                 }
                 if packet.payload_type == rtp::OPUS {
                     received.sounds += 1;
-                    match connection.dave.decrypt_opus(streamer_id, packet.payload.to_vec()) {
+                    match connection.dave.decrypt_opus(streamer_id, packet.payload) {
                         // A full queue drops sound the player can't keep up with.
                         Some(sound) => drop(sounds.try_send(sound)),
                         None => received.unheard += 1,
