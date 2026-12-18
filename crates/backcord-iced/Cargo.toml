@@ -26,6 +26,9 @@ backcord-iced-kit = { path = "../backcord-iced-kit" }
 backcord-core = { path = "../backcord-core", default-features = false, features = ["discord"] }
 tokio.workspace = true
 tracing.workspace = true
+# A quick hasher for maps rebuilt each time the lists change (`rail::rail`'s
+# rooms by id); already in the build through wgpu.
+rustc-hash = "2"
 # Pinned: vendor/iced_tiny_skia and vendor/iced_wgpu are 0.14's, patched.
 # `tokio` only because iced wants an executor feature; its futures run on
 # the core's runtime instead (`lib.rs`, `Exec`).

@@ -9,7 +9,7 @@
 
 use crate::widgets::scroll_view;
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use backcord_core::{
@@ -738,7 +738,9 @@ pub fn rail(state: &AppState, local: Local<'_>) -> Vec<RailItem> {
     } = local;
     let is_hidden = |server: &ChatServer| hidden.contains(&server.id);
     let is_pinned = |server: &ChatServer| pinned.contains(&server.id);
-    let rooms: HashMap<&str, &Arc<ChatRoom>> = state
+    // Every room by id, looked up for each server's channels: FxHash, as
+    // SipHash took most of the rail's time with thousands of channels.
+    let rooms: rustc_hash::FxHashMap<&str, &Arc<ChatRoom>> = state
         .rooms
         .iter()
         .map(|room| (room.id.as_str(), room))
