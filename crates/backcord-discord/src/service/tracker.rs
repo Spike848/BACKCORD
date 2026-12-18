@@ -1896,12 +1896,8 @@ impl Tracker {
                 }
             })
             .collect();
-        members.sort_by(|a, b| {
-            a.name
-                .to_lowercase()
-                .cmp(&b.name.to_lowercase())
-                .then_with(|| a.user_id.cmp(&b.user_id))
-        });
+        // Each name lowercased once, not at each comparison.
+        members.sort_by_cached_key(|member| (member.name.to_lowercase(), member.user_id.clone()));
         Some(members)
     }
 
@@ -2712,13 +2708,11 @@ impl Tracker {
                         .and_then(|server| server.color(names.roles(guild, user))),
                 });
         }
+        // Each name lowercased once, not at each comparison: this runs on
+        // every snapshot.
         for members in voice.values_mut() {
-            members.sort_by(|a, b| {
-                a.name
-                    .to_lowercase()
-                    .cmp(&b.name.to_lowercase())
-                    .then_with(|| a.user_id.cmp(&b.user_id))
-            });
+            members
+                .sort_by_cached_key(|member| (member.name.to_lowercase(), member.user_id.clone()));
         }
         // Mark what this account may do in each channel, reusing the servers
         // and marks the last snapshot published the same. Each moves from

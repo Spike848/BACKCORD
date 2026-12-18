@@ -211,9 +211,9 @@ async fn reads_history_and_member_lists() {
 
     // Invisible, Alice's row shows her offline, as Discord's apps show
     // their own account, though Discord still lists her online.
-    let alice = |members: Vec<ListedMember>| {
+    let alice = |members: std::sync::Arc<[ListedMember]>| {
         members
-            .into_iter()
+            .iter()
             .find(|member| member.name == "Alice")
             .map(|member| member.presence)
     };

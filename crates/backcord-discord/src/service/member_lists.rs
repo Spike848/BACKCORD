@@ -532,7 +532,7 @@ impl MemberLists {
             self.show_own(&mut members, &tracker.me);
             let _ = self.live.send(Live::Members {
                 channel: channel.clone(),
-                members,
+                members: members.into(),
             });
         }
     }
@@ -554,7 +554,7 @@ impl MemberLists {
         self.show_own(&mut members, &tracker.me);
         let _ = self.live.send(Live::Members {
             channel: list.channel().to_owned(),
-            members,
+            members: members.into(),
         });
     }
 
@@ -592,7 +592,7 @@ impl MemberLists {
         }
         let _ = self.live.send(Live::Members {
             channel: channel.to_owned(),
-            members,
+            members: members.into(),
         });
         if let Some(mut shown) = listed(list) {
             channel.clone_into(&mut shown.channel);

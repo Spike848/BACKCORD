@@ -967,7 +967,8 @@ pub enum Live {
     /// The member list of the channel last viewed, as it stands now.
     Members {
         channel: String,
-        members: Vec<ListedMember>,
+        /// Shared: every listener of [`Live`] gets a copy of the event.
+        members: Arc<[ListedMember]>,
     },
     /// The account's favourite GIFs, all of them, as another client or this
     /// one changed them.
