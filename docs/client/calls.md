@@ -468,7 +468,11 @@ moved to the network's by the AI Strength. The network's picture, twice
 the frame's size, is taken to the size drawn by EASU (unless that is
 twice the frame's size) and sharpened by RCAS as it's drawn, by the
 Sharpness slider. The first time a source's frames come at a size, the
-network is timed over a frame of it, waited for; if it takes more than
+network is timed over a frame of it on a thread of its own, the window
+not waiting, its frames going through Upscale's passes for that moment
+(waited for in the window, the timing held it up a tenth of a second or
+more at each new size, and a camera whose sender changes its size every
+few seconds jerked each time); if it takes more than
 4 ms (`ai::BUDGET`), or the frame is too large for its textures (more
 than 128 MB of channels), frames of that size go through Upscale's
 passes, and the log says so. Where the GPU runs no compute passes, the
@@ -504,19 +508,38 @@ what the blocks need at that scale and the picture cut back to the frame
 
 Each smoothed source is paced by its frames' times (`smooth::Pacer`). A
 camera's frames are stamped by their RTP time (`picture::Stamp`, set by
-the decoding thread with `Feed::stamp_next`); a stream's by when the
-window takes them. The stamps are evened out on a steady clock of the
-source's own: each frame a usual gap after the one before, pulled a
-sixteenth of the way to its stamp, the gap itself following slowly; a
-stamp half a gap off or more (a frame lost, the camera's rate changed)
-is taken as it is. Each frame shows at its clock time plus a delay: the
-latest any frame came, over the last two seconds, after the frame before
-it by the clock, and 3 ms, so the next frame is always there before the
-pictures towards it start. The delay rises at once when a frame comes
-later than that and comes down by 0.2 ms a frame, so motion doesn't
-visibly speed up; it's the latency added (about one frame and the
-network's jitter; the log says it once per source). Sound isn't delayed.
-Up to four frames are held (`smooth::HELD`), five on the GPU.
+the decoding thread with `Feed::stamp_next`), and a watched stream's by
+theirs too: the stream's worker writes each picture's RTP time, past
+wrapping, in microseconds, with the frame (`frames::filmed`,
+`Writer::write_filmed`; a threaded decoder's pictures each take the
+oldest time waiting, `stream_worker::Film`), and the window puts it on a
+line of its own clock drawn by the earliest any frame came
+(`video::filmed_by`), coming forward every 10 s by half the least any
+came after it, so a source whose clock runs slower isn't shown later and
+later; a jump in the source's clock (back, or more than a second) starts
+it over. A stamped frame is where its stamp says, so frames the source
+never sent (a game streamed at "60" that makes 40) leave their gap, and
+the pictures across it move as the film did. Frames with no stamp (this
+account's own screen) are evened out on a steady clock of their own: each
+a usual gap after the one before, pulled a sixteenth of the way to when
+it came, the gap following slowly; one more than a gap and a half late, or
+two early, is taken as it came.
+
+Each frame shows at its clock time plus a delay. What frames need is the
+latest any came, over the last ten seconds, after the frame before it by
+the clock, with 3 ms and a quarter of the usual gap, so the next frame is
+there before the pictures towards it start; ten seconds, so a network that
+stalls every few seconds finds the delay still there. The delay moves
+towards that evenly, never by a jump: up by a tenth of the time going by
+(the video plays a tenth slower meanwhile), down by a fiftieth. While no
+later frame has come the newest is held, the delay growing by the time
+held, and the video goes on from it: it used to rise at once to what a
+late frame needed, so the video stepped back by as much, and frames held
+back by the network then let go together were shown at once, a jump. It's
+the latency added (the log says it once per source and every ten seconds);
+sound isn't delayed. Up to fourteen frames are held (`smooth::HELD`), as
+many as a fifth of a second's delay spans at 60 a second, fifteen on the
+GPU.
 
 While a source is smoothed and a later frame's time is still to come, it's
 drawn at every frame of the screen (iced's redraw at the next frame, paced
@@ -547,13 +570,20 @@ of it the same time, and what that time showed is kept). The usual gap is
 the middle of the last gaps each taken with the next, so frames that come
 in bursts (two close together, then none for two gaps) are paced by the
 gap they average, a frame early by up to two gaps keeping its place on
-the clock. A frame more than
-three times the usual gap late (frames lost, the source paused), more
+the clock. A frame more
 than 600 ms after the last (`smooth::LONGEST_GAP`: a source at 2 a
-second is still smoothed), out of order, at a new size, or first from a
-camera's new decoder (a keyframe after a loss) shows at once, nothing
-made before it, and is held on the ticks until the next frame: the 60 a
-second goes on. One frame lost (twice the gap) is smoothed over. Sources
+second is still smoothed), out of order, of a new shape (a phone turned), first from a
+camera's new decoder (a keyframe after a loss) or where a stream's clock
+started over shows at once, nothing made before it, and is held on the
+ticks until the next frame: the 60 a second goes on. Frames lost or late
+short of that are smoothed across, the newest held while none comes. A
+new size of the same shape, within 2% (`smooth::same_shape`: a sender
+filming smaller or larger as its network allows, as Discord's cameras do
+from 416×234 to 1280×720 within seconds), is smoothed across too: the
+frames kept are made over at the new size on the GPU, bilinear
+(`smooth::gpu::RESIZE`), and the pictures go on between the frame before
+and the one at the new size; it used to start over at each, a frame held
+and the next shown at once. Sources
 at 55 or 60 a second (or more) are made over onto the 60 a second's
 ticks too, pictures between their frames where a tick falls between
 them; they used to show as they came, 55 a second at 55. While a video
@@ -576,7 +606,10 @@ pictures shown besides, "60 FPS (17 + 43 AI)", 60 steady on any screen
 (`a_smoothed_tile_says_sixty_a_second`) (`smooth::rates`; "IA" in
 Italian), a tick on which a frame is held (the passes still being built,
 a frame late, a cut) counted as one of the pictures. A source at 60 a
-second says "60 FPS". Tests drive sources at 5 to 60 a second, at
+second says "60 FPS". A source over a network that stalls now and then, or streamed at "60" and
+sending 35 to 45, stamped by its clock, steps 1/60 s at every tick on a
+screen of 144 or 160 Hz with a few draws missed, held only while the first
+stall outlasts the delay (`bad_networks_and_uneven_sources_move_evenly`). Tests drive sources at 5 to 60 a second, at
 1366×768, 720×1280, 2560×1440 and 3840×2160, on screens of 60, 144 and
 165 Hz, stamped or as they came, jittery, in bursts, with frames lost, a
 second's pause, sizes changing, decoders starting over: 60 ticks each
@@ -594,7 +627,12 @@ network with AI Upscale), or with neither drawn as it is: smoothed at
 the frames' size, upscaled after. The first time frames come at a size
 the network is timed at its scale (`smooth::gpu::marginal`, which AI Upscale's timing
 uses too): five pictures in one submission against one, each the least of
-four, the difference over four. Timed whole in the window, a submission
+four, the difference over four. It's timed on a thread of its own, the
+window never waiting (`smooth::gpu::Scales::time`): waited for in the
+window, it held the window up a tenth of a second or more at each new size
+and every 30 s while a size was over its budget, and the video jerked.
+Until it's timed, frames of that size are made at their own scale, or
+twice as coarse where a size no larger was over the budget there. Timed whole in the window, a submission
 waited for also waits for the window's own work and the screen's next
 frame: a 3.5 ms picture came out at 19 to 20 ms at 160 Hz, every size was
 refused, and AI Smoothness never made a picture (the owner's log of 16
@@ -609,7 +647,8 @@ the owner's log of 16 December 2026 had streams at 1178×662 and 1180×662
 timed at 6.5 to 6.6 ms at the network's full scale, shown unsmoothed and
 timed again every 30 s, still over (the tile said the stream's own
 rate); 1179×661 costs 6.3 ms at full scale and 3.1 ms at half. A size
-made coarser than its own is timed at its own again 30 s later. A size
+made coarser than its own is timed at its own again 30 s later, twice as
+long after each time it's still over. A size
 no larger than one timed within the budget at a scale isn't timed there
 again. The log says each size's scale and cost. Its passes are built the
 first time a source is smoothed, on a thread of their own, the nearer

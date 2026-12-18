@@ -48,6 +48,13 @@ fn psnr(a: &Tensor, b: &Tensor, margin: usize) -> f64 {
 
 #[test]
 fn the_shader_validates() {
+    let resize = naga::front::wgsl::parse_str(gpu::RESIZE).expect("the resize pass is valid WGSL");
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::empty(),
+    )
+    .validate(&resize)
+    .expect("the resize pass validates");
     let module = naga::front::wgsl::parse_str(rife::SHADER).expect("valid WGSL");
     naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
@@ -195,7 +202,7 @@ fn shown_times(
         }
         let at = start + ms(now);
         if let Some((id, _, _, stamp)) = newest {
-            let stamp = Some(Stamp {
+            let stamp = stamped.map(|_| Stamp {
                 filmed: start + ms(stamp + 1000.0),
                 restart: false,
             });
@@ -413,7 +420,7 @@ fn twenty_a_second_shows_two_pictures_between_frames_at_sixty() {
     );
     // The gap from frame 3 to 4.
     let from = start + Duration::from_millis(150) + delay;
-    let at = |ms: f64| pacer.show(from + Duration::from_secs_f64(ms / 1000.0));
+    let mut at = |ms: f64| pacer.show(from + Duration::from_secs_f64(ms / 1000.0));
     assert_eq!(at(0.0), Some(Show::Real(ids[3])));
     for (ms, time) in [(50.0 / 3.0, 1.0 / 3.0), (100.0 / 3.0, 2.0 / 3.0)] {
         let Some(Show::Between {
@@ -463,11 +470,11 @@ fn a_late_frame_or_a_restart_shows_as_it_comes() {
     }
     let (skip, ..) = next(&mut pacer, 100, false, (640, 360));
     assert_eq!(skip, None, "one frame lost: smoothed over");
-    // Several lost: 160 ms after the last.
-    let (skip, shown, late) = next(&mut pacer, 160, false, (640, 360));
-    assert_eq!(skip, Some(Skip::Late));
-    assert_eq!(shown, Some(Show::Real(late)), "shown at once");
-    assert_eq!(pacer.delay(), None);
+    // Several lost, 160 ms after the last: smoothed across too, the newest
+    // held while none came.
+    let (skip, ..) = next(&mut pacer, 160, false, (640, 360));
+    assert_eq!(skip, None, "several lost: smoothed across");
+    assert!(pacer.delay().is_some());
     let (skip, ..) = next(&mut pacer, 50, false, (640, 360));
     assert_eq!(skip, None, "steady again");
     let (skip, shown, restarted) = next(&mut pacer, 50, true, (640, 360));
@@ -476,14 +483,16 @@ fn a_late_frame_or_a_restart_shows_as_it_comes() {
         (Some(Skip::Restart), Some(Show::Real(restarted)))
     );
     let (skip, ..) = next(&mut pacer, 50, false, (1280, 720));
-    assert_eq!(skip, Some(Skip::First), "a new size starts over");
+    assert_eq!(skip, None, "a new size of the same shape: smoothed across");
+    let (skip, ..) = next(&mut pacer, 50, false, (720, 1280));
+    assert_eq!(skip, Some(Skip::First), "a new shape starts over");
     // Out of order, or a long pause.
-    let (skip, ..) = next(&mut pacer, 0, false, (1280, 720));
+    let (skip, ..) = next(&mut pacer, 0, false, (720, 1280));
     assert_eq!(skip, Some(Skip::Late));
-    let (skip, ..) = next(&mut pacer, 700, false, (1280, 720));
+    let (skip, ..) = next(&mut pacer, 700, false, (720, 1280));
     assert_eq!(skip, Some(Skip::Late));
     for _ in 0..5 {
-        let (skip, ..) = next(&mut pacer, 17, false, (1280, 720));
+        let (skip, ..) = next(&mut pacer, 17, false, (720, 1280));
         assert_eq!(skip, None, "60 a second: smoothed");
     }
 }
@@ -796,12 +805,75 @@ fn the_window_draws_a_smoothed_sources_frames_and_pictures() {
         "the network's picture halfway"
     );
     assert!(most_apart(&halfway, &first) > 8, "not a frame");
+    // Timed on a thread of its own, the window not waiting.
+    pipeline.smoother().settle();
     assert!(
         pipeline.smoother().cost(pixels).is_some(),
         "timed at its size"
     );
     let drawn = draw_smoothed(gpu, &mut pipeline, &b, pixels, Show::Real(b.id()));
     assert!(most_apart(&drawn, &second) <= 1, "then the frame");
+    pipeline.trim();
+}
+
+/// A sender that films smaller or larger, keeping its shape, is smoothed
+/// across the change: the frame before is made over at the new size, and
+/// the picture between them made, neither frame shown at once.
+#[test]
+fn a_new_size_of_the_same_shape_is_smoothed_across() {
+    use iced::widget::shader::Pipeline as _;
+    let Some((device, queue, _)) = device() else {
+        return;
+    };
+    let gpu = (&device, &queue);
+    let mut pipeline =
+        crate::upscale::gpu::Pipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+    if !pipeline.smoother().wait(&device, &queue) {
+        return;
+    }
+    assert!(super::same_shape((1280, 720), (416, 234)));
+    assert!(super::same_shape((1280, 720), (1180, 662)));
+    assert!(!super::same_shape((1280, 720), (720, 1280)));
+    let (small, large) = ((128_usize, 72_usize), (256_usize, 144_usize));
+    // The sender filmed at half the size, then at the full.
+    let grown = scene(large, (0.0, 0.0), (50.0, 50.0));
+    let mut first = Vec::with_capacity(small.0 * small.1 * 4);
+    for y in 0..small.1 {
+        for x in 0..small.0 {
+            for c in 0..4 {
+                let at = |dx: usize, dy: usize| {
+                    u32::from(grown[((2 * y + dy) * large.0 + 2 * x + dx) * 4 + c])
+                };
+                first.push(((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1) + 2) / 4) as u8);
+            }
+        }
+    }
+    let second = scene(large, (6.0, 4.0), (66.0, 44.0));
+    let a = Handle::from_rgba(128, 72, first);
+    let b = Handle::from_rgba(256, 144, second.clone());
+    draw_smoothed(gpu, &mut pipeline, &a, (128, 72), Show::Real(a.id()));
+    let between = Show::Between {
+        first: a.id(),
+        second: b.id(),
+        time: 0.5,
+    };
+    let halfway = draw_smoothed(gpu, &mut pipeline, &b, (256, 144), between);
+    assert!(
+        most_apart(&halfway, &second) > 8,
+        "a picture, not the newer frame"
+    );
+    let before = draw_smoothed(gpu, &mut pipeline, &b, (256, 144), Show::Real(a.id()));
+    assert!(most_apart(&before, &second) > 8, "the frame before kept");
+    let mean = before
+        .iter()
+        .zip(&grown)
+        .map(|(a, b)| f64::from(a.abs_diff(*b)))
+        .sum::<f64>()
+        / before.len() as f64;
+    assert!(
+        mean < 12.0,
+        "the frame before, grown: {mean} apart on average"
+    );
     pipeline.trim();
 }
 
@@ -942,10 +1014,12 @@ fn ticks_and_said(
             continue;
         };
         let (filmed, came, size, restart) = frames[n];
-        let stamp = Some(Stamp {
-            filmed: start + ms(if stamped { filmed } else { came }),
+        // As they came, no stamp: a restart is a camera's decoder's alone.
+        let stamp = stamped.then(|| Stamp {
+            filmed: start + ms(filmed),
             restart,
         });
+        let _ = came;
         let at = start + ms(now);
         let show = shown_on(key, ids[n], size, stamp, at, rate);
         let tick = PACERS.with_borrow(|pacers| pacers[key].ticked.map(|(time, _)| time));
@@ -1116,11 +1190,8 @@ fn bursty_frames_move_evenly() {
     for k in 0..(144 * 7) {
         let now = f64::from(k) * 1000.0 / 144.0;
         while next < ids.len() && came(next) <= now {
-            let stamp = Some(Stamp {
-                filmed: start + ms(came(next)),
-                restart: false,
-            });
-            pacer.came(ids[next], (640, 360), stamp, start + ms(came(next)));
+            // As they came: no stamp.
+            pacer.came(ids[next], (640, 360), None, start + ms(came(next)));
             next += 1;
         }
         let tick = cadence.tick(start + ms(now), ms(1000.0 / 144.0), ms(1000.0 / 60.0));
@@ -1195,6 +1266,7 @@ fn the_gpu_smooths_every_size_and_comes_back_after_an_error() {
     for size in SIZES {
         made(&mut pipeline, size);
         let smoother = pipeline.smoother();
+        smoother.settle();
         eprintln!(
             "{name}: {size:?} smoothed at 1/{:?}, a picture {:?}",
             smoother.scale(size),
@@ -1206,6 +1278,7 @@ fn the_gpu_smooths_every_size_and_comes_back_after_an_error() {
     pipeline.smoother().budget = Some(Duration::ZERO);
     let size = (1000, 562);
     made(&mut pipeline, size);
+    pipeline.smoother().settle();
     assert_eq!(pipeline.smoother().scale(size), Some(rife::MOST_SCALE));
     pipeline.smoother().budget = None;
     // An error: built again, and on.
@@ -1215,4 +1288,180 @@ fn the_gpu_smooths_every_size_and_comes_back_after_an_error() {
     assert!(!pipeline.smoother().ready(), "built again shortly");
     assert!(pipeline.smoother().wait(&device, &queue), "built again");
     made(&mut pipeline, (640, 360));
+}
+
+/// How a source looks on a screen of `rate` Hz drawn with some of its
+/// frames missed: its frames given by `frames` (filmed and come, in ms),
+/// stamped as filmed or as they came. Per tick of the pictures' clock, the
+/// time in the film it shows, from the second second.
+fn film_per_tick(
+    rate: u32,
+    frames: &[(f64, f64)],
+    stamped: bool,
+    missed: f64,
+    seconds: f64,
+) -> Vec<f64> {
+    let start = Instant::now();
+    let mut dice = Dice(41);
+    let ids: Vec<Id> = frames.iter().map(|_| id()).collect();
+    let film = |show: Show| {
+        let of = |want: Id| frames[ids.iter().position(|id| *id == want).expect("a frame")].0;
+        match show {
+            Show::Real(id) => of(id),
+            Show::Between {
+                first,
+                second,
+                time,
+            } => of(first) + f64::from(time) * (of(second) - of(first)),
+        }
+    };
+    let period = 1000.0 / f64::from(rate);
+    let (mut next, mut k) = (0, 0.0);
+    let mut newest = None;
+    let mut last_tick = None;
+    let mut times = Vec::new();
+    let key = format!("film {rate} {stamped} {missed} {}", frames.len());
+    while k * period < 1000.0 * seconds {
+        let now = k * period + 2.0 * dice.roll();
+        k += 1.0;
+        // A frame the window misses: drawn at the next.
+        if dice.roll() < missed {
+            continue;
+        }
+        while next < frames.len() && frames[next].1 <= now {
+            newest = Some(next);
+            next += 1;
+        }
+        let Some(n) = newest else { continue };
+        let stamp = stamped.then(|| Stamp {
+            filmed: start + ms(frames[n].0) + ms(1000.0),
+            restart: false,
+        });
+        let at = start + ms(now) + ms(1000.0);
+        let show = shown_on(&key, ids[n], (640, 360), stamp, at, rate);
+        let tick = PACERS.with_borrow(|pacers| pacers[&key].ticked.map(|(time, _)| time));
+        if tick != last_tick {
+            last_tick = tick;
+            if now > 1000.0 {
+                times.push(film(show));
+            }
+        }
+    }
+    keep_smoothed(&HashSet::new());
+    times
+}
+
+/// Glitches in the film times shown at each tick: steps back, ticks
+/// that show what the one before did, and jumps of more than two ticks.
+fn glitches(times: &[f64]) -> (usize, usize, usize, f64) {
+    let steps: Vec<f64> = times.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    let back = steps.iter().filter(|step| **step < -0.5).count();
+    let held = steps.iter().filter(|step| step.abs() <= 0.5).count();
+    let jumped = steps
+        .iter()
+        .filter(|step| **step > 2.5 * 1000.0 / 60.0)
+        .count();
+    let mean = steps.iter().sum::<f64>() / steps.len().max(1) as f64;
+    let spread =
+        (steps.iter().map(|s| (s - mean).powi(2)).sum::<f64>() / steps.len().max(1) as f64).sqrt();
+    (back, held, jumped, spread)
+}
+
+/// Frames of a source over a network: filmed at `gaps` ms apart (each
+/// from the list in turn by the dice), coming 20 ms later and up to
+/// `late` ms more, the network stalling `stall` ms every few seconds.
+fn network(gaps: &[f64], late: f64, stall: f64, seconds: f64, seed: u64) -> Vec<(f64, f64)> {
+    let mut dice = Dice(seed);
+    let mut frames = Vec::new();
+    let mut filmed = 0.0;
+    let mut stalled_until = 0.0_f64;
+    let mut last_came = 0.0_f64;
+    while filmed < seconds * 1000.0 {
+        let mut came = filmed + 20.0 + late * dice.roll() * dice.roll();
+        if stall > 0.0 && dice.roll() < 1.0 / 180.0 {
+            stalled_until = came + stall;
+        }
+        came = came.max(stalled_until).max(last_came);
+        last_came = came;
+        frames.push((filmed, came));
+        filmed += gaps[(dice.roll() * gaps.len() as f64) as usize % gaps.len()];
+    }
+    frames
+}
+
+/// A source: what it is, its frames (filmed and come, in ms), and whether
+/// they're stamped by its clock.
+type Case = (&'static str, Vec<(f64, f64)>, bool);
+
+/// Sources over a network that stalls now and then, or streamed at "60"
+/// and sending 35 to 45, on screens of 60, 144 and 160 Hz with a few draws
+/// missed: what shows never steps back; stamped by their clock, as cameras
+/// and streams are, on 144 and 160 Hz, it steps 1/60 s at every tick, held
+/// only while the first stall outlasts the delay. With --nocapture, how
+/// each looks.
+#[test]
+fn bad_networks_and_uneven_sources_move_evenly() {
+    let sixty = 1000.0 / 60.0;
+    let cases: Vec<Case> = vec![
+        (
+            "stream 60, steady",
+            network(&[sixty], 4.0, 0.0, 30.0, 1),
+            false,
+        ),
+        (
+            "stream 60, jittery",
+            network(&[sixty], 25.0, 0.0, 30.0, 2),
+            false,
+        ),
+        (
+            "stream 60, stalls",
+            network(&[sixty], 12.0, 90.0, 30.0, 3),
+            false,
+        ),
+        (
+            "stream '60' really ~45",
+            network(&[sixty, sixty, 2.0 * sixty], 12.0, 0.0, 30.0, 4),
+            false,
+        ),
+        (
+            "stream '60' really ~35",
+            network(
+                &[sixty, 2.0 * sixty, 2.0 * sixty, 3.0 * sixty],
+                12.0,
+                60.0,
+                30.0,
+                5,
+            ),
+            false,
+        ),
+        (
+            "camera 30, rtp",
+            network(&[1000.0 / 30.0], 25.0, 0.0, 30.0, 6),
+            true,
+        ),
+        (
+            "camera 30, rtp, stalls",
+            network(&[1000.0 / 30.0], 15.0, 120.0, 30.0, 7),
+            true,
+        ),
+    ];
+    for rate in [60, 144, 160] {
+        for (what, frames, stamped) in &cases {
+            for (missed, stamped) in [(0.0, *stamped), (0.03, *stamped), (0.03, true)] {
+                let times = film_per_tick(rate, frames, stamped, missed, 30.0);
+                let (back, held, jumped, spread) = glitches(&times);
+                println!(
+                    "{rate:>3} Hz missed {missed:.2} stamped {stamped:<5} {what:<26} ticks/s {:.1} back {back:>3} held {held:>3} jumped {jumped:>3} spread {spread:.2} ms",
+                    times.len() as f64 / 29.0
+                );
+                assert_eq!(back, 0, "{rate} Hz, {what}: stepped back");
+                if stamped && rate > 60 {
+                    assert!(
+                        jumped == 0 && held <= 6 && spread < 1.5,
+                        "{rate} Hz, {what}: held {held}, jumped {jumped}, spread {spread} ms"
+                    );
+                }
+            }
+        }
+    }
 }

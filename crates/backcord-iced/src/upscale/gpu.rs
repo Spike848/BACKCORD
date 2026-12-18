@@ -710,7 +710,7 @@ impl Slot {
 enum Networks {
     Unasked,
     Building(std::sync::Mutex<mpsc::Receiver<Option<ai::Passes>>>),
-    Ready(ai::Passes),
+    Ready(std::sync::Arc<ai::Passes>),
     /// The GPU can't run them, couldn't build them, or reported an error
     /// running them.
     Unavailable,
@@ -744,6 +744,13 @@ impl Networks {
     }
 }
 
+/// A size AI Upscale's network is being timed at, and what it cost once
+/// timed.
+type Timing = (
+    (u32, u32),
+    std::sync::Mutex<mpsc::Receiver<std::time::Duration>>,
+);
+
 /// The passes' pipelines, made once, and each source's textures by the
 /// size it's drawn at.
 pub struct Pipeline {
@@ -758,6 +765,11 @@ pub struct Pipeline {
     /// what it cost the GPU over a frame of each size it was asked for.
     ai: Networks,
     costs: HashMap<(u32, u32), std::time::Duration>,
+    /// The size being timed on a thread of its own, one at a time.
+    timing: Option<Timing>,
+    /// Tests: a size's timing waited for, as the window never does.
+    #[cfg(test)]
+    pub waits: bool,
     /// AI Smoothness's passes and its sources' frames.
     smoother: crate::smooth::gpu::Smoother,
     /// Tests: the next frame's passes report an error.
@@ -768,8 +780,11 @@ pub struct Pipeline {
 impl Pipeline {
     /// Whether AI Upscale's network runs over frames of `size`: on a
     /// device with compute passes, within its buffers' limits, and within
-    /// [`ai::BUDGET`], timed the first time each size is asked for. The log
-    /// says why not, once each.
+    /// [`ai::BUDGET`], timed the first time each size is asked for, on a
+    /// thread of its own, Upscale's passes meanwhile: timed in the window,
+    /// waiting for the GPU held it up a tenth of a second or more at each
+    /// new size, and a camera whose sender changes its size every few
+    /// seconds jerked each time. The log says why not, once each.
     fn ai_runs(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, size: (u32, u32)) -> bool {
         if matches!(self.ai, Networks::Unasked) {
             self.ai = Networks::build(device, queue);
@@ -780,7 +795,7 @@ impl Pipeline {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .try_recv();
             self.ai = match built {
-                Ok(Some(passes)) => Networks::Ready(passes),
+                Ok(Some(passes)) => Networks::Ready(std::sync::Arc::new(passes)),
                 Ok(None) | Err(mpsc::TryRecvError::Disconnected) => Networks::Unavailable,
                 // Upscale's passes meanwhile.
                 Err(mpsc::TryRecvError::Empty) => return false,
@@ -804,7 +819,66 @@ impl Pipeline {
             self.costs.insert(size, std::time::Duration::MAX);
             return false;
         }
-        let cost = passes.cost(device, queue, &self.sampler, size);
+        if let Some((timed, done)) = &self.timing {
+            let done = done
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            #[cfg(test)]
+            let cost = if self.waits {
+                done.recv().map_err(|_| mpsc::TryRecvError::Disconnected)
+            } else {
+                done.try_recv()
+            };
+            #[cfg(not(test))]
+            let cost = done.try_recv();
+            let timed = *timed;
+            drop(done);
+            match cost {
+                Err(mpsc::TryRecvError::Empty) => return false,
+                Ok(cost) => {
+                    self.timing = None;
+                    self.timed(timed, cost);
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.timing = None;
+                    self.costs.insert(timed, std::time::Duration::MAX);
+                }
+            }
+            return self
+                .costs
+                .get(&size)
+                .is_some_and(|cost| *cost <= ai::BUDGET);
+        }
+        let (send, done) = mpsc::channel();
+        let (device_, queue_, passes, sampler) = (
+            device.clone(),
+            queue.clone(),
+            passes.clone(),
+            self.sampler.clone(),
+        );
+        let spawned = std::thread::Builder::new()
+            .name("ai upscale timing".into())
+            .spawn(move || {
+                let cost = passes.cost(&device_, &queue_, &sampler, size);
+                if send.send(cost).is_err() {
+                    tracing::debug!("AI Upscale: a size timed after the window let go");
+                }
+            });
+        if let Err(error) = spawned {
+            tracing::warn!(%error, "AI Upscale: no thread to time a size on; Upscale instead");
+            self.costs.insert(size, std::time::Duration::MAX);
+            return false;
+        }
+        self.timing = Some((size, std::sync::Mutex::new(done)));
+        #[cfg(test)]
+        if self.waits {
+            return self.ai_runs(device, queue, size);
+        }
+        false
+    }
+
+    /// Takes in what a picture at `size` was timed at, and says so.
+    fn timed(&mut self, size: (u32, u32), cost: std::time::Duration) {
         if cost <= ai::BUDGET {
             tracing::info!(?size, ?cost, "AI Upscale: the network's cost over a frame");
         } else {
@@ -816,7 +890,6 @@ impl Pipeline {
             );
         }
         self.costs.insert(size, cost);
-        cost <= ai::BUDGET
     }
 
     /// AI Upscale's passes, once built.
@@ -851,7 +924,9 @@ impl Pipeline {
             self.ai = built
                 .ok()
                 .flatten()
-                .map_or(Networks::Unavailable, Networks::Ready);
+                .map_or(Networks::Unavailable, |passes| {
+                    Networks::Ready(std::sync::Arc::new(passes))
+                });
         }
         matches!(self.ai, Networks::Ready(_))
     }
@@ -1001,6 +1076,9 @@ impl shader::Pipeline for Pipeline {
             slots: HashMap::new(),
             ai: Networks::Unasked,
             costs: HashMap::new(),
+            timing: None,
+            #[cfg(test)]
+            waits: true,
             smoother: crate::smooth::gpu::Smoother::default(),
             #[cfg(test)]
             spoiled: false,

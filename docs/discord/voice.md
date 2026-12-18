@@ -482,12 +482,14 @@ asked again. Discord Discord forwards a camera only to those who ask for it with
 ladder Discord's clients work out from 1280×720: 100 is 1280×720 at up to
 2.5 Mbit/s, 90 896×504, 80 672×378, 70 640×360, 60 512×288, 50 416×234 at
 264 kbit/s, down to 20. BACKCORD asks for each camera whose tile is in
-sight as Discord's desktop app does, with the tile's pixels (physical
-pixels, at the window's scale, whichever way the camera's frames come): while more
-than one camera films, the tile in focus at 100; in a call with one other person, the first step larger
-than the tile, as far as all the cameras fit in 1280×720 together; in a
-larger call, the largest step at which they fit (90 for two cameras, 80
-for three). Any other camera, 0. Frames come together as Go Live's
+sight at 100 with at least 1920×1080 pixels, a tile larger than that with
+its own (physical pixels, at the window's scale, whichever way the
+camera's frames come), so a sender films at its best whatever the tile,
+and never for fewer pixels than it asked before while the tile stays in
+sight (`discord_video::steady`), within the receive limit when one is
+set. Asked for 1280×720 under 1080p and the tile's pixels over it, a
+camera was asked again each time its tile grew past 1080p and shrank back,
+and the sender changed its size each time. Any other camera, 0. Frames come together as Go Live's
 do (reordering, NACK, a PLI after a loss) and are decrypted with the
 sender's DAVE key. Whole frames go to one thread, `backcord-discord-video`,
 which keeps an FFmpeg H264 or libvpx VP8 decoder on one thread for each

@@ -5,7 +5,7 @@
 use std::{
     collections::{HashMap, VecDeque},
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -375,9 +375,147 @@ pub fn frame_texture(device: &wgpu::Device, size: (u32, u32)) -> wgpu::Texture {
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::COPY_DST
-            | wgpu::TextureUsages::COPY_SRC,
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::STORAGE_BINDING,
         view_formats: &[],
     })
+}
+
+/// Makes a frame over at another size, bilinear.
+pub const RESIZE: &str = "
+@group(0) @binding(0) var source: texture_2d<f32>;
+@group(0) @binding(1) var bilinear: sampler;
+@group(0) @binding(2) var resized: texture_storage_2d<rgba8unorm, write>;
+
+@compute @workgroup_size(8, 8)
+fn resize(@builtin(global_invocation_id) at: vec3<u32>) {
+    let size = textureDimensions(resized);
+    if at.x >= size.x || at.y >= size.y {
+        return;
+    }
+    let uv = (vec2<f32>(at.xy) + 0.5) / vec2<f32>(size);
+    textureStore(resized, vec2<i32>(at.xy), textureSampleLevel(source, bilinear, uv, 0.0));
+}
+";
+
+/// The pass that makes a source's frames over at a new size of the same
+/// shape ([`super::same_shape`]), made the first time a sender changes its
+/// size.
+struct Resizer {
+    layout: wgpu::BindGroupLayout,
+    pipeline: wgpu::ComputePipeline,
+    sampler: wgpu::Sampler,
+}
+
+impl Resizer {
+    fn new(device: &wgpu::Device) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("ai smoothness resize"),
+            source: wgpu::ShaderSource::Wgsl(RESIZE.into()),
+        });
+        let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty,
+            count: None,
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("ai smoothness resize layout"),
+            entries: &[
+                entry(
+                    0,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                ),
+                entry(
+                    1,
+                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                ),
+                entry(
+                    2,
+                    wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
+                ),
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("ai smoothness resize pipeline layout"),
+            bind_group_layouts: &[&layout],
+            push_constant_ranges: &[],
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("ai smoothness resize"),
+            layout: Some(&pipeline_layout),
+            module: &module,
+            entry_point: Some("resize"),
+            compilation_options: compilation(),
+            cache: None,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("ai smoothness resize"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        Self {
+            layout,
+            pipeline,
+            sampler,
+        }
+    }
+
+    /// Makes each of `frames` over at `size`, in a texture of its own.
+    fn resize(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frames: &mut VecDeque<(Id, wgpu::Texture, wgpu::TextureView)>,
+        size: (u32, u32),
+    ) {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("ai smoothness resize"),
+        });
+        for (_, texture, view) in frames.iter_mut() {
+            let resized = frame_texture(device, size);
+            let to = resized.create_view(&wgpu::TextureViewDescriptor::default());
+            let bound = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("ai smoothness resize"),
+                layout: &self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&to),
+                    },
+                ],
+            });
+            {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("ai smoothness resize"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.pipeline);
+                pass.set_bind_group(0, &bound, &[]);
+                pass.dispatch_workgroups(size.0.div_ceil(8), size.1.div_ceil(8), 1);
+            }
+            *texture = resized;
+            *view = to;
+        }
+        queue.submit([encoder.finish()]);
+    }
 }
 
 /// Which pass a dispatch runs.
@@ -789,7 +927,7 @@ static UNAVAILABLE: AtomicBool = AtomicBool::new(false);
 
 /// How long a size made at a coarser scale than its own, over the budget,
 /// stays so before its own is timed again: the GPU may have been busy with
-/// something else.
+/// something else. Twice as long after each time it's still over.
 const RETRY: Duration = Duration::from_secs(30);
 
 /// After the GPU reports an error, how long before the passes are built
@@ -850,7 +988,7 @@ const KEPT: Duration = Duration::from_secs(2);
 enum Build {
     Unasked,
     Building(Mutex<mpsc::Receiver<Option<Passes>>>),
-    Ready(Passes),
+    Ready(Arc<Passes>),
     /// Built again once it's time.
     Waiting(Instant),
     Unavailable,
@@ -885,7 +1023,20 @@ struct Chosen {
     scale: u32,
     budget: Duration,
     at: Instant,
+    /// How many times in a row it was timed over its budget at its own scale.
+    tries: u32,
 }
+
+/// A size timed on a thread of its own, the window not waiting: the scale
+/// chosen, and what each scale it timed cost.
+struct Timing {
+    size: (u32, u32),
+    budget: Duration,
+    done: Mutex<mpsc::Receiver<Timed>>,
+}
+
+/// A size timed: the scale chosen, and what each scale timed cost.
+type Timed = (u32, Vec<(u32, Duration)>);
 
 /// What a picture cost at each size and scale timed, and the scale chosen
 /// for each size.
@@ -893,25 +1044,31 @@ struct Chosen {
 struct Scales {
     costs: HashMap<((u32, u32), u32), Duration>,
     chosen: HashMap<(u32, u32), Chosen>,
+    /// The size being timed, one at a time.
+    timing: Option<Timing>,
 }
 
 impl Scales {
-    /// The scale for frames of `size` within `budget`: chosen once, again where
-    /// the budget is now less, or [`RETRY`] after a coarser scale than its own
-    /// was chosen. A size no larger than one timed within the budget at a
-    /// scale isn't timed there: it costs no more. The log says each choice.
+    /// The scale for frames of `size` within `budget`, never waited for: the
+    /// one chosen, else, while the size is timed on a thread of its own
+    /// ([`Self::time`]), a guess ([`Self::guess`]). Chosen again where the budget is now
+    /// less, or [`RETRY`] after a coarser scale than its own was chosen,
+    /// twice as long after each time it's still over. The log says each
+    /// choice.
     fn scale(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        passes: &Passes,
+        passes: &Arc<Passes>,
         size: (u32, u32),
         budget: Duration,
     ) -> u32 {
+        self.collect(false);
         let own = rife::scale_for(size);
         if let Some(chosen) = self.chosen.get(&size).copied() {
-            let retry = chosen.scale > own && chosen.at.elapsed() >= RETRY;
-            if chosen.budget <= budget && !retry {
+            let again = RETRY.saturating_mul(1 << chosen.tries.min(5));
+            let retry = chosen.scale > own && chosen.at.elapsed() >= again;
+            if (chosen.budget <= budget && !retry) || self.timing.is_some() {
                 return chosen.scale;
             }
             if retry {
@@ -920,40 +1077,145 @@ impl Scales {
                     .retain(|(timed, scale), _| *timed != size || *scale >= chosen.scale);
             }
         }
-        let limits = device.limits();
-        let area = |size: (u32, u32), scale: u32| {
-            let (w, h) = rife::padded(size, scale);
-            u64::from(w) * u64::from(h)
-        };
-        let costs = &mut self.costs;
-        let fits = |scale: u32| {
-            let largest = plan(size, scale, &passes.offsets).0;
-            bytes_for(size, scale) <= MOST_BYTES
-                && [largest.0, largest.1, largest.3].iter().all(|vectors| {
-                    vectors * 16 <= u64::from(limits.max_storage_buffer_binding_size)
-                })
-        };
-        let cost = |scale: u32| {
-            if let Some(cost) = costs.get(&(size, scale)) {
-                return *cost;
+        if self.timing.is_none() {
+            self.time(device, queue, passes, size, budget);
+        }
+        match self.chosen.get(&size) {
+            Some(chosen) => chosen.scale,
+            None => self.guess(size, budget),
+        }
+    }
+
+    /// A scale for frames of ~~size~~ until they're timed: their own, unless a
+    /// size no larger was timed over ~~budget~~ there, as it costs no less;
+    /// then twice as coarse, which costs about a quarter as much.
+    fn guess(&self, size: (u32, u32), budget: Duration) -> u32 {
+        let own = rife::scale_for(size);
+        let over = self.costs.iter().any(|((timed, scale), cost)| {
+            *scale == own && *cost > budget && area(*timed, own) <= area(size, own)
+        });
+        if over {
+            (own * 2).min(rife::MOST_SCALE)
+        } else {
+            own
+        }
+    }
+
+    /// Times frames of `size` on a thread of its own, the scales it needs
+    /// from its own down ([`choose_scale`]): timed in the window, waiting
+    /// for the GPU held the window up a tenth of a second or more each time,
+    /// at each new size and every 30 s while a size was over its budget, and
+    /// the video jerked.
+    fn time(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        passes: &Arc<Passes>,
+        size: (u32, u32),
+        budget: Duration,
+    ) {
+        let (send, done) = mpsc::channel();
+        let (device, queue, passes) = (device.clone(), queue.clone(), passes.clone());
+        let known: Vec<((u32, u32), u32, Duration)> = self
+            .costs
+            .iter()
+            .map(|((timed, scale), cost)| (*timed, *scale, *cost))
+            .collect();
+        let spawned = std::thread::Builder::new()
+            .name("ai smoothness timing".into())
+            .spawn(move || {
+                let limits = device.limits();
+                let fits = |scale: u32| {
+                    let largest = plan(size, scale, &passes.offsets).0;
+                    bytes_for(size, scale) <= MOST_BYTES
+                        && [largest.0, largest.1, largest.3].iter().all(|vectors| {
+                            vectors * 16 <= u64::from(limits.max_storage_buffer_binding_size)
+                        })
+                };
+                let mut tried = Vec::new();
+                let cost = |scale: u32| {
+                    // Timed already, or a size no smaller was within the
+                    // budget at this scale: it costs no more.
+                    let kept = known
+                        .iter()
+                        .filter(|(timed, at, cost)| {
+                            *at == scale
+                                && (*timed == size
+                                    || (*cost <= budget
+                                        && area(*timed, scale) >= area(size, scale)))
+                        })
+                        .map(|(_, _, cost)| *cost)
+                        .min();
+                    if let Some(cost) = kept {
+                        return cost;
+                    }
+                    let cost = passes.cost(&device, &queue, size, scale);
+                    tried.push((scale, cost));
+                    cost
+                };
+                let scale = choose_scale(size, budget, fits, cost);
+                if send.send((scale, tried)).is_err() {
+                    tracing::debug!("AI Smoothness: a size timed after the window let go");
+                }
+            });
+        match spawned {
+            Ok(_) => {
+                self.timing = Some(Timing {
+                    size,
+                    budget,
+                    done: Mutex::new(done),
+                });
             }
-            let larger = costs
-                .iter()
-                .filter(|((timed, at), cost)| {
-                    *at == scale && **cost <= budget && area(*timed, scale) >= area(size, scale)
-                })
-                .map(|(_, cost)| *cost)
-                .min();
-            if let Some(cost) = larger {
-                return cost;
+            Err(error) => {
+                tracing::warn!(%error, "AI Smoothness: no thread to time a size on");
+                let scale = self.guess(size, budget);
+                self.chosen.insert(
+                    size,
+                    Chosen {
+                        scale,
+                        budget,
+                        at: Instant::now(),
+                        tries: 0,
+                    },
+                );
             }
-            let cost = passes.cost(device, queue, size, scale);
-            costs.insert((size, scale), cost);
-            cost
+        }
+    }
+
+    /// Takes in the size timed, once it's done (waited for if `wait`).
+    fn collect(&mut self, wait: bool) {
+        let Some(timing) = &self.timing else {
+            return;
         };
-        let scale = choose_scale(size, budget, fits, cost);
+        let size = timing.size;
+        let own = rife::scale_for(size);
+        let done = {
+            let done = timing
+                .done
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if wait {
+                done.recv().map_err(|_| mpsc::TryRecvError::Disconnected)
+            } else {
+                done.try_recv()
+            }
+        };
+        let (scale, tried) = match done {
+            Ok(done) => done,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => ((own * 2).min(rife::MOST_SCALE), Vec::new()),
+        };
+        let budget = timing.budget;
+        self.timing = None;
+        for (at, cost) in tried {
+            self.costs.insert((size, at), cost);
+        }
         let cost = self.costs.get(&(size, scale)).copied();
         let mb = bytes_for(size, scale) >> 20;
+        let tries = match self.chosen.get(&size) {
+            Some(chosen) if scale > own => chosen.tries + 1,
+            _ => 0,
+        };
         if scale == own {
             tracing::info!(
                 ?size,
@@ -970,7 +1232,7 @@ impl Scales {
                 own,
                 scale,
                 ?budget,
-                again_in_s = RETRY.as_secs(),
+                again_in_s = RETRY.saturating_mul(1 << tries.min(5)).as_secs(),
                 "AI Smoothness: over its budget at this size's own scale; its flow found coarser, 60 a second all the same"
             );
         }
@@ -980,10 +1242,16 @@ impl Scales {
                 scale,
                 budget,
                 at: Instant::now(),
+                tries,
             },
         );
-        scale
     }
+}
+
+/// The pixels the network works over at `scale` for frames of `size`.
+fn area(size: (u32, u32), scale: u32) -> u64 {
+    let (w, h) = rife::padded(size, scale);
+    u64::from(w) * u64::from(h)
 }
 
 /// AI Smoothness on the GPU for the window: its passes, each smoothed
@@ -992,6 +1260,8 @@ pub struct Smoother {
     build: Build,
     sources: HashMap<String, Source>,
     scales: Scales,
+    /// Made the first time a source's size changes.
+    resizer: Option<Resizer>,
     /// The errors the GPU reported, for how long until it's built again.
     errors: u32,
     /// Tests: each picture's budget, whatever the sources.
@@ -1005,6 +1275,7 @@ impl Default for Smoother {
             build: Build::Unasked,
             sources: HashMap::new(),
             scales: Scales::default(),
+            resizer: None,
             errors: 0,
             #[cfg(test)]
             budget: None,
@@ -1038,8 +1309,20 @@ impl Smoother {
             .entry(key.to_owned())
             .or_insert_with(|| Source::new(size));
         if source.size != size {
-            *source = Source::new(size);
+            if super::same_shape(source.size, size) && !source.frames.is_empty() {
+                // The same shape: the frames kept made over at the new size,
+                // so the pictures between go on across the change.
+                let resizer = self.resizer.get_or_insert_with(|| Resizer::new(device));
+                let source = self.sources.get_mut(key).expect("the source just kept");
+                resizer.resize(device, queue, &mut source.frames, size);
+                source.size = size;
+                source.network = None;
+                source.bound = None;
+            } else {
+                *source = Source::new(size);
+            }
         }
+        let source = self.sources.get_mut(key).expect("the source just kept");
         source.used = Instant::now();
         if !source.frames.iter().any(|(id, ..)| *id == newest) {
             // The oldest goes, unless it's one shown now.
@@ -1180,7 +1463,7 @@ impl Smoother {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .try_recv();
             match built {
-                Ok(Some(passes)) => self.build = Build::Ready(passes),
+                Ok(Some(passes)) => self.build = Build::Ready(Arc::new(passes)),
                 Ok(None) | Err(mpsc::TryRecvError::Disconnected) => self.fail(None),
                 Err(mpsc::TryRecvError::Empty) => {}
             }
@@ -1203,7 +1486,7 @@ impl Smoother {
             self.build = built
                 .ok()
                 .flatten()
-                .map_or(Build::Unavailable, Build::Ready);
+                .map_or(Build::Unavailable, |passes| Build::Ready(Arc::new(passes)));
         }
         matches!(self.build, Build::Ready(_))
     }
@@ -1257,6 +1540,12 @@ impl Smoother {
     pub fn cost(&self, size: (u32, u32)) -> Option<Duration> {
         let scale = self.scale(size)?;
         self.scales.costs.get(&(size, scale)).copied()
+    }
+
+    /// Waits for the size being timed, and takes it in.
+    #[cfg(test)]
+    pub fn settle(&mut self) {
+        self.scales.collect(true);
     }
 
     /// The scale chosen for frames of `size`.

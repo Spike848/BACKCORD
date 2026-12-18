@@ -721,14 +721,15 @@ impl Feed {
         self.take_stamped(|buffer, _| show(buffer))
     }
 
-    /// As [`Self::take`], with when the frame was filmed.
-    pub fn take_stamped<T>(&self, show: impl FnOnce(&dyn FrameBuffer, Stamp) -> T) -> Option<T> {
+    /// As [`Self::take`], with when the frame was filmed, where its source
+    /// said.
+    pub fn take_stamped<T>(
+        &self,
+        show: impl FnOnce(&dyn FrameBuffer, Option<Stamp>) -> T,
+    ) -> Option<T> {
         let mut buffers = self.lock();
         let fresh = buffers.fresh.take()?;
-        let stamp = buffers.fresh_stamp.take().unwrap_or(Stamp {
-            filmed: Instant::now(),
-            restart: false,
-        });
+        let stamp = buffers.fresh_stamp.take();
         let shown = show(fresh.as_ref(), stamp);
         // The one before last can't be on screen any more.
         let retired = buffers.shown.replace(fresh);

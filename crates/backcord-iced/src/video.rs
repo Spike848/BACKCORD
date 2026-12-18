@@ -33,6 +33,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
+    time::Duration,
 };
 
 use backcord_core::{
@@ -368,10 +369,74 @@ pub struct Shared {
     /// A frame was told of while the last one waited for the window, so
     /// the window taking that one in looks again.
     skipped: AtomicBool,
+    /// Each stream's clock against the window's, by key: when its frames
+    /// were filmed, which AI Smoothness paces them by.
+    clocks: Mutex<HashMap<String, Clock>>,
     changed: Notify,
     /// Whether a source was zoomed in or out since a view was made, so its
     /// tile drops its ring and name meanwhile, or shows them again.
     zoom_changed: AtomicBool,
+}
+
+/// A stream's clock against the window's: a frame's time on the stream's
+/// clock and when, by the window's, it was filmed, on the line of the
+/// earliest any frame came; the least any came later than that line
+/// lately, and since when.
+#[derive(Clone, Copy, Debug)]
+struct Clock {
+    micros: u64,
+    at: std::time::Instant,
+    least: Duration,
+    since: std::time::Instant,
+}
+
+/// How often a stream's clock comes forward by half the least any frame
+/// came after it, so a source whose clock runs slower than the window's
+/// isn't shown later and later.
+const CLOCK_FOLLOWS: Duration = Duration::from_secs(10);
+
+/// When the stream frame filmed at `micros` on its source's clock, come at
+/// `now`, was filmed by the window's clock: the stream's clock, set by the
+/// earliest any frame came, started over where the source's did
+/// (`restart`).
+fn filmed_by(
+    clock: &mut Option<Clock>,
+    (micros, restart): (u64, bool),
+    now: std::time::Instant,
+) -> Stamp {
+    let line = clock
+        .filter(|clock| !restart && micros >= clock.micros)
+        .map(|clock| clock.at + Duration::from_micros(micros - clock.micros));
+    let Some(line) = line else {
+        *clock = Some(Clock {
+            micros,
+            at: now,
+            least: Duration::MAX,
+            since: now,
+        });
+        return Stamp {
+            filmed: now,
+            restart: true,
+        };
+    };
+    let Some(mut kept) = *clock else {
+        unreachable!("a line comes from a clock");
+    };
+    // Come before its time on the line: the line comes back to it.
+    let mut filmed = line.min(now);
+    kept.least = kept.least.min(now.saturating_duration_since(filmed));
+    if now.saturating_duration_since(kept.since) >= CLOCK_FOLLOWS {
+        if kept.least != Duration::MAX {
+            filmed += kept.least / 2;
+        }
+        (kept.least, kept.since) = (Duration::MAX, now);
+    }
+    (kept.micros, kept.at) = (micros, filmed);
+    *clock = Some(kept);
+    Stamp {
+        filmed,
+        restart: false,
+    }
 }
 
 /// A new frame for the window: whose, and its handle and size.
@@ -383,8 +448,8 @@ struct Fresh {
     /// For a worker's frame, how far into a message's video it is, in
     /// milliseconds (0 for a stream's).
     time: Option<u64>,
-    /// When it was filmed: as a camera's decoder said, else as it was
-    /// taken in.
+    /// When it was filmed: as a camera's decoder or a stream's clock said;
+    /// none for a frame paced as it came.
     stamp: Option<Stamp>,
 }
 
@@ -407,6 +472,10 @@ impl Shared {
                 || sources.mapped.iter().any(|(id, _)| id == key)
                 || sources.held.iter().any(|id| id == key)
         });
+        self.clocks
+            .lock()
+            .expect("video clocks")
+            .retain(|key, _| sources.mapped.iter().any(|(id, _)| id == key));
         let mut current = self.sources.lock().expect("video sources");
         if current.same(&sources) {
             return;
@@ -567,7 +636,7 @@ impl Shared {
                     handle,
                     size,
                     time: None,
-                    stamp: Some(stamp),
+                    stamp,
                 });
             }
         }
@@ -593,15 +662,24 @@ impl Shared {
                     _ => (0, 0),
                 };
                 waiting.push(key.clone());
+                // A stream's frames are stamped by its source's clock; others
+                // by when they came, evened out by AI Smoothness.
+                let filmed = backcord_core::frames::when_filmed(time);
+                let stamp = filmed.map(|filmed| {
+                    let mut clocks = self.clocks.lock().expect("video clocks");
+                    let mut clock = clocks.get(key).copied();
+                    let stamp = filmed_by(&mut clock, filmed, std::time::Instant::now());
+                    if let Some(clock) = clock {
+                        clocks.insert(key.clone(), clock);
+                    }
+                    stamp
+                });
                 found.push(Fresh {
                     key: key.clone(),
                     handle,
                     size,
-                    time: Some(time),
-                    stamp: Some(Stamp {
-                        filmed: std::time::Instant::now(),
-                        restart: false,
-                    }),
+                    time: Some(if filmed.is_some() { 0 } else { time }),
+                    stamp,
                 });
             }
         }
@@ -1499,6 +1577,44 @@ mod frame_tests {
     /// A picture's fade and zoom are its source's, not its widget's: a tile
     /// made again elsewhere (someone joined, the grid reflowed) doesn't fade
     /// in again from its placeholder, nor lose or swap its zoom.
+    /// A stream's frames, decoded and taken in unevenly, are stamped on the
+    /// line of its source's clock, set by the earliest that came; a jump
+    /// in its clock starts it over.
+    #[test]
+    fn a_streams_frames_are_stamped_by_its_clock() {
+        let start = std::time::Instant::now();
+        let mut clock = None;
+        let ms = |ms: u64| Duration::from_millis(ms);
+        // Filmed 1/60 s apart, come 0 to 9 ms late, the third earliest.
+        let late = [5, 9, 0, 7, 3, 8];
+        let stamps: Vec<Stamp> = late
+            .iter()
+            .enumerate()
+            .map(|(n, late)| {
+                let micros = n as u64 * 16_667;
+                filmed_by(
+                    &mut clock,
+                    (micros, false),
+                    start + Duration::from_micros(micros) + ms(*late),
+                )
+            })
+            .collect();
+        assert!(stamps[0].restart, "the first starts the clock");
+        // From the earliest on, each is its time on the line, however late.
+        let line = stamps[2].filmed - Duration::from_micros(2 * 16_667);
+        for (n, stamp) in stamps.iter().enumerate().skip(2) {
+            let off = stamp.filmed - (line + Duration::from_micros(n as u64 * 16_667));
+            assert!(off < Duration::from_micros(2), "frame {n} off by {off:?}");
+            assert!(!stamp.restart);
+        }
+        let jumped = filmed_by(&mut clock, (6 * 16_667, true), start + ms(200));
+        assert!(
+            jumped.restart,
+            "a jump in the source's clock starts it over"
+        );
+        assert_eq!(jumped.filmed, start + ms(200));
+    }
+
     #[test]
     fn a_pictures_fade_and_zoom_stay_with_its_source() {
         let shared = Shared::default();
