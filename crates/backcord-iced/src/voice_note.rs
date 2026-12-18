@@ -92,11 +92,9 @@ fn message(event: Event) -> Message {
 
 /// The open room, when this account may send voice messages there.
 fn voice_room(state: &backcord_core::application::AppState) -> Option<&str> {
-    let selected = state.selected.as_deref()?;
     state
-        .rooms
-        .iter()
-        .find(|room| room.id == selected && room.voice_messages && !room.read_only)
+        .selected_room()
+        .filter(|room| room.voice_messages && !room.read_only)
         .map(|room| room.id.as_str())
 }
 
