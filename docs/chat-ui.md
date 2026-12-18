@@ -290,7 +290,8 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   radius and the border's thickness. Two tails of light run round its edge,
   brightest along its foot, a lap each 12 s at the slowest to 1.5 s at the
   fastest, drawn every 33 ms while they move and still at the foot's middle
-  at speed 0; they only draw, so the buttons under them take their clicks.
+  at speed 0. They hold still where they are, with no redraws, while the
+  flames do: the window out of focus, Game Mode, or animations off. They only draw, so the buttons under them take their clicks.
 - A GIF picker next to the emoji button, on Discord: a search over Klipy,
   trending terms and favourites, as in Discord's client. A click sends a GIF,
   Shift and a click puts it in the message, and a star keeps it among the

@@ -274,7 +274,8 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
             },
             ..Default::default()
         });
-    let pill = mouse_area(Wrap::new(pill, Comet { look })).on_scroll(|delta| {
+    let moving = crate::pictures::flames_move(app);
+    let pill = mouse_area(Wrap::new(pill, Comet { look, moving })).on_scroll(|delta| {
         Message::Island(Event::Scroll(match delta {
             ScrollDelta::Lines { y, .. } => y,
             ScrollDelta::Pixels { y, .. } => y / 40.0,
@@ -563,9 +564,12 @@ fn dots<'a>(tabs: &[Tab], shown: Tab, look: Look) -> Element<'a, Message> {
 /// The glow running round the pill's edge: two tails of light, brighter
 /// along its foot, a lap each 12 s at the slowest and 1.5 s at the
 /// fastest; still, at the foot's middle, at speed 0. It only draws, so the
-/// pill's buttons take their clicks.
+/// pill's buttons take their clicks. It holds still where it is, asking for
+/// no redraws, while the flames would: the window out of focus, Game Mode,
+/// or animations off.
 struct Comet {
     look: Look,
+    moving: bool,
 }
 
 #[derive(Default)]
@@ -585,7 +589,8 @@ impl Hooks<Message> for Comet {
         shell: &mut Shell<'_, Message>,
         child: &mut Inner<'_, '_, Message>,
     ) {
-        if self.look.intensity > 0.0
+        if self.moving
+            && self.look.intensity > 0.0
             && self.look.speed > 0.0
             && let iced::Event::Window(window::Event::RedrawRequested(now)) = event
         {
