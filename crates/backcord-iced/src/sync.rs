@@ -508,11 +508,14 @@ impl App {
             crate::members::make_activity_cards(self);
         }
         let state = self.client.state();
-        let marks = (state.first_unread.clone(), state.seen.clone());
+        // Compared borrowed, copied only when they moved.
+        let marks_moved = self.timeline.marks_for.0.as_deref() != state.first_unread.as_deref()
+            || self.timeline.marks_for.1.as_deref() != state.seen.as_deref();
         let edge_changed = std::mem::take(&mut self.timeline.edge_changed);
         let messages_changed = !Arc::ptr_eq(&self.timeline.messages, &self.client.state().messages);
-        if messages_changed || edge_changed || self.timeline.marks_for != marks {
-            self.timeline.marks_for = marks;
+        if messages_changed || edge_changed || marks_moved {
+            let state = self.client.state();
+            self.timeline.marks_for = (state.first_unread.clone(), state.seen.clone());
             // While someone reads earlier messages, what they read stays
             // put as messages come, go or change around it.
             let reading = if switched {

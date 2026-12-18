@@ -1059,7 +1059,9 @@ pub fn live(
     // The thread beside the open channel follows as it does.
     if let Some(aside) = channels.aside.as_mut() {
         match &event {
-            Ok(Live::Members { .. }) => {
+            // Names may have learned nothing new; publishing only when it
+            // did spares rendering every row again.
+            Ok(Live::Members { .. } | Live::Names) => {
                 if aside.names_changed(discord) {
                     publish(aside, discord, done, events);
                 }
@@ -1083,11 +1085,18 @@ pub fn live(
             if id == channel.channel || id == channel.members_of {
                 let _ = events.send(Event::Members {
                     room: channel.room.clone(),
-                    members: Ok(members.into_iter().map(chat_member).collect()),
+                    members: Ok(members.iter().cloned().map(chat_member).collect()),
                 });
             }
             // The list taught Names its members' roles and nicknames, which
             // the messages show: their authors' colours follow.
+            if channel.names_changed(discord) {
+                publish(channel, discord, done, events);
+            }
+        }
+        // A member or user changed somewhere: only a change Names learned
+        // reaches the messages.
+        Ok(Live::Names) => {
             if channel.names_changed(discord) {
                 publish(channel, discord, done, events);
             }
