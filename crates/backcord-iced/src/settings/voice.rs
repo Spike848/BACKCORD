@@ -222,6 +222,9 @@ pub const CAMERA_TEST: &str = "camera:settings";
 const PREVIEW: (u32, u32) = (400, 225);
 /// How often the gate's meter is drawn anew while it shows.
 const METER_EVERY: std::time::Duration = std::time::Duration::from_millis(50);
+/// How often the mic test's meter is drawn anew: each frame at 60 Hz, as
+/// the voice it plays back moves.
+const MIC_TEST_EVERY: std::time::Duration = std::time::Duration::from_millis(16);
 
 const SUPPRESSORS: [Suppressor; 3] = [
     Suppressor::DeepFilterNet,
@@ -1693,7 +1696,7 @@ impl<'a> Page<'a> {
         let testing = settings.voice.testing;
         let gate = settings.voice.gate.as_ref().filter(|_| testing);
         let (lit, unlit) = (theme.live, theme.button_default);
-        let meter = crate::widgets::gauge(METER_EVERY, move |renderer, bounds| {
+        let meter = crate::widgets::gauge(MIC_TEST_EVERY, move |renderer, bounds| {
             let level = gate.map_or(-100.0, |gate| gate.level().max(-100.0));
             notches(renderer, bounds, level, lit, unlit);
         })
