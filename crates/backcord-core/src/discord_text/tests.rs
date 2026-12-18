@@ -1031,6 +1031,11 @@ fn pages_for_what_showed_before_are_dropped() {
 const FAKE_GUILD: &str = "1400000000000000100";
 const FAKE_GENERAL: &str = "1400000000000000102";
 
+/// Held to read by the tests that count on Bob being a Mod in the fake's
+/// server, and to write by the one that takes his role away for a while:
+/// the tests share the fake and run side by side.
+static BOB_A_MOD: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+
 /// Discord connected to the fake server, once it's online. Run the tests
 /// that use it with scripts/test-fake-discord.
 async fn fake_discord() -> Discord {
@@ -2205,6 +2210,7 @@ async fn previews_follow_the_view_and_share_cache_across_channels() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
 async fn a_members_mention_has_no_colour_of_its_own_but_a_roles_has() {
+    let _bob_a_mod = BOB_A_MOD.read().await;
     let discord = fake_discord().await;
     // The channel's history tells whose roles Bob's are.
     discord
@@ -2243,6 +2249,8 @@ async fn a_members_mention_has_no_colour_of_its_own_but_a_roles_has() {
 #[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
 async fn an_authors_colour_follows_a_role_taken_and_given_back() {
     const MODS_COLOUR: u32 = 0x3498db;
+    // Bob is no Mod for a while: the tests that count on it wait.
+    let _bob_a_mod = BOB_A_MOD.write().await;
     let discord = fake_discord().await;
     let (done, mut finished) = tokio::sync::mpsc::unbounded_channel();
     let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
@@ -2269,7 +2277,8 @@ async fn an_authors_colour_follows_a_role_taken_and_given_back() {
                         messages,
                     } = &event
                         && *shown == room
-                        && let Some(message) = messages.iter().rfind(|message| message.sender == sender)
+                        && let Some(message) =
+                            messages.iter().rfind(|message| message.sender == sender)
                         && message.color == wanted
                     {
                         return;
@@ -2289,15 +2298,22 @@ async fn an_authors_colour_follows_a_role_taken_and_given_back() {
         .unwrap_or_else(|_| panic!("Bob's messages never showed {wanted:?}"));
     };
     bobs_colour(Some(MODS_COLOUR)).await;
-    discord.member_role(FAKE_GUILD, bob, mods, false).await.unwrap();
+    discord
+        .member_role(FAKE_GUILD, bob, mods, false)
+        .await
+        .unwrap();
     bobs_colour(None).await;
-    discord.member_role(FAKE_GUILD, bob, mods, true).await.unwrap();
+    discord
+        .member_role(FAKE_GUILD, bob, mods, true)
+        .await
+        .unwrap();
     bobs_colour(Some(MODS_COLOUR)).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
 async fn a_message_link_brings_the_message_it_links_to() {
+    let _bob_a_mod = BOB_A_MOD.read().await;
     let discord = fake_discord().await;
     let (done, _finished) = tokio::sync::mpsc::unbounded_channel();
     let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
@@ -2373,6 +2389,7 @@ async fn a_message_link_brings_the_message_it_links_to() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
 async fn a_server_channels_pins_and_search_show_its_members() {
+    let _bob_a_mod = BOB_A_MOD.read().await;
     let discord = fake_discord().await;
     let (done, _finished) = tokio::sync::mpsc::unbounded_channel();
     let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
