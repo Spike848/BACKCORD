@@ -1,3 +1,6 @@
 // BACKCORD's icon, which Explorer shows for backcord.exe and its shortcuts, and the
 // window loads by its number (src/icon.rs). scripts/make-windows-icon draws it.
 1 ICON "backcord.ico"
+
+// Its manifest (RT_MANIFEST, 24): the segment heap; see backcord.manifest.
+1 24 "backcord.manifest"

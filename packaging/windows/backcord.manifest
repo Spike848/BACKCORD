@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- BACKCORD's application manifest, built into backcord.exe by backcord.rc.
+     The segment heap: Windows 10 2004 and later give the process the heap
+     Edge and the system's own apps use, which keeps far less memory it has
+     freed than the default NT heap does. Older Windows ignore it. -->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <heapType xmlns="http://schemas.microsoft.com/SMI/2020/WindowsSettings">SegmentHeap</heapType>
+    </windowsSettings>
+  </application>
+</assembly>

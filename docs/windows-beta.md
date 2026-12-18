@@ -47,12 +47,17 @@ device verification and recovery are being tested.
 
 BACKCORD draws on the GPU, with wgpu, while "Render with the GPU" in
 Settings → Advanced is on, as it is unless turned off; off, it draws on the
-CPU with tiny-skia. On the GPU, on Windows it
-has Direct3D 12, Vulkan and OpenGL to choose from, and `WGPU_BACKEND` names
-one for a start. If the GPU can't start, BACKCORD restarts itself on the CPU,
+CPU with tiny-skia. On the GPU it starts Direct3D 12 alone when the machine
+has an adapter for it, and Vulkan and OpenGL only when it hasn't;
+`WGPU_BACKEND` names one for a start. If the GPU can't start, BACKCORD restarts itself on the CPU,
 says so in the window and turns the setting off
 (`crates/backcord-iced/src/graphics.rs`, `relaunch` in `src/main.rs`); see
 [the window](client/window.md#building-and-running).
+
+The program's manifest (`packaging/windows/backcord.manifest`, built in by
+`backcord.rc`) gives it the segment heap, on Windows 10 2004 and later: with
+a real account it keeps about 25–30 MB less private memory than the default
+heap did, at the same processor time.
 
 ## First two-machine check
 
