@@ -2236,6 +2236,65 @@ async fn a_members_mention_has_no_colour_of_its_own_but_a_roles_has() {
     assert_eq!(colour(&Target::Role(mods.into())), Some(Some(0x3498db)));
 }
 
+/// A role taken or given shows at once in the open channel: GUILD_MEMBER_UPDATE
+/// comes as Live::Names, and Bob's messages lose the Mods colour, then take
+/// it again.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn an_authors_colour_follows_a_role_taken_and_given_back() {
+    const MODS_COLOUR: u32 = 0x3498db;
+    let discord = fake_discord().await;
+    let (done, mut finished) = tokio::sync::mpsc::unbounded_channel();
+    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let mut channels = Channels::default();
+    let mut live = discord.live();
+    let room = discord::room_id(FAKE_GUILD, FAKE_GENERAL);
+    let (bob, mods) = ("1400000000000000002", "1400000000000000110");
+    let sender = discord::sender_id(bob);
+    command(
+        Command::Open(room.clone()),
+        Ok(&discord),
+        &mut channels,
+        &done,
+        &events,
+    );
+    // Bob's newest message in a timeline published, once its colour is as
+    // wanted; the live events and the background work go on meanwhile.
+    let mut bobs_colour = async |wanted: Option<u32>| {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                while let Ok(event) = received.try_recv() {
+                    if let Event::Timeline {
+                        room: shown,
+                        messages,
+                    } = &event
+                        && *shown == room
+                        && let Some(message) = messages.iter().rfind(|message| message.sender == sender)
+                        && message.color == wanted
+                    {
+                        return;
+                    }
+                }
+                tokio::select! {
+                    event = live.recv() => {
+                        super::commands::live(event, &discord, &mut channels, &done, &events);
+                    }
+                    Some(work) = finished.recv() => {
+                        super::finished(work, Some(&discord), &mut channels, &done, &events);
+                    }
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("Bob's messages never showed {wanted:?}"));
+    };
+    bobs_colour(Some(MODS_COLOUR)).await;
+    discord.member_role(FAKE_GUILD, bob, mods, false).await.unwrap();
+    bobs_colour(None).await;
+    discord.member_role(FAKE_GUILD, bob, mods, true).await.unwrap();
+    bobs_colour(Some(MODS_COLOUR)).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
 async fn a_message_link_brings_the_message_it_links_to() {
