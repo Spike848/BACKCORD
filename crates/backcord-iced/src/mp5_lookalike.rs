@@ -4,6 +4,8 @@
 //! a friend do. Names are compared by what they look like: case, spaces,
 //! punctuation, accents and look-alike letters and digits aside.
 
+use std::{cell::RefCell, collections::HashMap};
+
 use backcord_core::application::{AppState, Relation};
 use iced::{Element, widget::tooltip};
 
@@ -77,6 +79,29 @@ pub fn alike(a: &str, b: &str) -> bool {
     }
 }
 
+/// The friends' names as [`skeleton`] gives them, and the answers
+/// [`of`] gave, for the friends as the people lists last were: every row
+/// asks on every layout, and a friend's skeleton is made once.
+#[derive(Default)]
+struct Memo {
+    /// `AppState::people_changes`, and where the friends were and how many.
+    made_for: Option<(u64, usize, usize)>,
+    /// Each friend's id, name and skeleton.
+    friends: Vec<(String, String, String)>,
+    /// By user, then by the name they write under.
+    answers: HashMap<String, HashMap<String, Option<String>>>,
+    /// How many answers [`Memo::answers`] holds.
+    kept: usize,
+}
+
+/// Answers kept before they're all let go, so a busy channel's many
+/// authors don't keep growing it.
+const MOST_ANSWERS: usize = 2048;
+
+thread_local! {
+    static MEMO: RefCell<Memo> = RefCell::default();
+}
+
 /// The friend whose name `author`, the name `user` writes under, passes
 /// for; none for this account, its friends and bots.
 pub fn of(state: &AppState, user: &str, author: &str) -> Option<String> {
@@ -86,16 +111,52 @@ pub fn of(state: &AppState, user: &str, author: &str) -> Option<String> {
     ) {
         return None;
     }
-    let written = skeleton(author);
-    if written.chars().count() < SHORTEST {
-        return None;
-    }
-    state
-        .friends
-        .iter()
-        .filter(|friend| friend.id != user)
-        .find(|friend| alike(&written, &skeleton(&friend.name)))
-        .map(|friend| friend.name.clone())
+    MEMO.with_borrow_mut(|memo| {
+        let key = (
+            state.people_changes,
+            state.friends.as_ptr() as usize,
+            state.friends.len(),
+        );
+        if memo.made_for != Some(key) {
+            memo.friends = state
+                .friends
+                .iter()
+                .map(|friend| {
+                    (
+                        friend.id.clone(),
+                        friend.name.clone(),
+                        skeleton(&friend.name),
+                    )
+                })
+                .collect();
+            memo.answers.clear();
+            memo.kept = 0;
+            memo.made_for = Some(key);
+        }
+        if let Some(answer) = memo.answers.get(user).and_then(|known| known.get(author)) {
+            return answer.clone();
+        }
+        let written = skeleton(author);
+        let answer = (written.chars().count() >= SHORTEST)
+            .then(|| {
+                memo.friends
+                    .iter()
+                    .filter(|(id, _, _)| id != user)
+                    .find(|(_, _, shape)| alike(&written, shape))
+                    .map(|(_, name, _)| name.clone())
+            })
+            .flatten();
+        if memo.kept >= MOST_ANSWERS {
+            memo.answers.clear();
+            memo.kept = 0;
+        }
+        memo.kept += 1;
+        memo.answers
+            .entry(user.to_owned())
+            .or_default()
+            .insert(author.to_owned(), answer.clone());
+        answer
+    })
 }
 
 /// The mark by the name: a warning triangle, which says under the pointer
@@ -131,5 +192,41 @@ mod tests {
         assert!(!like("Al", "al"), "too short at all");
         assert!(!like("Marco Rossi", "Marta Rossi"));
         assert!(!like("Federica", "Federico Bianchi"));
+    }
+
+    /// The answers kept follow the friends: a renamed friend is passed for
+    /// under the new name once the people lists say they changed.
+    #[test]
+    fn kept_answers_follow_the_friends() {
+        let friend = |name: &str| backcord_core::chat::Friend {
+            id: "pal".into(),
+            name: name.into(),
+            nickname: None,
+            avatar: None,
+            decoration: None,
+            presence: None,
+            activity: None,
+            activities: Default::default(),
+            since: None,
+        };
+        let mut state = AppState::default();
+        state.friends.push(friend("Marco Rossi"));
+        state.people_changed();
+        for _ in 0..2 {
+            assert_eq!(
+                of(&state, "who", "Marc0 R0ssi").as_deref(),
+                Some("Marco Rossi")
+            );
+        }
+        assert_eq!(of(&state, "who", "Someone Else"), None);
+        assert_eq!(
+            of(&state, "pal", "Marco Rossi"),
+            None,
+            "the friend themself"
+        );
+        state.friends[0] = friend("Federica");
+        state.people_changed();
+        assert_eq!(of(&state, "who", "Marc0 R0ssi"), None);
+        assert_eq!(of(&state, "who", "Federika").as_deref(), Some("Federica"));
     }
 }

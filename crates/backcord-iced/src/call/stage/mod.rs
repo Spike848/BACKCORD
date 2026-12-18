@@ -40,19 +40,17 @@ const CONTROLS_HEIGHT: f32 = 8.0 + ROUND + 16.0;
 
 /// The open room is a voice channel: the window shows its call.
 pub fn voice_selected(app: &App) -> bool {
-    let state = app.client.state();
-    state.selected.as_ref().is_some_and(|selected| {
-        state
-            .rooms
-            .iter()
-            .any(|room| &room.id == selected && room.voice && !room.direct)
-    })
+    app.client
+        .state()
+        .selected_room()
+        .is_some_and(|room| room.voice && !room.direct)
 }
 
 /// The voice channel's chat is open beside its call, as Discord's chat
 /// button opens it.
 pub fn voice_chat_shown(app: &App) -> bool {
-    voice_selected(app) && app.client.state().voice_chat
+    // The flag first: the view asks this many times a frame.
+    app.client.state().voice_chat && voice_selected(app)
 }
 
 /// The chat's width beside a voice channel's call: Discord's 400 px, less

@@ -1138,6 +1138,10 @@ pub struct AppState {
     pub people_changes: u64,
     pub navigation: Navigation,
     pub selected: Option<String>,
+    /// Where [`Self::selected_room`] last found the selected room in
+    /// [`Self::rooms`]: looked at first, and used only when the room there
+    /// is still the one selected. The window asks for it many times a frame.
+    selected_at: std::sync::atomic::AtomicUsize,
     /// The selected voice channel shows its chat in place of its call.
     pub voice_chat: bool,
     /// A Discord thread shown beside the selected channel.
@@ -1322,10 +1326,21 @@ impl AppState {
     }
 
     pub fn selected_room(&self) -> Option<&ChatRoom> {
-        self.rooms
+        use std::sync::atomic::Ordering::Relaxed;
+        let selected = self.selected.as_ref()?;
+        let hint = self.selected_at.load(Relaxed);
+        if let Some(room) = self.rooms.get(hint)
+            && room.id == *selected
+        {
+            return Some(room);
+        }
+        let (index, room) = self
+            .rooms
             .iter()
-            .map(Arc::as_ref)
-            .find(|room| Some(&room.id) == self.selected.as_ref())
+            .enumerate()
+            .find(|(_, room)| room.id == *selected)?;
+        self.selected_at.store(index, Relaxed);
+        Some(room)
     }
 
     /// How many members the selected room's member list counts, and how
