@@ -28,6 +28,7 @@ fn linked(verified: bool) -> Application {
         reaction_notifications: 0,
         convert_emoticons: true,
         email_verified: verified,
+        required_action: None,
         auth_session: Some("this".into()),
     });
     app.apply(discord_event(snapshot));
@@ -761,4 +762,32 @@ fn a_login_is_approved_by_its_qr_codes_link_or_turned_down() {
         app.state.security.editor.as_ref().unwrap().editing,
         Some(AccountDialog::Password)
     );
+}
+
+/// Discord's new terms, as its `AGREEMENTS` required action asks: agreed
+/// to once, the banner's Accept waiting while it goes, and a refusal said
+/// in the notice; none asked, there's nothing to agree to.
+#[test]
+fn the_new_terms_are_agreed_to_once() {
+    let mut app = linked(true);
+    assert_eq!(app.required_action(), None);
+    assert!(app.dispatch(Action::AcceptDiscordAgreements).is_empty());
+    let mut snapshot = backcord_discord::service::Snapshot::clone(app.discord.as_ref().unwrap());
+    if let Some(account) = snapshot.account.as_mut() {
+        account.required_action = Some("AGREEMENTS".into());
+    }
+    app.apply(discord_event(snapshot));
+    assert_eq!(app.required_action(), Some("AGREEMENTS"));
+    assert_eq!(
+        change(app.dispatch(Action::AcceptDiscordAgreements)),
+        Some(AccountChange::AcceptAgreements)
+    );
+    assert!(app.state.accepting_agreements);
+    assert!(
+        app.dispatch(Action::AcceptDiscordAgreements).is_empty(),
+        "once"
+    );
+    app.apply(Event::AccountChanged(Err("Discord is down.".into())));
+    assert!(!app.state.accepting_agreements);
+    assert_eq!(app.state.notice.as_deref(), Some("Discord is down."));
 }

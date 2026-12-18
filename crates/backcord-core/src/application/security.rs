@@ -593,6 +593,32 @@ impl Application {
         String::new()
     }
 
+    /// What Discord asks of the account before it may go on using Discord,
+    /// as READY's `required_action` names it ([`REQUIRED_AGREEMENTS`] and
+    /// the `REQUIRE_` ones), none once done.
+    pub fn required_action(&self) -> Option<&str> {
+        #[cfg(feature = "discord")]
+        return self
+            .discord
+            .as_ref()
+            .and_then(|snapshot| snapshot.account.as_ref())
+            .and_then(|account| account.required_action.as_deref());
+        #[cfg(not(feature = "discord"))]
+        None
+    }
+
+    /// Whether the Discord account has an email address, verified or not.
+    pub fn has_email(&self) -> bool {
+        #[cfg(feature = "discord")]
+        return self
+            .discord
+            .as_ref()
+            .and_then(|snapshot| snapshot.account.as_ref())
+            .is_some_and(|account| account.has_email);
+        #[cfg(not(feature = "discord"))]
+        false
+    }
+
     /// Whether the Discord account's email address is verified, so changing
     /// it starts with a code Discord emails there.
     fn email_verified(&self) -> bool {
@@ -954,6 +980,14 @@ impl Application {
     /// what Discord says of the account is read again. A disabled or
     /// deleted account signs out; a page to go on in opens in the browser.
     pub(super) fn account_changed(&mut self, result: Result<AccountAnswer, String>) -> Vec<Effect> {
+        // The agreement to Discord's new terms, which no dialog sent: once
+        // taken, Discord's USER_REQUIRED_ACTION_UPDATE ends the banner.
+        if std::mem::take(&mut self.state.accepting_agreements) {
+            if let Err(error) = result {
+                self.state.notice = Some(error);
+            }
+            return vec![];
+        }
         let security = &mut self.state.security;
         // The answer to a dialog closed before it came.
         if std::mem::take(&mut security.answer_owed) {

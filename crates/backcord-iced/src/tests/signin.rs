@@ -757,3 +757,54 @@ fn the_register_form_keeps_its_words_inside_the_card() {
     assert!(app.sign_in.register.is_none());
     assert!(present(&app, "Welcome back!"));
 }
+
+/// The sign-in's answers, as Discord's own: a refused login and password
+/// said beside both fields; the two-factor step's "Receive auth code via
+/// SMS" and, once texted, where the code went; an account its owner
+/// disabled or scheduled for deletion, with Restore Account.
+#[test]
+#[cfg(not(feature = "matrix"))]
+fn the_sign_in_answers_as_discords_does() {
+    use backcord_core::{
+        application::{DiscordLink, INVALID_LOGIN, Secret},
+        discord_link::Progress,
+    };
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let mut app = start(&folder, false);
+    app.client.app.state.discord_link = Some(DiscordLink::Checking);
+    let _ = app.update(Message::Linking(Progress::Failed(INVALID_LOGIN.into())));
+    assert!(shows(&app, &format!("- {INVALID_LOGIN}")));
+
+    app.client.app.state.discord_link = Some(DiscordLink::Checking);
+    let _ = app.update(Message::Linking(Progress::Mfa {
+        ticket: "login-ticket".into(),
+        passkey: None,
+        error: None,
+        sms: true,
+        texted: None,
+    }));
+    assert!(shows(&app, "Receive auth code via SMS"));
+    app.client.app.state.discord_link = Some(DiscordLink::Checking);
+    let _ = app.update(Message::Linking(Progress::Mfa {
+        ticket: "login-ticket".into(),
+        passkey: None,
+        error: None,
+        sms: true,
+        texted: Some("+*******4567".into()),
+    }));
+    assert!(shows(
+        &app,
+        "We sent a message to +*******4567. Enter the code from it."
+    ));
+    assert!(shows(&app, "Send the code again"));
+
+    app.client.app.state.discord_link = Some(DiscordLink::Checking);
+    let _ = app.update(Message::Linking(Progress::Disabled {
+        login: "deleted@example.com".into(),
+        password: Secret::new("password"),
+        scheduled: true,
+    }));
+    assert!(shows(&app, "Account Scheduled for Deletion"));
+    assert!(shows(&app, "Restore Account"));
+    assert!(!format!("{:?}", app.client.state().discord_link).contains("password\""));
+}

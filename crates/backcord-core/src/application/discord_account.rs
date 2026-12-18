@@ -289,6 +289,8 @@ impl Application {
                 ticket: ticket.clone(),
                 passkey: Some(passkey.clone()),
                 code: None,
+                sms: false,
+                texted: None,
             },
             None | Some(DiscordLink::Failed(_)) => Effect::LinkDiscordPasskey,
             _ => return vec![],
@@ -324,11 +326,26 @@ impl Application {
                 ticket,
                 passkey,
                 error,
+                sms,
+                texted,
             } => {
                 *link = DiscordLink::Mfa {
                     ticket,
                     passkey,
                     error,
+                    sms,
+                    texted,
+                }
+            }
+            Progress::Disabled {
+                login,
+                password,
+                scheduled,
+            } => {
+                *link = DiscordLink::Disabled {
+                    login,
+                    password,
+                    scheduled,
                 }
             }
             Progress::Location {

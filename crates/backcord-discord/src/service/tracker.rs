@@ -126,6 +126,9 @@ pub(super) struct Tracker {
     /// whether the address is verified.
     email: bool,
     email_verified: bool,
+    /// What Discord asks of the account first, as
+    /// [`Account::required_action`].
+    required_action: Option<String>,
     /// This login's session's hash, as [`Account::auth_session`].
     auth_session: Option<String>,
     /// Changed through [`Self::server_mut`], which copies one a snapshot
@@ -282,6 +285,16 @@ fn premium_group(user: &Value) -> u8 {
         .unwrap_or_default()
 }
 
+/// What Discord asks of the account before it may go on, as READY's and
+/// USER_REQUIRED_ACTION_UPDATE's `required_action` say: none when empty or
+/// null.
+fn required_action(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .filter(|action| !action.is_empty())
+        .map(str::to_owned)
+}
+
 fn premium_type(user: &Value) -> u8 {
     user["premium_type"]
         .as_u64()
@@ -405,6 +418,7 @@ impl Tracker {
             mfa: ready["user"]["mfa_enabled"].as_bool().unwrap_or_default(),
             email: ready["user"]["email"].is_string(),
             email_verified: ready["user"]["verified"].as_bool().unwrap_or_default(),
+            required_action: required_action(&ready["required_action"]),
             auth_session: ready["auth_session_id_hash"].as_str().map(str::to_owned),
             nsfw_allowed: ready["user"]["nsfw_allowed"].as_bool().unwrap_or_default(),
             nsfw_commands_in_dms: false,
@@ -948,6 +962,14 @@ impl Tracker {
                 self.email = email;
                 self.email_verified = verified;
                 self.nsfw_allowed = nsfw;
+                changed
+            }
+            // What Discord asks of the account before it may go on, or
+            // null once done.
+            Event::UserRequiredActionUpdate => {
+                let action = required_action(&data["required_action"]);
+                let changed = action != self.required_action;
+                self.required_action = action;
                 changed
             }
             // An outage, with `unavailable`, keeps the server as last known
@@ -2815,6 +2837,7 @@ impl Tracker {
                 mfa_enabled: self.mfa,
                 has_email: self.email,
                 email_verified: self.email_verified,
+                required_action: self.required_action.clone(),
                 auth_session: self.auth_session.clone(),
                 nsfw_allowed: self.nsfw_allowed,
                 nsfw_commands_in_dms: self.nsfw_commands_in_dms,
@@ -2881,6 +2904,45 @@ mod tests {
         let own = user(json!({"premium_source": 1, "premium_subscription_group_role": 1}));
         assert_eq!(premium_group(&own), 0, "its own subscription");
         assert_eq!(premium_group(&json!({"id": "1"})), 0);
+    }
+
+    /// What Discord asks of the account comes in READY's `required_action`
+    /// and goes with USER_REQUIRED_ACTION_UPDATE's null, as the snapshot's
+    /// account says.
+    #[test]
+    fn tracks_what_discord_requires_of_the_account() {
+        let ready = json!({
+            "user": {"id": "1", "username": "me"},
+            "required_action": "REQUIRE_VERIFIED_PHONE",
+            "guilds": [],
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let required = |tracker: &mut Tracker| {
+            tracker
+                .snapshot()
+                .account
+                .and_then(|account| account.required_action)
+        };
+        assert_eq!(
+            required(&mut tracker).as_deref(),
+            Some("REQUIRE_VERIFIED_PHONE")
+        );
+        let update = |action| json!({ "required_action": action });
+        assert!(tracker.apply(
+            &Event::UserRequiredActionUpdate,
+            &update(json!("AGREEMENTS"))
+        ));
+        assert_eq!(required(&mut tracker).as_deref(), Some("AGREEMENTS"));
+        assert!(!tracker.apply(
+            &Event::UserRequiredActionUpdate,
+            &update(json!("AGREEMENTS"))
+        ));
+        assert!(tracker.apply(&Event::UserRequiredActionUpdate, &update(json!(null))));
+        assert_eq!(required(&mut tracker), None);
+        let none =
+            json!({"user": {"id": "1", "username": "me"}, "required_action": "", "guilds": []});
+        let mut tracker = Tracker::from_ready("1".into(), &none, Default::default());
+        assert_eq!(required(&mut tracker), None, "empty is none");
     }
 
     /// A stage's live stage comes and goes with STAGE_INSTANCE_CREATE,

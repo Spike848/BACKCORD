@@ -1107,6 +1107,7 @@ fn another_servers_emoji_and_stickers_need_the_channels_leave() {
             reaction_notifications: 0,
             convert_emoticons: true,
             email_verified: false,
+            required_action: None,
             auth_session: None,
         }),
         servers: vec![

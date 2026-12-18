@@ -141,6 +141,7 @@ fn decorations_and_nameplates_reach_profiles_and_the_account() {
             reaction_notifications: 0,
             convert_emoticons: true,
             email_verified: false,
+            required_action: None,
             auth_session: None,
         }),
         ..Default::default()
@@ -206,6 +207,7 @@ fn profile_switches_that_are_off_ask_for_nothing() {
                 reaction_notifications: 0,
                 convert_emoticons: true,
                 email_verified: false,
+                required_action: None,
                 auth_session: None,
             }),
             ..Default::default()

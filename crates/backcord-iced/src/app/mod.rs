@@ -756,6 +756,7 @@ impl App {
             Message::Control(command) => crate::control_file::control(self, &command),
             Message::Timeline(event) => crate::timeline::update(self, event),
             Message::DismissNotice => crate::banners::dismiss_notice(self),
+            Message::RequiredAction(required) => crate::banners::required_action(self, required),
             Message::StopPaced => {
                 self.client.dispatch(Action::StopPaced);
                 self.sync()

@@ -6346,6 +6346,9 @@ pub enum AccountChange {
     },
     /// Have Discord send the link that verifies the email again.
     ResendVerification,
+    /// Agree again to Discord's Terms of Service and Privacy Policy, as the
+    /// `AGREEMENTS` required action asks.
+    AcceptAgreements,
     /// Have Discord text a code to a phone number, to add it.
     SendPhoneCode(String),
     /// Trade the code texted for the token that adds the number.
@@ -6415,6 +6418,7 @@ impl std::fmt::Debug for AccountChange {
             Self::BackupCodes { .. } => "BackupCodes",
             Self::Claim { .. } => "Claim",
             Self::ResendVerification => "ResendVerification",
+            Self::AcceptAgreements => "AcceptAgreements",
             Self::SendPhoneCode(_) => "SendPhoneCode",
             Self::VerifyPhone { .. } => "VerifyPhone",
             Self::AddPhone { .. } => "AddPhone",

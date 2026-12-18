@@ -31,6 +31,7 @@ fn account(app: &mut Application, mfa: bool, email: bool) {
         reaction_notifications: 0,
         convert_emoticons: true,
         email_verified: false,
+        required_action: None,
         auth_session: None,
     });
     app.apply(discord_event(snapshot));

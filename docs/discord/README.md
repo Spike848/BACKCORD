@@ -431,6 +431,23 @@ links' parsing in `recovery.rs`, the screens in `signin/recover.rs`). Each
 answer is a phase of `DiscordLink`; the person answers with
 `Action::DiscordStep`, which the core turns into a `LinkStep` for the task.
 
+- **Wrong login or password.** `POST /auth/login`'s form error says it, as
+  Discord's page does, beside both fields: "Email or Phone Number - Login or
+  password is invalid." in red (`application::INVALID_LOGIN`), not in a line
+  under the form.
+- **Two-factor step.** An account with two-factor authentication answers
+  `{"mfa": true, "ticket": ...}` with the methods it offers; the step takes
+  the authenticator's or a backup code, the account's passkey, and, when
+  `sms` is true, a texted code: "Receive auth code via SMS" sends
+  `POST /auth/mfa/sms/send` with the ticket (it answers the partly hidden
+  number, which the step then names, with "Send the code again"), and the
+  code goes to `POST /auth/mfa/sms` (`Api::sms_login`).
+- **Disabled or deleted account.** `POST /auth/login` refused with code
+  20013 (disabled by its owner) or 20011 (scheduled for deletion;
+  `AccountDisabled`): the screen says so, as Discord's does, with
+  Restore Account, which signs in again with `"undelete": true` and the login
+  and password the phase held in memory. It restores the account and, for a
+  deletion, cancels it.
 - **New login location.** `POST /auth/login` refused with the form error
   `ACCOUNT_LOGIN_VERIFICATION_EMAIL` (`LoginVerification`): Discord emailed a
   link to `discord.com/authorize-ip#token=...`. BACKCORD has no window for it,
@@ -473,6 +490,16 @@ answer is a phase of `DiscordLink`; the person answers with
   or a `discord://` app link with such a path; `recovery::handed`) open
   there without an account linked, as if pasted (`Action::OpenDiscordEmailLink`);
   with one linked, Discord's page opens in the browser.
+- **Required actions.** READY's `required_action` (and
+  `USER_REQUIRED_ACTION_UPDATE`, which says when it's done) is what Discord
+  asks of the account before it may go on: `REQUIRE_VERIFIED_EMAIL`,
+  `REQUIRE_VERIFIED_PHONE`, their `REVERIFIED` and `..._OR_...` mixes, or
+  `AGREEMENTS`. A banner over the chat (`banners::required_banner`) says
+  it as Discord's own does: Resend Verification Email or Add Email, Add or
+  Verify Phone opening their dialog in Account Info, Accept for new terms
+  (`PATCH /users/@me/agreements` with `terms` and `privacy`), and Open
+  Discord for one it doesn't know. The account's snapshot keeps it
+  (`Account::required_action`).
 - **Suspended account.** `POST /auth/login` (or the two-factor step) refused
   with 403 and a `suspended_user_token` (`Suspended`, never printed): the token
   goes in the body of `POST /safety-hub/suspended/@me` for the standing and

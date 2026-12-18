@@ -29,6 +29,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> impl Iterator<Item = Element<'a, Me
         gpu_banner(ctx),
         crash_banner(ctx),
         crate::signin::verify_banner(ctx),
+        required_banner(ctx),
         update_banner(ctx),
         view_as_banner(ctx),
         notice_banner(ctx),
@@ -49,6 +50,7 @@ pub fn height(ctx: crate::ctx::Ctx<'_>) -> f32 {
         gpu_banner(ctx).is_some(),
         crash_banner(ctx).is_some(),
         crate::signin::verify_banner(ctx).is_some(),
+        required_banner(ctx).is_some(),
         update_banner(ctx).is_some(),
         view_as_banner(ctx).is_some(),
         notice_banner(ctx).is_some(),
@@ -228,6 +230,124 @@ pub fn notice_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message
     ))
 }
 
+/// What Discord asks of the account before it may go on (READY's
+/// `required_action`), as Discord's own "Verification Required" asks it:
+/// add or verify the email address, add or verify a phone number, or agree
+/// to the new terms; one it doesn't know opens Discord in the browser. It
+/// stays until Discord says it's done (USER_REQUIRED_ACTION_UPDATE).
+pub fn required_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
+    use backcord_core::application::REQUIRED_AGREEMENTS;
+    let required = ctx.app.required_action()?;
+    let theme = ctx.look.theme;
+    let tr = backcord_iced_kit::i18n::tr;
+    let email = required.contains("EMAIL");
+    let phone = required.contains("PHONE");
+    let again = |part: &str| required.contains(&format!("REVERIFIED_{part}"));
+    let words = match (email, phone) {
+        _ if required == REQUIRED_AGREEMENTS => tr(
+            "Discord updated its Terms of Service and Privacy Policy. Accept them to keep using Discord.",
+        ),
+        (true, true) => tr(
+            "Discord needs you to verify your email address or add a phone number before you can keep using Discord.",
+        ),
+        (true, false) if again("EMAIL") => tr(
+            "Discord needs you to verify your email address again before you can keep using Discord.",
+        ),
+        (true, false) => tr(
+            "Discord needs you to add and verify an email address before you can keep using Discord.",
+        ),
+        (false, true) if again("PHONE") => tr(
+            "Discord needs you to verify your phone number again before you can keep using Discord.",
+        ),
+        (false, true) => {
+            tr("Discord needs you to add a phone number before you can keep using Discord.")
+        }
+        (false, false) => {
+            tr("Discord needs you to verify your account before you can keep using Discord.")
+        }
+    };
+    let button = |label: &'static str, kind, step| -> Element<'a, Message> {
+        action(theme, tr(label), kind, Some(Message::RequiredAction(step)))
+            .small()
+            .into()
+    };
+    let mut buttons = vec![];
+    if required == REQUIRED_AGREEMENTS {
+        buttons.push(
+            action(
+                theme,
+                if ctx.state.accepting_agreements {
+                    tr("Accepting...")
+                } else {
+                    tr("Accept")
+                },
+                Kind::Primary,
+                (!ctx.state.accepting_agreements)
+                    .then_some(Message::RequiredAction(Required::Agreements)),
+            )
+            .small()
+            .into(),
+        );
+    }
+    if email {
+        buttons.push(if ctx.app.has_email() {
+            button("Resend Verification Email", Kind::Primary, Required::Email)
+        } else {
+            button("Add Email", Kind::Primary, Required::Email)
+        });
+    }
+    if phone {
+        buttons.push(button(
+            if again("PHONE") {
+                "Verify Phone"
+            } else {
+                "Add Phone"
+            },
+            if email { Kind::Plain } else { Kind::Primary },
+            Required::Phone,
+        ));
+    }
+    if required != REQUIRED_AGREEMENTS {
+        buttons.push(button("Open Discord", Kind::Plain, Required::Browser));
+    }
+    Some(line(ctx, Icon::TriangleAlert, words.to_owned(), buttons))
+}
+
+/// What a required action's banner does ([`required_banner`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Required {
+    /// Verify the email again, or add one: its dialog in Account Info.
+    Email,
+    /// Add or verify a phone number: its dialog in Account Info.
+    Phone,
+    /// Agree to Discord's new terms.
+    Agreements,
+    /// Discord, in the browser, for an action BACKCORD can't take.
+    Browser,
+}
+
+/// Does what a required action's banner asked.
+pub fn required_action(app: &mut crate::app::App, required: Required) -> iced::Task<Message> {
+    use backcord_core::application::{AccountDialog, SecurityInput};
+    let dialog = match required {
+        Required::Agreements => {
+            app.client.dispatch(Action::AcceptDiscordAgreements);
+            return app.sync();
+        }
+        Required::Browser => {
+            crate::browser::open("https://discord.com/app");
+            return iced::Task::none();
+        }
+        Required::Email if app.client.app.has_email() => AccountDialog::VerifyEmail,
+        Required::Email => AccountDialog::Email,
+        Required::Phone => AccountDialog::Phone,
+    };
+    let opened = app.open_settings(crate::settings::Section::Account);
+    app.client
+        .dispatch(Action::Security(SecurityInput::Edit(Some(dialog))));
+    iced::Task::batch([opened, app.sync()])
+}
+
 /// While a bulk action on many picked goes, how far it is, with Stop.
 pub fn paced_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     use backcord_core::chat::PacedKind;
@@ -275,11 +395,11 @@ pub fn spot_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>>
 }
 
 /// A line with its icon, its words and its buttons.
-fn line<'a, const N: usize>(
+fn line<'a>(
     ctx: crate::ctx::Ctx<'a>,
     icon: Icon,
     words: impl iced::widget::text::IntoFragment<'a>,
-    buttons: [Element<'a, Message>; N],
+    buttons: impl IntoIterator<Item = Element<'a, Message>>,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let raised = theme.raised;

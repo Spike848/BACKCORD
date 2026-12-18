@@ -313,6 +313,16 @@ pub struct NewDm {
     pub error: Option<String>,
 }
 
+/// What [`DiscordLink::Failed`] says when Discord turns the email or phone
+/// number and password away, which the sign-in form shows beside both
+/// fields, as Discord's does.
+pub const INVALID_LOGIN: &str = "Login or password is invalid.";
+
+/// The required action that asks the account to agree again to Discord's
+/// Terms of Service and Privacy Policy, after they changed; it doesn't stop
+/// the account from using Discord. The others start `REQUIRE_`.
+pub const REQUIRED_AGREEMENTS: &str = "AGREEMENTS";
+
 /// Linking a Discord account by QR code or token, while it's under way.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DiscordLink {
@@ -329,6 +339,19 @@ pub enum DiscordLink {
         ticket: String,
         passkey: Option<String>,
         error: Option<String>,
+        /// The account can get the code by text message, as Discord's
+        /// "Receive auth code via SMS" offers; and where it went, partly
+        /// hidden, once texted, the code typed then being that one.
+        sms: bool,
+        texted: Option<String>,
+    },
+    /// Its owner disabled the account, or asked for it to be deleted
+    /// (`scheduled`): Discord's "Restore Account" signs in again with the
+    /// same login and password and restores it.
+    Disabled {
+        login: String,
+        password: Secret,
+        scheduled: bool,
     },
     /// Someone scanned it, by their username, and confirms on their phone.
     Scanned(String),
@@ -955,6 +978,9 @@ pub struct AppState {
     /// connected, and linking one, while that's under way.
     pub discord_linked: bool,
     pub discord_link: Option<DiscordLink>,
+    /// The account's agreement to Discord's new terms is on its way, as
+    /// its required action's banner asked ([`Action::AcceptDiscordAgreements`]).
+    pub accepting_agreements: bool,
     /// The register form's username check and Discord's mistakes in it.
     pub registration: Registration,
     pub add_friend: Option<AddFriend>,
@@ -3374,6 +3400,15 @@ pub enum Action {
     RegisterDiscord(NewAccount),
     CheckUsername(String),
     LinkDiscordMfa(String),
+    /// Have Discord text the two-factor code, on the two-factor step of an
+    /// account that can get it so.
+    LinkDiscordMfaSms,
+    /// Restore the account the sign-in found disabled or scheduled for
+    /// deletion, signing in with it.
+    RestoreDiscordAccount,
+    /// Agree again to Discord's Terms of Service and Privacy Policy, as the
+    /// account's `AGREEMENTS` required action asks.
+    AcceptDiscordAgreements,
     /// Sign in to Discord with a passkey: on the two-factor step, as its
     /// second factor; on the sign-in form, with no password.
     LinkDiscordPasskey,
@@ -3737,21 +3772,31 @@ pub enum Effect {
     /// under way. The same with a pasted token. Stop linking.
     LinkDiscord,
     LinkDiscordToken(String),
+    /// With `undelete`, restoring an account its owner disabled.
     LinkDiscordPassword {
         login: String,
         password: String,
+        undelete: bool,
     },
     /// Make a Discord account, its progress arriving as the others' (and
     /// Discord's mistakes in the form with it); ask whether a username is
     /// free, the answer arriving the same way.
     RegisterDiscord(NewAccount),
     CheckUsername(String),
-    /// The two-factor step's answer: the code, or with none the passkey
-    /// whose request `passkey` is.
+    /// The two-factor step's answer: the code (the texted one with `sms`),
+    /// or with none the passkey whose request `passkey` is.
     LinkDiscordMfa {
         ticket: String,
         passkey: Option<String>,
         code: Option<String>,
+        sms: bool,
+        texted: Option<String>,
+    },
+    /// Has Discord text the two-factor step's code; the step comes back
+    /// saying where it went.
+    LinkDiscordMfaSms {
+        ticket: String,
+        passkey: Option<String>,
     },
     /// Sign in with a passkey alone, its progress arriving as the others'.
     LinkDiscordPasskey,
@@ -6040,13 +6085,61 @@ impl Application {
                     return vec![];
                 }
                 self.state.discord_link = Some(DiscordLink::Checking);
-                vec![Effect::LinkDiscordPassword { login, password }]
+                vec![Effect::LinkDiscordPassword {
+                    login,
+                    password,
+                    undelete: false,
+                }]
+            }
+            Action::AcceptDiscordAgreements => {
+                if self.state.accepting_agreements
+                    || self.required_action() != Some(REQUIRED_AGREEMENTS)
+                {
+                    return vec![];
+                }
+                self.state.accepting_agreements = true;
+                vec![Effect::Backend(Command::Discord(
+                    DiscordCommand::ChangeAccount(crate::chat::AccountChange::AcceptAgreements),
+                ))]
+            }
+            Action::RestoreDiscordAccount => {
+                let Some(DiscordLink::Disabled {
+                    login, password, ..
+                }) = &self.state.discord_link
+                else {
+                    return vec![];
+                };
+                let (login, password) = (login.clone(), password.expose().to_owned());
+                self.state.discord_link = Some(DiscordLink::Checking);
+                vec![Effect::LinkDiscordPassword {
+                    login,
+                    password,
+                    undelete: true,
+                }]
+            }
+            Action::LinkDiscordMfaSms => {
+                let Some(DiscordLink::Mfa {
+                    ticket,
+                    passkey,
+                    sms: true,
+                    ..
+                }) = &self.state.discord_link
+                else {
+                    return vec![];
+                };
+                let (ticket, passkey) = (ticket.clone(), passkey.clone());
+                self.state.discord_link = Some(DiscordLink::Checking);
+                vec![Effect::LinkDiscordMfaSms { ticket, passkey }]
             }
             Action::RegisterDiscord(account) => self.register_discord(account),
             Action::CheckUsername(name) => self.check_username(name),
             Action::LinkDiscordMfa(code) => {
                 let Some(DiscordLink::Mfa {
-                    ticket, passkey, ..
+                    ticket,
+                    passkey,
+                    sms,
+                    texted,
+                    ..
                 }) = &self.state.discord_link
                 else {
                     return vec![];
@@ -6054,12 +6147,15 @@ impl Application {
                 if code.trim().is_empty() {
                     return vec![];
                 }
-                let (ticket, passkey) = (ticket.clone(), passkey.clone());
+                let (ticket, passkey, sms, texted) =
+                    (ticket.clone(), passkey.clone(), *sms, texted.clone());
                 self.state.discord_link = Some(DiscordLink::Checking);
                 vec![Effect::LinkDiscordMfa {
                     ticket,
                     passkey,
                     code: Some(code),
+                    sms,
+                    texted,
                 }]
             }
             Action::LinkDiscordPasskey => self.link_passkey(),

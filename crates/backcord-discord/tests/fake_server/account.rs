@@ -958,8 +958,10 @@ async fn reads_and_changes_the_phone_and_security_keys() {
     discord.remove_security_key(&keys[0].id).await.unwrap();
     discord.remove_phone("password").await.unwrap();
     discord.resend_verification().await.unwrap();
+    discord.accept_agreements().await.unwrap();
     let state: serde_json::Value =
         serde_json::from_str(&control(server, "GET", "/_control/account-state", "")).unwrap();
+    assert_eq!(state["agreements"], 1);
     assert_eq!(state["phone"], serde_json::Value::Null);
     assert_eq!(state["keys"], serde_json::json!([]));
     assert_eq!(state["resent"], 1);
@@ -2007,7 +2009,9 @@ async fn requests_the_data_and_changes_consents_and_email_settings() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
 async fn signs_in_and_recovers_accounts_without_a_login() {
-    use backcord_discord::api::{Api, Forgot, LoginVerification, PasswordLogin, Reset, Suspended};
+    use backcord_discord::api::{
+        AccountDisabled, Api, Forgot, LoginVerification, PasswordLogin, Reset, Suspended,
+    };
     use serde_json::{Value, json};
     let fixture = Fixture::start("signs_in_and_recovers_accounts_without_a_login").await;
     let server = fixture.server;
@@ -2015,12 +2019,12 @@ async fn signs_in_and_recovers_accounts_without_a_login() {
 
     // A wrong password is a form error; the right one gives the login.
     assert!(
-        api.password_login("alice@example.com", "nope", None)
+        api.password_login("alice@example.com", "nope", false, None)
             .await
             .is_err()
     );
     assert_eq!(
-        api.password_login("alice@example.com", "password", None)
+        api.password_login("alice@example.com", "password", false, None)
             .await
             .unwrap(),
         PasswordLogin::Token(client::TEST_TOKEN.into())
@@ -2028,21 +2032,21 @@ async fn signs_in_and_recovers_accounts_without_a_login() {
 
     // A new location: held back, then authorized by the email's token.
     let held = api
-        .password_login("newplace@example.com", "password", None)
+        .password_login("newplace@example.com", "password", false, None)
         .await
         .unwrap_err();
     assert!(!held.downcast_ref::<LoginVerification>().unwrap().phone);
     assert!(api.authorize_ip("wrong").await.is_err());
     api.authorize_ip("ip-token").await.unwrap();
     assert!(matches!(
-        api.password_login("newplace@example.com", "password", None)
+        api.password_login("newplace@example.com", "password", false, None)
             .await,
         Ok(PasswordLogin::Token(_))
     ));
 
     // A phone number gets a texted code, whose token authorizes the location.
     let held = api
-        .password_login("+393331234567", "password", None)
+        .password_login("+393331234567", "password", false, None)
         .await
         .unwrap_err();
     assert!(held.downcast_ref::<LoginVerification>().unwrap().phone);
@@ -2051,19 +2055,33 @@ async fn signs_in_and_recovers_accounts_without_a_login() {
     let token = api.verify_phone("+393331234567", "654321").await.unwrap();
     api.authorize_ip(&token).await.unwrap();
     assert!(
-        api.password_login("+393331234567", "password", None)
+        api.password_login("+393331234567", "password", false, None)
             .await
             .is_ok()
     );
 
     // Two-factor authentication still finishes with its ticket.
-    let PasswordLogin::Mfa { ticket, webauthn } = api
-        .password_login("mfa@example.com", "password", None)
+    let PasswordLogin::Mfa {
+        ticket,
+        webauthn,
+        sms,
+    } = api
+        .password_login("mfa@example.com", "password", false, None)
         .await
         .unwrap()
     else {
         panic!("no ticket")
     };
+    // Or with a code texted for the ticket, as "Receive auth code via SMS"
+    // has Discord send; one not texted isn't taken.
+    assert!(sms, "the account takes texted codes");
+    assert!(api.sms_login(&ticket, "135790").await.is_err());
+    assert_eq!(api.send_mfa_sms(&ticket).await.unwrap(), "+*******4567");
+    assert!(api.sms_login(&ticket, "000000").await.is_err());
+    assert_eq!(
+        api.sms_login(&ticket, "135 790").await.unwrap(),
+        client::TEST_TOKEN
+    );
     assert!(api.mfa_login(&ticket, "000000").await.is_err());
     assert_eq!(
         api.mfa_login(&ticket, "123456").await.unwrap(),
@@ -2105,9 +2123,30 @@ async fn signs_in_and_recovers_accounts_without_a_login() {
         client::TEST_TOKEN
     );
 
+    // An account its owner disabled, or scheduled for deletion, is held
+    // back until the sign-in restores it, as "Restore Account" does.
+    for (login, scheduled) in [
+        ("disabled@example.com", false),
+        ("deleted@example.com", true),
+    ] {
+        let held = api
+            .password_login(login, "password", false, None)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            held.downcast_ref::<AccountDisabled>(),
+            Some(&AccountDisabled { scheduled }),
+            "{login}"
+        );
+        assert!(matches!(
+            api.password_login(login, "password", true, None).await,
+            Ok(PasswordLogin::Token(_))
+        ));
+    }
+
     // A suspended account: its token reads the standing and asks a review.
     let refused = api
-        .password_login("suspended@example.com", "password", None)
+        .password_login("suspended@example.com", "password", false, None)
         .await
         .unwrap_err();
     let suspended = refused.downcast_ref::<Suspended>().unwrap();

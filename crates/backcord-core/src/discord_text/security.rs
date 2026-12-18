@@ -178,6 +178,7 @@ async fn change_account(discord: &Discord, change: AccountChange) -> anyhow::Res
             .await
             .map(done)?,
         AccountChange::ResendVerification => discord.resend_verification().await.map(done)?,
+        AccountChange::AcceptAgreements => discord.accept_agreements().await.map(done)?,
         AccountChange::SendPhoneCode(phone) => discord.send_phone_code(&phone).await.map(done)?,
         AccountChange::VerifyPhone { phone, code } => {
             AccountAnswer::PhoneToken(discord.verify_phone(&phone, code.trim()).await?)

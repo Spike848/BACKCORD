@@ -455,11 +455,14 @@
 // link carries it); +393331234567, which gets code 70007 and a texted code
 // (code 654321, PHONE_CODE) whose POST /phone-verifications/verify token
 // POST /auth/authorize-ip takes, and /phone-verifications/resend texts
-// again; suspended@example.com, refused 403 with a suspended_user_token that
+// again; disabled@example.com and deleted@example.com, refused with codes
+// 20013 and 20011 unless the sign-in sends undelete: true, which restores
+// them; suspended@example.com, refused 403 with a suspended_user_token that
 // POST /safety-hub/suspended/@me trades for a suspended standing with a
 // violation, whose review PUT /safety-hub/suspended/request-review/{id}
 // asks with the token, a `signal` and a note; and mfa@example.com, whose
 // ticket "login-ticket" POST /auth/mfa/totp finishes with the code 123456,
+// POST /auth/mfa/sms with 135790 once POST /auth/mfa/sms/send texted it,
 // or POST /auth/mfa/webauthn with a passkey's well-formed credential for the
 // login's challenge (key "key-one"; no signature is checked). POST
 // /auth/passwordless/start gives the ticket "passkey-ticket" and a request
@@ -4072,7 +4075,9 @@ function memberUpdated(user: User) {
 // device's QR code fingerprint gives a handshake token (a fingerprint
 // starting "gone" has expired), which POST /users/@me/remote-auth/finish
 // or /cancel answers; GET /_control/remote-logins lists them with how. POST /users/@me/disable and /delete with the
-// password disable or delete her account, and POST /auth/verify/resend
+// password disable or delete her account, PATCH /users/@me/agreements
+// agrees to the new terms (counted in account-state's `agreements`), and
+// POST /auth/verify/resend
 // resends the verifying email. GET /safety-hub/@me has her limited by a
 // spam warning still counting, whose review PUT
 // /safety-hub/request-review/{id} asks with a `signal` (0 to 3) and a note
@@ -4116,6 +4121,8 @@ const accountState = {
   sms: false,
   removed: null as string | null,
   resent: 0,
+  /** PATCH /users/@me/agreements's agreements to the new terms. */
+  agreements: 0,
   reviews: [] as { id: string; signal: number; user_input: string }[],
 };
 const HARVEST_BACKENDS = ["users", "messages", "guilds", "activities", "analytics", "zendesk", "ads", "programs"];
@@ -4443,6 +4450,10 @@ async function accountSecurity(req: Request, method: string, path: string): Prom
   }
   if (method === "POST" && path === "/auth/verify/resend") {
     accountState.resent++;
+    return empty();
+  }
+  if (method === "PATCH" && path === "/users/@me/agreements") {
+    accountState.agreements++;
     return empty();
   }
   if (method === "GET" && path === "/users/@me/harvest") return harvest ? json(harvest) : empty();
@@ -7979,6 +7990,8 @@ const TAKEN_USERNAMES = new Set(["alice", "sam", "taken"]);
 const RESET_TICKET = "reset-ticket";
 const RESET_SMS_CODE = "135790";
 let resetTexted = false;
+/** mfa@example.com's sign-in had its code texted (POST /auth/mfa/sms/send). */
+let loginTexted = false;
 let resetMisses = 0;
 const authorizedLogins = new Set<string>();
 
@@ -8029,8 +8042,12 @@ async function signInRoutes(req: Request, method: string, path: string): Promise
     if (login === "suspended@example.com") {
       return json({ message: "Your account has been suspended", code: 40002, user_id: ALICE, suspended_user_token: SUSPENDED_TOKEN }, 403);
     }
+    if ((login === "disabled@example.com" || login === "deleted@example.com") && body.undelete !== true) {
+      const scheduled = login === "deleted@example.com";
+      return json({ message: scheduled ? "This account is scheduled for deletion." : "This account is disabled.", code: scheduled ? 20011 : 20013 }, 400);
+    }
     if (login === "mfa@example.com") {
-      return json({ user_id: ALICE, mfa: true, totp: true, sms: false, backup: true, webauthn: passkeyOptions("bG9naW4", [PASSKEY_ID]), ticket: "login-ticket", login_instance_id: "instance" });
+      return json({ user_id: ALICE, mfa: true, totp: true, sms: true, backup: true, webauthn: passkeyOptions("bG9naW4", [PASSKEY_ID]), ticket: "login-ticket", login_instance_id: "instance" });
     }
     return json({ user_id: ALICE, token: TOKEN, user_settings: { locale: "en-US", theme: "dark" } });
   }
@@ -8063,6 +8080,11 @@ async function signInRoutes(req: Request, method: string, path: string): Promise
   if (method === "POST" && path === "/auth/mfa/totp") {
     note();
     if (body.ticket !== "login-ticket" || body.code !== "123456") return json({ message: "Invalid two-factor code", code: 60008 }, 400);
+    return json({ token: TOKEN, user_settings: { locale: "en-US", theme: "dark" } });
+  }
+  if (method === "POST" && path === "/auth/mfa/sms") {
+    note();
+    if (body.ticket !== "login-ticket" || !loginTexted || String(body.code) !== RESET_SMS_CODE) return json({ message: "Invalid two-factor code", code: 60008 }, 400);
     return json({ token: TOKEN, user_settings: { locale: "en-US", theme: "dark" } });
   }
   if (method === "POST" && path === "/auth/mfa/webauthn") {
@@ -8132,8 +8154,9 @@ async function signInRoutes(req: Request, method: string, path: string): Promise
   }
   if (method === "POST" && path === "/auth/mfa/sms/send") {
     note();
-    if (body.ticket !== RESET_TICKET) return invalid("ticket", "Invalid two-factor auth ticket");
-    resetTexted = true;
+    if (body.ticket === "login-ticket") loginTexted = true;
+    else if (body.ticket === RESET_TICKET) resetTexted = true;
+    else return invalid("ticket", "Invalid two-factor auth ticket");
     return json({ phone: "+*******4567" });
   }
   if (method === "POST" && path === "/auth/one-time-login") {

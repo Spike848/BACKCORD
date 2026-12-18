@@ -245,6 +245,9 @@ pub enum PasswordLogin {
     Mfa {
         ticket: String,
         webauthn: Option<String>,
+        /// The account can get its code by text message too, as Discord's
+        /// "Receive auth code via SMS" offers ([`Api::send_mfa_sms`]).
+        sms: bool,
     },
 }
 
@@ -340,6 +343,33 @@ impl std::fmt::Display for LoginVerification {
 }
 
 impl std::error::Error for LoginVerification {}
+
+/// Discord holds the account back from signing in: its owner disabled it
+/// (code 20013) or asked for it to be deleted (code 20011). The sign-in
+/// sent again with `undelete` restores it, as Discord's "Restore Account"
+/// does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AccountDisabled {
+    /// It's to be deleted, not only disabled.
+    pub scheduled: bool,
+}
+
+impl std::fmt::Display for AccountDisabled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.scheduled {
+            "This account is scheduled for deletion"
+        } else {
+            "This account is disabled"
+        })
+    }
+}
+
+impl std::error::Error for AccountDisabled {}
+
+/// Discord's codes for an account its owner disabled, or scheduled for
+/// deletion.
+const ACCOUNT_SCHEDULED_FOR_DELETION: u64 = 20011;
+const ACCOUNT_DISABLED: u64 = 20013;
 
 /// Discord suspended the account (a 403 with its `suspended_user_token`),
 /// whose token only the Safety Hub's suspended routes take.
@@ -810,16 +840,19 @@ impl Api {
     /// login page does. Discord may ask for a [`Captcha`] first, whose
     /// solution goes with the next try, and for a two-factor code, which
     /// [`Api::mfa_login`] sends.
+    /// With `undelete`, an account its owner disabled or scheduled for
+    /// deletion is restored as it signs in ([`AccountDisabled`]).
     pub async fn password_login(
         &self,
         login: &str,
         password: &str,
+        undelete: bool,
         solved: Option<(&Captcha, &str)>,
     ) -> Result<PasswordLogin> {
         let body = json!({
             "login": login,
             "password": password,
-            "undelete": false,
+            "undelete": undelete,
             "login_source": null,
             "gift_code_sku_id": null,
         });
@@ -859,6 +892,7 @@ impl Api {
                     .as_str()
                     .filter(|options| !options.is_empty())
                     .map(str::to_owned),
+                sms: answer["sms"].as_bool() == Some(true),
             }),
             _ => bail!("Discord didn't hand over the login."),
         }
@@ -947,6 +981,14 @@ impl Api {
             "backup"
         };
         self.mfa_login_as(kind, ticket, &code).await
+    }
+
+    /// Finishes a sign-in that wanted a two-factor code with the one
+    /// Discord texted for its ticket ([`Api::send_mfa_sms`]): `POST
+    /// /auth/mfa/sms`. The login comes back.
+    pub async fn sms_login(&self, ticket: &str, code: &str) -> Result<String> {
+        let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+        self.mfa_login_as("sms", ticket, &code).await
     }
 
     /// Finishes a sign-in that wanted a second factor with a passkey, as
@@ -1584,6 +1626,18 @@ impl Api {
         let body = json!({"password": password});
         self.empty(with_json(self.request(Method::POST, path), &body))
             .await
+    }
+
+    /// Agrees again to Discord's Terms of Service and Privacy Policy, as
+    /// the `AGREEMENTS` required action asks after they change: `PATCH
+    /// /users/@me/agreements`. Discord ends the action with
+    /// USER_REQUIRED_ACTION_UPDATE.
+    pub async fn accept_agreements(&self) -> Result<()> {
+        self.empty(with_json(
+            self.request(Method::PATCH, "/users/@me/agreements"),
+            &json!({"terms": true, "privacy": true}),
+        ))
+        .await
     }
 
     /// Has Discord send the link that verifies the account's email again.
@@ -5497,6 +5551,14 @@ fn refusal(status: StatusCode, body: &Value) -> anyhow::Error {
     {
         return detail.context(Suspended {
             token: token.to_owned(),
+        });
+    }
+    // An account its owner disabled or scheduled for deletion, which the
+    // sign-in can restore.
+    if let Some(code @ (ACCOUNT_SCHEDULED_FOR_DELETION | ACCOUNT_DISABLED)) = body["code"].as_u64()
+    {
+        return detail.context(AccountDisabled {
+            scheduled: code == ACCOUNT_SCHEDULED_FOR_DELETION,
         });
     }
     // A login from a new location: by email, a form error on the login;

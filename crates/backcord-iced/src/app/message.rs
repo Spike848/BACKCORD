@@ -51,6 +51,9 @@ pub enum Message {
     Timeline(crate::timeline::Event),
     /// The core's notice over the conversation, dismissed.
     DismissNotice,
+    /// What Discord asks of the account, taken from its banner
+    /// (`banners::required_banner`).
+    RequiredAction(crate::banners::Required),
     /// Stop on the banner of a bulk action on many picked (`banners.rs`).
     StopPaced,
     /// Wait for a spot in a full voice channel, or stop waiting

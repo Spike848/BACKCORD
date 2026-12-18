@@ -497,20 +497,24 @@ fn a_passkey_signs_in_on_the_two_factor_step_or_with_no_password() {
         ticket: "login-ticket".into(),
         passkey: Some("options".into()),
         error: None,
+        sms: false,
+        texted: None,
     });
     assert!(matches!(
         app.dispatch(Action::LinkDiscordMfa("123456".into())).as_slice(),
-        [Effect::LinkDiscordMfa { ticket, passkey: Some(_), code: Some(code) }]
+        [Effect::LinkDiscordMfa { ticket, passkey: Some(_), code: Some(code), sms: false, texted: None }]
             if ticket == "login-ticket" && code == "123456"
     ));
     app.linking(Progress::Mfa {
         ticket: "login-ticket".into(),
         passkey: Some("options".into()),
         error: Some("No passkey was used".into()),
+        sms: false,
+        texted: None,
     });
     assert!(matches!(
         app.dispatch(Action::LinkDiscordPasskey).as_slice(),
-        [Effect::LinkDiscordMfa { ticket, passkey: Some(passkey), code: None }]
+        [Effect::LinkDiscordMfa { ticket, passkey: Some(passkey), code: None, .. }]
             if ticket == "login-ticket" && passkey == "options"
     ));
     // Without a passkey on the account, there's none to use.
@@ -518,10 +522,93 @@ fn a_passkey_signs_in_on_the_two_factor_step_or_with_no_password() {
         ticket: "login-ticket".into(),
         passkey: None,
         error: None,
+        sms: false,
+        texted: None,
     });
     assert!(app.dispatch(Action::LinkDiscordPasskey).is_empty());
     assert!(matches!(
         app.state.discord_link,
         Some(DiscordLink::Mfa { .. })
     ));
+}
+
+/// An account that takes texted codes gets one on the two-factor step, as
+/// Discord's "Receive auth code via SMS" sends it; the code typed then goes
+/// as the texted one, and a refused one leaves the step on it.
+#[test]
+fn the_two_factor_step_can_text_the_code() {
+    let mut app = Application::default();
+    app.dispatch(Action::LinkDiscordPasskey);
+    // Without texted codes on the account, there's none to ask for.
+    app.linking(Progress::Mfa {
+        ticket: "login-ticket".into(),
+        passkey: None,
+        error: None,
+        sms: false,
+        texted: None,
+    });
+    assert!(app.dispatch(Action::LinkDiscordMfaSms).is_empty());
+    app.linking(Progress::Mfa {
+        ticket: "login-ticket".into(),
+        passkey: None,
+        error: None,
+        sms: true,
+        texted: None,
+    });
+    assert!(matches!(
+        app.dispatch(Action::LinkDiscordMfaSms).as_slice(),
+        [Effect::LinkDiscordMfaSms { ticket, passkey: None }] if ticket == "login-ticket"
+    ));
+    assert_eq!(app.state.discord_link, Some(DiscordLink::Checking));
+    app.linking(Progress::Mfa {
+        ticket: "login-ticket".into(),
+        passkey: None,
+        error: None,
+        sms: true,
+        texted: Some("+*******4567".into()),
+    });
+    assert!(matches!(
+        app.dispatch(Action::LinkDiscordMfa("135790".into())).as_slice(),
+        [Effect::LinkDiscordMfa { code: Some(code), sms: true, texted: Some(phone), .. }]
+            if code == "135790" && phone == "+*******4567"
+    ));
+}
+
+/// A sign-in Discord holds back for an account its owner disabled, or
+/// scheduled for deletion, offers "Restore Account": the same login and
+/// password again, with `undelete`.
+#[test]
+fn a_disabled_account_is_restored_by_signing_in_again() {
+    let mut app = Application::default();
+    assert!(matches!(
+        app.dispatch(Action::LinkDiscordPassword {
+            login: "deleted@example.com".into(),
+            password: "password".into(),
+        })
+        .as_slice(),
+        [Effect::LinkDiscordPassword {
+            undelete: false,
+            ..
+        }]
+    ));
+    // Nothing to restore before Discord says so.
+    assert!(app.dispatch(Action::RestoreDiscordAccount).is_empty());
+    app.linking(Progress::Disabled {
+        login: "deleted@example.com".into(),
+        password: Secret::new("password"),
+        scheduled: true,
+    });
+    assert!(matches!(
+        app.state.discord_link,
+        Some(DiscordLink::Disabled {
+            scheduled: true,
+            ..
+        })
+    ));
+    assert!(matches!(
+        app.dispatch(Action::RestoreDiscordAccount).as_slice(),
+        [Effect::LinkDiscordPassword { login, password, undelete: true }]
+            if login == "deleted@example.com" && password == "password"
+    ));
+    assert_eq!(app.state.discord_link, Some(DiscordLink::Checking));
 }

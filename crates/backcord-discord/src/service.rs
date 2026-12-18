@@ -156,6 +156,12 @@ pub struct Account {
     /// emails there first.
     #[serde(default)]
     pub email_verified: bool,
+    /// What Discord asks of the account before it may go on using Discord,
+    /// as READY's `required_action` names it, such as
+    /// `REQUIRE_VERIFIED_PHONE` or `AGREEMENTS`; USER_REQUIRED_ACTION_UPDATE
+    /// changes it, null once done.
+    #[serde(default)]
+    pub required_action: Option<String>,
     /// The hash of this login's session, as READY gives it, which marks
     /// this device among [`Discord::devices`].
     #[serde(default)]
@@ -4689,6 +4695,12 @@ impl Discord {
     /// Has Discord send the link that verifies the email again.
     pub async fn resend_verification(&self) -> Result<()> {
         self.api.resend_verification().await
+    }
+
+    /// Agrees again to Discord's Terms of Service and Privacy Policy, as
+    /// the `AGREEMENTS` required action asks.
+    pub async fn accept_agreements(&self) -> Result<()> {
+        self.api.accept_agreements().await
     }
 
     /// The account's connections to other services.

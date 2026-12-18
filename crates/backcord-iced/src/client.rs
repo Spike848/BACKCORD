@@ -240,11 +240,16 @@ impl Client {
                 }
                 Effect::LinkDiscord => self.link_discord(None),
                 Effect::LinkDiscordToken(token) => self.link_discord(Some(token)),
-                Effect::LinkDiscordPassword { login, password } => {
+                Effect::LinkDiscordPassword {
+                    login,
+                    password,
+                    undelete,
+                } => {
                     self.start_linking(backcord_core::discord_link::start_password(
                         &self.runtime,
                         login,
                         password,
+                        undelete,
                     ));
                 }
                 Effect::RegisterDiscord(account) => {
@@ -263,12 +268,23 @@ impl Client {
                     ticket,
                     passkey,
                     code,
+                    sms,
+                    texted,
                 } => {
                     self.start_linking(backcord_core::discord_link::start_mfa(
                         &self.runtime,
                         ticket,
                         passkey,
                         code,
+                        sms,
+                        texted,
+                    ));
+                }
+                Effect::LinkDiscordMfaSms { ticket, passkey } => {
+                    self.start_linking(backcord_core::discord_link::start_mfa_sms(
+                        &self.runtime,
+                        ticket,
+                        passkey,
                     ));
                 }
                 Effect::LinkDiscordPasskey => {

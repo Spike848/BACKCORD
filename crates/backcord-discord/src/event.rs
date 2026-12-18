@@ -175,6 +175,9 @@ events! {
     /// stickers have, for those whose hash didn't match.
     DeletedEntityIds = "DELETED_ENTITY_IDS",
     UserUpdate = "USER_UPDATE",
+    /// What Discord asks of this account before it may go on, or null once
+    /// it's done (`required_action`).
+    UserRequiredActionUpdate = "USER_REQUIRED_ACTION_UPDATE",
     /// The account's settings, in protobuf.
     UserSettingsProtoUpdate = "USER_SETTINGS_PROTO_UPDATE",
     /// Notification settings, per server or for DMs.
@@ -345,6 +348,10 @@ mod tests {
             ("PASSIVE_UPDATE_V2", Event::PassiveUpdateV2),
             ("DELETED_ENTITY_IDS", Event::DeletedEntityIds),
             ("USER_UPDATE", Event::UserUpdate),
+            (
+                "USER_REQUIRED_ACTION_UPDATE",
+                Event::UserRequiredActionUpdate,
+            ),
             ("USER_SETTINGS_PROTO_UPDATE", Event::UserSettingsProtoUpdate),
             ("USER_GUILD_SETTINGS_UPDATE", Event::UserGuildSettingsUpdate),
             ("USER_CONNECTIONS_UPDATE", Event::UserConnectionsUpdate),

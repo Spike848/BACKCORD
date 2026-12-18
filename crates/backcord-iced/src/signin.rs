@@ -152,6 +152,10 @@ pub enum Event {
     ToggleToken,
     Mfa(String),
     LinkMfa,
+    /// Have Discord text the two-factor code instead.
+    MfaSms,
+    /// Restore the account found disabled or scheduled for deletion.
+    RestoreAccount,
     /// Sign in with a passkey: the two-factor step's, or with none.
     Passkey,
     /// Leave the code, captcha or two-factor step for the form.
@@ -218,6 +222,8 @@ impl std::fmt::Debug for Event {
             Event::ToggleToken => "ToggleToken",
             Event::Mfa(_) => "Mfa(..)",
             Event::LinkMfa => "LinkMfa",
+            Event::MfaSms => "MfaSms",
+            Event::RestoreAccount => "RestoreAccount",
             Event::Passkey => "Passkey",
             Event::Back => "Back",
             Event::Restore => "Restore",
@@ -310,6 +316,15 @@ impl SignIn {
                     cx.dispatch(Action::LinkDiscordMfa(self.mfa.clone()));
                     forget(&mut self.mfa);
                 }
+                return Task::none();
+            }
+            Event::MfaSms => {
+                forget(&mut self.mfa);
+                cx.dispatch(Action::LinkDiscordMfaSms);
+                return Task::none();
+            }
+            Event::RestoreAccount => {
+                cx.dispatch(Action::RestoreDiscordAccount);
                 return Task::none();
             }
             Event::Passkey => {
@@ -705,6 +720,7 @@ fn backcord_view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
             DiscordLink::Checking
                 | DiscordLink::Captcha(_)
                 | DiscordLink::Mfa { .. }
+                | DiscordLink::Disabled { .. }
                 | DiscordLink::Location { .. }
                 | DiscordLink::Recover(_)
                 | DiscordLink::Suspended(_)
@@ -903,8 +919,17 @@ fn form_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         side = side.push(Space::new().height(12));
         side = side.push(saved_accounts(cx, open));
     }
-    let mut login =
-        field(theme, USERNAME, "", &form.username, false, open).style(field_look(theme, open));
+    // Discord turned the login and password away: said beside both fields.
+    let invalid = matches!(
+        &state.discord_link,
+        Some(DiscordLink::Failed(note)) if note == backcord_core::application::INVALID_LOGIN
+    )
+    .then(|| backcord_iced_kit::i18n::tr(backcord_core::application::INVALID_LOGIN));
+    let mut login = field(theme, USERNAME, "", &form.username, false, open).style(field_look_or(
+        theme,
+        open,
+        invalid.is_some(),
+    ));
     let mut password = field(
         theme,
         PASSWORD,
@@ -913,7 +938,7 @@ fn form_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         !form.show_password,
         open,
     )
-    .style(field_look(theme, open));
+    .style(field_look_or(theme, open, invalid.is_some()));
     if open {
         login = login
             .on_input(|text| Message::SignIn(Event::Username(text)))
@@ -951,7 +976,11 @@ fn form_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         .push(Space::new().height(12))
         .push(
             column![
-                required(theme, backcord_iced_kit::i18n::tr("Email or phone number")),
+                required_or(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Email or phone number"),
+                    invalid
+                ),
                 login
             ]
             .spacing(8),
@@ -959,7 +988,7 @@ fn form_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         .push(Space::new().height(12))
         .push(
             column![
-                required(theme, backcord_iced_kit::i18n::tr("Password")),
+                required_or(theme, backcord_iced_kit::i18n::tr("Password"), invalid),
                 row![
                     container(password).width(Length::Fill),
                     eye(form.show_password, Event::TogglePassword)
@@ -984,7 +1013,9 @@ fn form_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
             open.then_some(Message::SignIn(Event::Passkey)),
         ));
     }
-    if let Some(DiscordLink::Failed(note)) = &state.discord_link {
+    if let Some(DiscordLink::Failed(note)) = &state.discord_link
+        && invalid.is_none()
+    {
         side = side
             .push(crate::form::error(theme, backcord_iced_kit::i18n::t(note)).width(Length::Fill));
     }
@@ -1182,11 +1213,24 @@ fn field_look(
     enabled: bool,
 ) -> impl Fn(&iced::Theme, iced::widget::text_input::Status) -> iced::widget::text_input::Style + use<>
 {
+    field_look_or(theme, enabled, false)
+}
+
+/// [`field_look`], edged in red when Discord turned the field down.
+fn field_look_or(
+    theme: &Theme,
+    enabled: bool,
+    wrong: bool,
+) -> impl Fn(&iced::Theme, iced::widget::text_input::Status) -> iced::widget::text_input::Style + use<>
+{
     let plain = crate::controls::field_style(theme, theme.field, enabled);
     let outline = theme.outline_field;
+    let danger = theme.danger;
     move |iced, status| {
         let mut look = plain(iced, status);
-        if look.border.width == 0.0 {
+        if wrong {
+            look.border = crate::style::edge(danger, 6);
+        } else if look.border.width == 0.0 {
             look.border = crate::style::edge(outline, 6);
         }
         look
@@ -1196,15 +1240,32 @@ fn field_look(
 /// A field's name over it, with the red star of one that can't be left
 /// empty.
 fn required<'a>(theme: &Theme, words: &'a str) -> Element<'a, Message> {
-    row![
-        text(words)
-            .size(14)
-            .font(crate::fonts::SEMIBOLD)
-            .color(theme.secondary),
+    required_or(theme, words, None)
+}
+
+/// A required field's label, red with what's wrong after it when Discord
+/// turned the field down, as Discord's sign-in shows "Login or password is
+/// invalid." beside both of its fields.
+fn required_or<'a>(theme: &Theme, words: &'a str, wrong: Option<&'a str>) -> Element<'a, Message> {
+    let ink = if wrong.is_some() {
+        theme.danger
+    } else {
+        theme.secondary
+    };
+    let mut label = row![
+        text(words).size(14).font(crate::fonts::SEMIBOLD).color(ink),
         text("*").size(14).font(BOLD).color(theme.danger),
     ]
-    .spacing(4)
-    .into()
+    .spacing(4);
+    if let Some(wrong) = wrong {
+        label = label.push(
+            text(format!("- {wrong}"))
+                .size(14)
+                .font(crate::fonts::MEDIUM)
+                .color(theme.danger),
+        );
+    }
+    label.into()
 }
 
 /// Words that act as a link, in the theme's link colour: greyed without a
@@ -1379,19 +1440,37 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             }
             panel.into()
         }
-        Some(DiscordLink::Mfa { error, passkey, .. }) => {
+        Some(DiscordLink::Mfa {
+            error,
+            passkey,
+            sms,
+            texted,
+            ..
+        }) => {
+            // Once texted, the code is the one on the phone, as Discord says.
+            let asked = match texted {
+                Some(phone) if !phone.is_empty() => backcord_iced_kit::i18n::t(format!(
+                    "We sent a message to {phone}. Enter the code from it."
+                )),
+                Some(_) => backcord_iced_kit::i18n::tr(
+                    "We sent a message to your phone. Enter the code from it.",
+                )
+                .to_owned(),
+                None => backcord_iced_kit::i18n::tr(
+                    "Enter the 6-digit code from your authenticator app \
+                     (or a backup code).",
+                )
+                .to_owned(),
+            };
             let mut panel = column![
                 text(backcord_iced_kit::i18n::tr("Verification Code"))
                     .size(18)
                     .font(BOLD)
                     .color(theme.text),
-                text(backcord_iced_kit::i18n::tr(
-                    "Enter the 6-digit code from your authenticator app \
-                     (or a backup code)."
-                ))
-                .size(14)
-                .color(theme.secondary)
-                .width(Length::Fill),
+                text(asked)
+                    .size(14)
+                    .color(theme.secondary)
+                    .width(Length::Fill),
                 field(theme, MFA, "123456", &form.mfa, false, true)
                     .on_input(|text| Message::SignIn(Event::Mfa(text)))
                     .on_submit(Message::SignIn(Event::LinkMfa)),
@@ -1413,6 +1492,19 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                 )
                 .wide(40.0),
             );
+            // Discord's "Receive auth code via SMS", for an account with
+            // its phone as a second factor; again once texted.
+            if *sms {
+                panel = panel.push(self::link(
+                    theme,
+                    if texted.is_some() {
+                        backcord_iced_kit::i18n::tr("Send the code again")
+                    } else {
+                        backcord_iced_kit::i18n::tr("Receive auth code via SMS")
+                    },
+                    Some(Message::SignIn(Event::MfaSms)),
+                ));
+            }
             // The account's passkey, which Windows asks for.
             if passkey.is_some() && backcord_core::chat::PASSKEYS {
                 panel = panel.push(
@@ -1427,6 +1519,40 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             }
             panel.into()
         }
+        // Discord's "Restore Account": the same login, with `undelete`.
+        Some(DiscordLink::Disabled { scheduled, .. }) => column![
+            text(if *scheduled {
+                backcord_iced_kit::i18n::tr("Account Scheduled for Deletion")
+            } else {
+                backcord_iced_kit::i18n::tr("Account Disabled")
+            })
+            .size(18)
+            .font(BOLD)
+            .color(theme.text),
+            text(if *scheduled {
+                backcord_iced_kit::i18n::tr(
+                    "You asked for this account to be deleted. Restore it to \
+                     keep it: signing in now cancels the deletion.",
+                )
+            } else {
+                backcord_iced_kit::i18n::tr(
+                    "You disabled this account. Restore it to use it again.",
+                )
+            })
+            .size(14)
+            .color(theme.secondary)
+            .width(Length::Fill),
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("Restore Account"),
+                Kind::Primary,
+                Some(Message::SignIn(Event::RestoreAccount)),
+            )
+            .wide(40.0),
+        ]
+        .spacing(8)
+        .width(Length::Fill)
+        .into(),
         Some(
             DiscordLink::Location { .. } | DiscordLink::Recover(_) | DiscordLink::Suspended(_),
         ) => recover::panel(ctx).unwrap_or_else(|| Space::new().into()),
