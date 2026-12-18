@@ -70,7 +70,9 @@ BACKCORD follows the rules Discord documents for every client:
 - **Invalid requests.** Discord bans an IP that sends 10,000 requests in a
   10-minute window answered 401, 403 or 429. BACKCORD doesn't ask for what it knows
   will be refused: a channel the account's roles hide shows a notice instead
-  of fetching messages.
+  of fetching messages. A 401 without a code of its own stops every request,
+  as a refused login, only once `GET /users/@me` answers 401 too; while the
+  account still answers, the one request fails and the rest go on.
 - **Gateway resume.** When the connection drops, BACKCORD resumes the session at
   READY's `resume_gateway_url` with op 6 and the last sequence number, and
   Discord replays what was missed. BACKCORD also resumes after op 7, after op 9

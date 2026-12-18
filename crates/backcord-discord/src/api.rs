@@ -742,6 +742,26 @@ impl Api {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// Whether Discord refuses the login itself: asked for the account,
+    /// as after another request's 401, it answers 401 too. An answer that
+    /// doesn't come says nothing.
+    async fn login_refused(&self) -> bool {
+        let Ok(request) = self.request(Method::GET, "/users/@me").build() else {
+            return false;
+        };
+        match self.http.execute(request).await {
+            Ok(response) => {
+                let status = response.status();
+                tracing::info!(status = status.as_u16(), "the login checked after a 401");
+                status == StatusCode::UNAUTHORIZED
+            }
+            Err(error) => {
+                tracing::info!("the login couldn't be checked after a 401: {error:#}");
+                false
+            }
+        }
+    }
+
     /// The login requests go with now.
     pub(crate) fn login(&self) -> String {
         self.token().clone()
@@ -5368,8 +5388,18 @@ impl Api {
                     );
                 }
                 if body["code"] == 0 && !heartbeat && current && !bot {
-                    tracing::warn!("Discord refused the login; BACKCORD stops asking");
-                    self.refusals.unauthorized();
+                    // One request's 401 may be about that request alone
+                    // (some networks' answers come back so): the login is
+                    // refused only once Discord refuses the account too.
+                    if self.login_refused().await {
+                        tracing::warn!("Discord refused the login; BACKCORD stops asking");
+                        self.refusals.unauthorized();
+                    } else {
+                        tracing::warn!(
+                            %path,
+                            "a 401 for one request while the login still works; BACKCORD goes on"
+                        );
+                    }
                 }
                 return Err(refusal(status, &body));
             }
@@ -5858,6 +5888,58 @@ mod desktop_version_tests {
 
 #[cfg(test)]
 mod tests {
+    /// A Discord on this computer that refuses `/x` with a 401 of no code
+    /// and answers `/api/users/@me` (the login's check) with `me`.
+    async fn fake_discord(me: u16) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut read = Vec::new();
+                while !read.windows(4).any(|end| end == b"\r\n\r\n") {
+                    let mut chunk = [0; 4096];
+                    let got = socket.read(&mut chunk).await.unwrap();
+                    if got == 0 {
+                        break;
+                    }
+                    read.extend_from_slice(&chunk[..got]);
+                }
+                let head = String::from_utf8_lossy(&read).into_owned();
+                let (status, body) = if head.starts_with("GET /api/users/@me ") {
+                    (me, r#"{"id":"1","username":"a"}"#)
+                } else {
+                    (401, r#"{"message":"401: Unauthorized","code":0}"#)
+                };
+                let reply = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(reply.as_bytes()).await.unwrap();
+            }
+        });
+        format!("http://127.0.0.1:{}/api", address.port())
+    }
+
+    /// One request's 401 stops BACKCORD's requests only when Discord
+    /// refuses the account too.
+    #[tokio::test]
+    async fn a_401_stops_the_requests_only_for_a_refused_login() {
+        use super::{Api, Method};
+        use crate::limits::Stopped;
+        for (me, stopped) in [(200, false), (401, true)] {
+            let mut api = Api::new("a-person's-login".into()).unwrap();
+            api.base = fake_discord(me).await;
+            assert!(api.json(api.request(Method::GET, "/x")).await.is_err());
+            assert_eq!(
+                api.refusals.check() == Err(Stopped::Unauthorized),
+                stopped,
+                "/users/@me answered {me}"
+            );
+        }
+    }
+
     #[test]
     fn a_401_for_a_replaced_login_isnt_the_current_ones() {
         use super::replaced_login;
