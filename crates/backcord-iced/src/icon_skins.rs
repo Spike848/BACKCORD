@@ -352,10 +352,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     Task::none()
 }
 
-/// A tick while some icon's picture moves, so it plays; none otherwise.
-pub fn subscription() -> Option<Subscription<Message>> {
-    backcord_iced_kit::icons::customs_move()
-        .then(|| iced::time::every(TICK).map(|_| message(Event::Tick)))
+/// A tick while some icon's picture moves and pictures play (the window
+/// shown, Animate letting them, not away or in Game Mode), so it plays;
+/// none otherwise.
+pub fn subscription(app: &App) -> Option<Subscription<Message>> {
+    (app.shell.window.is_some()
+        && crate::pictures::plays(app)
+        && backcord_iced_kit::icons::customs_move())
+    .then(|| iced::time::every(TICK).map(|_| message(Event::Tick)))
 }
 
 /// Themes' Icons: a search, then each icon found with its own drawing, its

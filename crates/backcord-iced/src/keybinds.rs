@@ -5,8 +5,6 @@
 //! a keybind is, and how it's kept, is the core's
 //! (`backcord_core::keybinds`).
 
-use std::sync::Mutex;
-
 use backcord_core::keybinds::{Action, Status, TALK_SHORTCUT, Watched};
 use iced::{
     Task,
@@ -416,18 +414,38 @@ pub fn window_talk_keys() -> iced::Subscription<Message> {
     })
 }
 
-/// [`scancode`], the last key's kept, as it searches winit's table.
+/// [`scancode`] by a table of winit's, made once: each key, typing in the
+/// composer too, is a lookup rather than a search of hundreds of codes.
 fn known_scancode(physical: key::Physical) -> Option<u32> {
-    static LAST: Mutex<Option<(key::Physical, Option<u32>)>> = Mutex::new(None);
-    let mut last = LAST
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((known, code)) = *last
-        && known == physical
-    {
-        return code;
-    }
-    let code = scancode(physical);
-    *last = Some((physical, code));
-    code
+    use winit::platform::scancode::PhysicalKeyExtScancode;
+    static CODES: std::sync::OnceLock<std::collections::HashMap<String, u32>> =
+        std::sync::OnceLock::new();
+    let key::Physical::Code(code) = physical else {
+        return None;
+    };
+    let codes = CODES.get_or_init(|| {
+        let scancodes: Vec<u32> = if cfg!(windows) {
+            (0..0x100).chain(0xE000..0xE100).collect()
+        } else {
+            (0..0x300).collect()
+        };
+        let mut codes = std::collections::HashMap::new();
+        for scancode in scancodes {
+            if let winit::keyboard::PhysicalKey::Code(found) =
+                winit::keyboard::PhysicalKey::from_scancode(scancode)
+            {
+                // The first, as `scancode`'s search finds it.
+                codes.entry(format!("{found:?}")).or_insert(scancode);
+            }
+        }
+        codes
+    });
+    // Named as winit's are: iced's codes are winit's by name.
+    thread_local!(static NAME: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) });
+    NAME.with_borrow_mut(|name| {
+        use std::fmt::Write as _;
+        name.clear();
+        let _ = write!(name, "{code:?}");
+        codes.get(name.as_str()).copied()
+    })
 }

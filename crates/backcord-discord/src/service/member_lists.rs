@@ -439,14 +439,19 @@ impl MemberLists {
     }
 
     /// Takes in a presence for the list on screen, and for those kept,
-    /// which show it when their channel is shown again.
-    pub(super) fn presence(&mut self, tracker: &Tracker, data: &Value) {
+    /// which show it when their channel is shown again; returns whether the
+    /// list on screen changed, which the session shows a moment later with
+    /// the presences after it ([`Self::show_presences`]).
+    pub(super) fn presence(&mut self, data: &Value) -> bool {
         for kept in &mut self.kept {
             kept.presence(data);
         }
-        if self.shown.as_mut().is_some_and(|list| list.presence(data)) {
-            self.publish(tracker);
-        }
+        self.shown.as_mut().is_some_and(|list| list.presence(data))
+    }
+
+    /// Shows the list on screen with the presences it took in.
+    pub(super) fn show_presences(&self, tracker: &Tracker) {
+        self.publish(tracker);
     }
 
     /// Someone left a server, as GUILD_MEMBER_REMOVE says: every list of it,

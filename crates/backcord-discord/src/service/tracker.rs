@@ -111,6 +111,17 @@ struct VoiceEntry {
 }
 
 /// The account's servers and voice channels, kept current from gateway events.
+/// [`Tracker::people_sets`]: who presences matter for.
+#[derive(Debug, Default)]
+struct PeopleSets {
+    in_private: HashSet<String>,
+    shown: HashSet<String>,
+}
+
+/// How long at most a snapshot reuses the last one's unread marks when
+/// nothing said they changed.
+const MARKS_HOLD: u64 = 5_000;
+
 pub(super) struct Tracker {
     pub(super) me: String,
     /// This gateway session, from READY; a voice state of this account with
@@ -139,6 +150,10 @@ pub(super) struct Tracker {
     /// The map [`Self::published`] was before the last snapshot, emptied,
     /// for the next to fill.
     emptied: HashMap<String, Published>,
+    /// Until when (Unix ms) the unread marks the last snapshot published
+    /// still hold: nothing unread changed since, and no thread went quiet
+    /// nor mute ended. 0 once something did, so the next one marks again.
+    marks_hold_until: u64,
     /// The lists of people the last snapshot gave.
     kept: Kept,
     names: Arc<RwLock<Names>>,
@@ -173,6 +188,11 @@ pub(super) struct Tracker {
     presences: HashMap<String, Known>,
     /// The account's friends, by user id.
     friends: Vec<String>,
+    /// Who is in a DM or group DM with this account, and the one other
+    /// person of each one-to-one DM and each friend, worked out once from
+    /// `private` and `friends` and again after they change: every presence
+    /// asks.
+    people_sets: std::sync::OnceLock<PeopleSets>,
     /// Those this account blocked, by user id.
     blocked: Vec<String>,
     /// Those this account ignores, by user id.
@@ -427,6 +447,7 @@ impl Tracker {
             servers: servers.into_iter().map(Arc::new).collect(),
             published: HashMap::new(),
             emptied: HashMap::new(),
+            marks_hold_until: 0,
             kept: Kept::default(),
             names,
             voice: HashMap::new(),
@@ -441,6 +462,7 @@ impl Tracker {
             private: Vec::new(),
             presences: HashMap::new(),
             friends: Vec::new(),
+            people_sets: std::sync::OnceLock::new(),
             blocked: Vec::new(),
             ignored: Vec::new(),
             nicknames: HashMap::new(),
@@ -554,6 +576,7 @@ impl Tracker {
     /// Learns of a thread from its channel object.
     pub(super) fn put_thread(&mut self, guild: &str, thread: &Value) {
         self.unreads.learn_thread(thread);
+        self.marks_changed();
         if let Some(server) = self.server_mut(guild) {
             server.put_thread(thread);
         }
@@ -574,6 +597,9 @@ impl Tracker {
     /// Applies one dispatched event; returns whether anything visible changed.
     pub(super) fn apply(&mut self, event: &Event, data: &Value) -> bool {
         let unreads = self.unreads.apply(event, data, &self.me, &self.my_roles);
+        if unreads {
+            self.marks_changed();
+        }
         self.apply_servers(event, data) || unreads
     }
 
@@ -615,6 +641,7 @@ impl Tracker {
                     .flatten()
                 {
                     self.unreads.learn_channel(channel);
+                    self.marks_hold_until = 0;
                     self.put_private(channel);
                 }
                 crate::sightings::forget();
@@ -763,6 +790,7 @@ impl Tracker {
             Event::RelationshipRemove => {
                 let id = data["id"].as_str().or_else(|| data["user_id"].as_str());
                 self.friends.retain(|friend| Some(friend.as_str()) != id);
+                self.people_sets = std::sync::OnceLock::new();
                 self.blocked.retain(|blocked| Some(blocked.as_str()) != id);
                 self.ignored.retain(|ignored| Some(ignored.as_str()) != id);
                 if let Some(id) = id {
@@ -1031,6 +1059,7 @@ impl Tracker {
                     return false;
                 };
                 self.private.retain(|private| private.id != id);
+                self.people_sets = std::sync::OnceLock::new();
                 if *event != Event::ChannelDelete {
                     self.put_private(data);
                 }
@@ -1054,6 +1083,7 @@ impl Tracker {
                 if *event == Event::ChannelRecipientAdd {
                     private.recipients.push(user.to_owned());
                 }
+                self.people_sets = std::sync::OnceLock::new();
                 true
             }
             // A DM moves to the top of the list with each new message.
@@ -1319,6 +1349,7 @@ impl Tracker {
                 }
                 if let Some(member) = added {
                     self.unreads.joined_thread(id, member);
+                    self.marks_hold_until = 0;
                 }
                 let Some(thread) = self
                     .server_mut(guild)
@@ -1720,24 +1751,39 @@ impl Tracker {
         }
         self.private.retain(|known| known.id != private.id);
         self.private.push(private);
+        self.people_sets = std::sync::OnceLock::new();
     }
 
     /// Whether the snapshot shows `user`'s presence: the DM list shows the
     /// person of each one-to-one DM, and the friends list each friend.
     fn shows_presence(&self, user: Option<&str>) -> bool {
-        self.friends
-            .iter()
-            .any(|friend| Some(friend.as_str()) == user)
-            || self.private.iter().any(|private| {
-                !private.group && private.recipients.first().map(String::as_str) == user
-            })
+        user.is_some_and(|user| self.people_sets().shown.contains(user))
     }
 
     /// Whether `user` is in a DM or group DM with this account.
     fn in_private(&self, user: &str) -> bool {
-        self.private
-            .iter()
-            .any(|private| private.recipients.iter().any(|known| known == user))
+        self.people_sets().in_private.contains(user)
+    }
+
+    fn people_sets(&self) -> &PeopleSets {
+        self.people_sets.get_or_init(|| PeopleSets {
+            in_private: self
+                .private
+                .iter()
+                .flat_map(|private| private.recipients.iter().cloned())
+                .collect(),
+            shown: self
+                .friends
+                .iter()
+                .cloned()
+                .chain(
+                    self.private
+                        .iter()
+                        .filter(|private| !private.group)
+                        .filter_map(|private| private.recipients.first().cloned()),
+                )
+                .collect(),
+        })
     }
 
     /// Message requests whose latest message is neither known nor asked
@@ -2253,6 +2299,7 @@ impl Tracker {
             return;
         };
         self.friends.retain(|friend| friend != id);
+        self.people_sets = std::sync::OnceLock::new();
         self.blocked.retain(|blocked| blocked != id);
         self.requests.remove(id);
         if kind != FRIEND {
@@ -2261,6 +2308,7 @@ impl Tracker {
         match kind {
             FRIEND => {
                 self.friends.push(id.to_owned());
+                self.people_sets = std::sync::OnceLock::new();
                 if let Some(since) = since {
                     self.friends_since.insert(id.to_owned(), since);
                 }
@@ -2624,6 +2672,7 @@ impl Tracker {
             .or_else(|| member["user"]["id"].as_str());
         if user == Some(self.me.as_str()) {
             self.unreads.learn_own_member(guild, member);
+            self.marks_hold_until = 0;
             match member["pending"].as_bool() {
                 Some(true) => {
                     self.my_pending.insert(guild.to_owned());
@@ -2669,12 +2718,22 @@ impl Tracker {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// Something unread changed outside an event (a read here, marking
+    /// unread): the next snapshot marks every server again.
+    pub(super) fn marks_changed(&mut self) {
+        self.marks_hold_until = 0;
+    }
+
     /// When the next thread this account is in goes quiet after `now`, or
     /// its next timeout ends, in Unix milliseconds: a snapshot then stops
     /// listing the thread under its channel, or gives back what the
     /// timeout took.
     pub(super) fn next_quiet(&self, now: u64) -> Option<u64> {
-        let names = self.read_names();
+        self.next_quiet_with(&self.read_names(), now)
+    }
+
+    /// [`Self::next_quiet`] with the names already read.
+    fn next_quiet_with(&self, names: &Names, now: u64) -> Option<u64> {
         let timeouts = self
             .servers
             .iter()
@@ -2700,6 +2759,16 @@ impl Tracker {
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut voice: HashMap<String, Vec<VoiceMember>> = HashMap::new();
+        // Each server found once, not searched for each member in voice.
+        let by_id: HashMap<&str, &Arc<Server>> = if self.voice.is_empty() {
+            HashMap::new()
+        } else {
+            self.servers
+                .iter()
+                .map(|server| (server.id.as_str(), server))
+                .collect()
+        };
+        let mut usernames = Vec::new();
         for ((guild, user), entry) in &self.voice {
             voice
                 .entry(entry.channel.clone())
@@ -2708,7 +2777,7 @@ impl Tracker {
                     user_id: user.clone(),
                     name: {
                         if let Some(username) = names.username(user) {
-                            crate::voice_names::remember(user, username);
+                            usernames.push((user.as_str(), username));
                         }
                         names.name(guild, user).unwrap_or("Discord user").to_owned()
                     },
@@ -2724,13 +2793,12 @@ impl Tracker {
                     elsewhere: *user == self.me && self.elsewhere(entry),
                     tag: names.server_tag(user).cloned(),
                     style: names.style(server(guild), user),
-                    color: self
-                        .servers
-                        .iter()
-                        .find(|server| server.id == *guild)
+                    color: by_id
+                        .get(guild.as_str())
                         .and_then(|server| server.color(names.roles(guild, user))),
                 });
         }
+        crate::voice_names::remember_all(usernames);
         // Each name lowercased once, not at each comparison: this runs on
         // every snapshot.
         for members in voice.values_mut() {
@@ -2765,6 +2833,8 @@ impl Tracker {
             // What the account may do stays while the server, its roles
             // and its timeout do.
             let listed = match last {
+                // Nothing unread changed, nor went quiet: its marks hold.
+                Some(last) if now < self.marks_hold_until => last.listed,
                 Some(last) => {
                     let MarkedServer { server, marks } = last.listed;
                     match marks.unread(&server, &self.unreads, now) {
@@ -2817,6 +2887,17 @@ impl Tracker {
                 },
             );
         }
+        // The marks hold until something unread changes, or the next thread
+        // goes quiet or mute ends, and a few seconds at most besides.
+        self.marks_hold_until = [
+            Some(now + MARKS_HOLD),
+            self.next_quiet_with(&names, now),
+            self.unreads.next_mute_end(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+        .unwrap_or(0);
         // What's left is of servers this account left.
         self.published.clear();
         self.emptied = std::mem::replace(&mut self.published, published);

@@ -17,6 +17,18 @@ pub fn remember(id: &str, username: &str) {
     }
 }
 
+/// [`remember`] for many at once, under one lock: a snapshot's everyone
+/// in voice.
+pub fn remember_all<'a>(seen: impl IntoIterator<Item = (&'a str, &'a str)>) {
+    let mut known = USERNAMES.lock().unwrap_or_else(PoisonError::into_inner);
+    let known = known.get_or_insert_with(HashMap::new);
+    for (id, username) in seen {
+        if known.get(id).map(String::as_str) != Some(username) {
+            known.insert(id.to_owned(), username.to_owned());
+        }
+    }
+}
+
 /// The username of the user `id`, once seen in voice.
 pub fn username(id: &str) -> Option<String> {
     USERNAMES

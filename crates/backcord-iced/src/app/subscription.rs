@@ -144,7 +144,7 @@ impl App {
             subscriptions.push(tick);
         }
         // Custom Icons' moving pictures play.
-        if let Some(tick) = crate::icon_skins::subscription() {
+        if let Some(tick) = crate::icon_skins::subscription(self) {
             subscriptions.push(tick);
         }
         // Custom plug-ins' notifications, while one runs.

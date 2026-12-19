@@ -675,20 +675,19 @@ impl Indexed {
             .filter_map(|channel| snapshot.voice_activities.get_key_value(&channel.id))
     }
 
-    fn statuses(
-        snapshot: &Snapshot,
-        server: &backcord_discord::ready::Server,
-    ) -> Vec<(Option<std::sync::Arc<str>>, Option<u64>)> {
-        server
-            .voice_channels
-            .iter()
-            .map(|channel| {
-                (
-                    voice_status(snapshot, &channel.id).0,
-                    voice_started(snapshot, &channel.id),
-                )
-            })
-            .collect()
+    /// Each voice channel's status as Discord wrote it, and when its
+    /// session started: compared as they come, never turned into text,
+    /// since this runs for every server on every snapshot.
+    fn statuses<'a>(
+        snapshot: &'a Snapshot,
+        server: &'a backcord_discord::ready::Server,
+    ) -> impl Iterator<Item = (Option<&'a std::sync::Arc<str>>, Option<u64>)> + 'a {
+        server.voice_channels.iter().map(|channel| {
+            (
+                snapshot.voice_status.get(&channel.id),
+                voice_started(snapshot, &channel.id),
+            )
+        })
     }
 
     fn listed<'a>(
@@ -703,13 +702,14 @@ impl Indexed {
         })
     }
 
-    fn viewing(snapshot: &Snapshot, server: &backcord_discord::ready::Server) -> Vec<String> {
+    fn viewing<'a>(
+        snapshot: &'a Snapshot,
+        server: &'a backcord_discord::ready::Server,
+    ) -> impl Iterator<Item = &'a String> + 'a {
         snapshot
             .viewing
             .iter()
             .filter(|viewing| server.threads.iter().any(|thread| &thread.id == *viewing))
-            .cloned()
-            .collect()
     }
 
     /// Whether these rooms still show `server` in `snapshot`.
@@ -725,8 +725,11 @@ impl Indexed {
             && self.show_hidden == show_hidden
             && self.premium == premium
             && self.listed.as_ref() == Self::listed(snapshot, server)
-            && self.viewing == Self::viewing(snapshot, server)
-            && self.statuses == Self::statuses(snapshot, server)
+            && Self::viewing(snapshot, server).eq(self.viewing.iter())
+            && Self::statuses(snapshot, server).eq(self
+                .statuses
+                .iter()
+                .map(|(status, started)| (status.as_ref(), *started)))
             && Self::voice(snapshot, server)
                 .eq(self.voice.iter().map(|(id, members)| (id, members)))
             && Self::activities(snapshot, server)
@@ -797,8 +800,10 @@ impl Index {
                             .map(|(id, running)| (id.clone(), running.clone()))
                             .collect(),
                         listed: Indexed::listed(snapshot, server).cloned(),
-                        viewing: Indexed::viewing(snapshot, server),
-                        statuses: Indexed::statuses(snapshot, server),
+                        viewing: Indexed::viewing(snapshot, server).cloned().collect(),
+                        statuses: Indexed::statuses(snapshot, server)
+                            .map(|(status, started)| (status.cloned(), started))
+                            .collect(),
                         rooms,
                         server: shown,
                     }

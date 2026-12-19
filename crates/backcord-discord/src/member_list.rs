@@ -345,11 +345,16 @@ impl MemberList {
             }
         }
         self.rows.truncate(ROWS);
-        let rows = &self.rows;
-        self.people.retain(|user, _| {
-            rows.iter()
-                .any(|row| matches!(row, Row::Member(listed) if listed == user))
-        });
+        // Those still listed, found once, not searched for each person.
+        let listed: std::collections::HashSet<&str> = self
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Member(listed) => Some(listed.as_str()),
+                _ => None,
+            })
+            .collect();
+        self.people.retain(|user, _| listed.contains(user.as_str()));
         let people = &self.people;
         self.gone.retain(|user| people.contains_key(user));
         true

@@ -335,6 +335,7 @@ async fn connected_session(
         gateway,
         publisher: Publisher::new(shared.snapshots.clone()),
         acks: ReadAcks::new(shared.api.clone()),
+        list_presences: None,
         status_ends: Box::pin(tokio::time::sleep(status_left(&tracker))),
         status_lapses: Box::pin(tokio::time::sleep(until(tracker.status_until))),
         mute_end: tracker.unreads.next_mute_end(),
@@ -382,6 +383,10 @@ fn trim_startup_heap() {
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 const SETTLED: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// How long presences for the member list on screen gather before it shows
+/// them.
+const LIST_PRESENCES_TOGETHER: Duration = Duration::from_millis(150);
+
 /// Trims again once the start has settled: what the window, the open
 /// channel's history, its pictures and the member list freed while they
 /// came in stays with glibc otherwise. With 100 servers, 200 DMs and 1,000
@@ -406,6 +411,9 @@ struct Session<'a> {
     streams: StreamOpenings,
     searches: MemberSearches,
     acks: ReadAcks,
+    /// Presences the member list on screen took in, shown together once
+    /// [`LIST_PRESENCES_TOGETHER`] has passed.
+    list_presences: Option<Pin<Box<Sleep>>>,
     /// When the custom status ends by itself.
     status_ends: Pin<Box<Sleep>>,
     /// When the status set for a while ends, and goes back to online.
@@ -559,6 +567,11 @@ impl Session<'_> {
                     Ok(())
                 }
                 () = self.acks.send_when_due(), if self.acks.waiting() => Ok(()),
+                () = async { if let Some(due) = self.list_presences.as_mut() { due.as_mut().await } }, if self.list_presences.is_some() => {
+                    self.list_presences = None;
+                    self.shared.lists.show_presences(&self.tracker);
+                    Ok(())
+                }
                 Some(reply) = self.shared.asked.recv() => {
                     let _ = reply.send(self.tracker.kept_state());
                     Ok(())
@@ -685,6 +698,7 @@ impl Session<'_> {
                 sync,
             } => {
                 if let Some(message) = self.tracker.unreads.mark_read(&guild, &channel) {
+                    self.tracker.marks_changed();
                     self.publisher.changed();
                     if sync {
                         self.acks.read(channel, message);
@@ -699,6 +713,7 @@ impl Session<'_> {
                 sync,
             } => {
                 self.tracker.unreads.mark_unread(&channel, last, mentions);
+                self.tracker.marks_changed();
                 self.publisher.changed();
                 // A read on its way would read it again.
                 self.acks.forget(&channel);
@@ -981,7 +996,12 @@ impl Session<'_> {
                 });
             }
             Event::PresenceUpdate => {
-                self.shared.lists.presence(&self.tracker, data);
+                if self.shared.lists.presence(data) && self.list_presences.is_none() {
+                    // Presences gather a moment, so a busy server's stream of
+                    // them rebuilds the list a few times a second at most.
+                    self.list_presences =
+                        Some(Box::pin(tokio::time::sleep(LIST_PRESENCES_TOGETHER)));
+                }
                 self.bot_members.note(event, data);
             }
             Event::GuildMemberAdd | Event::GuildMemberUpdate | Event::GuildMemberRemove => {
@@ -1078,7 +1098,23 @@ impl Session<'_> {
         }
         if applied.unwrap_or_else(|| self.tracker.apply(event, data)) {
             self.publisher.changed();
-            self.ask_previews();
+            // The busiest events, which never change a DM or its latest
+            // message, don't look for previews to ask.
+            if !matches!(
+                event,
+                Event::PresenceUpdate
+                    | Event::GuildMemberListUpdate
+                    | Event::VoiceStateUpdate
+                    | Event::TypingStart
+                    | Event::GuildMemberUpdate
+                    | Event::GuildMembersChunk
+                    | Event::MessageReactionAdd
+                    | Event::MessageReactionRemove
+                    | Event::VoiceChannelStatusUpdate
+                    | Event::SessionsReplace
+            ) {
+                self.ask_previews();
+            }
         }
         // A server on screen, back from an outage or joined again, says
         // afresh when its busy voice channels' calls started.
