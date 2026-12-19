@@ -55,8 +55,11 @@ pub const LONGEST_GAP: Duration = Duration::from_millis(600);
 pub const HELD: usize = 14;
 
 /// How long a frame's lateness counts towards the delay: long enough that
-/// a network that stalls every few seconds finds the delay still there.
-const REMEMBERED: Duration = Duration::from_secs(10);
+/// a network that stalls every half a minute finds the delay still there.
+/// Ten seconds let it come down between a camera's stalls 20 to 30 s
+/// apart (frames up to 350 ms late), and each next one held the video, 10
+/// to 22 times in ten seconds.
+const REMEMBERED: Duration = Duration::from_secs(60);
 
 /// Added to the latest a frame came lately, with a quarter of the usual
 /// gap, so a frame a little later still comes in time.

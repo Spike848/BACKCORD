@@ -949,7 +949,13 @@ fn over_its_budget_it_works_coarser_never_off() {
         ms(1.0 + pixels / 1.2e6 + 2.0 * pixels / 0.9e6 / f64::from(scale * scale))
     };
     for size in SIZES {
-        for budget in [gpu::BUDGET, gpu::budget(4), ms(0.5), Duration::ZERO] {
+        for budget in [
+            gpu::BUDGET,
+            gpu::budget_on(4, 60),
+            gpu::budget_on(1, 160),
+            ms(0.5),
+            Duration::ZERO,
+        ] {
             let mut timed = Vec::new();
             let scale = gpu::choose_scale(
                 size,
@@ -976,8 +982,17 @@ fn over_its_budget_it_works_coarser_never_off() {
     let scale = gpu::choose_scale((3840, 2160), gpu::BUDGET, |scale| scale >= 8, |_| ms(1.0));
     assert_eq!(scale, 8);
     // Four sources share three quarters of a second.
-    assert!(gpu::budget(1) == gpu::BUDGET && gpu::budget(4) < gpu::BUDGET);
-    assert!(gpu::budget(4).as_secs_f64() * 4.0 * 60.0 <= 0.75 + 1e-9);
+    assert!(gpu::budget_on(1, 60) == gpu::BUDGET && gpu::budget_on(4, 60) < gpu::BUDGET);
+    assert!(gpu::budget_on(4, 60).as_secs_f64() * 4.0 * 60.0 <= 0.75 + 1e-9);
+    // A fast screen leaves the window half of each of its frames: a 5.8 ms
+    // picture at 160 Hz (6.25 ms a frame) made it miss the screen's.
+    for rate in [144, 160, 165, 240] {
+        let budget = gpu::budget_on(1, rate);
+        assert!(
+            budget.as_secs_f64() <= 0.5 / f64::from(rate) + 1e-9,
+            "{rate} Hz: {budget:?}"
+        );
+    }
 }
 
 /// A source drawn on a screen of `rate` Hz, each frame of it given by

@@ -944,12 +944,27 @@ pub fn smooths() -> bool {
 }
 
 /// What each smoothed source may spend on a picture with `sources` smoothed
-/// together: [`BUDGET`], or less where 60 of each source's would take more
-/// than [`SHARE`] of each second.
+/// together, on this screen: [`budget_on`].
 pub fn budget(sources: usize) -> Duration {
+    budget_on(sources, super::screen_rate())
+}
+
+/// How much of one of the screen's frames a picture may take: the window
+/// draws its own frame on the same GPU queue, after it.
+const FRAME_SHARE: f64 = 0.5;
+
+/// What each smoothed source may spend on a picture with `sources` smoothed
+/// together on a screen of `rate` frames a second: [`BUDGET`], or less
+/// where 60 of each source's would take more than [`SHARE`] of each second,
+/// or more than [`FRAME_SHARE`] of a screen's frame. A picture of 5.8 ms on
+/// a 160 Hz screen (6.25 ms a frame) left the window's own frame, drawn
+/// after it, too little: that frame missed the screen's and the video
+/// jerked, in full screen most, where cameras come largest.
+pub fn budget_on(sources: usize, rate: u32) -> Duration {
     let share =
         Duration::from_secs_f64(SHARE / f64::from(super::MOST_RATE) / sources.max(1) as f64);
-    BUDGET.min(share)
+    let frame = Duration::from_secs_f64(FRAME_SHARE / f64::from(rate.max(1)));
+    BUDGET.min(share).min(frame)
 }
 
 /// The scale the network works at over frames of `size`: its own
@@ -1147,6 +1162,23 @@ impl Scales {
                         .map(|(_, _, cost)| *cost)
                         .min();
                     if let Some(cost) = kept {
+                        return cost;
+                    }
+                    // A size no larger was over the budget at this scale: it
+                    // costs no less. Timing it would work the GPU beside
+                    // the window's frames again at each of a camera's sizes
+                    // (one filming larger and smaller as its network allows
+                    // comes at a new one every few seconds), each a jerk.
+                    let over = known
+                        .iter()
+                        .filter(|(timed, at, cost)| {
+                            *at == scale
+                                && *cost > budget
+                                && area(*timed, scale) <= area(size, scale)
+                        })
+                        .map(|(_, _, cost)| *cost)
+                        .max();
+                    if let Some(cost) = over {
                         return cost;
                     }
                     let cost = passes.cost(&device, &queue, size, scale);
