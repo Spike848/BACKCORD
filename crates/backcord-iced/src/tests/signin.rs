@@ -212,14 +212,17 @@ fn a_pasted_token_goes_once_the_account_is_linked() {
 #[test]
 #[cfg(not(feature = "matrix"))]
 fn linking_shows_the_code_then_who_scanned_it() {
-    use backcord_core::{application::DiscordLink, discord_link::Progress};
+    use backcord_core::{
+        application::{DiscordLink, QrLink},
+        discord_link::Progress,
+    };
     let folder = tempfile::tempdir_in(local()).expect("test folder");
     let mut app = start(&folder, false);
-    // As "Show the code" starts it, without reaching Discord.
-    app.client.app.state.discord_link = Some(DiscordLink::Starting);
+    // As the card starts it, without reaching Discord.
+    app.client.app.state.discord_qr = Some(QrLink::Starting);
     let _ = app.sync();
     assert!(shows(&app, "Getting a code..."));
-    let _ = app.update(Message::Linking(Progress::Code(
+    let _ = app.update(Message::LinkingQr(Progress::Code(
         "https://discord.com/ra/a-code".into(),
     )));
     assert!(app.sign_in.code.is_some(), "the QR code drawn");
@@ -228,13 +231,21 @@ fn linking_shows_the_code_then_who_scanned_it() {
         &app,
         "Scan this with the Discord mobile app to log in instantly."
     ));
-    let _ = app.update(Message::Linking(Progress::Scanned("riley".into())));
+    // A password typed beside it goes its own way: the code stays.
+    app.client.app.state.discord_link = Some(DiscordLink::Checking);
+    let _ = app.update(Message::Linking(Progress::Failed("Wrong.".into())));
+    assert!(app.sign_in.code.is_some(), "the code kept beside the form");
+    let _ = app.update(Message::LinkingQr(Progress::Scanned {
+        name: "riley".into(),
+        avatar: String::new(),
+    }));
     assert!(app.sign_in.code.is_none(), "the code let go");
-    assert!(shows(&app, "Scanned"));
+    assert!(shows(&app, "riley"));
     assert!(shows(&app, "Confirm on your phone"));
-    let _ = app.update(Message::Linking(Progress::Failed("It broke.".into())));
+    assert!(shows(&app, "Not you? Start over"));
+    let _ = app.update(Message::LinkingQr(Progress::Failed("It broke.".into())));
     assert!(shows(&app, "It broke."));
-    assert!(shows(&app, "Show the code"), "to try again");
+    assert!(shows(&app, "Try again"), "to try again");
 }
 
 #[test]
@@ -369,9 +380,10 @@ fn back_on_the_sign_in_screen_the_matrix_id_takes_the_keys() {
     app.client
         .dispatch(backcord_core::application::Action::Logout);
     assert!(!crate::signin::workspace(&app), "the preview is left");
-    // Its field is focused once, as the screen comes back.
+    // Its field (Discord's email or phone number) is focused once, as the
+    // screen comes back.
     let focus = app.sign_in.sync(app.client.state(), app.client.root());
-    assert_eq!(focus.units(), usize::from(signin::MATRIX));
+    assert_eq!(focus.units(), 1);
     let again = app.sign_in.sync(app.client.state(), app.client.root());
     assert_eq!(again.units(), 0);
 }
@@ -782,6 +794,8 @@ fn the_sign_in_answers_as_discords_does() {
         error: None,
         sms: true,
         texted: None,
+        totp: true,
+        instance: None,
     }));
     assert!(shows(&app, "Receive auth code via SMS"));
     app.client.app.state.discord_link = Some(DiscordLink::Checking);
@@ -791,6 +805,8 @@ fn the_sign_in_answers_as_discords_does() {
         error: None,
         sms: true,
         texted: Some("+*******4567".into()),
+        totp: true,
+        instance: None,
     }));
     assert!(shows(
         &app,

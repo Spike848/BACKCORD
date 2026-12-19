@@ -7931,6 +7931,9 @@ pub enum Event {
     /// connects when `restart`; else the sign-in shows.
     AccountSwitched {
         restart: bool,
+        /// Why the switch didn't happen, in English, to say once the
+        /// account it stayed on is back.
+        failed: Option<String>,
     },
     /// [`DiscordCommand::Pins`]'s messages, the latest pinned first, or why
     /// they didn't come.
@@ -9533,8 +9536,9 @@ pub async fn run(
                     }
                     Command::Discord(DiscordCommand::Switch { current, to }) => {
                         tracing::info!(to = ?to, "asked to switch Discord accounts");
-                        let restart = switch_account(&mut discord, &linked, &voice, current, to);
-                        let _ = events.send(Event::AccountSwitched { restart });
+                        let (restart, failed) =
+                            switch_account(&mut discord, &linked, &voice, current, to);
+                        let _ = events.send(Event::AccountSwitched { restart, failed });
                         break;
                     }
                     command => match discord.as_mut() {
@@ -9649,7 +9653,7 @@ fn switch_account(
     voice: &voice::Controller,
     current: Option<SavedAccount>,
     to: Option<String>,
-) -> bool {
+) -> (bool, Option<String>) {
     use backcord_discord::token;
     if let Some(current) = current {
         let saved = token::Saved {
@@ -9661,7 +9665,7 @@ fn switch_account(
         // Without its login kept, it isn't left behind.
         if let Err(error) = kept {
             tracing::warn!(%error, "could not keep the Discord account's login");
-            return true;
+            return (true, Some(SWITCH_UNKEPT.into()));
         }
     }
     leave_discord(voice, linked);
@@ -9675,13 +9679,20 @@ fn switch_account(
     match switched {
         // The actor ends to switch, Matrix with it: with Matrix, it starts
         // again however Discord was left, so Matrix's session comes back.
-        Ok(()) => to.is_some() || cfg!(feature = "matrix"),
+        Ok(()) => (to.is_some() || cfg!(feature = "matrix"), None),
         Err(error) => {
             tracing::warn!(%error, "could not switch Discord accounts");
-            true
+            (true, Some(SWITCH_FAILED.into()))
         }
     }
 }
+
+/// A switch that left the account linked: its login couldn't be kept to
+/// come back to.
+pub const SWITCH_UNKEPT: &str =
+    "Couldn't switch accounts: BACKCORD couldn't keep this account's login to come back to.";
+/// A switch whose saved account couldn't be linked.
+pub const SWITCH_FAILED: &str = "Couldn't switch to that account. Log in to it again.";
 
 /// Leaves the call on Discord, if one goes on, and stops sharing the
 /// Discord account's service, before it's switched or unlinked.

@@ -40,6 +40,15 @@ pub enum Message {
     Stopped(u64),
     /// Linking a Discord account went a step further.
     Linking(backcord_core::discord_link::Progress),
+    /// The QR code's linking, beside the form's.
+    LinkingQr(backcord_core::discord_link::Progress),
+    /// A linking's progress ended: the QR code's, or the form's.
+    /// By the task's generation (`Client::link_generation`), so an older
+    /// one's end says nothing.
+    LinkingEnded {
+        qr: bool,
+        generation: u64,
+    },
     /// The sign-in screen and the verify banner; Discord's two-factor
     /// prompt.
     SignIn(signin::Event),

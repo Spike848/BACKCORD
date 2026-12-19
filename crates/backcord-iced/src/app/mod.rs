@@ -326,6 +326,10 @@ pub struct App {
     /// another started (switching accounts) don't stop the new one.
     pub backend_generation: u64,
     pub linking: Option<iced::task::Handle>,
+    /// The QR code's linking's listener, beside the form's.
+    pub linking_qr: Option<iced::task::Handle>,
+    /// A username check's listener, beside the register form's sending.
+    pub username_check: Option<iced::task::Handle>,
     pub mfa: mfa::Mfa,
 }
 
@@ -657,6 +661,8 @@ impl App {
             backend_events: None,
             backend_generation: 0,
             linking: None,
+            linking_qr: None,
+            username_check: None,
             mfa: mfa::Mfa::default(),
         };
         app.take_look();
@@ -743,6 +749,18 @@ impl App {
             }
             Message::Linking(step) => {
                 self.client.linking(step);
+                self.sync()
+            }
+            Message::LinkingQr(step) => {
+                self.client.linking_qr(step);
+                self.sync()
+            }
+            Message::LinkingEnded { qr, generation } => {
+                if self.client.link_generation(qr) != generation {
+                    return Task::none();
+                }
+                self.client
+                    .dispatch(backcord_core::application::Action::DiscordLinkEnded { qr });
                 self.sync()
             }
             Message::SignIn(event) => {

@@ -42,8 +42,11 @@ fn switching_accounts_keeps_the_login_and_connects_the_other() {
     ));
     // The other connects afresh.
     assert!(matches!(
-        app.apply(Event::AccountSwitched { restart: true })
-            .as_slice(),
+        app.apply(Event::AccountSwitched {
+            restart: true,
+            failed: None
+        })
+        .as_slice(),
         [Effect::Start(crate::chat::Start::Restore)]
     ));
     assert!(!app.state.discord_linked);
@@ -63,8 +66,11 @@ fn switching_accounts_keeps_the_login_and_connects_the_other() {
         }))]
     ));
     assert!(
-        app.apply(Event::AccountSwitched { restart: false })
-            .is_empty()
+        app.apply(Event::AccountSwitched {
+            restart: false,
+            failed: None
+        })
+        .is_empty()
     );
     assert!(app.state.account.is_none());
 }
@@ -80,49 +86,76 @@ fn links_discord_by_qr_code_and_unlinks_it() {
         app.dispatch(Action::LinkDiscord).as_slice(),
         [Effect::LinkDiscord]
     ));
-    assert_eq!(app.state.discord_link, Some(DiscordLink::Starting));
-    app.linking(Progress::Code("https://discord.com/ra/one".into()));
-    assert_eq!(
-        app.state.discord_link,
-        Some(DiscordLink::Code("https://discord.com/ra/one".into()))
+    assert_eq!(app.state.discord_qr, Some(QrLink::Starting));
+    assert!(
+        app.dispatch(Action::LinkDiscord).is_empty(),
+        "one code at once"
     );
+    app.linking_qr(Progress::Code("https://discord.com/ra/one".into()));
+    assert_eq!(
+        app.state.discord_qr,
+        Some(QrLink::Code("https://discord.com/ra/one".into()))
+    );
+    // The code is beside the form's linking: what the form says doesn't
+    // touch it.
+    assert_eq!(app.state.discord_link, None);
     // An expired code makes way for a new one.
     assert!(matches!(
-        app.linking(Progress::Expired).as_slice(),
+        app.linking_qr(Progress::Expired).as_slice(),
         [Effect::LinkDiscord]
     ));
-    assert_eq!(app.state.discord_link, Some(DiscordLink::Starting));
+    assert_eq!(app.state.discord_qr, Some(QrLink::Starting));
     // Without a code first, it's a failure, not a loop.
-    assert!(app.linking(Progress::Expired).is_empty());
-    assert!(matches!(
-        app.state.discord_link,
-        Some(DiscordLink::Failed(_))
-    ));
+    assert!(app.linking_qr(Progress::Expired).is_empty());
+    assert!(matches!(app.state.discord_qr, Some(QrLink::Failed(_))));
+    // A failed code stays failed, not connecting again in a loop.
+    assert!(app.linking_qr(Progress::Expired).is_empty());
+    assert!(app.linking_qr(Progress::Cancelled).is_empty());
+    assert!(matches!(app.state.discord_qr, Some(QrLink::Failed(_))));
     app.dispatch(Action::LinkDiscord);
-    app.linking(Progress::Scanned("alice".into()));
-    assert_eq!(
-        app.state.discord_link,
-        Some(DiscordLink::Scanned("alice".into()))
-    );
+    app.linking_qr(Progress::Code("https://discord.com/ra/two".into()));
+    app.linking_qr(Progress::Scanned {
+        name: "alice".into(),
+        avatar: "https://cdn.discordapp.com/embed/avatars/0.png".into(),
+    });
+    assert!(matches!(
+        &app.state.discord_qr,
+        Some(QrLink::Scanned { name, .. }) if name == "alice"
+    ));
+    // Cancelled on the phone: a new code, as Discord's card shows.
+    assert!(matches!(
+        app.linking_qr(Progress::Cancelled).as_slice(),
+        [Effect::LinkDiscord]
+    ));
+    assert_eq!(app.state.discord_qr, Some(QrLink::Starting));
+    // "Not you? Start over": the code's linking starts again.
+    app.linking_qr(Progress::Code("https://discord.com/ra/three".into()));
+    app.linking_qr(Progress::Scanned {
+        name: "alice".into(),
+        avatar: String::new(),
+    });
+    assert!(matches!(
+        app.dispatch(Action::RestartDiscordQr).as_slice(),
+        [Effect::StopDiscordQr, Effect::LinkDiscord]
+    ));
+    app.linking_qr(Progress::Code("https://discord.com/ra/four".into()));
     // Discord wants a captcha: the browser opens its page, and the dialog
     // can open it again.
     let page = "http://127.0.0.1:9/captcha/1".to_owned();
     assert!(matches!(
-        app.linking(Progress::Captcha(page.clone())).as_slice(),
+        app.linking_qr(Progress::Captcha(page.clone())).as_slice(),
         [Effect::OpenPage(opened)] if *opened == page
     ));
-    assert_eq!(
-        app.state.discord_link,
-        Some(DiscordLink::Captcha(page.clone()))
-    );
+    assert_eq!(app.state.discord_qr, Some(QrLink::Captcha(page.clone())));
     assert!(matches!(
         app.dispatch(Action::OpenDiscordCaptcha).as_slice(),
         [Effect::OpenPage(opened)] if *opened == page
     ));
     assert!(matches!(
-        app.linking(Progress::Linked).as_slice(),
+        app.linking_qr(Progress::Linked).as_slice(),
         [Effect::Backend(Command::Discord(DiscordCommand::Start))]
     ));
+    assert_eq!(app.state.discord_qr, None);
     assert_eq!(app.state.discord_link, None);
     assert!(app.state.discord_linked);
     assert!(
@@ -146,20 +179,38 @@ fn links_discord_by_qr_code_and_unlinks_it() {
     assert_eq!(app.state.discord_user, None);
     assert!(app.state.discord_friends.is_empty());
 
-    // Stopping linking ignores what the stopped linking says next.
+    // A code's task that ended without a word leaves Try again, and a
+    // form's that ended waiting does too; one that said its end doesn't.
+    app.dispatch(Action::LinkDiscord);
+    app.dispatch(Action::DiscordLinkEnded { qr: true });
+    assert_eq!(
+        app.state.discord_qr,
+        Some(QrLink::Failed(crate::application::LINK_BROKE.into()))
+    );
+    app.dispatch(Action::StopDiscordQr);
+    app.state.discord_link = Some(DiscordLink::Checking);
+    app.dispatch(Action::DiscordLinkEnded { qr: false });
+    assert_eq!(
+        app.state.discord_link,
+        Some(DiscordLink::Failed(crate::application::LINK_BROKE.into()))
+    );
+    app.dispatch(Action::DiscordLinkEnded { qr: false });
+    app.state.discord_link = None;
+
+    // Stopping the code ignores what its stopped linking says next.
     app.dispatch(Action::LinkDiscord);
     assert!(matches!(
-        app.dispatch(Action::CancelDiscordLink).as_slice(),
-        [Effect::StopDiscordLink]
+        app.dispatch(Action::StopDiscordQr).as_slice(),
+        [Effect::StopDiscordQr]
     ));
-    assert!(app.linking(Progress::Linked).is_empty());
+    assert!(app.linking_qr(Progress::Linked).is_empty());
     assert!(!app.state.discord_linked);
 
     // Without a session, as in a build without Matrix, linking signs in.
     let mut app = Application::default();
     app.dispatch(Action::LinkDiscord);
     assert!(matches!(
-        app.linking(Progress::Linked).as_slice(),
+        app.linking_qr(Progress::Linked).as_slice(),
         [Effect::Start(chat::Start::Restore)]
     ));
     assert!(app.state.busy);

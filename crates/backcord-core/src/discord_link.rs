@@ -29,8 +29,15 @@ use crate::{
 pub enum Progress {
     /// The code to show, as the address it carries.
     Code(String),
-    /// Someone scanned it, by their username, and confirms on their phone.
-    Scanned(String),
+    /// Someone scanned it, by their username and avatar, and confirms on
+    /// their phone.
+    Scanned {
+        name: String,
+        avatar: String,
+    },
+    /// The person said no on their phone, after scanning: Discord's
+    /// client shows a new code.
+    Cancelled,
     /// Discord wants a captcha solved, on the page at this address.
     Captcha(String),
     /// Discord wants a two-factor code first: the ticket to send it with,
@@ -44,6 +51,10 @@ pub enum Progress {
         /// texted.
         sms: bool,
         texted: Option<String>,
+        /// The account has an authenticator app's codes.
+        totp: bool,
+        /// The sign-in, as Discord named it, sent back with the code.
+        instance: Option<String>,
     },
     /// The account is disabled, or scheduled for deletion; see
     /// [`crate::application::DiscordLink::Disabled`].
@@ -72,6 +83,9 @@ pub enum Progress {
     ResetTexted(Result<String, String>),
     /// The account is linked and its login saved.
     Linked,
+    /// Discord wants the account's password changed: said before
+    /// [`Progress::Linked`].
+    PasswordOutdated,
     /// The code expired before anyone confirmed it.
     Expired,
     Failed(String),
@@ -116,7 +130,7 @@ pub fn start_saved(
     };
     let task = runtime.spawn(async move {
         match token::saved_login(&id) {
-            Ok(login) => with_token(login, report).await,
+            Ok(login) => checked_login(login, SAVED_LOGGED_OUT, report).await,
             Err(error) => report(Progress::Failed(error.to_string())),
         }
     });
@@ -250,20 +264,43 @@ async fn with_register(account: crate::application::NewAccount, progress: impl F
 /// `code` is the one Discord texted.
 pub fn start_mfa(
     runtime: &BackgroundRuntime,
-    ticket: String,
-    passkey: Option<String>,
+    step: MfaStep,
     code: Option<String>,
-    sms: bool,
-    texted: Option<String>,
 ) -> (BackgroundTask<()>, UnboundedReceiver<Progress>) {
     let (sender, progress) = mpsc::unbounded_channel();
     let report = move |step| {
         let _ = sender.send(step);
     };
-    (
-        runtime.spawn(with_mfa(ticket, passkey, code, (sms, texted), report)),
-        progress,
-    )
+    (runtime.spawn(with_mfa(step, code, report)), progress)
+}
+
+/// A sign-in's two-factor step, as [`Progress::Mfa`] gave it, to send a
+/// code or passkey on: the ticket, the passkey's request when the account
+/// has one, whether it can be texted and where it was, whether it has an
+/// authenticator app, and the sign-in's instance.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MfaStep {
+    pub ticket: String,
+    pub passkey: Option<String>,
+    pub sms: bool,
+    pub texted: Option<String>,
+    pub totp: bool,
+    pub instance: Option<String>,
+}
+
+impl MfaStep {
+    /// The step again, as it comes back to try once more.
+    fn again(self, error: Option<String>) -> Progress {
+        Progress::Mfa {
+            ticket: self.ticket,
+            passkey: self.passkey,
+            error,
+            sms: self.sms,
+            texted: self.texted,
+            totp: self.totp,
+            instance: self.instance,
+        }
+    }
 }
 
 /// Has Discord text the two-factor code for a sign-in's `ticket`, as its
@@ -271,15 +308,14 @@ pub fn start_mfa(
 /// went, partly hidden, or what went wrong.
 pub fn start_mfa_sms(
     runtime: &BackgroundRuntime,
-    ticket: String,
-    passkey: Option<String>,
+    step: MfaStep,
 ) -> (BackgroundTask<()>, UnboundedReceiver<Progress>) {
     let (sender, progress) = mpsc::unbounded_channel();
     let report = move |step| {
         let _ = sender.send(step);
     };
     let task = runtime.spawn(async move {
-        let texted = async { Api::anonymous()?.send_mfa_sms(&ticket).await }.await;
+        let texted = async { Api::anonymous()?.send_mfa_sms(&step.ticket).await }.await;
         let (texted, error) = match texted {
             Ok(phone) => (Some(phone), None),
             Err(error) => {
@@ -287,13 +323,14 @@ pub fn start_mfa_sms(
                 (None, Some(words(&error)))
             }
         };
-        report(Progress::Mfa {
-            ticket,
-            passkey,
-            error,
-            sms: true,
-            texted,
-        });
+        report(
+            MfaStep {
+                sms: true,
+                texted,
+                ..step
+            }
+            .again(error),
+        );
     });
     (task, progress)
 }
@@ -346,16 +383,24 @@ async fn with_password(
     .await;
     match sent {
         Ok(PasswordLogin::Token(token)) => with_token(token, &progress).await,
+        Ok(PasswordLogin::UpdatePassword(token)) => {
+            progress(Progress::PasswordOutdated);
+            with_token(token, &progress).await;
+        }
         Ok(PasswordLogin::Mfa {
             ticket,
             webauthn,
             sms,
+            totp,
+            instance,
         }) => progress(Progress::Mfa {
             ticket,
             passkey: webauthn,
             error: None,
             sms,
             texted: None,
+            totp,
+            instance,
         }),
         Err(error) if error.downcast_ref::<AccountDisabled>().is_some() => {
             let scheduled = error
@@ -385,13 +430,15 @@ async fn with_password(
         Err(error) => {
             tracing::warn!(error = format!("{error:#}"), "could not sign in to Discord");
             let words = error.to_string();
-            progress(Progress::Failed(
-                if words.contains("or password is invalid") {
-                    crate::application::INVALID_LOGIN.to_owned()
-                } else {
-                    words
-                },
-            ));
+            let invalid = error
+                .downcast_ref::<backcord_discord::api::InvalidLogin>()
+                .is_some()
+                || words.contains("or password is invalid");
+            progress(Progress::Failed(if invalid {
+                crate::application::INVALID_LOGIN.to_owned()
+            } else {
+                words
+            }));
         }
     }
 }
@@ -400,26 +447,22 @@ async fn with_password(
 /// passkey's request and sends that, then links the account. A code or
 /// passkey Discord refuses, or a cancelled passkey, leaves the ticket to
 /// try again with.
-async fn with_mfa(
-    ticket: String,
-    passkey: Option<String>,
-    code: Option<String>,
-    (sms, texted): (bool, Option<String>),
-    progress: impl Fn(Progress),
-) {
+async fn with_mfa(step: MfaStep, code: Option<String>, progress: impl Fn(Progress)) {
     let sent = async {
         let api = Api::anonymous()?;
+        let (ticket, instance) = (&step.ticket, step.instance.as_deref());
         match &code {
-            Some(code) if texted.is_some() => api.sms_login(&ticket, code).await,
-            Some(code) => api.mfa_login(&ticket, code).await,
+            Some(code) if step.texted.is_some() => api.sms_login(ticket, code, instance).await,
+            Some(code) => api.mfa_login(ticket, code, instance).await,
             None => {
-                let options = passkey
+                let options = step
+                    .passkey
                     .as_deref()
                     .context("Discord didn't offer a passkey for this sign-in.")?;
                 tracing::info!("asking Windows to sign the passkey's two-factor request");
                 let credential = webauthn::sign(options).await?;
                 tracing::info!("Windows signed it; sending it to Discord");
-                api.webauthn_login(&ticket, &credential).await
+                api.webauthn_login(ticket, &credential, instance).await
             }
         }
     }
@@ -429,17 +472,31 @@ async fn with_mfa(
         Err(error) if error.downcast_ref::<Suspended>().is_some() => {
             suspended(&error, &progress).await;
         }
+        // The ticket outlived the sign-in: no code works on it, so the
+        // sign-in begins again, as Discord's client sends it back to the
+        // form.
+        Err(error)
+            if backcord_discord::api::code(&error)
+                .is_some_and(|code| MFA_TICKET_GONE.contains(&code)) =>
+        {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                "the two-factor ticket expired"
+            );
+            progress(Progress::Failed(SESSION_EXPIRED.to_owned()));
+        }
         // A texted code refused leaves the step on the texted code, so
         // another try goes the same way.
-        Err(error) => progress(Progress::Mfa {
-            ticket,
-            passkey,
-            error: Some(error.to_string()),
-            sms,
-            texted,
-        }),
+        Err(error) => progress(step.again(Some(error.to_string()))),
     }
 }
+
+/// Discord's codes for a two-factor ticket it no longer knows: "Invalid
+/// two-factor auth ticket" and an expired two-factor session.
+const MFA_TICKET_GONE: [u64; 2] = [60006, 60009];
+
+/// What a sign-in that outlived its ticket says, back on the form.
+pub const SESSION_EXPIRED: &str = "Your login session expired. Log in again.";
 
 /// Signs in with a passkey alone: Discord starts it with a request that
 /// names no key, Windows signs it with one of the person's, and Discord
@@ -857,6 +914,13 @@ async fn with_forgot(api: &Api, login: String, progress: impl Fn(Progress)) {
         {
             link(LinkIntent::Reset, Some(phone_number(&login)))
         }
+        // A phone number whose account can't reset by text, as Discord
+        // says it (70009): its email can.
+        Err(error) if backcord_discord::api::code(&error) == Some(PHONE_RESET_INELIGIBLE) => {
+            Progress::Recover(Recover::Forgot {
+                error: Some(PHONE_RESET_REFUSED.into()),
+            })
+        }
         Err(error) => {
             tracing::warn!(
                 error = format!("{error:#}"),
@@ -868,6 +932,12 @@ async fn with_forgot(api: &Api, login: String, progress: impl Fn(Progress)) {
         }
     });
 }
+
+/// Discord's code for an account that can't reset its password by a text
+/// to its phone.
+const PHONE_RESET_INELIGIBLE: u64 = 70009;
+pub const PHONE_RESET_REFUSED: &str =
+    "This account can't reset its password by phone. Use its email address instead.";
 
 /// Takes the link or code the person pasted: what it's for decides what
 /// goes to Discord.
@@ -941,6 +1011,21 @@ async fn with_link(
 
 /// Links the account a pasted token belongs to, once Discord accepts it.
 async fn with_token(token: String, progress: impl Fn(Progress)) {
+    checked_login(token, TOKEN_REFUSED, progress).await;
+}
+
+/// What a pasted token Discord refuses says.
+const TOKEN_REFUSED: &str = "Discord didn't accept that token.";
+
+/// What a saved account whose login Discord no longer takes says: it was
+/// logged out, from another device or by Discord, as Discord's client
+/// tells it.
+pub const SAVED_LOGGED_OUT: &str =
+    "This account was logged out. Log in again with its email or phone number and password.";
+
+/// Checks a login with Discord and links it; one Discord refuses says
+/// `refused`.
+async fn checked_login(token: String, refused: &str, progress: impl Fn(Progress)) {
     let token = match token::clean(&token) {
         Ok(token) => token,
         Err(error) => return progress(Progress::Failed(error.to_string())),
@@ -956,14 +1041,14 @@ async fn with_token(token: String, progress: impl Fn(Progress)) {
         token::store(&token)
     };
     progress(match checked.await {
-        Ok(()) => Progress::Linked,
+        Ok(()) => {
+            Api::signed_in();
+            Progress::Linked
+        }
         Err(error) => match error.downcast_ref::<Refused>() {
             Some(Refused(status)) if status.as_u16() == 401 => {
-                tracing::warn!(
-                    error = format!("{error:#}"),
-                    "Discord refused the pasted token"
-                );
-                Progress::Failed("Discord didn't accept that token.".into())
+                tracing::warn!(error = format!("{error:#}"), "Discord refused the login");
+                Progress::Failed(refused.to_owned())
             }
             _ => {
                 tracing::warn!(
@@ -981,21 +1066,24 @@ async fn run(progress: impl Fn(Progress)) {
     let linked = remote_auth::link(|step| {
         progress(match step {
             Step::Code(address) => Progress::Code(address),
-            Step::Scanned { name, .. } => Progress::Scanned(name),
+            Step::Scanned { name, avatar } => Progress::Scanned { name, avatar },
             Step::Captcha(page) => Progress::Captcha(page),
         });
     })
     .await;
     progress(match linked.and_then(|login| token::store(&login)) {
-        Ok(()) => Progress::Linked,
+        Ok(()) => {
+            Api::signed_in();
+            Progress::Linked
+        }
         Err(error) => match error.downcast_ref::<Stopped>() {
             Some(Stopped::Expired) => {
                 tracing::warn!("the QR code to link Discord expired or was dropped");
                 Progress::Expired
             }
-            Some(stopped) => {
-                tracing::warn!(%stopped, "linking Discord by QR code stopped");
-                Progress::Failed(stopped.to_string())
+            Some(Stopped::Cancelled) => {
+                tracing::info!("linking Discord by QR code was cancelled on the phone");
+                Progress::Cancelled
             }
             None => {
                 tracing::warn!(error = format!("{error:#}"), "could not link Discord");

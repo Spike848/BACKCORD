@@ -166,6 +166,9 @@ pub struct User {
     pub id: String,
     pub username: String,
     pub global_name: Option<String>,
+    /// The avatar's hash, none for the default one.
+    #[serde(default)]
+    pub avatar: Option<String>,
 }
 
 /// A file uploaded to Discord's storage, ready to attach to a message.
@@ -240,6 +243,10 @@ pub fn upload_limit(premium_type: u8, premium_tier: Option<u8>) -> u64 {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PasswordLogin {
     Token(String),
+    /// Signed in, and Discord wants the password changed before the
+    /// account goes on (`required_actions`' `update_password`, for a
+    /// password found in a breach), as Discord's client asks next.
+    UpdatePassword(String),
     /// Discord wants a second factor: the ticket, and the options of a
     /// passkey's request when the account has one (see [`crate::webauthn`]).
     Mfa {
@@ -248,8 +255,23 @@ pub enum PasswordLogin {
         /// The account can get its code by text message too, as Discord's
         /// "Receive auth code via SMS" offers ([`Api::send_mfa_sms`]).
         sms: bool,
+        /// The account has an authenticator app's codes; without, only
+        /// its backup codes, a text or a passkey sign it in.
+        totp: bool,
+        /// This sign-in, as Discord named it: it goes back with the code,
+        /// as Discord's client sends it.
+        instance: Option<String>,
     },
 }
+
+/// The fingerprint the sign-in under way goes with, and when it was had:
+/// see [`Api::fingerprint`].
+static SIGN_IN_FINGERPRINT: std::sync::Mutex<Option<(String, std::time::Instant)>> =
+    std::sync::Mutex::new(None);
+
+/// How long a sign-in keeps its fingerprint: one left this long is begun
+/// again with a new one.
+const FINGERPRINT_KEPT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 /// A passwordless sign-in Discord started (`POST /auth/passwordless/start`):
 /// the ticket that finishes it and the passkey's request, as Discord's
@@ -436,6 +458,19 @@ impl std::error::Error for Refused {}
 /// [`crate::limits::MAX_WAIT`]. [`slow_down`] finds it in an error's chain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SlowDown(pub std::time::Duration);
+
+/// Discord doesn't know the login and password a sign-in went with
+/// (`INVALID_LOGIN`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidLogin;
+
+impl std::fmt::Display for InvalidLogin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Login or password is invalid.")
+    }
+}
+
+impl std::error::Error for InvalidLogin {}
 
 impl std::fmt::Display for SlowDown {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -823,13 +858,16 @@ impl Api {
         solved: Option<(&Captcha, &str)>,
     ) -> Result<String> {
         let body = json!({"ticket": ticket});
-        let mut request = self.request(Method::POST, "/users/@me/remote-auth/login");
+        let mut request = self
+            .sign_in(Method::POST, "/users/@me/remote-auth/login")
+            .await;
         if let Some((captcha, solution)) = solved {
             for (name, value) in captcha.headers(solution) {
                 request = request.header(name, value);
             }
         }
-        let answer = self.json(with_json(request, &body)).await?;
+        // Once: a captcha's solution isn't sent again.
+        let answer = self.json_once(with_json(request, &body)).await?;
         answer["encrypted_token"]
             .as_str()
             .map(str::to_owned)
@@ -856,19 +894,22 @@ impl Api {
             "login_source": null,
             "gift_code_sku_id": null,
         });
-        let fingerprint = self.fingerprint().await;
-        let mut request = self.request(Method::POST, "/auth/login");
-        if let Some(fingerprint) = fingerprint {
-            request = request.header("X-Fingerprint", fingerprint);
-        }
+        let mut request = self.sign_in(Method::POST, "/auth/login").await;
         if let Some((captcha, solution)) = solved {
             for (name, value) in captcha.headers(solution) {
                 request = request.header(name, value);
             }
         }
-        let answer = self.json(with_json(request, &body)).await?;
+        let answer = self.json_once(with_json(request, &body)).await?;
         if let Some(token) = answer["token"].as_str().filter(|token| !token.is_empty()) {
-            return Ok(PasswordLogin::Token(token.to_owned()));
+            let outdated = answer["required_actions"]
+                .as_array()
+                .is_some_and(|actions| actions.iter().any(|action| action == "update_password"));
+            return Ok(if outdated {
+                PasswordLogin::UpdatePassword(token.to_owned())
+            } else {
+                PasswordLogin::Token(token.to_owned())
+            });
         }
         if let Some(fields) = answer.as_object() {
             let shape: Vec<String> = fields
@@ -893,6 +934,13 @@ impl Api {
                     .filter(|options| !options.is_empty())
                     .map(str::to_owned),
                 sms: answer["sms"].as_bool() == Some(true),
+                // An answer that doesn't say has the app's codes, as before
+                // Discord said.
+                totp: answer["totp"].as_bool() != Some(false),
+                instance: answer["login_instance_id"]
+                    .as_str()
+                    .filter(|instance| !instance.is_empty())
+                    .map(str::to_owned),
             }),
             _ => bail!("Discord didn't hand over the login."),
         }
@@ -973,53 +1021,136 @@ impl Api {
     /// Finishes a sign-in that wanted a two-factor code: the six digits of
     /// the authenticator app, or one of the backup codes. The login comes
     /// back.
-    pub async fn mfa_login(&self, ticket: &str, code: &str) -> Result<String> {
-        let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+    /// `instance` is the sign-in's, as [`PasswordLogin::Mfa`] gave it. A
+    /// backup code goes without the dash Discord shows it with.
+    pub async fn mfa_login(
+        &self,
+        ticket: &str,
+        code: &str,
+        instance: Option<&str>,
+    ) -> Result<String> {
+        let code: String = code
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '-')
+            .collect();
         let kind = if code.len() == 6 && code.chars().all(|c| c.is_ascii_digit()) {
             "totp"
         } else {
             "backup"
         };
-        self.mfa_login_as(kind, ticket, &code).await
+        let code = if kind == "backup" {
+            code.to_ascii_lowercase()
+        } else {
+            code
+        };
+        self.mfa_login_as(kind, ticket, &code, instance).await
     }
 
     /// Finishes a sign-in that wanted a two-factor code with the one
     /// Discord texted for its ticket ([`Api::send_mfa_sms`]): `POST
     /// /auth/mfa/sms`. The login comes back.
-    pub async fn sms_login(&self, ticket: &str, code: &str) -> Result<String> {
-        let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
-        self.mfa_login_as("sms", ticket, &code).await
+    pub async fn sms_login(
+        &self,
+        ticket: &str,
+        code: &str,
+        instance: Option<&str>,
+    ) -> Result<String> {
+        let code: String = code
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '-')
+            .collect();
+        self.mfa_login_as("sms", ticket, &code, instance).await
     }
 
     /// Finishes a sign-in that wanted a second factor with a passkey, as
     /// Discord's web client does: `POST /auth/mfa/webauthn` with the
     /// credential's JSON as the code ([`crate::webauthn::sign`]). The login
     /// comes back.
-    pub async fn webauthn_login(&self, ticket: &str, credential: &str) -> Result<String> {
-        self.mfa_login_as("webauthn", ticket, credential).await
+    pub async fn webauthn_login(
+        &self,
+        ticket: &str,
+        credential: &str,
+        instance: Option<&str>,
+    ) -> Result<String> {
+        self.mfa_login_as("webauthn", ticket, credential, instance)
+            .await
     }
 
     /// `POST /auth/mfa/{kind}` with the ticket and the code.
-    async fn mfa_login_as(&self, kind: &str, ticket: &str, code: &str) -> Result<String> {
-        let body = json!({
+    async fn mfa_login_as(
+        &self,
+        kind: &str,
+        ticket: &str,
+        code: &str,
+        instance: Option<&str>,
+    ) -> Result<String> {
+        let mut body = json!({
             "code": code,
             "ticket": ticket,
             "login_source": null,
             "gift_code_sku_id": null,
         });
-        let request = self.request(Method::POST, &format!("/auth/mfa/{kind}"));
-        let answer = self.json(with_json(request, &body)).await?;
+        if let Some(instance) = instance {
+            body["login_instance_id"] = json!(instance);
+        }
+        let request = self
+            .sign_in(Method::POST, &format!("/auth/mfa/{kind}"))
+            .await;
+        let answer = self.json_once(with_json(request, &body)).await?;
         login_token(&answer)
     }
 
     /// The fingerprint the web client fetches before it signs in and sends
     /// along (`X-Fingerprint`); a sign-in without one can be refused as
-    /// invalid.
+    /// invalid. One sign-in keeps one, from its first request to its
+    /// login, as Discord asks: a captcha's solution, a second factor and a
+    /// confirmed location go with the fingerprint the sign-in began with.
     async fn fingerprint(&self) -> Option<String> {
-        self.json(self.request(Method::GET, "/experiments"))
+        // Kept while the sign-in goes on: each use keeps it longer.
+        if let Some((print, used)) = SIGN_IN_FINGERPRINT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_mut()
+            .filter(|(_, used)| used.elapsed() < FINGERPRINT_KEPT)
+        {
+            *used = std::time::Instant::now();
+            return Some(print.clone());
+        }
+        let print = self
+            .json(self.request(Method::GET, "/experiments"))
             .await
             .ok()
-            .and_then(|answer| answer["fingerprint"].as_str().map(str::to_owned))
+            .and_then(|answer| answer["fingerprint"].as_str().map(str::to_owned))?;
+        *SIGN_IN_FINGERPRINT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some((print.clone(), std::time::Instant::now()));
+        Some(print)
+    }
+
+    /// The sign-in that went on ended with a login: the next one takes a
+    /// new fingerprint, as Discord's client makes one per sign-in.
+    pub fn signed_in() {
+        *SIGN_IN_FINGERPRINT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+
+    /// A request on the way to a login: with no account's token, it goes
+    /// with the sign-in's fingerprint (`X-Fingerprint`), as Discord's
+    /// client sends it until it's signed in.
+    async fn sign_in(&self, method: Method, path: &str) -> RequestBuilder {
+        let anonymous = self.token().is_empty();
+        let fingerprint = if anonymous {
+            self.fingerprint().await
+        } else {
+            None
+        };
+        let request = self.request(method, path);
+        match fingerprint {
+            Some(print) => request.header("X-Fingerprint", print),
+            None => request,
+        }
     }
 
     /// Starts signing in with a passkey alone, as the login page's "Sign in
@@ -1091,7 +1222,7 @@ impl Api {
     pub async fn authorize_ip(&self, token: &str) -> Result<()> {
         let body = json!({"token": token});
         self.empty(with_json(
-            self.request(Method::POST, "/auth/authorize-ip"),
+            self.sign_in(Method::POST, "/auth/authorize-ip").await,
             &body,
         ))
         .await
@@ -1101,7 +1232,8 @@ impl Api {
     pub async fn resend_phone_code(&self, phone: &str) -> Result<()> {
         let body = json!({"phone": phone});
         self.empty(with_json(
-            self.request(Method::POST, "/phone-verifications/resend"),
+            self.sign_in(Method::POST, "/phone-verifications/resend")
+                .await,
             &body,
         ))
         .await
@@ -1115,7 +1247,7 @@ impl Api {
         login: &str,
         solved: Option<(&Captcha, &str)>,
     ) -> Result<Forgot> {
-        let mut request = self.request(Method::POST, "/auth/forgot");
+        let mut request = self.sign_in(Method::POST, "/auth/forgot").await;
         if let Some((captcha, solution)) = solved {
             for (name, value) in captcha.headers(solution) {
                 request = request.header(name, value);
@@ -1154,13 +1286,13 @@ impl Api {
             body["method"] = json!(method.name());
             body["code"] = json!(code);
         }
-        let mut request = self.request(Method::POST, "/auth/reset");
+        let mut request = self.sign_in(Method::POST, "/auth/reset").await;
         if let Some((captcha, solution)) = solved {
             for (name, value) in captcha.headers(solution) {
                 request = request.header(name, value);
             }
         }
-        let answer = self.json(with_json(request, &body)).await?;
+        let answer = self.json_once(with_json(request, &body)).await?;
         if let Some(token) = answer["token"].as_str().filter(|token| !token.is_empty()) {
             return Ok(Reset::Token(token.to_owned()));
         }
@@ -1175,7 +1307,7 @@ impl Api {
         let body = json!({"ticket": token});
         let answer = self
             .json(with_json(
-                self.request(Method::POST, "/auth/one-time-login"),
+                self.sign_in(Method::POST, "/auth/one-time-login").await,
                 &body,
             ))
             .await?;
@@ -3741,7 +3873,7 @@ impl Api {
         let body = json!({"ticket": ticket});
         let answer = self
             .json(with_json(
-                self.request(Method::POST, "/auth/mfa/sms/send"),
+                self.sign_in(Method::POST, "/auth/mfa/sms/send").await,
                 &body,
             ))
             .await?;
@@ -5235,6 +5367,17 @@ impl Api {
             .context("the download stopped")
     }
 
+    /// [`Self::json`], never sent again after a 429: a sign-in's request
+    /// may carry a captcha's solution, which Discord takes once, so the
+    /// person hears how long to wait instead.
+    async fn json_once(&self, request: RequestBuilder) -> Result<Value> {
+        let response = self.send_request(request, false).await?;
+        let body = noted_bytes(response)
+            .await
+            .context("could not read Discord's answer")?;
+        serde_json::from_slice(&body).context("could not understand Discord's answer")
+    }
+
     pub(crate) async fn json(&self, request: RequestBuilder) -> Result<Value> {
         let response = self.execute(request).await?;
         let body = noted_bytes(response)
@@ -5540,17 +5683,6 @@ fn refusal(status: StatusCode, body: &Value) -> anyhow::Error {
     // Discord's own words go in the error's chain, for logs: `{:#}` shows them.
     // The status stays at its root, for callers to tell refusals apart.
     let detail = anyhow::Error::new(Refused(status));
-    // How long a 429 asks to wait, for a caller that waits it out.
-    let detail = if status == StatusCode::TOO_MANY_REQUESTS {
-        let seconds = body["retry_after"].as_f64().unwrap_or(1.0);
-        detail.context(SlowDown(limits::sent_seconds(
-            seconds,
-            std::time::Duration::from_secs(1),
-            std::time::Duration::from_secs(24 * 3600),
-        )))
-    } else {
-        detail
-    };
     let detail = match (body["code"].as_u64(), body["message"].as_str()) {
         (Some(code), Some(message)) => detail.context(DiscordError {
             code,
@@ -5558,6 +5690,26 @@ fn refusal(status: StatusCode, body: &Value) -> anyhow::Error {
         }),
         _ => detail,
     };
+    // How long a 429 asks to wait, for a caller that waits it out: on top,
+    // as it says more to a person than a rate limit's code.
+    if status == StatusCode::TOO_MANY_REQUESTS {
+        let seconds = body["retry_after"].as_f64().unwrap_or(1.0);
+        return detail.context(SlowDown(limits::sent_seconds(
+            seconds,
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(24 * 3600),
+        )));
+    }
+    // A login or password Discord doesn't know, by its form error's code,
+    // whatever language its words are in.
+    let invalid = ["login", "password"].iter().any(|field| {
+        body["errors"][field]["_errors"]
+            .as_array()
+            .is_some_and(|errors| errors.iter().any(|error| error["code"] == "INVALID_LOGIN"))
+    });
+    if invalid {
+        return detail.context(InvalidLogin);
+    }
     // A suspended account's sign-in answers with the token for its appeal.
     if status == StatusCode::FORBIDDEN
         && let Some(token) = body["suspended_user_token"].as_str()

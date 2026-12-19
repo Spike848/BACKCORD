@@ -419,9 +419,22 @@ Link by QR code, the method mautrix-discord uses. BACKCORD shows a code from
 Discord's remote login service, and the person scans it with the Discord phone
 app. A build with
 Matrix links from Settings, under Discord; one without Matrix links on its
-sign-in screen, and signing out there unlinks. Either way, BACKCORD first says
+sign-in screen, and signing out there unlinks. In Settings, BACKCORD first says
 that Discord doesn't allow third-party clients, so linking puts the account at
-risk, and shows the code only when asked.
+risk, and shows the code only when asked. The sign-in card of a build without
+Matrix starts its code as it opens, as Discord's login page does
+(`signin::wants_code`), and drops it once the account is in.
+
+The code goes beside the form, as on Discord's page: its linking is
+`AppState::discord_qr` (`QrLink`), with a task slot of its own in the window's
+client (`Message::LinkingQr`), so a password typed, a failed sign-in, the
+register form or a recovery screen doesn't stop it, and a code scanned while
+a password's sign-in waits wins and stops the other. Who scanned shows by
+picture and name, with "Not you? Start over" (`Action::RestartDiscordQr`) for a
+new code; one cancelled on the phone gets a new code too. A username's check on
+the register form has its slot as well. A task that ends without its result
+(`Message::LinkingEnded`) leaves "Something went wrong. Try again." rather than
+a card that waits for ever.
 
 ## Sign-in and account recovery
 
@@ -435,13 +448,35 @@ answer is a phase of `DiscordLink`; the person answers with
   Discord's page does, beside both fields: "Email or Phone Number - Login or
   password is invalid." in red (`application::INVALID_LOGIN`), not in a line
   under the form.
+- **Empty fields.** Log In always answers: a field left empty says "This
+  field is required" in red, as Discord's, and takes the keys; so does an
+  empty two-factor code. The password stays typed until the account is in,
+  so a sign-in that failed on the way goes again without typing it; signing
+  in lets go of it, the register form, the code and the recovery screens'.
+  Forgot your password? starts with the email or phone number typed.
 - **Two-factor step.** An account with two-factor authentication answers
-  `{"mfa": true, "ticket": ...}` with the methods it offers; the step takes
-  the authenticator's or a backup code, the account's passkey, and, when
-  `sms` is true, a texted code: "Receive auth code via SMS" sends
-  `POST /auth/mfa/sms/send` with the ticket (it answers the partly hidden
-  number, which the step then names, with "Send the code again"), and the
-  code goes to `POST /auth/mfa/sms` (`Api::sms_login`).
+  `{"mfa": true, "ticket": ...}` with the methods it offers (`totp`, `sms`,
+  `webauthn`) and `login_instance_id`, which goes back with the code, as
+  Discord's client sends it; the step takes the authenticator's or a backup
+  code (spaces and dashes dropped, `abcd-1234` as `abcd1234`), the account's
+  passkey, and, when `sms` is true, a texted code: "Receive auth code via SMS"
+  sends `POST /auth/mfa/sms/send` with the ticket (it answers the partly
+  hidden number, which the step then names, with "Send the code again"), and
+  the code goes to `POST /auth/mfa/sms` (`Api::sms_login`). After a text,
+  "Use your authenticator app or a backup code" goes back to the others
+  (`Action::LinkDiscordMfaApp`); an account without an authenticator asks
+  for a backup code. A ticket Discord no longer takes (60006, 60009) ends the
+  step with "Your login session expired. Log in again.", the form back.
+- **One fingerprint.** The sign-in's requests (`/auth/login`, the two-factor
+  step, `authorize-ip`, the phone's code, Forgot, the reset, one-time login)
+  carry one `X-Fingerprint` from `/experiments`, kept 30 minutes and dropped
+  once signed in (`Api::sign_in`, `Api::signed_in`), as Discord's client
+  keeps one for the session. Requests that may carry a solved captcha go once
+  (`json_once`): a 429 isn't sent again with a captcha already used.
+- **Password to change.** A sign-in that answers `required_actions` with
+  `update_password` (a password found in a breach) signs in, and the banner
+  asks for a new password with Change Password, until it's changed
+  (`REQUIRED_PASSWORD`).
 - **Disabled or deleted account.** `POST /auth/login` refused with code
   20013 (disabled by its owner) or 20011 (scheduled for deletion;
   `AccountDisabled`): the screen says so, as Discord's does, with
@@ -462,7 +497,8 @@ answer is a phase of `DiscordLink`; the person answers with
   phone number, code 70007, a texted code): `POST /auth/reset` with the token
   and the new password (8 to 72 characters) gives the login, and BACKCORD
   signs in with it, as Discord's client does. Discord's captcha shows as in
-  the sign-in, for the reset too.
+  the sign-in, for the reset too. A phone number whose account can't reset by
+  text (70009) says to use the email address.
 - **Reset with two-factor authentication.** For such an account
   `POST /auth/reset` answers `{"mfa": true, "ticket": ...}` with the
   methods it offers (`totp`, `sms`, `backup`, and `webauthn`'s options;
@@ -528,16 +564,20 @@ Discord's web origin) works as Discord's own login page does,
 2. Discord sends a nonce encrypted to it (RSA-OAEP with SHA-256), and BACKCORD
    answers with the SHA-256 of the nonce, base64url, which proves it holds the
    key.
-3. Discord sends a fingerprint, and the code carries
-   `https://discord.com/ra/{fingerprint}`.
+3. Discord sends a fingerprint, the base64url SHA-256 of the key it was
+   handed, which BACKCORD checks before it shows the code carrying
+   `https://discord.com/ra/{fingerprint}`; one for another key ends the code.
 4. Scanning it sends who scanned (`id:discriminator:avatar:username`, encrypted
    to the key), and BACKCORD shows "Confirm on your phone".
 5. Confirming sends a ticket, which `POST /users/@me/remote-auth/login` trades
    for the login, encrypted to the key again.
 
 The gateway closes the connection when the QR session times out, and BACKCORD
-connects again for a new code while the code is on screen. Saying no on
-the phone stops linking, with "Try again". The key lives only in memory for the
+connects again for a new code while the code is on screen. `hello`'s
+`timeout_ms` (about five minutes) is kept too: past it, with ten seconds to
+spare, the code is over even if no close came, and a heartbeat not answered
+(`heartbeat_ack`) by the next one ends a connection that dropped without a
+word. Saying no on the phone shows a new code. The key lives only in memory for the
 one attempt. The `rsa` crate carries the Marvin timing advisory
 (RUSTSEC-2023-0071), which needs an attacker to time many decryptions; BACKCORD
 decrypts three messages from Discord per attempt. Linking connects Discord at

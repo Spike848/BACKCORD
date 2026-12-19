@@ -34,9 +34,13 @@ pub struct Client {
     /// Linking a Discord account, while it runs: dropping it stops it. Its
     /// progress goes to the window once ([`Client::take_linking`]); a stop
     /// is noted for the window to let go of its listener.
-    linking: Option<BackgroundTask<()>>,
-    link_progress: Option<UnboundedReceiver<Progress>>,
-    link_stopped: bool,
+    linking: Linking,
+    /// Linking by QR code, beside the sign-in form's: its progress goes
+    /// to [`Client::linking_qr`].
+    qr: Linking,
+    /// A username's check while registering, beside the form's sending:
+    /// its answer goes to [`Client::linking`] too.
+    username_check: Linking,
     /// Sounds the core asked for, for the window to play; new messages to
     /// tell of; a picture to put on the clipboard.
     sounds: Vec<backcord_core::sounds::Sound>,
@@ -61,6 +65,36 @@ pub struct Client {
     pub sent: Vec<backcord_core::chat::Command>,
 }
 
+/// A linking task while it runs: dropping it stops it. Its progress goes
+/// to the window once; a stop is noted for the window to let go of its
+/// listener.
+#[derive(Default)]
+struct Linking {
+    task: Option<BackgroundTask<()>>,
+    progress: Option<UnboundedReceiver<Progress>>,
+    stopped: bool,
+    /// Counts the tasks started, so the end of one replaced since isn't
+    /// taken for the end of the one going.
+    generation: u64,
+}
+
+impl Linking {
+    /// A task started: it replaces the one going, stopped just before or
+    /// not; its listener takes the place of the last.
+    fn start(&mut self, (task, progress): (BackgroundTask<()>, UnboundedReceiver<Progress>)) {
+        self.task = Some(task);
+        self.progress = Some(progress);
+        self.stopped = false;
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    fn stop(&mut self) {
+        self.task = None;
+        self.progress = None;
+        self.stopped = true;
+    }
+}
+
 impl Client {
     pub fn new(runtime: Arc<BackgroundRuntime>, root: PathBuf) -> Self {
         let mut app = Application::default();
@@ -72,10 +106,10 @@ impl Client {
             backend: None,
             events: None,
             last_visible: None,
-            linking: None,
-            link_progress: None,
+            linking: Linking::default(),
+            qr: Linking::default(),
+            username_check: Linking::default(),
             started: false,
-            link_stopped: false,
             sounds: Vec::new(),
             alerts: Vec::new(),
             shown: None,
@@ -161,7 +195,29 @@ impl Client {
     /// Linking's progress, once linking has started; the window hands each
     /// step to [`Client::linking`].
     pub fn take_linking(&mut self) -> Option<UnboundedReceiver<Progress>> {
-        self.link_progress.take()
+        self.linking.progress.take()
+    }
+
+    /// Which task a linking's slot holds, the QR code's or the form's, for
+    /// the end of its listener to be told from an older one's.
+    pub fn link_generation(&self, qr: bool) -> u64 {
+        if qr {
+            self.qr.generation
+        } else {
+            self.linking.generation
+        }
+    }
+
+    /// The QR code's linking's progress, once it has started; the window
+    /// hands each step to [`Client::linking_qr`].
+    pub fn take_qr(&mut self) -> Option<UnboundedReceiver<Progress>> {
+        self.qr.progress.take()
+    }
+
+    /// A username check's answer, once one is asked; the window hands it
+    /// to [`Client::linking`].
+    pub fn take_username_check(&mut self) -> Option<UnboundedReceiver<Progress>> {
+        self.username_check.progress.take()
     }
 
     /// The sounds the core asked for since this was last asked.
@@ -192,7 +248,17 @@ impl Client {
 
     /// Whether linking stopped since this was last asked.
     pub fn link_stopped(&mut self) -> bool {
-        std::mem::take(&mut self.link_stopped)
+        std::mem::take(&mut self.linking.stopped)
+    }
+
+    /// Whether the QR code's linking stopped since this was last asked.
+    pub fn qr_stopped(&mut self) -> bool {
+        std::mem::take(&mut self.qr.stopped)
+    }
+
+    pub fn linking_qr(&mut self, step: Progress) {
+        let effects = self.app.linking_qr(step);
+        self.execute(effects);
     }
 
     pub fn linking(&mut self, step: Progress) {
@@ -238,7 +304,9 @@ impl Client {
                         self.app.backend_failed(&command);
                     }
                 }
-                Effect::LinkDiscord => self.link_discord(None),
+                Effect::LinkDiscord => self
+                    .qr
+                    .start(backcord_core::discord_link::start(&self.runtime, None)),
                 Effect::LinkDiscordToken(token) => self.link_discord(Some(token)),
                 Effect::LinkDiscordPassword {
                     login,
@@ -259,10 +327,8 @@ impl Client {
                     ));
                 }
                 Effect::CheckUsername(name) => {
-                    self.start_linking(backcord_core::discord_link::start_username(
-                        &self.runtime,
-                        name,
-                    ));
+                    let check = backcord_core::discord_link::start_username(&self.runtime, name);
+                    self.username_check.start(check);
                 }
                 Effect::LinkDiscordMfa {
                     ticket,
@@ -270,21 +336,40 @@ impl Client {
                     code,
                     sms,
                     texted,
+                    totp,
+                    instance,
                 } => {
-                    self.start_linking(backcord_core::discord_link::start_mfa(
-                        &self.runtime,
+                    let step = backcord_core::discord_link::MfaStep {
                         ticket,
                         passkey,
-                        code,
                         sms,
                         texted,
+                        totp,
+                        instance,
+                    };
+                    self.start_linking(backcord_core::discord_link::start_mfa(
+                        &self.runtime,
+                        step,
+                        code,
                     ));
                 }
-                Effect::LinkDiscordMfaSms { ticket, passkey } => {
-                    self.start_linking(backcord_core::discord_link::start_mfa_sms(
-                        &self.runtime,
+                Effect::LinkDiscordMfaSms {
+                    ticket,
+                    passkey,
+                    totp,
+                    instance,
+                } => {
+                    let step = backcord_core::discord_link::MfaStep {
                         ticket,
                         passkey,
+                        sms: true,
+                        texted: None,
+                        totp,
+                        instance,
+                    };
+                    self.start_linking(backcord_core::discord_link::start_mfa_sms(
+                        &self.runtime,
+                        step,
                     ));
                 }
                 Effect::LinkDiscordPasskey => {
@@ -303,11 +388,8 @@ impl Client {
                 Effect::ListSavedAccounts => {
                     self.app.state.saved_accounts = backcord_core::discord_link::saved_accounts();
                 }
-                Effect::StopDiscordLink => {
-                    self.linking = None;
-                    self.link_progress = None;
-                    self.link_stopped = true;
-                }
+                Effect::StopDiscordLink => self.linking.stop(),
+                Effect::StopDiscordQr => self.qr.stop(),
                 // Discord's captcha opens in a window of BACKCORD's where the
                 // desktop has a web view; other pages in the browser.
                 Effect::OpenPage(page) => {
@@ -345,12 +427,8 @@ impl Client {
 
     /// A linking started: it replaces the one going, and its steps come
     /// through [`Client::take_linking`].
-    fn start_linking(
-        &mut self,
-        (task, progress): (BackgroundTask<()>, UnboundedReceiver<Progress>),
-    ) {
-        self.linking = Some(task);
-        self.link_progress = Some(progress);
+    fn start_linking(&mut self, started: (BackgroundTask<()>, UnboundedReceiver<Progress>)) {
+        self.linking.start(started);
     }
 
     /// The rows from `first` to `last` of the open timeline are in view:
@@ -419,5 +497,38 @@ impl Client {
         if !urls.is_empty() {
             self.dispatch(Action::LoadPictures(urls));
         }
+    }
+}
+
+#[cfg(test)]
+mod linking_tests {
+    use super::*;
+
+    /// A task in a slot, from a runtime of the test's own.
+    fn task(runtime: &BackgroundRuntime) -> (BackgroundTask<()>, UnboundedReceiver<Progress>) {
+        let (_, progress) = tokio::sync::mpsc::unbounded_channel();
+        (runtime.spawn(async {}), progress)
+    }
+
+    /// "Not you? Start over" stops the code's task and starts another in
+    /// one go: the new one's listener isn't let go of as the stop is seen,
+    /// and the old one's end is told from the new one's.
+    #[test]
+    fn a_task_started_after_a_stop_keeps_its_listener() {
+        let runtime = BackgroundRuntime::new().expect("runtime");
+        let mut slot = Linking::default();
+        slot.start(task(&runtime));
+        let first = slot.generation;
+        assert!(slot.progress.take().is_some());
+        slot.stop();
+        slot.start(task(&runtime));
+        assert!(!slot.stopped, "the new task's listener stays");
+        assert!(slot.progress.is_some());
+        assert_ne!(
+            slot.generation, first,
+            "the old task's end is an older one's"
+        );
+        slot.stop();
+        assert!(slot.stopped && slot.progress.is_none() && slot.task.is_none());
     }
 }

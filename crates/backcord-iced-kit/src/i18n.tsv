@@ -2550,7 +2550,7 @@ this build can't start at sign-in	questa build non può avviarsi all'accesso
 Enter the 6-digit code from your authenticator app.	Inserisci il codice a 6 cifre della tua app di autenticazione.
 6-digit code	Codice a 6 cifre
 Enter the 6-digit code Discord sent to {}.	Inserisci il codice a 6 cifre che Discord ha inviato a {}.
-Enter one of your 8-digit backup codes. Each works only once.	Inserisci uno dei tuoi codici di backup a 8 cifre. Ognuno vale una sola volta.
+Enter one of your 8-character backup codes. Each works only once.	Inserisci uno dei tuoi codici di backup da 8 caratteri. Ognuno vale una sola volta.
 Maximum {} places at once.	Massimo {} destinazioni alla volta.
 The message you added will not be sent to slowmode channel: {}.	Il messaggio che hai aggiunto non verrà inviato al canale con modalità lenta: {}.
 The message you added will not be sent to slowmode channels: {}.	Il messaggio che hai aggiunto non verrà inviato ai canali con modalità lenta: {}.
@@ -10973,3 +10973,20 @@ of	di
 spoiler	spoiler
 Psst:	Psst:
 You can hold down shift when clicking delete message to bypass this confirmation entirely.	Puoi tenere premuto Maiusc quando fai clic su Elimina messaggio per saltare del tutto questa conferma.
+Not you? Start over	Non sei tu? Ricomincia
+Enter one of your 8-character backup codes.	Inserisci uno dei tuoi codici di backup da 8 caratteri.
+Use your authenticator app or a backup code	Usa l'app di autenticazione o un codice di backup
+This field is required	Questo campo è obbligatorio
+Your login session expired. Log in again.	La sessione di accesso è scaduta. Accedi di nuovo.
+This account was logged out. Log in again with its email or phone number and password.	Questo account è stato disconnesso. Accedi di nuovo con la sua email o numero di telefono e la password.
+Something went wrong. Try again.	Qualcosa è andato storto. Riprova.
+Backup codes can only be used one time each and are for emergency access to your account!	I codici di backup si possono usare una sola volta ciascuno e servono per l'accesso d'emergenza al tuo account!
+If you have access to any of your other methods, select ‘Verify with something else’ to go back.	Se hai accesso a uno degli altri metodi, seleziona ‘Verifica in un altro modo’ per tornare indietro.
+If you do not have access to any other methods, the button below will activate in {} seconds.	Se non hai accesso a nessun altro metodo, il pulsante qui sotto si attiverà tra {} secondi.
+If you do not have access to any other methods, use the other button below to proceed.	Se non hai accesso a nessun altro metodo, usa l'altro pulsante qui sotto per procedere.
+Discord needs you to change your password: it was found in a data breach elsewhere.	Discord ti chiede di cambiare la password: è stata trovata in una violazione di dati altrove.
+This account can't reset its password by phone. Use its email address instead.	Questo account non può reimpostare la password tramite telefono. Usa invece il suo indirizzo email.
+Couldn't switch accounts: BACKCORD couldn't keep this account's login to come back to.	Impossibile cambiare account: BACKCORD non è riuscito a conservare l'accesso di questo account per tornarci.
+Couldn't switch to that account. Log in to it again.	Impossibile passare a quell'account. Accedi di nuovo.
+Couldn't reach Discord to check this bot token. Try again.	Impossibile raggiungere Discord per verificare questo token del bot. Riprova.
+Start over	Ricomincia

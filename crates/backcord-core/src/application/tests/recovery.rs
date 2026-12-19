@@ -11,9 +11,10 @@ use crate::{
     discord_link::Progress,
 };
 
+/// The sign-in form's linking under way, as Log In starts it.
 fn linking() -> Application {
     let mut app = Application::default();
-    app.dispatch(Action::LinkDiscord);
+    app.state.discord_link = Some(DiscordLink::Checking);
     app
 }
 
@@ -499,10 +500,12 @@ fn a_passkey_signs_in_on_the_two_factor_step_or_with_no_password() {
         error: None,
         sms: false,
         texted: None,
+        totp: true,
+        instance: None,
     });
     assert!(matches!(
         app.dispatch(Action::LinkDiscordMfa("123456".into())).as_slice(),
-        [Effect::LinkDiscordMfa { ticket, passkey: Some(_), code: Some(code), sms: false, texted: None }]
+        [Effect::LinkDiscordMfa { ticket, passkey: Some(_), code: Some(code), sms: false, texted: None, .. }]
             if ticket == "login-ticket" && code == "123456"
     ));
     app.linking(Progress::Mfa {
@@ -511,6 +514,8 @@ fn a_passkey_signs_in_on_the_two_factor_step_or_with_no_password() {
         error: Some("No passkey was used".into()),
         sms: false,
         texted: None,
+        totp: true,
+        instance: None,
     });
     assert!(matches!(
         app.dispatch(Action::LinkDiscordPasskey).as_slice(),
@@ -524,6 +529,8 @@ fn a_passkey_signs_in_on_the_two_factor_step_or_with_no_password() {
         error: None,
         sms: false,
         texted: None,
+        totp: true,
+        instance: None,
     });
     assert!(app.dispatch(Action::LinkDiscordPasskey).is_empty());
     assert!(matches!(
@@ -546,6 +553,8 @@ fn the_two_factor_step_can_text_the_code() {
         error: None,
         sms: false,
         texted: None,
+        totp: true,
+        instance: None,
     });
     assert!(app.dispatch(Action::LinkDiscordMfaSms).is_empty());
     app.linking(Progress::Mfa {
@@ -554,10 +563,12 @@ fn the_two_factor_step_can_text_the_code() {
         error: None,
         sms: true,
         texted: None,
+        totp: true,
+        instance: None,
     });
     assert!(matches!(
         app.dispatch(Action::LinkDiscordMfaSms).as_slice(),
-        [Effect::LinkDiscordMfaSms { ticket, passkey: None }] if ticket == "login-ticket"
+        [Effect::LinkDiscordMfaSms { ticket, passkey: None, .. }] if ticket == "login-ticket"
     ));
     assert_eq!(app.state.discord_link, Some(DiscordLink::Checking));
     app.linking(Progress::Mfa {
@@ -566,11 +577,52 @@ fn the_two_factor_step_can_text_the_code() {
         error: None,
         sms: true,
         texted: Some("+*******4567".into()),
+        totp: true,
+        instance: None,
     });
     assert!(matches!(
         app.dispatch(Action::LinkDiscordMfa("135790".into())).as_slice(),
         [Effect::LinkDiscordMfa { code: Some(code), sms: true, texted: Some(phone), .. }]
             if code == "135790" && phone == "+*******4567"
+    ));
+    // Back to the app's or a backup code, after a text: that code is taken.
+    app.linking(Progress::Mfa {
+        ticket: "login-ticket".into(),
+        passkey: None,
+        error: Some("Invalid two-factor code".into()),
+        sms: true,
+        texted: Some("+*******4567".into()),
+        totp: true,
+        instance: Some("instance-1".into()),
+    });
+    assert!(app.dispatch(Action::LinkDiscordMfaApp).is_empty());
+    assert!(matches!(
+        &app.state.discord_link,
+        Some(DiscordLink::Mfa {
+            texted: None,
+            error: None,
+            ..
+        })
+    ));
+    assert!(matches!(
+        app.dispatch(Action::LinkDiscordMfa("abcd-1234".into())).as_slice(),
+        [Effect::LinkDiscordMfa { sms: true, texted: None, totp: true, instance: Some(instance), .. }]
+            if instance == "instance-1"
+    ));
+    // An empty code says the field is required, without asking Discord.
+    app.linking(Progress::Mfa {
+        ticket: "login-ticket".into(),
+        passkey: None,
+        error: None,
+        sms: false,
+        texted: None,
+        totp: true,
+        instance: None,
+    });
+    assert!(app.dispatch(Action::LinkDiscordMfa("  ".into())).is_empty());
+    assert!(matches!(
+        &app.state.discord_link,
+        Some(DiscordLink::Mfa { error: Some(error), .. }) if error == crate::application::FIELD_REQUIRED
     ));
 }
 
@@ -611,4 +663,25 @@ fn a_disabled_account_is_restored_by_signing_in_again() {
             if login == "deleted@example.com" && password == "password"
     ));
     assert_eq!(app.state.discord_link, Some(DiscordLink::Checking));
+}
+
+/// A sign-in whose password Discord wants changed asks for it once in,
+/// and not after one that failed.
+#[test]
+fn a_password_to_change_is_asked_for_once_signed_in() {
+    let mut app = linking();
+    app.linking(Progress::PasswordOutdated);
+    assert_eq!(
+        app.required_action(),
+        Some(crate::application::REQUIRED_PASSWORD)
+    );
+    app.linking(Progress::Failed("Discord didn't accept that token.".into()));
+    assert_eq!(app.required_action(), None);
+    let mut app = linking();
+    app.linking(Progress::PasswordOutdated);
+    app.linking(Progress::Linked);
+    assert_eq!(
+        app.required_action(),
+        Some(crate::application::REQUIRED_PASSWORD)
+    );
 }

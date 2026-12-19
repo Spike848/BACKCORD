@@ -237,14 +237,18 @@ pub fn notice_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message
 /// to the new terms; one it doesn't know opens Discord in the browser. It
 /// stays until Discord says it's done (USER_REQUIRED_ACTION_UPDATE).
 pub fn required_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
-    use backcord_core::application::REQUIRED_AGREEMENTS;
+    use backcord_core::application::{REQUIRED_AGREEMENTS, REQUIRED_PASSWORD};
     let required = ctx.app.required_action()?;
     let theme = ctx.look.theme;
     let tr = backcord_iced_kit::i18n::tr;
     let email = required.contains("EMAIL");
     let phone = required.contains("PHONE");
     let again = |part: &str| required.contains(&format!("REVERIFIED_{part}"));
+    let password = required == REQUIRED_PASSWORD;
     let words = match (email, phone) {
+        _ if password => tr(
+            "Discord needs you to change your password: it was found in a data breach elsewhere.",
+        ),
         _ if required == REQUIRED_AGREEMENTS => tr(
             "Discord updated its Terms of Service and Privacy Policy. Accept them to keep using Discord.",
         ),
@@ -308,7 +312,9 @@ pub fn required_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Messa
             Required::Phone,
         ));
     }
-    if required != REQUIRED_AGREEMENTS {
+    if password {
+        buttons.push(button("Change Password", Kind::Primary, Required::Password));
+    } else if required != REQUIRED_AGREEMENTS {
         buttons.push(button("Open Discord", Kind::Plain, Required::Browser));
     }
     Some(line(ctx, Icon::TriangleAlert, words.to_owned(), buttons))
@@ -323,6 +329,8 @@ pub enum Required {
     Phone,
     /// Agree to Discord's new terms.
     Agreements,
+    /// Change the password Discord wants changed: its dialog in My Account.
+    Password,
     /// Discord, in the browser, for an action BACKCORD can't take.
     Browser,
 }
@@ -342,6 +350,7 @@ pub fn required_action(app: &mut crate::app::App, required: Required) -> iced::T
         Required::Email if app.client.app.has_email() => AccountDialog::VerifyEmail,
         Required::Email => AccountDialog::Email,
         Required::Phone => AccountDialog::Phone,
+        Required::Password => AccountDialog::Password,
     };
     let opened = app.open_settings(crate::settings::Section::Account);
     app.client

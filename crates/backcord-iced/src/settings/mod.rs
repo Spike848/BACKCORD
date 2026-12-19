@@ -1649,6 +1649,9 @@ impl Closes for Settings {
         if cx.state().discord_link.is_some() {
             cx.dispatch(Action::CancelDiscordLink);
         }
+        if cx.state().discord_qr.is_some() {
+            cx.dispatch(Action::StopDiscordQr);
+        }
         // What was typed in an account's dialog goes with it.
         cx.dispatch(Action::Security(SecurityInput::Edit(None)));
         cx.dispatch(Action::Security(SecurityInput::AskLogOut(None)));

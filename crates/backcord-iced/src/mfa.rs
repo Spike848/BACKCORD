@@ -155,7 +155,7 @@ pub fn view<'a>(mfa: &'a Mfa, cx: Ctx<'a>) -> Option<Element<'a, Message>> {
         ),
         Some(MfaMethod::Backup) => (
             backcord_iced_kit::i18n::tr(
-                "Enter one of your 8-digit backup codes. Each works only once.",
+                "Enter one of your 8-character backup codes. Each works only once.",
             )
             .to_owned(),
             backcord_iced_kit::i18n::tr("Backup code"),
@@ -232,27 +232,34 @@ pub fn view<'a>(mfa: &'a Mfa, cx: Ctx<'a>) -> Option<Element<'a, Message>> {
                 .color(theme.text),
         );
         body = body.push(note(
-            "Backup codes can only be used one time each and are for emergency access to \
-             your account!"
-                .into(),
+            backcord_iced_kit::i18n::tr(
+                "Backup codes can only be used one time each and are for emergency access \
+                 to your account!",
+            )
+            .to_owned(),
         ));
         if choices.len() > 1 {
             body = body.push(note(
-                "If you have access to any of your other methods, select ‘Verify with \
-                 something else’ to go back."
-                    .into(),
+                backcord_iced_kit::i18n::tr(
+                    "If you have access to any of your other methods, select ‘Verify with \
+                     something else’ to go back.",
+                )
+                .to_owned(),
             ));
         }
         let left = mfa.wait.left;
         body = body.push(note(if left > 0 {
-            format!(
+            backcord_iced_kit::i18n::tf(
                 "If you do not have access to any other methods, the button below will \
-                 activate in {left} seconds."
+                 activate in {} seconds.",
+                &[left.to_string()],
             )
         } else {
-            "If you do not have access to any other methods, use the other button below \
-             to proceed."
-                .to_owned()
+            backcord_iced_kit::i18n::tr(
+                "If you do not have access to any other methods, use the other button below \
+                 to proceed.",
+            )
+            .to_owned()
         }));
         body = body.push(
             action(

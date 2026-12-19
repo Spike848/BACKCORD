@@ -318,6 +318,16 @@ pub struct NewDm {
 /// fields, as Discord's does.
 pub const INVALID_LOGIN: &str = "Login or password is invalid.";
 
+/// The required action of a password Discord wants changed, as the
+/// sign-in's `required_actions` names it.
+pub const REQUIRED_PASSWORD: &str = "UPDATE_PASSWORD";
+
+/// A linking's task that ended without its result.
+pub const LINK_BROKE: &str = "Something went wrong. Try again.";
+
+/// What a field left empty says, as Discord's forms say it.
+pub const FIELD_REQUIRED: &str = "This field is required";
+
 /// The required action that asks the account to agree again to Discord's
 /// Terms of Service and Privacy Policy, after they changed; it doesn't stop
 /// the account from using Discord. The others start `REQUIRE_`.
@@ -326,12 +336,8 @@ pub const REQUIRED_AGREEMENTS: &str = "AGREEMENTS";
 /// Linking a Discord account by QR code or token, while it's under way.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DiscordLink {
-    /// BACKCORD is asking Discord for a code.
-    Starting,
     /// Discord is checking a pasted token.
     Checking,
-    /// The code to scan, as the address it carries.
-    Code(String),
     /// Discord wants a two-factor code to finish a password sign-in: the
     /// ticket it sent, the options of a passkey's request when the account
     /// has one, and what was wrong with the last try.
@@ -341,9 +347,15 @@ pub enum DiscordLink {
         error: Option<String>,
         /// The account can get the code by text message, as Discord's
         /// "Receive auth code via SMS" offers; and where it went, partly
-        /// hidden, once texted, the code typed then being that one.
+        /// hidden, once texted, the code typed then being that one, until
+        /// the person turns back to their app's or a backup code.
         sms: bool,
         texted: Option<String>,
+        /// The account has an authenticator app's codes; without, a backup
+        /// code, a text or a passkey.
+        totp: bool,
+        /// The sign-in, as Discord named it, which goes back with the code.
+        instance: Option<String>,
     },
     /// Its owner disabled the account, or asked for it to be deleted
     /// (`scheduled`): Discord's "Restore Account" signs in again with the
@@ -353,10 +365,8 @@ pub enum DiscordLink {
         password: Secret,
         scheduled: bool,
     },
-    /// Someone scanned it, by their username, and confirms on their phone.
-    Scanned(String),
-    /// They confirmed, and Discord wants a captcha solved first, on the page
-    /// at this address, open in the browser.
+    /// Discord wants a captcha solved first, on the page at this address,
+    /// open in the browser.
     Captcha(String),
     /// Discord doesn't know the place the password sign-in came from: the
     /// email's link, or for a phone number the code texted to it
@@ -375,6 +385,32 @@ pub enum DiscordLink {
     /// Discord suspended the account: its violations, to ask a review of.
     Suspended(Suspension),
     Failed(String),
+}
+
+/// Linking by QR code, beside the sign-in form, as Discord's login page
+/// keeps its code beside the form: a password tried, refused or asking for
+/// a second factor leaves it, and its news leaves the form's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QrLink {
+    /// BACKCORD is asking Discord for a code.
+    Starting,
+    /// The code to scan, as the address it carries.
+    Code(String),
+    /// Someone scanned it, by their username and avatar, and confirms on
+    /// their phone.
+    Scanned { name: String, avatar: String },
+    /// They confirmed, and Discord wants a captcha solved first, on the
+    /// page at this address, open in the browser.
+    Captcha(String),
+    /// No code could be had: why, with Try again.
+    Failed(String),
+}
+
+impl QrLink {
+    /// Whether its connection is under way, so asking again starts nothing.
+    pub fn running(&self) -> bool {
+        !matches!(self, QrLink::Failed(_))
+    }
 }
 
 /// The dialog that sends a friend request by Discord username.
@@ -978,6 +1014,14 @@ pub struct AppState {
     /// connected, and linking one, while that's under way.
     pub discord_linked: bool,
     pub discord_link: Option<DiscordLink>,
+    /// Linking by QR code, beside [`Self::discord_link`].
+    pub discord_qr: Option<QrLink>,
+    /// A notice to show once the account connects, in place of
+    /// "Connecting...": why a switch of accounts didn't happen.
+    pub notice_when_connected: Option<String>,
+    /// Discord asked for the password to be changed as the account signed
+    /// in: a required action until it is ([`REQUIRED_PASSWORD`]).
+    pub update_password: bool,
     /// The account's agreement to Discord's new terms is on its way, as
     /// its required action's banner asked ([`Action::AcceptDiscordAgreements`]).
     pub accepting_agreements: bool,
@@ -3403,6 +3447,9 @@ pub enum Action {
     /// Have Discord text the two-factor code, on the two-factor step of an
     /// account that can get it so.
     LinkDiscordMfaSms,
+    /// Back from a texted code to the authenticator app's or a backup
+    /// code, as Discord's "Verify with something else" offers.
+    LinkDiscordMfaApp,
     /// Restore the account the sign-in found disabled or scheduled for
     /// deletion, signing in with it.
     RestoreDiscordAccount,
@@ -3442,6 +3489,18 @@ pub enum Action {
     },
     OpenDiscordCaptcha,
     CancelDiscordLink,
+    /// The QR code's linking: a new code in place of the one showing, as
+    /// "Not you? Start over" asks; or stopped, as the sign-in goes.
+    RestartDiscordQr,
+    StopDiscordQr,
+    /// The register form opened or left: the last form's mistakes and
+    /// username check go.
+    ResetRegistration,
+    /// A linking's task ended: the QR code's, or the form's. One that
+    /// ended while its card still waited on it failed on the way.
+    DiscordLinkEnded {
+        qr: bool,
+    },
     UnlinkDiscord,
     /// The accounts kept to switch to, for the account's popover, or for
     /// the sign-in screen while no account is linked.
@@ -3768,8 +3827,10 @@ pub enum Effect {
     /// through [`Application::preview_devices`].
     ListDevices,
     /// Link a Discord account by QR code, with `crate::discord_link::run`,
-    /// reporting through `Application::linking`; this replaces any linking
-    /// under way. The same with a pasted token. Stop linking.
+    /// reporting through `Application::linking_qr`, beside any other
+    /// linking; this replaces a QR code's linking under way. With a pasted
+    /// token, reporting through `Application::linking`, which replaces the
+    /// linking under way. Stop linking.
     LinkDiscord,
     LinkDiscordToken(String),
     /// With `undelete`, restoring an account its owner disabled.
@@ -3791,12 +3852,16 @@ pub enum Effect {
         code: Option<String>,
         sms: bool,
         texted: Option<String>,
+        totp: bool,
+        instance: Option<String>,
     },
     /// Has Discord text the two-factor step's code; the step comes back
     /// saying where it went.
     LinkDiscordMfaSms {
         ticket: String,
         passkey: Option<String>,
+        totp: bool,
+        instance: Option<String>,
     },
     /// Sign in with a passkey alone, its progress arriving as the others'.
     LinkDiscordPasskey,
@@ -3809,6 +3874,8 @@ pub enum Effect {
     /// screen; they go in `AppState::saved_accounts`.
     ListSavedAccounts,
     StopDiscordLink,
+    /// Stop the QR code's linking.
+    StopDiscordQr,
     /// Open this web page in the browser.
     OpenPage(String),
     /// Bring the window forward, for an RPC program's ask, and open this
@@ -6061,12 +6128,49 @@ impl Application {
                 change,
             } => self.change_member(place, user, change),
             Action::LinkDiscord => {
+                if !self.state.may_link_discord()
+                    || self.state.discord_qr.as_ref().is_some_and(QrLink::running)
+                {
+                    return vec![];
+                }
+                self.state.discord_qr = Some(QrLink::Starting);
+                vec![Effect::LinkDiscord]
+            }
+            Action::RestartDiscordQr => {
                 if !self.state.may_link_discord() {
                     return vec![];
                 }
-                self.state.discord_link = Some(DiscordLink::Starting);
-                vec![Effect::LinkDiscord]
+                let running = self.state.discord_qr.replace(QrLink::Starting).is_some();
+                let mut effects = Vec::new();
+                if running {
+                    effects.push(Effect::StopDiscordQr);
+                }
+                effects.push(Effect::LinkDiscord);
+                effects
             }
+            Action::DiscordLinkEnded { qr: true } => {
+                if self.state.discord_qr.as_ref().is_some_and(QrLink::running) {
+                    self.state.discord_qr = Some(QrLink::Failed(LINK_BROKE.into()));
+                }
+                vec![]
+            }
+            Action::DiscordLinkEnded { qr: false } => {
+                if matches!(
+                    self.state.discord_link,
+                    Some(DiscordLink::Checking | DiscordLink::Captcha(_))
+                ) {
+                    self.state.discord_link = Some(DiscordLink::Failed(LINK_BROKE.into()));
+                }
+                vec![]
+            }
+            Action::ResetRegistration => {
+                self.state.registration = Default::default();
+                vec![]
+            }
+            Action::StopDiscordQr => match self.state.discord_qr.take() {
+                Some(_) => vec![Effect::StopDiscordQr],
+                None => vec![],
+            },
             Action::LinkDiscordToken(token) => {
                 if !self.state.may_link_discord() {
                     return vec![];
@@ -6122,14 +6226,29 @@ impl Application {
                     ticket,
                     passkey,
                     sms: true,
+                    totp,
+                    instance,
                     ..
                 }) = &self.state.discord_link
                 else {
                     return vec![];
                 };
-                let (ticket, passkey) = (ticket.clone(), passkey.clone());
+                let (ticket, passkey, totp, instance) =
+                    (ticket.clone(), passkey.clone(), *totp, instance.clone());
                 self.state.discord_link = Some(DiscordLink::Checking);
-                vec![Effect::LinkDiscordMfaSms { ticket, passkey }]
+                vec![Effect::LinkDiscordMfaSms {
+                    ticket,
+                    passkey,
+                    totp,
+                    instance,
+                }]
+            }
+            Action::LinkDiscordMfaApp => {
+                if let Some(DiscordLink::Mfa { texted, error, .. }) = &mut self.state.discord_link {
+                    *texted = None;
+                    *error = None;
+                }
+                vec![]
             }
             Action::RegisterDiscord(account) => self.register_discord(account),
             Action::CheckUsername(name) => self.check_username(name),
@@ -6139,16 +6258,28 @@ impl Application {
                     passkey,
                     sms,
                     texted,
+                    totp,
+                    instance,
                     ..
-                }) = &self.state.discord_link
+                }) = &mut self.state.discord_link
                 else {
                     return vec![];
                 };
+                // Discord's own "This field is required".
                 if code.trim().is_empty() {
+                    if let Some(DiscordLink::Mfa { error, .. }) = &mut self.state.discord_link {
+                        *error = Some(FIELD_REQUIRED.to_owned());
+                    }
                     return vec![];
                 }
-                let (ticket, passkey, sms, texted) =
-                    (ticket.clone(), passkey.clone(), *sms, texted.clone());
+                let (ticket, passkey, sms, texted, totp, instance) = (
+                    ticket.clone(),
+                    passkey.clone(),
+                    *sms,
+                    texted.clone(),
+                    *totp,
+                    instance.clone(),
+                );
                 self.state.discord_link = Some(DiscordLink::Checking);
                 vec![Effect::LinkDiscordMfa {
                     ticket,
@@ -6156,6 +6287,8 @@ impl Application {
                     code: Some(code),
                     sms,
                     texted,
+                    totp,
+                    instance,
                 }]
             }
             Action::LinkDiscordPasskey => self.link_passkey(),
@@ -6170,10 +6303,14 @@ impl Application {
                 signal,
                 note,
             } => self.suspended_review(violation, signal, note),
-            Action::OpenDiscordCaptcha => match &self.state.discord_link {
-                Some(DiscordLink::Captcha(page)) => vec![Effect::OpenPage(page.clone())],
-                _ => vec![],
-            },
+            Action::OpenDiscordCaptcha => {
+                match (&self.state.discord_link, &self.state.discord_qr) {
+                    (Some(DiscordLink::Captcha(page)), _) | (_, Some(QrLink::Captcha(page))) => {
+                        vec![Effect::OpenPage(page.clone())]
+                    }
+                    _ => vec![],
+                }
+            }
             Action::CancelDiscordLink => match self.state.discord_link.take() {
                 Some(_) => vec![Effect::StopDiscordLink],
                 None => vec![],
@@ -6991,7 +7128,7 @@ impl Application {
                 self.state.trusted = trusted;
                 self.state.storage = Some(storage);
                 self.state.busy = false;
-                self.state.notice = None;
+                self.state.notice = self.state.notice_when_connected.take();
             }
             Event::Rooms(index) => {
                 // Those that didn't change stay shared with the state's.
@@ -7646,11 +7783,16 @@ impl Application {
                 }
                 return effects;
             }
-            Event::AccountSwitched { restart } => {
+            Event::AccountSwitched { restart, failed } => {
                 self.reset();
                 if restart {
-                    return self.start(chat::Start::Restore);
+                    let effects = self.start(chat::Start::Restore);
+                    // Said once the account is back, in place of
+                    // "Connecting...".
+                    self.state.notice_when_connected = failed;
+                    return effects;
                 }
+                self.state.notice = failed;
             }
             event @ (Event::Bookmarks(_)
             | Event::Bookmarked { .. }

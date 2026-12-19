@@ -2681,7 +2681,7 @@ type SocketData = {
   zstd?: boolean;
   zstdStarted?: boolean;
   /** A remote login: the client's key, the nonce it must prove, and the code. */
-  remoteAuth?: { key?: CryptoKey; nonce?: Uint8Array; fingerprint?: string; scanned?: boolean; timer?: Timer };
+  remoteAuth?: { key?: CryptoKey; spki?: Buffer; nonce?: Uint8Array; fingerprint?: string; scanned?: boolean; timer?: Timer };
   /** Bot Accounts: the session identified as a bot. */
   bot?: boolean;
 };
@@ -5307,9 +5307,10 @@ async function remoteAuthMessage(ws: Socket, text: string) {
       ws.send(JSON.stringify({ op: "heartbeat_ack" }));
       break;
     case "init":
+      login.spki = Buffer.from(String(message.encoded_public_key), "base64");
       login.key = await crypto.subtle.importKey(
         "spki",
-        Buffer.from(String(message.encoded_public_key), "base64"),
+        login.spki,
         { name: "RSA-OAEP", hash: "SHA-256" },
         false,
         ["encrypt"],
@@ -5323,7 +5324,9 @@ async function remoteAuthMessage(ws: Socket, text: string) {
         ws.close(4003, "Invalid nonce proof");
         return;
       }
-      login.fingerprint = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("base64url");
+      // As Discord's: the SHA-256 of the key handed over, which the client
+      // checks to know the code is for its key.
+      login.fingerprint = Buffer.from(await crypto.subtle.digest("SHA-256", login.spki!)).toString("base64url");
       ws.send(JSON.stringify({ op: "pending_remote_init", fingerprint: login.fingerprint }));
       break;
     }

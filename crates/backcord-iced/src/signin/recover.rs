@@ -391,7 +391,7 @@ fn reset_mfa<'a>(cx: Ctx<'a>, mfa: &'a ResetMfa) -> Element<'a, Message> {
             tr("6-digit code"),
         )),
         Some(MfaMethod::Backup) => Some((
-            tr("Enter one of your 8-digit backup codes. Each works only once.").to_owned(),
+            tr("Enter one of your 8-character backup codes. Each works only once.").to_owned(),
             tr("Backup code"),
         )),
         Some(MfaMethod::Passkey) if mfa.usable().any(|method| method == MfaMethod::Passkey) => {

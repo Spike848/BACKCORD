@@ -417,13 +417,20 @@ pub async fn add(token: &str) -> anyhow::Result<String> {
     };
     let api = crate::api::Api::new(login.clone())?;
     let me = api.me().await.map_err(|error| {
-        tracing::warn!(error = format!("{error:#}"), "a bot token was refused");
-        anyhow::anyhow!("Discord refused this bot token.")
+        tracing::warn!(error = format!("{error:#}"), "a bot token wasn't taken");
+        // Refused is a token Discord doesn't know; anything else (the
+        // network, Discord down) says so, to try again.
+        match error.downcast_ref::<crate::api::Refused>() {
+            Some(crate::api::Refused(status)) if matches!(status.as_u16(), 401 | 403) => {
+                anyhow::anyhow!("Discord refused this bot token.")
+            }
+            _ => anyhow::anyhow!("Couldn't reach Discord to check this bot token. Try again."),
+        }
     })?;
     let account = crate::token::Saved {
         name: me.global_name.clone().unwrap_or(me.username.clone()),
+        avatar: Some(crate::ready::avatar(&me.id, me.avatar.as_deref())),
         id: me.id,
-        avatar: None,
     };
     crate::token::keep_saved(&account, &login)?;
     Ok(account.name)

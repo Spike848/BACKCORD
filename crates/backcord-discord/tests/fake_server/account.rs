@@ -2065,6 +2065,7 @@ async fn signs_in_and_recovers_accounts_without_a_login() {
         ticket,
         webauthn,
         sms,
+        ..
     } = api
         .password_login("mfa@example.com", "password", false, None)
         .await
@@ -2075,28 +2076,28 @@ async fn signs_in_and_recovers_accounts_without_a_login() {
     // Or with a code texted for the ticket, as "Receive auth code via SMS"
     // has Discord send; one not texted isn't taken.
     assert!(sms, "the account takes texted codes");
-    assert!(api.sms_login(&ticket, "135790").await.is_err());
+    assert!(api.sms_login(&ticket, "135790", None).await.is_err());
     assert_eq!(api.send_mfa_sms(&ticket).await.unwrap(), "+*******4567");
-    assert!(api.sms_login(&ticket, "000000").await.is_err());
+    assert!(api.sms_login(&ticket, "000000", None).await.is_err());
     assert_eq!(
-        api.sms_login(&ticket, "135 790").await.unwrap(),
+        api.sms_login(&ticket, "135 790", None).await.unwrap(),
         client::TEST_TOKEN
     );
-    assert!(api.mfa_login(&ticket, "000000").await.is_err());
+    assert!(api.mfa_login(&ticket, "000000", None).await.is_err());
     assert_eq!(
-        api.mfa_login(&ticket, "123456").await.unwrap(),
+        api.mfa_login(&ticket, "123456", None).await.unwrap(),
         client::TEST_TOKEN
     );
     // Or with the account's passkey, whose request came with the ticket:
     // the credential Windows would give for the fake's key, not another's.
     let options = webauthn.expect("the passkey's request");
     assert!(
-        api.webauthn_login(&ticket, &passkey(&options, b"other-key"))
+        api.webauthn_login(&ticket, &passkey(&options, b"other-key"), None)
             .await
             .is_err()
     );
     assert_eq!(
-        api.webauthn_login(&ticket, &passkey(&options, b"key-one"))
+        api.webauthn_login(&ticket, &passkey(&options, b"key-one"), None)
             .await
             .unwrap(),
         client::TEST_TOKEN

@@ -10,7 +10,7 @@
 //! is verified. Everything goes to the core.
 
 use crate::widgets::scroll_view;
-use backcord_core::application::{Action, AppState, DiscordLink};
+use backcord_core::application::{Action, AppState, DiscordLink, QrLink};
 use iced::{
     Alignment, Color, Element, Length, Padding, Task,
     widget::{Space, column, container, operation, row, stack, text},
@@ -86,6 +86,12 @@ pub struct SignIn {
     pub accounts_for: Option<u64>,
     /// The register form, while it takes the card's place.
     pub register: Option<register::Form>,
+    /// Log In found the email or phone number, or the password, empty:
+    /// each says "This field is required" until typed in, as Discord's.
+    pub missing: (bool, bool),
+    /// The linking's phase last taken in ([`phase`]), so the field a new
+    /// phase asks for takes the keys once.
+    phase: u8,
 }
 
 impl Default for SignIn {
@@ -113,6 +119,8 @@ impl Default for SignIn {
             reset: 0,
             accounts_for: None,
             register: None,
+            missing: (false, false),
+            phase: 0,
         }
     }
 }
@@ -152,8 +160,10 @@ pub enum Event {
     ToggleToken,
     Mfa(String),
     LinkMfa,
-    /// Have Discord text the two-factor code instead.
+    /// Have Discord text the two-factor code instead; back from it to the
+    /// app's or a backup code.
     MfaSms,
+    MfaApp,
     /// Restore the account found disabled or scheduled for deletion.
     RestoreAccount,
     /// Sign in with a passkey: the two-factor step's, or with none.
@@ -165,6 +175,8 @@ pub enum Event {
     /// Discord: show the code (or a new one), open the token's field,
     /// write the token, link with it, open the captcha again.
     ShowCode,
+    /// "Not you? Start over": a new code in place of one scanned.
+    NewCode,
     OpenToken,
     Token(String),
     LinkToken,
@@ -229,6 +241,8 @@ impl std::fmt::Debug for Event {
             Event::Restore => "Restore",
             Event::Preview => "Preview",
             Event::ShowCode => "ShowCode",
+            Event::NewCode => "NewCode",
+            Event::MfaApp => "MfaApp",
             Event::OpenToken => "OpenToken",
             Event::Token(_) => "Token(..)",
             Event::LinkToken => "LinkToken",
@@ -266,6 +280,47 @@ impl std::fmt::Debug for Event {
     }
 }
 
+/// Which phase of the linking shows, for [`SignIn::sync`] to tell a new
+/// one: none, the form's failure, the two-factor step, a recovery screen,
+/// or another.
+fn phase(link: Option<&DiscordLink>) -> u8 {
+    match link {
+        None => 0,
+        Some(DiscordLink::Failed(_)) => 1,
+        Some(DiscordLink::Mfa { .. }) => 2,
+        Some(DiscordLink::Location { .. } | DiscordLink::Recover(_)) => 3,
+        Some(_) => 4,
+    }
+}
+
+/// Whether the sign-in card should show a code now, as Discord's login
+/// page starts one as it opens: the card shows its QR side (wide enough,
+/// no step or register form in its place) and no code's linking is under
+/// way or has failed.
+pub fn wants_code(sign_in: &SignIn, state: &AppState, width: f32) -> bool {
+    shows_code(sign_in, state, width)
+        && !state.busy
+        && state.discord_qr.is_none()
+        && matches!(state.discord_link, None | Some(DiscordLink::Failed(_)))
+}
+
+/// Whether the sign-in card has its QR side in sight: a build without
+/// Matrix, no account, wide enough, the form on the card (as it is, or
+/// signing in) rather than a step or the register form. Out of sight, the
+/// code's linking stops.
+pub fn shows_code(sign_in: &SignIn, state: &AppState, width: f32) -> bool {
+    !MATRIX
+        && state.may_link_discord()
+        && state.account.is_none()
+        && !sign_in.starting
+        && sign_in.register.is_none()
+        && matches!(
+            state.discord_link,
+            None | Some(DiscordLink::Failed(_) | DiscordLink::Checking)
+        )
+        && width >= QR_FROM
+}
+
 /// Whether this build signs in with Matrix; one without links Discord.
 pub const MATRIX: bool = cfg!(feature = "matrix");
 
@@ -281,8 +336,14 @@ impl SignIn {
         let forgot = matches!(event, Event::Forgot);
         match event {
             Event::Homeserver(text) => self.homeserver = text,
-            Event::Username(text) => self.username = text,
-            Event::Password(text) => self.password = text,
+            Event::Username(text) => {
+                self.missing.0 = false;
+                self.username = text;
+            }
+            Event::Password(text) => {
+                self.missing.1 = false;
+                self.password = text;
+            }
             Event::Login => {
                 let form = &*self;
                 cx.dispatch(Action::Login {
@@ -297,31 +358,40 @@ impl SignIn {
                 return Task::none();
             }
             Event::DiscordLogin => {
-                // The core turns away an empty login or password.
+                // An empty field says so, as Discord's, and takes the keys.
+                self.missing = (self.username.trim().is_empty(), self.password.is_empty());
+                match self.missing {
+                    (true, _) => return operation::focus(USERNAME),
+                    (_, true) => return operation::focus(PASSWORD),
+                    _ => {}
+                }
                 cx.dispatch(Action::LinkDiscordPassword {
                     login: self.username.trim().to_owned(),
                     password: self.password.clone(),
                 });
-                // The password goes once it's on its way.
-                if matches!(cx.state().discord_link, Some(DiscordLink::Checking)) {
-                    forget(&mut self.password);
-                }
+                // The password stays typed until the account is in, so a
+                // sign-in that failed on the way (the network, a captcha
+                // closed) is tried again without typing it again.
                 return Task::none();
             }
             Event::TogglePassword => self.show_password = !self.show_password,
             Event::ToggleToken => self.show_token = !self.show_token,
             Event::Mfa(text) => self.mfa = text,
             Event::LinkMfa => {
-                if !self.mfa.trim().is_empty() {
-                    cx.dispatch(Action::LinkDiscordMfa(self.mfa.clone()));
-                    forget(&mut self.mfa);
-                }
+                // An empty code says the field is required.
+                cx.dispatch(Action::LinkDiscordMfa(self.mfa.clone()));
+                forget(&mut self.mfa);
                 return Task::none();
             }
             Event::MfaSms => {
                 forget(&mut self.mfa);
                 cx.dispatch(Action::LinkDiscordMfaSms);
                 return Task::none();
+            }
+            Event::MfaApp => {
+                forget(&mut self.mfa);
+                cx.dispatch(Action::LinkDiscordMfaApp);
+                return operation::focus(MFA);
             }
             Event::RestoreAccount => {
                 cx.dispatch(Action::RestoreDiscordAccount);
@@ -348,6 +418,10 @@ impl SignIn {
             }
             Event::ShowCode => {
                 cx.dispatch(Action::LinkDiscord);
+                return Task::none();
+            }
+            Event::NewCode => {
+                cx.dispatch(Action::RestartDiscordQr);
                 return Task::none();
             }
             Event::OpenToken => {
@@ -380,8 +454,12 @@ impl SignIn {
                 cx.dispatch(Action::UseSavedAccount(id));
                 return Task::none();
             }
+            // The sign-in's mistakes stay with it, and the last form's
+            // with that form.
             Event::Register => {
                 self.register = Some(register::Form::default());
+                self.leave_failure(cx);
+                cx.dispatch(Action::ResetRegistration);
                 return operation::focus(register::EMAIL);
             }
             Event::RegisterBrowser => crate::browser::open(REGISTER_PAGE),
@@ -389,6 +467,9 @@ impl SignIn {
                 if let Some(mut form) = self.register.take() {
                     form.forget();
                 }
+                self.leave_failure(cx);
+                cx.dispatch(Action::ResetRegistration);
+                return operation::focus(USERNAME);
             }
             Event::RegisterText(which, words) => {
                 if let Some(form) = &mut self.register {
@@ -417,6 +498,11 @@ impl SignIn {
             }
             Event::Forgot | Event::OpenLink => {
                 self.forget_recovery();
+                // Discord's form takes the email or phone number already
+                // typed.
+                if forgot {
+                    self.recover = self.username.trim().to_owned();
+                }
                 cx.dispatch(Action::OpenDiscordRecover(forgot));
                 return operation::focus(recover::TEXT);
             }
@@ -496,6 +582,14 @@ impl SignIn {
         Task::none()
     }
 
+    /// The sign-in's failure goes as another form takes the card.
+    fn leave_failure(&mut self, cx: &mut Cx<'_>) {
+        self.missing = (false, false);
+        if matches!(cx.state().discord_link, Some(DiscordLink::Failed(_))) {
+            cx.dispatch(Action::CancelDiscordLink);
+        }
+    }
+
     /// Lets go of what a recovery screen held: the link, code and new
     /// password, and the review being written.
     fn forget_recovery(&mut self) {
@@ -513,10 +607,21 @@ impl SignIn {
     pub fn sync(&mut self, state: &AppState, root: &std::path::Path) -> Task<Message> {
         let reset = std::mem::replace(&mut self.reset, state.reset_version) != state.reset_version;
         self.take_in(state, root);
-        if MATRIX && reset && !state.preview && state.account.is_none() {
-            operation::focus(USERNAME)
-        } else {
-            Task::none()
+        let phase = phase(state.discord_link.as_ref());
+        let changed = std::mem::replace(&mut self.phase, phase) != phase;
+        if state.preview || state.account.is_some() {
+            return Task::none();
+        }
+        // The field a phase asks for takes the keys as it comes, as
+        // Discord's: the two-factor code, a recovery screen's text, and
+        // back on the form, the email or phone number.
+        match state.discord_link.as_ref() {
+            Some(DiscordLink::Mfa { .. }) if changed => operation::focus(MFA),
+            Some(DiscordLink::Location { .. } | DiscordLink::Recover(_)) if changed => {
+                operation::focus(recover::TEXT)
+            }
+            None if reset || (changed && self.register.is_none()) => operation::focus(USERNAME),
+            _ => Task::none(),
         }
     }
 
@@ -527,16 +632,27 @@ impl SignIn {
         if state.preview || state.account.is_some() {
             self.code = None;
             self.starting = false;
-            // Linked: the token pasted, kept until now to fix a refused
-            // one, goes with its field.
-            if state.account.is_some() && !self.token.is_empty() {
+            // Signed in: what the screen held goes, so signing out finds it
+            // empty, its secrets let go of: the token pasted, kept until
+            // now to fix a refused one, the password, the register form,
+            // the two-factor code and the recovery screens'.
+            if state.account.is_some() {
                 forget(&mut self.token);
                 self.token_open = false;
+                forget(&mut self.password);
+                forget(&mut self.mfa);
+                self.forget_recovery();
+                if let Some(mut form) = self.register.take() {
+                    form.forget();
+                }
+                self.show_password = false;
+                self.show_token = false;
+                self.missing = (false, false);
             }
             return;
         }
-        match &state.discord_link {
-            Some(DiscordLink::Code(address)) => {
+        match &state.discord_qr {
+            Some(QrLink::Code(address)) => {
                 if self
                     .code
                     .as_ref()
@@ -925,10 +1041,16 @@ fn form_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         Some(DiscordLink::Failed(note)) if note == backcord_core::application::INVALID_LOGIN
     )
     .then(|| backcord_iced_kit::i18n::tr(backcord_core::application::INVALID_LOGIN));
+    // A field Log In found empty says so, as Discord's.
+    let empty = backcord_iced_kit::i18n::tr(backcord_core::application::FIELD_REQUIRED);
+    let (login_wrong, password_wrong) = (
+        form.missing.0.then_some(empty).or(invalid),
+        form.missing.1.then_some(empty).or(invalid),
+    );
     let mut login = field(theme, USERNAME, "", &form.username, false, open).style(field_look_or(
         theme,
         open,
-        invalid.is_some(),
+        login_wrong.is_some(),
     ));
     let mut password = field(
         theme,
@@ -938,7 +1060,7 @@ fn form_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         !form.show_password,
         open,
     )
-    .style(field_look_or(theme, open, invalid.is_some()));
+    .style(field_look_or(theme, open, password_wrong.is_some()));
     if open {
         login = login
             .on_input(|text| Message::SignIn(Event::Username(text)))
@@ -960,7 +1082,8 @@ fn form_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         .on_press(Message::SignIn(toggle))
         .style(|_, _| button::Style::default())
     };
-    let ready = open && !form.username.trim().is_empty() && !form.password.is_empty();
+    // Log In always answers, as Discord's: empty, the field says so.
+    let ready = open;
     let log_in = action(
         theme,
         if busy {
@@ -979,7 +1102,7 @@ fn form_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
                 required_or(
                     theme,
                     backcord_iced_kit::i18n::tr("Email or phone number"),
-                    invalid
+                    login_wrong
                 ),
                 login
             ]
@@ -988,7 +1111,11 @@ fn form_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         .push(Space::new().height(12))
         .push(
             column![
-                required_or(theme, backcord_iced_kit::i18n::tr("Password"), invalid),
+                required_or(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Password"),
+                    password_wrong
+                ),
                 row![
                     container(password).width(Length::Fill),
                     eye(form.show_password, Event::TogglePassword)
@@ -998,7 +1125,7 @@ fn form_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
                 link(
                     theme,
                     backcord_iced_kit::i18n::tr("Forgot your password?"),
-                    Some(Message::SignIn(Event::Forgot)),
+                    open.then_some(Message::SignIn(Event::Forgot)),
                 ),
             ]
             .spacing(8),
@@ -1041,7 +1168,7 @@ fn form_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
             link(
                 theme,
                 backcord_iced_kit::i18n::tr("Register"),
-                Some(Message::SignIn(Event::Register)),
+                open.then_some(Message::SignIn(Event::Register)),
             ),
         ]
         .spacing(4)
@@ -1120,46 +1247,83 @@ fn form_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
 /// someone has, and what to do with it.
 fn qr_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
     let theme = cx.look.theme;
-    let link = cx.state.discord_link.as_ref();
-    let scanned = match link {
-        Some(DiscordLink::Scanned(name)) => Some(name.as_str()),
+    let qr = cx.state.discord_qr.as_ref();
+    let scanned = match qr {
+        Some(QrLink::Scanned { name, avatar }) => Some((name.as_str(), avatar.as_str())),
         _ => None,
     };
     let code = cx
         .sign_in
         .code
         .as_ref()
-        .filter(|_| scanned.is_none() && matches!(link, Some(DiscordLink::Code(_))));
-    let inside: Element<'a, Message> = match (code, scanned, link) {
+        .filter(|_| matches!(qr, Some(QrLink::Code(_))));
+    let inside: Element<'a, Message> = match (code, scanned, qr) {
         (Some((_, code, side)), ..) => Pic::square(code.clone(), *side).into(),
-        (None, Some(_), _) => column![
-            cx.look.glyph(Icon::Check, 40, theme.live),
-            text(backcord_iced_kit::i18n::tr("Scanned"))
+        // Who scanned it, by their picture, as Discord's card shows them.
+        (None, Some((name, avatar)), _) => column![
+            cx.face(crate::pictures::Face::new(Some(avatar), name, 64.0)),
+            text(name)
                 .size(16)
                 .font(BOLD)
-                .color(theme.text),
+                .color(theme.text)
+                .wrapping(text::Wrapping::None),
         ]
         .spacing(8)
         .align_x(Alignment::Center)
         .into(),
-        (None, None, Some(DiscordLink::Starting | DiscordLink::Code(_))) => {
+        (None, None, Some(QrLink::Starting | QrLink::Code(_))) => {
             text(backcord_iced_kit::i18n::tr("Getting a code..."))
                 .size(14)
                 .color(theme.muted)
                 .align_x(Alignment::Center)
                 .into()
         }
-        _ => container(
+        (None, None, Some(QrLink::Captcha(_))) => column![
+            text(backcord_iced_kit::i18n::tr(
+                "Solve the captcha in your browser"
+            ))
+            .size(14)
+            .color(theme.secondary)
+            .align_x(Alignment::Center),
             action(
                 theme,
-                backcord_iced_kit::i18n::tr("Show the code"),
+                backcord_iced_kit::i18n::tr("Open it again"),
+                Kind::Plain,
+                Some(Message::SignIn(Event::OpenCaptcha)),
+            )
+            .small(),
+            link(
+                theme,
+                backcord_iced_kit::i18n::tr("Start over"),
+                Some(Message::SignIn(Event::NewCode)),
+            ),
+        ]
+        .spacing(8)
+        .align_x(Alignment::Center)
+        .into(),
+        // No code could be had: why, and Try again.
+        (None, None, Some(QrLink::Failed(note))) => column![
+            text(backcord_iced_kit::i18n::t(note))
+                .size(13)
+                .color(theme.danger)
+                .align_x(Alignment::Center),
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("Try again"),
                 Kind::Primary,
                 (!cx.state.busy).then_some(Message::SignIn(Event::ShowCode)),
             )
             .small(),
-        )
+        ]
+        .spacing(8)
         .padding(8)
+        .align_x(Alignment::Center)
         .into(),
+        _ => text(backcord_iced_kit::i18n::tr("Getting a code..."))
+            .size(14)
+            .color(theme.muted)
+            .align_x(Alignment::Center)
+            .into(),
     };
     let ground = if code.is_some() {
         Color::WHITE
@@ -1171,7 +1335,7 @@ fn qr_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         .center(192)
         .style(move |_| crate::style::outlined(ground, outline, 8));
     let (heading, words) = match scanned {
-        Some(name) => (
+        Some((name, _)) => (
             backcord_iced_kit::i18n::tr("Confirm on your phone").to_owned(),
             backcord_iced_kit::i18n::t(format!(
                 "Linking {name}. Tap Log In on your phone to finish."
@@ -1185,7 +1349,7 @@ fn qr_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
             .to_owned(),
         ),
     };
-    column![
+    let mut side = column![
         square,
         text(heading)
             .size(24)
@@ -1201,8 +1365,16 @@ fn qr_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
     ]
     .spacing(16)
     .width(240)
-    .align_x(Alignment::Center)
-    .into()
+    .align_x(Alignment::Center);
+    // Discord's "Not you? Start over": a new code for someone else.
+    if scanned.is_some() {
+        side = side.push(link(
+            theme,
+            backcord_iced_kit::i18n::tr("Not you? Start over"),
+            Some(Message::SignIn(Event::NewCode)),
+        ));
+    }
+    side.into()
 }
 
 /// The card's fields: the theme's field ground in its field outline, so
@@ -1344,6 +1516,16 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let form = ctx.sign_in;
     let link = ctx.state.discord_link.as_ref();
+    // The QR code's linking shows while the form's has nothing to say.
+    if matches!(link, None | Some(DiscordLink::Failed(_)))
+        && let Some(qr) = ctx.state.discord_qr.as_ref().filter(|qr| qr.running())
+    {
+        return qr_panel(ctx, qr);
+    }
+    let qr_failed = match &ctx.state.discord_qr {
+        Some(QrLink::Failed(note)) => Some(note),
+        _ => None,
+    };
     match link {
         None | Some(DiscordLink::Failed(_)) => {
             let warning = container(
@@ -1372,12 +1554,15 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                 }
             });
             let mut panel = column![warning].spacing(12).width(Length::Fill);
-            if let Some(DiscordLink::Failed(note)) = link {
+            if let Some(note) = match link {
+                Some(DiscordLink::Failed(note)) => Some(note),
+                _ => qr_failed,
+            } {
                 panel = panel.push(
                     crate::form::error(theme, backcord_iced_kit::i18n::t(note)).width(Length::Fill),
                 );
             }
-            let again = link.is_some() && !form.token_open;
+            let again = (link.is_some() || qr_failed.is_some()) && !form.token_open;
             let mut buttons = row![action(
                 theme,
                 if again {
@@ -1445,9 +1630,11 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             passkey,
             sms,
             texted,
+            totp,
             ..
         }) => {
-            // Once texted, the code is the one on the phone, as Discord says.
+            // Once texted, the code is the one on the phone, as Discord says;
+            // an account without an authenticator app takes a backup code.
             let asked = match texted {
                 Some(phone) if !phone.is_empty() => backcord_iced_kit::i18n::t(format!(
                     "We sent a message to {phone}. Enter the code from it."
@@ -1456,6 +1643,10 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                     "We sent a message to your phone. Enter the code from it.",
                 )
                 .to_owned(),
+                None if !*totp => {
+                    backcord_iced_kit::i18n::tr("Enter one of your 8-character backup codes.")
+                        .to_owned()
+                }
                 None => backcord_iced_kit::i18n::tr(
                     "Enter the 6-digit code from your authenticator app \
                      (or a backup code).",
@@ -1488,10 +1679,23 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                     theme,
                     backcord_iced_kit::i18n::tr("Confirm"),
                     Kind::Primary,
-                    (!form.mfa.trim().is_empty()).then_some(Message::SignIn(Event::LinkMfa)),
+                    Some(Message::SignIn(Event::LinkMfa)),
                 )
                 .wide(40.0),
             );
+            // Discord's "Verify with something else": back from a texted
+            // code to the app's or a backup code.
+            if texted.is_some() {
+                panel = panel.push(self::link(
+                    theme,
+                    if *totp {
+                        backcord_iced_kit::i18n::tr("Use your authenticator app or a backup code")
+                    } else {
+                        backcord_iced_kit::i18n::tr("Use a backup code")
+                    },
+                    Some(Message::SignIn(Event::MfaApp)),
+                ));
+            }
             // Discord's "Receive auth code via SMS", for an account with
             // its phone as a second factor; again once texted.
             if *sms {
@@ -1588,71 +1792,108 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         ]
         .spacing(8)
         .into(),
-        Some(DiscordLink::Starting | DiscordLink::Code(_) | DiscordLink::Scanned(_)) => {
-            let scanned = match link {
-                Some(DiscordLink::Scanned(name)) => Some(name.as_str()),
-                _ => None,
-            };
-            let code = form.code.as_ref().filter(|_| scanned.is_none());
-            let inside: Element<'_, Message> = match (code, scanned) {
-                (Some((_, code, side)), _) => Pic::square(code.clone(), *side).into(),
-                (None, Some(_)) => column![
-                    ctx.look.glyph(Icon::Check, 40, theme.live),
-                    text(backcord_iced_kit::i18n::tr("Scanned"))
-                        .size(16)
-                        .font(BOLD)
-                        .color(theme.text),
-                ]
-                .spacing(8)
-                .align_x(Alignment::Center)
-                .into(),
-                (None, None) => text(backcord_iced_kit::i18n::tr("Getting a code..."))
-                    .size(14)
-                    .color(theme.muted)
-                    .into(),
-            };
-            let ground = if code.is_some() {
-                Color::WHITE
-            } else {
-                theme.sunken
-            };
-            let square = container(inside)
-                .center(184)
-                .style(move |_| rounded(ground, 12));
-            let (heading, words) = match scanned {
-                Some(name) => (
-                    backcord_iced_kit::i18n::tr("Confirm on your phone").to_owned(),
-                    backcord_iced_kit::i18n::t(format!(
-                        "Linking {name}. Tap Log In on your phone to finish."
-                    )),
-                ),
-                None => (
-                    backcord_iced_kit::i18n::tr("Scan it with the Discord app").to_owned(),
-                    backcord_iced_kit::i18n::tr(
-                        "On your phone, open Discord, go to Settings, tap Scan QR Code \
-                         and point it at this code. A new one comes after a couple of \
-                         minutes.",
-                    )
-                    .to_owned(),
-                ),
-            };
-            row![
-                square,
-                column![
-                    text(heading).size(18).font(BOLD).color(theme.text),
-                    text(words)
-                        .size(14)
-                        .color(theme.secondary)
-                        .width(Length::Fill),
-                ]
-                .spacing(8)
-                .width(Length::Fill)
-            ]
-            .spacing(20)
-            .align_y(Alignment::Center)
-            .into()
-        }
     }
+}
+
+/// The QR code's linking in [`link_panel`]: the code, who scanned it, or
+/// the captcha Discord asked for once they confirmed.
+fn qr_panel<'a>(ctx: crate::ctx::Ctx<'a>, qr: &'a QrLink) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let form = ctx.sign_in;
+    if let QrLink::Captcha(_) = qr {
+        return column![
+            text(backcord_iced_kit::i18n::tr(
+                "Solve the captcha in your browser"
+            ))
+            .size(18)
+            .font(BOLD)
+            .color(theme.text),
+            row![
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Open it again"),
+                    Kind::Plain,
+                    Some(Message::SignIn(Event::OpenCaptcha)),
+                ),
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Start over"),
+                    Kind::Plain,
+                    Some(Message::SignIn(Event::NewCode)),
+                ),
+            ]
+            .spacing(8),
+        ]
+        .spacing(8)
+        .into();
+    }
+    let scanned = match qr {
+        QrLink::Scanned { name, .. } => Some(name.as_str()),
+        _ => None,
+    };
+    let code = form.code.as_ref().filter(|_| matches!(qr, QrLink::Code(_)));
+    let inside: Element<'_, Message> = match (code, scanned) {
+        (Some((_, code, side)), _) => Pic::square(code.clone(), *side).into(),
+        (None, Some(_)) => column![
+            ctx.look.glyph(Icon::Check, 40, theme.live),
+            text(backcord_iced_kit::i18n::tr("Scanned"))
+                .size(16)
+                .font(BOLD)
+                .color(theme.text),
+        ]
+        .spacing(8)
+        .align_x(Alignment::Center)
+        .into(),
+        (None, None) => text(backcord_iced_kit::i18n::tr("Getting a code..."))
+            .size(14)
+            .color(theme.muted)
+            .into(),
+    };
+    let ground = if code.is_some() {
+        Color::WHITE
+    } else {
+        theme.sunken
+    };
+    let square = container(inside)
+        .center(184)
+        .style(move |_| rounded(ground, 12));
+    let (heading, words) = match scanned {
+        Some(name) => (
+            backcord_iced_kit::i18n::tr("Confirm on your phone").to_owned(),
+            backcord_iced_kit::i18n::t(format!(
+                "Linking {name}. Tap Log In on your phone to finish."
+            )),
+        ),
+        None => (
+            backcord_iced_kit::i18n::tr("Scan it with the Discord app").to_owned(),
+            backcord_iced_kit::i18n::tr(
+                "On your phone, open Discord, go to Settings, tap Scan QR Code \
+                 and point it at this code. A new one comes after a couple of \
+                 minutes.",
+            )
+            .to_owned(),
+        ),
+    };
+    let mut words = column![
+        text(heading).size(18).font(BOLD).color(theme.text),
+        text(words)
+            .size(14)
+            .color(theme.secondary)
+            .width(Length::Fill),
+    ]
+    .spacing(8)
+    .width(Length::Fill);
+    if scanned.is_some() {
+        words = words.push(link(
+            theme,
+            backcord_iced_kit::i18n::tr("Not you? Start over"),
+            Some(Message::SignIn(Event::NewCode)),
+        ));
+    }
+    row![square, words]
+        .spacing(20)
+        .align_y(Alignment::Center)
+        .into()
 }
 
 /// Matrix's sign-in, in a build with Matrix.

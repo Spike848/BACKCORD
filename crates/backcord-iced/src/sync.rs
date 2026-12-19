@@ -596,6 +596,23 @@ impl App {
             self.client
                 .dispatch(backcord_core::application::Action::LoadAccounts);
         }
+        // The card shows its code as it opens, as Discord's login page;
+        // the code goes once the screen does. The tests start none: it
+        // would reach Discord's login service.
+        let state = self.client.state();
+        if !cfg!(test) && crate::signin::wants_code(&self.sign_in, state, self.window.width) {
+            self.client
+                .dispatch(backcord_core::application::Action::LinkDiscord);
+        } else if state.discord_qr.is_some()
+            && (state.preview
+                || state.discord_linked
+                || !crate::signin::shows_code(&self.sign_in, state, self.window.width))
+        {
+            // Out of sight (a narrower window, a step or the register form
+            // on the card), no code goes on being made to be scanned.
+            self.client
+                .dispatch(backcord_core::application::Action::StopDiscordQr);
+        }
         tasks.push(self.shell_sync());
         tasks.push(self.mfa.sync(&self.client.app));
         tasks.push(self.follow_backend());
@@ -625,12 +642,51 @@ impl App {
                 }),
                 Message::Linking,
             )
+            // A linking that ends without its result (a task that failed
+            // on the way) doesn't leave the card waiting.
+            .chain(Task::done(Message::LinkingEnded {
+                qr: false,
+                generation: self.client.link_generation(false),
+            }))
             .abortable();
             self.linking = Some(handle.abort_on_drop());
             tasks.push(task);
         }
         if self.client.link_stopped() {
             self.linking = None;
+        }
+        // The QR code's linking, beside the form's.
+        if let Some(progress) = self.client.take_qr() {
+            let (task, handle) = Task::run(
+                iced::futures::stream::unfold(progress, |mut progress| async move {
+                    let step = progress.recv().await?;
+                    Some((step, progress))
+                }),
+                Message::LinkingQr,
+            )
+            .chain(Task::done(Message::LinkingEnded {
+                qr: true,
+                generation: self.client.link_generation(true),
+            }))
+            .abortable();
+            self.linking_qr = Some(handle.abort_on_drop());
+            tasks.push(task);
+        }
+        if self.client.qr_stopped() {
+            self.linking_qr = None;
+        }
+        // A username's check, beside the register form's sending.
+        if let Some(progress) = self.client.take_username_check() {
+            let (task, handle) = Task::run(
+                iced::futures::stream::unfold(progress, |mut progress| async move {
+                    let step = progress.recv().await?;
+                    Some((step, progress))
+                }),
+                Message::Linking,
+            )
+            .abortable();
+            self.username_check = Some(handle.abort_on_drop());
+            tasks.push(task);
         }
         Task::batch(tasks)
     }

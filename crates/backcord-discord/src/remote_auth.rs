@@ -38,6 +38,9 @@ use crate::websocket::Socket;
 const URL: &str = "wss://remote-auth-gateway.discord.gg/?v=2";
 /// The key size Discord's web client uses.
 const KEY_BITS: usize = 2048;
+/// How long past the code's time (`timeout_ms`) the connection may stay
+/// before it's taken as gone, for Discord's own close to come first.
+const CLOSE_SPARE: Duration = Duration::from_secs(10);
 
 /// How far linking got.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,13 +135,31 @@ pub async fn link(mut step: impl FnMut(Step)) -> Result<String> {
     let (mut socket, _) = websocket::connect(request)
         .await
         .context("Can't reach Discord's login service.")?;
+    // The code carries the key's fingerprint: one that isn't wasn't made
+    // for this key, and the login it would give couldn't be read.
+    let fingerprint = URL_SAFE_NO_PAD.encode(Sha256::digest(public.as_bytes()));
     let mut heartbeat = tokio::time::interval(Duration::from_secs(40));
     heartbeat.tick().await;
+    // A heartbeat unanswered by the next one: the connection is gone
+    // without a word (a network that dropped), as Discord's client tells.
+    let mut unanswered = false;
+    // Past the time Discord gives the code (`timeout_ms`), with a little
+    // spare, the code is over even if no close came.
+    let deadline = tokio::time::sleep(Duration::from_secs(600));
+    tokio::pin!(deadline);
     loop {
         let message = tokio::select! {
             _ = heartbeat.tick() => {
+                if std::mem::replace(&mut unanswered, true) {
+                    tracing::warn!("Discord's login service stopped answering the QR code's heartbeats");
+                    return Err(Stopped::Expired.into());
+                }
                 socket.send(text(json!({"op": "heartbeat"}))).await?;
                 continue;
+            }
+            () = &mut deadline => {
+                tracing::warn!("the QR code's time ran out without Discord closing it");
+                return Err(Stopped::Expired.into());
             }
             message = socket.next() => message,
         };
@@ -166,11 +187,16 @@ pub async fn link(mut step: impl FnMut(Step)) -> Result<String> {
         let op = message["op"].as_str().unwrap_or_default();
         tracing::info!(op, "Discord's login service");
         match op {
+            "heartbeat_ack" => unanswered = false,
             "hello" => {
                 if let Some(interval) = message["heartbeat_interval"].as_u64() {
                     let interval = Duration::from_millis(interval.max(1_000));
                     heartbeat =
                         tokio::time::interval_at(tokio::time::Instant::now() + interval, interval);
+                }
+                if let Some(timeout) = message["timeout_ms"].as_u64() {
+                    let spare = Duration::from_millis(timeout.max(1_000)) + CLOSE_SPARE;
+                    deadline.as_mut().reset(tokio::time::Instant::now() + spare);
                 }
                 let init =
                     json!({"op": "init", "encoded_public_key": STANDARD.encode(public.as_bytes())});
@@ -184,9 +210,13 @@ pub async fn link(mut step: impl FnMut(Step)) -> Result<String> {
                     .await?;
             }
             "pending_remote_init" => {
-                let fingerprint = message["fingerprint"]
+                let sent = message["fingerprint"]
                     .as_str()
                     .context("Discord's login service sent no code")?;
+                if sent != fingerprint {
+                    tracing::warn!("Discord's login service sent a code for another key");
+                    return Err(Stopped::Expired.into());
+                }
                 step(Step::Code(format!("https://discord.com/ra/{fingerprint}")));
             }
             "pending_ticket" => {

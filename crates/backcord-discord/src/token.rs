@@ -140,6 +140,31 @@ fn ids() -> Vec<String> {
     }
 }
 
+/// Held while the list of saved accounts is read and written back, so
+/// two changes at once (a switch, an import, the sign-in saving its
+/// account) don't each write the list as they read it, one's entry lost.
+static LIST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The ids of the accounts kept, to change: a list that can't be read
+/// stops the change rather than being written back empty, every saved
+/// account lost with it.
+fn ids_to_change() -> Result<Vec<String>> {
+    let Some(list) = read(SAVED)? else {
+        return Ok(vec![]);
+    };
+    match serde_json::from_str(&list) {
+        Ok(ids) => Ok(ids),
+        // One that can't be read is kept aside, for its logins to be found
+        // by hand, and a new list begins: every change failing on it
+        // would leave no way to save an account again.
+        Err(error) => {
+            tracing::warn!(%error, "the saved Discord accounts' list was unreadable; kept aside");
+            write(&format!("{SAVED}.unreadable"), Some(&list))?;
+            Ok(vec![])
+        }
+    }
+}
+
 /// What is kept of the saved account `id`, if anything.
 fn kept(id: &str) -> Result<Option<Kept>> {
     Ok(read(&format!("{SAVED_TOKEN}{id}"))?.and_then(|kept| serde_json::from_str(&kept).ok()))
@@ -197,11 +222,12 @@ pub fn remember(account: &Saved, keep: Option<&str>) -> Result<()> {
         name: account.name.clone(),
         avatar: account.avatar.clone(),
     };
+    let _list = LIST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut list = ids_to_change()?;
     write(
         &format!("{SAVED_TOKEN}{}", account.id),
         Some(&serde_json::to_string(&kept)?),
     )?;
-    let mut list = ids();
     for dropped in put_first(&mut list, &account.id, keep) {
         write(&format!("{SAVED_TOKEN}{dropped}"), None)?;
     }
@@ -216,11 +242,12 @@ pub fn keep_saved(account: &Saved, token: &str) -> Result<()> {
         name: account.name.clone(),
         avatar: account.avatar.clone(),
     };
+    let _list = LIST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut list = ids_to_change()?;
     write(
         &format!("{SAVED_TOKEN}{}", account.id),
         Some(&serde_json::to_string(&kept)?),
     )?;
-    let mut list = ids();
     let last = list.first().cloned();
     for dropped in put_first(&mut list, &account.id, last.as_deref()) {
         write(&format!("{SAVED_TOKEN}{dropped}"), None)?;
@@ -281,8 +308,9 @@ pub fn park() -> Result<()> {
 
 /// Forgets the saved account `id` and its login.
 pub fn forget_saved(id: &str) -> Result<()> {
+    let _list = LIST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut list = ids_to_change()?;
     write(&format!("{SAVED_TOKEN}{id}"), None)?;
-    let mut list = ids();
     list.retain(|kept| kept != id);
     save_list(&list)
 }

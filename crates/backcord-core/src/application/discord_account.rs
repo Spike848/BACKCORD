@@ -284,16 +284,24 @@ impl Application {
             return vec![];
         }
         let effect = match &self.state.discord_link {
+            // What the step offered and texted stays for a passkey
+            // cancelled or refused.
             Some(DiscordLink::Mfa {
                 ticket,
                 passkey: Some(passkey),
+                sms,
+                texted,
+                totp,
+                instance,
                 ..
             }) => Effect::LinkDiscordMfa {
                 ticket: ticket.clone(),
                 passkey: Some(passkey.clone()),
                 code: None,
-                sms: false,
-                texted: None,
+                sms: *sms,
+                texted: texted.clone(),
+                totp: *totp,
+                instance: instance.clone(),
             },
             None | Some(DiscordLink::Failed(_)) => Effect::LinkDiscordPasskey,
             _ => return vec![],
@@ -307,6 +315,11 @@ impl Application {
     pub fn linking(&mut self, progress: crate::discord_link::Progress) -> Vec<Effect> {
         use crate::discord_link::Progress;
         let progress = match progress {
+            // The banner asks for a new password once the account is in.
+            Progress::PasswordOutdated => {
+                self.state.update_password = true;
+                return vec![];
+            }
             // A username's check goes beside linking.
             Progress::Username { name, free } => {
                 self.new_username_checked(name, free);
@@ -323,14 +336,20 @@ impl Application {
             return vec![];
         };
         match progress {
-            Progress::Code(address) => *link = DiscordLink::Code(address),
-            Progress::Scanned(name) => *link = DiscordLink::Scanned(name),
+            // The QR code's news comes through `linking_qr`.
+            Progress::Code(_)
+            | Progress::Scanned { .. }
+            | Progress::Expired
+            | Progress::Cancelled
+            | Progress::PasswordOutdated => {}
             Progress::Mfa {
                 ticket,
                 passkey,
                 error,
                 sms,
                 texted,
+                totp,
+                instance,
             } => {
                 *link = DiscordLink::Mfa {
                     ticket,
@@ -338,6 +357,8 @@ impl Application {
                     error,
                     sms,
                     texted,
+                    totp,
+                    instance,
                 }
             }
             Progress::Disabled {
@@ -376,32 +397,84 @@ impl Application {
                 *link = DiscordLink::Captcha(page.clone());
                 return vec![Effect::OpenPage(page)];
             }
-            // A code that showed expired, so a new one replaces it. Without
-            // one, the service turned BACKCORD away.
-            Progress::Expired if *link == DiscordLink::Starting => {
-                *link = DiscordLink::Failed(
-                    "Discord's login service closed the connection. Try again.".into(),
-                );
+            Progress::Failed(error) => {
+                *link = DiscordLink::Failed(error);
+                // Not signed in after all: no password to change.
+                self.state.update_password = false;
             }
-            Progress::Expired => {
-                *link = DiscordLink::Starting;
-                return vec![Effect::LinkDiscord];
-            }
-            Progress::Failed(error) => *link = DiscordLink::Failed(error),
             Progress::Refused(_) | Progress::Username { .. } => {}
             Progress::Linked => {
-                self.state.discord_link = None;
-                self.state.discord_linked = true;
-                // A running BACKCORD connects the account; one without Matrix
-                // signs in with it.
-                return if self.state.account.is_some() {
-                    vec![Effect::Backend(Command::Discord(DiscordCommand::Start))]
-                } else {
-                    self.start(chat::Start::Restore)
-                };
+                // The QR code beside it goes.
+                let mut effects = Vec::new();
+                if self.state.discord_qr.take().is_some() {
+                    effects.push(Effect::StopDiscordQr);
+                }
+                effects.extend(self.discord_linked_now());
+                return effects;
             }
         }
         vec![]
+    }
+
+    /// How linking by QR code goes, from [`Effect::LinkDiscord`]: beside
+    /// the sign-in form, which its news leaves as it is.
+    #[cfg(feature = "discord")]
+    pub fn linking_qr(&mut self, progress: crate::discord_link::Progress) -> Vec<Effect> {
+        use crate::discord_link::Progress;
+        // Linking that was stopped says nothing more.
+        let Some(qr) = &mut self.state.discord_qr else {
+            return vec![];
+        };
+        match progress {
+            Progress::Code(address) => *qr = QrLink::Code(address),
+            Progress::Scanned { name, avatar } => *qr = QrLink::Scanned { name, avatar },
+            // The browser shows the captcha; the card says so and can open
+            // it again.
+            Progress::Captcha(page) => {
+                *qr = QrLink::Captcha(page.clone());
+                return vec![Effect::OpenPage(page)];
+            }
+            // A code that showed expired, so a new one replaces it. Without
+            // one, the service turned BACKCORD away.
+            Progress::Expired if *qr == QrLink::Starting => {
+                *qr = QrLink::Failed(
+                    "Discord's login service closed the connection. Try again.".into(),
+                );
+            }
+            // Said no on the phone: a new code, as Discord's client shows.
+            // One that already failed stays so, not connecting in a loop.
+            Progress::Expired | Progress::Cancelled if qr.running() => {
+                *qr = QrLink::Starting;
+                return vec![Effect::LinkDiscord];
+            }
+            Progress::Failed(error) => *qr = QrLink::Failed(error),
+            Progress::Linked => {
+                self.state.discord_qr = None;
+                // A password's sign-in under way beside it stops.
+                let mut effects = Vec::new();
+                if self.state.discord_link.take().is_some() {
+                    effects.push(Effect::StopDiscordLink);
+                }
+                effects.extend(self.discord_linked_now());
+                return effects;
+            }
+            // Only the form's linking says these.
+            _ => {}
+        }
+        vec![]
+    }
+
+    /// An account just linked: a running BACKCORD connects it; one without
+    /// Matrix signs in with it.
+    #[cfg(feature = "discord")]
+    fn discord_linked_now(&mut self) -> Vec<Effect> {
+        self.state.discord_link = None;
+        self.state.discord_linked = true;
+        if self.state.account.is_some() {
+            vec![Effect::Backend(Command::Discord(DiscordCommand::Start))]
+        } else {
+            self.start(chat::Start::Restore)
+        }
     }
 
     /// Sends the custom status to Discord from its dialog.

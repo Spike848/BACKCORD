@@ -598,13 +598,19 @@ impl Application {
     /// the `REQUIRE_` ones), none once done.
     pub fn required_action(&self) -> Option<&str> {
         #[cfg(feature = "discord")]
-        return self
+        let ready = self
             .discord
             .as_ref()
             .and_then(|snapshot| snapshot.account.as_ref())
             .and_then(|account| account.required_action.as_deref());
         #[cfg(not(feature = "discord"))]
-        None
+        let ready = None;
+        // A password Discord wants changed, as it said on signing in.
+        ready.or_else(|| {
+            self.state
+                .update_password
+                .then_some(crate::application::REQUIRED_PASSWORD)
+        })
     }
 
     /// Whether the Discord account has an email address, verified or not.
@@ -1070,6 +1076,7 @@ impl Application {
                 // A new password signed every other device out.
                 if editing == Dialog::Password {
                     security.devices.list = None;
+                    self.state.update_password = false;
                 }
                 if editing == Dialog::Review {
                     return self.load_standing();
