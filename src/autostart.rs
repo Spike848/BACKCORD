@@ -3,7 +3,10 @@
 //! the setting, so one turned off in Task Manager, or a deleted file, shows as
 //! off in Settings too. It starts BACKCORD with `--background`, in the tray.
 
-use std::path::PathBuf;
+use std::{
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
 
 /// Whether this platform can start BACKCORD at sign-in.
 pub const SUPPORTED: bool = cfg!(any(target_os = "linux", windows));
@@ -18,16 +21,27 @@ pub fn enabled() -> bool {
     platform::enabled()
 }
 
+/// The data folder this BACKCORD runs on, as `launch` chose it, which
+/// [`refresh`] keeps for Settings' switch to name.
+static FOLDER: OnceLock<PathBuf> = OnceLock::new();
+
 /// Starts BACKCORD at sign-in, or stops it.
 pub fn set(on: bool) -> std::io::Result<()> {
     match on {
-        true => platform::write(&command()?),
+        true => {
+            let root = FOLDER
+                .get()
+                .ok_or_else(|| std::io::Error::other("BACKCORD's data folder isn't known yet"))?;
+            platform::write(&command(root)?)
+        }
         false => platform::remove(),
     }
 }
 
-/// Points an entry at this BACKCORD, after its folder moved or an update.
-pub fn refresh() {
+/// Points an entry at this BACKCORD on `root`, the data folder it runs on,
+/// after its folder moved or an update.
+pub fn refresh(root: &Path) {
+    let _ = FOLDER.set(root.to_owned());
     if enabled()
         && let Err(error) = set(true)
     {
@@ -35,20 +49,22 @@ pub fn refresh() {
     }
 }
 
-/// What starts BACKCORD in the tray, with the data folder this one uses.
-fn command() -> std::io::Result<Vec<String>> {
+/// What starts BACKCORD in the tray, with `root`, the data folder this one
+/// uses, when it isn't the usual one. It used to search the raw command line
+/// for `--data-dir`, which also found one smuggled in after `--open-link`
+/// by a link (`discord://…" --data-dir "\\host\share`): the Run key then
+/// started every later sign-in on that folder.
+fn command(root: &Path) -> std::io::Result<Vec<String>> {
     let program = std::env::current_exe()?;
     #[cfg(target_os = "linux")]
     let program = crate::desktop_entry::appimage(&program).unwrap_or(program);
     let mut command = vec![path_text(program)?, "--background".to_owned()];
-    let arguments: Vec<String> = std::env::args().collect();
-    if let Some(index) = arguments
-        .iter()
-        .position(|argument| argument == "--data-dir")
-        && let Some(folder) = arguments.get(index + 1)
-    {
-        let folder = std::path::absolute(folder)?;
-        command.extend(["--data-dir".to_owned(), path_text(folder)?]);
+    let usual = backcord_core::default_directory().ok();
+    if usual.as_deref() != Some(root) {
+        command.extend([
+            "--data-dir".to_owned(),
+            path_text(std::path::absolute(root)?)?,
+        ]);
     }
     Ok(command)
 }
@@ -193,7 +209,7 @@ mod linux {
             assert!(entry_enabled(config.path()));
             let text = std::fs::read_to_string(entry(config.path())).unwrap();
             assert!(text.contains(
-                r#"Exec="/opt/BACKCORD Builds/backcord" --background --data-dir "/home/a/100%% \$data""#
+                r#"Exec="/opt/BACKCORD Builds/backcord" --background --data-dir "/home/a/100%% \\$data""#
             ));
             assert!(text.contains("Name=BACKCORD\n"));
         }
@@ -406,7 +422,22 @@ mod none {
 
 #[cfg(test)]
 mod tests {
-    use super::{windows_argument, windows_program};
+    use super::{command, windows_argument, windows_program};
+
+    #[test]
+    fn the_command_names_the_folder_it_was_given_and_nothing_else() {
+        let folder = std::path::absolute("autostart-test-folder").unwrap();
+        let line = command(&folder).unwrap();
+        assert_eq!(line[1], "--background");
+        assert_eq!(
+            line[2..],
+            ["--data-dir".to_owned(), folder.to_str().unwrap().to_owned()]
+        );
+        // The usual folder needs no option.
+        if let Ok(usual) = backcord_core::default_directory() {
+            assert_eq!(command(&usual).unwrap().len(), 2);
+        }
+    }
 
     #[test]
     fn quotes_windows_arguments_as_windows_splits_them() {

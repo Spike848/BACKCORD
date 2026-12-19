@@ -393,8 +393,9 @@ impl Source {
     }
 }
 
-/// Where the running program came from: `exe` is its path, `appimage` the
-/// `APPIMAGE` environment variable and `flatpak` whether `FLATPAK_ID` is set.
+/// Where the running program came from: `exe` is its path, `appimage`
+/// whether it runs from an AppImage's mount and `flatpak` whether
+/// `FLATPAK_ID` is set.
 /// Paths are matched in lower case with `/` for `\`, so one list serves both
 /// systems.
 pub fn classify(exe: &str, appimage: bool, flatpak: bool) -> Source {
@@ -434,9 +435,16 @@ pub fn classify(exe: &str, appimage: bool, flatpak: bool) -> Source {
 /// [`classify`] for the running program.
 pub fn source() -> Source {
     let exe = std::env::current_exe().unwrap_or_default();
+    // `APPIMAGE` alone is inherited by whatever an AppImage starts: a
+    // BACKCORD started from another AppImage used to take that file for its
+    // own and replace it with BACKCORD's.
+    #[cfg(target_os = "linux")]
+    let appimage = crate::desktop_entry::appimage(&exe).is_some();
+    #[cfg(not(target_os = "linux"))]
+    let appimage = false;
     classify(
         &exe.to_string_lossy(),
-        std::env::var_os("APPIMAGE").is_some(),
+        appimage,
         std::env::var_os("FLATPAK_ID").is_some(),
     )
 }

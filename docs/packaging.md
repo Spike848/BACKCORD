@@ -167,8 +167,9 @@ what was found, which About draws (`settings/updates.rs`). The saved choices
 are `check_for_updates`,
 `update_nightlies` and `skipped_update` in `layout.json`.
 
-It also works out how BACKCORD was installed, from the program's path and the
-`APPIMAGE` and `FLATPAK_ID` variables: Scoop, Chocolatey, WinGet, the Microsoft
+It also works out how BACKCORD was installed, from the program's path, the
+`FLATPAK_ID` variable, and `APPIMAGE` only when the program runs from that
+AppImage's mount (`APPDIR`), as a program an AppImage starts inherits both: Scoop, Chocolatey, WinGet, the Microsoft
 Store, Nix, Snap, Homebrew, Flatpak and a distribution's `/usr` are managed, and
 About then says to update through that package manager.
 
@@ -191,7 +192,9 @@ About's "Install updates automatically" switch stays greyed out and off.
 `src/update/install.rs` does the work, for three installs:
 
 - **A Linux AppImage** that the person can write to. The release's AppImage
-  streams to `.backcord-update.part` beside the old one, hashed as it arrives.
+  streams to `.backcord-update-PID-N.part` beside the old one, a file of its
+  own for each attempt, hashed as it arrives. Cancel stops it only while it
+  downloads; the AppImage is never tried or renamed once cancelled.
   Unless its SHA-256 matches the release's signed `SHA256SUMS.txt` it is
   deleted. It
   then runs once with `--smoke-test` (a minute at most), so a build that

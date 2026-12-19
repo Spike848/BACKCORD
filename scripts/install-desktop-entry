@@ -10,8 +10,17 @@ executable=$(realpath "${1:-target/release/BACKCORD}")
 data=${XDG_DATA_HOME:-$HOME/.local/share}
 install -Dm644 packaging/icon.svg "$data/icons/hicolor/scalable/apps/$id.svg"
 mkdir -p "$data/applications"
+case $executable in *$'\n'*) echo "the executable's path can't go in a desktop entry" >&2; exit 1 ;; esac
+# The path as one Exec argument: quoted as the Desktop Entry specification asks,
+# then its backslashes doubled, as Exec is a string with escapes of its own. It
+# used to go in bare, so a path with a space ran a program of its first word.
+exec_argument() {
+	printf '%s' "$1" | sed -e 's/%/%%/g' -e 's/[\\"`$]/\\&/g' -e 's/^/"/' -e 's/$/"/' -e 's/\\/\\\\/g'
+}
 # NixOS keeps the GPU's libraries out of the default search path.
-command=$executable
-[ -d /run/opengl-driver/lib ] && command="env LD_LIBRARY_PATH=/run/opengl-driver/lib $executable"
-sed "s|^Exec=backcord|Exec=$command|" "packaging/linux/$id.desktop" > "$data/applications/$id.desktop"
+command=$(exec_argument "$executable")
+[ -d /run/opengl-driver/lib ] && command="env LD_LIBRARY_PATH=/run/opengl-driver/lib $command"
+# Escaped for sed's replacement, where \, & and the | delimiter are special.
+replacement=$(printf '%s' "$command" | sed -e 's/[\\&|]/\\&/g')
+sed "s|^Exec=backcord|Exec=$replacement|" "packaging/linux/$id.desktop" > "$data/applications/$id.desktop"
 echo "installed $data/applications/$id.desktop, running $executable"

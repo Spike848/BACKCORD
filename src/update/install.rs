@@ -65,13 +65,18 @@ impl Target {
 
     /// Where the download goes until it is checked: beside the AppImage, so the
     /// rename stays on one filesystem; in the temporary folder for the installer.
-    pub fn part(&self) -> PathBuf {
+    /// Each attempt (`progress`'s) has its own file: with one name for all, a
+    /// cancelled attempt's late removal used to take the next attempt's file.
+    pub fn part(&self, progress: &Progress) -> PathBuf {
+        let attempt = format!("{}-{}", std::process::id(), progress.attempt);
         match self {
-            Target::AppImage { current, .. } => current.with_file_name(".backcord-update.part"),
+            Target::AppImage { current, .. } => {
+                current.with_file_name(format!(".backcord-update-{attempt}.part"))
+            }
             Target::Installer { asset, .. } | Target::Portable { asset, .. } => {
                 std::env::temp_dir()
                     .join("backcord-update")
-                    .join(&asset.name)
+                    .join(format!("{}.{attempt}.part", asset.name))
             }
         }
     }
@@ -206,7 +211,11 @@ pub fn target_for(
 /// [`target_for`] for the running program.
 pub fn target(release: &Release) -> Result<Target, String> {
     let program = std::env::current_exe().map_err(|error| error.to_string())?;
-    let appimage = std::env::var_os("APPIMAGE").map(PathBuf::from);
+    // Only the AppImage this program runs from, not one that started it.
+    #[cfg(target_os = "linux")]
+    let appimage = crate::desktop_entry::appimage(&program);
+    #[cfg(not(target_os = "linux"))]
+    let appimage: Option<PathBuf> = None;
     let mut source = super::source();
     // An install the person put in a folder of their choosing is still the
     // installer's, which its uninstaller beside the program shows.
@@ -272,16 +281,53 @@ pub enum Stage {
 
 /// Progress the update task writes and About reads on a timer, so no event
 /// loop call comes from the download.
-#[derive(Default)]
 pub struct Progress {
     stage: AtomicU8,
     done: AtomicU64,
     total: AtomicU64,
+    /// Which attempt this is, naming its download ([`Target::part`]).
+    attempt: u64,
 }
 
+impl Default for Progress {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self {
+            stage: AtomicU8::new(Stage::Starting as u8),
+            done: AtomicU64::new(0),
+            total: AtomicU64::new(0),
+            attempt: NEXT.fetch_add(1, Ordering::Relaxed),
+        }
+    }
+}
+
+/// The stage a cancelled update is left at, which no other stage follows.
+const CANCELLED: u8 = 4;
+
 impl Progress {
-    fn stage(&self, stage: Stage) {
-        self.stage.store(stage as u8, Ordering::Relaxed);
+    /// Moves on to `stage`, unless the update was cancelled. Cancel used to
+    /// race the step after the download: it stopped the task while the
+    /// blocking rename or unpacking went on, so a cancelled update could
+    /// still replace the AppImage.
+    fn stage(&self, stage: Stage) -> Result<(), String> {
+        self.stage
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |now| {
+                (now != CANCELLED).then_some(stage as u8)
+            })
+            .map(drop)
+            .map_err(|_| "The update was cancelled.".to_owned())
+    }
+
+    /// Cancels the update while it is starting or downloading, and says
+    /// whether it did: once the download is being tried or put in place, the
+    /// update goes on, and every later stage fails after a cancel.
+    pub fn cancel(&self) -> bool {
+        self.stage
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |now| {
+                (now == Stage::Starting as u8 || now == Stage::Downloading as u8)
+                    .then_some(CANCELLED)
+            })
+            .is_ok()
     }
 
     /// The stage now, and how much of the download is done (0 to 1), or
@@ -451,7 +497,7 @@ pub async fn prepare(
     target: &Target,
     progress: Arc<Progress>,
 ) -> Result<Prepared, String> {
-    let part = target.part();
+    let part = target.part(&progress);
     let result = prepare_in(runtime, client, release, target, &part, &progress).await;
     if result.is_err() {
         let _ = std::fs::remove_file(&part);
@@ -468,7 +514,7 @@ async fn prepare_in(
     progress: &Arc<Progress>,
 ) -> Result<Prepared, String> {
     let asset = target.asset();
-    progress.stage(Stage::Starting);
+    progress.stage(Stage::Starting)?;
     let sums = sums_of(release).ok_or("This release doesn't publish SHA256SUMS.txt.")?;
     let signed = signature_of(release).ok_or(UNSIGNED)?;
     let sums = fetch_small(client, &sums.url, 1 << 20).await?;
@@ -481,7 +527,7 @@ async fn prepare_in(
             asset.name
         )
     })?;
-    progress.stage(Stage::Downloading);
+    progress.stage(Stage::Downloading)?;
     let actual = download(client, &asset.url, part, asset.size, progress).await?;
     if &actual != expected {
         return Err(format!(
@@ -491,7 +537,9 @@ async fn prepare_in(
     }
     match target {
         Target::AppImage { current, .. } => {
-            progress.stage(Stage::Testing);
+            // Past this, Cancel does nothing: the rename below is never begun
+            // for an update cancelled, nor an update cancelled once it has.
+            progress.stage(Stage::Testing)?;
             #[cfg(unix)]
             {
                 let (new, to) = (part.to_path_buf(), current.clone());
@@ -504,7 +552,7 @@ async fn prepare_in(
                     })
                     .await
                     .map_err(|_| "The update stopped partway.".to_owned())??;
-                progress.stage(Stage::Installing);
+                progress.stage(Stage::Installing)?;
                 Ok(Prepared::Replaced(current.clone()))
             }
             #[cfg(not(unix))]
@@ -514,7 +562,7 @@ async fn prepare_in(
             }
         }
         Target::Portable { program, .. } => {
-            progress.stage(Stage::Testing);
+            progress.stage(Stage::Testing)?;
             let (archive, program) = (part.to_path_buf(), program.clone());
             let new = runtime
                 .spawn_blocking(move || {
@@ -525,7 +573,7 @@ async fn prepare_in(
                 })
                 .await
                 .map_err(|_| "The update stopped partway.".to_owned())??;
-            progress.stage(Stage::Installing);
+            progress.stage(Stage::Installing)?;
             let named = versioned_name(&new.1, release.tag.trim_start_matches('v'));
             Ok(Prepared::Portable {
                 new: new.0,
@@ -534,9 +582,9 @@ async fn prepare_in(
             })
         }
         Target::Installer { asset, program } => {
+            progress.stage(Stage::Installing)?;
             let installer = part.with_file_name(&asset.name);
             std::fs::rename(part, &installer).map_err(|error| error.to_string())?;
-            progress.stage(Stage::Installing);
             Ok(Prepared::Installer {
                 installer,
                 program: program.clone(),
@@ -946,7 +994,14 @@ mod tests {
         // An AppImage in a folder that can be written to.
         let target = target_for(&release, Source::AppImage, &program, Some(&app), "").unwrap();
         assert_eq!(target.asset().name, "BACKCORD-0.4.1-x86_64.AppImage");
-        assert_eq!(target.part(), folder.path().join(".backcord-update.part"));
+        let (first, second) = (Progress::default(), Progress::default());
+        let part = target.part(&first);
+        assert_eq!(part.parent(), Some(folder.path()));
+        let name = part.file_name().unwrap().to_str().unwrap();
+        assert!(name.starts_with(".backcord-update-") && name.ends_with(".part"));
+        // Each attempt downloads to a file of its own.
+        assert_ne!(target.part(&second), part);
+        assert_eq!(target.part(&first), part);
         assert!(
             target_for(&release, Source::AppImage, &program, None, "")
                 .unwrap_err()
@@ -966,14 +1021,29 @@ mod tests {
         std::fs::write(folder.path().join("unins000.exe"), b"").unwrap();
         let target = target_for(&release, Source::Installer, &program, None, "").unwrap();
         assert_eq!(target.asset().name, "BACKCORD-0.4.1-windows-x64-setup.exe");
+        let part = target.part(&Progress::default());
+        assert!(part.parent().unwrap().ends_with("backcord-update"));
+        let name = part.file_name().unwrap().to_str().unwrap();
         assert!(
-            target
-                .part()
-                .ends_with("backcord-update/BACKCORD-0.4.1-windows-x64-setup.exe")
-                || target
-                    .part()
-                    .ends_with(r"backcord-update\BACKCORD-0.4.1-windows-x64-setup.exe")
+            name.starts_with("BACKCORD-0.4.1-windows-x64-setup.exe.") && name.ends_with(".part"),
+            "{name}"
         );
+    }
+
+    #[test]
+    fn a_cancel_stops_an_update_only_before_it_is_tried() {
+        let progress = Progress::default();
+        progress.stage(Stage::Downloading).unwrap();
+        assert!(progress.cancel());
+        // The step after the download never begins once cancelled.
+        assert!(progress.stage(Stage::Testing).is_err());
+        assert!(progress.stage(Stage::Installing).is_err());
+
+        let progress = Progress::default();
+        progress.stage(Stage::Testing).unwrap();
+        assert!(!progress.cancel(), "being tried, it goes on");
+        progress.stage(Stage::Installing).unwrap();
+        assert_eq!(progress.read().0, Stage::Installing);
     }
 
     #[test]
@@ -1226,7 +1296,7 @@ mod tests {
                     .unwrap_err();
                 assert!(result.contains(error), "{result}");
                 assert_eq!(progress.read().0, Stage::Starting, "nothing was downloaded");
-                assert!(!target.part().exists());
+                assert!(!target.part(&progress).exists());
             }
         });
     }
@@ -1311,17 +1381,12 @@ mod tests {
                 .clone(),
             program: folder.path().join("backcord.exe"),
         };
-        let error = prepare(
-            runtime,
-            &client(),
-            &release,
-            &target,
-            Arc::new(Progress::default()),
-        )
-        .await
-        .unwrap_err();
+        let progress = Arc::new(Progress::default());
+        let error = prepare(runtime, &client(), &release, &target, progress.clone())
+            .await
+            .unwrap_err();
         assert!(error.contains("doesn't match"), "{error}");
-        assert!(!target.part().exists());
+        assert!(!target.part(&progress).exists());
         // A release that publishes no sum for the file isn't trusted either.
         let base = serve(vec![
             ("BACKCORD-0.4.1-windows-x64-setup.exe", b"x".to_vec()),
@@ -1378,15 +1443,9 @@ mod tests {
                     .clone(),
                 current: current.clone(),
             };
-            let result = prepare(
-                runtime,
-                &client(),
-                &release,
-                &target,
-                Arc::new(Progress::default()),
-            )
-            .await;
-            assert!(!target.part().exists());
+            let progress = Arc::new(Progress::default());
+            let result = prepare(runtime, &client(), &release, &target, progress.clone()).await;
+            assert!(!target.part(&progress).exists());
             if works {
                 assert_eq!(result, Ok(Prepared::Replaced(current.clone())));
                 assert_eq!(std::fs::read(&current).unwrap(), script);

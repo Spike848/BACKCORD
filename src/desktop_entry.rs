@@ -148,7 +148,10 @@ pub(crate) fn write(path: &Path, contents: &[u8]) -> io::Result<()> {
 }
 
 /// One argument of an entry's Exec line, quoted as the Desktop Entry
-/// specification asks when it holds anything but plain characters.
+/// specification asks when it holds anything but plain characters. Exec is
+/// a string value, whose escapes a desktop reads before it splits the
+/// command, so the quoting's backslashes are doubled once more: `\$` alone
+/// used to reach the launcher as a bare `$`.
 pub(crate) fn quoted(argument: &str) -> String {
     let argument = argument.replace('%', "%%");
     let plain = !argument.is_empty()
@@ -166,7 +169,7 @@ pub(crate) fn quoted(argument: &str) -> String {
         quoted.push(character);
     }
     quoted.push('"');
-    quoted
+    quoted.replace('\\', "\\\\")
 }
 
 #[cfg(test)]
@@ -198,6 +201,16 @@ mod tests {
         assert_eq!(mode & 0o777, 0o644);
         // The next start finds both in place.
         assert!(!install_in(data.path(), &[], Path::new(IMAGE)).unwrap());
+    }
+
+    #[test]
+    fn exec_arguments_are_quoted_then_escaped_as_a_string() {
+        assert_eq!(quoted("/opt/backcord"), "/opt/backcord");
+        assert_eq!(quoted("/a b/100%"), r#""/a b/100%%""#);
+        // Quoting gives \$ and \\, which the string's escapes double.
+        assert_eq!(quoted("/a/$x"), r#""/a/\\$x""#);
+        assert_eq!(quoted(r"/a\b"), r#""/a\\\\b""#);
+        assert_eq!(quoted(r#"/a"b"#), r#""/a\\"b""#);
     }
 
     #[test]

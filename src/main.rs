@@ -496,6 +496,10 @@ fn launch(
         ) {
             instance::Start::Run(instance) => instance,
             instance::Start::Handed => return Ok(()),
+            instance::Start::Unreachable => bail!(
+                "BACKCORD already runs on {} but didn't answer; close it, or end it in the task manager, and start BACKCORD again",
+                root.display()
+            ),
         }
     };
     // Only once this start is the folder's BACKCORD, so a running one
@@ -510,7 +514,9 @@ fn launch(
     if let Some(id) = window_account.as_deref()
         && let Err(error) = backcord_core::backcord_discord::token::pin(id)
     {
-        tracing::warn!(%error, "could not start with the account of this window");
+        // It used to warn and run unpinned, on the main window's login, where
+        // Log Out signed the main account out.
+        bail!("could not start with the account of this window: {error}");
     }
     #[cfg(feature = "discord")]
     if let Some(account) = start
@@ -536,7 +542,7 @@ fn launch(
         if protocol::SUPPORTED {
             protocol::refresh(&root);
         }
-        autostart::refresh();
+        autostart::refresh(&root);
     }
     backcord_core::keep_discord_files(&root);
     // Counts this start, and says whether it's in Safe Mode: asked for, or

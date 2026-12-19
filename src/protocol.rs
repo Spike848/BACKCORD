@@ -200,9 +200,22 @@ mod windows {
     /// Whether a registered command runs a BACKCORD, wherever it lives,
     /// with or without `--open-link`, as earlier builds registered it.
     fn is_ours(command: &str) -> bool {
+        let program = std::env::current_exe()
+            .ok()
+            .and_then(|program| program.into_os_string().into_string().ok());
+        runs_backcord(command, program.as_deref())
+    }
+
+    /// [`is_ours`] with this program's path. It used to look only for
+    /// `backcord.exe`, so after an update named the portable program
+    /// `BACKCORD-1.3.1-windows-x64.exe` its own claim was taken for another
+    /// app's and never refreshed or given back.
+    fn runs_backcord(command: &str, program: Option<&str>) -> bool {
         let command = command.to_ascii_lowercase();
-        (command.contains("backcord.exe") || command.contains("backcord.exe"))
-            && command.contains("%1")
+        let ours = program.is_some_and(|program| command.contains(&program.to_ascii_lowercase()))
+            || command.contains("backcord.exe")
+            || (command.contains("backcord") && command.contains(crate::OPEN_LINK));
+        ours && command.contains("%1")
     }
 
     pub(crate) fn set_string(key: &str, name: Option<&str>, value: &str) -> io::Result<()> {
@@ -329,6 +342,20 @@ mod windows {
             ));
             assert!(is_ours(r#""C:\Apps\BACKCORD\backcord.exe" "%1""#));
             assert!(!is_ours(r#""C:\Apps\Discord\Discord.exe" "%1""#));
+            // A portable program an update renamed with its version.
+            let versioned = r"C:\Apps\BACKCORD\BACKCORD-1.3.1-windows-x64.exe";
+            assert!(runs_backcord(
+                &format!(r#""{versioned}" --open-link "%1""#),
+                None
+            ));
+            assert!(runs_backcord(
+                &format!(r#""{versioned}" "%1""#),
+                Some(versioned)
+            ));
+            assert!(!runs_backcord(
+                r#""C:\Apps\Discord\Discord.exe" --open-link "%1""#,
+                None
+            ));
             assert_eq!(
                 command_line(&[r"C:\Apps\BACKCORD\backcord.exe".into()]),
                 r#""C:\Apps\BACKCORD\backcord.exe" --open-link "%1""#

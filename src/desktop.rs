@@ -788,7 +788,7 @@ impl backcord_iced::Updates for Shell {
             self.updates.clone(),
             self.tell.get().cloned(),
         );
-        let part = target.part();
+        let part = target.part(&progress);
         let reading = progress.clone();
         updating.install = Some(self.runtime.spawn(async move {
             let result = install::prepare(&runtime, &client, &release, &target, reading).await;
@@ -821,30 +821,25 @@ impl backcord_iced::Updates for Shell {
         let Some(installing) = &updating.installing else {
             return;
         };
-        let (stage, _) = installing.progress.read();
         // Past the download, the new version is being tried, and goes on.
-        if !matches!(stage, Stage::Starting | Stage::Downloading) {
+        // Checking the stage here used to race the task, whose blocking
+        // rename or unpacking went on after its task was stopped; the cancel
+        // and the task's next stage now settle it between them.
+        if !installing.progress.cancel() {
             return;
         }
         let part = installing.part.clone();
         updating.installing = None;
         updating.install = None;
         drop(updating);
-        // The download's file closes as its task stops, a moment from now;
-        // unless Update was pressed again since, whose download it is now.
-        let updates = self.updates.clone();
+        // The download's file closes as its task stops, a moment from now.
+        // It is this attempt's own, so an update started again since keeps
+        // its download.
         let _ = std::thread::Builder::new()
             .name("backcord-update-cancel".into())
             .spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(500));
-                let again = updates
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .installing
-                    .is_some();
-                if !again {
-                    let _ = std::fs::remove_file(&part);
-                }
+                let _ = std::fs::remove_file(&part);
             });
         self.tell(Heard::Updates);
     }

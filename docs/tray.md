@@ -44,11 +44,16 @@ another `--data-dir` always starts. The preview never asks.
 
 The first start holds a lock on `instance.lock` in the folder, which the
 system lets go of when the process ends, so a crash leaves nothing to clean
-up. It listens on `instance.socket` beside it on Linux; on Windows on a
-named event, `Local\backcord-` and a hash of the folder's path. A later start
+up. It listens on `instance.socket` beside it on Linux, or, when that path is
+too long for a socket, on `backcord-` and a hash of the folder's canonical
+path in `$XDG_RUNTIME_DIR`; on Windows on a named event, `Local\backcord-`
+and a hash of the folder's canonical path. Letting go of the folder before a
+restart or an update removes the socket, so a start in that moment waits for
+the next BACKCORD rather than being handed to the ending one. A later start
 that finds the lock taken asks for the window there, trying for 5 seconds
 while the first may still be starting or restarting with another renderer,
-and starts anyway if nothing answers. On Linux it passes on the activation
+and ends with an error if nothing answers: it never runs on the folder
+without the lock. On Linux it passes on the activation
 token and link the desktop launched it with (`XDG_ACTIVATION_TOKEN` on Wayland,
 `DESKTOP_STARTUP_ID` on X11), so the window can take the focus: a window made
 again takes it through winit, and a shown one through BACKCORD's own
@@ -119,7 +124,10 @@ first byte in `Explorer\StartupApproved\Run`), or a desktop setting
 `Hidden=true` or deleting the file, shows as off. Turning it on here clears
 Task Manager's record too. Each start, outside the preview, rewrites an entry
 that's on with this BACKCORD's path, so moving its folder or an update keeps it
-working. The entry keeps `--data-dir` if BACKCORD had one; an AppImage's entry
+working. The entry names the data folder this BACKCORD runs on with
+`--data-dir` when it isn't the usual one, taken from the folder it started on,
+not from the raw command line, which a link handed after `--open-link` could
+add to; an AppImage's entry
 names the AppImage, not its temporary mount. The preview, and platforms
 without either, don't show the switch. The Windows installer's "Start BACKCORD
 automatically when Windows starts" writes the same value, and uninstalling removes it.

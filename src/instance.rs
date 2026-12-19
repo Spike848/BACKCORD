@@ -23,6 +23,9 @@ pub enum Start {
     /// Another BACKCORD runs on the folder and was asked to show its window,
     /// unless this start was for the tray only: nothing is left to do.
     Handed,
+    /// Another BACKCORD holds the folder but didn't answer: this start ends
+    /// rather than run on the folder beside it without the lock.
+    Unreachable,
 }
 
 /// What a later start asks the running BACKCORD to show: the desktop's
@@ -36,8 +39,10 @@ pub struct Launch {
 /// A running BACKCORD's hold on its folder, while it's the first there.
 #[derive(Default)]
 pub struct Instance {
-    _lock: Option<File>,
+    // Before the lock, so it is dropped first: a start that takes the lock
+    // as soon as it's let go then binds a socket this one's drop can't remove.
     listener: Option<Listener>,
+    _lock: Option<File>,
 }
 
 /// Starts BACKCORD on `root`. With another running there and `alone`, hands
@@ -102,12 +107,14 @@ fn claim_with(root: &Path, alone: bool, background: bool, launch: Launch) -> Sta
             Start::Handed
         }
         Err(std::fs::TryLockError::WouldBlock) => {
+            // It used to start another without the lock, so two BACKCORDs
+            // wrote the same settings, cache and login.
             if hand(root, &launch) {
                 tracing::info!("BACKCORD already runs; showed its window");
                 Start::Handed
             } else {
-                tracing::warn!("BACKCORD already runs but didn't answer; starting another");
-                Start::Run(Instance::default())
+                tracing::warn!("BACKCORD already runs but didn't answer; not starting another");
+                Start::Unreachable
             }
         }
         Err(std::fs::TryLockError::Error(error)) => {
@@ -161,8 +168,55 @@ fn hand(root: &Path, launch: &Launch) -> bool {
 #[cfg(unix)]
 fn ask(root: &Path, launch: &Launch) -> std::io::Result<()> {
     use std::io::Write;
-    let mut stream = std::os::unix::net::UnixStream::connect(root.join(SOCKET))?;
+    let mut stream = std::os::unix::net::UnixStream::connect(socket(root))?;
     writeln!(stream, "{}", launch_line(launch))
+}
+
+/// A 64-bit FNV-1a hash, which names a folder's socket or event.
+fn fnv1a(bytes: impl IntoIterator<Item = u8>) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in bytes {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+/// The folder as one path whichever way it was named: through a link, or
+/// relative, both name the same folder's socket or event.
+fn canonical(root: &Path) -> std::path::PathBuf {
+    std::fs::canonicalize(root)
+        .or_else(|_| std::path::absolute(root))
+        .unwrap_or_else(|_| root.to_owned())
+}
+
+/// Where the folder's socket is: beside the lock, unless that path is too
+/// long for a socket's address (`sun_path` holds 108 bytes on Linux, 104 on
+/// macOS), when the first start's bind used to fail. Then it is in
+/// `$XDG_RUNTIME_DIR`, named by a hash of the folder.
+#[cfg(unix)]
+fn socket(root: &Path) -> std::path::PathBuf {
+    socket_in(
+        root,
+        std::env::var_os("XDG_RUNTIME_DIR")
+            .map(std::path::PathBuf::from)
+            .filter(|folder| folder.is_absolute()),
+    )
+}
+
+#[cfg(unix)]
+fn socket_in(root: &Path, runtime: Option<std::path::PathBuf>) -> std::path::PathBuf {
+    use std::os::unix::ffi::OsStrExt;
+    let path = root.join(SOCKET);
+    if path.as_os_str().len() < 104 {
+        return path;
+    }
+    match runtime {
+        Some(runtime) => {
+            let hash = fnv1a(canonical(root).as_os_str().as_bytes().iter().copied());
+            runtime.join(format!("backcord-{hash:016x}.socket"))
+        }
+        None => path,
+    }
 }
 
 /// A later start as one socket line: `open`, then its token and link,
@@ -196,17 +250,27 @@ fn launch_from_line(line: &str) -> Option<Launch> {
 }
 
 #[cfg(unix)]
-struct Listener(Option<std::os::unix::net::UnixListener>);
+struct Listener {
+    listener: Option<std::os::unix::net::UnixListener>,
+    path: std::path::PathBuf,
+    /// Set once this BACKCORD lets go of the folder: the thread takes no
+    /// more starts.
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
 
 #[cfg(unix)]
 impl Listener {
     fn bind(root: &Path) -> Option<Self> {
-        let path = root.join(SOCKET);
+        let path = socket(root);
         // Holding the lock, this start is the only one: a socket there is a
         // gone BACKCORD's.
         let _ = std::fs::remove_file(&path);
         match std::os::unix::net::UnixListener::bind(&path) {
-            Ok(listener) => Some(Self(Some(listener))),
+            Ok(listener) => Some(Self {
+                listener: Some(listener),
+                path,
+                stop: std::sync::Arc::default(),
+            }),
             Err(error) => {
                 tracing::warn!(%error, "starting BACKCORD again can't show this window");
                 None
@@ -215,15 +279,19 @@ impl Listener {
     }
 
     fn listen(&mut self, opened: impl Fn(Launch) + Send + 'static) {
-        let Some(listener) = self.0.take() else {
+        let Some(listener) = self.listener.take() else {
             return;
         };
+        let stop = self.stop.clone();
         let thread = std::thread::Builder::new()
             .name("backcord-instance".into())
             .stack_size(64 * 1024)
             .spawn(move || {
                 use std::io::Read;
                 for stream in listener.incoming() {
+                    if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                        break;
+                    }
                     let Ok(stream) = stream else { continue };
                     let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
                     let mut request = String::new();
@@ -239,6 +307,20 @@ impl Listener {
         if let Err(error) = thread {
             tracing::warn!(%error, "starting BACKCORD again can't show this window");
         }
+    }
+}
+
+/// Lets go of the socket before a restart or an update starts the next
+/// BACKCORD. The socket used to stay, and the thread to take starts, while
+/// this one ended: a start in that moment was handed to it and lost. With
+/// the socket gone, such a start keeps trying until the next one listens.
+/// The thread, waiting for a start that can no longer come, ends with the
+/// process (the listener closes on exec).
+#[cfg(unix)]
+impl Drop for Listener {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = std::fs::remove_file(&self.path);
     }
 }
 
@@ -260,17 +342,17 @@ mod windows {
     };
 
     /// The event's name: `Local\backcord-` and an FNV-1a hash of the folder's
-    /// absolute path, as Windows compares paths, without case.
+    /// canonical path, as Windows compares paths, without case. The absolute
+    /// path it used to hash gave a folder named through a junction, or by
+    /// its 8.3 short name, an event of its own.
     fn name(root: &Path) -> Vec<u16> {
         use std::os::windows::ffi::OsStrExt;
-        let root = std::path::absolute(root).unwrap_or_else(|_| root.to_owned());
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        for unit in root.as_os_str().encode_wide() {
-            let unit = char::from_u32(unit.into()).map_or(unit, |c| c.to_ascii_lowercase() as u16);
-            for byte in unit.to_le_bytes() {
-                hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
-            }
-        }
+        let root = super::canonical(root);
+        let hash = super::fnv1a(root.as_os_str().encode_wide().flat_map(|unit| {
+            char::from_u32(unit.into())
+                .map_or(unit, |c| c.to_ascii_lowercase() as u16)
+                .to_le_bytes()
+        }));
         format!("Local\\backcord-{hash:016x}")
             .encode_utf16()
             .chain([0])
@@ -607,6 +689,34 @@ mod tests {
     }
 
     #[test]
+    fn a_long_folder_has_its_socket_in_the_runtime_folder() {
+        let short = Path::new("/home/a/.local/share/BACKCORD");
+        assert_eq!(socket_in(short, None), short.join(SOCKET));
+        let long = std::path::PathBuf::from(format!("/home/a/{}", "folder/".repeat(20)));
+        assert_eq!(socket_in(&long, None), long.join(SOCKET));
+        let runtime = std::path::PathBuf::from("/run/user/1000");
+        let path = socket_in(&long, Some(runtime.clone()));
+        assert!(path.starts_with(&runtime) && path.as_os_str().len() < 104);
+        assert_eq!(socket_in(&long, Some(runtime.clone())), path);
+        let other = long.join("other");
+        assert_ne!(socket_in(&other, Some(runtime)), path);
+    }
+
+    #[test]
+    fn a_start_the_first_does_not_answer_ends() {
+        let root = tempfile::tempdir().unwrap();
+        let Start::Run(_first) = claim_with(root.path(), true, false, Launch::default()) else {
+            panic!("the first start runs");
+        };
+        // As when the first is stuck, or its socket was deleted.
+        std::fs::remove_file(socket(root.path())).unwrap();
+        assert!(matches!(
+            claim_with(root.path(), true, false, Launch::default()),
+            Start::Unreachable
+        ));
+    }
+
+    #[test]
     fn a_later_start_shows_the_first_window() {
         let root = tempfile::tempdir().unwrap();
         let Start::Run(mut first) = claim_with(root.path(), true, false, Launch::default()) else {
@@ -645,6 +755,10 @@ mod tests {
         assert!(requests.recv_timeout(Duration::from_millis(200)).is_err());
         // Once the first ends, the next start is the first.
         drop(first);
+        assert!(
+            !socket(root.path()).exists(),
+            "the first lets go of its socket"
+        );
         assert!(matches!(
             claim_with(root.path(), true, false, Launch::default()),
             Start::Run(Instance {
