@@ -125,7 +125,11 @@ tray's Open BACKCORD makes a new one at the size it had. A video popped
 out of the call is a second window beside it (`call/popout.rs`, see
 [calls](calls.md)): `view_of` and `title` tell them apart by id, and
 the size each window opens at or takes comes as `ResizedIn` with its id,
-so only the main window's sets the layout's.
+so only the main window's sets the layout's. A size of nothing, as Windows
+gives a minimized window, marks it minimized (`Shell::minimized`): what
+only redraws it (the title bar's clock and readout, the Dynamic Island's
+tick, World Clock, Custom Icons' moving pictures) waits while it is, as in
+the tray (`App::window_shows`).
 The window's size while it isn't maximized, and whether it was, are kept
 in `layout.json` (`placement`, in the desktop's own units, so the zoom
 doesn't change them) as either changes, and the next start opens with

@@ -1930,7 +1930,8 @@ impl<'a> Page<'a> {
             .on_input(|query| Message::Settings(Event::Search(query))),
         )
         .padding([0, 16]);
-        let query = settings.query.to_lowercase();
+        // As the page's own search reads it: spaces around it count for none.
+        let query = settings.query.trim().to_lowercase();
         let mut entries = column![];
         let folded_groups = &self.cx.layout.prefs.folded_settings;
         for (index, (group, sections)) in GROUPS.iter().enumerate() {

@@ -166,6 +166,13 @@ struct State {
     /// ⊹) moves the whole line off the baseline the rest of the window's
     /// text has.
     lift: f32,
+    /// The whole text's width, and where a line of "A" sits, as last
+    /// shaped: a new room the whole text still fits in, as a window or a
+    /// panel resizes, needs no shaping at all.
+    natural: f32,
+    plain_baseline: f32,
+    /// The ellipsis' width, shaped once per text.
+    tail: Option<f32>,
 }
 
 impl State {
@@ -235,6 +242,9 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
             cut: None,
             width: 0.0,
             lift: 0.0,
+            natural: 0.0,
+            plain_baseline: 0.0,
+            tail: None,
         })
     }
 
@@ -263,7 +273,11 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
             || state.line_height != line_height
             || state.font != self.font
             || state.version != version;
-        if changed || state.room != room {
+        // Shown whole and still fitting: only the room changed.
+        if !changed && state.room != room && state.cut.is_none() && state.natural <= room + 0.5 {
+            state.room = room;
+            state.width = state.natural.min(room);
+        } else if changed || state.room != room {
             if changed {
                 state.content.clear();
                 state.content.push_str(&self.content);
@@ -276,12 +290,17 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
             let unbounded = Size::new(f32::INFINITY, f32::INFINITY);
             let whole = Paragraph::with_text(state.text(&self.content, unbounded, line_height));
             let natural = whole.min_width();
+            state.natural = natural;
             state.cut = None;
             state.shown = if natural <= room + 0.5 {
                 whole
             } else {
-                let tail =
-                    Paragraph::with_text(state.text(ELLIPSIS, unbounded, line_height)).min_width();
+                let tail = match state.tail.filter(|_| !changed) {
+                    Some(tail) => tail,
+                    None => Paragraph::with_text(state.text(ELLIPSIS, unbounded, line_height))
+                        .min_width(),
+                };
+                state.tail = Some(tail);
                 let end = self.content.floor_char_boundary(cut_at(&whole, room, tail));
                 let kept = self.content[..end].trim_end();
                 let cut = format!("{kept}{ELLIPSIS}");
@@ -297,8 +316,11 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
                     .next()
                     .map_or(0.0, |run| run.line_y)
             };
-            let plain = Paragraph::with_text(state.text("A", unbounded, line_height));
-            state.lift = baseline(&plain) - baseline(&state.shown);
+            if changed || state.plain_baseline == 0.0 {
+                let plain = Paragraph::with_text(state.text("A", unbounded, line_height));
+                state.plain_baseline = baseline(&plain);
+            }
+            state.lift = state.plain_baseline - baseline(&state.shown);
         }
         let height = state.shown.min_bounds().height;
         let width = if self.centred {

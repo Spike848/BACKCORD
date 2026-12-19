@@ -9,9 +9,23 @@ pub fn of(prefs: &crate::layout::Prefs, user: &str) -> Option<u32> {
         return None;
     }
     let user = backcord_core::discord::sender_user(user).unwrap_or(user);
-    parse(prefs.user_colors.as_deref()?)
-        .into_iter()
-        .find_map(|(id, color)| (id == user).then_some(color))
+    let text = prefs.user_colors.as_deref()?;
+    // Read again only when the setting changes: every name drawn asks.
+    thread_local! {
+        static READ: std::cell::RefCell<(String, std::collections::HashMap<String, u32>)> =
+            std::cell::RefCell::default();
+    }
+    READ.with_borrow_mut(|(read, colors)| {
+        if read != text {
+            *colors = parse(text)
+                .into_iter()
+                .rev()
+                .map(|(id, color)| (id.to_owned(), color))
+                .collect();
+            text.clone_into(read);
+        }
+        colors.get(user).copied()
+    })
 }
 
 /// The lines as written: each an id and a colour; others are left out.

@@ -97,7 +97,7 @@ impl App {
             );
         }
         // With the window closed to the tray, nothing shows.
-        let shown = self.shell.window.is_some();
+        let shown = self.window_shows();
         // The Dynamic Island follows the Spotify on this PC while it's on
         // and the window shows; System Media Controls follows it too,
         // without the Island (`mq5.rs`).

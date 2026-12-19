@@ -164,6 +164,10 @@ pub struct Pictures {
     /// avatar's pixels across, the halo's reach in pixels, its level and
     /// its one colour (none: the avatar's own), worked out once each.
     pub halos: RefCell<HashMap<HaloKey, Converted<Option<Handle>>>>,
+    /// The scale (the display's and the zoom) the copies in `scaled` and
+    /// `halos` were made at: another drops them all, so a zoom step or a
+    /// move to another display doesn't keep each size's copies besides.
+    made_at: std::cell::Cell<f32>,
 }
 
 impl Pictures {
@@ -178,6 +182,15 @@ impl Pictures {
             fitter: RefCell::new(fitter),
             grounds: Default::default(),
             halos: Default::default(),
+            made_at: std::cell::Cell::new(0.0),
+        }
+    }
+
+    /// Copies are about to be made at `scale`: those made at another go.
+    pub fn at_scale(&self, scale: f32) {
+        if self.made_at.replace(scale) != scale {
+            self.scaled.borrow_mut().clear();
+            self.halos.borrow_mut().clear();
         }
     }
 
@@ -203,7 +216,8 @@ impl Pictures {
     }
 
     /// After the core's state changed: images of pictures it let go of go
-    /// too, and the sizes no picture is drawn at any more.
+    /// too, and the sizes none of them is kept at any more; a new scale
+    /// drops every size ([`Self::at_scale`]).
     pub fn prune(&self) {
         self.previews.borrow_mut().prune(1);
         self.grounds.borrow_mut().prune(0);
@@ -1113,6 +1127,7 @@ impl<'a> crate::ctx::Ctx<'a> {
                 .borrow_mut()
                 .get(picture, width, height, cover);
         }
+        self.pictures.at_scale(self.scale);
         Some(
             self.pictures
                 .scaled
@@ -1285,6 +1300,7 @@ impl<'a> crate::ctx::Ctx<'a> {
         let reach = crate::avatar_neon::reach(size);
         let pixels = (size * self.scale).round() as u32;
         let pad = (reach * self.scale).round() as u32;
+        self.pictures.at_scale(self.scale);
         let handle = self
             .pictures
             .halos

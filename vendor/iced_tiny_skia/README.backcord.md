@@ -158,3 +158,6 @@ iced_tiny_skia and carrying each marked change over.
   roundness, `set_corner_scale`, scales every quad's corners, and
   `set_round_scale` circles and pills (corners at least half the short
   side); `draw_raster` in `src/layer.rs` scales pictures' corners the same.
+27. `text.rs` `GlyphCache::allocate`: a glyph that draws nothing (a space)
+   or that swash can't draw is kept as an empty entry, so it isn't asked of
+   swash again on every draw.

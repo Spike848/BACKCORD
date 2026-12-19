@@ -130,8 +130,9 @@ pub fn delete_view(focus: bool, cx: Ctx<'_>) -> Option<Element<'_, Message>> {
         body = body.push(
             container(
                 column![
-                    text(message.author.clone()).font(MEDIUM).color(theme.text),
-                    text(message.body.clone())
+                    text(message.author.as_str()).font(MEDIUM).color(theme.text),
+                    // Its words as they read, not its Markdown's marks.
+                    text(backcord_core::chat::plain_snippet(&message.body))
                         .color(theme.text)
                         .wrapping(text::Wrapping::WordOrGlyph),
                 ]
@@ -145,6 +146,21 @@ pub fn delete_view(focus: bool, cx: Ctx<'_>) -> Option<Element<'_, Message>> {
                 border: crate::style::edge(line, 6.0),
                 ..Default::default()
             }),
+        );
+        // As Discord's says: Shift skips the question.
+        body = body.push(
+            column![
+                text(backcord_iced_kit::i18n::tr("Protip:"))
+                    .size(14)
+                    .font(BOLD)
+                    .color(crate::style::hex(0x5eb479)),
+                text(backcord_iced_kit::i18n::tr(
+                    "You can hold down shift when clicking delete message to bypass this confirmation entirely."
+                ))
+                .size(14)
+                .color(theme.secondary),
+            ]
+            .spacing(2),
         );
     }
     body = body.push(

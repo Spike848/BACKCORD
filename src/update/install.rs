@@ -560,7 +560,11 @@ fn unpack_program(archive: &Path, to: &Path) -> Result<(), String> {
         |error: zip::result::ZipError| format!("The update's ZIP can't be read: {error}");
     let file = std::fs::File::open(archive).map_err(|error| error.to_string())?;
     let mut zip = zip::ZipArchive::new(file).map_err(unreadable)?;
-    let names: Vec<String> = zip.file_names().map(str::to_owned).collect();
+    let names: Vec<String> = zip
+        .file_names()
+        .filter_map(Result::ok)
+        .map(|name| name.to_string())
+        .collect();
     // Its file name, for an entry at the top or one folder down.
     let file_name = |name: &str| -> Option<String> {
         let name = name.replace('\\', "/");
@@ -847,8 +851,8 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let archive = folder.path().join("BACKCORD-windows-x64.zip");
         let mut zip = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
-        let options =
-            zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
         // Laid out as scripts/package-windows.py makes it: all in one folder.
         zip.start_file("BACKCORD-0.4.1-windows-x64/LICENSE.txt", options)
             .unwrap();

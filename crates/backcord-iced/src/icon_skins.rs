@@ -356,10 +356,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
 /// shown, Animate letting them, not away or in Game Mode), so it plays;
 /// none otherwise.
 pub fn subscription(app: &App) -> Option<Subscription<Message>> {
-    (app.shell.window.is_some()
-        && crate::pictures::plays(app)
-        && backcord_iced_kit::icons::customs_move())
-    .then(|| iced::time::every(TICK).map(|_| message(Event::Tick)))
+    (app.window_shows() && crate::pictures::plays(app) && backcord_iced_kit::icons::customs_move())
+        .then(|| iced::time::every(TICK).map(|_| message(Event::Tick)))
 }
 
 /// Themes' Icons: a search, then each icon found with its own drawing, its

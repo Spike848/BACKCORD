@@ -195,7 +195,24 @@ fn says_any(words: &std::sync::RwLock<Vec<String>>, body: &str) -> bool {
         return false;
     }
     let body = body.to_lowercase();
-    words.iter().any(|word| body.contains(word.as_str()))
+    words.iter().any(|word| says(&body, word))
+}
+
+/// Whether `body` says `word` as a word, as Discord's keyword filters
+/// match: "ass" isn't in "class". A `*` at its start or end lets it be part
+/// of a longer word there ("ass*" is in "assets", "*ass" in "class").
+fn says(body: &str, word: &str) -> bool {
+    let open_start = word.starts_with('*');
+    let open_end = word.len() > 1 && word.ends_with('*');
+    let word = word.trim_matches('*');
+    if word.is_empty() {
+        return false;
+    }
+    let edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+    body.match_indices(word).any(|(at, _)| {
+        (open_start || edge(body[..at].chars().next_back()))
+            && (open_end || edge(body[at + word.len()..].chars().next()))
+    })
 }
 
 /// Client Side Block: people whose messages and member rows are left out,
@@ -1421,5 +1438,21 @@ mod ignore_calls_tests {
         let off = super::ignores_call("1", Some("990000000000000001"));
         assert!(person && group);
         assert!(!other && !off);
+    }
+}
+
+#[cfg(test)]
+mod keyword_tests {
+    /// A word matches as a word, as Discord's keyword filters do; a `*`
+    /// lets it be part of a longer one on its side.
+    #[test]
+    fn a_keyword_is_a_whole_word_unless_starred() {
+        assert!(super::says("you ass!", "ass"));
+        assert!(!super::says("first class", "ass"));
+        assert!(super::says("first class", "*ass"));
+        assert!(super::says("assets", "ass*"));
+        assert!(!super::says("assets", "*ass"));
+        assert!(super::says("bad word here", "bad word"));
+        assert!(!super::says("anything", "*"));
     }
 }

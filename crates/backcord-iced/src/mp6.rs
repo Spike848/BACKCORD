@@ -96,7 +96,7 @@ pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
     // World Clock's line in the title bar, moved on while the window
     // shows: in the tray nothing draws it.
     if on(prefs, Mp6::WorldClock)
-        && app.shell.window.is_some()
+        && app.window_shows()
         && !zones(plugins::text_of(prefs, plugins::CLOCK_ZONES)).is_empty()
     {
         subscriptions.push(

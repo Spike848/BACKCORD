@@ -89,7 +89,7 @@ sha2 = { version = "0.10", optional = true }
 # Checks the minisign signature on those sums, with the keys in packaging/keys.
 minisign-verify = { version = "0.3", optional = true }
 # Unpacks the portable ZIP an update of an unpacked Windows copy downloads.
-zip = { version = "0.6.6", default-features = false, features = ["deflate"], optional = true }
+zip = { version = "9", default-features = false, features = ["deflate"], optional = true }
 # The window's handles, which bringing it forward, following a drag over it
 # and its icon on Windows act on; the version winit's are.
 raw-window-handle = { version = "0.6.2", optional = true }
@@ -212,13 +212,22 @@ opt-level = 3
 lto = "off"
 strip = true
 
+# Build scripts optimized too: backcord-iced's decodes and packs 4009 Twemoji
+# pictures, which unoptimized `png` and deflate do several times slower.
+[profile.release.build-override]
+opt-level = 3
+
 # Optimized like release, with symbols and incremental builds: for
 # measurements and profiling. Builds people use stay release.
 [profile.measure]
 inherits = "release"
 strip = false
 incremental = true
+# Lines for a profiler's frames, which symbols alone don't give.
+debug = "line-tables-only"
 
 # The profile for tests, local runs and checks.
 [profile.fast]
 inherits = "measure"
+# Tests link quicker without the lines `measure` keeps for profilers.
+debug = false

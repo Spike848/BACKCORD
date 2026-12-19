@@ -280,13 +280,29 @@ impl GlyphCache {
         let key = (cache_key, [r, g, b]);
 
         if let hash_map::Entry::Vacant(entry) = self.entries.entry(key) {
+            // BACKCORD port: a glyph that draws nothing (a space) or can't
+            // be drawn is kept too, as an empty entry, rather than asked of
+            // swash again on every draw.
+            let nothing = cosmic_text::Placement {
+                left: 0,
+                top: 0,
+                width: 0,
+                height: 0,
+            };
             // TODO: Outline support
-            let image = swash.get_image_uncached(font_system, cache_key)?;
+            let Some(image) = swash.get_image_uncached(font_system, cache_key)
+            else {
+                let _ = entry.insert((Vec::new(), nothing));
+                let _ = self.recently_used.insert(key);
+                return None;
+            };
 
             let glyph_size = image.placement.width as usize
                 * image.placement.height as usize;
 
             if glyph_size == 0 {
+                let _ = entry.insert((Vec::new(), image.placement));
+                let _ = self.recently_used.insert(key);
                 return None;
             }
 
@@ -344,9 +360,12 @@ impl GlyphCache {
 
         let _ = self.recently_used.insert(key);
 
-        self.entries.get(&key).map(|(buffer, placement)| {
-            (bytemuck::cast_slice(buffer.as_slice()), *placement)
-        })
+        self.entries
+            .get(&key)
+            .filter(|(buffer, _)| !buffer.is_empty())
+            .map(|(buffer, placement)| {
+                (bytemuck::cast_slice(buffer.as_slice()), *placement)
+            })
     }
 
     pub fn trim(&mut self) {

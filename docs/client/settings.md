@@ -856,6 +856,10 @@ Six cards of Plugins live in `settings/pages/mp5_plugins.rs`, kept in
 - **Mass Mention Shield** (Reading): a message mentioning the count chosen of
   people and roles (5), or @everyone, is covered as Content Warning's until
   clicked (`mp5_shield.rs`).
+- **Block Keywords** and **Content Warning**: their words match as whole
+  words, whatever the case, as Discord's keyword filters do ("ass" isn't in
+  "class"); a `*` at a word's start or end lets it be part of a longer word
+  on that side (`extras::says`).
 - **Gift Auto Redeem** (Tools): the automations redeem each gift link's code
   once as its message arrives (`service/automate.rs`), and tell a webhook,
   without the token, when one is given.

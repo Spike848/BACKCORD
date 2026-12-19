@@ -62,3 +62,8 @@ theme a layout names.
 
 `scripts/check` lints the build, runs the tests, and builds and smoke-tests
 it; see [building](../building.md#checks).
+
+`tests/labels.rs` reads the window's and the kit's sources for each literal
+`tr("...")` label and fails for one with no line in
+`crates/backcord-iced-kit/src/i18n.tsv`, which would show in English in the
+Italian window.

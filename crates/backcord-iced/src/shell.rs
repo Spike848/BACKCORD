@@ -75,6 +75,10 @@ pub struct Shell {
     /// The window, while open.
     pub window: Option<window::Id>,
     pub focused: bool,
+    /// The window is minimized: open, but nothing of it shows, so what
+    /// only redraws it (clocks, moving icons) waits. Windows says so with a
+    /// size of nothing.
+    pub minimized: bool,
     pub maximized: bool,
     pub full_screen: bool,
     /// The size the window had while it wasn't maximized, which one made
@@ -183,6 +187,12 @@ pub enum Event {
 }
 
 impl App {
+    /// Whether the window shows: open (not in the tray) and not minimized.
+    /// What only redraws it ticks only then.
+    pub fn window_shows(&self) -> bool {
+        self.shell.window.is_some() && !self.shell.minimized
+    }
+
     /// Starts the tray, notifications and listening for later starts, then
     /// opens the window, unless this start goes to the tray.
     pub fn start_shell(&mut self, start: Start) -> Task<Message> {
@@ -376,6 +386,7 @@ impl App {
             Event::ResizedIn(id, _) if crate::overlay::is_overlay(self, id) => Task::none(),
             Event::ResizedIn(_, size) => self.shell_event(Event::Resized(size)),
             Event::Resized(size) => {
+                self.shell.minimized = size.width < 1.0 || size.height < 1.0;
                 self.shell.frame = size;
                 self.shell.sized = self.shell.sized.wrapping_add(1);
                 self.fit_zoom();

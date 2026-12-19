@@ -112,6 +112,12 @@ fn templates() -> &'static [(Vec<&'static str>, &'static str)] {
     })
 }
 
+/// Whether the table has an Italian line for `english`, whatever language
+/// shows: for the test that every `tr` label has one.
+pub fn known(english: &str) -> bool {
+    table().contains_key(english)
+}
+
 /// The Italian for an English label, or the label itself when unknown, in
 /// English, or with the `english` feature, as the window's tests build it.
 pub fn tr(english: &'static str) -> &'static str {

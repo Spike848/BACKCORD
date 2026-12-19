@@ -599,6 +599,7 @@ mod favorites;
 mod hardening;
 mod header;
 mod hench_identity;
+mod labels;
 mod larpcord;
 mod link_dialogs;
 mod localedit;

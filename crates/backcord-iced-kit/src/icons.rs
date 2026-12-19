@@ -94,7 +94,11 @@ impl Icons {
             }
             Drawn::Halo(icon, ..) => {
                 if custom(icon).is_some() {
-                    return Handle::from_rgba(1, 1, vec![0; 4]);
+                    // One clear pixel for every such halo: a handle made
+                    // anew each draw would be uploaded anew each draw.
+                    static CLEAR: std::sync::LazyLock<Handle> =
+                        std::sync::LazyLock::new(|| Handle::from_rgba(1, 1, vec![0; 4]));
+                    return CLEAR.clone();
                 }
             }
         }

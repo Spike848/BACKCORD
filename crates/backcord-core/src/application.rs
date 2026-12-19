@@ -6772,7 +6772,13 @@ impl Application {
         };
         // Fake Messages, in Plugins: what shows only here, among them.
         let room = self.state.selected.clone();
-        if !messages.iter().any(|message| hidden(message)) {
+        // Each message checked once: its words are lowercased to look.
+        let hides: Vec<bool> = if hide_blocked || items || words {
+            messages.iter().map(|message| hidden(message)).collect()
+        } else {
+            Vec::new()
+        };
+        if !hides.contains(&true) {
             return match crate::mq1::with_fakes(room.as_deref(), &messages) {
                 Some(faked) => {
                     self.with_blocked = Some((messages, faked.clone()));
@@ -6787,8 +6793,9 @@ impl Application {
         let shown: TimelineArc = Arc::new(
             messages
                 .iter()
-                .filter(|message| !hidden(message))
-                .cloned()
+                .zip(&hides)
+                .filter(|(_, hides)| !**hides)
+                .map(|(message, _)| message.clone())
                 .collect(),
         );
         let shown = crate::mq1::with_fakes(room.as_deref(), &shown).unwrap_or(shown);

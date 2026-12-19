@@ -211,11 +211,18 @@ impl<'a> LiveText<'a> {
     }
 }
 
-/// What the text shows, as last shaped.
+/// What the text shows, as last shaped, and how.
 #[derive(Default)]
 struct Shown {
     content: String,
     paragraph: Option<Paragraph>,
+    /// The size, line height, font and fonts' version it was shaped with.
+    shaped: Option<(
+        f32,
+        text::LineHeight,
+        Font,
+        iced::advanced::graphics::text::Version,
+    )>,
 }
 
 impl<M> Widget<M, Theme, Renderer> for LiveText<'_> {
@@ -238,11 +245,23 @@ impl<M> Widget<M, Theme, Renderer> for LiveText<'_> {
         limits: &layout::Limits,
     ) -> layout::Node {
         let shown = tree.state.downcast_mut::<Shown>();
-        // Its settings may have changed with the view: shaped anew.
-        shown.content = (self.read)();
-        let paragraph = self.paragraph(&shown.content);
-        let size = paragraph.min_bounds();
-        shown.paragraph = Some(paragraph);
+        // Shaped anew only when what it says or how changed with the view;
+        // a view built again with the same keeps its shape.
+        let content = (self.read)();
+        let version = iced::advanced::graphics::text::font_system()
+            .read()
+            .expect("font system")
+            .version();
+        let how = Some((self.size, self.line_height, self.font, version));
+        if content != shown.content || shown.shaped != how || shown.paragraph.is_none() {
+            shown.paragraph = Some(self.paragraph(&content));
+            shown.content = content;
+            shown.shaped = how;
+        }
+        let size = shown
+            .paragraph
+            .as_ref()
+            .map_or(Size::ZERO, |paragraph| paragraph.min_bounds());
         layout::Node::new(limits.resolve(Length::Shrink, Length::Shrink, size))
     }
 

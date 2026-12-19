@@ -18,9 +18,22 @@ const MOST: usize = 20_000;
 /// Someone's line under their name, and their activities.
 pub type Doing = (Option<String>, Activities);
 
-static SEEN: LazyLock<Mutex<HashMap<String, Doing>>> = LazyLock::new(Mutex::default);
+/// What each person was last seen doing, and when (a count that grows
+/// with each sighting), so the oldest go first when there are too many.
+static SEEN: LazyLock<Mutex<HashMap<String, (u64, Doing)>>> = LazyLock::new(Mutex::default);
+static SIGHTINGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-fn seen() -> std::sync::MutexGuard<'static, HashMap<String, Doing>> {
+/// Past [`MOST`], the older half of `map` by `age` goes: those seen lately,
+/// friends and people in DMs among them, stay rather than all going at once.
+fn forget_older_half<V>(map: &mut HashMap<String, V>, age: impl Fn(&V) -> u64) {
+    let mut ages: Vec<u64> = map.values().map(&age).collect();
+    let middle = ages.len() / 2;
+    let (_, cut, _) = ages.select_nth_unstable(middle);
+    let cut = *cut;
+    map.retain(|_, value| age(value) >= cut);
+}
+
+fn seen() -> std::sync::MutexGuard<'static, HashMap<String, (u64, Doing)>> {
     SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
@@ -75,7 +88,7 @@ fn saw_status(user: &str, status: Option<&str>, at: u64) {
         Some(known) => *known = (true, at),
         None => {
             if online.len() >= MOST {
-                online.clear();
+                forget_older_half(&mut online, |(_, at)| *at);
             }
             online.insert(user.to_owned(), (true, at));
         }
@@ -124,9 +137,10 @@ pub(crate) fn saw(user: Option<&str>, presence: &Value) {
     }
     // Only someone new makes room: one already known replaces their own.
     if seen.len() >= MOST && !seen.contains_key(user) {
-        seen.clear();
+        forget_older_half(&mut seen, |(when, _)| *when);
     }
-    seen.insert(user.to_owned(), (line, activities));
+    let when = SIGHTINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    seen.insert(user.to_owned(), (when, (line, activities)));
 }
 
 /// A new session starts from what it's told.
@@ -136,13 +150,23 @@ pub(crate) fn forget() {
 
 /// What `user` was last seen doing.
 pub fn of(user: &str) -> Option<Doing> {
-    seen().get(user).cloned()
+    seen().get(user).map(|(_, doing)| doing.clone())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Too many: the older half goes, the newer stays.
+    #[test]
+    fn the_older_half_goes_first() {
+        let mut map: HashMap<String, u64> = (0..10).map(|at| (format!("u{at}"), at)).collect();
+        forget_older_half(&mut map, |at| *at);
+        let mut kept: Vec<u64> = map.into_values().collect();
+        kept.sort_unstable();
+        assert_eq!(kept, [5, 6, 7, 8, 9]);
+    }
 
     #[test]
     fn remembers_what_someone_does_until_they_stop() {
