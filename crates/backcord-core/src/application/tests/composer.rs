@@ -989,3 +989,39 @@ fn a_reply_from_a_notification_goes_to_a_discord_channel_not_open() {
         Some("Couldn't send your reply: you can't send messages there now.")
     );
 }
+
+#[test]
+fn a_voice_message_waits_for_the_message_being_sent() {
+    let mut app = connected();
+    voice_messages_allowed(&mut app);
+    let send = |app: &mut Application| {
+        app.dispatch(Action::SendVoiceMessage {
+            room: "dm".into(),
+            path: "voice-message.ogg".into(),
+            clip: clip(),
+        })
+    };
+    app.dispatch(Action::SetDraft("text first".into()));
+    send_command(app.dispatch(Action::Send));
+    assert!(send(&mut app).is_empty(), "one message at a time");
+    app.apply(Event::SendResult {
+        room: "dm".into(),
+        body: "text first".into(),
+        result: Ok(()),
+    });
+    assert_eq!(app.state.draft(), "", "the text's answer cleared its draft");
+    assert!(!send(&mut app).is_empty());
+    assert_eq!(app.state.sending.as_deref(), Some("dm"));
+    app.dispatch(Action::SetDraft("next".into()));
+    app.apply(Event::SendResult {
+        room: "dm".into(),
+        body: String::new(),
+        result: Ok(()),
+    });
+    assert!(app.state.sending.is_none());
+    assert_eq!(
+        app.state.draft(),
+        "next",
+        "the voice message's answer leaves it"
+    );
+}

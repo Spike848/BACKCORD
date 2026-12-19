@@ -7473,7 +7473,10 @@ impl Application {
                 }
             }
             Event::DmStarted(Ok(room)) => {
-                if self.state.new_dm.is_some() || std::mem::take(&mut self.starting_dm) {
+                // Taken first: with the dialog open it used to stay set,
+                // and a later DM opened as this one.
+                let starting = std::mem::take(&mut self.starting_dm);
+                if self.state.new_dm.is_some() || starting {
                     self.state.new_dm = None;
                     self.pending_open = Some(room);
                 }
@@ -8052,6 +8055,8 @@ impl Application {
             }
             Event::SendResult { room, body, result } => {
                 self.sent_parts = 0;
+                // A scheduled message leaves its queue once taken.
+                self.scheduled_result(&room, result.is_ok());
                 if self.state.sending.as_ref() == Some(&room) {
                     self.state.sending = None;
                 }

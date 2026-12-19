@@ -145,6 +145,49 @@ impl Application {
         ))]
     }
 
+    /// Stops every deletion going on, Cancella tutto's, Backy Scanner's
+    /// purge and Solo media's and Solo testo's runs, as the account they
+    /// delete for goes: switched, signed out or unlinked. They used to go
+    /// on deleting with the old account's login, with nothing on screen to
+    /// stop them. The window lets go of them at once, as no word of them
+    /// is for the account that follows.
+    pub(super) fn stop_every_deletion(&mut self) -> Vec<Effect> {
+        let mut effects: Vec<Effect> = self
+            .state
+            .deleting_all
+            .iter()
+            .map(|going| {
+                Effect::Backend(Command::Discord(DiscordCommand::StopDeleteAll {
+                    place: going.place.clone(),
+                }))
+            })
+            .collect();
+        if self
+            .state
+            .sent_purge
+            .as_ref()
+            .is_some_and(SentPurge::running)
+        {
+            effects.push(Effect::Backend(Command::Discord(
+                DiscordCommand::StopPurgeSent,
+            )));
+        }
+        effects.extend(
+            self.state
+                .auto_purge
+                .chats
+                .iter()
+                .filter(|chat| chat.running)
+                .map(|chat| {
+                    Effect::Backend(Command::Discord(DiscordCommand::StopAutoPurge {
+                        room: chat.room.clone(),
+                    }))
+                }),
+        );
+        self.stop_deleting();
+        effects
+    }
+
     /// Ends every deletion going on, as no word of them can come: the
     /// backend stopped.
     pub(super) fn stop_deleting(&mut self) {

@@ -294,6 +294,22 @@ impl Application {
         }
     }
 
+    /// No word of the steps going on can come: the backend refused them
+    /// or stopped. The dialog lets go of them, counting them failed, as
+    /// nothing says how many went, and lists what's left; it used to stay
+    /// running, with its buttons off and Close refused, for good.
+    pub(super) fn mass_stopped(&mut self) {
+        let Some(running) = self
+            .state
+            .mass_actions
+            .as_ref()
+            .and_then(|dialog| dialog.running)
+        else {
+            return;
+        };
+        self.mass_done(0, running);
+    }
+
     /// What Bulk Actions may act on now.
     fn mass_targets(&self) -> MassActions {
         let dms = self

@@ -26,6 +26,23 @@ fn running() -> std::sync::MutexGuard<'static, HashMap<String, Arc<AtomicBool>>>
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Takes `key` among the places for a run that stops by `stop`, unless
+/// one runs there still. A run asked to stop, as switching accounts or
+/// signing out asks, ends only after the deletion it's on, which Discord's
+/// rate limits can stretch to seconds.
+fn claim(key: &str, stop: &Arc<AtomicBool>) -> bool {
+    let mut running = running();
+    if running.contains_key(key) {
+        return false;
+    }
+    running.insert(key.to_owned(), stop.clone());
+    true
+}
+
+/// Why a run can't start where the last one hasn't ended yet. It used to
+/// return without a word, and the menu stayed on "avvio…" for good.
+const STILL_GOING: &str = "The last run here hasn't stopped yet. Try again in a moment.";
+
 /// Starts or stops Cancella tutto, or gives back any other command.
 pub(super) fn command(
     command: Command,
@@ -104,12 +121,9 @@ fn start(place: String, discord: Result<&Discord, &str>, events: &UnboundedSende
         }
     };
     let stop = Arc::new(AtomicBool::new(false));
-    {
-        let mut running = running();
-        if running.contains_key(&place) {
-            return;
-        }
-        running.insert(place.clone(), stop.clone());
+    if !claim(&place, &stop) {
+        let _ = events.send(ended(STILL_GOING));
+        return;
     }
     let events = events.clone();
     tokio::spawn(async move {
@@ -191,12 +205,9 @@ fn auto_purge(
     };
     let key = auto_key(&room);
     let stop = Arc::new(AtomicBool::new(false));
-    {
-        let mut running = running();
-        if running.contains_key(&key) {
-            return;
-        }
-        running.insert(key.clone(), stop.clone());
+    if !claim(&key, &stop) {
+        let _ = events.send(ended(STILL_GOING));
+        return;
     }
     let keep = match mode {
         crate::auto_purge::PurgeMode::MediaOnly => backcord_discord::purge_kind::Keep::Media,
@@ -281,12 +292,14 @@ fn purge_sent(
         }
     };
     let stop = Arc::new(AtomicBool::new(false));
-    {
-        let mut running = running();
-        if running.contains_key(SENT_PURGE) {
-            return;
-        }
-        running.insert(SENT_PURGE.to_owned(), stop.clone());
+    if !claim(SENT_PURGE, &stop) {
+        let _ = events.send(Event::PurgedSent {
+            deleted: 0,
+            skipped: 0,
+            ended: true,
+            error: Some(STILL_GOING.to_owned()),
+        });
+        return;
     }
     let events = events.clone();
     tokio::spawn(async move {
@@ -329,4 +342,20 @@ fn purge_sent(
             error,
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_place_still_running_is_not_claimed_again_until_it_ends() {
+        let key = "test:claim-twice";
+        let stop = Arc::new(AtomicBool::new(false));
+        assert!(claim(key, &stop));
+        assert!(!claim(key, &stop), "the run there hasn't ended");
+        running().remove(key);
+        assert!(claim(key, &stop), "once it ended, it starts again");
+        running().remove(key);
+    }
 }

@@ -57,6 +57,10 @@ pub struct Scheduled {
     pub asking: bool,
     /// Read from disk since Discord connected.
     loaded: bool,
+    /// The one sent and not answered for yet, by id, and its room: it stays
+    /// listed, and kept on disk, until Discord took it. It used to leave
+    /// the queue as it went, and one Discord refused was gone.
+    in_flight: Option<(u64, String)>,
 }
 
 /// What's done to scheduled messages.
@@ -309,6 +313,17 @@ impl Application {
             }
             Some(due) => due,
         };
+        // A waiting message edited while it went, or after: saving queued
+        // it again, and it went twice.
+        let (list, in_flight) = (&self.state.scheduled.list, &self.state.scheduled.in_flight);
+        let gone = dialog.editing.is_some_and(|id| {
+            in_flight.as_ref().is_some_and(|(sent, _)| *sent == id)
+                || !list.iter().any(|message| message.id == id)
+        });
+        if gone {
+            dialog.error = Some("This message has already been sent.");
+            return vec![];
+        }
         let Some(dialog) = self.state.scheduled.dialog.take() else {
             return vec![];
         };
@@ -343,8 +358,10 @@ impl Application {
     }
 
     /// Sends the first message due by `now` that can go: not missed, in a
-    /// room this account may still write in, while nothing else is being
-    /// sent and Discord is connected. The rest go on the next ticks.
+    /// room this account may still write in, on screen or not, while
+    /// nothing else is being sent and Discord is connected. The rest go on
+    /// the next ticks. It used to go only from the room's composer on
+    /// screen, and waited, past its time, until the room was opened.
     fn send_scheduled(&mut self, now: u64) -> Vec<Effect> {
         if self.state.sending.is_some() || !(self.state.discord_online || self.state.preview) {
             return vec![];
@@ -353,12 +370,16 @@ impl Application {
         let Some(at) = scheduled.list.iter().position(|message| {
             message.due_ms <= now
                 && !scheduled.missed.contains(&message.id)
-                && self.state.can_write_in(&message.room)
+                && scheduled
+                    .in_flight
+                    .as_ref()
+                    .is_none_or(|(sent, _)| *sent != message.id)
+                && (self.state.can_write_in(&message.room)
+                    || self.state.can_send_unopened(&message.room))
         }) else {
             return vec![];
         };
-        let message = self.state.scheduled.list.remove(at);
-        self.keep_scheduled();
+        let message = self.state.scheduled.list[at].clone();
         let text = if message.silent {
             format!("@silent {}", message.text)
         } else {
@@ -367,9 +388,65 @@ impl Application {
         // Whether it notifies was chosen as it was scheduled, which the
         // Silent Message Toggle lit now doesn't change.
         let toggle = std::mem::replace(&mut self.state.silent_send, false);
-        let effects = self.send_text_in(message.room, text);
+        let effects = self.send_reply_in(message.room.clone(), text);
         self.state.silent_send = toggle;
+        let scheduled = &mut self.state.scheduled;
+        if !self.state.preview && self.state.sending.as_ref() == Some(&message.room) {
+            // It went: it leaves the queue once Discord took it.
+            scheduled.in_flight = Some((message.id, message.room));
+        } else if effects.is_empty() && !self.state.preview {
+            // It couldn't go, as one too long for Discord without Split
+            // Long Messages: the notice says why, and it waits among those
+            // missed, to be sent again or thrown away, rather than lost.
+            scheduled.missed.push(message.id);
+            scheduled.asking = true;
+        } else {
+            // Done with at once: what a command made of it, or the
+            // preview's message.
+            scheduled.list.retain(|waiting| waiting.id != message.id);
+            self.keep_scheduled();
+        }
         effects
+    }
+
+    /// The backend's answer about a message sent in `room`: the scheduled
+    /// one going there leaves the queue once Discord took it; one refused
+    /// waits among those missed, for the person to send again or throw
+    /// away, as one whose time passed while BACKCORD was closed does.
+    pub(super) fn scheduled_result(&mut self, room: &str, sent: bool) {
+        let scheduled = &mut self.state.scheduled;
+        if scheduled
+            .in_flight
+            .as_ref()
+            .is_none_or(|(_, sent_in)| sent_in != room)
+        {
+            return;
+        }
+        let Some((id, _)) = scheduled.in_flight.take() else {
+            return;
+        };
+        if sent {
+            scheduled.list.retain(|message| message.id != id);
+        } else if scheduled.list.iter().any(|message| message.id == id) {
+            scheduled.missed.push(id);
+            scheduled.asking = true;
+        }
+        self.keep_scheduled();
+    }
+
+    /// The backend stopped with a scheduled message sent and not answered
+    /// for: whether it went isn't known, so it waits among those missed
+    /// rather than going twice by itself.
+    pub(super) fn scheduled_unanswered(&mut self) {
+        if let Some(room) = self
+            .state
+            .scheduled
+            .in_flight
+            .as_ref()
+            .map(|(_, room)| room.clone())
+        {
+            self.scheduled_result(&room, false);
+        }
     }
 }
 

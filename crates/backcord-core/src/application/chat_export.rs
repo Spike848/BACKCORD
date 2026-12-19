@@ -193,6 +193,20 @@ impl Application {
         ))]
     }
 
+    /// No word of the export going on can come: the backend refused it or
+    /// stopped. It ends as failed; it used to stay going, and no other
+    /// export could start until BACKCORD restarted.
+    pub(super) fn export_stopped(&mut self) {
+        if let Some(room) = self
+            .state
+            .exporting
+            .as_ref()
+            .map(|going| going.room.clone())
+        {
+            self.chat_exported(room, 0, Some(ExportEnd::Failed(STOPPED.into())));
+        }
+    }
+
     pub(super) fn chat_exported(&mut self, room: String, messages: u32, end: Option<ExportEnd>) {
         let Some(going) = self
             .state

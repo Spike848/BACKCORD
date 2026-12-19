@@ -1226,12 +1226,17 @@ impl Application {
                 avatar: self.state.account_avatar.clone(),
                 id,
             });
+        // What this account was doing that the next mustn't inherit: its
+        // deletions stop, and what Undo Send held waits in its composer.
+        let mut effects = self.stop_every_deletion();
+        effects.extend(self.sendguard_put_back());
         self.state.busy = true;
         self.state.notice = Some("Switching accounts...".into());
-        vec![Effect::Backend(Command::Discord(DiscordCommand::Switch {
+        effects.push(Effect::Backend(Command::Discord(DiscordCommand::Switch {
             current,
             to,
-        }))]
+        })));
+        effects
     }
 
     /// Forgets the Discord account after it was unlinked.
@@ -1259,7 +1264,10 @@ impl Application {
         }
         tracing::warn!("Discord refused the saved login: signing out, to sign in again");
         self.state.discord_link = Some(DiscordLink::Failed(REFUSED_LOGIN.into()));
-        let mut effects = vec![Effect::Backend(Command::Discord(DiscordCommand::Unlink))];
+        // The account is kept before unlinking, which forgets the saved
+        // entries holding the linked login and what each signs in with:
+        // after it, the email to type was already gone.
+        let mut effects = Vec::new();
         let user = snapshot
             .user_id
             .clone()
@@ -1288,10 +1296,13 @@ impl Application {
                 None => DiscordCommand::ForgetAccount(id),
             }))
         }));
+        effects.push(Effect::Backend(Command::Discord(DiscordCommand::Unlink)));
         Some(effects)
     }
 
     pub(super) fn forget_discord(&mut self) -> Vec<Effect> {
+        // Its deletions stop: they'd go on with the login just forgotten.
+        let mut effects = self.stop_every_deletion();
         #[cfg(feature = "discord")]
         {
             self.discord = None;
@@ -1332,7 +1343,15 @@ impl Application {
         self.state.discord_activities = Default::default();
         self.state.join_sounds.clear();
         self.state.sound_catalog = None;
-        self.show_lists()
+        // My Account's pages, and what the account was asked to do. They
+        // used to stay: after unlinking, or a login Discord refused, My
+        // Account showed the old account's email and devices, and an
+        // answer still owed to its dialog blocked the next one.
+        self.state.security = Default::default();
+        self.state.update_password = false;
+        self.state.accepting_agreements = false;
+        effects.extend(self.show_lists());
+        effects
     }
 }
 

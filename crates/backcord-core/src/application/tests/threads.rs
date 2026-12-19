@@ -1321,3 +1321,51 @@ fn a_forum_post_needs_a_title_a_message_and_a_tag_the_forum_requires() {
     assert!(app.state.new_post().is_some());
     assert_eq!(app.state.staged().len(), 1);
 }
+
+/// General's new-thread form, sent with `body` and waiting for Discord.
+fn starting_thread(body: &str) -> NewThread {
+    let mut form = NewThread::default();
+    form.room = "general".into();
+    form.body = body.into();
+    form.starting = true;
+    form
+}
+
+#[test]
+fn a_thread_being_made_keeps_its_first_message_when_another_room_shows() {
+    let mut app = connected();
+    app.dispatch(Action::SelectRoom("general".into()));
+    app.state.new_thread = Some(starting_thread("Who's driving?"));
+    app.dispatch(Action::SelectRoom("games".into()));
+    assert!(
+        app.state.new_thread.is_some(),
+        "kept while Discord makes the thread"
+    );
+    assert!(app.state.new_thread().is_none(), "out of sight");
+    let thread = "discord:10:500".to_owned();
+    let effects = app.apply(Event::ThreadStarted {
+        room: "general".into(),
+        result: Ok(thread.clone()),
+    });
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Backend(Command::SaveDraft { room, body })]
+            if *room == thread && *body == "Who's driving?"
+    ));
+    assert!(app.state.new_thread.is_none());
+    assert_eq!(
+        app.state.drafts.get(&thread).map(String::as_str),
+        Some("Who's driving?")
+    );
+    // Refused meanwhile, it's the channel's draft again.
+    app.state.new_thread = Some(starting_thread("Snacks?"));
+    app.apply(Event::ThreadStarted {
+        room: "general".into(),
+        result: Err("no".into()),
+    });
+    assert!(app.state.new_thread.is_none());
+    assert_eq!(
+        app.state.drafts.get("general").map(String::as_str),
+        Some("Snacks?")
+    );
+}

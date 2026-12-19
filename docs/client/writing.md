@@ -102,7 +102,9 @@ second), with its waveform of up to 256 points, the loudest at 255. Shorter
 than half a second, it goes. It waits there to play first, on the voice
 messages' player (`Action::PlayRecording`, the item
 `chat::recorded_item`), with its waveform filling as it plays, to delete,
-or to send (`Action::SendVoiceMessage`); see
+or to send (`Action::SendVoiceMessage`), one message at a time as the
+composer sends: not while another is sending, whose answer it used to take;
+see
 [messages](../discord/messages.md). A microphone that won't open says so
 there instead. Alt+R, Discord's Record Voice Message keybind, wherever the
 keys are in the window (not over Settings), starts a recording where the
@@ -164,9 +166,14 @@ Each off until its card in Extra Features turns it on
   and Send silently. They're kept, encrypted for the login, in
   `discord-scheduled-messages.json` (`application/scheduled.rs`), and
   sent one by one as their time comes, checked every ten seconds, every
-  second once one is near, only while the plug-in is on. Those whose time
-  passed while BACKCORD was closed aren't sent: on connecting it asks,
-  each to Send or Discard, or Send All, Discard All or Later. Its dialog
+  second once one is near, only while the plug-in is on, in the room on
+  screen or not (straight to Discord, as a notification's reply goes). One
+  sent stays listed until Discord took it; one refused, or whose answer
+  never came as the backend stopped, waits with those missed. Those whose
+  time passed while BACKCORD was closed aren't sent: on connecting it asks,
+  each to Send or Discard, or Send All, Discard All or Later. Editing one
+  that went meanwhile says it was already sent rather than queue it
+  again. Its dialog
   in Settings, and the Schedule dialog under its form, list those waiting
   with Edit and Cancel. Text only: no reply or files go with them.
 
@@ -479,8 +486,11 @@ before sending) and the limit is checked.
   arms as it goes. The backend sends only in the channel on screen, so
   what's held goes at once before another room shows
   (`Application::select_showing`) and as BACKCORD quits, which then waits a
-  moment and a half before ending. One the backend refuses comes back to
-  its room's composer under why. The thread's composer holds the same
+  moment and a half before ending. One the backend refuses, or can't take
+  as it stopped (`Application::backend_failed`), comes back to its room's
+  composer under why. Switching accounts or signing out puts what's held
+  back as its room's draft, saved (`sendguard_put_back`); its files can't
+  stay, as no composer's do. The thread's composer holds the same
   way (`SendguardAct::HoldAside`), its bar in the thread's pane, and what
   it holds goes as the thread closes (`close_aside`). App commands, Plus
   Reacts, Sed Edit, Message Burst's edit, edits and Scheduled Messages

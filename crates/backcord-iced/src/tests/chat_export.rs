@@ -87,6 +87,16 @@ fn export_chat_asks_how_then_exports_to_the_file_chosen() {
     assert_eq!(started.range, ExportRange::Last(25));
     assert_eq!(started.format, ExportFormat::Html);
     assert!(!started.attachments);
+    // No backend here took it: it ends as failed at once, as one the
+    // backend refused, and another may start. Put back as going, to see
+    // how it counts.
+    assert!(app.client.state().exporting.is_none());
+    app.client.app.state.exporting = Some(backcord_core::application::Exporting {
+        room: GENERAL.into(),
+        name: "general".into(),
+        messages: 0,
+        stopping: false,
+    });
 
     // How many came, and Stop.
     app.client.apply(CoreEvent::ChatExported {

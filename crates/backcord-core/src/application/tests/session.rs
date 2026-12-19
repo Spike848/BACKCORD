@@ -175,3 +175,97 @@ fn login_recovery_and_error_state_do_not_depend_on_widgets() {
     assert!(app.dispatch(Action::Recover("key".into())).is_empty());
     assert!(!app.state.busy);
 }
+
+#[test]
+fn signing_out_stops_deleting_and_keeps_what_undo_send_held() {
+    let mut app = connected();
+    app.state.deleting_all.push(DeletingAll {
+        place: "discord:@me:30".into(),
+        name: "Bob".into(),
+        deleted: 2,
+        stopping: false,
+    });
+    app.dispatch(Action::SetDraft("Held".into()));
+    app.dispatch(Action::Sendguard(SendguardAct::Hold(
+        std::time::SystemTime::now() + std::time::Duration::from_secs(5),
+    )));
+    assert_eq!(app.sendguard_held().len(), 1);
+    let effects = app.dispatch(Action::Logout);
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Discord(DiscordCommand::StopDeleteAll { place }))
+            if *place == "discord:@me:30"
+    )));
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::SaveDraft { room, body }) if *room == "dm" && *body == "Held"
+    )));
+    assert!(matches!(
+        effects.last(),
+        Some(Effect::Backend(Command::Logout))
+    ));
+    assert!(app.state.deleting_all.is_empty());
+    assert!(app.sendguard_held().is_empty());
+    assert_eq!(app.state.draft(), "Held", "back in its composer");
+}
+
+#[test]
+fn a_held_message_the_backend_refuses_comes_back() {
+    let mut app = connected();
+    app.dispatch(Action::SetDraft("Lost?".into()));
+    app.dispatch(Action::Sendguard(SendguardAct::Hold(
+        std::time::SystemTime::now() + std::time::Duration::from_secs(5),
+    )));
+    let id = app.sendguard_held()[0].id;
+    let send = app
+        .dispatch(Action::Sendguard(SendguardAct::Release {
+            id,
+            not_before: None,
+        }))
+        .into_iter()
+        .find_map(|effect| match effect {
+            Effect::Backend(command @ Command::Send { .. }) => Some(command),
+            _ => None,
+        })
+        .expect("it goes");
+    assert_eq!(app.state.draft(), "");
+    app.backend_failed(&send);
+    assert!(app.state.sending.is_none());
+    assert_eq!(app.state.draft(), "Lost?");
+}
+
+#[test]
+fn a_dm_that_couldnt_start_rings_nobody_later() {
+    let mut app = connected();
+    app.starting_dm = true;
+    app.pending_call = true;
+    app.backend_failed(&Command::StartDm {
+        id: "2".into(),
+        discord: true,
+    });
+    assert!(!app.starting_dm && !app.pending_call);
+    assert!(app.pending_message.is_none());
+}
+
+#[test]
+fn the_backend_stopping_ends_bulk_actions_and_an_export() {
+    let mut app = connected();
+    app.state.mass_actions = Some(MassActions {
+        running: Some(3),
+        ..MassActions::default()
+    });
+    app.state.exporting = Some(Exporting {
+        room: "general".into(),
+        name: "general".into(),
+        messages: 5,
+        stopping: false,
+    });
+    app.stopped();
+    assert!(
+        app.state
+            .mass_actions
+            .as_ref()
+            .is_some_and(|dialog| dialog.running.is_none())
+    );
+    assert!(app.state.exporting.is_none());
+}

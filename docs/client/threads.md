@@ -78,7 +78,11 @@ found card
 (`found::Found`), the thread's name (the message's text by default), the
 Private Thread switch where the server allows one, and the first
 message's composer, Create Thread sending both. Leaving it with something
-written asks first (`thread::leave_question`).
+written asks first (`thread::leave_question`). While Discord makes the
+thread the form stays, out of sight, if another room shows
+(`Application::thread_started`): the first message then waits as the new
+thread's draft, or, refused, as the channel's again, rather than being lost
+with the form as it used to be.
 
 A reply that continues a long chain of replies (four or more with it,
 followed back through the messages loaded:

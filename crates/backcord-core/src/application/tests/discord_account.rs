@@ -174,10 +174,16 @@ fn links_discord_by_qr_code_and_unlinks_it() {
         app.dispatch(Action::UnlinkDiscord).as_slice(),
         [Effect::Backend(Command::Discord(DiscordCommand::Unlink))]
     ));
+    app.state.security.notice = Some("Email changed.".into());
+    app.state.update_password = true;
+    app.state.accepting_agreements = true;
     app.apply(Event::DiscordUnlinked);
     assert!(!app.state.discord_linked);
     assert_eq!(app.state.discord_user, None);
     assert!(app.state.discord_friends.is_empty());
+    // Nor does My Account keep the old account's pages or asks.
+    assert_eq!(app.state.security.notice, None);
+    assert!(!app.state.update_password && !app.state.accepting_agreements);
 
     // A code's task that ended without a word leaves Try again, and a
     // form's that ended waiting does too; one that said its end doesn't.

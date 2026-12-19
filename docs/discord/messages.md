@@ -1777,7 +1777,11 @@ A DM's menu (one-to-one or group, not a message request) and a server's
 menu in the rail offer **Cancella tutto** while Discord is connected, before
 View Icons and Copy link. It asks first, in red, then deletes every message
 this account sent there, newest first, one at a time: in a server, in all
-of its channels and threads.
+of its channels and threads. Switching accounts, signing out or unlinking
+stops every deletion running, Solo media and Solo testo too
+(`Application::stop_every_deletion`): they went on deleting with the
+account left, with no Stop left to press. One started again while the last
+of its place is still ending says so instead of waiting without end.
 
 It finds them with Discord's search (`GET /channels/{id}/messages/search`
 for a DM, `GET /guilds/{id}/messages/search` with `include_nsfw=true` for a
@@ -2156,7 +2160,9 @@ before View Icons and Copy link (`AppState::may_export_chat`; the window
 adds it, as it does Cancella tutto). Its dialog asks for the format (TXT,
 HTML, JSON), how much (the whole chat, the newest so many, or from a day
 on, typed as `dd/mm/yyyy`, which starts at that day's local midnight) and
-whether files and pictures go in as links. **Export** asks where to save it
+whether files and pictures go in as links. One running when the chat's
+backend stops ends as failed, and another can start: it stayed exporting
+until BACKCORD restarted. **Export** asks where to save it
 with the system's file dialog, opening in Downloads with the place's name
 and the day (`general-2026-11-25.txt`); nothing starts until a file is
 chosen.

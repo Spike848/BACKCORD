@@ -193,6 +193,16 @@ fn a_scheduled_message_waits_for_its_time_then_goes() {
         ("good evening", "discord:10:11")
     );
     assert!(options.silent);
+    assert_eq!(
+        app.state.scheduled.list.len(),
+        1,
+        "kept until Discord takes it"
+    );
+    app.apply(Event::SendResult {
+        room: "discord:10:11".into(),
+        body: "good evening".into(),
+        result: Ok(()),
+    });
     assert!(app.state.scheduled.list.is_empty());
     assert_eq!(app.state.draft(), "", "the composer is as it was");
 
@@ -220,6 +230,11 @@ fn a_scheduled_message_waits_for_its_time_then_goes() {
         unreachable!()
     };
     assert_eq!(body, "eight");
+    app.apply(Event::SendResult {
+        room: "discord:10:11".into(),
+        body: "eight".into(),
+        result: Ok(()),
+    });
     assert!(app.state.scheduled.list.is_empty() && app.state.scheduled.missed.is_empty());
 
     // Scheduled to notify, it does with the Silent Message Toggle lit.
@@ -240,6 +255,56 @@ fn a_scheduled_message_waits_for_its_time_then_goes() {
     };
     assert!(!options.silent);
     assert!(app.state.silent_send, "the toggle stays lit");
+}
+
+#[test]
+fn a_scheduled_message_goes_unopened_and_one_refused_waits_among_the_missed() {
+    let mut app = discord_channel();
+    app.state.busy = false;
+    // Another room shows: it goes all the same, straight to Discord.
+    app.state.selected = None;
+    app.state.scheduled.list.push(ScheduledMessage {
+        id: 3,
+        room: "discord:10:11".into(),
+        place: "general".into(),
+        text: "three".into(),
+        silent: false,
+        due_ms: 1,
+    });
+    let effects = app.dispatch(Action::Schedule(ScheduleAction::Due));
+    let sent = effects.iter().find_map(|effect| match effect {
+        Effect::Backend(Command::Send { room, body, .. }) => Some((room.as_str(), body.as_str())),
+        _ => None,
+    });
+    assert_eq!(sent, Some(("discord:10:11", "three")));
+    assert_eq!(app.state.scheduled.list.len(), 1, "kept until taken");
+    assert!(
+        app.dispatch(Action::Schedule(ScheduleAction::Due))
+            .is_empty(),
+        "not twice"
+    );
+    // Saving an edit of it now would queue it again.
+    app.dispatch(Action::Schedule(ScheduleAction::Edit(3)));
+    app.dispatch(Action::Schedule(ScheduleAction::In(30)));
+    app.dispatch(Action::Schedule(ScheduleAction::Set));
+    assert_eq!(
+        app.state
+            .scheduled
+            .dialog
+            .as_ref()
+            .and_then(|dialog| dialog.error),
+        Some("This message has already been sent.")
+    );
+    app.dispatch(Action::Schedule(ScheduleAction::Close));
+    // Refused, it waits among those missed rather than being lost.
+    app.apply(Event::SendResult {
+        room: "discord:10:11".into(),
+        body: "three".into(),
+        result: Err("Discord refused it"),
+    });
+    assert_eq!(app.state.scheduled.list.len(), 1);
+    assert_eq!(app.state.scheduled.missed, [3]);
+    assert!(app.state.scheduled.asking);
 }
 
 /// Composer plug-ins (`crate::compose_plus`) set for one test.

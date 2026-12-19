@@ -461,6 +461,22 @@ impl Application {
         effects
     }
 
+    /// Everything held goes back in its room's composer, its text saved as
+    /// the room's draft, as the account changes: switched or signed out.
+    /// Starting over used to take what was held with everything else, and
+    /// those messages were neither sent nor kept. Their files can't stay
+    /// across the change, as no composer's files do; their text does.
+    pub(super) fn sendguard_put_back(&mut self) -> Vec<Effect> {
+        let held = std::mem::take(&mut self.sendguard.held);
+        let mut effects = Vec::new();
+        for held in held {
+            effects.extend(self.sendguard_restore(held));
+        }
+        // Nobody is typing: the account is going.
+        effects.retain(|effect| !matches!(effect, Effect::Backend(Command::Typing { .. })));
+        effects
+    }
+
     /// The backend's answer about a message of these sent in `room`: one
     /// it took is done with once each part is answered for, and one it
     /// refused goes back in its composer, under why.

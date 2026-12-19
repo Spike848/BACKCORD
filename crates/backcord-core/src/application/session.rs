@@ -51,9 +51,14 @@ impl Application {
             self.reset();
             vec![]
         } else if self.state.account.is_some() {
+            // The account's deletions stop, and what Undo Send held waits
+            // as its room's draft, before the session goes.
+            let mut effects = self.stop_every_deletion();
+            effects.extend(self.sendguard_put_back());
             self.state.busy = true;
             self.state.notice = Some("Signing out...".into());
-            vec![Effect::Backend(Command::Logout)]
+            effects.push(Effect::Backend(Command::Logout));
+            effects
         } else {
             vec![]
         }
@@ -74,6 +79,17 @@ impl Application {
                 if self.state.sending.as_ref() == Some(room) {
                     self.state.sending = None;
                 }
+                if matches!(command, Command::Send { .. }) {
+                    // A message Undo Send let go left its composer when
+                    // held: it goes back there, text and files, as a
+                    // refusal's does. It used to be lost. The draft's save
+                    // would find the backend gone too; the composer has it.
+                    if self.sendguard.awaits(room) {
+                        let _ = self.sendguard_result(room, Some(STOPPED.into()));
+                    } else {
+                        self.scheduled_result(room, false);
+                    }
+                }
             }
             Command::Earlier(room) => {
                 if self.state.selected.as_ref() == Some(room) {
@@ -86,6 +102,10 @@ impl Application {
                     new_dm.starting = false;
                 }
                 self.starting_dm = false;
+                // What was to happen once the DM opened doesn't: it used to
+                // wait, and the next DM opened rang the person.
+                self.pending_call = false;
+                self.pending_message = None;
             }
             Command::Recover(_) | Command::RefreshTrust | Command::Logout => {
                 self.state.busy = false;
@@ -99,6 +119,8 @@ impl Application {
             Command::Discord(DiscordCommand::Paced { kind, steps }) => {
                 self.paced_done(*kind, 0, steps.len(), &[STOPPED.into()], false);
             }
+            Command::Discord(DiscordCommand::Mass { .. }) => self.mass_stopped(),
+            Command::Discord(DiscordCommand::ExportChat(_)) => self.export_stopped(),
             Command::Discord(DiscordCommand::AutoPurge { room, mode, .. }) => {
                 self.auto_purged(
                     room,
@@ -157,8 +179,12 @@ impl Application {
         self.state.online = false;
         self.state.sending = None;
         self.state.loading_history = false;
-        // Cancella tutto and Backy Scanner's purge get no more word.
+        // Cancella tutto and Backy Scanner's purge get no more word, nor do
+        // Bulk Actions, a chat's export or a scheduled message sent.
         self.stop_deleting();
+        self.mass_stopped();
+        self.export_stopped();
+        self.scheduled_unanswered();
         self.stop_waiting();
         if self.state.account.is_some() && (self.state.notice.is_none() || was_busy) {
             self.state.notice = Some(STOPPED.into());

@@ -1097,7 +1097,14 @@ impl Application {
             .rooms
             .iter()
             .any(|known| known.id == room && known.voice_messages);
-        if self.state.preview || !allowed || !self.state.can_write_in(&room) {
+        // One message at a time, as the composer sends: a voice message's
+        // answer used to take a text's still going, its draft and files
+        // kept for its answer, so the text's draft stayed after it went.
+        if self.state.preview
+            || !allowed
+            || !self.state.can_write_in(&room)
+            || self.state.sending.is_some()
+        {
             return vec![];
         }
         let reply = match self.state.compose.get(&room) {
@@ -1111,6 +1118,13 @@ impl Application {
         if self.state.selected.as_ref() == Some(&room) {
             effects.extend(self.jump_to_present());
         }
+        // It's the message being sent until its answer comes, with no
+        // draft or files of the composer's for that answer to clear.
+        self.state.sending = Some(room.clone());
+        self.sent_draft = None;
+        self.sent_reply = None;
+        self.sent_parts = 1;
+        self.sent_files.clear();
         effects.push(Effect::Backend(Command::Send {
             room,
             body: String::new(),

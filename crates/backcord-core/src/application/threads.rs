@@ -481,7 +481,14 @@ impl Application {
                 .filter(|room| room.parent.is_none())
                 .map(|room| room.id.clone()),
         };
-        let Some(room) = room.filter(|_| self.state.discord_online) else {
+        // Not while Discord makes another, whose form holds its first
+        // message until then.
+        let starting = self
+            .state
+            .new_thread
+            .as_ref()
+            .is_some_and(|form| form.starting);
+        let Some(room) = room.filter(|_| self.state.discord_online && !starting) else {
             return vec![];
         };
         let (public, private) = self.thread_starts(&room);
@@ -617,6 +624,29 @@ impl Application {
         else {
             return vec![];
         };
+        // Another room showed while Discord made it: the first message
+        // isn't sent unseen, and isn't lost either. It waits as the new
+        // thread's draft, or on a refusal as the channel's again.
+        if self.state.selected.as_ref() != Some(&room) {
+            let body = std::mem::take(&mut form.body);
+            self.state.new_thread = None;
+            let room = match result {
+                Ok(thread) => thread,
+                Err(error) => {
+                    self.state.notice = Some(error);
+                    room
+                }
+            };
+            if body.trim().is_empty() {
+                return vec![];
+            }
+            let body = match self.state.drafts.get(&room) {
+                Some(written) if !written.trim().is_empty() => format!("{body}\n{written}"),
+                _ => body,
+            };
+            self.state.drafts.insert(room.clone(), body.clone());
+            return vec![Effect::Backend(Command::SaveDraft { room, body })];
+        }
         match result {
             Ok(thread) => {
                 let body = std::mem::take(&mut form.body);

@@ -1822,8 +1822,8 @@ fn a_refused_login_takes_you_to_sign_in_again() {
     assert!(matches!(
         nameless.apply(Event::Discord(Arc::new(unnamed))).as_slice(),
         [
-            Effect::Backend(Command::Discord(DiscordCommand::Unlink)),
             Effect::Backend(Command::Discord(DiscordCommand::ForgetAccount(id))),
+            Effect::Backend(Command::Discord(DiscordCommand::Unlink)),
         ] if *id == user
     ));
     // Known by name, it stays for the sign-in to offer again.
@@ -1831,9 +1831,10 @@ fn a_refused_login_takes_you_to_sign_in_again() {
     let effects = app.apply(Event::Discord(snapshot.clone()));
     assert!(matches!(
         effects.as_slice(),
+        // Kept first: unlinking forgets what it signs in with.
         [
-            Effect::Backend(Command::Discord(DiscordCommand::Unlink)),
             Effect::Backend(Command::Discord(DiscordCommand::SignedOut(account))),
+            Effect::Backend(Command::Discord(DiscordCommand::Unlink)),
         ] if account.id == user && account.name == "Me"
     ));
     assert!(matches!(
@@ -1854,4 +1855,30 @@ fn a_refused_login_takes_you_to_sign_in_again() {
         matches!(&app.state.discord_link, Some(DiscordLink::Failed(_))),
         "saying why"
     );
+}
+
+#[test]
+#[cfg(feature = "discord")]
+fn unlinking_stops_cancella_tutto_with_the_login_it_forgets() {
+    let mut app = discord_dms(vec![]);
+    let dm = "discord:@me:30".to_owned();
+    app.dispatch(Action::AskDeleteAll(dm.clone()));
+    app.dispatch(Action::DeleteAll);
+    assert!(app.state.deleting_all(&dm).is_some());
+    let effects = app.apply(Event::DiscordUnlinked);
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Discord(DiscordCommand::StopDeleteAll { place })) if *place == dm
+    )));
+    assert!(app.state.deleting_all(&dm).is_none());
+}
+
+#[test]
+fn a_dm_started_with_its_dialog_open_leaves_nothing_waiting() {
+    let mut app = connected();
+    app.state.new_dm = Some(NewDm::default());
+    app.starting_dm = true;
+    app.apply(Event::DmStarted(Ok("dm".into())));
+    assert!(app.state.new_dm.is_none());
+    assert!(!app.starting_dm, "the next DM opened isn't taken for it");
 }

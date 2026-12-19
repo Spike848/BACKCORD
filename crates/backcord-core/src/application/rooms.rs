@@ -1403,10 +1403,19 @@ impl Application {
         self.state.topic = None;
         self.searched.clear();
         // The list of threads goes, as the popout does in Discord's client,
-        // and so does a new thread's form.
+        // and so does a new thread's form, unless Discord is making its
+        // thread: it stays, out of sight, for its first message, which had
+        // left the channel's draft. Dropped, that message used to be lost.
         let mut effects = self.close_threads();
         effects.extend(self.close_forum());
-        self.state.new_thread = None;
+        if !self
+            .state
+            .new_thread
+            .as_ref()
+            .is_some_and(|form| form.starting)
+        {
+            self.state.new_thread = None;
+        }
         if self.state.preview {
             if !voice_room {
                 self.state.messages = Arc::new(self.samples.get(&id).cloned().unwrap_or_default());
