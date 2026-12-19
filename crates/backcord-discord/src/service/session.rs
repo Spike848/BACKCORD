@@ -14,7 +14,7 @@ use tokio::{
 };
 
 use super::{
-    ClientState, Live, Request, Snapshot, Status, client_state, live::live_events,
+    ClientState, Live, Request, Snapshot, Status, VoiceMap, client_state, live::live_events,
     member_lists::MemberLists, member_search::MemberSearches, now_ms, publisher::Publisher,
     read_acks::ReadAcks, server, stream_openings::StreamOpenings, tracker::Tracker,
     voice_join::VoiceJoin,
@@ -174,7 +174,7 @@ pub(super) async fn run(
             snapshots.send_modify(|snapshot| {
                 let snapshot = Arc::make_mut(snapshot);
                 snapshot.status = Status::Offline(reason.into());
-                snapshot.voice.clear();
+                snapshot.voice = VoiceMap::default();
             });
             // Keep answering until BACKCORD drops the handles.
             while let Some(request) = requests.recv().await {
@@ -185,7 +185,7 @@ pub(super) async fn run(
         snapshots.send_modify(|snapshot| {
             let snapshot = Arc::make_mut(snapshot);
             snapshot.status = Status::Offline("Can't reach Discord. Reconnecting...".into());
-            snapshot.voice.clear();
+            snapshot.voice = VoiceMap::default();
         });
         let wait = tokio::time::sleep(reconnects.wait(&error, up));
         tokio::pin!(wait);

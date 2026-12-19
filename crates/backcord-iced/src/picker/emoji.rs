@@ -299,7 +299,8 @@ impl Picker {
                 | Target::Status(_)
                 | Target::Poll(..)
                 | Target::Bio(_)
-                | Target::AutoStatus(_) => &lists.frequent,
+                | Target::AutoStatus(_)
+                | Target::TypingStyle(_) => &lists.frequent,
             };
             let mut frequent = names::discord_keys(used, &by_id);
             for key in app.frequent_reactions(16) {
@@ -888,6 +889,9 @@ impl<'a> View<'a> {
                     Target::Bio(_) => backcord_iced_kit::i18n::tr("Pick an emoji for your bio."),
                     Target::AutoStatus(_) => {
                         backcord_iced_kit::i18n::tr("Pick an emoji for the channel's status.")
+                    }
+                    Target::TypingStyle(_) => {
+                        backcord_iced_kit::i18n::tr("Pick an emoji for your typing indicator.")
                     }
                     Target::Poll(..) => {
                         backcord_iced_kit::i18n::tr("Pick an emoji for your message.")

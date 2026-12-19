@@ -5,10 +5,7 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
-    sync::{
-        Arc, LazyLock, Mutex, PoisonError, RwLock,
-        atomic::{AtomicU8, Ordering},
-    },
+    sync::{Arc, LazyLock, Mutex, PoisonError, RwLock},
     time::{Duration, Instant},
 };
 
@@ -1348,16 +1345,16 @@ impl Pack {
     }
 }
 
-static PACK: AtomicU8 = AtomicU8::new(0);
+static PACK: crate::shared::Shared<u8> = crate::shared::Shared::<u8>::new(0);
 
 /// Draws every icon from `pack` from now on.
 pub fn set_pack(pack: Pack) {
-    PACK.store(pack as u8, Ordering::Relaxed);
+    PACK.store(pack as u8);
 }
 
 /// The pack icons are drawn from.
 pub fn pack() -> Pack {
-    match PACK.load(Ordering::Relaxed) {
+    match PACK.load() {
         1 => Pack::Pixel,
         2 => Pack::Glossy,
         3 => Pack::Bubble,

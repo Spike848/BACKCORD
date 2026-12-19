@@ -158,7 +158,7 @@ static STORE: Mutex<Option<Store>> = Mutex::new(None);
 static VERSION: AtomicU64 = AtomicU64::new(0);
 static SAVING: AtomicBool = AtomicBool::new(false);
 /// Mutual Scanner is on, as Settings say: off unless turned on.
-static ON: AtomicBool = AtomicBool::new(false);
+static ON: crate::shared::Shared<bool> = crate::shared::Shared::<bool>::new(false);
 static ASKED: Mutex<Option<String>> = Mutex::new(None);
 
 fn with<T>(act: impl FnOnce(&mut Kept) -> T) -> T {
@@ -171,12 +171,12 @@ fn with<T>(act: impl FnOnce(&mut Kept) -> T) -> T {
 }
 
 pub fn on() -> bool {
-    ON.load(Ordering::Relaxed)
+    ON.load()
 }
 
 /// Turns it on or off, as Settings' switch does.
 pub fn set_on(on: bool) {
-    ON.store(on, Ordering::Relaxed);
+    ON.store(on);
 }
 
 /// Counts the changes to what's kept.

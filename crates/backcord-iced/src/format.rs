@@ -45,6 +45,8 @@ pub enum Event {
     BioEmoji,
     /// Auto Voice Status's emoji button: the picker, beside it.
     AutoStatusEmoji,
+    /// The custom typing indicator's emoji button: the picker, beside it.
+    TypingEmoji,
 }
 
 /// What the panel offers, in its order.
@@ -546,6 +548,14 @@ pub fn update(app: &mut App, event: Event) -> iced::Task<Message> {
             crate::picker::open_picker(
                 app,
                 crate::picker::Target::AutoStatus(at),
+                crate::picker::Tab::Emoji,
+            )
+        }
+        Event::TypingEmoji => {
+            let at = app.pressed.get();
+            crate::picker::open_picker(
+                app,
+                crate::picker::Target::TypingStyle(at),
                 crate::picker::Tab::Emoji,
             )
         }

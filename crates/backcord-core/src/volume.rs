@@ -526,6 +526,8 @@ static STREAM_APP_TURN: std::sync::atomic::AtomicU32 = std::sync::atomic::Atomic
 /// Shares only `app`'s sound with a shared screen, or every application's;
 /// a stream going on changes at its next frame.
 pub fn set_stream_app(app: Option<String>) {
+    #[cfg(feature = "test-fixtures")]
+    let _ = OWN_STREAM_APP.try_with(|own| *own.borrow_mut() = Some(app.clone()));
     *STREAM_APP
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = app;
@@ -533,10 +535,27 @@ pub fn set_stream_app(app: Option<String>) {
 }
 
 pub fn stream_app() -> Option<String> {
+    #[cfg(feature = "test-fixtures")]
+    if let Some(own) = OWN_STREAM_APP
+        .try_with(|own| own.borrow().clone())
+        .ok()
+        .flatten()
+    {
+        return own;
+    }
     STREAM_APP
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone()
+}
+
+#[cfg(feature = "test-fixtures")]
+thread_local! {
+    /// [`STREAM_APP`] as this thread set it, which it reads from then on,
+    /// as a [`crate::shared::Shared`] is: the tests, side by side, don't
+    /// choose each other's.
+    static OWN_STREAM_APP: std::cell::RefCell<Option<Option<String>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 pub fn stream_app_turn() -> u32 {

@@ -965,7 +965,7 @@ mod tests {
                 server: Arc::new(server),
                 marks: Arc::default(),
             }],
-            voice: HashMap::from([(
+            voice: backcord_discord::service::VoiceMap::from([(
                 "12".to_owned(),
                 vec![VoiceMember {
                     user_id: "1".into(),
@@ -1033,7 +1033,7 @@ mod tests {
                 name: "Sam".into(),
                 ..Default::default()
             })],
-            voice: HashMap::from([
+            voice: backcord_discord::service::VoiceMap::from([
                 ("12".to_owned(), vec![in_voice("1"), in_voice("5")]),
                 ("21".to_owned(), vec![in_voice("2")]),
             ]),

@@ -678,7 +678,7 @@ pub(super) fn send_topic(
     let names = raw
         .as_deref()
         .filter(|raw| raw.contains("<@"))
-        .map_or(0, |_| discord.names_version());
+        .map_or(0, |_| discord.names_version_in(&channel.guild));
     let sent = (raw, names);
     if !opened && channel.topic_sent.as_ref() == Some(&sent) {
         return;

@@ -11,7 +11,8 @@ use serde_json::Value;
 
 use super::{
     Account, BlockedUser, ClientState, Conversation, DO_NOT_DISTURB, Friend, FriendRequest, Live,
-    Preview, Snapshot, Status, VoiceMember, VoiceServer, marks::Published, now_ms, server,
+    Preview, Snapshot, Status, VoiceMap, VoiceMember, VoiceServer, marks::Published, now_ms,
+    server,
 };
 use crate::{
     activity::{self, Activities},
@@ -33,6 +34,9 @@ const BLOCKED: u64 = 2;
 const INCOMING_REQUEST: u64 = 3;
 const OUTGOING_REQUEST: u64 = 4;
 
+/// The activity type of a custom status.
+const CUSTOM_ACTIVITY: u64 = 4;
+
 /// The lists of people the last snapshot gave, each kept with a fingerprint
 /// of what made it.
 #[derive(Default)]
@@ -45,6 +49,48 @@ struct Kept {
     blocked_list: Option<(u64, Arc<[BlockedUser]>)>,
     ignored: Option<(u64, Arc<[String]>)>,
     friend_requests: Option<(u64, Arc<[FriendRequest]>)>,
+    /// What the lists of friends, blocked people and requests above were
+    /// last made or found the same from, so a snapshot after which none of
+    /// it changed shares them all without fingerprinting each person.
+    people: Option<PeopleMade>,
+}
+
+/// What [`Kept`]'s lists of people were made from: the tracker's
+/// [`Tracker::people_generation`], the names' version, and each person's
+/// name's fingerprint ([`Tracker::people_names`]).
+struct PeopleMade {
+    generation: u64,
+    names: u64,
+    shown: Vec<usize>,
+}
+
+/// The last snapshot's people in voice and what they were made from; see
+/// [`Tracker::voice_map`].
+struct VoiceKept {
+    generation: u64,
+    names: u64,
+    edits: u64,
+    /// The servers as they were, compared by address: a role's colour
+    /// changes a server.
+    servers: Vec<Arc<Server>>,
+    /// Each person's name's fingerprint, in the order of [`Tracker::voice`].
+    shown: Vec<usize>,
+    map: VoiceMap,
+}
+
+/// A looked-up name's fingerprint, its text hashed, or 0 for none: a name
+/// learned for the first time, a new username or one given locally (Local
+/// Nicknames) changes no [`Names::version`], so the names are compared too.
+/// By their text, not where they lie: a name freed and another made in its
+/// place could lie at the same address.
+fn name_print(name: Option<&str>) -> usize {
+    use std::hash::{Hash, Hasher};
+    name.map_or(0, |name| {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        name.hash(&mut hasher);
+        // Never 0, which is no name.
+        (hasher.finish() as usize) | 1
+    })
 }
 
 /// The lists of people in a snapshot.
@@ -162,6 +208,11 @@ pub(super) struct Tracker {
     /// Where each user is in voice, by server and user id; DM and group DM
     /// calls go under [`PRIVATE`].
     voice: HashMap<(String, String), VoiceEntry>,
+    /// Counts the changes to [`Self::voice`]; see [`Self::voice_mut`].
+    voice_generation: u64,
+    /// The people in voice the last snapshot gave, shared with the next
+    /// while nothing they were made from changed.
+    voice_kept: Option<VoiceKept>,
     /// When each busy server voice channel's session started, in Unix
     /// seconds, by channel id; shared with snapshots while it stays the
     /// same.
@@ -190,6 +241,10 @@ pub(super) struct Tracker {
     presences: HashMap<String, Known>,
     /// The account's friends, by user id.
     friends: Vec<String>,
+    /// Counts the changes to the friends, the blocked and ignored, the
+    /// requests, the friends' nicknames and since when, and the presences,
+    /// which the snapshot's lists of people are made from.
+    people_generation: u64,
     /// Who is in a DM or group DM with this account, and the one other
     /// person of each one-to-one DM and each friend, worked out once from
     /// `private` and `friends` and again after they change: every presence
@@ -205,7 +260,8 @@ pub(super) struct Tracker {
     friends_since: HashMap<String, u64>,
     /// The server list's order and folders, from the settings.
     order: Vec<String>,
-    folders: Vec<settings::Folder>,
+    /// Shared with the snapshots while they stay the same.
+    folders: Arc<[settings::Folder]>,
     /// The Favorites, from the settings.
     favorites: Arc<crate::favorites::Favorites>,
     /// This account's status and custom status, from its settings.
@@ -456,6 +512,8 @@ impl Tracker {
             kept: Kept::default(),
             names,
             voice: HashMap::new(),
+            voice_generation: 0,
+            voice_kept: None,
             voice_started: Arc::default(),
             voice_status: Arc::default(),
             voice_activities: Arc::default(),
@@ -467,13 +525,14 @@ impl Tracker {
             private: Vec::new(),
             presences: HashMap::new(),
             friends: Vec::new(),
+            people_generation: 0,
             people_sets: std::sync::OnceLock::new(),
             blocked: Vec::new(),
             ignored: Vec::new(),
             nicknames: HashMap::new(),
             friends_since: HashMap::new(),
             order: Vec::new(),
-            folders: Vec::new(),
+            folders: Arc::from([]),
             favorites: Arc::default(),
             status: "online".into(),
             custom_status: None,
@@ -734,7 +793,7 @@ impl Tracker {
                     return false;
                 };
                 self.calls.remove(channel);
-                self.voice
+                self.voice_mut()
                     .retain(|(guild, _), entry| guild != PRIVATE || entry.channel != channel);
                 true
             }
@@ -765,7 +824,7 @@ impl Tracker {
                 }
                 // Its calls as they are now: those it had before it went
                 // out may have left meanwhile.
-                self.voice.retain(|(guild, _), _| *guild != server.id);
+                self.voice_mut().retain(|(guild, _), _| *guild != server.id);
                 for state in data["voice_states"].as_array().into_iter().flatten() {
                     self.voice_state(&server.id, state);
                 }
@@ -796,6 +855,7 @@ impl Tracker {
                 let id = data["id"].as_str().or_else(|| data["user_id"].as_str());
                 self.friends.retain(|friend| Some(friend.as_str()) != id);
                 self.people_sets = std::sync::OnceLock::new();
+                self.people_generation += 1;
                 self.blocked.retain(|blocked| Some(blocked.as_str()) != id);
                 self.ignored.retain(|ignored| Some(ignored.as_str()) != id);
                 if let Some(id) = id {
@@ -839,7 +899,8 @@ impl Tracker {
                 if user == self.me {
                     return false;
                 }
-                self.voice.remove(&(guild.to_owned(), user.to_owned()));
+                self.voice_mut()
+                    .remove(&(guild.to_owned(), user.to_owned()));
                 self.recount(guild, -1);
                 true
             }
@@ -1061,7 +1122,7 @@ impl Tracker {
                 } else {
                     self.servers.retain(|server| server.id != id);
                 }
-                self.voice.retain(|(guild, _), _| guild != id);
+                self.voice_mut().retain(|(guild, _), _| guild != id);
                 true
             }
             Event::ChannelCreate | Event::ChannelUpdate | Event::ChannelDelete
@@ -1173,7 +1234,7 @@ impl Tracker {
                     self.voice_status_set(id, None);
                     // Those still in it, whose leaving may come after, go
                     // with it rather than show in voice somewhere unlisted.
-                    self.voice.retain(|_, entry| entry.channel != id);
+                    self.voice_mut().retain(|_, entry| entry.channel != id);
                 } else {
                     server.put_channel(data);
                 }
@@ -1433,7 +1494,7 @@ impl Tracker {
                     self.learn_member(guild, member);
                 }
                 if *event == Event::PassiveUpdateV1 {
-                    self.voice.retain(|(server, _), _| server != guild);
+                    self.voice_mut().retain(|(server, _), _| server != guild);
                 }
                 let states = data["voice_states"]
                     .as_array()
@@ -1447,7 +1508,8 @@ impl Tracker {
                     .flatten()
                 {
                     if let Some(user) = user.as_str() {
-                        self.voice.remove(&(guild.to_owned(), user.to_owned()));
+                        self.voice_mut()
+                            .remove(&(guild.to_owned(), user.to_owned()));
                     }
                 }
                 true
@@ -1684,6 +1746,103 @@ impl Tracker {
         (!unknown.is_empty()).then_some((guild, unknown))
     }
 
+    /// [`Self::voice`] to change, counted so the next snapshot makes its
+    /// people in voice again.
+    fn voice_mut(&mut self) -> &mut HashMap<(String, String), VoiceEntry> {
+        self.voice_generation += 1;
+        &mut self.voice
+    }
+
+    /// Who is in each voice channel, as [`Snapshot::voice`]: the last
+    /// snapshot's map while nothing it was made from changed, which is what
+    /// most snapshots find. Each person's name is looked up again either
+    /// way, which keeps them remembered (see [`Names`]) and tells a name
+    /// learned or given locally since, which changes no counter.
+    fn voice_map(&self, names: &Names) -> Option<VoiceKept> {
+        let edits = crate::localedit::version();
+        let version = names.version();
+        if let Some(kept) = &self.voice_kept
+            && kept.generation == self.voice_generation
+            && kept.names == version
+            && kept.edits == edits
+            && kept.servers.len() == self.servers.len()
+            && kept
+                .servers
+                .iter()
+                .zip(&self.servers)
+                .all(|(kept, server)| Arc::ptr_eq(kept, server))
+            && self.voice_names(names).eq(kept.shown.iter().copied())
+        {
+            return None;
+        }
+        let mut voice: HashMap<String, Vec<VoiceMember>> = HashMap::new();
+        // Each server found once, not searched for each member in voice.
+        let by_id: HashMap<&str, &Arc<Server>> = if self.voice.is_empty() {
+            HashMap::new()
+        } else {
+            self.servers
+                .iter()
+                .map(|server| (server.id.as_str(), server))
+                .collect()
+        };
+        let mut usernames = Vec::new();
+        for ((guild, user), entry) in &self.voice {
+            voice
+                .entry(entry.channel.clone())
+                .or_default()
+                .push(VoiceMember {
+                    user_id: user.clone(),
+                    name: {
+                        if let Some(username) = names.username(user) {
+                            usernames.push((user.as_str(), username));
+                        }
+                        names.name(guild, user).unwrap_or("Discord user").to_owned()
+                    },
+                    avatar: names.avatar(server(guild), user),
+                    muted: entry.muted || entry.server_muted,
+                    deafened: entry.deafened || entry.server_deafened,
+                    server_muted: entry.server_muted,
+                    server_deafened: entry.server_deafened,
+                    streaming: entry.streaming,
+                    video: entry.video,
+                    suppressed: entry.suppressed,
+                    requested_to_speak: entry.requested,
+                    elsewhere: *user == self.me && self.elsewhere(entry),
+                    tag: names.server_tag(user).cloned(),
+                    style: names.style(server(guild), user),
+                    color: by_id
+                        .get(guild.as_str())
+                        .and_then(|server| server.color(names.roles(guild, user))),
+                });
+        }
+        crate::voice_names::remember_all(usernames);
+        // Each name lowercased once, not at each comparison.
+        for members in voice.values_mut() {
+            members
+                .sort_by_cached_key(|member| (member.name.to_lowercase(), member.user_id.clone()));
+        }
+        Some(VoiceKept {
+            generation: self.voice_generation,
+            names: version,
+            edits,
+            servers: self.servers.clone(),
+            shown: self.voice_names(names).collect(),
+            map: voice.into(),
+        })
+    }
+
+    /// The fingerprints of the name and username of each person in voice, in the
+    /// order of [`Self::voice`]; see [`name_print`]. A new username changes
+    /// no version, and Voice Narrator reads it.
+    fn voice_names<'a>(&'a self, names: &'a Names) -> impl Iterator<Item = usize> + 'a {
+        self.voice.keys().flat_map(|(guild, user)| {
+            [
+                name_print(names.name(guild, user)),
+                name_print(names.username(user)),
+            ]
+        })
+    }
+
     fn voice_state(&mut self, guild: &str, state: &Value) {
         let Some(user) = state["user_id"].as_str() else {
             return;
@@ -1702,12 +1861,12 @@ impl Tracker {
                 let bot = state["member"]["user"]["bot"].as_bool() == Some(true)
                     || user.parse().is_ok_and(crate::message::known_bot);
                 if guild != PRIVATE && !bot {
-                    self.voice.retain(|(server, who), _| {
+                    self.voice_mut().retain(|(server, who), _| {
                         who != user || server == guild || server == PRIVATE
                     });
                 }
                 let flag = |name: &str| state[name].as_bool().unwrap_or(false);
-                self.voice.insert(
+                self.voice_mut().insert(
                     key,
                     VoiceEntry {
                         channel: channel.to_owned(),
@@ -1726,7 +1885,7 @@ impl Tracker {
                 );
             }
             None => {
-                self.voice.remove(&key);
+                self.voice_mut().remove(&key);
             }
         }
     }
@@ -1928,17 +2087,31 @@ impl Tracker {
         let Some(user) = user else {
             return false;
         };
+        // The activities parsed once: the line under the name is the custom
+        // status, else the first of them that has one, which
+        // `member_list::activity` would parse them again for.
+        let activities = activity::activities(&data["activities"]);
+        let custom = data["activities"].as_array().is_some_and(|all| {
+            all.iter()
+                .any(|activity| activity["type"] == CUSTOM_ACTIVITY)
+        });
+        let line = if custom {
+            member_list::activity(&data["activities"])
+        } else {
+            activities.iter().find_map(activity::Activity::line)
+        };
         let presence = Known {
             presence: Presence::parse(data),
             clients: crate::platforms::learn(user, data),
-            activity: member_list::activity(&data["activities"]),
-            activities: activity::activities(&data["activities"]),
+            activity: line,
+            activities,
         };
         // Compared where it's kept, and copied in only when it changed.
         if self.presences.get(user) == Some(&presence) {
             return false;
         }
         self.presences.insert(user.to_owned(), presence);
+        self.people_generation += 1;
         true
     }
 
@@ -2146,7 +2319,9 @@ impl Tracker {
         }
         if let Some(list) = settings::server_list(encoded) {
             self.order = list.order;
-            self.folders = list.folders;
+            if *self.folders != *list.folders {
+                self.folders = list.folders.into();
+            }
             self.sort_servers();
         }
         if let Some(favorites) = crate::favorites::read(encoded) {
@@ -2171,11 +2346,14 @@ impl Tracker {
             .iter()
             .flat_map(|entry| entry.servers.iter().cloned())
             .collect();
-        self.folders = entries
+        let folders: Vec<settings::Folder> = entries
             .iter()
             .filter(|entry| !entry.id.is_empty())
             .cloned()
             .collect();
+        if *self.folders != *folders {
+            self.folders = folders.into();
+        }
         self.sort_servers();
     }
 
@@ -2277,6 +2455,9 @@ impl Tracker {
 
     /// Learns a relationship object: a friend, or someone who no longer is one.
     fn relationship(&mut self, relationship: &Value) {
+        // Whatever it changes is in the lists of people, and the person it
+        // carries may be learned for the first time.
+        self.people_generation += 1;
         if relationship["user"].is_object() {
             self.learn_user(&relationship["user"]);
         }
@@ -2347,6 +2528,45 @@ impl Tracker {
     /// The lists of people a snapshot gives: those that stayed the same
     /// since the last are shared with it.
     fn people(&self, names: &Names, kept: &mut Kept) -> People {
+        // Nothing they're made from changed: all shared as they were. Each
+        // person's name is looked up all the same, as building would, so
+        // the names stay remembered and one learned since shows.
+        let version = names.version();
+        if let Some(made) = &kept.people
+            && made.generation == self.people_generation
+            && made.names == version
+            && self.people_names(names).eq(made.shown.iter().copied())
+            && let (
+                Some((_, friends)),
+                Some((_, friend_list)),
+                Some((_, blocked)),
+                Some((_, blocked_list)),
+                Some((_, ignored)),
+                Some((_, friend_requests)),
+            ) = (
+                &kept.friends,
+                &kept.friend_list,
+                &kept.blocked,
+                &kept.blocked_list,
+                &kept.ignored,
+                &kept.friend_requests,
+            )
+        {
+            return People {
+                friends: friends.clone(),
+                friend_list: friend_list.clone(),
+                blocked: blocked.clone(),
+                blocked_list: blocked_list.clone(),
+                ignored: ignored.clone(),
+                friend_requests: friend_requests.clone(),
+                conversations: self.conversations(names, &mut kept.conversations),
+            };
+        }
+        kept.people = Some(PeopleMade {
+            generation: self.people_generation,
+            names: version,
+            shown: self.people_names(names).collect(),
+        });
         let friends = shared(&mut kept.friends, fingerprint(&self.friends), || {
             self.friends.as_slice().into()
         });
@@ -2409,6 +2629,31 @@ impl Tracker {
             ignored,
             friend_requests,
         }
+    }
+
+    /// The fingerprints of the names of the friends, the blocked and those
+    /// with requests, in that order; see [`name_print`]. A friend's Local Nickname comes
+    /// before their name, as the friends list shows it, and the others'
+    /// usernames after theirs, as their lists show them.
+    fn people_names<'a>(&'a self, names: &'a Names) -> impl Iterator<Item = usize> + 'a {
+        let friends = self.friends.iter().flat_map(|user| {
+            [
+                name_print(crate::local_names::of(user)),
+                name_print(names.user_name(user)),
+            ]
+        });
+        // A new username changes no version either.
+        let others = self
+            .blocked
+            .iter()
+            .chain(self.requests.keys())
+            .flat_map(|user| {
+                [
+                    name_print(names.user_name(user)),
+                    name_print(names.username(user)),
+                ]
+            });
+        friends.chain(others)
     }
 
     /// Friend requests waiting for an answer, incoming then outgoing, the
@@ -2771,57 +3016,20 @@ impl Tracker {
     /// The account as it is now, but for [`Snapshot::listed`], which the
     /// member lists know.
     pub(super) fn snapshot(&mut self) -> Snapshot {
-        let names = self
-            .names
+        // Read through a handle of its own, so the tracker can keep what
+        // it makes meanwhile.
+        let shared = self.names.clone();
+        let names = shared
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut voice: HashMap<String, Vec<VoiceMember>> = HashMap::new();
-        // Each server found once, not searched for each member in voice.
-        let by_id: HashMap<&str, &Arc<Server>> = if self.voice.is_empty() {
-            HashMap::new()
-        } else {
-            self.servers
-                .iter()
-                .map(|server| (server.id.as_str(), server))
-                .collect()
-        };
-        let mut usernames = Vec::new();
-        for ((guild, user), entry) in &self.voice {
-            voice
-                .entry(entry.channel.clone())
-                .or_default()
-                .push(VoiceMember {
-                    user_id: user.clone(),
-                    name: {
-                        if let Some(username) = names.username(user) {
-                            usernames.push((user.as_str(), username));
-                        }
-                        names.name(guild, user).unwrap_or("Discord user").to_owned()
-                    },
-                    avatar: names.avatar(server(guild), user),
-                    muted: entry.muted || entry.server_muted,
-                    deafened: entry.deafened || entry.server_deafened,
-                    server_muted: entry.server_muted,
-                    server_deafened: entry.server_deafened,
-                    streaming: entry.streaming,
-                    video: entry.video,
-                    suppressed: entry.suppressed,
-                    requested_to_speak: entry.requested,
-                    elsewhere: *user == self.me && self.elsewhere(entry),
-                    tag: names.server_tag(user).cloned(),
-                    style: names.style(server(guild), user),
-                    color: by_id
-                        .get(guild.as_str())
-                        .and_then(|server| server.color(names.roles(guild, user))),
-                });
+        if let Some(made) = self.voice_map(&names) {
+            self.voice_kept = Some(made);
         }
-        crate::voice_names::remember_all(usernames);
-        // Each name lowercased once, not at each comparison: this runs on
-        // every snapshot.
-        for members in voice.values_mut() {
-            members
-                .sort_by_cached_key(|member| (member.name.to_lowercase(), member.user_id.clone()));
-        }
+        let voice = self
+            .voice_kept
+            .as_ref()
+            .map(|kept| kept.map.clone())
+            .unwrap_or_default();
         // Mark what this account may do in each channel, reusing the servers
         // and marks the last snapshot published the same. Each moves from
         // the last snapshot's map to this one's with its id.
@@ -4205,7 +4413,7 @@ mod tests {
             order(&tracker),
             ["Echo", "Bravo", "Delta", "Alpha", "Charlie"]
         );
-        assert_eq!(tracker.snapshot().folders, [games]);
+        assert_eq!(*tracker.snapshot().folders, [games]);
     }
 
     #[test]
@@ -5394,6 +5602,149 @@ mod tests {
         );
         assert_eq!(tracker.snapshot().conversations.len(), 1);
         assert_eq!(tracker.kept.conversations.len(), 1);
+    }
+
+    #[test]
+    fn snapshots_share_who_is_in_voice_until_it_or_a_name_changes() {
+        let ready = json!({
+            "user": {"id": "1", "username": "me"},
+            "users": [{"id": "2", "username": "ann", "global_name": "Ann"}],
+            "guilds": [{"id": "10", "properties": {"name": "Test"}, "channels": [
+                {"id": "11", "name": "Lounge", "type": 2, "position": 0},
+            ]}],
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let join = |tracker: &mut Tracker, user: &str, muted: bool| {
+            tracker.apply(
+                &Event::VoiceStateUpdate,
+                &json!({"guild_id": "10", "user_id": user, "channel_id": "11",
+                        "self_mute": muted}),
+            );
+        };
+        join(&mut tracker, "2", false);
+        let first = tracker.snapshot();
+        let same = tracker.snapshot();
+        assert!(first.voice.same(&same.voice), "nothing changed");
+
+        // A change to someone's voice state shows in the next snapshot.
+        join(&mut tracker, "2", true);
+        let muted = tracker.snapshot();
+        assert!(!first.voice.same(&muted.voice));
+        assert!(muted.voice["11"][0].muted);
+        assert!(!first.voice["11"][0].muted, "published ones don't change");
+
+        // So does a new server nickname.
+        tracker.apply(
+            &Event::GuildMemberUpdate,
+            &json!({"guild_id": "10", "user": {"id": "2", "username": "ann",
+                    "global_name": "Ann"}, "nick": "Annie", "roles": []}),
+        );
+        let renamed = tracker.snapshot();
+        assert_eq!(renamed.voice["11"][0].name, "Annie");
+        assert!(tracker.snapshot().voice.same(&renamed.voice));
+
+        // Someone unknown is learned elsewhere, which changes no version:
+        // their name shows all the same.
+        join(&mut tracker, "3", false);
+        let unknown = tracker.snapshot();
+        let name = |snapshot: &Snapshot, user: &str| {
+            let members = &snapshot.voice["11"];
+            let member = members.iter().find(|member| member.user_id == user);
+            member.unwrap().name.clone()
+        };
+        assert_eq!(name(&unknown, "3"), "Discord user");
+        tracker
+            .write_names()
+            .learn_user(&json!({"id": "3", "username": "cid", "global_name": "Cid"}));
+        let learned = tracker.snapshot();
+        assert_eq!(name(&learned, "3"), "Cid");
+        assert!(!unknown.voice.same(&learned.voice));
+        assert!(tracker.snapshot().voice.same(&learned.voice));
+
+        // Leaving empties the channel.
+        for user in ["2", "3"] {
+            tracker.apply(
+                &Event::VoiceStateUpdate,
+                &json!({"guild_id": "10", "user_id": user, "channel_id": null}),
+            );
+        }
+        assert!(tracker.snapshot().voice.is_empty());
+    }
+
+    #[test]
+    fn snapshots_share_the_people_until_a_presence_or_a_name_changes() {
+        let ready = json!({
+            "user": {"id": "1"},
+            "users": [{"id": "2", "username": "ann"}, {"id": "3", "username": "bob"}],
+            "relationships": [
+                {"id": "2", "type": 1},
+                {"id": "3", "type": 2},
+                {"id": "5", "type": 3, "since": "2026-01-01T00:00:00+00:00",
+                 "user": {"id": "5", "username": "eve"}},
+            ],
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let first = tracker.snapshot();
+        let same = tracker.snapshot();
+        assert!(Arc::ptr_eq(&first.friends, &same.friends));
+        assert!(Arc::ptr_eq(&first.friend_list, &same.friend_list));
+        assert!(Arc::ptr_eq(&first.blocked, &same.blocked));
+        assert!(Arc::ptr_eq(&first.blocked_list, &same.blocked_list));
+        assert!(Arc::ptr_eq(&first.ignored, &same.ignored));
+        assert!(Arc::ptr_eq(&first.friend_requests, &same.friend_requests));
+
+        // A friend's presence shows in the next snapshot.
+        tracker.apply(
+            &Event::PresenceUpdate,
+            &json!({"user": {"id": "2"}, "status": "dnd",
+                    "activities": [{"type": 0, "name": "Chess"}]}),
+        );
+        let busy = tracker.snapshot();
+        assert_eq!(busy.friend_list[0].presence, Some(Presence::DoNotDisturb));
+        assert!(!Arc::ptr_eq(&first.friend_list, &busy.friend_list));
+        assert!(Arc::ptr_eq(
+            &busy.friend_list,
+            &tracker.snapshot().friend_list
+        ));
+
+        // A friend added unknown, then learned elsewhere, which changes no
+        // version: their name shows all the same.
+        tracker.apply(&Event::RelationshipAdd, &json!({"id": "4", "type": 1}));
+        let added = tracker.snapshot();
+        let name = |snapshot: &Snapshot, user: &str| {
+            let friend = snapshot
+                .friend_list
+                .iter()
+                .find(|friend| friend.user_id == user);
+            friend.unwrap().name.clone()
+        };
+        assert_eq!(name(&added, "4"), "Discord user");
+        tracker
+            .write_names()
+            .learn_user(&json!({"id": "4", "username": "dee", "global_name": "Dee"}));
+        let learned = tracker.snapshot();
+        assert_eq!(name(&learned, "4"), "Dee");
+        assert!(Arc::ptr_eq(
+            &learned.friend_list,
+            &tracker.snapshot().friend_list
+        ));
+
+        // A known person's new name shows in each list they're in.
+        for (user, name) in [("3", "Bobby"), ("5", "Evie")] {
+            tracker
+                .write_names()
+                .learn_user(&json!({"id": user, "username": "x", "global_name": name}));
+        }
+        let renamed = tracker.snapshot();
+        assert_eq!(renamed.blocked_list[0].name, "Bobby");
+        assert_eq!(renamed.friend_requests[0].name, "Evie");
+
+        // A new username alone changes no version, and shows all the same.
+        tracker
+            .write_names()
+            .learn_user(&json!({"id": "3", "username": "robert", "global_name": "Bobby"}));
+        let blocked = tracker.snapshot().blocked_list;
+        assert_eq!(blocked[0].username.as_deref(), Some("robert"));
     }
 
     #[test]

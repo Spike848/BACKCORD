@@ -51,6 +51,15 @@ What to know when writing one:
 - A test that reads the process's call volumes back holds them
   (`layout::tests::hold_volumes`), as every window plays its own as it
   opens.
+- The tests run side by side, each on its own thread, so the settings a
+  window hands the kit and the core for the whole program (the glow, the
+  icon pack, the focus ring, studio mode, Text Replace's rules, the composer
+  plug-ins and the like) are each test's own with `test-fixtures`: a thread
+  that set one reads its own from then on (`shared::Shared`). What has no
+  such copy, as where people are online (`backcord_discord::platforms`),
+  a test gives ids of its own rather than the preview's.
+- The call's clock reads no time in the tests (`call::dock::clock`), so two
+  drawings made one after another match however long the test took.
 
 ## Tests beside the code
 

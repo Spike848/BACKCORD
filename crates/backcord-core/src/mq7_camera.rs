@@ -3,27 +3,25 @@
 //! the window and read by the camera's thread; while neither is changed a
 //! picture passes through untouched, with no copy.
 
-use std::sync::atomic::{AtomicI32, Ordering};
-
 use crate::{camera::Sink, picture::I420};
 
-/// The exposure, from -100 to 100, 0 as the camera films; and the
-/// saturation, from 0 (grey) to 200, 100 as the camera films.
-static EXPOSURE: AtomicI32 = AtomicI32::new(0);
-static SATURATION: AtomicI32 = AtomicI32::new(100);
+/// The exposure, from -100 to 100, 0 as the camera films, in the high 32
+/// bits; and the saturation, from 0 (grey) to 200, 100 as the camera
+/// films, in the low ones: one value, so a picture never reads one of a
+/// change without the other.
+static IMAGE: crate::shared::Shared<u64> = crate::shared::Shared::<u64>::new(100);
 
 /// Sets both, from the next picture on.
 pub fn set(exposure: i32, saturation: i32) {
-    EXPOSURE.store(exposure.clamp(-100, 100), Ordering::Relaxed);
-    SATURATION.store(saturation.clamp(0, 200), Ordering::Relaxed);
+    let exposure = exposure.clamp(-100, 100) as u32;
+    let saturation = saturation.clamp(0, 200) as u32;
+    IMAGE.store((u64::from(exposure) << 32) | u64::from(saturation));
 }
 
 /// What's set: the exposure and the saturation.
 pub fn get() -> (i32, i32) {
-    (
-        EXPOSURE.load(Ordering::Relaxed),
-        SATURATION.load(Ordering::Relaxed),
-    )
+    let image = IMAGE.load();
+    ((image >> 32) as u32 as i32, image as u32 as i32)
 }
 
 /// What each luma value becomes at `exposure`: up to two stops brighter

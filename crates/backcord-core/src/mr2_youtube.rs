@@ -14,18 +14,16 @@
 //! Invidious instance instead, or else opens it in the browser. It only
 //! changes what runs in the web view; nothing is sent anywhere.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use crate::web_video::{Site, WebVideo};
 
-static ON: AtomicBool = AtomicBool::new(false);
+static ON: crate::shared::Shared<bool> = crate::shared::Shared::<bool>::new(false);
 
 pub fn set(on: bool) {
-    ON.store(on, Ordering::Relaxed);
+    ON.store(on);
 }
 
 pub fn on() -> bool {
-    ON.load(Ordering::Relaxed)
+    ON.load()
 }
 
 /// What each frame of a web view runs as it starts, while it's on.

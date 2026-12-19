@@ -947,7 +947,7 @@ function timeOf(id: string): number {
 const COLLECTIBLES_PATH = /^\/media\/v1\/collectibles-shop\/(\d+)\/(static|animated|video)$/;
 
 function wireUser(user: User) {
-  const { decoration, nameplate, style, effect: _effect, ...rest } = user;
+  const { decoration, nameplate, style, effect: _effect, typingStyle, ...rest } = user as User & { typingStyle?: unknown };
   return {
     ...rest,
     discriminator: "0",
@@ -971,6 +971,8 @@ function wireUser(user: User) {
         }
       : null,
     display_name_styles: style ? wireStyle(style) : null,
+    // The custom typing indicator Alice saved with PATCH /users/@me.
+    typing_indicator_style: typingStyle ?? null,
   };
 }
 
@@ -11053,6 +11055,11 @@ async function api(req: Request, path: string, origin: string): Promise<Response
         : { font: body.display_name_font_id, effect: body.display_name_effect_id ?? 1, colors: body.display_name_colors ?? [] };
     }
     if ("avatar_decoration_sku_id" in body) alice.decoration = body.avatar_decoration_sku_id ?? undefined;
+    // Custom typing indicators take Nitro, as Discord's do; null resets.
+    if ("typing_indicator_style" in body) {
+      if (body.typing_indicator_style !== null && !nitro) return premiumRequired("typing_indicator_style");
+      alice.typingStyle = body.typing_indicator_style ?? undefined;
+    }
     if ("nameplate_sku_id" in body) {
       alice.nameplate = body.nameplate_sku_id == null
         ? undefined
@@ -13773,11 +13780,17 @@ const server = Bun.serve<SocketData>({
     }
     if (req.method === "POST" && path === "/_control/typing") {
       const dm = url.searchParams.has("dm");
+      // With ?styled Bob types with his custom typing indicator: three
+      // cats, a wave and "meowing".
+      const styled = url.searchParams.has("styled");
       dispatch("TYPING_START", {
         channel_id: dm ? DM_BOB : GENERAL,
         ...(dm ? {} : { guild_id: GUILD, member: member(users.bob) }),
         user_id: users.bob.id,
         timestamp: Math.floor(Date.now() / 1000),
+        ...(styled
+          ? { typing_indicator_style: { emojis: ["🐱", "😺", "😸"].map((unicode_emoji) => ({ unicode_emoji })), animation: 3, typing_suggestion: 7 } }
+          : {}),
       });
       return new Response("Bob is typing\n");
     }

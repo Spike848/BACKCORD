@@ -611,6 +611,78 @@ pub struct Index {
     /// Who the DMs were listed for: those a call rings leave this account out.
     me: String,
     servers: Vec<Indexed>,
+    /// What the last snapshot listed the servers with besides each server
+    /// itself; see [`Around`].
+    around: Option<Around>,
+}
+
+/// What a snapshot's servers are listed with besides themselves and their
+/// marks: who is in voice, the voice channels' statuses, start times and
+/// Activities, which the tracker shares between snapshots while they stay
+/// the same, the member count on screen, the threads on screen and the
+/// folders. A snapshot with all of it the same, which is what most are,
+/// lets each server that stayed the same skip comparing its channels one
+/// by one.
+#[cfg(feature = "discord")]
+struct Around {
+    voice: backcord_discord::service::VoiceMap,
+    voice_status: Arc<HashMap<String, Arc<str>>>,
+    voice_started: Arc<HashMap<String, u64>>,
+    voice_activities: Arc<HashMap<String, Vec<chat::VoiceActivity>>>,
+    listed: Option<backcord_discord::service::Listed>,
+    viewing: Vec<String>,
+    folders: Arc<[backcord_discord::settings::Folder]>,
+}
+
+#[cfg(feature = "discord")]
+impl Around {
+    fn of(snapshot: &Snapshot) -> Self {
+        Self {
+            voice: snapshot.voice.clone(),
+            voice_status: snapshot.voice_status.clone(),
+            voice_started: snapshot.voice_started.clone(),
+            voice_activities: snapshot.voice_activities.clone(),
+            listed: snapshot.listed.clone(),
+            viewing: snapshot.viewing.clone(),
+            folders: snapshot.folders.clone(),
+        }
+    }
+
+    /// Whether `snapshot` lists its servers with the same voice channels,
+    /// member count and threads on screen: the shared parts compared by
+    /// address.
+    fn same_channels(&self, snapshot: &Snapshot) -> bool {
+        self.voice.same(&snapshot.voice)
+            && Arc::ptr_eq(&self.voice_status, &snapshot.voice_status)
+            && Arc::ptr_eq(&self.voice_started, &snapshot.voice_started)
+            && Arc::ptr_eq(&self.voice_activities, &snapshot.voice_activities)
+            && self.listed == snapshot.listed
+            && self.viewing == snapshot.viewing
+    }
+}
+
+/// The folder of the server `id` in `snapshot`'s server list, finding
+/// each server's folder once, the first time one is asked for.
+#[cfg(feature = "discord")]
+fn server_folder<'a>(
+    folders: &mut Option<HashMap<&'a str, &'a backcord_discord::settings::Folder>>,
+    snapshot: &'a Snapshot,
+    id: &str,
+) -> Option<chat::ServerFolder> {
+    folders
+        .get_or_insert_with(|| {
+            snapshot
+                .folders
+                .iter()
+                .flat_map(|folder| folder.servers.iter().map(move |id| (id.as_str(), folder)))
+                .collect()
+        })
+        .get(id)
+        .map(|folder| chat::ServerFolder {
+            id: format!("{FOLDER_PREFIX}{}", folder.id),
+            name: folder.name.clone(),
+            color: folder.color,
+        })
 }
 
 /// One DM's room, and what it was made from.
@@ -712,19 +784,26 @@ impl Indexed {
             .filter(|viewing| server.threads.iter().any(|thread| &thread.id == *viewing))
     }
 
-    /// Whether these rooms still show `server` in `snapshot`.
+    /// Whether these rooms still show `server` in `snapshot`. With
+    /// `same_channels`, the snapshot lists its servers with what the last
+    /// did ([`Around::same_channels`]), which these rooms were found
+    /// current with or made from, so only the server itself is compared.
     fn current(
         &self,
         snapshot: &Snapshot,
         server: &MarkedServer,
         show_hidden: bool,
         premium: u8,
+        same_channels: bool,
     ) -> bool {
-        Arc::ptr_eq(&self.source.server, &server.server)
+        let same_server = Arc::ptr_eq(&self.source.server, &server.server)
             && Arc::ptr_eq(&self.source.marks, &server.marks)
             && self.show_hidden == show_hidden
-            && self.premium == premium
-            && self.listed.as_ref() == Self::listed(snapshot, server)
+            && self.premium == premium;
+        if !same_server || same_channels {
+            return same_server;
+        }
+        self.listed.as_ref() == Self::listed(snapshot, server)
             && Self::viewing(snapshot, server).eq(self.viewing.iter())
             && Self::statuses(snapshot, server).eq(self
                 .statuses
@@ -759,30 +838,61 @@ impl Index {
             .as_ref()
             .map_or(0, |account| account.premium_type);
         let me = snapshot.user_id.as_deref().unwrap_or_default();
-        let mut kept: std::collections::HashMap<String, Indexed> =
-            std::mem::take(&mut self.servers)
-                .into_iter()
-                .map(|indexed| (indexed.source.id.clone(), indexed))
-                .collect();
-        let folders: std::collections::HashMap<&str, &backcord_discord::settings::Folder> =
-            snapshot
-                .folders
-                .iter()
-                .flat_map(|folder| folder.servers.iter().map(move |id| (id.as_str(), folder)))
-                .collect();
-        for server in &snapshot.servers {
-            let folder = folders
-                .get(server.id.as_str())
-                .map(|folder| chat::ServerFolder {
-                    id: format!("{FOLDER_PREFIX}{}", folder.id),
-                    name: folder.name.clone(),
-                    color: folder.color,
-                });
-            let mut indexed = match kept.remove(&server.id) {
-                Some(indexed) if indexed.current(snapshot, server, show_hidden, premium) => indexed,
+        let (same_channels, same_folders) = match &self.around {
+            Some(around) => (
+                around.same_channels(snapshot),
+                Arc::ptr_eq(&around.folders, &snapshot.folders),
+            ),
+            None => (false, false),
+        };
+        if !(same_channels && same_folders) {
+            self.around = Some(Around::of(snapshot));
+        }
+        // Each server is looked for where it was first, which is where it
+        // stays unless the list changed; only then are they found by id.
+        let mut last: Vec<Option<Indexed>> = std::mem::take(&mut self.servers)
+            .into_iter()
+            .map(Some)
+            .collect();
+        let mut by_id: Option<HashMap<String, usize>> = None;
+        let mut folders = None;
+        for (at, server) in snapshot.servers.iter().enumerate() {
+            let found = match last.get_mut(at) {
+                Some(slot)
+                    if slot
+                        .as_ref()
+                        .is_some_and(|last| last.source.id == server.id) =>
+                {
+                    slot.take()
+                }
+                _ => by_id
+                    .get_or_insert_with(|| {
+                        last.iter()
+                            .enumerate()
+                            .filter_map(|(at, slot)| Some((slot.as_ref()?.source.id.clone(), at)))
+                            .collect()
+                    })
+                    .get(&server.id)
+                    .and_then(|&at| last[at].take()),
+            };
+            let current = found.as_ref().is_some_and(|indexed| {
+                indexed.current(snapshot, server, show_hidden, premium, same_channels)
+            });
+            let indexed = match found {
+                Some(mut indexed) if current => {
+                    // A folder changes without its servers.
+                    if !same_folders {
+                        let folder = server_folder(&mut folders, snapshot, &server.id);
+                        if indexed.server.folder != folder {
+                            Arc::make_mut(&mut indexed.server).folder = folder;
+                        }
+                    }
+                    indexed
+                }
                 last => {
+                    let folder = server_folder(&mut folders, snapshot, &server.id);
                     let (made, mut listed) = server_rooms(snapshot, server, show_hidden, premium);
-                    listed.folder.clone_from(&folder);
+                    listed.folder = folder;
                     let (mut rooms, shown) = match last {
                         Some(last) if *last.server == listed => (last.rooms, last.server),
                         Some(last) => (last.rooms, Arc::new(listed)),
@@ -809,10 +919,6 @@ impl Index {
                     }
                 }
             };
-            // A folder changes without its servers.
-            if indexed.server.folder != folder {
-                Arc::make_mut(&mut indexed.server).folder = folder;
-            }
             self.servers.push(indexed);
         }
         self.update_dms(snapshot, premium, me);
@@ -3045,12 +3151,13 @@ mod tests {
             },
             // The servers go into a folder, unchanged themselves.
             Snapshot {
-                folders: vec![backcord_discord::settings::Folder {
+                folders: [backcord_discord::settings::Folder {
                     id: "7".into(),
                     name: Some("Games".into()),
                     color: Some(0x5865f2),
                     servers: vec!["10".into(), "20".into()],
-                }],
+                }]
+                .into(),
                 ..first.clone()
             },
             first.clone(),

@@ -33,15 +33,19 @@ pub struct Config {
 #[cfg(not(test))]
 static CONFIG: std::sync::RwLock<Option<Config>> = std::sync::RwLock::new(None);
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 thread_local! {
-    static TEST_CONFIG: std::cell::RefCell<Config> = std::cell::RefCell::new(Config::default());
+    /// A test's own settings, once it sets them: the tests, side by side,
+    /// don't run each other's plug-ins. Its other threads read the
+    /// program's, as a [`crate::shared::Shared`]'s; this crate's own
+    /// tests, the defaults.
+    static TEST_CONFIG: std::cell::RefCell<Option<Config>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Sets what the plug-ins do.
 pub fn set(config: Config) {
-    #[cfg(test)]
-    TEST_CONFIG.with(|kept| *kept.borrow_mut() = config);
+    #[cfg(any(test, feature = "test-fixtures"))]
+    let _ = TEST_CONFIG.try_with(|kept| *kept.borrow_mut() = Some(config.clone()));
     #[cfg(not(test))]
     {
         *CONFIG
@@ -52,8 +56,19 @@ pub fn set(config: Config) {
 
 /// Reads the settings.
 pub fn with<R>(read: impl FnOnce(&Config) -> R) -> R {
+    #[cfg(any(test, feature = "test-fixtures"))]
+    let read = {
+        let own = TEST_CONFIG
+            .try_with(|kept| kept.borrow().clone())
+            .ok()
+            .flatten();
+        match own {
+            Some(config) => return read(&config),
+            None => read,
+        }
+    };
     #[cfg(test)]
-    return TEST_CONFIG.with(|kept| read(&kept.borrow()));
+    return read(&Config::default());
     #[cfg(not(test))]
     {
         let kept = CONFIG

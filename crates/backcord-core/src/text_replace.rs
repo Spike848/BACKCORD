@@ -61,25 +61,29 @@ impl Compiled {
 #[cfg(not(test))]
 static RULES: std::sync::RwLock<Vec<Compiled>> = std::sync::RwLock::new(Vec::new());
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 thread_local! {
-    /// A test's own rules: none unless the test sets them.
-    static TEST_RULES: std::cell::RefCell<Vec<Compiled>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// A test's own rules, once it sets them: the tests, side by side,
+    /// don't run each other's. Its other threads read the program's, as
+    /// a [`crate::shared::Shared`]'s; this crate's own tests, none.
+    static TEST_RULES: std::cell::RefCell<Option<Vec<Compiled>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Sets the rules that run on what's sent: none turns Text Replace off.
 pub fn set_rules(rules: &[Rule]) {
-    let compiled: Vec<Compiled> = rules
-        .iter()
-        .filter_map(|rule| Compiled::of(rule).ok().flatten())
-        .collect();
-    #[cfg(test)]
-    TEST_RULES.with(|rules| *rules.borrow_mut() = compiled);
+    let compile = || -> Vec<Compiled> {
+        rules
+            .iter()
+            .filter_map(|rule| Compiled::of(rule).ok().flatten())
+            .collect()
+    };
+    #[cfg(any(test, feature = "test-fixtures"))]
+    let _ = TEST_RULES.try_with(|rules| *rules.borrow_mut() = Some(compile()));
     #[cfg(not(test))]
     {
         *RULES
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = compiled;
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = compile();
     }
 }
 
@@ -91,11 +95,17 @@ pub fn apply(text: &str) -> Cow<'_, str> {
             .iter()
             .fold(Cow::Borrowed(text), |text, rule| rule.run(text))
     };
+    #[cfg(any(test, feature = "test-fixtures"))]
+    if let Ok(Some(changed)) = TEST_RULES.try_with(|rules| {
+        rules.borrow().as_deref().map(|rules| match run(rules) {
+            Cow::Borrowed(_) => Cow::Borrowed(text),
+            Cow::Owned(changed) => Cow::Owned(changed),
+        })
+    }) {
+        return changed;
+    }
     #[cfg(test)]
-    return TEST_RULES.with(|rules| match run(&rules.borrow()) {
-        Cow::Borrowed(_) => Cow::Borrowed(text),
-        Cow::Owned(changed) => Cow::Owned(changed),
-    });
+    return Cow::Borrowed(text);
     #[cfg(not(test))]
     run(&RULES
         .read()

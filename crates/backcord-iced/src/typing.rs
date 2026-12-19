@@ -133,7 +133,7 @@ impl<'a> From<Dots> for Element<'a, Message> {
 
 /// A custom typing indicator's three emojis, in place of the dots, moving
 /// as their owner chose (Discord's Pulse, Ring or Wave) while `plays`.
-struct Emojis {
+pub(crate) struct Emojis {
     pictures: Vec<Option<iced::advanced::image::Handle>>,
     animation: backcord_core::chat::TypingAnimation,
     plays: bool,
@@ -144,6 +144,21 @@ const EMOJI: f32 = 16.0;
 const EMOJI_GAP: f32 = 2.0;
 
 impl Emojis {
+    /// The three emojis moving as `animation` says, as the typing line
+    /// shows them: the profile editor's preview of the line draws them so.
+    pub(crate) fn animated<'a>(
+        pictures: Vec<iced::advanced::image::Handle>,
+        animation: backcord_core::chat::TypingAnimation,
+        plays: bool,
+    ) -> Element<'a, Message> {
+        Emojis {
+            pictures: pictures.into_iter().map(Some).collect(),
+            animation,
+            plays,
+        }
+        .into()
+    }
+
     fn width(&self) -> f32 {
         let count = self.pictures.len() as f32;
         count * EMOJI + (count - 1.0).max(0.0) * EMOJI_GAP

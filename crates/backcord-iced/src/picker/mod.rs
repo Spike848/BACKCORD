@@ -51,6 +51,9 @@ pub enum Target {
     AutoStatus(Point),
     /// An emoji for everyone in the call, beside the call's button for it.
     VoiceEffect(Point),
+    /// One of the custom typing indicator's emojis, in its window in the
+    /// profile editor, beside its emoji button.
+    TypingStyle(Point),
 }
 
 /// The expression picker's tabs, as Discord orders them.
@@ -758,6 +761,9 @@ pub fn place_emoji(app: &mut App, target: Target, key: String, burst: bool) -> T
             app.client
                 .dispatch(Action::Voice(backcord_core::voice::Command::React(key)));
             app.dirty = true;
+        }
+        Target::TypingStyle(_) => {
+            return app.update(crate::profile::typing_style::picked(text));
         }
     }
     Task::none()

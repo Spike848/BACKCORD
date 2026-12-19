@@ -2065,6 +2065,12 @@ pub struct Names {
     /// what was shown with them can tell it's out of date. Someone new
     /// changes nothing shown, which was rendered after learning them.
     version: u64,
+    /// The part of [`Self::version`] that changes for every server: users'
+    /// own names, avatars and looks.
+    user_version: u64,
+    /// The part that changes with one server's members, by server id, so
+    /// what one server shows isn't redone for another's nickname or roles.
+    guild_versions: HashMap<Id, u64>,
     /// When each person was last learned or looked up, by user id, counted
     /// in `ticks`; those not seen for longest go first once there are too
     /// many. Looking up only reads, so these count atomically.
@@ -2271,6 +2277,26 @@ impl Names {
             .wrapping_add(crate::larp::generation())
     }
 
+    /// As [`Self::version`], for what one server shows (or a DM, for no
+    /// server): its members' changes and users' own, not other servers'.
+    pub fn version_in(&self, guild: &str) -> u64 {
+        let members = id(guild)
+            .and_then(|guild| self.guild_versions.get(&guild))
+            .copied()
+            .unwrap_or(0);
+        self.user_version
+            .wrapping_add(members)
+            .wrapping_add(crate::people_plus::generation())
+            .wrapping_add(crate::larp::generation())
+    }
+
+    /// A change of a known member of `guild`: the whole version and that
+    /// server's.
+    fn member_changed(&mut self, guild: Id) {
+        self.version += 1;
+        *self.guild_versions.entry(guild).or_default() += 1;
+    }
+
     pub fn learn_user(&mut self, user: &Value) {
         let Some(id) = user["id"].as_str().and_then(id) else {
             return;
@@ -2338,7 +2364,9 @@ impl Names {
         if let Some(style) = user.get("display_name_styles") {
             learned |= changed(&mut self.styles, id, Style::parse(style));
         }
-        self.version += u64::from(known && learned);
+        let bump = u64::from(known && learned);
+        self.version += bump;
+        self.user_version += bump;
     }
 
     /// Learns a member object; its user id is in `user` or `user_id`.
@@ -2436,7 +2464,9 @@ impl Names {
             }
         }
         self.members.insert(key);
-        self.version += u64::from(known && learned);
+        if known && learned {
+            self.member_changed(key.0);
+        }
     }
 
     /// Forgets what's known of someone as a member of a server they left,
@@ -2456,7 +2486,9 @@ impl Names {
         self.joins.remove(&key);
         self.guests.remove(&key);
         self.members.remove(&key);
-        self.version += u64::from(learned);
+        if learned {
+            self.member_changed(key.0);
+        }
     }
 
     /// When a member's timeout ends, in Unix milliseconds, if they're timed
@@ -4713,6 +4745,23 @@ mod tests {
         names.learn_member("10", &json!({"user_id": "2", "roles": ["30"]}));
         names.learn_member("10", &json!({"user_id": "3", "roles": ["31"]}));
         assert_eq!(names.members_with_role("10", "30"), ["2"]);
+    }
+
+    #[test]
+    fn a_servers_version_changes_with_its_members_and_users_alone() {
+        let mut names = Names::default();
+        names.learn_member("1", &json!({"user": {"id": "5", "username": "sam"}, "nick": "Sam"}));
+        names.learn_member("2", &json!({"user": {"id": "5", "username": "sam"}, "nick": "Sammy"}));
+        let (one, two) = (names.version_in("1"), names.version_in("2"));
+        names.learn_member("2", &json!({"user": {"id": "5", "username": "sam"}, "nick": "S"}));
+        assert_eq!(names.version_in("1"), one, "another server's nickname");
+        assert!(names.version_in("2") > two, "its own");
+        let (one, dm) = (names.version_in("1"), names.version_in(""));
+        names.learn_user(&json!({"id": "5", "username": "sam", "global_name": "Samuel"}));
+        assert!(names.version_in("1") > one, "a user's own name shows everywhere");
+        assert!(names.version_in("") > dm, "in DMs too");
+        names.forget_member("1", "5");
+        assert!(names.version_in("1") > one + 1, "one who left");
     }
 
     #[test]

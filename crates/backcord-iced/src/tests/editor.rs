@@ -333,6 +333,30 @@ fn the_typing_indicator_tile_opens_its_window_which_applies_the_style_chosen() {
         Some(("🔥 ✨ 💬".to_owned(), false))
     );
     let _ = app.update(typing(Typing::Reset));
+    // The emoji button opens the expression picker over the window, and
+    // what it picks joins the field.
+    let _ = app.update(crate::app::Message::Format(
+        crate::format::Event::TypingEmoji,
+    ));
+    let target = app.win.picker.get().map(|picker| picker.target.clone());
+    assert!(matches!(target, Some(crate::picker::Target::TypingStyle(_))));
+    let _ = crate::picker::place_emoji(
+        &mut app,
+        crate::picker::Target::TypingStyle(iced::Point::ORIGIN),
+        "🐱".into(),
+        false,
+    );
+    let window = app
+        .profiles
+        .editor
+        .get()
+        .and_then(|editor| editor.typing.as_ref());
+    assert_eq!(
+        window.map(|window| window.emojis.len()),
+        Some(1),
+        "the picked emoji"
+    );
+    let _ = app.update(typing(Typing::Reset));
     let _ = app.update(typing(Typing::Apply));
     assert!(core(&app).typing_style.is_none());
     // Escape closes the window, keeping the editor.

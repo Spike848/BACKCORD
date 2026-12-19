@@ -385,18 +385,24 @@ impl Progress {
 /// The data folder, as the window first said it.
 static ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
-/// The progress last read or kept, and its data folder's: what the
-/// dialog's summary shows, read from the file only when there's none.
-static SEEN: std::sync::Mutex<Option<(std::path::PathBuf, Progress)>> = std::sync::Mutex::new(None);
+/// The progress last read or kept, by its data folder: what the dialog's
+/// summary shows, read from the file only when there's none. The window
+/// has one folder; the tests, side by side, each have their own, which
+/// don't push each other's out.
+static SEEN: std::sync::Mutex<Option<std::collections::HashMap<std::path::PathBuf, Progress>>> =
+    std::sync::Mutex::new(None);
 
 /// Notes `progress` as the one of `root`'s file.
 fn seen_now(root: &Path, progress: &Progress) {
     let mut seen = SEEN
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    match &mut *seen {
-        Some((at, kept)) if at == root => kept.clone_from(progress),
-        _ => *seen = Some((root.to_owned(), progress.clone())),
+    let seen = seen.get_or_insert_with(std::collections::HashMap::new);
+    match seen.get_mut(root) {
+        Some(kept) => kept.clone_from(progress),
+        None => {
+            seen.insert(root.to_owned(), progress.clone());
+        }
     }
 }
 
@@ -406,7 +412,7 @@ fn seen<R>(root: &Path, with: impl FnOnce(&Progress) -> R) -> R {
         let seen = SEEN
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((_, progress)) = seen.as_ref().filter(|(at, _)| at == root) {
+        if let Some(progress) = seen.as_ref().and_then(|seen| seen.get(root)) {
             return with(progress);
         }
     }

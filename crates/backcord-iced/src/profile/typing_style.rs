@@ -53,6 +53,9 @@ pub enum Event {
     Close,
     /// The emojis' field as written.
     Emojis(String),
+    /// An emoji the expression picker gave, as the composer writes it,
+    /// added to the field.
+    Picked(String),
     Animation(TypingAnimation),
     /// A word of Discord's list, by its place.
     Word(u16),
@@ -60,6 +63,11 @@ pub enum Event {
     /// Back to Discord's own "is typing...".
     Reset,
     Apply,
+}
+
+/// An emoji the expression picker gave for the window.
+pub(crate) fn picked(emoji: String) -> Message {
+    message(Event::Picked(emoji))
 }
 
 fn message(event: Event) -> Message {
@@ -155,6 +163,10 @@ impl Window {
             Event::Emojis(field) => {
                 self.emojis = read_emojis(&field, custom);
                 self.field = field;
+            }
+            Event::Picked(emoji) => {
+                let field = format!("{}{emoji}", self.field);
+                self.update(Event::Emojis(field), custom);
             }
             Event::Animation(animation) => self.animation = animation,
             Event::Word(word) => {
@@ -322,6 +334,14 @@ pub(super) fn update(
     event: Event,
     cx: &mut Cx<'_>,
 ) -> Task<Message> {
+    // An emoji picked joins what the field has.
+    let event = match event {
+        Event::Picked(emoji) => match &editor.typing {
+            Some(window) => Event::Emojis(format!("{}{emoji}", window.field)),
+            None => return Task::none(),
+        },
+        event => event,
+    };
     // The custom emoji to name, only where they're read.
     let custom: Vec<CustomEmoji> = match event {
         Event::Open | Event::Emojis(_) | Event::Surprise => cx
@@ -399,9 +419,13 @@ pub(super) fn tile_face<'a>(
 }
 
 /// An emoji's picture at `size`: Twemoji's, or a custom one's once it has
-/// come; else its text.
-fn emoji_face<'a>(ctx: crate::ctx::Ctx<'a>, chosen: &Chosen, size: u32) -> Element<'a, Message> {
-    let handle = match &chosen.emoji {
+/// come.
+fn emoji_handle(
+    ctx: crate::ctx::Ctx<'_>,
+    chosen: &Chosen,
+    size: u32,
+) -> Option<iced::advanced::image::Handle> {
+    match &chosen.emoji {
         TypingEmoji::Unicode(key) => {
             emojis::get(key).and_then(|emoji| ctx.emoji_picture(emoji.as_str(), size))
         }
@@ -409,8 +433,13 @@ fn emoji_face<'a>(ctx: crate::ctx::Ctx<'a>, chosen: &Chosen, size: u32) -> Eleme
             .picture
             .as_deref()
             .and_then(|url| ctx.picture(url, size, size, false)),
-    };
-    match handle {
+    }
+}
+
+/// An emoji's picture at `size`: Twemoji's, or a custom one's once it has
+/// come; else its text.
+fn emoji_face<'a>(ctx: crate::ctx::Ctx<'a>, chosen: &Chosen, size: u32) -> Element<'a, Message> {
+    match emoji_handle(ctx, chosen, size) {
         Some(handle) => Pic::square(handle, size as f32).into(),
         None => text(chosen.label.clone())
             .size(size as f32 * 0.8)
@@ -478,8 +507,25 @@ pub(super) fn typing_style_view<'a>(
     let name = shown.look.profile().name.clone();
     let mut line = row![].spacing(4).align_y(Alignment::Center);
     if window.animates() {
-        for chosen in &window.emojis {
-            line = line.push(emoji_face(ctx, chosen, PREVIEW_EMOJI));
+        // Moving as the chat will show them, once all three have pictures.
+        let pictures: Option<Vec<_>> = window
+            .emojis
+            .iter()
+            .map(|chosen| emoji_handle(ctx, chosen, PREVIEW_EMOJI * 2))
+            .collect();
+        match pictures {
+            Some(pictures) => {
+                line = line.push(crate::typing::Emojis::animated(
+                    pictures,
+                    window.animation,
+                    ctx.plays,
+                ));
+            }
+            None => {
+                for chosen in &window.emojis {
+                    line = line.push(emoji_face(ctx, chosen, PREVIEW_EMOJI));
+                }
+            }
         }
     }
     line = line.push(
@@ -515,6 +561,16 @@ pub(super) fn typing_style_view<'a>(
         &window.field,
     )
     .on_input(|field| message(Event::Emojis(field)));
+    // Discord's expression picker beside it, as the bio's has.
+    let pick = crate::composer::composer_button(
+        ctx,
+        crate::pictures::Icon::Smile,
+        backcord_iced_kit::i18n::tr("Add an emoji"),
+        20,
+        theme.secondary,
+        Some(Message::Format(crate::format::Event::TypingEmoji)),
+    );
+    let field = row![field, pick].spacing(8).align_y(Alignment::Center);
     let animations = row(
         TypingAnimation::ALL.map(|animation| -> Element<'a, Message> {
             chip(

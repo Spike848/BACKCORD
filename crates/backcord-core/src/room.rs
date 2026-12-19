@@ -7,27 +7,24 @@
 
 use std::{
     collections::HashMap,
-    sync::{
-        LazyLock, RwLock,
-        atomic::{AtomicBool, AtomicU32, Ordering},
-    },
+    sync::{LazyLock, RwLock},
 };
 
-static ON: AtomicBool = AtomicBool::new(false);
+static ON: crate::shared::Shared<bool> = crate::shared::Shared::<bool>::new(false);
 /// Where each person is, by Discord user id: left -1 to right 1, front -1
 /// to back 1.
 static PLACES: LazyLock<RwLock<HashMap<String, (f32, f32)>>> = LazyLock::new(RwLock::default);
 /// The reverb's share, 0 to 1, as f32 bits.
-static REVERB: AtomicU32 = AtomicU32::new(0);
+static REVERB: crate::shared::Shared<u32> = crate::shared::Shared::<u32>::new(0);
 
 /// Turns room mode on or off.
 pub fn set_on(on: bool) {
-    ON.store(on, Ordering::Relaxed);
+    ON.store(on);
 }
 
 /// Whether room mode is on.
 pub fn on() -> bool {
-    ON.load(Ordering::Relaxed)
+    ON.load()
 }
 
 /// Puts `person` at `x` (left -1 to right 1) and `y` (front -1 to back
@@ -54,12 +51,12 @@ pub fn place(person: &str) -> (f32, f32) {
 
 /// Sets the reverb's share, 0 to 1.
 pub fn set_reverb(amount: f32) {
-    REVERB.store(amount.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+    REVERB.store(amount.clamp(0.0, 1.0).to_bits());
 }
 
 /// The reverb's share, 0 to 1.
 pub fn reverb() -> f32 {
-    f32::from_bits(REVERB.load(Ordering::Relaxed))
+    f32::from_bits(REVERB.load())
 }
 
 /// The most the far ear hears later, in samples at 48 kHz: 0.65 ms, a

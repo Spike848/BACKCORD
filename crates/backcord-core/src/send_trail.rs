@@ -370,7 +370,7 @@ static VERSION: AtomicU64 = AtomicU64::new(0);
 /// A write is waiting.
 static SAVING: AtomicBool = AtomicBool::new(false);
 /// "Record what I send", as Settings say: off unless turned on.
-static RECORDING: AtomicBool = AtomicBool::new(false);
+static RECORDING: crate::shared::Shared<bool> = crate::shared::Shared::<bool>::new(false);
 
 fn store() -> std::sync::MutexGuard<'static, Store> {
     STORE.lock().unwrap_or_else(PoisonError::into_inner)
@@ -378,12 +378,12 @@ fn store() -> std::sync::MutexGuard<'static, Store> {
 
 /// Whether it records what this account sends.
 pub fn recording() -> bool {
-    RECORDING.load(Ordering::Relaxed)
+    RECORDING.load()
 }
 
 /// Turns recording on or off, as Settings' switch does.
 pub fn set_recording(on: bool) {
-    RECORDING.store(on, Ordering::Relaxed);
+    RECORDING.store(on);
 }
 
 /// Counts the trail's changes.

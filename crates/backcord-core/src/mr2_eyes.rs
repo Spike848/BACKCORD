@@ -14,12 +14,12 @@
 
 use std::sync::{
     Arc, Mutex, OnceLock,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicU64, Ordering},
 };
 
 use crate::{camera::Sink, picture::I420};
 
-static ON: AtomicBool = AtomicBool::new(false);
+static ON: crate::shared::Shared<bool> = crate::shared::Shared::<bool>::new(false);
 /// The picture shown with no face, when one was chosen, and how many
 /// times it changed, so a picture made of it is made again.
 static PICTURE: Mutex<Option<Arc<image::RgbaImage>>> = Mutex::new(None);
@@ -44,11 +44,11 @@ const PICTURE_SIDE: u32 = 4096;
 
 /// Turns it on or off, from the next picture on.
 pub fn set(on: bool) {
-    ON.store(on, Ordering::Relaxed);
+    ON.store(on);
 }
 
 pub fn on() -> bool {
-    ON.load(Ordering::Relaxed)
+    ON.load()
 }
 
 /// A stream worker: on when the window that started it was.

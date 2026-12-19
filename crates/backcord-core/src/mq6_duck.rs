@@ -6,10 +6,7 @@
 
 use std::{
     collections::HashMap,
-    sync::{
-        LazyLock, RwLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{LazyLock, RwLock},
     time::{Duration, Instant},
 };
 
@@ -39,7 +36,7 @@ struct Config {
     levels: HashMap<u64, u8>,
 }
 
-static ON: AtomicBool = AtomicBool::new(false);
+static ON: crate::shared::Shared<bool> = crate::shared::Shared::<bool>::new(false);
 static CONFIG: LazyLock<RwLock<Config>> = LazyLock::new(RwLock::default);
 
 /// Turns it on or off, with each level's cut in percent and the
@@ -51,12 +48,12 @@ pub fn set(on: bool, step: u8, levels: impl IntoIterator<Item = (u64, u8)>) {
         .into_iter()
         .map(|(user, level)| (user, level.min(HIGHEST)))
         .collect();
-    ON.store(on, Ordering::Relaxed);
+    ON.store(on);
 }
 
 /// Whether it's on: the mixer asks a [`Ducker`] only then.
 pub fn on() -> bool {
-    ON.load(Ordering::Relaxed)
+    ON.load()
 }
 
 /// How loud a voice of priority own plays while the highest priority

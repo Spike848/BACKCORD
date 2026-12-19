@@ -415,7 +415,37 @@ pub fn name_look(
         });
     }
     let ground = if dark { DARK_GROUND } else { LIGHT_GROUND };
-    Some(palette(style, name, ground))
+    Some(remembered_palette(style, name, ground))
+}
+
+/// [`palette`], kept for the styles drawn lately: its contrast search runs
+/// once per style rather than for each name in each frame. The name only
+/// matters to a style that colours letter by letter (effect 8).
+fn remembered_palette(style: &NameStyle, name: &str, ground: u32) -> NameLook {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    type Key = (NameStyle, u32, String);
+    thread_local! {
+        static KEPT: RefCell<HashMap<Key, NameLook>> = RefCell::new(HashMap::new());
+    }
+    let key = (
+        *style,
+        ground,
+        if style.effect == 8 { name.to_owned() } else { String::new() },
+    );
+    KEPT.with(|kept| {
+        let mut kept = kept.borrow_mut();
+        if let Some(look) = kept.get(&key) {
+            return look.clone();
+        }
+        let look = palette(style, name, ground);
+        // A few hundred people's styles at most are on screen at once.
+        if kept.len() >= 512 {
+            kept.clear();
+        }
+        kept.insert(key, look.clone());
+        look
+    })
 }
 
 /// The font family Discord's client draws a style's `font_id` in; none, the

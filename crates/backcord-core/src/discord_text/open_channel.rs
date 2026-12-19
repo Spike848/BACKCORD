@@ -760,7 +760,7 @@ impl OpenChannel {
     /// Whether a name, avatar or role its messages show changed since they
     /// were rendered, as a member list teaches them; it's dirty if so.
     pub(super) fn names_changed(&mut self, discord: &Discord) -> bool {
-        let changed = discord.names_version() != self.rendered_with.names;
+        let changed = discord.names_version_in(&self.guild) != self.rendered_with.names;
         self.dirty |= changed;
         changed
     }
@@ -2175,7 +2175,7 @@ impl OpenChannel {
             }
         });
         let rendering = Rendering {
-            names: discord.names_version(),
+            names: discord.names_version_in(&self.guild),
             me: me.clone(),
             blocked: snapshot.blocked.clone(),
             server: server.clone(),

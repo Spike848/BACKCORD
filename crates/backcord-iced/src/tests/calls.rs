@@ -2875,9 +2875,16 @@ fn a_tile_tells_a_server_mute_from_ones_own() {
 fn a_tile_shows_marks_name_and_game_in_pills() {
     use backcord_core::chat::{Activity, ActivityKind};
     let (mut app, _folder, _) = in_call();
-    // Someone else: the preview's call has only this account.
+    // Someone else: the preview's call has only this account. Their own
+    // id, as where people are online is the process's: under this
+    // account's, the tests drawing the preview's call beside this one
+    // would show the phone too.
     let at = 0;
-    super::change(&mut app, |state| state.voice.participants[at].local = false);
+    super::change(&mut app, |state| {
+        let person = &mut state.voice.participants[at];
+        person.local = false;
+        person.id = "discord:7700000000000000042".into();
+    });
     let id = app.client.state().voice.participants[at].id.clone();
     let user = backcord_core::application::network_id(&id).to_owned();
     backcord_core::platforms::learn(
@@ -3407,8 +3414,9 @@ fn a_speaking_tiles_glow_fades_out_and_is_never_cut() {
     let _glow = super::CORNERS_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    backcord_iced_kit::style::set_glow(100);
     let (mut app, _folder, _) = in_call();
+    // After the window, which sets it as Appearance keeps it.
+    backcord_iced_kit::style::set_glow(100);
     // Two rows of three in a wide window, as tall as the stage lets them.
     super::change(&mut app, |state| {
         for index in 0..5 {
@@ -3519,8 +3527,9 @@ fn a_speaking_avatars_glow_fades_out_in_the_list_and_on_the_card() {
     let _glow = super::CORNERS_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    backcord_iced_kit::style::set_glow(100);
     let (mut app, _folder, room) = in_call();
+    // After the window, which sets it as Appearance keeps it.
+    backcord_iced_kit::style::set_glow(100);
     let you = app.client.state().voice.participants[0].clone();
     super::change(&mut app, |state| {
         let lounge = state

@@ -135,11 +135,16 @@ pub(crate) fn saw(user: Option<&str>, presence: &Value) {
         seen.remove(user);
         return;
     }
-    // Only someone new makes room: one already known replaces their own.
-    if seen.len() >= MOST && !seen.contains_key(user) {
+    let when = SIGHTINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // One already known replaces their own, without a new key.
+    if let Some(known) = seen.get_mut(user) {
+        *known = (when, (line, activities));
+        return;
+    }
+    // Only someone new makes room.
+    if seen.len() >= MOST {
         forget_older_half(&mut seen, |(when, _)| *when);
     }
-    let when = SIGHTINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     seen.insert(user.to_owned(), (when, (line, activities)));
 }
 

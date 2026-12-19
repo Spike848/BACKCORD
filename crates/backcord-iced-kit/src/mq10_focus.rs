@@ -4,13 +4,11 @@
 //! the theme's thin accent. The window sets it (`mq10.rs`); the controls
 //! read it as they draw.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use iced::{Border, Color, border};
 
 /// The ring as packed: its colour's RGBA in the low 32 bits, its width in
 /// tenths of a pixel above them; 0 while it's off.
-static RING: AtomicU64 = AtomicU64::new(0);
+static RING: crate::shared::Shared<u64> = crate::shared::Shared::<u64>::new(0);
 
 /// Turns it on with `colour` and a line `width` pixels thick, or off.
 pub fn set(ring: Option<(Color, f32)>) {
@@ -19,12 +17,12 @@ pub fn set(ring: Option<(Color, f32)>) {
         let tenths = (width.clamp(1.0, 8.0) * 10.0).round() as u64;
         (tenths << 32) | u64::from(u32::from_be_bytes([r, g, b, a]))
     });
-    RING.store(packed, Ordering::Relaxed);
+    RING.store(packed);
 }
 
 /// The ring's colour and width, while it's on.
 pub fn ring() -> Option<(Color, f32)> {
-    let packed = RING.load(Ordering::Relaxed);
+    let packed = RING.load();
     if packed == 0 {
         return None;
     }

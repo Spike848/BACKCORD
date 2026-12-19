@@ -257,11 +257,16 @@ impl App {
                 | Target::Poll(_, at)
                 | Target::Bio(at)
                 | Target::AutoStatus(at)
+                | Target::TypingStyle(at)
                 | Target::VoiceEffect(at) => Place::new(shown, *at, 8.0).anchor(Anchor::Pointer),
             };
             if matches!(
                 picker.target,
-                Target::Status(_) | Target::Poll(..) | Target::Bio(_) | Target::AutoStatus(_)
+                Target::Status(_)
+                    | Target::Poll(..)
+                    | Target::Bio(_)
+                    | Target::AutoStatus(_)
+                    | Target::TypingStyle(_)
             ) {
                 over_dialogs = Some(place);
             } else {

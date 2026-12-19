@@ -102,7 +102,20 @@ pub fn time_people(app: &mut App) {
 
 /// How long since `since`, as a clock, read each second as it's drawn.
 pub fn clock<'a>(since: Instant) -> crate::widgets::LiveText<'a> {
-    crate::widgets::live_text(Duration::from_secs(1), move || elapsed(since.elapsed()))
+    crate::widgets::live_text(Duration::from_secs(1), move || elapsed(gone(since)))
+}
+
+/// How long since `since`. In the tests, none: they compare drawings made
+/// one after another, which a clock turning a second between them would
+/// tell apart however long the test took.
+fn gone(since: Instant) -> Duration {
+    #[cfg(test)]
+    {
+        let _ = since;
+        Duration::ZERO
+    }
+    #[cfg(not(test))]
+    since.elapsed()
 }
 
 /// The call's clock starts as it connects and stops as it ends, by

@@ -104,7 +104,7 @@ fn high_contrast_focus_sets_the_ring() {
     let (colour, width) = crate::mq10::wanted_ring(&app.layout.prefs).expect("on");
     assert_eq!(colour.into_rgba8(), [0, 0xff, 0, 0xff]);
     assert!((width - 4.0).abs() < 0.01);
-    // The kit's ring is the process's, which other tests turn too.
+    // The kit's ring as this test's thread set it: the others' don't turn it.
     assert!(backcord_iced_kit::mq10_focus::ring().is_some());
     set(&mut app, Setting::On(Mq10::FocusRing, false));
     assert_eq!(crate::mq10::wanted_ring(&app.layout.prefs), None);

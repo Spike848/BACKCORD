@@ -113,6 +113,63 @@ pub struct VoiceMember {
     pub color: Option<u32>,
 }
 
+/// Who is in each voice channel, by channel id and then by name, as
+/// [`Snapshot::voice`]. The tracker shares one between snapshots while
+/// nobody in voice changes, so a snapshot copies none of it and the core
+/// can tell an unchanged one by its address ([`Self::same`]). It reads as
+/// the map it holds; changing it copies the map first while a snapshot
+/// still shares it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VoiceMap(Arc<HashMap<String, Vec<VoiceMember>>>);
+
+impl VoiceMap {
+    /// Whether `other` is this very map, shared rather than only equal.
+    pub fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl std::ops::Deref for VoiceMap {
+    type Target = HashMap<String, Vec<VoiceMember>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for VoiceMap {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl From<HashMap<String, Vec<VoiceMember>>> for VoiceMap {
+    fn from(map: HashMap<String, Vec<VoiceMember>>) -> Self {
+        Self(Arc::new(map))
+    }
+}
+
+impl<const N: usize> From<[(String, Vec<VoiceMember>); N]> for VoiceMap {
+    fn from(channels: [(String, Vec<VoiceMember>); N]) -> Self {
+        Self(Arc::new(HashMap::from(channels)))
+    }
+}
+
+impl FromIterator<(String, Vec<VoiceMember>)> for VoiceMap {
+    fn from_iter<I: IntoIterator<Item = (String, Vec<VoiceMember>)>>(channels: I) -> Self {
+        Self(Arc::new(channels.into_iter().collect()))
+    }
+}
+
+impl<'a> IntoIterator for &'a VoiceMap {
+    type Item = (&'a String, &'a Vec<VoiceMember>);
+    type IntoIter = std::collections::hash_map::Iter<'a, String, Vec<VoiceMember>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
 /// [`Account::premium_group`] of the account that pays for its Nitro
 /// Squad, and of one its plan gives Nitro to: Discord's premium
 /// subscription group roles.
@@ -572,9 +629,10 @@ pub struct Snapshot {
     /// none of the server.
     pub servers: Vec<MarkedServer>,
     /// The folders in the account's server list. Their servers sit together
-    /// in [`Self::servers`], in the folder's order.
+    /// in [`Self::servers`], in the folder's order. Shared between
+    /// snapshots while they stay the same.
     #[serde(default)]
-    pub folders: Vec<settings::Folder>,
+    pub folders: Arc<[settings::Folder]>,
     /// The account's Favorites: channels and DMs from any server, and its
     /// categories of them.
     #[serde(default)]
@@ -654,9 +712,10 @@ pub struct Snapshot {
     /// Friend requests waiting for an answer: those sent to this account
     /// first, then those it sent, the newest first in each.
     pub friend_requests: Arc<[FriendRequest]>,
-    /// Who is in each voice channel, by channel id and then by name.
+    /// Who is in each voice channel, by channel id and then by name; shared
+    /// between snapshots while nobody in voice changes.
     #[serde(skip)]
-    pub voice: HashMap<String, Vec<VoiceMember>>,
+    pub voice: VoiceMap,
     /// When each busy server voice channel's session started, in Unix
     /// seconds, by channel id, as Discord says: the time its first person
     /// joined, which a channel's row counts from.
@@ -7195,6 +7254,12 @@ impl Discord {
     /// Changes whenever a name, avatar or role that messages show changes.
     pub fn names_version(&self) -> u64 {
         self.read_names().version()
+    }
+
+    /// As [`Self::names_version`], for what one server (or, for none, a DM)
+    /// shows: other servers' member changes leave it.
+    pub fn names_version_in(&self, guild: &str) -> u64 {
+        self.read_names().version_in(guild)
     }
 
     /// A user's name in a server: their nickname, display name or username.

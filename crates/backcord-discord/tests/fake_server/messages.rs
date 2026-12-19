@@ -865,6 +865,27 @@ async fn types_and_mentions() {
         typing,
         (Some(guild.clone()), general.clone(), "Bob".to_owned())
     );
+    // With his custom typing indicator: three cats, a wave and "meowing".
+    control
+        .post(format!("{server}/_control/typing?styled"))
+        .send()
+        .await
+        .unwrap();
+    let style = live_where(&mut live, |event| match event {
+        Live::Typing {
+            style: Some(style), ..
+        } => Some(style),
+        _ => None,
+    })
+    .await;
+    assert_eq!(
+        (style.shown_emojis().len(), style.shown_animation(), style.word()),
+        (
+            3,
+            backcord_discord::typing_style::TypingAnimation::Wave,
+            "meowing"
+        )
+    );
     discord.typing(&general).await.unwrap();
     let typed = control
         .get(format!("{server}/_control/typed"))
