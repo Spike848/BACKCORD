@@ -596,6 +596,7 @@ mod dm_folders;
 mod editor;
 mod emojiplus;
 mod favorites;
+mod frame_cost;
 mod hardening;
 mod header;
 mod hench_identity;

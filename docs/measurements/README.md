@@ -159,3 +159,18 @@ the allocation and render counts stay the same. To compare an earlier
 commit, unpack it apart (`git archive COMMIT | tar -x -C DIR`), copy
 `bench.rs` and the `mod bench` line in `service.rs` into it, and give it
 a `CARGO_TARGET_DIR` of its own.
+
+## A frame on a large account
+
+`cargo test -p backcord-iced --profile fast --lib frame_cost -- --ignored
+--nocapture` (`crates/backcord-iced/src/tests/frame_cost.rs`) times what a
+message handled costs the window on the crowded account of
+`search_speed.rs` (5,000 DMs, 300 servers of 67 channels) with 300 messages
+in the open conversation: the tree built (`App::view`), built and laid out
+(`iced_test::Simulator`, as the window lays it out), `App::update` of a
+message that changes nothing, and `App::sync` from the core. It prints the
+median and the slowest of `FRAME_ROUNDS` runs (60 by default); drawing,
+which the GPU renderer does, isn't in it. Animations (the typing dots,
+moving pictures, a speaker's glow) redraw their own widgets with
+`request_redraw_at` and build nothing; the tree is built again only after
+a message.

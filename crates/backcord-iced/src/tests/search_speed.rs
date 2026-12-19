@@ -34,7 +34,7 @@ fn name(seed: usize, parts: usize) -> String {
 }
 
 /// The preview with 5,000 DMs more, and 300 servers of 67 channels each.
-fn crowded() -> (App, tempfile::TempDir) {
+pub(super) fn crowded() -> (App, tempfile::TempDir) {
     let (mut app, folder) = preview();
     change(&mut app, |state| {
         let dm: ChatRoom = state
