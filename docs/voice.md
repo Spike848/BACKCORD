@@ -325,7 +325,11 @@ headphones that drop out end the stream on Windows, and on PulseAudio the
 server moves it to another device and leaves it there when they return.
 So a stream that fails opens again, on its device or on the default while
 that's gone, and every 2 s it checks which endpoint it would open now and
-moves there if that's another one. On PulseAudio that endpoint is the
+moves there if that's another one. A chosen device that's there but won't
+open (another application holding it alone) isn't tried again every 2 s,
+which cut the call's sound each time: the default plays meanwhile and the
+chosen one is tried again 30 s on, twice as long after each failure, up to
+8 minutes (`audio_io::lasting`). On PulseAudio that endpoint is the
 sink's or source's name with its index, which a device gets anew each time
 it comes back, so even a short gap brings the stream back. On Windows it's
 the endpoint id, the default's while the chosen device is gone, so the

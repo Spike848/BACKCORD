@@ -267,7 +267,15 @@ async fn run(
                 // rest wait longer each time, rather than hammering a voice
                 // server that's struggling.
                 tokio::time::sleep(RESUME_WAIT * (drops - 1)).await;
-                if let Err(resume) = connection.resume(&identity).await {
+                // The UDP socket failed, not the gateway: resuming keeps that
+                // socket, so the call connects afresh, with a new one, as
+                // Go Live does.
+                let resumed = if socket_failed(&error) {
+                    Err(anyhow::anyhow!("the call's UDP socket failed"))
+                } else {
+                    connection.resume(&identity).await
+                };
+                if let Err(resume) = resumed {
                     tracing::info!(
                         error = format!("{resume:#}"),
                         "couldn't resume the call; connecting again"
@@ -326,6 +334,13 @@ fn take_frame(buffer: &mut VecDeque<f32>, pcm: &mut [f32]) -> bool {
         out.fill(sample);
     }
     true
+}
+
+/// Whether the call dropped for its UDP socket: a send or a receive on it
+/// failed (as with "host unreachable" after a Wi-Fi switch), or its reader
+/// stopped. The gateway's own failures come as its errors or a [`Closed`].
+fn socket_failed(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<std::io::Error>().is_some()
 }
 
 /// The voice gateway's close code, when it closed with one.
@@ -1524,6 +1539,19 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_failed_socket_connects_afresh_rather_than_resuming() {
+        let unreachable = std::io::Error::new(std::io::ErrorKind::HostUnreachable, "no route");
+        assert!(socket_failed(&anyhow::Error::from(unreachable)));
+        let gone = std::io::Error::new(std::io::ErrorKind::BrokenPipe, "the reader stopped");
+        assert!(socket_failed(&anyhow::Error::from(gone)));
+        let closed = Closed {
+            code: Some(4015),
+            reason: String::new(),
+        };
+        assert!(!socket_failed(&anyhow::Error::from(closed)));
+    }
 
     #[test]
     fn a_tick_takes_only_a_whole_frame_of_the_microphone() {

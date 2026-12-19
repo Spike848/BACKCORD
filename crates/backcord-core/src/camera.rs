@@ -57,6 +57,38 @@ struct Still {
     shows: Duration,
 }
 
+impl Still {
+    /// What its planes take in memory.
+    fn bytes(&self) -> usize {
+        self.y.len() + self.u.len() + self.v.len()
+    }
+}
+
+/// The most memory a GIF's stills take: 64 MB, about 46 frames at 720p,
+/// 600 at 360p. It used to keep up to 600 frames whatever their size,
+/// which at 1080p came to 1.9 GB.
+const STILLS_BYTES: usize = 64 << 20;
+
+/// The items of `items` until they've taken `most` bytes by `size`,
+/// always the first; the first error ends it.
+fn within<T, E>(
+    items: impl Iterator<Item = std::result::Result<T, E>>,
+    size: impl Fn(&T) -> usize,
+    most: usize,
+) -> std::result::Result<Vec<T>, E> {
+    let mut kept = Vec::new();
+    let mut taken = 0;
+    for item in items {
+        let item = item?;
+        taken += size(&item);
+        if taken > most && !kept.is_empty() {
+            break;
+        }
+        kept.push(item);
+    }
+    Ok(kept)
+}
+
 /// `rgba` as I420, its sides made even, by BT.601's limited range.
 fn still(rgba: &image::RgbaImage, shows: Duration) -> Still {
     let width = rgba.width() & !1;
@@ -118,9 +150,8 @@ fn stills(file: &std::path::Path, size: Size) -> Result<Vec<Still>> {
         let reader = std::io::BufReader::new(std::fs::File::open(file)?);
         // Each frame becomes its still as it's decoded, so the full
         // canvases never pile up.
-        let stills: Vec<Still> = image::codecs::gif::GifDecoder::new(reader)?
+        let frames = image::codecs::gif::GifDecoder::new(reader)?
             .into_frames()
-            .take(600)
             .map(|frame| {
                 frame.map(|frame| {
                     let (numerator, denominator) = frame.delay().numer_denom_ms();
@@ -128,8 +159,8 @@ fn stills(file: &std::path::Path, size: Size) -> Result<Vec<Still>> {
                         Duration::from_millis(u64::from(numerator / denominator.max(1)).max(20));
                     still(&fit(frame.into_buffer()), shows)
                 })
-            })
-            .collect::<std::result::Result<_, _>>()?;
+            });
+        let stills = within(frames, Still::bytes, STILLS_BYTES)?;
         if !stills.is_empty() {
             return Ok(stills);
         }
@@ -156,6 +187,12 @@ pub type Size = (u32, u32, u32);
 fn test_pattern() -> bool {
     std::env::var_os("BACKCORD_CAMERA_TEST_PATTERN").is_some_and(|value| value != "0")
 }
+
+/// Held while a camera opens, through its first picture, or closes: one at
+/// a time. A camera chosen while another was still opening started opening
+/// beside it, the opening given up still running on its blocking thread, and
+/// the device opened twice came back "in use", the camera off.
+static OPENING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// A camera opening for a call, until its first picture: see
 /// [`Camera::start`].
@@ -469,9 +506,10 @@ impl Camera {
     }
 
     /// Opens the camera `id`, or the first, as [`Self::open_at`] does, but on a
-    /// blocking thread, once `replaced` has closed there. Resolves when the
-    /// first picture has gone to `sink`, which can be a while after the
-    /// camera opens. Dropped before that, it closes the camera.
+    /// blocking thread, once `replaced` has closed there and no other camera
+    /// is still opening ([`OPENING`]). Resolves when the first picture has
+    /// gone to `sink`, which can be a while after the camera opens. Dropped
+    /// before that, it closes the camera.
     pub async fn start(
         replaced: Option<Self>,
         id: Option<String>,
@@ -486,14 +524,34 @@ impl Camera {
                 let _ = first.send(());
             }
         });
-        let camera = tokio::task::spawn_blocking(move || {
+        let gate = OPENING.lock().await;
+        // The gate goes back with the camera, so one dropped here, the
+        // opening given up, has closed before the next opens.
+        let (camera, gate) = tokio::task::spawn_blocking(move || {
             drop(replaced);
-            Self::open_at(id.as_deref(), size, sink)
+            (Self::open_at(id.as_deref(), size, sink), gate)
         })
-        .await??;
+        .await?;
+        let camera = camera?;
         // The sink lasts as long as the camera, so this ends with a picture.
         let _ = came.await;
+        drop(gate);
         Ok(camera)
+    }
+
+    /// Closes the camera on a blocking thread: on Windows its thread is
+    /// joined, which leaves DirectShow and took hundreds of milliseconds on
+    /// the call's loop. The next camera to open waits for it. Off a Tokio
+    /// runtime, it closes here.
+    pub fn close(self) {
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let gate = OPENING.try_lock().ok();
+        runtime.spawn_blocking(move || {
+            drop(self);
+            drop(gate);
+        });
     }
 
     #[cfg(target_os = "linux")]
@@ -741,6 +799,49 @@ mod tests {
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(pictures.load(Ordering::Relaxed), before, "the first closed");
         assert_eq!(received.try_recv(), Ok(TEST_PATTERN_SIZE.0));
+    }
+
+    #[test]
+    fn a_gifs_stills_stop_at_their_memory_not_their_count() {
+        let items = (0..10).map(Ok::<usize, ()>);
+        assert_eq!(within(items, |item| *item, 6), Ok(vec![0, 1, 2, 3]));
+        // The first is kept however large.
+        assert_eq!(
+            within([Ok::<usize, ()>(100)].into_iter(), |item| *item, 6),
+            Ok(vec![100])
+        );
+        assert_eq!(
+            within([Ok(1), Err(())].into_iter(), |item| *item, 6),
+            Err(())
+        );
+        let still = still(&image::RgbaImage::new(1280, 720), Duration::ZERO);
+        assert_eq!(still.bytes(), 1280 * 720 * 3 / 2);
+        assert!(
+            STILLS_BYTES / still.bytes() >= 40,
+            "a short 720p GIF fits whole"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_camera_waits_for_another_still_opening() {
+        // SAFETY: tests that read this variable all set it the same way.
+        unsafe { std::env::set_var("BACKCORD_CAMERA_TEST_PATTERN", "1") };
+        let gate = OPENING.lock().await;
+        let sink: Sink = Box::new(|_| {});
+        let mut start = Box::pin(Camera::start(
+            None,
+            Some(TEST_PATTERN.into()),
+            (WIDTH, HEIGHT, FPS),
+            sink,
+        ));
+        let waited = tokio::time::timeout(Duration::from_millis(200), &mut start).await;
+        assert!(waited.is_err(), "it waits while another opens");
+        drop(gate);
+        let camera = tokio::time::timeout(Duration::from_secs(5), start)
+            .await
+            .expect("opens once the other has")
+            .unwrap();
+        drop(camera);
     }
 
     /// Films the first real camera for a second, or the first whose name

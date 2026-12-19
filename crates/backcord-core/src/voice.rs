@@ -1276,9 +1276,14 @@ impl Chosen {
             quality: state.quality,
             camera_quality: state.camera_quality,
         };
+        // Written beside it, then over it, so a crash or a power cut
+        // mid-write leaves the old choices whole: written in place, a short
+        // file read as none, and every device went back to the default.
+        let beside = path.with_extension("json.tmp");
         let result = serde_json::to_vec_pretty(&chosen)
             .map_err(std::io::Error::other)
-            .and_then(|bytes| std::fs::write(path, bytes));
+            .and_then(|bytes| std::fs::write(&beside, bytes))
+            .and_then(|()| std::fs::rename(&beside, path));
         if let Err(error) = result {
             tracing::warn!(%error, "could not remember the chosen devices and stream quality");
         }
@@ -1449,6 +1454,10 @@ mod tests {
             ..Default::default()
         };
         Chosen::write(Some(&path), &state);
+        assert!(
+            !path.with_extension("json.tmp").exists(),
+            "written beside, then moved over"
+        );
         let chosen = Chosen::read(&path);
         assert_eq!(chosen.microphone.as_deref(), Some("name:USB Microphone"));
         assert_eq!(chosen.speaker.as_deref(), Some("name:Null Output"));

@@ -70,6 +70,10 @@ pub(crate) struct Filming {
     quality: CameraQuality,
     /// The capture clock's start, the same across cameras.
     started: Instant,
+    /// Set as filming stops: the camera, closing off the call's loop, may
+    /// still give pictures, which go nowhere, so the self-view released
+    /// stays empty and the call gets no more frames.
+    stopped: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Filming {
@@ -81,6 +85,7 @@ impl Filming {
             sender: Self::sender(call, quality),
             quality,
             started: Instant::now(),
+            stopped: Arc::default(),
         }
     }
 
@@ -122,9 +127,13 @@ impl Filming {
         self.camera = Some(camera);
     }
 
-    /// Closes the camera, and tells the call it stopped.
+    /// Closes the camera off the call's loop, and tells the call it stopped.
     pub fn stop(mut self, call: &mut Call) {
-        self.camera = None;
+        self.stopped
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(camera) = self.camera.take() {
+            camera.close();
+        }
         self.feed.release();
         call.stop_filming();
     }
@@ -134,6 +143,7 @@ impl Filming {
     fn sink(&self) -> camera::Sink {
         let mut view = self.feed.mirrored_sink();
         let (sender, started, quality) = (self.sender.clone(), self.started, self.quality);
+        let stopped = self.stopped.clone();
         let mut encoder: Option<Encoder> = None;
         let mut rate = FrameRate::default();
         // The picture sent smaller while the uplink can't carry its own
@@ -150,6 +160,9 @@ impl Filming {
         let mut busy = false;
         let mut gpu_tried = false;
         Box::new(move |picture: &I420<'_>| {
+            if stopped.load(std::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
             let captured = Instant::now();
             backcord_discord::timing::time("camera: preview", || view(picture));
             // The encoder takes even sizes, and starts again at a new one.

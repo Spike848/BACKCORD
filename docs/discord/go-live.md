@@ -34,7 +34,10 @@ watching it through Discord: it shows the worker's preview.
 Capture runs in a worker process, `backcord --stream-worker`, so its buffers take
 memory only while sharing; the process exits when sharing stops. Playing a
 video file runs there too (`Job::Play`, `video_player`), which also keeps
-FFmpeg's reading of files people sent out of the window's process. Its
+FFmpeg's reading of files people sent out of the window's process. A
+video file shared as the stream is read from disk as it plays
+(`stream_worker::OnDisk`), not into memory whole first: a 3 GB recording
+took 3 GB for the whole stream. Its
 frames carry their time, which the seek bar shows.
 Where the worker can't be started (BACKCORD's file moved, renamed or taken
 by an antivirus while it runs, "file not found"), the job runs on a thread
@@ -352,8 +355,10 @@ generic NACK, again every 80 ms up to three times, and takes the resend from
 the streamer's RTX SSRC (RFC 4588); padding there, which probes the path, is
 dropped. Packets after a gap wait for it at most 300 ms. A frame still missing
 a packet is dropped, and so is everything after it until the next keyframe. So
-are frames while none has come yet, and after one the decoder was too far
-behind to take. The connection asks for a keyframe with a picture loss
+are frames while none has come yet, after one the decoder was too far
+behind to take, and after one DAVE couldn't decrypt: those used to go on to
+the decoder against the missing one, the picture smearing until the
+streamer's next keyframe. The connection asks for a keyframe with a picture loss
 indication, at most every 500 ms. It sends a receiver report every second
 (packets lost, the highest received, and the streamer's last sender report
 echoed). With `BACKCORD_LOG=debug` it logs what it received every 5 s (`stream

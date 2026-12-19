@@ -1831,6 +1831,35 @@ fn capture_screen(
     Ok(())
 }
 
+/// A video file streamed from disk, read as FFmpeg asks for it.
+struct OnDisk(std::io::BufReader<std::fs::File>);
+
+impl OnDisk {
+    fn open(path: &std::path::Path) -> Result<Self> {
+        let file = std::fs::File::open(path)
+            .with_context(|| format!("could not read {}", path.display()))?;
+        Ok(Self(std::io::BufReader::new(file)))
+    }
+}
+
+impl std::io::Read for OnDisk {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        std::io::Read::read(&mut self.0, buffer)
+    }
+}
+
+impl std::io::Seek for OnDisk {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        std::io::Seek::seek(&mut self.0, to)
+    }
+}
+
+impl crate::video::Source for OnDisk {
+    fn size(&mut self) -> Option<u64> {
+        self.0.get_ref().metadata().ok().map(|file| file.len())
+    }
+}
+
 /// A capturer sending a screen's, window's or camera's frames to the sink.
 struct Capture {
     /// A screen's or window's, which gives a frame when asked.
@@ -2006,10 +2035,11 @@ impl Capture {
         max_width: u32,
         max_height: u32,
     ) -> Result<Self> {
-        let data =
-            std::fs::read(path).with_context(|| format!("could not read {}", path.display()))?;
+        // Read from disk as FFmpeg asks, not whole into memory: a film of
+        // several gigabytes used to be read in full before it streamed.
+        let data = OnDisk::open(path)?;
         let (width, height) = {
-            let probe = crate::video::Video::try_open(std::io::Cursor::new(data.as_slice()), false)
+            let probe = crate::video::Video::try_open(data, false)
                 .map_err(|why| anyhow::anyhow!("not a video BACKCORD can play ({why:?})"))?;
             let (width, height) = fit(probe.width, probe.height, max_width, max_height);
             (width & !1, height & !1)
@@ -2023,15 +2053,17 @@ impl Capture {
         let captured = Arc::new(Mutex::new(Captured::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let (into, seen, stopping) = (sink.clone(), captured.clone(), stop.clone());
+        let path = path.to_owned();
         let thread = std::thread::Builder::new()
             .name("backcord-stream-file".into())
             .spawn(move || {
                 let mut rgba = vec![0u8; width as usize * height as usize * 4];
                 let mut picture = I420Buffer::new(width, height);
                 while !stopping.load(Ordering::Relaxed) {
-                    let Ok(mut video) =
-                        crate::video::Video::try_open(std::io::Cursor::new(data.as_slice()), true)
-                    else {
+                    let Ok(mut video) = OnDisk::open(&path).and_then(|data| {
+                        crate::video::Video::try_open(data, true)
+                            .map_err(|why| anyhow::anyhow!("{why:?}"))
+                    }) else {
                         seen.lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner())
                             .failed = Some("the video stopped playing".into());

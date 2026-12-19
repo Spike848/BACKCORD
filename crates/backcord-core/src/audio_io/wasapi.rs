@@ -917,6 +917,7 @@ mod others {
                     heard,
                     running: HashMap::new(),
                     refused: HashSet::new(),
+                    again: None,
                 };
                 let mut last = plan(own, skip);
                 tracing::debug!(plan = ?last, "hearing the stream's sound");
@@ -1075,7 +1076,18 @@ mod others {
         /// Sources Windows wouldn't share or that ended, not asked again
         /// while the plan keeps them.
         refused: HashSet<u32>,
+        /// Everything but BACKCORD (source 0), when it ended or wouldn't
+        /// open: when to try it again, and the wait that was. It used to be
+        /// refused like an application's, and the stream went silent for
+        /// the rest of Go Live once its thread ended, as when the speakers
+        /// changed.
+        again: Option<(std::time::Instant, std::time::Duration)>,
     }
+
+    /// How soon everything but BACKCORD is heard again after it ended;
+    /// each failure after doubles it, up to [`AGAIN_MOST`].
+    const AGAIN_FIRST: std::time::Duration = std::time::Duration::from_secs(2);
+    const AGAIN_MOST: std::time::Duration = std::time::Duration::from_secs(60);
 
     impl Streams {
         /// Hears what `plan` says, ending the streams it no longer wants.
@@ -1090,6 +1102,9 @@ mod others {
             };
             let sources: HashSet<u32> = wanted.iter().map(|&(source, ..)| source).collect();
             self.refused.retain(|source| sources.contains(source));
+            if !sources.contains(&0) {
+                self.again = None;
+            }
             let ended: Vec<u32> = self
                 .running
                 .iter()
@@ -1099,7 +1114,7 @@ mod others {
             for source in ended {
                 if let Some((stop, thread)) = self.running.remove(&source) {
                     if sources.contains(&source) {
-                        self.refused.insert(source);
+                        self.refuse(source);
                     }
                     stop.store(true, Ordering::Relaxed);
                     let _ = thread.join();
@@ -1108,6 +1123,13 @@ mod others {
             let mut failed = Ok(());
             for (source, process, include) in wanted {
                 if self.running.contains_key(&source) || self.refused.contains(&source) {
+                    continue;
+                }
+                if source == 0
+                    && self
+                        .again
+                        .is_some_and(|(at, _)| std::time::Instant::now() < at)
+                {
                     continue;
                 }
                 let stop = Arc::new(AtomicBool::new(false));
@@ -1121,12 +1143,25 @@ mod others {
                             process,
                             "could not hear an application"
                         );
-                        self.refused.insert(source);
+                        self.refuse(source);
                         failed = Err(error);
                     }
                 }
             }
             failed
+        }
+
+        /// Doesn't ask `source` again while the plan keeps it; everything
+        /// but BACKCORD is asked again after a wait, longer each time.
+        fn refuse(&mut self, source: u32) {
+            if source != 0 {
+                self.refused.insert(source);
+                return;
+            }
+            let wait = self
+                .again
+                .map_or(AGAIN_FIRST, |(_, wait)| (wait * 2).min(AGAIN_MOST));
+            self.again = Some((std::time::Instant::now() + wait, wait));
         }
 
         fn stop(&mut self) {

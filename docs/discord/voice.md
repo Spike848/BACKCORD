@@ -295,7 +295,12 @@ that stopped during pauses, every packet after a pause looked as late as the
 pause was long, and the start of speech was held back by up to half the pause
 (`decision_logic.cc`, `packet_arrival_history.cc` in NetEq's source). When the
 voice gateway drops, the connection resumes with op 7, and connects again
-from scratch if resuming fails.
+from scratch if resuming fails. When the UDP socket failed instead (a send or
+receive error, as "host unreachable" after a Wi-Fi switch, or its reader
+thread stopped), it connects again from scratch at once, with a new socket:
+resuming keeps the socket, and a call resumed with a dead reader heard
+nothing and dropped again until it ended (`socket_failed` in
+`call_connection.rs`).
 
 ### Playing what others say
 
@@ -443,7 +448,11 @@ the camera with op 12, its video and RTX SSRCs (those op 2 assigned) and one
 stream at rid "100", at most 1280×720 and 30 frames a second. Discord's
 clients offer a second layer at quality 50; BACKCORD sends one, as its Go Live
 does. Turning it off sends op 12 again with a video SSRC of 0 and no
-streams. BACKCORD offers H264 to encode, as for Go Live, and both H264 and VP8 to
+streams, and the camera closes on a blocking thread rather than the call's
+loop (`Camera::close`), its last pictures going nowhere. One camera opens or
+closes at a time (`camera::OPENING`): one chosen while another is still
+opening waits for it, where both used to open the device at once and the
+second found it in use, turning the camera off. BACKCORD offers H264 to encode, as for Go Live, and both H264 and VP8 to
 decode. The camera's pictures go to x264 on the camera's own thread (above
 720p30, or at 720p30 on a busy processor, to the GPU's encoder; see
 [Cameras](../voice.md#cameras)), at 2.5 Mbit/s for 720p30, and each frame to the call's thread, which encrypts it with DAVE

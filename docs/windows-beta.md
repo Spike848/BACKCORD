@@ -145,6 +145,9 @@ sound all the same, mixed in by BACKCORD itself ([Go Live](discord/go-live.md));
 a shared window's sound is its application's alone. Where Windows refuses
 process loopback, BACKCORD shares only those, or without sound when nothing of
 BACKCORD's plays, and logs why, as it does on Linux without a PulseAudio server.
+A loopback stream that ends by itself (the Windows Audio service restarted,
+the device gone) is opened again 2 s later, twice as long after each time up
+to a minute; it used to stay silent for the rest of the stream.
 
 The stream's H264 goes to NVIDIA's NVENC, then AMD's AMF, through FFmpeg in
 `crates/backcord-core/native/hwenc.c`, while "Encode streams with the GPU" is

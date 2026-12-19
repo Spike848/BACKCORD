@@ -84,14 +84,20 @@ impl Hearing {
     }
 
     pub fn set_output(&self, output: Option<SyncSender<Vec<i16>>>) {
-        *self.output.lock().unwrap() = output;
+        *self
+            .output
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = output;
     }
 
     /// Deafening stops the sounds playing, as in Discord.
     pub fn set_deafened(&self, deafened: bool) {
         self.deafened.store(deafened, Ordering::Relaxed);
         if deafened {
-            self.sounds.lock().unwrap().clear();
+            self.sounds
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clear();
         }
     }
 
@@ -101,7 +107,10 @@ impl Hearing {
         if self.deafened.load(Ordering::Relaxed) {
             return;
         }
-        let mut sounds = self.sounds.lock().unwrap();
+        let mut sounds = self
+            .sounds
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if sounds.len() == SOUNDS_AT_ONCE {
             sounds.remove(0);
         }
@@ -116,11 +125,17 @@ impl Hearing {
     pub fn speaking(&self) -> Vec<u64> {
         let now = Instant::now();
         let mut speaking: Vec<u64> = {
-            let mut heard = self.heard.lock().unwrap();
+            let mut heard = self
+                .heard
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             heard.retain(|_, at| now.duration_since(*at) < SPEAKING_HOLD);
             heard.keys().copied().collect()
         };
-        let mut sounding = self.sounding.lock().unwrap();
+        let mut sounding = self
+            .sounding
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         sounding.retain(|_, until| *until > now);
         // Someone talking while their soundboard sound plays counts once.
         speaking.extend(sounding.keys().copied());
@@ -133,7 +148,10 @@ impl Hearing {
     /// until it ends, as in Discord.
     pub fn sounding(&self, user: u64, length: Duration) {
         let until = Instant::now() + length;
-        let mut sounding = self.sounding.lock().unwrap();
+        let mut sounding = self
+            .sounding
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let end = sounding.entry(user).or_insert(until);
         if *end < until {
             *end = until;
@@ -150,7 +168,10 @@ impl Listener for Hearing {
             .map(|(_, samples)| decibels(samples) > SPEAKING_FLOOR)
             .collect();
         {
-            let mut heard = self.heard.lock().unwrap();
+            let mut heard = self
+                .heard
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             for ((user, _), loud) in voices.iter().zip(&loud) {
                 if *loud {
                     heard.insert(*user, now);
@@ -160,7 +181,10 @@ impl Listener for Hearing {
         if self.deafened.load(Ordering::Relaxed) {
             return;
         }
-        let output = self.output.lock().unwrap();
+        let output = self
+            .output
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(output) = output.as_ref() else {
             return;
         };
@@ -173,7 +197,10 @@ impl Listener for Hearing {
                 .any(|((user, _), loud)| *loud && backcord_discord::priority::is_priority(*user));
         // Stereo Guard: who sent stereo lately stays silent for 3 s.
         let guarded = {
-            let mut guarded = self.guarded.lock().unwrap();
+            let mut guarded = self
+                .guarded
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if crate::volume::stereo_guard() {
                 guarded.retain(|_, left| {
                     *left = left.saturating_sub(1);
@@ -199,7 +226,10 @@ impl Listener for Hearing {
                 .filter(|(_, loud)| **loud)
                 .map(|((user, _), _)| *user)
                 .collect();
-            self.mq6_duck.lock().unwrap().frame(&heard, &loud, now)
+            self.mq6_duck
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .frame(&heard, &loud, now)
         } else {
             Vec::new()
         };
@@ -214,7 +244,10 @@ impl Listener for Hearing {
                 * crate::mq6_duck::gain(&mq6_ducked, user)
         };
         // Voices whose pitch is changed, shifted first.
-        let mut pitched = self.pitched.lock().unwrap();
+        let mut pitched = self
+            .pitched
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let shifted = pitched.shift(voices);
         // Swapped in only when someone's voice was changed, the rare case:
         // the plain frame lends its voices as they came.
@@ -226,7 +259,10 @@ impl Listener for Hearing {
             pitched_voices.as_slice()
         };
         // Room mode: each voice from where it was put.
-        let mut room = self.room.lock().unwrap();
+        let mut room = self
+            .room
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let room_on = crate::room::on();
         let placed: Vec<(u64, Vec<i16>)> = if room_on {
             let placed = voices
@@ -247,8 +283,14 @@ impl Listener for Hearing {
             placed_voices.as_slice()
         };
         let mut frame = spare_frame();
-        let mut sounds = self.sounds.lock().unwrap();
-        let mut effects = self.effects.lock().unwrap();
+        let mut sounds = self
+            .sounds
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut effects = self
+            .effects
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let chosen = Chosen::now();
         if !chosen.any() {
             effects.clear();
@@ -478,12 +520,17 @@ static SPARE: Mutex<Vec<Vec<i16>>> = Mutex::new(Vec::new());
 const SPARE_MOST: usize = 16;
 
 fn spare_frame() -> Vec<i16> {
-    let spare = SPARE.lock().unwrap().pop();
+    let spare = SPARE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .pop();
     spare.unwrap_or_else(|| vec![0; FRAME_SAMPLES])
 }
 
 fn recycle(frame: Vec<i16>) {
-    let mut spare = SPARE.lock().unwrap();
+    let mut spare = SPARE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if spare.len() < SPARE_MOST {
         spare.push(frame);
     }
@@ -691,7 +738,10 @@ struct CaptureRequest {
 impl MicrophoneThread {
     /// Hands `request` to the thread, starting it if it isn't running.
     fn start(&self, request: CaptureRequest) -> Result<()> {
-        let mut running = self.0.lock().unwrap();
+        let mut running = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let request = match &*running {
             Some(requests) => match requests.send(request) {
                 Ok(()) => return Ok(()),
@@ -1444,7 +1494,12 @@ impl CaptureRequest {
         };
         // The modules aren't Send, so they live on this thread.
         let mut processing = Processing::new(denoiser);
-        let reverse = self.reverse.lock().unwrap();
+        // A capture that panicked holding the receiver leaves it as it was:
+        // the next one takes it on rather than panicking too.
+        let reverse = self
+            .reverse
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Drop what played before the microphone opened.
         while let Ok(played) = reverse.try_recv() {
             recycle(played);

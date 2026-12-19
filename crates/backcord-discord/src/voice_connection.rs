@@ -373,6 +373,12 @@ impl Inbox {
             Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => Some(Err(reader_gone())),
         }
     }
+
+    /// Whether the reader thread has stopped, as after a receive failed for
+    /// good: nothing more will come through this inbox.
+    pub(crate) fn ended(&self) -> bool {
+        self.arrived.is_closed()
+    }
 }
 
 fn reader_gone() -> std::io::Error {
@@ -752,6 +758,12 @@ impl Connection {
         // once Voice Relay's pump has stopped: the caller connects again.
         if self.relay_ended() {
             anyhow::bail!("Voice Relay's relay ended");
+        }
+        // Nor once its reader has stopped, as when a receive failed with
+        // "host unreachable" after a Wi-Fi switch: resumed, the call kept
+        // the dead inbox, heard nothing and dropped again until it ended.
+        if self.inbox.ended() {
+            return Err(reader_gone().into());
         }
         let url = gateway_url(&identity.endpoint)?;
         let resumed = async {

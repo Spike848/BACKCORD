@@ -18,6 +18,13 @@ use super::{Input, Output, Sample, windows_effects};
 const LOOK: Duration = Duration::from_secs(2);
 /// How soon to try again while no device opens.
 const RETRY: Duration = Duration::from_millis(500);
+/// How soon a device that's there but wouldn't open is tried again, while
+/// the stream plays on the default; each failure after doubles it, up to
+/// [`FAILED_MOST`]. It used to be tried every [`LOOK`], the stream on the
+/// default closed and opened again each time, for as long as the device
+/// stayed in another app's hands.
+const FAILED_RETRY: Duration = Duration::from_secs(30);
+const FAILED_MOST: Duration = Duration::from_secs(8 * 60);
 
 type Open<T> = Box<dyn Fn(Option<&str>) -> Result<T> + Send>;
 /// [`super::endpoint`], or a test's stand-in.
@@ -37,6 +44,10 @@ struct Lasting<T> {
     effects: bool,
     /// When to look again.
     look: Instant,
+    /// The endpoint the device was on when it last wouldn't open, so the
+    /// stream went to the default; when to try it again, and the wait
+    /// that was.
+    failed: Option<(String, Instant, Duration)>,
 }
 
 impl<T> Lasting<T> {
@@ -57,6 +68,7 @@ impl<T> Lasting<T> {
             on: String::new(),
             effects: false,
             look: Instant::now() + LOOK,
+            failed: None,
         };
         let should = endpoint(device, output);
         lasting.reopen(should)?;
@@ -69,13 +81,23 @@ impl<T> Lasting<T> {
         // Let go of the old one first: some devices take one stream at a time.
         self.stream = None;
         let (stream, on) = match (self.open)(self.device.as_deref()) {
-            Ok(stream) => (stream, should),
+            Ok(stream) => {
+                self.failed = None;
+                (stream, should)
+            }
             Err(error) if self.device.is_some() => {
                 tracing::warn!(
                     error = format!("{error:#}"),
                     stream = self.name,
                     "using the default device"
                 );
+                let wait = match &self.failed {
+                    Some((endpoint, _, wait)) if *endpoint == should => {
+                        (*wait * 2).min(FAILED_MOST)
+                    }
+                    _ => FAILED_RETRY,
+                };
+                self.failed = Some((should, Instant::now() + wait, wait));
                 ((self.open)(None)?, (self.endpoint)(None, self.output))
             }
             Err(error) => return Err(error),
@@ -92,7 +114,14 @@ impl<T> Lasting<T> {
         let now = Instant::now();
         if now >= self.look {
             let should = (self.endpoint)(self.device.as_deref(), self.output);
-            if self.stream.is_none() || should != self.on || self.effects != self.effects_wanted() {
+            // A device that wouldn't open isn't tried again on the same
+            // endpoint until its wait is over.
+            let waiting = self
+                .failed
+                .as_ref()
+                .is_some_and(|(endpoint, until, _)| *endpoint == should && now < *until);
+            let moved = should != self.on && !waiting;
+            if self.stream.is_none() || moved || self.effects != self.effects_wanted() {
                 match self.reopen(should) {
                     Ok(()) => tracing::info!(stream = self.name, "device opened again"),
                     Err(error) => tracing::debug!(
@@ -319,6 +348,38 @@ mod tests {
         super::super::set_windows_effects(false);
         assert_eq!(*OPENED.lock().unwrap(), 3, "only the microphone");
         assert!(microphone.effects);
+    }
+
+    #[test]
+    fn a_device_that_wont_open_is_tried_again_less_and_less_often() {
+        static TRIED: Mutex<u32> = Mutex::new(0);
+        // The headphones are there, but another app holds them.
+        let open = |device: Option<&str>| -> Result<&'static str> {
+            match device {
+                Some(device) => {
+                    *TRIED.lock().unwrap() += 1;
+                    bail!("{device} are in use")
+                }
+                None => Ok("speakers"),
+            }
+        };
+        let endpoint = |device: Option<&str>, _: bool| device.unwrap_or("speakers").to_owned();
+        let mut lasting =
+            Lasting::open(Some("headphones"), true, "Test", Box::new(open), endpoint).unwrap();
+        assert_eq!(*TRIED.lock().unwrap(), 1);
+        assert_eq!(look_now(&mut lasting), Some("speakers"));
+        assert_eq!(look_now(&mut lasting), Some("speakers"));
+        assert_eq!(*TRIED.lock().unwrap(), 1, "not again before its wait");
+        // Its wait over, it's tried again, and waits twice as long after.
+        if let Some((_, until, _)) = &mut lasting.failed {
+            *until = Instant::now();
+        }
+        assert_eq!(look_now(&mut lasting), Some("speakers"));
+        assert_eq!(*TRIED.lock().unwrap(), 2);
+        assert_eq!(
+            lasting.failed.as_ref().map(|(_, _, wait)| *wait),
+            Some(FAILED_RETRY * 2)
+        );
     }
 
     #[test]
