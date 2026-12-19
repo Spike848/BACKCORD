@@ -174,19 +174,14 @@ pub(super) async fn run(
                 );
                 None
             }
-        } else if let Some(closed) = closed.filter(|closed| closed.is_final()) {
-            // How BACKCORD connected, not the login: it stays, signed in.
-            Some(format!(
-                "Discord didn't take BACKCORD's connection (code {}). Your login is kept: update or restart BACKCORD.",
-                closed.code
-            ))
-        } else if error.downcast_ref::<TooManyIdentifies>().is_some() {
-            Some(
-                "Discord keeps ending the connection, so BACKCORD stopped reconnecting. Restart BACKCORD to try again."
-                    .to_owned(),
-            )
         } else {
-            None
+            // How BACKCORD connected, not the login: it stays, signed in.
+            closed.filter(|closed| closed.is_final()).map(|closed| {
+                format!(
+                    "Discord didn't take BACKCORD's connection (code {}). Your login is kept: update or restart BACKCORD.",
+                    closed.code
+                )
+            })
         };
         if let Some(reason) = stopped {
             snapshots.send_modify(|snapshot| {
@@ -200,12 +195,33 @@ pub(super) async fn run(
             }
             return;
         }
+        // Too many sessions started within the hour: BACKCORD waits until
+        // another may start, rather than stopping for good (a network that
+        // keeps dropping would otherwise leave it offline until restarted).
+        let held = if error.downcast_ref::<TooManyIdentifies>().is_some() {
+            reconnects.identify_wait(tokio::time::Instant::now())
+        } else {
+            None
+        };
+        let (status, wait) = match held {
+            Some(wait) => (
+                format!(
+                    "Discord keeps ending the connection. BACKCORD connects again in {} min.",
+                    wait.as_secs().div_ceil(60)
+                ),
+                wait,
+            ),
+            None => (
+                "Can't reach Discord. Reconnecting...".to_owned(),
+                reconnects.wait(&error, up),
+            ),
+        };
         snapshots.send_modify(|snapshot| {
             let snapshot = Arc::make_mut(snapshot);
-            snapshot.status = Status::Offline("Can't reach Discord. Reconnecting...".into());
+            snapshot.status = Status::Offline(status);
             snapshot.voice = VoiceMap::default();
         });
-        let wait = tokio::time::sleep(reconnects.wait(&error, up));
+        let wait = tokio::time::sleep(wait);
         tokio::pin!(wait);
         loop {
             tokio::select! {
@@ -235,11 +251,26 @@ impl Drop for AbortOnDrop {
 /// or connects again with it.
 pub(super) async fn relogin(api: &Api, token: &str) {
     tracing::info!("Discord refreshed the login");
+    let old = api.login();
     api.relogin(token);
     let token = token.to_owned();
     let stored = tokio::task::spawn_blocking(move || {
         cache::relogin(&token);
-        token::store(&token)
+        // The next start signs in with what is saved: a refreshed login
+        // that didn't reach the credential store would start with the one
+        // Discord replaced. Tried again a few times, a while apart.
+        let mut tries = 0;
+        loop {
+            match token::refreshed(&old, &token) {
+                Ok(()) => return Ok(()),
+                Err(error) if tries < 3 => {
+                    tries += 1;
+                    tracing::warn!(%error, tries, "could not save Discord's refreshed login yet");
+                    std::thread::sleep(std::time::Duration::from_secs(5 * tries));
+                }
+                Err(error) => return Err(error),
+            }
+        }
     })
     .await;
     if let Ok(Err(error)) = stored {

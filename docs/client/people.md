@@ -297,7 +297,13 @@ once `GET /users/@me` answers 401 twice, two seconds apart: a 4004 the
 account still answers to connects again, and the login stays. The other
 final closes (4010 to 4014: shard, API version, intents) are about how
 BACKCORD connected, never the login: the session stops, saying so, and the
-account stays signed in. For a refused login the core forgets the dead login, here and among the accounts to switch
+account stays signed in. A credential store that fails for a moment (as
+the system starts) is asked again for about two seconds, and the start
+tries three more times, seconds apart, before saying why it can't connect:
+a login that couldn't be read never opens the sign-in as if there were
+none. When Discord refreshes the login (READY's `auth_token`), the saved
+accounts that kept the old one (to switch back to, a window of its own's)
+take the new one too, the save tried again if it fails. For a refused login the core forgets the dead login, here and among the accounts to switch
 to, and the sign-in says why ("Discord ended this device's login...";
 `Application::sign_in_again`), where before "can't connect" stayed
 under the profile and in every conversation until the person signed out

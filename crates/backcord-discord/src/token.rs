@@ -90,6 +90,28 @@ fn test_store() -> &'static Mutex<std::collections::HashMap<String, String>> {
     STORE.get_or_init(Mutex::default)
 }
 
+/// Asks the OS credential store again when it fails for a moment (a
+/// service still starting with the system, a busy one), about two seconds
+/// in all, rather than taking a passing failure for a login that's gone.
+/// An entry that isn't there is an answer, given at once.
+fn patiently<T>(mut ask: impl FnMut() -> keyring::Result<T>) -> keyring::Result<T> {
+    const WAITS_MS: [u64; 4] = [100, 250, 500, 1000];
+    let mut waits = WAITS_MS.iter();
+    loop {
+        match ask() {
+            Err(keyring::Error::NoEntry) => return Err(keyring::Error::NoEntry),
+            Err(error) => match waits.next() {
+                Some(&wait) => {
+                    tracing::warn!(%error, wait_ms = wait, "the OS credential store failed; asking again");
+                    std::thread::sleep(std::time::Duration::from_millis(wait));
+                }
+                None => return Err(error),
+            },
+            answer => return answer,
+        }
+    }
+}
+
 fn read(account: &str) -> Result<Option<String>> {
     if crate::client::test_server().is_some() {
         return Ok(test_store()
@@ -98,7 +120,8 @@ fn read(account: &str) -> Result<Option<String>> {
             .get(account)
             .cloned());
     }
-    match named(account)?.get_password() {
+    let entry = named(account)?;
+    match patiently(|| entry.get_password()) {
         Ok(value) => Ok(Some(value)),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(_) => bail!("could not read a saved account from the OS credential store"),
@@ -118,10 +141,9 @@ fn write(account: &str, value: Option<&str>) -> Result<()> {
     }
     let entry = named(account)?;
     match value {
-        Some(value) => entry
-            .set_password(value)
+        Some(value) => patiently(|| entry.set_password(value))
             .map_err(|_| anyhow!("could not save an account in the OS credential store")),
-        None => match entry.delete_credential() {
+        None => match patiently(|| entry.delete_credential()) {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(_) => bail!("could not remove an account from the OS credential store"),
         },
@@ -404,9 +426,32 @@ pub fn store(token: &str) -> Result<()> {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(token);
         return Ok(());
     }
-    entry()?
-        .set_password(&token)
+    let entry = entry()?;
+    patiently(|| entry.set_password(&token))
         .map_err(|_| anyhow!("could not save the token in the OS credential store"))
+}
+
+/// Discord refreshed the login from `old` to `new`: the linked login
+/// takes it, and so does every saved account that kept `old` (the one to
+/// switch back to, a window of its own's), which would otherwise sign in
+/// later with a login Discord had replaced.
+pub fn refreshed(old: &str, new: &str) -> Result<()> {
+    store(new)?;
+    if old.is_empty() || old == new {
+        return Ok(());
+    }
+    let _list = LIST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    for id in ids() {
+        if let Some(mut kept) = kept(&id)?.filter(|kept| kept.token == old) {
+            new.clone_into(&mut kept.token);
+            write(
+                &format!("{SAVED_TOKEN}{id}"),
+                Some(&serde_json::to_string(&kept)?),
+            )?;
+            tracing::info!(account = %id, "a saved account's login refreshed too");
+        }
+    }
+    Ok(())
 }
 
 pub fn load() -> Result<String> {
@@ -424,12 +469,14 @@ pub fn load() -> Result<String> {
             .clone()
             .ok_or_else(|| NotLinked.into());
     }
-    match entry()?.get_password() {
+    let linked = entry()?;
+    match patiently(|| linked.get_password()) {
         Ok(token) => return Ok(token),
         Err(keyring::Error::NoEntry) => {}
         Err(_) => bail!("could not read the token from the OS credential store"),
     }
-    match named(EARLIER_ACCOUNT)?.get_password() {
+    let earlier = named(EARLIER_ACCOUNT)?;
+    match patiently(|| earlier.get_password()) {
         Ok(token) => {
             store(&token)?;
             let _ = named(EARLIER_ACCOUNT)?.delete_credential();
@@ -448,7 +495,7 @@ pub(crate) fn cache_key() -> Result<crate::cache::Key> {
         return Ok([7; 32]);
     }
     let entry = named(CACHE_KEY)?;
-    match entry.get_password() {
+    match patiently(|| entry.get_password()) {
         Ok(hex) => {
             if let Some(key) = crate::cache::read_key(&hex) {
                 return Ok(key);
@@ -499,7 +546,32 @@ pub fn clean(token: &str) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MOST_SAVED, clean, put_first};
+    use super::{MOST_SAVED, clean, patiently, put_first};
+
+    /// A credential store failing for a moment is asked again, and its
+    /// answer taken; no entry is an answer at once, never retried.
+    #[test]
+    fn a_passing_credential_store_failure_is_asked_again() {
+        let mut asked = 0;
+        let answer = patiently(|| {
+            asked += 1;
+            if asked < 3 {
+                Err(keyring::Error::TooLong("test".into(), 1))
+            } else {
+                Ok("the login")
+            }
+        });
+        assert_eq!(answer.ok(), Some("the login"));
+        assert_eq!(asked, 3);
+
+        let mut asked = 0;
+        let answer: keyring::Result<()> = patiently(|| {
+            asked += 1;
+            Err(keyring::Error::NoEntry)
+        });
+        assert!(matches!(answer, Err(keyring::Error::NoEntry)));
+        assert_eq!(asked, 1);
+    }
 
     #[test]
     fn the_account_switched_to_is_never_dropped_to_make_room() {

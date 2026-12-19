@@ -726,17 +726,26 @@ async fn refreshes_the_login_and_signs_out() {
         ..
     } = Fixture::start("refreshes_the_login_and_signs_out").await;
     // Discord refreshes the login in a READY: BACKCORD asks with the new one
-    // from then on, and keeps it. The fake takes only the latest, and hands
-    // the first back the same way for the tests after these.
+    // from then on, and keeps it, and so does the account saved to switch
+    // back to, which would otherwise sign in later with the replaced one.
+    // The fake takes only the latest, and hands the first back the same way
+    // for the tests after these.
+    let saved = token::Saved {
+        id: "alice-saved".into(),
+        name: "alice".into(),
+        avatar: None,
+    };
+    token::keep_saved(&saved, client::TEST_TOKEN).unwrap();
     for login in ["backcord-refreshed-token", client::TEST_TOKEN] {
         post_control(server, "/_control/refresh-token", login);
         timeout(Duration::from_secs(30), async {
-            while token::load().unwrap() != login {
+            while token::load().unwrap() != login || token::saved_login(&saved.id).unwrap() != login
+            {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         })
         .await
-        .expect("the refreshed login wasn't kept");
+        .expect("the refreshed login wasn't kept, linked and saved");
         discord.own_profile(Some(&guild)).await.unwrap();
     }
 

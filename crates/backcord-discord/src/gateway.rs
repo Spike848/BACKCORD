@@ -210,6 +210,22 @@ impl Reconnects {
         Ok(())
     }
 
+    /// How long until another IDENTIFY may go, past [`IDENTIFY_LIMIT`]
+    /// within the hour; none while one may go now.
+    pub fn identify_wait(&mut self, now: Instant) -> Option<Duration> {
+        while self
+            .identifies
+            .front()
+            .is_some_and(|&first| now.duration_since(first) >= IDENTIFY_WINDOW)
+        {
+            self.identifies.pop_front();
+        }
+        (self.identifies.len() >= IDENTIFY_LIMIT).then(|| {
+            IDENTIFY_WINDOW.saturating_sub(now.duration_since(self.identifies[0]))
+                + Duration::from_secs(1)
+        })
+    }
+
     /// How long to wait before connecting again, after a session that was up
     /// for `up`, or never connected, ended with `error`. Waits double until a
     /// session stays up for [`STABLE`], spread so clients don't return
@@ -1789,6 +1805,12 @@ mod tests {
             .identify(now + Duration::from_secs(30 * 60))
             .unwrap_err();
         assert!(refused.downcast_ref::<TooManyIdentifies>().is_some());
+        // Until then BACKCORD knows how long to wait, rather than stopping.
+        let wait = reconnects
+            .identify_wait(now + Duration::from_secs(30 * 60))
+            .expect("a wait while the hour's identifies are spent");
+        assert!(wait > Duration::from_secs(29 * 60) && wait <= Duration::from_secs(31 * 60));
+        assert_eq!(reconnects.identify_wait(now + IDENTIFY_WINDOW), None);
         // An hour after the first, one more may go.
         reconnects.identify(now + IDENTIFY_WINDOW).unwrap();
         assert!(reconnects.identify(now + IDENTIFY_WINDOW).is_err());

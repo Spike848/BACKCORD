@@ -9244,7 +9244,20 @@ pub fn can_restore(root: &std::path::Path) -> bool {
     #[cfg(all(not(feature = "matrix"), feature = "discord"))]
     return {
         let _ = root;
-        backcord_discord::token::load().is_ok()
+        // Only a device with no login linked opens on the sign-in: a
+        // credential store that can't be read right now keeps the account,
+        // and the start says why it can't connect, rather than looking
+        // signed out.
+        match backcord_discord::token::load() {
+            Ok(_) => true,
+            Err(error) => {
+                let linked = !error.is::<backcord_discord::token::NotLinked>();
+                if linked {
+                    tracing::warn!(%error, "the saved login couldn't be read; starting with it anyway");
+                }
+                linked
+            }
+        }
     };
     #[cfg(not(any(feature = "matrix", feature = "discord")))]
     {
@@ -9393,9 +9406,26 @@ pub async fn run(
     // Discord connects when this device has a linked account; see docs/discord/README.md.
     // Why a linked account isn't running answers the commands that need it.
     #[cfg(feature = "discord")]
-    let (mut discord, mut discord_error) = match crate::discord_text::Chat::start() {
-        Ok(discord) => (discord, None),
-        Err(error) => (None, Some(discord_failed(&error))),
+    let (mut discord, mut discord_error) = {
+        // A login that couldn't be read (the credential store failing as
+        // the system starts) is asked for again a few times, seconds
+        // apart, before the start gives up: never read as no login.
+        let mut tries = 0;
+        loop {
+            match crate::discord_text::Chat::start() {
+                Ok(discord) => break (discord, None),
+                Err(error) if tries < 3 => {
+                    tries += 1;
+                    tracing::warn!(
+                        error = format!("{error:#}"),
+                        tries,
+                        "Discord couldn't start yet; trying again"
+                    );
+                    tokio::time::sleep(std::time::Duration::from_secs(3 * tries)).await;
+                }
+                Err(error) => break (None, Some(discord_failed(&error))),
+            }
+        }
     };
     #[cfg(feature = "discord")]
     tracing::info!(

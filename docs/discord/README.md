@@ -93,7 +93,10 @@ BACKCORD follows the rules Discord documents for every client:
   once a session has stayed up for a minute. Each wait is a random 50% to 100%
   of the step, so clients cut off together don't return together. BACKCORD sends
   at most 10 IDENTIFYs an hour: an account that keeps identifying gets flagged,
-  so past that BACKCORD stops reconnecting and says so until it restarts. The first
+  so past that BACKCORD waits until the hour's first one is an hour old,
+  saying in how many minutes it connects again, and then goes on by itself
+  (stopping for good left a network that kept dropping offline until
+  BACKCORD restarted). The first
   heartbeat comes after a random part of the interval, as Discord asks.
 - **Typing.** Mention search waits 300 ms after the last key before it asks
   Discord for members, so typing a name sends one search, not one per letter.
