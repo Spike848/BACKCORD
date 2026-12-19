@@ -329,7 +329,9 @@ async fn connected_session(
     // session.
     let _ = shared
         .live
-        .send(Live::CommandIndexStale(crate::commands::Stale::All));
+        .send(Live::CommandIndexStale(crate::commands::Stale::Before(
+            std::time::Instant::now(),
+        )));
     let quiet = tracker.next_quiet(now_ms());
     let mut session = Session {
         gateway,

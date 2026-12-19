@@ -359,6 +359,16 @@ pub struct Body {
 }
 
 impl Body {
+    /// Whether it has no text at all, as [`Self::plain`] would be empty,
+    /// told without making that text: every row on screen asks.
+    pub fn is_blank(&self) -> bool {
+        match self.parts.as_slice() {
+            [] => true,
+            [part] => part.runs.iter().all(|run| run.text.is_empty()),
+            _ => false,
+        }
+    }
+
     /// Its text as it shows, parts on lines of their own.
     pub fn plain(&self) -> String {
         self.parts

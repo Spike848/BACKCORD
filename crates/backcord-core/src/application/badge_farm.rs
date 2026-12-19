@@ -395,7 +395,7 @@ impl Application {
                 ledger,
             } => {
                 farm.loading = false;
-                farm.progress = Some(progress);
+                farm.progress = Some(*progress);
                 if farm.ledger.user != user {
                     farm.ledger = ledger.unwrap_or_else(|| FarmLedger::new(&user));
                     if farm.ledger.slots == 0 {

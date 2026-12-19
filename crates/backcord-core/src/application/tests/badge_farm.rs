@@ -23,7 +23,7 @@ fn loaded(ledger: FarmLedger) -> (Application, Vec<Effect>) {
     app.dispatch(Action::BadgeFarm(FarmInput::Enable(true)));
     let effects = app.apply(Event::BadgeFarm(FarmAnswer::Loaded {
         user: "1".into(),
-        progress: Ok(Default::default()),
+        progress: Box::new(Ok(Default::default())),
         ledger: Some(ledger),
     }));
     (app, effects)
@@ -79,7 +79,7 @@ fn a_failed_game_time_run_stays_off_and_a_sync_never_restarts_it() {
     app.state.badge_farm.run = None;
     let effects = app.apply(Event::BadgeFarm(FarmAnswer::Loaded {
         user: "1".into(),
-        progress: Ok(Default::default()),
+        progress: Box::new(Ok(Default::default())),
         ledger: None,
     }));
     assert!(!time_asked(&effects));

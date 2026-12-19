@@ -898,8 +898,10 @@ has it. Each is fetched only once the person types `/` in the composer or
 opens a message's or a person's menu there, never ahead, and kept until
 Discord's client would count it out of date:
 
-- every one in a new gateway session (READY), or after a gateway backlog
-  that may have missed a change;
+- every one asked for before a new gateway session (READY) began, one
+  asked since being of the new session already, as the news may reach the
+  kept indexes after the session's first use; every one after a gateway
+  backlog that may have missed a change;
 - a server's on GUILD_APPLICATION_COMMAND_INDEX_UPDATE naming a version
   other than the one kept, and with it the DMs with that server's apps'
   bots;

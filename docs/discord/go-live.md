@@ -255,7 +255,10 @@ clients' (Discord, Vesktop, Equibop, WebCord, Legcord, ArmCord, by application
 name or program): with one of them in the call too, its sound echoed the call
 back to the people in it. The worker mixes them every 20 ms, waiting until an
 application has 40 ms queued and keeping at most 200 ms of each, and encodes
-Opus at 64 kbit/s, what Discord's client gives a stream's sound. Frames go out
+Opus at 64 kbit/s, what Discord's client gives a stream's sound. Fallen more
+than 100 ms behind its clock (the PC slept, the thread was held up), the
+mixer lets the frames missed go and keeps time from then, rather than
+sending a burst of them to catch up. Frames go out
 as plain Opus RTP on the stream's audio SSRC, DAVE-encrypted, with sender
 reports, and op 5 marks them as shared sound (speaking flag 2). Nothing is
 sent while no application plays. On Windows, WASAPI's process loopback hears

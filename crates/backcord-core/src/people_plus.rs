@@ -71,21 +71,47 @@ fn store(look: LocalLook) -> &'static backcord_discord::people_plus::Texts {
 /// and the servers a Discord snapshot has.
 #[cfg(feature = "discord")]
 pub fn remember(snapshot: &backcord_discord::service::Snapshot) {
+    use std::hash::{Hash, Hasher};
     if !backcord_discord::people_plus::remember_on() {
         return;
+    }
+    // Snapshots share what didn't change: the same friends, DMs and servers
+    // are the same allocations, and nothing new is noted. This runs on
+    // every snapshot.
+    static NOTED: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    std::ptr::hash(snapshot.friend_list.as_ptr(), &mut hasher);
+    snapshot.friend_list.len().hash(&mut hasher);
+    for dm in &snapshot.conversations {
+        std::ptr::hash(std::sync::Arc::as_ptr(dm), &mut hasher);
+    }
+    for marked in &snapshot.servers {
+        std::ptr::hash(std::sync::Arc::as_ptr(&marked.server), &mut hasher);
+    }
+    let seen = hasher.finish();
+    {
+        let mut noted = NOTED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *noted == seen {
+            return;
+        }
+        *noted = seen;
     }
     let mut people: Vec<(String, String, Option<String>, bool)> = snapshot
         .friend_list
         .iter()
         .map(|friend| (friend.user_id.clone(), friend.name.clone(), None, true))
         .collect();
+    let mut known: std::collections::HashSet<String> =
+        people.iter().map(|(id, ..)| id.clone()).collect();
     for dm in snapshot
         .conversations
         .iter()
         .filter(|dm| !dm.request && !dm.group)
     {
         if let Some(person) = &dm.person
-            && !people.iter().any(|(id, ..)| id == person)
+            && known.insert(person.clone())
         {
             people.push((person.clone(), dm.name.clone(), None, false));
         }

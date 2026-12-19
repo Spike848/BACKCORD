@@ -1501,10 +1501,11 @@ impl Settings {
                         // window doesn't stop while it goes.
                         let (sent, read) = iced::futures::channel::oneshot::channel();
                         std::thread::spawn(move || {
-                            let _ = sent.send(
+                            sent.send(
                                 backcord_core::data_package::dm_channels(&path)
                                     .map_err(|error| error.to_string()),
-                            );
+                            )
+                            .ok();
                         });
                         read.await.ok()
                     },

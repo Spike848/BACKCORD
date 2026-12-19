@@ -1922,7 +1922,12 @@ impl Tracker {
             activity: member_list::activity(&data["activities"]),
             activities: activity::activities(&data["activities"]),
         };
-        self.presences.insert(user.to_owned(), presence.clone()) != Some(presence)
+        // Compared where it's kept, and copied in only when it changed.
+        if self.presences.get(user) == Some(&presence) {
+            return false;
+        }
+        self.presences.insert(user.to_owned(), presence);
+        true
     }
 
     /// A group DM's members by name, as Discord lists them.

@@ -357,7 +357,7 @@ pub fn message_content<'a>(
     }
     if editing {
         content = content.push(crate::edit::inline_edit(ctx));
-    } else if !look.body.parts.is_empty() && !look.body.plain().is_empty() {
+    } else if !look.body.is_blank() {
         let body = ctx.body_view(
             &look.body,
             index,

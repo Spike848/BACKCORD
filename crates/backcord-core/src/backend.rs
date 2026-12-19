@@ -39,9 +39,12 @@ impl Backend {
         )
     }
 
-    /// Return the command on failure so the application can clear pending state.
-    pub fn send(&self, command: Command) -> Result<(), Command> {
-        self.commands.send(command).map_err(|error| error.0)
+    /// Return the command on failure so the application can clear pending
+    /// state; boxed, as failing is rare and a command large.
+    pub fn send(&self, command: Command) -> Result<(), Box<Command>> {
+        self.commands
+            .send(command)
+            .map_err(|error| Box::new(error.0))
     }
 }
 
@@ -63,9 +66,10 @@ mod tests {
             assert!(matches!(event, Some(Event::Error(_))));
             assert!(events.recv().await.is_none());
         });
-        assert!(matches!(
-            backend.send(Command::Logout),
-            Err(Command::Logout)
-        ));
+        assert!(
+            backend
+                .send(Command::Logout)
+                .is_err_and(|command| matches!(*command, Command::Logout))
+        );
     }
 }

@@ -305,6 +305,7 @@ pub(super) fn live(live: Live, events: &UnboundedSender<Event>) -> Option<Live> 
             guild: match stale {
                 backcord_discord::commands::Stale::Guild { guild, .. } => Some(guild),
                 backcord_discord::commands::Stale::All
+                | backcord_discord::commands::Stale::Before(_)
                 | backcord_discord::commands::Stale::User => None,
             },
         },

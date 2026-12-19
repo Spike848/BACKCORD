@@ -71,7 +71,8 @@ pub enum HenchAsk {
     SaveProfile {
         account: String,
         guild: Option<String>,
-        edit: HenchEdit,
+        /// Boxed: the rest of the asks, and every other command, are small.
+        edit: Box<HenchEdit>,
     },
     /// These saved accounts, by id, join the voice channel `channel` of
     /// the server `guild`, where this account is.

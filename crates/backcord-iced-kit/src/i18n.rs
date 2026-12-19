@@ -135,21 +135,25 @@ pub fn t(english: impl AsRef<str>) -> String {
     if self::english() || english.is_empty() {
         return english.to_owned();
     }
-    static KNOWN: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    // Two generations: past 10,000 the older goes, and what was asked
+    // since stays, rather than every translation going at once.
+    static KNOWN: OnceLock<Mutex<[HashMap<String, String>; 2]>> = OnceLock::new();
     let known = KNOWN.get_or_init(Mutex::default);
-    if let Some(italian) = known
-        .lock()
-        .ok()
-        .and_then(|known| known.get(english).cloned())
-    {
-        return italian;
+    if let Ok(mut known) = known.lock() {
+        if let Some(italian) = known[0].get(english) {
+            return italian.clone();
+        }
+        if let Some(italian) = known[1].remove(english) {
+            known[0].insert(english.to_owned(), italian.clone());
+            return italian;
+        }
     }
     let italian = translate(english, 0);
     if let Ok(mut known) = known.lock() {
-        if known.len() > 20_000 {
-            known.clear();
+        if known[0].len() > 10_000 {
+            known[1] = std::mem::take(&mut known[0]);
         }
-        known.insert(english.to_owned(), italian.clone());
+        known[0].insert(english.to_owned(), italian.clone());
     }
     italian
 }
@@ -211,6 +215,13 @@ fn fit<'a>(pieces: &[&str], text: &'a str) -> Option<Vec<&'a str>> {
         left = &left[at + piece.len()..];
     }
     Some(words)
+}
+
+/// The table's line for a template, `english` with its `{}`s, filled
+/// with `words` as they are: for text that changes as it shows (a count
+/// going up), which [`t`] would translate, and keep, anew at each count.
+pub fn tf(english: &'static str, words: &[String]) -> String {
+    fill(tr(english), words)
 }
 
 /// `italian` with its `{}`s, or `{0}`, `{1}` and on, filled with `words`.
@@ -294,14 +305,14 @@ mod tests {
             .find(|(pieces, _)| pieces.len() == 2 && !pieces[0].is_empty())
             .expect("a template with one place");
         let english = |word: &str| format!("{}{word}{}", template.0[0], template.0[1]);
+        // The table's words, not `tr`'s: another test may switch the
+        // language while this one runs.
+        let (voice, today) = (translate("Voice", 0), translate("today", 0));
         let named = translate(&english("Voice"), 0);
         assert!(named.contains("Voice"), "{named}");
-        assert!(
-            !named.contains(tr("Voice")) || tr("Voice") == "Voice",
-            "{named}"
-        );
+        assert!(!named.contains(&voice) || voice == "Voice", "{named}");
         let worded = translate(&english("today"), 0);
-        assert!(worded.contains(tr("today")), "{worded}");
+        assert!(worded.contains(&today), "{worded}");
     }
 
     #[test]

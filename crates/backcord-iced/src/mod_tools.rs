@@ -243,9 +243,13 @@ pub fn scan(app: &mut App) {
     let Some(room) = room else {
         return;
     };
+    if people == app.scanner.seen {
+        return;
+    }
+    let seen: std::collections::HashSet<&String> = app.scanner.seen.iter().collect();
     let joined: Vec<String> = people
         .iter()
-        .filter(|person| !app.scanner.seen.contains(person))
+        .filter(|person| !seen.contains(person))
         .cloned()
         .collect();
     app.scanner.seen = people;

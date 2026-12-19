@@ -303,7 +303,8 @@ pub enum FarmAnswer {
     /// kept here for the account, if anything.
     Loaded {
         user: String,
-        progress: Result<[TrackProgress; 3], String>,
+        /// Boxed: the other answers are small.
+        progress: Box<Result<[TrackProgress; 3], String>>,
         ledger: Option<FarmLedger>,
     },
     Found(Result<Vec<FarmGame>, String>),

@@ -126,14 +126,7 @@ pub fn start_saved(
 /// The accounts kept to switch to, the last used first, as the sign-in
 /// screen offers them.
 pub fn saved_accounts() -> Vec<crate::chat::SavedAccount> {
-    token::saved()
-        .into_iter()
-        .map(|saved| crate::chat::SavedAccount {
-            id: saved.id,
-            name: saved.name,
-            avatar: saved.avatar,
-        })
-        .collect()
+    token::saved().into_iter().map(Into::into).collect()
 }
 
 /// Starts signing in with an email or phone number and a password. The

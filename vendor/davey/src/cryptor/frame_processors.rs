@@ -215,7 +215,11 @@ impl InboundFrameProcessor {
     let supplemental_bytes_buffer = &frame[frame.len() - bytes_size..];
 
     // Read the tag
-    self.tag = supplemental_bytes_buffer[..AES_GCM_127_TRUNCATED_TAG_BYTES].to_vec();
+    // BACKCORD: into the buffers it already has, not new ones each frame.
+    self.tag.clear();
+    self
+      .tag
+      .extend_from_slice(&supplemental_bytes_buffer[..AES_GCM_127_TRUNCATED_TAG_BYTES]);
 
     // Read the nonce
     let nonce_buffer = &supplemental_bytes_buffer[AES_GCM_127_TRUNCATED_TAG_BYTES..];
@@ -229,7 +233,8 @@ impl InboundFrameProcessor {
     self.truncated_nonce = truncated_nonce as u32;
 
     // Read the unencrypted ranges
-    let mut unencrypted_ranges = Vec::new();
+    let mut unencrypted_ranges = std::mem::take(&mut self.unencrypted_ranges);
+    unencrypted_ranges.clear();
     if read_at.len() > nonce_size {
       let bytes_read =
         deserialize_unencrypted_ranges(&read_at[nonce_size..], &mut unencrypted_ranges);
@@ -254,7 +259,7 @@ impl InboundFrameProcessor {
 
     // Split the frame into authenticated and ciphertext bytes
     let mut frame_index = 0;
-    let ranges = self.unencrypted_ranges.clone();
+    let ranges = std::mem::take(&mut self.unencrypted_ranges);
     for range in &ranges {
       let encrypted_bytes = range.offset - frame_index;
       if encrypted_bytes > 0 {
@@ -264,6 +269,7 @@ impl InboundFrameProcessor {
       self.add_authenticated_bytes(&frame[range.offset..range.offset + range.size]);
       frame_index = range.offset + range.size;
     }
+    self.unencrypted_ranges = ranges;
     let actual_frame_size = frame.len() - bytes_size;
     if frame_index < actual_frame_size {
       self.add_ciphertext_bytes(&frame[frame_index..actual_frame_size]);

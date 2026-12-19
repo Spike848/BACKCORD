@@ -541,7 +541,7 @@ dependencies = [
  "wry",
  "x11rb",
  "zbus",
- "zip 0.6.6",
+ "zip 9.9.0",
 ]
 
 [[package]]

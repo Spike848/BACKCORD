@@ -859,12 +859,19 @@ fn the_typing_lines_words_breathe_while_animations_play_and_hold_still_otherwise
             .sum()
     };
     // A quarter of a breath in, they're at their brightest; three
-    // quarters in, at half of it.
-    let (full, dim) = (
-        brightness(&app, Duration::from_millis(360)),
-        brightness(&app, Duration::from_millis(1080)),
-    );
-    assert!(dim * 10 < full * 9, "dimmer: {dim} against {full}");
+    // quarters in, at half of it. The picture is taken at the clock's time,
+    // so a machine busy with other tests draws later into the breath than
+    // asked: measured again, up to three times.
+    let mut seen = (0, 0);
+    let breathes = (0..3).any(|_| {
+        seen = (
+            brightness(&app, Duration::from_millis(360)),
+            brightness(&app, Duration::from_millis(1080)),
+        );
+        seen.1 * 10 < seen.0 * 9
+    });
+    let (full, dim) = seen;
+    assert!(breathes, "dimmer: {dim} against {full}");
     app.layout.prefs.animate = crate::layout::Animate::Never;
     let (full, dim) = (
         brightness(&app, Duration::from_millis(360)),

@@ -545,8 +545,13 @@ impl Owner {
 /// Which kept indexes are out of date, as Discord's client counts them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stale {
-    /// A new gateway session (READY): every one.
+    /// Every one: news may have gone by unseen.
     All,
+    /// A new gateway session (READY), begun at this moment: every one
+    /// asked for before it. One fetched since, as the session's first use
+    /// may be before the news reaches the kept indexes, is of the new
+    /// session already.
+    Before(Instant),
     /// GUILD_APPLICATION_COMMAND_INDEX_UPDATE: a server's, now at
     /// `version`, and the DMs with its apps' bots.
     Guild {
@@ -575,6 +580,8 @@ struct Slot {
     stale: bool,
     /// When it last couldn't be had.
     failed: Option<Instant>,
+    /// When it was last asked of Discord.
+    asked: Option<Instant>,
     /// The index, locked while it's fetched, so one index is fetched once
     /// however many ask, while others' go on.
     index: Arc<Mutex<Option<Arc<CommandIndex>>>>,
@@ -625,6 +632,7 @@ impl Kept {
         for slot in slots.iter_mut() {
             let out = match stale {
                 Stale::All => true,
+                Stale::Before(at) => slot.asked.is_none_or(|asked| asked <= *at),
                 Stale::User => slot.owner == Owner::User,
                 Stale::Guild { .. } => slot.bot.as_ref().is_some_and(|bot| bots.contains(bot)),
             };
@@ -667,6 +675,7 @@ impl Kept {
         // of date again, for the next use, as the list may predate it.
         if let Some(slot) = self.slots().iter_mut().find(|slot| slot.owner == owner) {
             slot.stale = false;
+            slot.asked = Some(Instant::now());
         }
         let mut fetched = Ok(None);
         for tries in 0..BUILDING_TRIES {
@@ -728,6 +737,7 @@ impl Kept {
                     version: String::new(),
                     stale: false,
                     failed: None,
+                    asked: None,
                     index: Arc::default(),
                 }
             }
@@ -1069,6 +1079,15 @@ mod tests {
         kept.mark(&Stale::All);
         kept.get(owner("1"), None, &mut fetch).await.unwrap();
         assert_eq!(asked.get(), 5);
+        // A session's news, come after an index it already fetched, leaves
+        // that one; one asked before it goes.
+        let began = Instant::now() - std::time::Duration::from_secs(1);
+        kept.mark(&Stale::Before(began));
+        kept.get(owner("1"), None, &mut fetch).await.unwrap();
+        assert_eq!(asked.get(), 5, "fetched in the new session");
+        kept.mark(&Stale::Before(Instant::now()));
+        kept.get(owner("1"), None, &mut fetch).await.unwrap();
+        assert_eq!(asked.get(), 6);
     }
 
     #[tokio::test]

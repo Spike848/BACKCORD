@@ -445,7 +445,7 @@ fn known_scancode(physical: key::Physical) -> Option<u32> {
     NAME.with_borrow_mut(|name| {
         use std::fmt::Write as _;
         name.clear();
-        let _ = write!(name, "{code:?}");
+        write!(name, "{code:?}").ok();
         codes.get(name.as_str()).copied()
     })
 }

@@ -182,7 +182,7 @@ impl BadgeFarm {
                         .map_err(|error| format!("Couldn't read your badges: {error:#}"));
                     say(FarmAnswer::Loaded {
                         user,
-                        progress,
+                        progress: Box::new(progress),
                         ledger,
                     });
                 });

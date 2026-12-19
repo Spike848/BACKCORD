@@ -50,11 +50,12 @@ pub fn height(ctx: crate::ctx::Ctx<'_>) -> f32 {
         gpu_banner(ctx).is_some(),
         crash_banner(ctx).is_some(),
         crate::signin::verify_banner(ctx).is_some(),
-        required_banner(ctx).is_some(),
+        // Told without building them: their words are made and translated.
+        ctx.app.required_action().is_some(),
         update_banner(ctx).is_some(),
         view_as_banner(ctx).is_some(),
         notice_banner(ctx).is_some(),
-        paced_banner(ctx).is_some(),
+        ctx.state.paced.is_some(),
         spot_banner(ctx).is_some(),
         crate::sysplus_safe::shows_banner(ctx),
     ]
@@ -353,11 +354,15 @@ pub fn paced_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>
     use backcord_core::chat::PacedKind;
     let run = ctx.state.paced.as_ref()?;
     let gone = run.done + run.failed;
-    let words = backcord_iced_kit::i18n::t(match run.kind {
-        PacedKind::Delete => format!("Deleting messages: {gone} of {}…", run.total),
-        PacedKind::Move => format!("Moving members: {gone} of {}…", run.total),
-        PacedKind::Members => format!("Changing members: {gone} of {}…", run.total),
-    });
+    let counts = [gone.to_string(), run.total.to_string()];
+    let words = backcord_iced_kit::i18n::tf(
+        match run.kind {
+            PacedKind::Delete => "Deleting messages: {} of {}…",
+            PacedKind::Move => "Moving members: {} of {}…",
+            PacedKind::Members => "Changing members: {} of {}…",
+        },
+        &counts,
+    );
     let stop = action(
         ctx.look.theme,
         backcord_iced_kit::i18n::tr("Stop"),

@@ -76,12 +76,13 @@ impl Application {
                 );
             }
         }
+        if self.voice_seen.as_ref() == Some(&now) {
+            return vec![];
+        }
+        // Copied only when something changed, which is rarely.
         let Some(before) = self.voice_seen.replace(now.clone()) else {
             return vec![];
         };
-        if before == now {
-            return vec![];
-        }
         // The rooms and servers by channel id, for names.
         let place = |channel: &str| -> (String, String, String) {
             let room = self

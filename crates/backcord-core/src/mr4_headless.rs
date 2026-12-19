@@ -245,7 +245,7 @@ impl Link {
                 Effect::Backend(command) => {
                     let result = match &self.backend {
                         Some(backend) => backend.send(command),
-                        None => Err(command),
+                        None => Err(Box::new(command)),
                     };
                     if let Err(command) = result {
                         app.backend_failed(&command);

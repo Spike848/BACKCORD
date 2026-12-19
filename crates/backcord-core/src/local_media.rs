@@ -38,9 +38,14 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 
 /// Watches the local Spotify while `on`; off, it's forgotten.
 pub fn watch(on: bool) {
+    // Asked again after every change of the window: off, only turning it
+    // off forgets what played.
+    let was = WANTED.get();
     WANTED.set(on);
     if !on {
-        set(None);
+        if was {
+            set(None);
+        }
         return;
     }
     // On Linux only System Media Controls reads, over MPRIS (`mq5_mpris.rs`).

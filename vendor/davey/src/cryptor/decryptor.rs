@@ -86,7 +86,7 @@ impl Decryptor {
     // Skip decrypting for silence frames
     // This may change in the future, see: https://daveprotocol.com/#silence-packets
     if encrypted_frame.len() == OPUS_SILENCE_PACKET.len()
-      && encrypted_frame.to_vec() == OPUS_SILENCE_PACKET.to_vec()
+      && encrypted_frame == OPUS_SILENCE_PACKET.as_slice()
     {
       frame[..OPUS_SILENCE_PACKET.len()].clone_from_slice(&OPUS_SILENCE_PACKET);
       return Ok(OPUS_SILENCE_PACKET.len());

@@ -211,11 +211,19 @@ impl Capture {
                 let mut frame = vec![0.0; FRAME];
                 let mut opus = vec![0; 4000];
                 let mut timestamp: u32 = rand::random();
-                let started = Instant::now();
+                let mut started = Instant::now();
                 let mut tick = 0u32;
                 while !stopping.load(Ordering::Relaxed) {
                     tick += 1;
-                    let due = started + Duration::from_millis(20) * tick;
+                    let mut due = started + Duration::from_millis(20) * tick;
+                    // Far behind (the PC slept, the thread starved): the
+                    // frames missed are let go and the clock starts again
+                    // now, rather than a burst of them catching up.
+                    if Instant::now().saturating_duration_since(due) > Duration::from_millis(100) {
+                        started = Instant::now();
+                        tick = 0;
+                        due = started;
+                    }
                     if let Some(wait) = due.checked_duration_since(Instant::now()) {
                         std::thread::sleep(wait);
                     }

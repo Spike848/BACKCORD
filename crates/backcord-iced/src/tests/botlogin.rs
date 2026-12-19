@@ -9,6 +9,11 @@ use crate::{app::Message, status::Event};
 
 /// The popover open on Switch Accounts' list, with two accounts kept.
 fn switch_accounts(app: &mut crate::app::App) {
+    // Tall enough that the card, which scrolls in a short window, shows
+    // the bot's field under its rows.
+    let tall = iced::Size::new(app.shell.frame.width, 1200.0);
+    app.shell.frame = tall;
+    let _ = app.update(Message::Shell(crate::shell::Event::Resized(tall)));
     change(app, |state| {
         state.discord_linked = true;
         state.discord_user = Some("42".into());

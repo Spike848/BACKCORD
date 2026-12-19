@@ -792,6 +792,9 @@ struct Playout {
     /// The delay now, in ms: it rises at once and falls a ms a frame.
     delay: f64,
     last_due: Option<Instant>,
+    /// The lateness above the earliest, worked out for each frame in this
+    /// one list rather than a new one.
+    spread: Vec<f64>,
 }
 
 impl Playout {
@@ -836,13 +839,14 @@ impl Playout {
             .iter()
             .map(|&(_, late)| late)
             .fold(f64::INFINITY, f64::min);
-        let mut spread: Vec<f64> = self
-            .lateness
-            .iter()
-            .map(|&(_, late)| late - earliest)
-            .collect();
-        spread.sort_by(f64::total_cmp);
-        let target = spread[(spread.len() - 1) * 95 / 100].min(MOST_PACING.as_secs_f64() * 1000.0);
+        // The 95th percentile, picked rather than sorted for, in a list
+        // kept between frames.
+        let spread = &mut self.spread;
+        spread.clear();
+        spread.extend(self.lateness.iter().map(|&(_, late)| late - earliest));
+        let at = (spread.len() - 1) * 95 / 100;
+        let (_, late, _) = spread.select_nth_unstable_by(at, f64::total_cmp);
+        let target = (*late).min(MOST_PACING.as_secs_f64() * 1000.0);
         self.delay = if target > self.delay {
             target
         } else {

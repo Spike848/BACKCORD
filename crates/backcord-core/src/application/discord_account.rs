@@ -234,6 +234,9 @@ impl Application {
             .filter(|room| !room.direct && room.parent.is_none())
             .map(|room| room.id.clone())
             .collect();
+        if self.known_channels.as_ref() == Some(&listed) {
+            return vec![];
+        }
         let Some(known) = self.known_channels.replace(listed.clone()) else {
             return vec![];
         };

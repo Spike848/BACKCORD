@@ -308,6 +308,22 @@ fn wakes_at_rest() {
 
 /// The ticks `subscription` gives in `window` of real time, with no events.
 fn ticks_of(subscription: iced::Subscription<Message>, window: Duration) -> usize {
+    ticks_where(subscription, window, |_| true)
+}
+
+/// The Dynamic Island's second ticks among them: the other tests in this
+/// process may set going what this app's subscription listens to.
+fn seconds_of(subscription: iced::Subscription<Message>, window: Duration) -> usize {
+    ticks_where(subscription, window, |message| {
+        matches!(message, Message::Island(crate::island::Event::Tick))
+    })
+}
+
+fn ticks_where(
+    subscription: iced::Subscription<Message>,
+    window: Duration,
+    counted: fn(&Message) -> bool,
+) -> usize {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -319,8 +335,8 @@ fn ticks_of(subscription: iced::Subscription<Message>, window: Duration) -> usiz
         let mut all = stream::select_all(streams);
         let mut count = 0;
         let end = tokio::time::Instant::now() + window;
-        while let Ok(Some(_)) = tokio::time::timeout_at(end, all.next()).await {
-            count += 1;
+        while let Ok(Some(message)) = tokio::time::timeout_at(end, all.next()).await {
+            count += usize::from(counted(&message));
         }
         count
     });
@@ -384,12 +400,12 @@ fn the_second_tick_stops_in_the_tray_and_clocks_redraw_themselves() {
     );
     app.layout.prefs.island = Some(true);
     assert!(
-        ticks_of(app.subscription(), Duration::from_millis(1300)) >= 1,
+        seconds_of(app.subscription(), Duration::from_millis(1300)) >= 1,
         "the island's"
     );
     app.shell.window = None;
     assert_eq!(
-        ticks_of(app.subscription(), Duration::from_millis(1300)),
+        seconds_of(app.subscription(), Duration::from_millis(1300)),
         0,
         "nothing ticks in the tray"
     );

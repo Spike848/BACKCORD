@@ -9519,11 +9519,7 @@ pub async fn run(
                         let _ = events.send(Event::SavedAccounts(saved_accounts()));
                     }
                     Command::Discord(DiscordCommand::Remember(account)) => {
-                        let saved = backcord_discord::token::Saved {
-                            id: account.id,
-                            name: account.name,
-                            avatar: account.avatar,
-                        };
+                        let saved = backcord_discord::token::Saved::from(account);
                         if let Err(error) = backcord_discord::token::remember(&saved, None) {
                             tracing::warn!(%error, "could not keep the Discord account's login");
                         }
@@ -9618,14 +9614,29 @@ fn discord_failed(error: &anyhow::Error) -> String {
 /// The accounts kept to switch to, as the token module keeps them.
 #[cfg(feature = "discord")]
 fn saved_accounts() -> Vec<SavedAccount> {
-    backcord_discord::token::saved()
-        .into_iter()
-        .map(|saved| SavedAccount {
+    crate::discord_link::saved_accounts()
+}
+
+#[cfg(feature = "discord")]
+impl From<backcord_discord::token::Saved> for SavedAccount {
+    fn from(saved: backcord_discord::token::Saved) -> Self {
+        Self {
             id: saved.id,
             name: saved.name,
             avatar: saved.avatar,
-        })
-        .collect()
+        }
+    }
+}
+
+#[cfg(feature = "discord")]
+impl From<SavedAccount> for backcord_discord::token::Saved {
+    fn from(account: SavedAccount) -> Self {
+        Self {
+            id: account.id,
+            name: account.name,
+            avatar: account.avatar,
+        }
+    }
 }
 
 /// Keeps `current`'s login and puts the saved account `to` in its place,

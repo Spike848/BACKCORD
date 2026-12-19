@@ -231,7 +231,7 @@ impl Application {
                 ask(HenchAsk::SaveProfile {
                     account: editing.account.clone(),
                     guild: editing.guild.clone(),
-                    edit: editing.draft.clone(),
+                    edit: Box::new(editing.draft.clone()),
                 })
             }
             HenchInput::Toggle {

@@ -30,9 +30,13 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 
 /// Reads while `on`; the thread stops a second after it's no longer.
 pub fn watch(on: bool) {
-    WANTED.store(on, Ordering::Relaxed);
+    // Asked again after every change of the window: only a change does
+    // anything.
+    let was = WANTED.swap(on, Ordering::Relaxed);
     if !on {
-        *NOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        if was {
+            *NOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        }
         return;
     }
     if STARTED.swap(true, Ordering::AcqRel) {
