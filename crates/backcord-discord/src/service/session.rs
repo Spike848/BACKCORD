@@ -277,28 +277,32 @@ pub(super) async fn relogin(api: &Api, token: &str) {
     let old = api.login();
     api.relogin(token);
     let token = token.to_owned();
-    let stored = tokio::task::spawn_blocking(move || {
-        cache::relogin(&token);
-        // The next start signs in with what is saved: a refreshed login
-        // that didn't reach the credential store would start with the one
-        // Discord replaced. Tried again a few times, a while apart.
+    {
+        let (old, token) = (old.clone(), token.clone());
+        let _ = tokio::task::spawn_blocking(move || cache::relogin(&old, &token)).await;
+    }
+    // The next start signs in with what is saved: a refreshed login that
+    // didn't reach the credential store would start with the one Discord
+    // replaced. Tried again a few times, a while apart, on a task of its
+    // own: awaited here, a failing credential store held the session at
+    // "Connecting" for half a minute.
+    tokio::task::spawn_blocking(move || {
         let mut tries = 0;
         loop {
             match token::refreshed(&old, &token) {
-                Ok(()) => return Ok(()),
+                Ok(()) => return,
                 Err(error) if tries < 3 => {
                     tries += 1;
                     tracing::warn!(%error, tries, "could not save Discord's refreshed login yet");
                     std::thread::sleep(std::time::Duration::from_secs(5 * tries));
                 }
-                Err(error) => return Err(error),
+                Err(error) => {
+                    tracing::warn!(%error, "could not save Discord's refreshed login");
+                    return;
+                }
             }
         }
-    })
-    .await;
-    if let Ok(Err(error)) = stored {
-        tracing::warn!(%error, "could not save Discord's refreshed login");
-    }
+    });
 }
 
 /// Answers a request while disconnected. Viewing a channel, being idle,
@@ -379,7 +383,9 @@ async fn connected_session(
     // READY can contain tens of megabytes of JSON. Only the parsed account
     // state is needed while connected; release the payload before waiting.
     drop(ready);
-    trim_startup_heap();
+    // Off the async threads: it walks every arena, and the worker it runs
+    // on holds the gateway's heartbeats meanwhile.
+    tokio::task::spawn_blocking(trim_startup_heap);
     tracker.keep_unavailable(&shared.snapshots.borrow().servers);
     // Only what's kept of the earlier servers stays: held to the end of
     // this function, they would last as long as the session.

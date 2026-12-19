@@ -73,8 +73,11 @@ BACKCORD follows the rules Discord documents for every client:
   of fetching messages. A 401 without a code of its own stops every request,
   as a refused login, only once `GET /users/@me` answers 401 twice, two
   seconds apart; while the account still answers, the one request fails and
-  the rest go on. Even then the stop lasts a minute, after which a request
-  goes again to see, so a login refused by mistake comes back by itself.
+  the rest go on. Even then the stop lasts a minute, after which one request
+  goes again to see, the rest waiting another minute unless it's answered
+  (`limits::Refusals`), so a login refused by mistake comes back by itself;
+  lifted for every request, all those queued went at once, each refused and
+  each counted against the address.
 - **Gateway resume.** When the connection drops, BACKCORD resumes the session at
   READY's `resume_gateway_url` with op 6 and the last sequence number, and
   Discord replays what was missed. BACKCORD also resumes after op 7, after op 9

@@ -91,7 +91,9 @@ pub const WINDOW_ACCOUNT: &str = "BACKCORD_WINDOW_ACCOUNT";
 /// Pins this BACKCORD to the saved account `id` for as long as it runs:
 /// the linked account in the credential store stays as it is.
 pub fn pin(id: &str) -> Result<()> {
-    let kept = kept(id)?.ok_or_else(|| anyhow!("BACKCORD keeps no login for account {id}"))?;
+    // Not one Discord signed out: pinned to no login, it would connect with
+    // none and be refused.
+    let kept = live(id)?.ok_or_else(|| anyhow!("BACKCORD keeps no login for account {id}"))?;
     PIN_MODE.store(true, std::sync::atomic::Ordering::Relaxed);
     *PINNED
         .lock()
@@ -133,6 +135,13 @@ fn patiently<T>(mut ask: impl FnMut() -> keyring::Result<T>) -> keyring::Result<
 }
 
 fn read(account: &str) -> Result<Option<String>> {
+    read_as(account, true)
+}
+
+/// As [`read`], asked once when not `patient`: the lists the sign-in
+/// screen shows are read on the window's thread, where two seconds of
+/// asking again for each entry froze it for up to a minute.
+fn read_as(account: &str, patient: bool) -> Result<Option<String>> {
     if crate::client::test_server().is_some() {
         return Ok(test_store()
             .lock()
@@ -141,7 +150,12 @@ fn read(account: &str) -> Result<Option<String>> {
             .cloned());
     }
     let entry = named(account)?;
-    match patiently(|| entry.get_password()) {
+    let answer = if patient {
+        patiently(|| entry.get_password())
+    } else {
+        entry.get_password()
+    };
+    match answer {
         Ok(value) => Ok(Some(value)),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(_) => bail!("could not read a saved account from the OS credential store"),
@@ -172,7 +186,11 @@ fn write(account: &str, value: Option<&str>) -> Result<()> {
 
 /// The ids of the accounts kept, the last used first.
 fn ids() -> Vec<String> {
-    match read(SAVED) {
+    ids_as(true)
+}
+
+fn ids_as(patient: bool) -> Vec<String> {
+    match read_as(SAVED, patient) {
         Ok(Some(list)) => serde_json::from_str(&list).unwrap_or_default(),
         Ok(None) => vec![],
         Err(error) => {
@@ -209,7 +227,12 @@ fn ids_to_change() -> Result<Vec<String>> {
 
 /// What is kept of the saved account `id`, if anything.
 fn kept(id: &str) -> Result<Option<Kept>> {
-    Ok(read(&format!("{SAVED_TOKEN}{id}"))?.and_then(|kept| serde_json::from_str(&kept).ok()))
+    kept_as(id, true)
+}
+
+fn kept_as(id: &str, patient: bool) -> Result<Option<Kept>> {
+    Ok(read_as(&format!("{SAVED_TOKEN}{id}"), patient)?
+        .and_then(|kept| serde_json::from_str(&kept).ok()))
 }
 
 /// The saved account `id`'s login, unless Discord ended it.
@@ -227,10 +250,13 @@ fn drop_kept(id: &str) -> Result<()> {
 pub fn saved() -> Vec<Saved> {
     // Bot Accounts: which of them are bots, for their badge.
     let mut bots = std::collections::HashSet::new();
-    let saved = ids()
+    let saved = ids_as(false)
         .into_iter()
         .filter_map(|id| {
-            let kept = live(&id).ok().flatten()?;
+            let kept = kept_as(&id, false)
+                .ok()
+                .flatten()
+                .filter(|kept| !kept.ended)?;
             if crate::botlogin::is_bot(&kept.token) {
                 bots.insert(id.clone());
             }
@@ -248,11 +274,16 @@ pub fn saved() -> Vec<Saved> {
 /// The accounts Discord signed out of this device, the last first, for the
 /// sign-in screen to offer again.
 pub fn signed_out() -> Vec<SignedOut> {
-    ids()
+    ids_as(false)
         .into_iter()
         .filter_map(|id| {
-            let kept = kept(&id).ok().flatten().filter(|kept| kept.ended)?;
-            let sign_in_name = read(&format!("{SIGN_IN_NAME}{id}")).ok().flatten();
+            let kept = kept_as(&id, false)
+                .ok()
+                .flatten()
+                .filter(|kept| kept.ended)?;
+            let sign_in_name = read_as(&format!("{SIGN_IN_NAME}{id}"), false)
+                .ok()
+                .flatten();
             Some(SignedOut {
                 id,
                 name: kept.name,
@@ -424,7 +455,10 @@ pub fn forget_saved(id: &str) -> Result<()> {
 /// The linked login and the cache, but not the saved accounts.
 fn forget_linked() -> Result<()> {
     crate::cache::forget();
-    unlink(true)
+    // The key stays: the windows of their own for other accounts (each its
+    // own data folder) seal their files with the same one, and lost it
+    // when one account logged out; this one's files are gone already.
+    unlink()
 }
 
 /// The linked login alone, to switch to another: the cache and the key its
@@ -433,11 +467,11 @@ fn forget_linked() -> Result<()> {
 /// avatar until Discord's READY, and every picture kept, which downloaded
 /// again.
 fn switch_away() -> Result<()> {
-    unlink(false)
+    unlink()
 }
 
-/// Forgets the linked login, and with `key` the cache's key.
-fn unlink(key: bool) -> Result<()> {
+/// Forgets the linked login; the cache's key stays ([`forget_linked`]).
+fn unlink() -> Result<()> {
     if pinned() {
         *PINNED
             .lock()
@@ -450,12 +484,7 @@ fn unlink(key: bool) -> Result<()> {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         return Ok(());
     }
-    let forgotten: &[&str] = if key {
-        &[ACCOUNT, EARLIER_ACCOUNT, CACHE_KEY]
-    } else {
-        &[ACCOUNT, EARLIER_ACCOUNT]
-    };
-    for account in forgotten {
+    for account in [ACCOUNT, EARLIER_ACCOUNT] {
         match named(account)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => {}
             Err(_) => bail!("could not remove the token from the OS credential store"),
@@ -520,11 +549,19 @@ pub fn store(token: &str) -> Result<()> {
 /// switch back to, a window of its own's), which would otherwise sign in
 /// later with a login Discord had replaced.
 pub fn refreshed(old: &str, new: &str) -> Result<()> {
-    store(new)?;
+    let _list = LIST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    // The linked login takes it only while it's still the one replaced:
+    // switched to another account meanwhile (the save tried again seconds
+    // later), it would put the account switched from back in its place.
+    match load() {
+        Ok(linked) if linked == old || old.is_empty() => store(new)?,
+        Ok(_) => tracing::info!("the login refreshed is no longer the linked one; it stays"),
+        Err(error) if error.is::<NotLinked>() => {}
+        Err(error) => return Err(error),
+    }
     if old.is_empty() || old == new {
         return Ok(());
     }
-    let _list = LIST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     for id in ids() {
         if let Some(mut kept) = kept(&id)?.filter(|kept| kept.token == old) {
             new.clone_into(&mut kept.token);
@@ -578,6 +615,13 @@ pub(crate) fn cache_key() -> Result<crate::cache::Key> {
     if crate::client::test_server().is_some() {
         return Ok([7; 32]);
     }
+    // One made at a time: two first asks at once (the cookie saver and the
+    // start) each made a key, and the files sealed with the one written
+    // first never opened again.
+    static MAKING: Mutex<()> = Mutex::new(());
+    let _making = MAKING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let entry = named(CACHE_KEY)?;
     match patiently(|| entry.get_password()) {
         Ok(hex) => {
@@ -590,8 +634,7 @@ pub(crate) fn cache_key() -> Result<crate::cache::Key> {
     }
     // None yet, or one that isn't a key: what it encrypted can't be read.
     let key = crate::cache::new_key();
-    entry
-        .set_password(&crate::cache::write_key(&key))
+    patiently(|| entry.set_password(&crate::cache::write_key(&key)))
         .map_err(|_| anyhow!("could not save the cache key in the OS credential store"))?;
     Ok(key)
 }
@@ -599,7 +642,9 @@ pub(crate) fn cache_key() -> Result<crate::cache::Key> {
 /// Forgets the linked account, and its saved login, which logging out
 /// ends on Discord.
 pub fn forget() -> Result<()> {
-    if let Ok(token) = load() {
+    // No login (a window pinned to none) matches every account Discord
+    // signed out, which keep none: forgetting it forgets only the link.
+    if let Some(token) = load().ok().filter(|token| !token.is_empty()) {
         for id in ids() {
             if kept(&id)
                 .ok()

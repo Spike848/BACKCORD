@@ -356,15 +356,15 @@ pub(crate) fn decide(
     let author = data["author"]["id"].as_str().unwrap_or_default();
     let guild = data["guild_id"].as_str();
     // Channel Bridge: every bridge this channel is a source of, but a
-    // message its own webhook posted.
-    for bridge in &config.bridges {
-        if !bridge.sources.iter().any(|source| source == channel) {
-            continue;
-        }
-        let own = data["webhook_id"].as_str().is_some_and(|webhook| {
+    // message any bridge's webhook posted: two bridges feeding each other
+    // (A to B, B to A) reposted each other's messages without end.
+    let bridged_here = data["webhook_id"].as_str().is_some_and(|webhook| {
+        config.bridges.iter().any(|bridge| {
             crate::webhook_send::webhook_id(&bridge.webhook).as_deref() == Some(webhook)
-        });
-        if own {
+        })
+    });
+    for bridge in &config.bridges {
+        if bridged_here || !bridge.sources.iter().any(|source| source == channel) {
             continue;
         }
         if let Some(body) = bridged(data) {
@@ -911,9 +911,28 @@ mod tests {
         let mut own = message.clone();
         own["webhook_id"] = json!("123");
         assert!(decide(&config, "1", None, &own, &mut entered, &mut seen).is_empty());
-        let mut elsewhere = message;
+        let mut elsewhere = message.clone();
         elsewhere["channel_id"] = json!("21");
         assert!(decide(&config, "1", None, &elsewhere, &mut entered, &mut seen).is_empty());
+        // Two bridges feeding each other: what the other's webhook posted
+        // isn't posted back.
+        let both = Config {
+            giveaways: None,
+            bridges: vec![
+                Bridge {
+                    sources: vec!["20".into()],
+                    webhook,
+                },
+                Bridge {
+                    sources: vec!["30".into()],
+                    webhook: "https://discord.com/api/webhooks/456/def".to_owned(),
+                },
+            ],
+        };
+        let mut echoed = message;
+        echoed["channel_id"] = json!("20");
+        echoed["webhook_id"] = json!("456");
+        assert!(decide(&both, "1", None, &echoed, &mut entered, &mut seen).is_empty());
     }
 
     #[test]

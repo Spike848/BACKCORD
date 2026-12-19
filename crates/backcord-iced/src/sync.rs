@@ -1250,6 +1250,11 @@ impl App {
         for saved in &state.saved_accounts {
             want(saved.avatar.as_deref());
         }
+        // Those Discord signed out, on the sign-in screen, show their faces
+        // too: only their initials showed.
+        for account in &state.signed_out_accounts {
+            want(account.avatar.as_deref());
+        }
         // The account card's avatar, decoration and nameplate, moving under
         // the pointer.
         let decoration = cosmetics.decoration(state.account_decoration.as_deref());

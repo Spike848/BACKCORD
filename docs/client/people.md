@@ -311,7 +311,13 @@ name under the saved accounts, "Signed out · type your password"
 Clicking it types its email address or phone number, as READY last gave
 it (`token::note_sign_in_name`, kept in the credential store beside its
 login), and puts the keys in the password; the × beside it forgets it.
-Signing in to it again makes it a saved account like any other. It used
+Signing in to it again makes it a saved account like any other. It's kept
+before the login is unlinked, which forgets what the account signs in with
+(the email was gone by the time it was kept). The sign-in reads these lists
+once each, not asking a failing credential store again, which froze the
+window up to a minute with ten accounts. Logging out leaves the key the
+cache's files are sealed with: the windows of their own for other accounts
+seal theirs with it too, and lost them. It used
 to be forgotten with its login, and the sign-in came up empty. Before, "can't connect" stayed
 under the profile and in every conversation until the person signed out
 and in themselves. A build without Matrix lays it out as Discord's: one card

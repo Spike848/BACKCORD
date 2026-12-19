@@ -111,7 +111,12 @@ impl Refusals {
             Some(since) if now.duration_since(since) < UNAUTHORIZED_HOLD => {
                 return Err(Stopped::Unauthorized);
             }
-            Some(_) => inner.1 = None,
+            // One request goes to see, and the rest wait another while:
+            // lifted for all, every request queued went at once, each
+            // refused, each asking twice whether the login was ended, and
+            // Discord counts every refusal against the address. An answer
+            // that isn't a refusal lifts it ([`Self::answered`]).
+            Some(_) => inner.1 = Some(now),
             None => {}
         }
         match inner.0.full(now) {
@@ -127,6 +132,9 @@ impl Refusals {
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
         ) {
             self.lock().0.push(Instant::now());
+        } else if status.is_success() {
+            // The login works: the request that went to see came back.
+            self.lock().1 = None;
         }
     }
 
@@ -573,7 +581,14 @@ mod tests {
             .checked_sub(UNAUTHORIZED_HOLD + Duration::from_secs(1))
             .expect("an instant a minute ago");
         refusals.lock().1 = Some(long_ago);
-        assert_eq!(refusals.check(), Ok(()));
+        assert_eq!(refusals.check(), Ok(()), "one goes to see");
+        assert_eq!(
+            refusals.check(),
+            Err(Stopped::Unauthorized),
+            "the rest wait for its answer"
+        );
+        refusals.answered(StatusCode::OK);
+        assert_eq!(refusals.check(), Ok(()), "lifted once one is answered");
         assert_eq!(refusals.check(), Ok(()), "and stays lifted");
     }
 

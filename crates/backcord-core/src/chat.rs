@@ -9429,18 +9429,21 @@ pub async fn run(
         // A login that couldn't be read (the credential store failing as
         // the system starts) is asked for again a few times, seconds
         // apart, before the start gives up: never read as no login.
+        // Only a credential store that failed is asked again: another error
+        // (Discord's start itself) stays the same, and waiting for it held
+        // every command up some twenty seconds before saying so.
         let mut tries = 0;
         loop {
             match crate::discord_text::Chat::start() {
                 Ok(discord) => break (discord, None),
-                Err(error) if tries < 3 => {
+                Err(error) if tries < 3 && format!("{error:#}").contains("OS credential store") => {
                     tries += 1;
                     tracing::warn!(
                         error = format!("{error:#}"),
                         tries,
                         "Discord couldn't start yet; trying again"
                     );
-                    tokio::time::sleep(std::time::Duration::from_secs(3 * tries)).await;
+                    tokio::time::sleep(std::time::Duration::from_secs(2 * tries)).await;
                 }
                 Err(error) => break (None, Some(discord_failed(&error))),
             }

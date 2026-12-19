@@ -927,7 +927,8 @@ in order.
   channel ids and a Discord webhook. Each message of a source is posted to
   the webhook with its author's name (Discord refuses "discord" in it) and
   avatar, its text and its files' links, and its rich embeds; mentions ping
-  nobody, and the webhook's own posts aren't copied again.
+  nobody, and no bridge's webhook posts are copied again: two bridges
+  feeding each other's channels reposted each other's copies without end.
 - **Giveaway Joiner** (Servers and lists): a bot's message that says
   "giveaway" and not "ended", in the servers chosen (none: all), is told in
   the notice over the conversation and, unless Only tell me is on, entered:

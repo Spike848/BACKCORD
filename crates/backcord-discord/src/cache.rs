@@ -396,7 +396,11 @@ pub(crate) fn keep_auto_deletes(waiting: &[crate::service::AutoDeleteWaiting]) {
         return;
     };
     if waiting.is_empty() {
-        let _ = std::fs::remove_file(&file);
+        // Only a login whose files are read: without its key nothing was
+        // read, and "none" would delete what it kept.
+        if keeps_files() {
+            let _ = std::fs::remove_file(&file);
+        }
         return;
     }
     if let Err(error) = write_sealed(&file, &waiting) {
@@ -424,7 +428,11 @@ pub fn keep_drafts(drafts: &std::collections::HashMap<String, String>) {
         return;
     };
     if drafts.is_empty() {
-        let _ = std::fs::remove_file(&file);
+        // Only a login whose files are read: without its key nothing was
+        // read, and "none" would delete what it kept.
+        if keeps_files() {
+            let _ = std::fs::remove_file(&file);
+        }
         return;
     }
     if let Err(error) = write_sealed(&file, drafts) {
@@ -467,7 +475,11 @@ pub fn keep_private_bookmarks(bookmarks: &[PrivateBookmark]) {
         return;
     };
     if bookmarks.is_empty() {
-        let _ = std::fs::remove_file(&file);
+        // Only a login whose files are read: without its key nothing was
+        // read, and "none" would delete what it kept.
+        if keeps_files() {
+            let _ = std::fs::remove_file(&file);
+        }
         return;
     }
     if let Err(error) = write_sealed(&file, &bookmarks) {
@@ -494,7 +506,11 @@ pub fn keep_secret_chats(chats: &std::collections::HashMap<String, crate::secret
         return;
     };
     if chats.is_empty() {
-        let _ = std::fs::remove_file(&file);
+        // Only a login whose files are read: without its key nothing was
+        // read, and "none" would delete what it kept.
+        if keeps_files() {
+            let _ = std::fs::remove_file(&file);
+        }
         return;
     }
     if let Err(error) = write_sealed(&file, chats) {
@@ -535,7 +551,11 @@ pub fn keep_message_log(log: Option<&impl Serialize>) {
         return;
     };
     let Some(log) = log else {
-        let _ = std::fs::remove_file(&file);
+        // Only a login whose files are read: without its key nothing was
+        // read, and "none" would delete what it kept.
+        if keeps_files() {
+            let _ = std::fs::remove_file(&file);
+        }
         return;
     };
     if let Err(error) = write_sealed(&file, log) {
@@ -560,7 +580,11 @@ pub fn keep_send_trail(trail: Option<&impl Serialize>) {
         return;
     };
     let Some(trail) = trail else {
-        let _ = std::fs::remove_file(&file);
+        // Only a login whose files are read: without its key nothing was
+        // read, and "none" would delete what it kept.
+        if keeps_files() {
+            let _ = std::fs::remove_file(&file);
+        }
         return;
     };
     if let Err(error) = write_sealed(&file, trail) {
@@ -584,7 +608,11 @@ pub fn keep_presence_lab(lab: Option<&impl Serialize>) {
         return;
     };
     let Some(lab) = lab else {
-        let _ = std::fs::remove_file(&file);
+        // Only a login whose files are read: without its key nothing was
+        // read, and "none" would delete what it kept.
+        if keeps_files() {
+            let _ = std::fs::remove_file(&file);
+        }
         return;
     };
     if let Err(error) = write_sealed(&file, lab) {
@@ -629,7 +657,11 @@ pub fn keep_mutual_scanner(kept: Option<&impl Serialize>) {
         return;
     };
     let Some(kept) = kept else {
-        let _ = std::fs::remove_file(&file);
+        // Only a login whose files are read: without its key nothing was
+        // read, and "none" would delete what it kept.
+        if keeps_files() {
+            let _ = std::fs::remove_file(&file);
+        }
         return;
     };
     if let Err(error) = write_sealed(&file, kept) {
@@ -654,7 +686,11 @@ pub fn keep_scheduled_messages(queue: Option<&impl Serialize>) {
         return;
     };
     let Some(queue) = queue else {
-        let _ = std::fs::remove_file(&file);
+        // Only a login whose files are read: without its key nothing was
+        // read, and "none" would delete what it kept.
+        if keeps_files() {
+            let _ = std::fs::remove_file(&file);
+        }
         return;
     };
     if let Err(error) = write_sealed(&file, queue) {
@@ -1416,9 +1452,21 @@ pub(crate) fn load(token: &str, key: Option<Key>) -> Loaded {
 /// are this one's from now on. Only the login's hash at the start of each
 /// is written, in place, since the new one is as long. It writes to disk,
 /// so the async side calls it off its threads.
-pub(crate) fn relogin(token: &str) {
+pub(crate) fn relogin(old: &str, token: &str) {
     let login = hash(token);
-    let Some(earlier) = lock(&LOGIN).replace(login.clone()) else {
+    // Only while the files are still the replaced login's: switched to
+    // another account meanwhile (its files loaded in their place), its
+    // files would be labelled as the refreshed one's and written as them.
+    let _swapping = lock(&SWAPPING);
+    let earlier = {
+        let mut current = lock(&LOGIN);
+        if current.as_deref() != Some(hash(old).as_str()) {
+            tracing::info!("the login refreshed is no longer the one whose files are kept");
+            return;
+        }
+        current.replace(login.clone())
+    };
+    let Some(earlier) = earlier else {
         return;
     };
     let previews = media()
@@ -2422,7 +2470,10 @@ mod tests {
         let bookmark = PrivateBookmark::default();
         keep_private_bookmarks(std::slice::from_ref(&bookmark));
         keep_scheduled_messages(Some(&vec!["later".to_owned()]));
-        relogin("refreshed");
+        // A refresh of a login switched away from meanwhile changes nothing.
+        relogin("other", "refreshed");
+        assert_eq!(current_login(), Some(hash("token")));
+        relogin("token", "refreshed");
         assert_eq!(
             load("refreshed", Some(KEY)).snapshot.servers[0].name,
             "Server"
