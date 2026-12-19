@@ -416,15 +416,23 @@ point in the window (`upscale::gpu::Releaser`) drawing the
 `Release` primitive for it while no upscaled video is drawn. While it's upscaled the core makes its frames no
 larger than they come (`Feed::grow` off), so the picture is grown from
 the frame as it was sent, not from one already stretched. Both menus have
-a Sharpness slider over their rows (Nitidezza, 75% unless moved), one for
-every upscaled video, followed as it's dragged and kept once let go
-(`upscale_sharpness`; `upscale::set_sharpness`).
+a Sharpness slider over their rows (Nitidezza, 75% unless moved, up to
+200%: `upscale::MOST_SHARPNESS`), one for every upscaled video, followed
+as it's dragged and kept once let go (`upscale_sharpness`;
+`upscale::set_sharpness`). Up to 100% it's how far RCAS sharpens (the
+CPU's unsharp mask 1.5 times the detail); past it the GPU adds clarity,
+each pixel's detail against its neighbours out to two pixels pushed up
+to 2.5 times further at 200%, kept within its nearest ring's range widened
+by a quarter so edges stand out without wide halos, and the CPU's mask
+goes to three times. It stopped at 100%, RCAS at its most, and the
+owner found a 720p video upscaled hardly changed.
 
 On the GPU (`upscale::gpu`) the frame is drawn by a wgpu primitive
 through AMD FidelityFX Super Resolution 1.0 (`upscale/fsr.wgsl`): drawn
 larger than it comes, it's uploaded as it is, smoothed by a 3 by 3
 bilateral pass that takes out a compressed frame's blocks and keeps its
-edges, grown to the size drawn by EASU, which follows the local edge, and
+edges (differences within about 7 levels of 255 averaged in; it was 12,
+and took skin, hair and grass's fine detail with the blocks), grown to the size drawn by EASU, which follows the local edge, and
 sharpened by RCAS as it's drawn, cut round at a glowing tile's corners
 and faded with the picture. Drawn at its size or smaller, RCAS alone
 sharpens it. The picture covers exactly the pixels the frame would as an
@@ -526,10 +534,13 @@ it came, the gap following slowly; one more than a gap and a half late, or
 two early, is taken as it came.
 
 Each frame shows at its clock time plus a delay. What frames need is the
-latest any came, over the last ten seconds, after the frame before it by
-the clock, with 3 ms and a quarter of the usual gap, so the next frame is
-there before the pictures towards it start; ten seconds, so a network that
-stalls every few seconds finds the delay still there. The delay moves
+latest any came, over the last minute (`smooth::REMEMBERED`), after the
+frame before it by the clock, with 3 ms and a quarter of the usual gap, so
+the next frame is there before the pictures towards it start; a minute, so
+a network that stalls every half a minute finds the delay still there. It
+was ten seconds: a camera whose frames came up to 350 ms late every 20 to
+30 s had the delay come down between, and each next stall held the video
+10 to 22 times in ten seconds (`starved` in the log). The delay moves
 towards that evenly, never by a jump: up by a tenth of the time going by
 (the video plays a tenth slower meanwhile), down by a fiftieth. While no
 later frame has come the newest is held, the delay growing by the time
@@ -638,7 +649,8 @@ frame: a 3.5 ms picture came out at 19 to 20 ms at 160 Hz, every size was
 refused, and AI Smoothness never made a picture (the owner's log of 16
 December 2026). Past 6 ms (`smooth::gpu::BUDGET`; with several
 sources smoothed, less, so all of them take at most three quarters of
-each second, `smooth::gpu::budget`), or past 256 MB of the GPU's
+each second; never more than half of one of the screen's frames,
+`smooth::gpu::budget_on`, 3.1 ms at 160 Hz), or past 256 MB of the GPU's
 memory (`MOST_BYTES`), the network works twice as coarse, then four
 times..., up to a sixteenth of the model's scale
 (`smooth::gpu::choose_scale`, `rife::MOST_SCALE`), the first within;
@@ -650,7 +662,15 @@ rate); 1179×661 costs 6.3 ms at full scale and 3.1 ms at half. A size
 made coarser than its own is timed at its own again 30 s later, twice as
 long after each time it's still over. A size
 no larger than one timed within the budget at a scale isn't timed there
-again. The log says each size's scale and cost. Its passes are built the
+again, nor one no smaller than one timed over it, which costs no less:
+a camera filming larger and smaller as its network allows came at
+720×1280, 696×1240, 606×1080 and 626×1114 within a minute in full
+screen, each timed on the GPU beside the window's frames, a jerk each.
+The half frame: a picture is made on the same GPU queue as the window's
+frame, before it; at 5.8 ms a picture on a 160 Hz screen (6.25 ms a
+frame) the window's frame missed the screen's and the video jerked, in
+full screen most, where cameras come largest (the owner's log of 19
+December 2026). The log says each size's scale and cost. Its passes are built the
 first time a source is smoothed, on a thread of their own, the nearer
 frame showing on each tick meanwhile; an error the GPU reports in them,
 or passes that couldn't be built, lets them go with every source's

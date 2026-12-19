@@ -23,10 +23,12 @@ fn upscale_sharpness_is_followed_and_remembered() {
         "a drag's steps aren't saved"
     );
     let _ = crate::call::update(&mut app, Event::Sharpness(140, true));
+    assert_eq!(stored().upscale_sharpness, Some(140), "past 100%: clarity");
+    let _ = crate::call::update(&mut app, Event::Sharpness(250, true));
     assert_eq!(
         stored().upscale_sharpness,
-        Some(100),
-        "no further than 100%"
+        Some(200),
+        "no further than 200%"
     );
     let _ = crate::call::update(&mut app, Event::Sharpness(40, true));
     assert_eq!(stored().upscale_sharpness, Some(40));

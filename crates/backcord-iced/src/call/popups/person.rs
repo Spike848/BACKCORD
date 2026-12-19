@@ -66,7 +66,7 @@ pub(in crate::call) fn person_pitch(app: &mut App, value: u32, done: bool) {
 /// Upscale's Sharpness from a menu's slider, in percent: every upscaled
 /// picture follows it as it's dragged; the drag's last is kept.
 pub(in crate::call) fn sharpness(app: &mut App, value: u32, done: bool) {
-    let value = value.min(100) as u8;
+    let value = value.min(u32::from(crate::upscale::MOST_SHARPNESS)) as u8;
     if let Some(volumes) = app.win.menu.as_mut().and_then(|menu| menu.volumes.as_mut()) {
         volumes.sharpness = Some(u32::from(value));
     }
@@ -708,7 +708,7 @@ pub fn volumes_view<'a>(ctx: crate::ctx::Ctx<'a>, volumes: &'a Volumes) -> Eleme
             controls::slider(
                 backcord_iced_kit::i18n::tr("Sharpness"),
                 sharpness,
-                100,
+                u32::from(crate::upscale::MOST_SHARPNESS),
                 |value| Message::Call(Event::Sharpness(value, false)),
             )
             .step(1)

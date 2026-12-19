@@ -13,7 +13,8 @@ struct U {
     picture: vec4<f32>,
     // The tile its corners are cut round at, in the window's pixels.
     tile: vec4<f32>,
-    // The corners' radius, the opacity, RCAS's sharpness (0 to 1), and 1
+    // The corners' radius, the opacity, the sharpness (0 to 2: RCAS's to 1,
+    // clarity past it), and 1
     // while `present` reads EASU's picture, 0 while it reads the frame.
     misc: vec4<f32>,
     // EASU's target's size.
@@ -46,8 +47,10 @@ fn luma(c: vec3<f32>) -> f32 {
 // pixel (a block's step, mosquito noise) are averaged in; those far from it
 // (a real edge) aren't.
 
-// 1 / (2 sigma^2), sigma about 12 of 255 levels per channel.
-const DEBLOCK_RANGE: f32 = 110.0;
+// 1 / (2 sigma^2), sigma about 7 of 255 levels per channel: blocks' steps
+// and mosquito noise are that faint; at 12 skin, hair and grass were
+// averaged away too, and the picture grown looked no sharper than before.
+const DEBLOCK_RANGE: f32 = 330.0;
 
 @fragment
 fn deblock(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
@@ -247,8 +250,25 @@ fn present(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let hit_min = min(mn4, e) / max(4.0 * mx4, vec3<f32>(1.0 / 1024.0));
     let hit_max = (1.0 - max(mx4, e)) / min(4.0 * mn4 - 4.0, vec3<f32>(-1.0 / 1024.0));
     let lobes = max(-hit_min, hit_max);
-    let lobe = max(-RCAS_LIMIT, min(max(max(lobes.r, lobes.g), lobes.b), 0.0)) * u.misc.z * nz;
-    let rgb = clamp((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0), vec3<f32>(0.0), vec3<f32>(1.0));
+    let lobe = max(-RCAS_LIMIT, min(max(max(lobes.r, lobes.g), lobes.b), 0.0)) * min(u.misc.z, 1.0) * nz;
+    var rgb = clamp((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0), vec3<f32>(0.0), vec3<f32>(1.0));
+    // Past 100%, clarity: each pixel's detail against its neighbours out to
+    // two pixels (the ring and the four corners two out) pushed further, up
+    // to twice and a half at 200%, kept within the nearest ring's range
+    // widened by a quarter of it, so edges stand out without wide halos.
+    let clarity = max(u.misc.z - 1.0, 0.0);
+    if (clarity > 0.0) {
+        let t2 = texel * 2.0;
+        let c1 = textureSampleLevel(picture_t, smooth_s, uv + vec2<f32>(-t2.x, -t2.y), 0.0).rgb;
+        let c2 = textureSampleLevel(picture_t, smooth_s, uv + vec2<f32>(t2.x, -t2.y), 0.0).rgb;
+        let c3 = textureSampleLevel(picture_t, smooth_s, uv + vec2<f32>(-t2.x, t2.y), 0.0).rgb;
+        let c4 = textureSampleLevel(picture_t, smooth_s, uv + vec2<f32>(t2.x, t2.y), 0.0).rgb;
+        let around = (b + d + f + h + c1 + c2 + c3 + c4) * 0.125;
+        let lo = min(mn4, e);
+        let hi = max(mx4, e);
+        let wide = (hi - lo) * 0.25;
+        rgb = clamp(rgb + (e - around) * (2.5 * clarity), max(lo - wide, vec3<f32>(0.0)), min(hi + wide, vec3<f32>(1.0)));
+    }
     // The tile's round corners.
     let half_size = u.tile.zw * 0.5;
     let centre = u.tile.xy + half_size;

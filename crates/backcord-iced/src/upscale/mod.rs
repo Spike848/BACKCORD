@@ -104,17 +104,24 @@ pub const DEFAULT_SHARPNESS: u8 = 75;
 
 static SHARPNESS: AtomicU8 = AtomicU8::new(DEFAULT_SHARPNESS);
 
-/// How strongly Upscale sharpens, in percent of its most (0 to 100);
+/// The Sharpness slider's most, in percent: past 100, FSR's sharpening
+/// at its most is no longer all; the GPU adds clarity (each pixel's detail
+/// against its neighbours two pixels out, pushed further), the CPU's
+/// unsharp mask goes up to twice as far. At 100 the picture changed too
+/// little to see on a 720p video.
+pub const MOST_SHARPNESS: u8 = 200;
+
+/// How strongly Upscale sharpens, in percent (0 to [`MOST_SHARPNESS`]);
 /// every upscaled picture follows it from its next frame drawn.
 pub fn set_sharpness(percent: u8) {
-    SHARPNESS.store(percent.min(100), Ordering::Relaxed);
+    SHARPNESS.store(percent.min(MOST_SHARPNESS), Ordering::Relaxed);
 }
 
 pub fn sharpness() -> u8 {
     SHARPNESS.load(Ordering::Relaxed)
 }
 
-/// How strongly to sharpen, 0 to 1.
+/// How strongly to sharpen, 0 to 2: past 1, clarity too.
 fn amount() -> f32 {
     f32::from(sharpness()) / 100.0
 }
@@ -349,8 +356,8 @@ fn lanczos(pixels: &[u8], size: (u32, u32), to: (u32, u32), bgra: bool) -> Vec<u
 fn sharpen(pixels: &[u8], size: (u32, u32), amount: f32, out: &mut [u8], bgra: bool) {
     let (width, height) = (size.0 as usize, size.1 as usize);
     let stride = width * 4;
-    // In 144ths: 1.5 at the most, over the 9 pixels' sum.
-    let strength = (amount.clamp(0.0, 1.0) * 24.0).round() as i32;
+    // In 144ths: 1.5 at 100%, 3 at the most, over the 9 pixels' sum.
+    let strength = (amount.clamp(0.0, 2.0) * 24.0).round() as i32;
     in_bands(out, stride, |first, rows| {
         for (offset, row) in rows.chunks_exact_mut(stride).enumerate() {
             let y = first + offset;
