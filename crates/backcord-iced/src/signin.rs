@@ -181,6 +181,8 @@ pub enum Event {
     Token(String),
     LinkToken,
     OpenCaptcha,
+    /// Copies the captcha page's address, for a browser that didn't open.
+    CopyCaptcha,
     /// Matrix's verify banner.
     Recovery(String),
     Recover,
@@ -252,6 +254,7 @@ impl std::fmt::Debug for Event {
             Event::Token(_) => "Token(..)",
             Event::LinkToken => "LinkToken",
             Event::OpenCaptcha => "OpenCaptcha",
+            Event::CopyCaptcha => "CopyCaptcha",
             Event::Recovery(_) => "Recovery(..)",
             Event::Recover => "Recover",
             Event::RefreshTrust => "RefreshTrust",
@@ -444,6 +447,19 @@ impl SignIn {
             Event::OpenCaptcha => {
                 cx.dispatch(Action::OpenDiscordCaptcha);
                 return Task::none();
+            }
+            // Where no window or browser opened (a default browser that
+            // isn't set, a policy that blocks it), the address goes into
+            // one by hand: the page is served on this PC until it's solved.
+            Event::CopyCaptcha => {
+                let state = cx.state();
+                let page = match (&state.discord_link, &state.discord_qr) {
+                    (Some(DiscordLink::Captcha(page)), _) | (_, Some(QrLink::Captcha(page))) => {
+                        page.clone()
+                    }
+                    _ => return Task::none(),
+                };
+                return iced::clipboard::write(page);
             }
             Event::Recovery(text) => self.recovery = text,
             Event::Recover => {
@@ -1859,16 +1875,34 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             .size(14)
             .color(theme.secondary)
             .width(Length::Fill),
-            container(action(
-                theme,
-                backcord_iced_kit::i18n::tr("Open it again"),
-                Kind::Plain,
-                Some(Message::SignIn(Event::OpenCaptcha)),
-            ))
+            container(
+                row![
+                    action(
+                        theme,
+                        backcord_iced_kit::i18n::tr("Open it again"),
+                        Kind::Plain,
+                        Some(Message::SignIn(Event::OpenCaptcha)),
+                    ),
+                    action(
+                        theme,
+                        backcord_iced_kit::i18n::tr("Copy its address"),
+                        Kind::Plain,
+                        Some(Message::SignIn(Event::CopyCaptcha)),
+                    ),
+                ]
+                .spacing(8)
+                .wrap()
+            )
             .padding(Padding {
                 top: 8.0,
                 ..Padding::ZERO
             }),
+            text(backcord_iced_kit::i18n::tr(
+                "Nothing opened? Copy its address and paste it into your browser."
+            ))
+            .size(14)
+            .color(theme.muted)
+            .width(Length::Fill),
         ]
         .spacing(8)
         .into(),
@@ -1897,12 +1931,19 @@ fn qr_panel<'a>(ctx: crate::ctx::Ctx<'a>, qr: &'a QrLink) -> Element<'a, Message
                 ),
                 action(
                     theme,
+                    backcord_iced_kit::i18n::tr("Copy its address"),
+                    Kind::Plain,
+                    Some(Message::SignIn(Event::CopyCaptcha)),
+                ),
+                action(
+                    theme,
                     backcord_iced_kit::i18n::tr("Start over"),
                     Kind::Plain,
                     Some(Message::SignIn(Event::NewCode)),
                 ),
             ]
-            .spacing(8),
+            .spacing(8)
+            .wrap(),
         ]
         .spacing(8)
         .into();

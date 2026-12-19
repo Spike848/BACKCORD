@@ -685,3 +685,42 @@ fn a_password_to_change_is_asked_for_once_signed_in() {
         Some(crate::application::REQUIRED_PASSWORD)
     );
 }
+
+/// A login location confirmed by opening the email's link on the phone, or
+/// in a browser, needs no link pasted: "Log In again" on its screen signs in
+/// again with the login and password, and Discord's next word (a new
+/// location again, with why) replaces the screen.
+#[test]
+#[cfg(feature = "discord")]
+fn a_location_confirmed_elsewhere_signs_in_again_from_its_screen() {
+    let mut app = linking();
+    app.linking(Progress::Location {
+        login: "alice@example.com".into(),
+        password: Secret::new("hunter22"),
+        phone: None,
+        error: None,
+        sent: false,
+    });
+    assert!(matches!(
+        app.dispatch(Action::LinkDiscordPassword {
+            login: "alice@example.com".into(),
+            password: "hunter22".into(),
+        })
+        .as_slice(),
+        [Effect::LinkDiscordPassword { login, password, undelete: false }]
+            if login == "alice@example.com" && password == "hunter22"
+    ));
+    assert_eq!(app.state.discord_link, Some(DiscordLink::Checking));
+    app.linking(Progress::Location {
+        login: "alice@example.com".into(),
+        password: Secret::new("hunter22"),
+        phone: None,
+        error: Some(crate::discord_link::LOCATION_AGAIN.into()),
+        sent: false,
+    });
+    assert!(matches!(
+        &app.state.discord_link,
+        Some(DiscordLink::Location { error: Some(error), .. })
+            if error == crate::discord_link::LOCATION_AGAIN
+    ));
+}

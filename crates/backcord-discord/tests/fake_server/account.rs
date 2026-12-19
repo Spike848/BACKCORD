@@ -633,9 +633,12 @@ async fn links_by_qr_code() {
         Some(&remote_auth::Stopped::Cancelled)
     );
 
-    // Exercise a normal gateway close after phone approval. A valid ticket
-    // can still answer two successive challenges, each with its own data.
+    // Discord asks for a captcha after phone approval (the gateway closing
+    // normally), and spends the ticket as it asks: each solution goes with a
+    // new code's ticket, scanned and confirmed again, and a second challenge
+    // with its own data does the same.
     post_control(server, "/_control/qr-captcha?twice", "");
+    let traded_before = qr_exchanges(server).len();
     let (steps, mut shown) = tokio::sync::mpsc::unbounded_channel();
     let linking = tokio::spawn(remote_auth::link(move |step| {
         let _ = steps.send(step);
@@ -664,9 +667,26 @@ async fn links_by_qr_code() {
         assert!(html.contains(rqdata));
         let answer = browser.post(&page).body(solution).send().await.unwrap();
         assert_eq!(answer.status(), reqwest::StatusCode::NO_CONTENT);
+        rescan(server, &mut shown).await;
     }
     let login = timeout(WAIT, linking).await.unwrap().unwrap().unwrap();
     assert_eq!(login, client::TEST_TOKEN);
+    // Each ticket went once, as the login page sends it, the first without
+    // a captcha and each after with the solution before it.
+    let traded = qr_exchanges(server).split_off(traded_before);
+    let captchas: Vec<_> = traded
+        .iter()
+        .map(|trade| trade["captcha"].as_str())
+        .collect();
+    assert_eq!(captchas, [None, Some("solved"), Some("second-solution")]);
+    let tickets: std::collections::HashSet<_> =
+        traded.iter().map(|trade| trade["ticket"].clone()).collect();
+    assert_eq!(tickets.len(), traded.len(), "a ticket went twice");
+    for trade in &traded {
+        assert_eq!(trade["origin"], "https://discord.com", "{trade}");
+        assert_eq!(trade["referer"], "https://discord.com/login", "{trade}");
+        assert!(trade["fingerprint"].is_string(), "{trade}");
+    }
 
     // BACKCORD sent back the device cookie the API set, once it had it: the API
     // set it once, or twice if the first requests went together.
@@ -705,6 +725,7 @@ async fn reports_a_rejected_qr_ticket_after_two_captchas() {
             .unwrap()
             .status();
         assert_eq!(status, reqwest::StatusCode::NO_CONTENT);
+        rescan(server, &mut shown).await;
     }
     let error = timeout(WAIT, linking).await.unwrap().unwrap().unwrap_err();
     assert_eq!(backcord_discord::api::code(&error), Some(20042));
@@ -781,6 +802,23 @@ async fn refreshes_the_login_and_signs_out() {
 }
 
 /// What linking showed next.
+/// After a captcha, the new code that takes its solution: shown, scanned
+/// and confirmed on the phone again.
+async fn rescan(server: &str, shown: &mut tokio::sync::mpsc::UnboundedReceiver<Step>) {
+    assert!(
+        matches!(next_step(shown).await, Step::Code(_)),
+        "no new code after the captcha"
+    );
+    post_control(server, "/_control/qr-scan", "");
+    assert!(matches!(next_step(shown).await, Step::Scanned { .. }));
+    post_control(server, "/_control/qr-confirm", "");
+}
+
+/// Each QR ticket the fake was sent, with the headers it came with.
+fn qr_exchanges(server: &str) -> Vec<serde_json::Value> {
+    serde_json::from_str(&self::control(server, "GET", "/_control/qr-exchanges", "")).unwrap()
+}
+
 async fn next_step(shown: &mut tokio::sync::mpsc::UnboundedReceiver<Step>) -> Step {
     timeout(WAIT, shown.recv())
         .await

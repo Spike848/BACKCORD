@@ -2,7 +2,7 @@
 
 | Area | Works on Linux | Open |
 | --- | --- | --- |
-| [Linking](#account-linking) | QR code from Settings, or the sign-in of a build without Matrix; unlinking; Discord's captcha, in the browser | Verify the reported two-captcha ticket rejection against real Discord |
+| [Linking](#account-linking) | QR code from Settings, or the sign-in of a build without Matrix; unlinking; Discord's captcha, in the browser | Verify against real Discord that a solved captcha goes with the next QR code's ticket |
 | [Sign-in and account recovery](#sign-in-and-account-recovery) | A login from a new location confirmed with the email's link or the phone's code; Forgot your password and the one-time login link; taking back an account whose email was changed; a report's review link; a suspended account's violations and review request; a password reset for an account with two-factor authentication (authenticator, texted or backup code); email links handed to BACKCORD | A check against real Discord; a passkey or security key for the reset's two-factor step |
 | [Voice](voice.md) | Server voice channels, [a card of who is in one](voice.md#who-is-in-a-voice-channel), [how long each one's call has gone on](voice.md#how-long-a-channels-call-has-gone-on), [its status, and setting it](voice.md#a-voice-channels-status), mute, deafen, per-person volume, [moving people to another channel](servers.md#someones-menu-in-a-voice-channel) from their menu or [by dragging them](servers.md#dragging-someone-to-another-voice-channel), voice gate with its sensitivity, [push-to-talk](voice.md#push-to-talk) and [keybinds](../keybinds.md) for mute, deafen and the input mode, [DeepFilterNet noise suppression](voice.md#microphone) and its strength, [camera video](voice.md#camera-video), [the soundboard](voice.md#soundboard), [stages](voice.md#stages) with their topic, audience, raised hands and speakers | A check of Windows audio, cameras and keybinds on real Windows, and of keybinds on real Wayland desktops |
 | [DM calls](voice.md#dm-calls) | Starting, ringing, answering and declining DM and group DM calls, with cameras | A check by hand through real Discord |
@@ -477,10 +477,31 @@ answer is a phase of `DiscordLink`; the person answers with
   step with "Your login session expired. Log in again.", the form back.
 - **One fingerprint.** The sign-in's requests (`/auth/login`, the two-factor
   step, `authorize-ip`, the phone's code, Forgot, the reset, one-time login)
-  carry one `X-Fingerprint` from `/experiments`, kept 30 minutes and dropped
-  once signed in (`Api::sign_in`, `Api::signed_in`), as Discord's client
-  keeps one for the session. Requests that may carry a solved captcha go once
-  (`json_once`): a 429 isn't sent again with a captcha already used.
+  carry one `X-Fingerprint` from `/experiments`, kept a day and dropped
+  once signed in (`Api::sign_in`, `Api::signed_in`), as Discord's web
+  client keeps its own until it signs in: the email that confirms a new
+  location may be opened long after, and the sign-in that goes again keeps
+  the fingerprint it began with. `/experiments` is asked twice, a second
+  apart, before a sign-in goes without one (the first request on a phone
+  hotspot often fails). Requests that may carry a solved captcha go once
+  (`json_once`): a 429 isn't sent again with a captcha already used, and
+  the sign-in says how long Discord holds it back, in minutes once it's
+  long, with the QR code as the way that doesn't wait
+  (`discord_link::slowed`). A captcha Discord asks for that isn't an
+  hCaptcha BACKCORD can show sends the person to the QR code too
+  (`CAPTCHA_UNSHOWN`).
+- **The login's check.** A login Discord just gave a sign-in (a password's,
+  a two-factor code's, a passkey's, a reset's, a one-time link's, a new
+  account's) is checked with `GET /users/@me` and links unless Discord
+  refuses it with a 401 (`discord_link::with_login`): a check that can't
+  reach Discord, or a 5xx or 429, links it anyway rather than throwing away a
+  sign-in that took a captcha, an email and a code. A pasted token or a saved
+  account's login is linked only once Discord takes it. The web page read for
+  the build number waits at most 10 s. When the OS credential store won't
+  keep the login (Windows' Credential Manager turned off by a policy, a
+  profile that can't save credentials), it's linked for as long as BACKCORD
+  runs (`token::store_signed_in`), and the next start asks for a sign-in
+  again.
 - **Password to change.** A sign-in that answers `required_actions` with
   `update_password` (a password found in a breach) signs in, and the banner
   asks for a new password with Change Password, until it's changed
@@ -496,7 +517,20 @@ answer is a phase of `DiscordLink`; the person answers with
   link to `discord.com/authorize-ip#token=...`. BACKCORD has no window for it,
   so the person pastes the link (or the bare token), and
   `POST /auth/authorize-ip` takes the token; the sign-in then goes again with
-  the login and password the phase held in memory. A phone number gets code
+  the login and password the phase held in memory. The email's button goes
+  through Discord's click tracker (`click.discord.com/ls/click?upn=...`),
+  whose address carries no token: BACKCORD asks the tracker where it leads,
+  following its redirects without opening Discord's page, and reads the
+  token there (`Api::email_link`; the same for any link pasted on "I have a
+  link from Discord's email"). A link opened on the phone or in a browser
+  first confirmed the location on Discord's own page and spent its token:
+  when `authorize-ip` refuses a pasted link, the sign-in goes again anyway,
+  and gets in if the location was confirmed; asked again, the screen says the
+  link works once and to use the newest email or the QR code
+  (`LOCATION_OPENED`). "Opened the link on your phone or in a browser? Log
+  In again" signs in again without pasting anything. Asked again right after
+  a confirmation that worked, it says the network's address changed, as it
+  can on a phone hotspot (`LOCATION_AGAIN`). A phone number gets code
   70007 and a texted code instead: `POST /phone-verifications/verify` trades
   it for the token (`POST /phone-verifications/resend` texts it again).
 - **Forgot your password.** `POST /auth/forgot` answers `one_time_login` for an
@@ -591,7 +625,11 @@ one attempt. The `rsa` crate carries the Marvin timing advisory
 decrypts three messages from Discord per attempt. Linking connects Discord at
 once, without restarting: voice reaches it through a slot the chat backend
 fills. When Discord can't start then, or as BACKCORD starts, such as when the
-credential store can't be read, BACKCORD says why. What waits on Discord, such as
+credential store can't be read, BACKCORD says why, and when it tries again:
+with a login kept, the chat backend starts again by itself, 2 s later, then
+twice as long after each failure in a row up to a minute, as it does when its
+actor panics (see [Sign-in](../client/people.md#sign-in)). The sign-in opens
+only without a login, or for one Discord refused. What waits on Discord, such as
 a friend request, the custom status or a profile, fails with that reason
 rather than waiting, as it does when the chat backend stops.
 
@@ -604,13 +642,26 @@ handling](https://docs.discord.food/topics/captcha-handling)): a 400 with
 and opens it in the browser; the dialog says so and can open it again. The page
 loads hCaptcha's `api.js` with `host=discord.com`, as hCaptcha's mobile SDKs
 name the host they stand for, sets the rqdata, and posts the solution back.
-BACKCORD trades the ticket again with `X-Captcha-Key`, `X-Captcha-Rqtoken` and
-`X-Captcha-Session-Id`. While a challenge is open, BACKCORD sends heartbeats if
-the gateway is still connected. It shows up to three challenges per attempt. The
-listener lives only while the page waits, so nothing stays loaded afterwards.
-It serves browser requests independently so an idle connection can't delay the
-challenge. If Discord rejects the ticket with code 20042, BACKCORD asks you to
-start again with a new QR code. [Joining by invite](servers.md#joining-by-invite)
+Discord spends the ticket as it asks for the captcha: the same ticket traded
+again with the solution comes back 404, code 20042 ("Invalid remote
+authentication ticket"), as other clients found once their captcha was solved
+(yapfast#281, RustCord#330, DiscordPhoenixPatcher#21; the docs say nothing of
+the ticket's life). So BACKCORD never trades a ticket twice: once the challenge
+is solved it closes that code and shows a new one, and the person scans and
+confirms again; the new ticket goes with `X-Captcha-Key`, `X-Captcha-Rqtoken`
+and `X-Captcha-Session-Id`, which Discord checks before the ticket. A solution
+is sent only while hCaptcha takes it (two minutes after it's made, 110 s with
+a margin, `SOLUTION_KEPT`); one older goes without, and Discord asks again.
+It shows up to three challenges per attempt, each with one more scan. The
+trade goes as the login page sends it: with the sign-in's `X-Fingerprint`,
+`Origin: https://discord.com` and `Referer: https://discord.com/login`, from
+one client for the whole link, whose connection is already open. The listener
+lives only while the page waits, so nothing stays loaded afterwards. It serves
+browser requests independently so an idle connection can't delay the
+challenge. If Discord still rejects a ticket with code 20042, a new code shows
+at once. The fake server spends a ticket answered with a captcha as Discord
+does, and `links_by_qr_code` checks that each ticket goes once, the solution
+with the next, and the headers (`GET /_control/qr-exchanges`). [Joining by invite](servers.md#joining-by-invite)
 shows Discord's captchas the same way.
 
 Store the Discord token in the OS credential store, next to the Matrix session.

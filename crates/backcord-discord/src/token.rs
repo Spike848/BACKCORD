@@ -478,6 +478,7 @@ fn unlink() -> Result<()> {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         return Ok(());
     }
+    *linked_here() = None;
     if crate::client::test_server().is_some() {
         *test_link()
             .lock()
@@ -525,6 +526,39 @@ impl std::fmt::Display for NotLinked {
 
 impl std::error::Error for NotLinked {}
 
+/// The login this BACKCORD signed in with when the OS credential store
+/// wouldn't keep it ([`store_signed_in`]): it's the linked one while
+/// BACKCORD runs, so the person gets in, and the next start asks for a
+/// sign-in again.
+static LINKED_HERE: Mutex<Option<String>> = Mutex::new(None);
+
+fn linked_here() -> std::sync::MutexGuard<'static, Option<String>> {
+    LINKED_HERE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Links the login a sign-in just got: [`store`], or, when the OS
+/// credential store won't keep it (Windows' Credential Manager turned off
+/// by a policy, a profile that can't save credentials, a store that keeps
+/// failing), for as long as BACKCORD runs, so a sign-in Discord accepted
+/// never leaves the person on the sign-in screen. Whether it was saved for
+/// the next start.
+pub fn store_signed_in(token: &str) -> Result<bool> {
+    let token = clean(token)?;
+    match store(&token) {
+        Ok(()) => Ok(true),
+        Err(error) => {
+            tracing::error!(
+                %error,
+                "the OS credential store didn't keep the login; it lasts while BACKCORD runs"
+            );
+            *linked_here() = Some(token);
+            Ok(false)
+        }
+    }
+}
+
 pub fn store(token: &str) -> Result<()> {
     let token = clean(token)?;
     if pinned() {
@@ -541,7 +575,10 @@ pub fn store(token: &str) -> Result<()> {
     }
     let entry = entry()?;
     patiently(|| entry.set_password(&token))
-        .map_err(|_| anyhow!("could not save the token in the OS credential store"))
+        .map_err(|_| anyhow!("could not save the token in the OS credential store"))?;
+    // Saved: the store has the linked login again.
+    *linked_here() = None;
+    Ok(())
 }
 
 /// Discord refreshed the login from `old` to `new`: the linked login
@@ -550,6 +587,13 @@ pub fn store(token: &str) -> Result<()> {
 /// later with a login Discord had replaced.
 pub fn refreshed(old: &str, new: &str) -> Result<()> {
     let _list = LIST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    // A login only this run holds takes the new one too.
+    {
+        let mut here = linked_here();
+        if here.as_deref() == Some(old) {
+            *here = Some(new.to_owned());
+        }
+    }
     // The linked login takes it only while it's still the one replaced:
     // switched to another account meanwhile (the save tried again seconds
     // later), it would put the account switched from back in its place.
@@ -589,6 +633,11 @@ pub fn load() -> Result<String> {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
             .ok_or_else(|| NotLinked.into());
+    }
+    // This run's sign-in, which the credential store wouldn't keep, comes
+    // before the login an earlier one left there.
+    if let Some(token) = linked_here().clone() {
+        return Ok(token);
     }
     let linked = entry()?;
     match patiently(|| linked.get_password()) {
@@ -736,6 +785,16 @@ mod tests {
         // One already listed moves to the front, and none is dropped.
         assert!(put_first(&mut list, "3", None).is_empty());
         assert_eq!(list[0], "3");
+    }
+
+    /// A sign-in the credential store wouldn't keep is still the linked
+    /// login while BACKCORD runs, ahead of whatever an earlier one left
+    /// there.
+    #[test]
+    fn a_login_the_credential_store_would_not_keep_is_linked_while_backcord_runs() {
+        *super::linked_here() = Some("this-run".into());
+        assert_eq!(super::load().unwrap(), "this-run");
+        *super::linked_here() = None;
     }
 
     #[test]

@@ -45,19 +45,33 @@ pub(super) fn panel<'a>(cx: Ctx<'a>) -> Option<Element<'a, Message>> {
         DiscordLink::Location {
             phone, error, sent, ..
         } => Some(match phone {
-            None => entry(
-                cx,
-                Entry {
-                    title: "Verify Login Location",
-                    body: "It looks like you're logging in from a new location. We sent you an email with a link to verify it: copy the link from the email and paste it here.",
-                    text: Some(("https://discord.com/authorize-ip#token=...", "Login link")),
-                    password: false,
-                    button: "Verify",
-                    error: error.as_deref(),
-                    sent: false,
-                    resend: false,
-                },
-            ),
+            // The email may be opened on the phone, whose browser confirms
+            // the location on Discord's own page and spends the link: the
+            // sign-in then only needs to go again, as Discord's does.
+            None => column![
+                entry(
+                    cx,
+                    Entry {
+                        title: "Verify Login Location",
+                        body: "It looks like you're logging in from a new location. We sent you an email with a link to verify it: copy the link from the email and paste it here.",
+                        text: Some(("https://discord.com/authorize-ip#token=...", "Login link")),
+                        password: false,
+                        button: "Verify",
+                        error: error.as_deref(),
+                        sent: false,
+                        resend: false,
+                    },
+                ),
+                link(
+                    cx.look.theme,
+                    backcord_iced_kit::i18n::tr(
+                        "Opened the link on your phone or in a browser? Log In again"
+                    ),
+                    Some(Message::SignIn(Event::DiscordLogin)),
+                ),
+            ]
+            .spacing(12)
+            .into(),
             Some(_) => entry(
                 cx,
                 Entry {

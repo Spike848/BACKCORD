@@ -11032,3 +11032,12 @@ Pick an option that shows after your name instead of "is typing...".	Scegli un'o
 
 Wave (animation)	Onda
 Signed out · type your password	Disconnesso · scrivi la password
+Discord is holding back sign-ins from this network for a moment. Try again in {} s, or log in with the QR code.	Discord sta trattenendo gli accessi da questa rete per un momento. Riprova tra {} s, oppure accedi con il codice QR.
+Discord is holding back sign-ins from this network. Try again in {} min, or log in with the QR code.	Discord sta trattenendo gli accessi da questa rete. Riprova tra {} min, oppure accedi con il codice QR.
+Discord asked for a check BACKCORD can't show for this sign-in. Log in with the QR code, using Discord's app on your phone.	Discord ha chiesto una verifica che BACKCORD non può mostrare per questo accesso. Accedi con il codice QR, usando l'app di Discord sul telefono.
+Discord asked to confirm this location again: your network's address changed, as it can on a phone hotspot. Use the link in Discord's newest email, or log in with the QR code.	Discord ha chiesto di nuovo di confermare questa posizione: l'indirizzo della tua rete è cambiato, come può succedere con l'hotspot del telefono. Usa il link nell'email più recente di Discord, oppure accedi con il codice QR.
+Discord didn't take that link. Each link works once: if it was opened on another device, use the link in Discord's newest email, or log in with the QR code.	Discord non ha accettato quel link. Ogni link funziona una volta sola: se è stato aperto su un altro dispositivo, usa il link nell'email più recente di Discord, oppure accedi con il codice QR.
+Discord ended this login as soon as it gave it. Log in again.	Discord ha chiuso questo accesso appena lo ha concesso. Accedi di nuovo.
+Opened the link on your phone or in a browser? Log In again	Hai aperto il link sul telefono o in un browser? Accedi di nuovo
+Copy its address	Copia il suo indirizzo
+Nothing opened? Copy its address and paste it into your browser.	Non si è aperto niente? Copia il suo indirizzo e incollalo nel browser.

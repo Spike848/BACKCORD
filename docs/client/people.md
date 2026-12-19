@@ -301,7 +301,20 @@ account stays signed in. A credential store that fails for a moment (as
 the system starts) is asked again for about two seconds, and the start
 tries three more times, seconds apart, before saying why it can't connect:
 a login that couldn't be read never opens the sign-in as if there were
-none. When Discord refreshes the login (READY's `auth_token`), the saved
+none. Nor does anything else while a login is kept: the backend
+(`backend.rs`, `keep_running`) starts its chat actor again, restoring the
+saved login, when the actor panics (its message logged) or Discord
+couldn't start with the login (`Ended::Failed`), 2 s after the first
+failure, twice as long after each in a row, at most a minute, the count
+starting over once a run lasted two minutes. The window says why and
+when it tries again (`Event::Restarting`) in place of "La connessione è
+stata interrotta…", which asked to sign in again for nothing; signed in,
+the account stays, and what waited on the actor that stopped ends as when
+it stops. Only no login at all (or none any more after such a restart,
+which signs out saying so) and a login Discord refused open the sign-in.
+The voice worker failing to start no longer ends the backend: chat goes
+on, a call asked for tries to start it again, and says why when it can't
+(`chat::VOICE_DOWN`). When Discord refreshes the login (READY's `auth_token`), the saved
 accounts that kept the old one (to switch back to, a window of its own's)
 take the new one too, the save tried again if it fails. For a refused login the core forgets the dead login and the sign-in says
 why ("Discord ended this device's login..."; `Application::sign_in_again`).
@@ -403,12 +416,22 @@ Account and a switch whose account can't connect lead back to the others.
   recovery" in [Discord](../discord/README.md#sign-in-and-account-recovery).
 - Discord, in a build without Matrix: Log In sends the email or phone
   number and password (`Action::LinkDiscordPassword`); the check, Discord's
-  captcha (its notice with "Open it again") and the two-factor code take
-  the card over, with Back. "Show the code" asks the core to link
+  captcha (its notice with "Open it again" and "Copy its address", for a PC
+  where no window or browser opened) and the two-factor code take
+  the card over, with Back. A login from a new location also offers "Opened
+  the link on your phone or in a browser? Log In again", which signs in again
+  with what the form holds; a link Discord no longer takes, or a location it
+  asks for again, says why and points to the newest email or the QR code. A
+  sign-in Discord holds back says for how long, in minutes, and offers the QR
+  code; a login Discord just gave links even when its check can't reach
+  Discord, and even when the credential store won't keep it (then only
+  while BACKCORD runs). "Show the code" asks the core to link
   (`Action::LinkDiscord`); the client runs `discord_link` on the runtime and
   hands each step to the core, and the QR side shows the code (drawn once
-  per code, whole pixels per module), then who scanned it; an error shows
-  under Log In, and "Show the code" tries again. "Log in with token" opens
+  per code, whole pixels per module), then who scanned it. When Discord asks
+  for a captcha after the phone's confirmation, it spent that code's ticket:
+  once it's solved a new code shows, to scan and confirm again, and its
+  ticket goes with the solution. An error shows under Log In, and "Show the code" tries again. "Log in with token" opens
   the token's field, its warning and its own "Log in with token", which
   checks it with Discord (`Action::LinkDiscordToken`). A refused token stays
   to fix; once the account is linked it's let go, its field closed. A

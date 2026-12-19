@@ -135,7 +135,13 @@ impl Application {
         }
         self.stop_waiting();
         self.state.online = false;
-        self.state.notice = Some(STOPPED.into());
+        // Signed out, the sign-in's notice says why Discord didn't start
+        // (or nothing): a command the stopped backend can't take used to
+        // replace it with "La connessione è stata interrotta…", so nobody
+        // could tell why the sign-in didn't get in.
+        if self.state.account.is_some() {
+            self.state.notice = Some(STOPPED.into());
+        }
     }
 
     /// Ends what dialogs wait for once no answer can come: sending a friend
@@ -189,6 +195,28 @@ impl Application {
         if self.state.account.is_some() && (self.state.notice.is_none() || was_busy) {
             self.state.notice = Some(STOPPED.into());
         }
+        self.sign_in_usable();
+    }
+
+    /// Signed out, the sign-in can be used again: a login linked whose
+    /// start then failed left `discord_linked` set, which hid the QR code
+    /// and made Log In do nothing, so people were stuck on the sign-in
+    /// with no way forward. Linking again replaces that login.
+    pub(super) fn sign_in_usable(&mut self) {
+        if self.state.account.is_none() {
+            self.state.discord_linked = false;
+        }
+    }
+
+    /// The backend's actor stopped and starts again by itself
+    /// ([`Event::Restarting`]): what waited on it ends, as when it stops,
+    /// and `why` shows in place of "La connessione è stata interrotta…",
+    /// which asked to sign in again for nothing. Signed in, the account
+    /// stays, and the next actor's [`Event::Connected`] clears the notice;
+    /// signed out, the sign-in can be used meanwhile.
+    pub(super) fn restarting(&mut self, why: String) {
+        self.stopped();
+        self.state.notice = Some(why);
     }
 
     /// Starts over, signed out or for another account. What the window

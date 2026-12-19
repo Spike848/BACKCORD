@@ -130,7 +130,7 @@ pub fn start_saved(
     };
     let task = runtime.spawn(async move {
         match token::saved_login(&id) {
-            Ok(login) => checked_login(login, SAVED_LOGGED_OUT, report).await,
+            Ok(login) => checked_login(login, SAVED_LOGGED_OUT, false, report).await,
             Err(error) => report(Progress::Failed(error.to_string())),
         }
     });
@@ -254,7 +254,7 @@ async fn with_register(account: crate::application::NewAccount, progress: impl F
     )
     .await;
     match sent {
-        Ok(token) => with_token(token, &progress).await,
+        Ok(token) => with_login(token, &progress).await,
         Err(error) if error.downcast_ref::<RegisterRefused>().is_some() => {
             let refused = error
                 .downcast_ref::<RegisterRefused>()
@@ -374,6 +374,20 @@ async fn with_password(
     undelete: bool,
     progress: impl Fn(Progress),
 ) {
+    sign_in_password(login, password, undelete, None, progress).await;
+}
+
+/// [`with_password`], once more after the login location was confirmed:
+/// `confirmed` is none on a first try, and after a confirmation what went
+/// wrong with it, if anything. Discord asking for the location again then
+/// says why, rather than showing the same screen as if nothing happened.
+async fn sign_in_password(
+    login: String,
+    password: String,
+    undelete: bool,
+    confirmed: Option<Option<String>>,
+    progress: impl Fn(Progress),
+) {
     let api = match Api::anonymous() {
         Ok(api) => api,
         Err(error) => return progress(Progress::Failed(error.to_string())),
@@ -396,10 +410,10 @@ async fn with_password(
     )
     .await;
     match sent {
-        Ok(PasswordLogin::Token(token)) => with_token(token, &progress).await,
+        Ok(PasswordLogin::Token(token)) => with_login(token, &progress).await,
         Ok(PasswordLogin::UpdatePassword(token)) => {
             progress(Progress::PasswordOutdated);
-            with_token(token, &progress).await;
+            with_login(token, &progress).await;
         }
         Ok(PasswordLogin::Mfa {
             ticket,
@@ -430,11 +444,16 @@ async fn with_password(
             let phone = error
                 .downcast_ref::<LoginVerification>()
                 .is_some_and(|needed| needed.phone);
+            let error = match confirmed {
+                None => None,
+                Some(None) => Some(LOCATION_AGAIN.to_owned()),
+                Some(Some(error)) => Some(error),
+            };
             progress(Progress::Location {
                 phone: phone.then(|| phone_number(&login)),
                 login,
                 password: Secret::new(password),
-                error: None,
+                error,
                 sent: false,
             });
         }
@@ -443,15 +462,14 @@ async fn with_password(
         }
         Err(error) => {
             tracing::warn!(error = format!("{error:#}"), "could not sign in to Discord");
-            let words = error.to_string();
             let invalid = error
                 .downcast_ref::<backcord_discord::api::InvalidLogin>()
                 .is_some()
-                || words.contains("or password is invalid");
+                || error.to_string().contains("or password is invalid");
             progress(Progress::Failed(if invalid {
                 crate::application::INVALID_LOGIN.to_owned()
             } else {
-                words
+                words(&error)
             }));
         }
     }
@@ -482,7 +500,7 @@ async fn with_mfa(step: MfaStep, code: Option<String>, progress: impl Fn(Progres
     }
     .await;
     match sent {
-        Ok(token) => with_token(token, &progress).await,
+        Ok(token) => with_login(token, &progress).await,
         Err(error) if error.downcast_ref::<Suspended>().is_some() => {
             suspended(&error, &progress).await;
         }
@@ -573,7 +591,7 @@ async fn with_passkey(progress: impl Fn(Progress)) {
     )
     .await;
     match sent {
-        Ok(token) => with_token(token, &progress).await,
+        Ok(token) => with_login(token, &progress).await,
         Err(error) if error.downcast_ref::<Suspended>().is_some() => {
             suspended(&error, &progress).await;
         }
@@ -596,10 +614,53 @@ fn phone_number(login: &str) -> String {
         .collect()
 }
 
-/// What an error says to a person.
+/// What an error says to a person. A wait Discord asks for says it in
+/// minutes once it's long, with the way that doesn't wait (a sign-in held
+/// back on `/auth/login` can be for an hour, and "Try again in 3600 s"
+/// read as a failure with no way forward); a captcha BACKCORD can't show
+/// says to use the QR code, which Discord's app on the phone confirms.
 fn words(error: &anyhow::Error) -> String {
-    error.to_string()
+    if let Some(wait) = backcord_discord::api::slow_down(error) {
+        return slowed(wait);
+    }
+    let words = error.to_string();
+    if error.downcast_ref::<captcha::Captcha>().is_none()
+        && words.starts_with("Discord asked for a captcha")
+    {
+        return CAPTCHA_UNSHOWN.to_owned();
+    }
+    words
 }
+
+/// What a sign-in Discord holds back for `wait` says.
+pub fn slowed(wait: std::time::Duration) -> String {
+    let seconds = wait.as_secs_f64().ceil() as u64;
+    if seconds < 120 {
+        format!(
+            "Discord is holding back sign-ins from this network for a moment. Try again in {seconds} s, or log in with the QR code."
+        )
+    } else {
+        format!(
+            "Discord is holding back sign-ins from this network. Try again in {} min, or log in with the QR code.",
+            seconds.div_ceil(60)
+        )
+    }
+}
+
+/// What a captcha Discord asked for but BACKCORD can't show says.
+pub const CAPTCHA_UNSHOWN: &str = "Discord asked for a check BACKCORD can't show for this sign-in. Log in with the QR code, using Discord's app on your phone.";
+
+/// What text that has no token of Discord's says.
+const NOT_THE_EMAILS_LINK: &str = "That isn't the link from Discord's email.";
+
+/// Said after the email's link didn't confirm the location and Discord
+/// asks for it again: a link opened elsewhere first is spent.
+pub const LOCATION_OPENED: &str = "Discord didn't take that link. Each link works once: if it was opened on another device, use the link in Discord's newest email, or log in with the QR code.";
+
+/// What a login location Discord asks to confirm again, right after it
+/// was confirmed, says: a phone hotspot or a mobile network can change the
+/// address it signs in from between two tries.
+pub const LOCATION_AGAIN: &str = "Discord asked to confirm this location again: your network's address changed, as it can on a phone hotspot. Use the link in Discord's newest email, or log in with the QR code.";
 
 /// Shows a suspended account's violations, read with the token Discord's
 /// refusal carried, and optionally what came of a review request.
@@ -669,9 +730,9 @@ async fn with_step(step: LinkStep, progress: impl Fn(Progress)) {
             let confirmed = async {
                 let token = match &phone {
                     Some(phone) => api.verify_phone(phone, text.expose()).await?,
-                    None => recovery::parse(text.expose())
+                    None => recovery::parse(&api.email_link(text.expose()).await)
                         .map(|found| found.token)
-                        .context("That isn't the link from Discord's email.")?,
+                        .context(NOT_THE_EMAILS_LINK)?,
                 };
                 api.authorize_ip(&token).await
             }
@@ -679,7 +740,36 @@ async fn with_step(step: LinkStep, progress: impl Fn(Progress)) {
             match confirmed {
                 // Signing in again, as Discord's page does once the location is
                 // confirmed.
-                Ok(()) => with_password(login, password.expose().to_owned(), false, progress).await,
+                Ok(()) => {
+                    let password = password.expose().to_owned();
+                    sign_in_password(login, password, false, Some(None), progress).await;
+                }
+                // An email's link that didn't confirm it may have already:
+                // opened on the phone, or in a browser, Discord's own page
+                // spent its token, and the location is confirmed. The
+                // sign-in goes again to see; asked once more, it says what
+                // went wrong. A texted code isn't tried so: each sign-in
+                // texts a new one, and a mistyped code would spend it.
+                Err(error) if phone.is_none() => {
+                    tracing::warn!(
+                        error = format!("{error:#}"),
+                        "the email's link didn't confirm the location; signing in again to see"
+                    );
+                    let password = password.expose().to_owned();
+                    let said = if error.to_string() == NOT_THE_EMAILS_LINK {
+                        NOT_THE_EMAILS_LINK
+                    } else {
+                        LOCATION_OPENED
+                    };
+                    sign_in_password(
+                        login,
+                        password,
+                        false,
+                        Some(Some(said.to_owned())),
+                        progress,
+                    )
+                    .await;
+                }
                 Err(error) => {
                     tracing::warn!(
                         error = format!("{error:#}"),
@@ -820,7 +910,7 @@ async fn with_reset(
     )
     .await;
     match sent {
-        Ok(Reset::Token(login)) => with_token(login, &progress).await,
+        Ok(Reset::Token(login)) => with_login(login, &progress).await,
         Ok(Reset::Mfa(required)) => {
             let methods = required.methods.iter().filter_map(|m| method(*m)).collect();
             let mut mfa = ResetMfa::new(
@@ -984,8 +1074,8 @@ async fn with_link(
         }
         return;
     }
-    let Some(found) = recovery::parse(text.expose()) else {
-        return progress(fail("That isn't the link from Discord's email.".to_owned()));
+    let Some(found) = recovery::parse(&api.email_link(text.expose()).await) else {
+        return progress(fail(NOT_THE_EMAILS_LINK.to_owned()));
     };
     let kind = found.kind.or(match intent {
         LinkIntent::Any => None,
@@ -993,13 +1083,13 @@ async fn with_link(
         LinkIntent::OneTimeLogin => Some(Kind::OneTimeLogin),
     });
     let Some(kind) = kind else {
-        return progress(fail("That isn't the link from Discord's email.".to_owned()));
+        return progress(fail(NOT_THE_EMAILS_LINK.to_owned()));
     };
     let result = match kind {
         Kind::Reset => return progress(new_password(PasswordKind::Reset, found.token)),
         Kind::Revert => return progress(new_password(PasswordKind::Revert, found.token)),
         Kind::OneTimeLogin => match api.one_time_login(&found.token).await {
-            Ok(login) => return with_token(login, &progress).await,
+            Ok(login) => return with_login(login, &progress).await,
             Err(error) => Err(error),
         },
         Kind::Authorize => api
@@ -1025,8 +1115,26 @@ async fn with_link(
 
 /// Links the account a pasted token belongs to, once Discord accepts it.
 async fn with_token(token: String, progress: impl Fn(Progress)) {
-    checked_login(token, TOKEN_REFUSED, progress).await;
+    checked_login(token, TOKEN_REFUSED, false, progress).await;
 }
+
+/// Links the account of a login Discord itself just gave a sign-in (a
+/// password's, a two-factor code's, a passkey's, a reset's, a new
+/// account's): only Discord refusing it keeps it out. A check that
+/// couldn't reach Discord (a hotspot dropping a request, a 5xx, a 429)
+/// links it anyway, rather than throwing away a sign-in that took a
+/// captcha, an email and a code; the chat connects once Discord answers.
+async fn with_login(token: String, progress: impl Fn(Progress)) {
+    checked_login(token, LOGIN_ENDED, true, progress).await;
+}
+
+/// What a login Discord refuses right after giving it says.
+pub const LOGIN_ENDED: &str = "Discord ended this login as soon as it gave it. Log in again.";
+
+/// How long the check waits for Discord's web page, for its build number,
+/// before it goes on without: a network that stalls doesn't hold the
+/// sign-in on "Logging in..." for good.
+const BUILD_NUMBER_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// What a pasted token Discord refuses says.
 const TOKEN_REFUSED: &str = "Discord didn't accept that token.";
@@ -1038,8 +1146,10 @@ pub const SAVED_LOGGED_OUT: &str =
     "This account was logged out. Log in again with its email or phone number and password.";
 
 /// Checks a login with Discord and links it; one Discord refuses says
-/// `refused`.
-async fn checked_login(token: String, refused: &str, progress: impl Fn(Progress)) {
+/// `refused`. An `issued` login, one Discord just gave, links unless
+/// Discord refuses it (see [`with_login`]); a credential store that won't
+/// keep it links it while BACKCORD runs ([`token::store_signed_in`]).
+async fn checked_login(token: String, refused: &str, issued: bool, progress: impl Fn(Progress)) {
     let token = match token::clean(&token) {
         Ok(token) => token,
         Err(error) => return progress(Progress::Failed(error.to_string())),
@@ -1050,9 +1160,28 @@ async fn checked_login(token: String, refused: &str, progress: impl Fn(Progress)
     );
     let checked = async {
         let api = Api::new(token.clone())?;
-        api.learn_build_number().await;
-        api.me().await?;
-        token::store(&token)
+        if tokio::time::timeout(BUILD_NUMBER_WAIT, api.learn_build_number())
+            .await
+            .is_err()
+        {
+            tracing::warn!("Discord's page didn't answer in time; going on without it");
+        }
+        match api.me().await {
+            Ok(_) => {}
+            Err(error) if issued && !refused_login(&error) => tracing::warn!(
+                error = format!("{error:#}"),
+                "couldn't check the login Discord just gave; linking it anyway"
+            ),
+            Err(error) => return Err(error),
+        }
+        if issued {
+            if !token::store_signed_in(&token)? {
+                tracing::warn!("signed in for this run only: the next start asks again");
+            }
+            Ok(())
+        } else {
+            token::store(&token)
+        }
     };
     progress(match checked.await {
         Ok(()) => {
@@ -1075,6 +1204,14 @@ async fn checked_login(token: String, refused: &str, progress: impl Fn(Progress)
     });
 }
 
+/// Whether Discord refused a login itself (a 401), rather than a check of
+/// it failing on the way.
+fn refused_login(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<Refused>()
+        .is_some_and(|Refused(status)| status.as_u16() == 401)
+}
+
 /// Links an account, telling `progress` how it goes until it ends.
 async fn run(progress: impl Fn(Progress)) {
     let linked = remote_auth::link(|step| {
@@ -1089,6 +1226,19 @@ async fn run(progress: impl Fn(Progress)) {
         Ok(()) => {
             Api::signed_in();
             Progress::Linked
+        }
+        // A ticket Discord no longer takes (spent on a captcha's first
+        // try, as from a hotspot or a new network): the code is over, and a
+        // new one shows at once rather than an error with a button.
+        Err(error)
+            if backcord_discord::api::code(&error)
+                == Some(backcord_discord::api::INVALID_REMOTE_AUTH_TICKET) =>
+        {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                "Discord rejected the QR code's ticket; showing a new code"
+            );
+            Progress::Expired
         }
         Err(error) => match error.downcast_ref::<Stopped>() {
             Some(Stopped::Expired) => {
@@ -1124,6 +1274,69 @@ mod tests {
             token: Secret::new(token),
             password: Secret::new("a new password"),
         }
+    }
+
+    /// A long wait Discord asks a sign-in for is said in minutes, with the
+    /// QR code as the way that doesn't wait; a short one in seconds.
+    #[test]
+    fn a_held_back_sign_in_says_how_long_in_minutes_and_offers_the_qr_code() {
+        use std::time::Duration;
+        assert_eq!(
+            slowed(Duration::from_millis(4200)),
+            "Discord is holding back sign-ins from this network for a moment. Try again in 5 s, or log in with the QR code."
+        );
+        let error = anyhow::Error::new(backcord_discord::api::SlowDown(Duration::from_secs(3000)));
+        assert_eq!(
+            words(&error),
+            "Discord is holding back sign-ins from this network. Try again in 50 min, or log in with the QR code."
+        );
+    }
+
+    /// A captcha BACKCORD can't show sends the person to the QR code, not
+    /// to "the Discord app for now"; one it can show is left to show.
+    #[test]
+    fn a_captcha_backcord_cannot_show_points_to_the_qr_code() {
+        let unshown =
+            anyhow::anyhow!("Discord asked for a captcha. Do this in the Discord app for now.");
+        assert_eq!(words(&unshown), CAPTCHA_UNSHOWN);
+        let shown = anyhow::Error::new(captcha::Captcha {
+            sitekey: "key".into(),
+            rqdata: None,
+            rqtoken: None,
+            session_id: None,
+        })
+        .context("Discord asked for a captcha.");
+        assert_eq!(words(&shown), "Discord asked for a captcha.");
+        assert_eq!(
+            words(&anyhow::anyhow!("Can't reach Discord.")),
+            "Can't reach Discord."
+        );
+    }
+
+    /// An email's link opened on the phone first confirmed the location on
+    /// Discord's own page and spent its token: pasted here, Discord refuses
+    /// it, and the sign-in goes again and gets in, rather than staying on
+    /// the screen that asks for the link.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+    async fn a_location_confirmed_on_the_phone_signs_in_though_its_link_was_spent() {
+        // The phone's browser, on Discord's page.
+        Api::anonymous()
+            .unwrap()
+            .authorize_ip("ip-token")
+            .await
+            .unwrap();
+        let progress = run(LinkStep::Location {
+            login: "newplace@example.com".into(),
+            password: Secret::new("password"),
+            phone: None,
+            text: Secret::new("https://discord.com/authorize-ip#token=spent-token"),
+        })
+        .await;
+        assert!(
+            matches!(progress.as_slice(), [Progress::Linked]),
+            "{progress:?}"
+        );
     }
 
     fn two_factor(progress: &[Progress]) -> ResetMfa {

@@ -276,8 +276,19 @@ static SIGN_IN_FINGERPRINT: std::sync::Mutex<Option<(String, std::time::Instant)
     std::sync::Mutex::new(None);
 
 /// How long a sign-in keeps its fingerprint: one left this long is begun
-/// again with a new one.
-const FINGERPRINT_KEPT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+/// again with a new one. A day, as Discord's web client keeps its own until
+/// it signs in: a login from a new location is confirmed from an email that
+/// may be opened long after, on another device, and the sign-in that goes
+/// again then went with a new fingerprint after half an hour, which Discord
+/// can take for yet another new device.
+const FINGERPRINT_KEPT: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+
+/// How many times a sign-in asks for its fingerprint before going without
+/// one, and how long apart: on a hotspot the first request of a new
+/// connection often fails, and a sign-in without one is refused or sent to
+/// a captcha.
+const FINGERPRINT_TRIES: u32 = 2;
+const FINGERPRINT_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// A passwordless sign-in Discord started (`POST /auth/passwordless/start`):
 /// the ticket that finishes it and the passkey's request, as Discord's
@@ -869,7 +880,8 @@ impl Api {
 
     /// Trades a remote login's ticket for the login, encrypted with the key
     /// that started it, in base64; see [`crate::remote_auth`]. Discord may
-    /// ask for a [`Captcha`] first, whose solution goes with the next try.
+    /// ask for a [`Captcha`] first, and spends the ticket as it does: the
+    /// solution goes with the next code's ticket, as `solved`.
     pub async fn remote_auth_login(
         &self,
         ticket: &str,
@@ -878,7 +890,12 @@ impl Api {
         let body = json!({"ticket": ticket});
         let mut request = self
             .sign_in(Method::POST, "/users/@me/remote-auth/login")
-            .await;
+            .await
+            // As the login page sends it: Discord's web client trades the
+            // ticket from https://discord.com/login, and a trade without
+            // the page's origin looks less like it.
+            .header(header::ORIGIN, "https://discord.com")
+            .header(header::REFERER, "https://discord.com/login");
         if let Some((captcha, solution)) = solved {
             for (name, value) in captcha.headers(solution) {
                 request = request.header(name, value);
@@ -1134,11 +1151,26 @@ impl Api {
             *used = std::time::Instant::now();
             return Some(print.clone());
         }
-        let print = self
-            .json(self.request(Method::GET, "/experiments"))
-            .await
-            .ok()
-            .and_then(|answer| answer["fingerprint"].as_str().map(str::to_owned))?;
+        let mut print = None;
+        for attempt in 0..FINGERPRINT_TRIES {
+            if attempt > 0 {
+                tokio::time::sleep(FINGERPRINT_RETRY).await;
+            }
+            match self.json(self.request(Method::GET, "/experiments")).await {
+                Ok(answer) => {
+                    print = answer["fingerprint"].as_str().map(str::to_owned);
+                    if print.is_some() {
+                        break;
+                    }
+                }
+                Err(error) => tracing::warn!(
+                    error = format!("{error:#}"),
+                    attempt,
+                    "could not get a sign-in fingerprint"
+                ),
+            }
+        }
+        let print = print?;
         *SIGN_IN_FINGERPRINT
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) =
@@ -1244,6 +1276,75 @@ impl Api {
             &body,
         ))
         .await
+    }
+
+    /// The link a person pasted from one of Discord's emails, as the
+    /// sign-in reads it: the email's buttons go through Discord's click
+    /// tracker (`click.discord.com/ls/click?upn=...`), whose address carries
+    /// no token, so the tracker is asked where it leads, without opening
+    /// Discord's page itself, and that address comes back. Text that already carries a token, or that isn't
+    /// a tracker's link, comes back as it was.
+    pub async fn email_link(&self, text: &str) -> String {
+        let pasted = text.trim().trim_matches(['<', '>', '"', '\'']);
+        if crate::recovery::parse(pasted).is_some() {
+            return pasted.to_owned();
+        }
+        match self.follow_email_link(pasted).await {
+            Ok(Some(link)) => {
+                tracing::info!("an email's tracked link led to Discord's page");
+                link
+            }
+            Ok(None) => pasted.to_owned(),
+            Err(error) => {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "could not follow an email's tracked link"
+                );
+                pasted.to_owned()
+            }
+        }
+    }
+
+    /// Where a tracked link from Discord's emails leads: each redirect's
+    /// address, up to a few, until one carries a token.
+    async fn follow_email_link(&self, pasted: &str) -> Result<Option<String>> {
+        const HOPS: usize = 5;
+        let Ok(mut url) = reqwest::Url::parse(pasted) else {
+            return Ok(None);
+        };
+        let http = crate::net::configure(Client::builder())
+            .user_agent(client::user_agent())
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(std::time::Duration::from_secs(15))
+            .timeout(std::time::Duration::from_secs(20))
+            .build()
+            .context("could not set up HTTPS")?;
+        for _ in 0..HOPS {
+            if !email_tracker(&url) {
+                return Ok(None);
+            }
+            if !crate::firewall::check(Some("GET"), &url, "Discord API") {
+                bail!(crate::firewall::BLOCKED);
+            }
+            let response = http
+                .get(url.clone())
+                .send()
+                .await
+                .context("Can't reach Discord.")?;
+            let Some(next) = response
+                .headers()
+                .get(header::LOCATION)
+                .and_then(|value| value.to_str().ok())
+            else {
+                return Ok(None);
+            };
+            let next = url.join(next).context("the email's link led nowhere")?;
+            if crate::recovery::parse(next.as_str()).is_some_and(|found| found.kind.is_some()) {
+                return Ok(Some(next.into()));
+            }
+            url = next;
+        }
+        Ok(None)
     }
 
     /// Texts a new code to `phone`: `POST /phone-verifications/resend`.
@@ -5696,6 +5797,20 @@ pub fn lasting_refusal(error: &anyhow::Error) -> bool {
     })
 }
 
+/// Whether a link is one of the click trackers Discord's emails send their
+/// buttons through: an HTTPS address on one of Discord's own hosts, or on
+/// the mail service's that Discord's emails use.
+fn email_tracker(url: &reqwest::Url) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let host = host.to_ascii_lowercase();
+    url.scheme() == "https"
+        && ["discord.com", "discordapp.com", "sendgrid.net"]
+            .iter()
+            .any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
+}
+
 /// A refusal with this status and body, as an error a person can act on.
 fn refusal(status: StatusCode, body: &Value) -> anyhow::Error {
     // Discord's own words go in the error's chain, for logs: `{:#}` shows them.
@@ -5896,7 +6011,7 @@ const ALREADY_FRIENDS: u64 = 80007;
 const UNKNOWN_APPLICATION: u64 = 10002;
 const UNKNOWN_INVITE: u64 = 10006;
 const INVALID_INVITE: u64 = 50020;
-const INVALID_REMOTE_AUTH_TICKET: u64 = 20042;
+pub const INVALID_REMOTE_AUTH_TICKET: u64 = 20042;
 const BANNED: u64 = 40007;
 /// Discord's code for disabling or deleting an account that owns servers.
 const OWNS_SERVERS: u64 = 40011;
@@ -6133,6 +6248,20 @@ mod desktop_version_tests {
 
 #[cfg(test)]
 mod tests {
+    /// The click trackers Discord's emails send their buttons through are
+    /// asked where they lead; any other site's link never is.
+    #[test]
+    fn only_discords_email_trackers_are_followed() {
+        let tracked = |link: &str| super::email_tracker(&reqwest::Url::parse(link).unwrap());
+        assert!(tracked("https://click.discord.com/ls/click?upn=abc"));
+        assert!(tracked("https://discord.com/authorize-ip"));
+        assert!(tracked("https://u123.ct.sendgrid.net/ls/click?upn=abc"));
+        assert!(!tracked("http://click.discord.com/ls/click?upn=abc"));
+        assert!(!tracked("https://discord.com.evil.example/ls/click"));
+        assert!(!tracked("https://evildiscord.com/ls/click"));
+        assert!(!tracked("https://example.com/?next=discord.com"));
+    }
+
     /// A Discord on this computer that refuses `/x` with a 401 of no code
     /// and answers `/api/users/@me` (the login's check) with `me`.
     async fn fake_discord(me: u16) -> String {

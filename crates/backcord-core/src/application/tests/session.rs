@@ -269,3 +269,79 @@ fn the_backend_stopping_ends_bulk_actions_and_an_export() {
     );
     assert!(app.state.exporting.is_none());
 }
+
+#[test]
+fn signed_out_a_command_the_backend_cant_take_keeps_why_discord_didnt_start() {
+    let mut app = Application::default();
+    app.apply(Event::Error(
+        "Discord couldn't start: the credential store failed".into(),
+    ));
+    app.backend_failed(&Command::Earlier("general".into()));
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("Discord couldn't start: the credential store failed")
+    );
+    // Signed in, it says the connection stopped.
+    let mut app = connected();
+    app.backend_failed(&Command::Earlier("general".into()));
+    assert_eq!(app.state.notice.as_deref(), Some(STOPPED));
+}
+
+/// The backend starting its actor again keeps the account signed in, ends
+/// what waited on the actor that stopped, and says why rather than asking
+/// to sign in again; the next actor's connection clears it.
+#[test]
+fn a_backend_starting_again_keeps_the_account_and_says_why() {
+    let mut app = connected();
+    app.state.exporting = Some(Exporting {
+        room: "general".into(),
+        name: "general".into(),
+        messages: 5,
+        stopping: false,
+    });
+    let why = "BACKCORD's connection stopped on an internal error. BACKCORD tries again in 2 s.";
+    app.apply(Event::Restarting(why.into()));
+    assert_eq!(app.state.account.as_deref(), Some("@alice:test"));
+    assert!(app.state.exporting.is_none());
+    assert_eq!(app.state.notice.as_deref(), Some(why));
+    app.apply(Event::Connected {
+        user: "@alice:test".into(),
+        trusted: true,
+        storage: "kept",
+    });
+    assert!(app.state.notice.is_none());
+}
+
+/// Signed out, Discord that couldn't start yet with a kept login says so
+/// and when it tries again, and the sign-in stays usable meanwhile.
+#[test]
+fn signed_out_a_backend_starting_again_leaves_the_sign_in_usable() {
+    let mut app = Application::default();
+    assert!(!app.dispatch(Action::Restore).is_empty());
+    assert!(app.state.busy);
+    let why = "Discord couldn't start: the credential store is busy. BACKCORD tries again in 2 s.";
+    app.apply(Event::Restarting(why.into()));
+    assert!(!app.state.busy);
+    assert!(app.state.account.is_none());
+    assert_eq!(app.state.notice.as_deref(), Some(why));
+}
+
+#[test]
+fn a_login_whose_start_failed_leaves_the_sign_in_usable() {
+    let mut app = Application::default();
+    app.state.discord_linked = true;
+    app.apply(Event::Error("Discord couldn't start: no connection".into()));
+    assert!(
+        !app.state.discord_linked,
+        "Log In and the QR code work again"
+    );
+    let mut app = Application::default();
+    app.state.discord_linked = true;
+    app.stopped();
+    assert!(!app.state.discord_linked);
+    // Signed in, the link stays.
+    let mut app = connected();
+    app.state.discord_linked = true;
+    app.stopped();
+    assert!(app.state.discord_linked);
+}

@@ -8691,6 +8691,11 @@ pub enum Event {
     },
     Sync(bool),
     Error(String),
+    /// The backend's actor stopped though a login is kept (it panicked, or
+    /// Discord couldn't start yet) and starts again by itself shortly:
+    /// why, and when, in words to show. What waited on the actor that
+    /// stopped gets no answer; the account stays signed in.
+    Restarting(String),
     LoggedOut,
 }
 
@@ -9407,19 +9412,62 @@ enum Wake {
     Discord(crate::discord_text::Wake),
 }
 
+/// Runs the chat actor once, without starting it again when it stops:
+/// [`crate::backend::Backend`] supervises it (see `run_once`). A start
+/// that failed says why as [`Event::Error`].
 pub async fn run(
     root: PathBuf,
     start: Start,
-    mut commands: UnboundedReceiver<Command>,
+    commands: UnboundedReceiver<Command>,
     events: UnboundedSender<Event>,
 ) {
+    let commands = Arc::new(tokio::sync::Mutex::new(commands));
+    if let Ended::Failed(why) = run_once(root, start, commands, events.clone()).await {
+        let _ = events.send(Event::Error(why));
+    }
+}
+
+/// Why one run of the chat actor ended, which decides whether
+/// [`crate::backend::Backend`] starts it again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ended {
+    /// It was meant to: the window let go of it, the person signed out, or
+    /// an account switch starts another backend.
+    Done,
+    /// There's no login to start with, or the one given was refused: the
+    /// sign-in shows, and [`Event::Error`] already said why.
+    SignedOut,
+    /// It couldn't start, or stopped, while a login is kept (the
+    /// credential store busy as Windows starts, Discord's client failing
+    /// to start): it starts again shortly, rather than leaving the person
+    /// on the sign-in. Why, in words to show.
+    Failed(String),
+}
+
+/// Said when the voice worker couldn't start: chat goes on without calls,
+/// and the next call asked for tries to start it again.
+pub const VOICE_DOWN: &str =
+    "Voice couldn't start on this device. Try again in a moment, or restart BACKCORD.";
+
+/// One run of the chat actor: it starts the networks from `start`, then
+/// carries out `commands` and sends what happens as `events` until it
+/// ends, saying why. The commands are shared with the runs after it, so
+/// none is lost when it stops; one run at a time reads them.
+pub(crate) async fn run_once(
+    root: PathBuf,
+    start: Start,
+    commands: Arc<tokio::sync::Mutex<UnboundedReceiver<Command>>>,
+    events: UnboundedSender<Event>,
+) -> Ended {
+    // Held until this run ends; one that panicked lets go as it unwinds.
+    let mut commands = commands.lock_owned().await;
     let remembered = root.join(voice::DEVICES);
     #[cfg(feature = "matrix")]
     let session = match crate::matrix_chat::open(root, start).await {
         Ok(session) => session,
         Err(error) => {
             let _ = events.send(Event::Error(error.to_string()));
-            return;
+            return Ended::SignedOut;
         }
     };
     // Discord connects when this device has a linked account; see docs/discord/README.md.
@@ -9431,7 +9479,8 @@ pub async fn run(
         // apart, before the start gives up: never read as no login.
         // Only a credential store that failed is asked again: another error
         // (Discord's start itself) stays the same, and waiting for it held
-        // every command up some twenty seconds before saying so.
+        // every command up some twenty seconds before saying so. Either
+        // way the backend starts the actor again later (`Ended::Failed`).
         let mut tries = 0;
         loop {
             match crate::discord_text::Chat::start() {
@@ -9460,14 +9509,23 @@ pub async fn run(
         tokio::sync::watch::Sender::new(discord.as_ref().map(crate::discord_text::Chat::service));
     #[cfg(not(feature = "matrix"))]
     {
+        // Only a device without a login goes to the sign-in. One whose
+        // login is kept but Discord couldn't start with it yet starts
+        // again shortly: it used to end here, and the sign-in showed as if
+        // the login were gone.
+        #[cfg(feature = "discord")]
+        if matches!(start, Start::Restore) && discord.is_none() {
+            return match discord_error.take() {
+                Some(error) => Ended::Failed(error),
+                None => {
+                    let _ =
+                        events.send(Event::Error("Link your Discord account to sign in.".into()));
+                    Ended::SignedOut
+                }
+            };
+        }
         let refused = match start {
             Start::Login { .. } => Some("This build of BACKCORD has no Matrix sign-in."),
-            #[cfg(feature = "discord")]
-            Start::Restore if discord.is_none() => Some(
-                discord_error
-                    .as_deref()
-                    .unwrap_or("Link your Discord account to sign in."),
-            ),
             #[cfg(not(feature = "discord"))]
             Start::Restore => Some("This build of BACKCORD has no networks."),
             #[allow(
@@ -9478,7 +9536,7 @@ pub async fn run(
         };
         if let Some(refused) = refused {
             let _ = events.send(Event::Error(refused.into()));
-            return;
+            return Ended::SignedOut;
         }
     }
     let calls = voice::Calls {
@@ -9487,12 +9545,15 @@ pub async fn run(
         #[cfg(feature = "discord")]
         discord: linked.subscribe(),
     };
-    let Ok(mut voice) = voice::Controller::start_remembering(calls, Some(remembered)) else {
-        let _ = events.send(Event::Error(
-            "Could not start the voice worker. Restart BACKCORD and retry.".into(),
-        ));
-        return;
-    };
+    // Without voice, text chat goes on: the worker failing to start used
+    // to end the whole backend, and the person landed on the sign-in.
+    let mut voice = start_voice(calls, &remembered);
+    // Matrix's calls lease its session, which the worker can't get back
+    // later: it starts again whole.
+    #[cfg(feature = "matrix")]
+    if voice.is_none() {
+        return Ended::Failed(VOICE_DOWN.into());
+    }
     #[cfg(feature = "matrix")]
     let mut matrix = crate::matrix_chat::Matrix::connect(session, &events).await;
     #[cfg(feature = "discord")]
@@ -9506,6 +9567,12 @@ pub async fn run(
         storage: "The Discord token is stored in the OS credential store.",
     });
 
+    // Why the loop below ended, when it wasn't meant to.
+    #[cfg_attr(
+        any(feature = "matrix", not(feature = "discord")),
+        allow(unused_mut, reason = "only a Discord start that failed sets it")
+    )]
+    let mut ended = Ended::Done;
     // The actor waits on network events rather than polling the account or the UI.
     loop {
         #[cfg(feature = "matrix")]
@@ -9525,9 +9592,18 @@ pub async fn run(
             };
             #[cfg(not(feature = "discord"))]
             let discord_wake = std::future::pending::<Wake>();
+            // Without a voice worker, or once its states end, voice never wakes it.
+            let voice_wake = async {
+                match voice.as_mut() {
+                    Some(voice) if voice.states.has_changed().is_ok() => {
+                        Wake::Voice(voice.states.changed().await.is_ok())
+                    }
+                    _ => std::future::pending::<Wake>().await,
+                }
+            };
             tokio::select! {
                 command = commands.recv() => Wake::Command(command),
-                changed = voice.states.changed(), if voice.states.has_changed().is_ok() => Wake::Voice(changed.is_ok()),
+                wake = voice_wake => wake,
                 wake = matrix_wake => wake,
                 wake = discord_wake => wake,
             }
@@ -9537,7 +9613,29 @@ pub async fn run(
             Wake::Command(Some(command)) => match command.route() {
                 Route::Voice => {
                     if let Command::Voice(command) = command {
-                        voice.command(command);
+                        // A worker that couldn't start is tried again when
+                        // a call is asked for.
+                        #[cfg(not(feature = "matrix"))]
+                        if voice.is_none() {
+                            voice = start_voice(
+                                voice::Calls {
+                                    #[cfg(feature = "discord")]
+                                    discord: linked.subscribe(),
+                                },
+                                &remembered,
+                            );
+                        }
+                        match &voice {
+                            Some(voice) => {
+                                voice.command(command);
+                            }
+                            None => {
+                                let _ = events.send(Event::Voice(voice::State {
+                                    error: Some(VOICE_DOWN.into()),
+                                    ..Default::default()
+                                }));
+                            }
+                        }
                     }
                 }
                 Route::Every => {
@@ -9546,7 +9644,9 @@ pub async fn run(
                         discord.command(command.clone(), &events);
                     }
                     #[cfg(feature = "matrix")]
-                    if !matrix.command(command, &mut voice, &events).await {
+                    if let Some(voice) = voice.as_mut()
+                        && !matrix.command(command, voice, &events).await
+                    {
                         break;
                     }
                 }
@@ -9559,7 +9659,18 @@ pub async fn run(
                         );
                         if discord.is_none() {
                             // Linking saved the login just before.
-                            let started = crate::discord_text::Chat::start().and_then(|started| {
+                            let started = crate::discord_text::Chat::start();
+                            // Without Matrix, Discord is all there is: one
+                            // that failed to start with the login just
+                            // saved (the credential store busy, say) is
+                            // started again shortly by the backend, rather
+                            // than staying up with nothing to show.
+                            #[cfg(not(feature = "matrix"))]
+                            if let Err(error) = &started {
+                                ended = Ended::Failed(discord_failed(error));
+                                break;
+                            }
+                            let started = started.and_then(|started| {
                                 started.ok_or_else(|| anyhow::anyhow!("its login wasn't saved"))
                             });
                             match started {
@@ -9580,7 +9691,7 @@ pub async fn run(
                     }
                     Command::Discord(DiscordCommand::Unlink) => {
                         tracing::info!("asked to unlink Discord");
-                        unlink_discord(&mut discord, &linked, &voice);
+                        unlink_discord(&mut discord, &linked, voice.as_ref());
                         discord_error = None;
                         let _ = events.send(Event::DiscordUnlinked);
                     }
@@ -9616,7 +9727,7 @@ pub async fn run(
                     Command::Discord(DiscordCommand::Switch { current, to }) => {
                         tracing::info!(to = ?to, "asked to switch Discord accounts");
                         let (restart, failed) =
-                            switch_account(&mut discord, &linked, &voice, current, to);
+                            switch_account(&mut discord, &linked, voice.as_ref(), current, to);
                         let _ = events.send(Event::AccountSwitched { restart, failed });
                         break;
                     }
@@ -9633,7 +9744,9 @@ pub async fn run(
                 },
                 #[cfg(feature = "matrix")]
                 Route::Matrix => {
-                    if !matrix.command(command, &mut voice, &events).await {
+                    if let Some(voice) = voice.as_mut()
+                        && !matrix.command(command, voice, &events).await
+                    {
                         break;
                     }
                 }
@@ -9641,7 +9754,7 @@ pub async fn run(
                 Route::Matrix => {
                     if let Command::Logout = command {
                         #[cfg(feature = "discord")]
-                        unlink_discord(&mut discord, &linked, &voice);
+                        unlink_discord(&mut discord, &linked, voice.as_ref());
                         let _ = events.send(Event::LoggedOut);
                         break;
                     }
@@ -9651,7 +9764,7 @@ pub async fn run(
                 Route::Discord => {}
             },
             Wake::Voice(changed) => {
-                if changed {
+                if changed && let Some(voice) = voice.as_mut() {
                     let state = voice.states.borrow_and_update().clone();
                     // RPC programs, such as Streamkit, show who speaks.
                     #[cfg(feature = "discord")]
@@ -9673,7 +9786,11 @@ pub async fn run(
                 }
             }
             #[cfg(feature = "matrix")]
-            Wake::Matrix(wake) => matrix.handle(wake, &voice, &events).await,
+            Wake::Matrix(wake) => {
+                if let Some(voice) = voice.as_ref() {
+                    matrix.handle(wake, voice, &events).await;
+                }
+            }
             #[cfg(feature = "discord")]
             Wake::Discord(wake) => {
                 if let Some(discord) = discord.as_mut() {
@@ -9682,9 +9799,25 @@ pub async fn run(
             }
         }
     }
-    voice.stop().await;
+    if let Some(voice) = voice.as_mut() {
+        voice.stop().await;
+    }
     #[cfg(feature = "matrix")]
     matrix.stop().await;
+    ended
+}
+
+/// Starts the voice worker, or logs why it couldn't: chat goes on without
+/// calls ([`VOICE_DOWN`]).
+fn start_voice(calls: voice::Calls, remembered: &std::path::Path) -> Option<voice::Controller> {
+    voice::Controller::start_remembering(calls, Some(remembered.to_owned()))
+        .inspect_err(|error| {
+            tracing::error!(
+                error = format!("{error:#}"),
+                "the voice worker couldn't start; chat goes on without calls"
+            );
+        })
+        .ok()
 }
 
 /// Logs why Discord couldn't start, and says so as the person sees it.
@@ -9729,7 +9862,7 @@ impl From<SavedAccount> for backcord_discord::token::Saved {
 fn switch_account(
     discord: &mut Option<crate::discord_text::Chat>,
     linked: &tokio::sync::watch::Sender<Option<backcord_discord::service::Discord>>,
-    voice: &voice::Controller,
+    voice: Option<&voice::Controller>,
     current: Option<SavedAccount>,
     to: Option<String>,
 ) -> (bool, Option<String>) {
@@ -9777,15 +9910,16 @@ pub const SWITCH_FAILED: &str = "Couldn't switch to that account. Log in to it a
 /// Discord account's service, before it's switched or unlinked.
 #[cfg(feature = "discord")]
 fn leave_discord(
-    voice: &voice::Controller,
+    voice: Option<&voice::Controller>,
     linked: &tokio::sync::watch::Sender<Option<backcord_discord::service::Discord>>,
 ) {
-    if voice
-        .states
-        .borrow()
-        .room
-        .as_deref()
-        .is_some_and(|room| Network::of(room) == Network::Discord)
+    if let Some(voice) = voice
+        && voice
+            .states
+            .borrow()
+            .room
+            .as_deref()
+            .is_some_and(|room| Network::of(room) == Network::Discord)
     {
         voice.command(voice::Command::Leave);
     }
@@ -9798,7 +9932,7 @@ fn leave_discord(
 fn unlink_discord(
     discord: &mut Option<crate::discord_text::Chat>,
     linked: &tokio::sync::watch::Sender<Option<backcord_discord::service::Discord>>,
-    voice: &voice::Controller,
+    voice: Option<&voice::Controller>,
 ) {
     leave_discord(voice, linked);
     if let Some(chat) = discord.take() {

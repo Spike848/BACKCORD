@@ -8186,7 +8186,9 @@ impl Application {
             Event::Error(error) => {
                 self.state.busy = false;
                 self.state.notice = Some(error);
+                self.sign_in_usable();
             }
+            Event::Restarting(why) => self.restarting(why),
             Event::LoggedOut => self.reset(),
         }
         vec![]

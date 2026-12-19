@@ -7,10 +7,19 @@
 //! `POST /users/@me/remote-auth/login` trades for the login, encrypted to the
 //! key again. The gateway closes the connection after a couple of minutes
 //! without a scan, and a new code needs a new connection.
+//!
+//! Discord may answer the trade with a captcha, as it does from a network or
+//! device it doesn't know (a phone's hotspot, say). It spends the ticket as it
+//! asks: the same ticket with the solution comes back 404, code 20042
+//! ("Invalid remote authentication ticket"), as other clients found
+//! (yapfast #281, RustCord #330, DiscordPhoenixPatcher #21). So the solution
+//! is kept for a new code instead, and goes with its ticket, which Discord
+//! checks after the captcha.
 
-use std::{fmt, time::Duration};
-
-use tokio::time::Interval;
+use std::{
+    fmt,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, Result, anyhow, bail};
 use base64::{
@@ -33,14 +42,15 @@ use crate::{
     client, ready, websocket,
 };
 
-use crate::websocket::Socket;
-
 const URL: &str = "wss://remote-auth-gateway.discord.gg/?v=2";
 /// The key size Discord's web client uses.
 const KEY_BITS: usize = 2048;
 /// How long past the code's time (`timeout_ms`) the connection may stay
 /// before it's taken as gone, for Discord's own close to come first.
 const CLOSE_SPARE: Duration = Duration::from_secs(10);
+/// How long a captcha's solution waits for the next code's ticket: hCaptcha
+/// takes one for two minutes after it's made, less a margin for the trade.
+const SOLUTION_KEPT: Duration = Duration::from_secs(110);
 
 /// How far linking got.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,7 +60,9 @@ pub enum Step {
     /// Someone scanned it, and their app asks them to confirm.
     Scanned { name: String, avatar: String },
     /// They confirmed, and Discord wants a captcha solved first: the page
-    /// with it, to open in the browser.
+    /// with it, to open in the browser. Discord spent the ticket in asking,
+    /// so once it's solved a new [`Step::Code`] follows, to scan and confirm
+    /// again; its ticket goes with the solution.
     Captcha(String),
 }
 
@@ -104,8 +116,63 @@ pub fn fingerprint(link: &str) -> Option<&str> {
 /// Links an account: tells `step` what to show as it goes, and returns the
 /// login once the person confirms on their phone. Errors are [`Stopped`]
 /// when the code expired or the person said no.
+///
+/// Discord spends a ticket it answers with a captcha: traded again with the
+/// solution, it's refused as invalid (20042), so the solution waits for a
+/// new code instead, whose ticket goes with it. Each captcha asks for one
+/// more scan, up to [`captcha::TRIES`] of them.
 pub async fn link(mut step: impl FnMut(Step)) -> Result<String> {
-    Api::anonymous()?.learn_build_number().await;
+    // One client for the whole link, whose connection to the API is open
+    // by the time a ticket comes: the trade goes at once.
+    let api = Api::anonymous()?;
+    api.learn_build_number().await;
+    let mut solved: Option<Solved> = None;
+    for shown in 0..=captcha::TRIES {
+        match code(&api, solved.take(), shown < captcha::TRIES, &mut step).await? {
+            Ended::Login(login) => return Ok(login),
+            Ended::Captcha(next) => {
+                tracing::info!(
+                    "Discord spent the QR code's ticket on a captcha; a new code takes its solution"
+                );
+                solved = Some(next);
+            }
+        }
+    }
+    bail!("Discord didn't take the captcha. Try again.")
+}
+
+/// A captcha solved for a ticket Discord already spent, for the next code's.
+struct Solved {
+    captcha: Captcha,
+    solution: String,
+    at: Instant,
+}
+
+impl Solved {
+    /// What the next trade carries: nothing once hCaptcha no longer takes
+    /// the solution, when Discord would only ask again.
+    fn fresh(&self) -> Option<(&Captcha, &str)> {
+        (self.at.elapsed() < SOLUTION_KEPT).then_some((&self.captcha, self.solution.as_str()))
+    }
+}
+
+/// How one code ended, short of an error.
+enum Ended {
+    Login(String),
+    /// Discord asked for a captcha for its ticket, and this is the solution,
+    /// for the next code's.
+    Captcha(Solved),
+}
+
+/// Shows one code until it gives a login or Discord's captcha spends its
+/// ticket. `solved` goes with its ticket; with `ask` false, a captcha isn't
+/// shown again.
+async fn code(
+    api: &Api,
+    solved: Option<Solved>,
+    ask: bool,
+    step: &mut impl FnMut(Step),
+) -> Result<Ended> {
     let key = tokio::task::spawn_blocking(|| RsaPrivateKey::new(&mut OsRng, KEY_BITS))
         .await?
         .context("could not make a key to link with")?;
@@ -227,63 +294,46 @@ pub async fn link(mut step: impl FnMut(Step)) -> Result<String> {
                 let ticket = message["ticket"]
                     .as_str()
                     .context("Discord's login service sent no ticket")?;
-                let encrypted = trade(ticket, &mut socket, &mut heartbeat, &mut step).await?;
+                let carried = solved.as_ref().and_then(|solved| {
+                    let fresh = solved.fresh();
+                    if fresh.is_none() {
+                        tracing::info!("the captcha's solution is too old to send with the ticket");
+                    }
+                    fresh
+                });
+                // Once: Discord takes a ticket once, whatever it answers.
+                let traded = api.remote_auth_login(ticket, carried).await;
                 let _ = socket.close(None).await;
-                return login(&key, &Value::String(encrypted));
+                let error = match traded {
+                    Ok(encrypted) => {
+                        return login(&key, &Value::String(encrypted)).map(Ended::Login);
+                    }
+                    Err(error) => error,
+                };
+                let Some(captcha) = error.downcast_ref::<Captcha>().cloned() else {
+                    return Err(error);
+                };
+                if !ask {
+                    bail!("Discord didn't take the captcha. Try again.");
+                }
+                let page = captcha::Page::serve(&captcha).await?;
+                step(Step::Captcha(page.url.clone()));
+                let solution = page.solution().await?;
+                return Ok(Ended::Captcha(Solved {
+                    captcha,
+                    solution,
+                    at: Instant::now(),
+                }));
             }
             // The first version of the protocol sent the login itself.
             "pending_finish" => {
                 let _ = socket.close(None).await;
-                return login(&key, &message["encrypted_token"]);
+                return login(&key, &message["encrypted_token"]).map(Ended::Login);
             }
             "cancel" => return Err(Stopped::Cancelled.into()),
             _ => {}
         }
     }
-}
-
-/// Trades a confirmed login's ticket for the login, showing Discord's
-/// captcha when it asks for one. The login service hears heartbeats while
-/// someone solves it, as it would while the code shows.
-async fn trade(
-    ticket: &str,
-    socket: &mut Socket,
-    heartbeat: &mut Interval,
-    step: &mut impl FnMut(Step),
-) -> Result<String> {
-    let api = Api::anonymous()?;
-    let mut solved: Option<(Captcha, String)> = None;
-    for shown in 0..=captcha::TRIES {
-        let solution = solved
-            .as_ref()
-            .map(|(captcha, solution)| (captcha, solution.as_str()));
-        let error = match api.remote_auth_login(ticket, solution).await {
-            Ok(encrypted) => return Ok(encrypted),
-            Err(error) => error,
-        };
-        let Some(captcha) = error.downcast_ref::<Captcha>().cloned() else {
-            return Err(error);
-        };
-        if shown == captcha::TRIES {
-            bail!("Discord didn't take the captcha. Try again.");
-        }
-        let page = captcha::Page::serve(&captcha).await?;
-        step(Step::Captcha(page.url.clone()));
-        let solution = page.solution();
-        tokio::pin!(solution);
-        let mut open = true;
-        let solution = loop {
-            tokio::select! {
-                solution = &mut solution => break solution?,
-                _ = heartbeat.tick(), if open => {
-                    open = socket.send(text(json!({"op": "heartbeat"}))).await.is_ok();
-                }
-                message = socket.next(), if open => open = matches!(message, Some(Ok(_))),
-            }
-        };
-        solved = Some((captcha, solution));
-    }
-    unreachable!("the last captcha returns")
 }
 
 fn text(value: Value) -> Message {
@@ -363,6 +413,27 @@ mod tests {
             unreachable!()
         };
         assert_eq!(avatar, ready::avatar("1400000000000000001", None));
+    }
+
+    #[test]
+    fn a_solved_captcha_goes_with_the_next_ticket_only_while_hcaptcha_takes_it() {
+        let captcha = Captcha {
+            sitekey: "site".into(),
+            rqdata: None,
+            rqtoken: Some("token".into()),
+            session_id: None,
+        };
+        let solved = Solved {
+            captcha: captcha.clone(),
+            solution: "solved".into(),
+            at: Instant::now(),
+        };
+        assert_eq!(solved.fresh(), Some((&captcha, "solved")));
+        let Some(made) = Instant::now().checked_sub(SOLUTION_KEPT + Duration::from_secs(1)) else {
+            return;
+        };
+        let stale = Solved { at: made, ..solved };
+        assert_eq!(stale.fresh(), None);
     }
 
     #[test]

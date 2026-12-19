@@ -239,13 +239,19 @@ fn someone_dragged_onto_another_voice_channel_moves_as_move_to_does() {
     let _ = app.update(Message::Arrange(Event::Onto(DEN.into(), true)));
     let _ = app.update(Message::Arrange(Event::Drop));
     assert!(app.client.state().notice.is_none());
-    // Dropped on Den, the move goes out, as from his menu; here, with no
-    // Discord connection, it fails.
+    // Dropped on Den, the move goes out, as from his menu.
+    app.client.sent.clear();
     take(&mut app, "4");
     assert!(!app.sidebar.move_aimed(DEN), "not over it yet");
     drop_on(&mut app, DEN);
     assert!(app.sidebar.moving_person.is_none());
-    assert!(app.client.state().notice.is_some());
+    assert!(app.client.sent.iter().any(|command| matches!(
+        command,
+        backcord_core::chat::Command::Discord(backcord_core::chat::DiscordCommand::Member {
+            change: backcord_core::chat::MemberChange::Move(Some(to)),
+            ..
+        }) if to == DEN
+    )));
     // Another list showing, with nowhere to drop him, stops it.
     take(&mut app, "4");
     app.client

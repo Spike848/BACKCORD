@@ -443,8 +443,11 @@
 // two minutes. POST /_control/qr-captcha makes the next ticket's trade ask
 // for an hCaptcha, as Discord does of a login it doesn't trust, until a try
 // brings X-Captcha-Key "solved" with the rqtoken and session it was given.
-// Add ?twice to ask for a second challenge with different request data.
-// Add ?reject to reject the ticket after its challenges are answered.
+// As Discord, a ticket answered with a captcha is spent: the solution goes
+// with the next code's ticket. Add ?twice to ask for a second challenge with
+// different request data, and ?reject to reject the ticket traded once the
+// challenges are answered. GET /_control/qr-exchanges lists each trade with
+// its ticket, Origin, Referer, X-Fingerprint and X-Captcha-Key.
 // Start BACKCORD with BACKCORD_DISCORD_TEST_UNLINKED=1 to link. POST
 // /auth/logout ends the session, and GET /_control/logouts counts them.
 // Signing in and account recovery, all without a login: GET /experiments
@@ -5287,12 +5290,23 @@ const SECOND_TICKET_CAPTCHA = {
   captcha_rqtoken: "second-rqtoken",
   captcha_session_id: "second-session",
 };
-type TicketExchange = {
-  captchas: { challenge: typeof TICKET_CAPTCHA; solution: string }[];
-  reject: boolean;
-};
-let nextTicket: TicketExchange = { captchas: [], reject: false };
-const tickets = new Map<string, TicketExchange & { key: CryptoKey }>();
+// The captchas a QR login's ticket trade must answer, in order, as Discord
+// asks them of a device it doesn't trust (POST /_control/qr-captcha). As
+// Discord: a solution a trade brings is checked before its ticket, and a
+// ticket answered with a captcha is spent (20042 on a second try), so the
+// solution goes with the next code's ticket.
+let ticketCaptchas: { challenge: typeof TICKET_CAPTCHA; solution: string }[] = [];
+// Whether the ticket traded once the captchas are answered is rejected.
+let rejectTicket = false;
+const tickets = new Map<string, { key: CryptoKey }>();
+// Each ticket trade, with what it carried: GET /_control/qr-exchanges.
+const qrExchanges: {
+  ticket: string;
+  origin: string | null;
+  referer: string | null;
+  fingerprint: string | null;
+  captcha: string | null;
+}[] = [];
 
 function invalidRemoteTicket() {
   return json({ message: "Invalid remote authentication ticket", code: 20042 }, 404);
@@ -8241,20 +8255,31 @@ async function api(req: Request, path: string, origin: string): Promise<Response
   // A confirmed remote login's ticket, traded for the login without one.
   if (req.method === "POST" && path === "/users/@me/remote-auth/login") {
     const body: any = await req.json().catch(() => ({}));
-    const ticket = tickets.get(String(body.ticket));
-    if (!ticket) return invalidRemoteTicket();
-    const next = ticket.captchas[0];
-    if (next) {
-      const { challenge, solution } = next;
-      const solved = req.headers.get("x-captcha-key") === solution
-        && req.headers.get("x-captcha-rqtoken") === challenge.captcha_rqtoken
-        && req.headers.get("x-captcha-session-id") === challenge.captcha_session_id;
-      if (!solved) return json(challenge, 400);
-      ticket.captchas.shift();
-      if (ticket.captchas[0]) return json(ticket.captchas[0].challenge, 400);
+    const id = String(body.ticket);
+    qrExchanges.push({
+      ticket: id,
+      origin: req.headers.get("origin"),
+      referer: req.headers.get("referer"),
+      fingerprint: req.headers.get("x-fingerprint"),
+      captcha: req.headers.get("x-captcha-key"),
+    });
+    // The captcha first, whichever ticket it comes with.
+    const next = ticketCaptchas[0];
+    if (next
+      && req.headers.get("x-captcha-key") === next.solution
+      && req.headers.get("x-captcha-rqtoken") === next.challenge.captcha_rqtoken
+      && req.headers.get("x-captcha-session-id") === next.challenge.captcha_session_id) {
+      ticketCaptchas.shift();
     }
-    tickets.delete(String(body.ticket));
-    if (ticket.reject) return invalidRemoteTicket();
+    const ticket = tickets.get(id);
+    if (!ticket) return invalidRemoteTicket();
+    // Spent, whatever comes of it.
+    tickets.delete(id);
+    if (ticketCaptchas[0]) return json(ticketCaptchas[0].challenge, 400);
+    if (rejectTicket) {
+      rejectTicket = false;
+      return invalidRemoteTicket();
+    }
     return json({ encrypted_token: await seal(ticket.key, TOKEN) });
   }
   const signedIn = await signInRoutes(req, req.method, path);
@@ -12319,7 +12344,7 @@ const GENERIC_CONTROLS = new Set([
   "media-requests", "history", "forwards", "gif-selects", "nitro", "profile", "profile-reset", "server-profile", "health", "presence", "logouts",
   "voice-identifies", "voice-changes", "call-audio", "call-video", "voice-link", "voice-drop", "voice-move", "voice-kick",
   "stream-move", "stream-drop", "sessions", "other-session", "cookies", "list-requests", "audit-log", "slow", "gateway-reconnect", "gateway-close", "qr-scan",
-  "qr-confirm", "qr-captcha", "qr-cancel", "qr-expire", "voice-audio", "video", "stream-codec", "reactor-pages",
+  "qr-confirm", "qr-captcha", "qr-exchanges", "qr-cancel", "qr-expire", "voice-audio", "video", "stream-codec", "reactor-pages",
   "reactor-removals", "reaction-clears", "burst-reactions", "flag-edits", "thread-searches", "thread-creates", "thread-members", "thread-settings", "forum-tags", "typed", "acks", "invites",
   "invite-joins", "invite-captcha", "invite-form", "event-interest", "gift-redeems", "oauth-authorizations", "mfa", "soundboard-sends", "custom-call-sounds", "voice-effects",
   "devices", "account-changes", "account-state", "totp-code", "linked-state", "boost-state", "gift-state", "quest-state", "remote-logins", "data-state", "reports",
@@ -13487,8 +13512,7 @@ const server = Bun.serve<SocketData>({
       return eachRemoteLogin((ws, key) => {
         if (!ws.data.remoteAuth!.scanned) return;
         const ticket = `fake-ticket-${crypto.randomUUID()}`;
-        tickets.set(ticket, { key, ...nextTicket });
-        nextTicket = { captchas: [], reject: false };
+        tickets.set(ticket, { key });
         ws.send(JSON.stringify({ op: "pending_login", ticket }));
         if (url.searchParams.has("close")) ws.close(1000);
       });
@@ -13498,9 +13522,11 @@ const server = Bun.serve<SocketData>({
       if (url.searchParams.has("twice")) {
         captchas.push({ challenge: SECOND_TICKET_CAPTCHA, solution: "second-solution" });
       }
-      nextTicket = { captchas, reject: url.searchParams.has("reject") };
+      ticketCaptchas = captchas;
+      rejectTicket = url.searchParams.has("reject");
       return new Response("the next ticket asks for a captcha\n");
     }
+    if (path === "/_control/qr-exchanges") return json(qrExchanges);
     if (req.method === "POST" && path === "/_control/qr-cancel") {
       return eachRemoteLogin((ws) => {
         ws.send(JSON.stringify({ op: "cancel" }));
