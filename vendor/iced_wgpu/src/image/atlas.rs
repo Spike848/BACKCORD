@@ -469,6 +469,42 @@ impl Atlas {
             return;
         }
 
+        let kept = self.layers.len() - amount;
+        self.rebuild(kept, device, encoder, backend);
+    }
+
+    /// BACKCORD port: gives back the layers at the end that hold nothing
+    /// once pictures left the cache (a channel full of pictures scrolled
+    /// through, then closed), keeping one empty layer for the next
+    /// picture. Stock, the atlas only grew: every layer is 16 MiB of video
+    /// memory at 2048 by 2048, held until the window closed.
+    pub fn shrink(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+    ) {
+        let kept = layers_kept(&self.layers, self.backend);
+        if kept >= self.layers.len() {
+            return;
+        }
+        log::debug!(
+            "Shrinking atlas from {} layers to {kept}",
+            self.layers.len()
+        );
+        self.layers.truncate(kept);
+        self.rebuild(kept, device, encoder, self.backend);
+    }
+
+    /// A texture of as many layers as `self.layers`, with the first
+    /// `copied` of the old one's layers copied into it, where they hold
+    /// something.
+    fn rebuild(
+        &mut self,
+        copied: usize,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        backend: wgpu::Backend,
+    ) {
         // On the GL backend if layers.len() is a multiple of 6 we need to help wgpu figure out that this texture
         // is still a `GL_TEXTURE_2D_ARRAY` rather than `GL_TEXTURE_CUBE_MAP` or `GL_TEXTURE_CUBE_ARRAY`.
         // This will over-allocate some unused memory on GL, but it's better than not being able to
@@ -502,10 +538,7 @@ impl Atlas {
             view_formats: &[],
         });
 
-        let amount_to_copy = self.layers.len() - amount;
-
-        for (i, layer) in
-            self.layers.iter_mut().take(amount_to_copy).enumerate()
+        for (i, layer) in self.layers.iter_mut().take(copied).enumerate()
         {
             if layer.is_empty() {
                 continue;
@@ -561,9 +594,44 @@ impl Atlas {
     }
 }
 
+/// BACKCORD port: how many of `layers` the atlas keeps when it shrinks:
+/// up to the last that holds something, and one empty layer after it, or
+/// at least one layer (two on GL, whose texture would otherwise stop
+/// being an array).
+fn layers_kept(layers: &[Layer], backend: wgpu::Backend) -> usize {
+    let used = layers
+        .iter()
+        .rposition(|layer| !layer.is_empty())
+        .map_or(0, |last| last + 1);
+    let least = if backend == wgpu::Backend::Gl { 2 } else { 1 };
+    (used + 1).max(least)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BACKCORD port: the empty layers at the end go but one; the empty
+    /// ones between pictures stay, as moving pictures would cost a copy
+    /// each.
+    #[test]
+    fn a_shrinking_atlas_keeps_what_holds_pictures_and_one_spare() {
+        use wgpu::Backend::{Dx12, Gl, Vulkan};
+        let full = || Layer::Full;
+        assert_eq!(layers_kept(&[Layer::Empty], Dx12), 1);
+        assert_eq!(layers_kept(&[const { Layer::Empty }; 6], Vulkan), 1);
+        assert_eq!(layers_kept(&[const { Layer::Empty }; 6], Gl), 2);
+        assert_eq!(layers_kept(&[full(), Layer::Empty], Dx12), 2);
+        assert_eq!(
+            layers_kept(&[full(), Layer::Empty, Layer::Empty, Layer::Empty], Dx12),
+            2
+        );
+        assert_eq!(
+            layers_kept(&[Layer::Empty, full(), Layer::Empty, full(), Layer::Empty, Layer::Empty], Dx12),
+            5
+        );
+        assert_eq!(layers_kept(&[full(), full()], Dx12), 3);
+    }
 
     /// BACKCORD port: every upload starts where DX12 copies from without
     /// a buffer of its own, and where the belt and the other backends can.

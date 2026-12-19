@@ -296,7 +296,13 @@ impl Cache {
             .map(|entry| (entry, self.atlas.bind_group()))
     }
 
-    pub fn trim(&mut self) {
+    /// BACKCORD port: with the device and the frame's encoder, so the
+    /// atlas gives back the layers its pictures left.
+    pub fn trim(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+    ) {
         #[cfg(feature = "image")]
         {
             self.receive();
@@ -308,6 +314,8 @@ impl Cache {
 
         #[cfg(feature = "svg")]
         self.vector.trim(&mut self.atlas); // TODO: Concurrency
+
+        self.atlas.shrink(device, encoder);
     }
 
     #[cfg(feature = "image")]

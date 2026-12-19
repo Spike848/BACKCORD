@@ -174,3 +174,27 @@ which the GPU renderer does, isn't in it. Animations (the typing dots,
 moving pictures, a speaker's glow) redraw their own widgets with
 `request_redraw_at` and build nothing; the tree is built again only after
 a message.
+
+## The GPU renderer's share on Windows
+
+On Windows most of what Task Manager shows for BACKCORD is the GPU
+renderer's: Direct3D 12 and the graphics driver in the process, apart from
+BACKCORD's own data. Measured on 19 December 2026 with an RTX 3090 (driver
+580) on Windows 11, the perf/ottimizzazioni branch, a 1120×760 window, its
+own data folder and `BACKCORD_DISCORD_TEST_SERVER` pointing at
+`testing/fake_discord.ts` in WSL:
+
+| | Task Manager memory | Private bytes | Video memory |
+| --- | --- | --- | --- |
+| `--preview`, `--renderer software` | 21 MB | 27 MB | 0 |
+| `--preview`, GPU | — | 176 MB | 65 MB |
+| fake Discord, #general open, GPU | 105–117 MB | 199–221 MB | 65–73 MB |
+
+Idle, the GPU renderer took 0.05–0.16% of the GPU's engines and about 0.1%
+of the processor. `scripts/ui-session` and its display have no GPU under
+WSL, so the GPU renderer's memory is measured on Windows itself.
+
+Pictures go to the renderer's atlas, 2048×2048 layers of 16 MiB of video
+memory each. Stock iced_wgpu only ever added layers; the vendored one gives
+back the empty layers at the end once the pictures in them left (keeping one
+spare), as `Atlas::shrink` in `vendor/iced_wgpu/src/image/atlas.rs` says.

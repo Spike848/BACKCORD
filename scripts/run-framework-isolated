@@ -48,7 +48,11 @@ if not args.seat_plugin.exists():
     subprocess.run([str(Path(__file__).with_name('build-framework-seat')), str(args.seat_plugin)], check=True, timeout=35)
 if not args.gtk_dpi_module.exists():
     subprocess.run([str(Path(__file__).with_name('build-framework-gtk-dpi')), str(args.gtk_dpi_module)], check=True, timeout=35)
-with tempfile.TemporaryDirectory(prefix='backcord-framework-display-') as temporary:
+# The display's socket lives in this folder, and a Unix socket's path is at
+# most 107 bytes: nix develop's TMPDIR (/tmp/nix-shell.XXXXXX/nix-shell-...)
+# leaves too little room, so a long one gives way to /tmp.
+short_temporary = '/tmp' if len(tempfile.gettempdir()) > 40 and Path('/tmp').is_dir() else None
+with tempfile.TemporaryDirectory(prefix='backcord-framework-display-', dir=short_temporary) as temporary:
     runtime = Path(temporary)
     runtime.chmod(0o700)
     configuration = runtime / 'config'
