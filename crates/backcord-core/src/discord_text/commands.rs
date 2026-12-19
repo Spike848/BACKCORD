@@ -1012,6 +1012,7 @@ pub fn live(
         channel,
         user,
         name,
+        style,
     }) = &event
     {
         // Nobody blocked is seen typing.
@@ -1022,11 +1023,14 @@ pub fn live(
             guild.as_deref().unwrap_or(backcord_discord::ready::PRIVATE),
             channel,
         );
-        channels
-            .typing
-            .entry(room.clone())
-            .or_default()
-            .insert(user.clone(), (name.clone(), Instant::now() + TYPING));
+        channels.typing.entry(room.clone()).or_default().insert(
+            user.clone(),
+            super::channels::Typist {
+                name: name.clone(),
+                until: Instant::now() + TYPING,
+                style: style.clone(),
+            },
+        );
         channels.typing_changed(&room, events);
         let done = done.clone();
         tokio::spawn(async move {

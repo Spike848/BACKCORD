@@ -153,6 +153,7 @@ fn safety_setup_saves_each_choice_as_its_made_and_puts_it_back_if_refused() {
         convert_emoticons: true,
         email_verified: false,
         required_action: None,
+        typing_style: None,
         auth_session: None,
     });
     app.apply(discord_event(snapshot));

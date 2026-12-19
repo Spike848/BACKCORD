@@ -137,6 +137,7 @@ fn a_server_profile_is_edited_as_discords_per_server_profile_editor_does() {
         convert_emoticons: true,
         email_verified: false,
         required_action: None,
+        typing_style: None,
         auth_session: None,
     });
     app.apply(discord_event(snapshot));
@@ -392,6 +393,7 @@ fn the_main_profile_is_edited_as_discords_profile_editor_does() {
         convert_emoticons: true,
         email_verified: false,
         required_action: None,
+        typing_style: None,
         auth_session: None,
     });
     app.apply(discord_event(snapshot));

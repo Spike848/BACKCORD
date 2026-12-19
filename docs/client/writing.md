@@ -287,7 +287,11 @@ twenty frames a second while they show, and "Sam is typing..." where the
 messages' text starts, breathing between half and full
 brightness under a veil of the chat's ground, drawn the same way. While
 moving pictures don't play (`pictures::plays`) the dots stand level, the
-words hold still, and neither asks for frames. Under a message of one's own that didn't go:
+words hold still, and neither asks for frames. Someone typing alone with a
+custom typing indicator has their three emojis in the dots' place (`Emojis`),
+16 px each, rising in a wave, swelling in a pulse or rocking for a ring, each a
+little after the one before, and their word in the line ("Sam is yapping...",
+`AppState::typing_styles`). Under a message of one's own that didn't go:
 Discord's "Processing (2/5)..." while Discord gives its files their
 places, then "Uploading 3 Files" with a bar and how many percent went
 (`ChatMessage::upload`, told four times a second while it changes), with

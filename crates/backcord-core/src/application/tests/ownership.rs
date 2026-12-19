@@ -32,6 +32,7 @@ fn account(app: &mut Application, mfa: bool, email: bool) {
         convert_emoticons: true,
         email_verified: false,
         required_action: None,
+        typing_style: None,
         auth_session: None,
     });
     app.apply(discord_event(snapshot));

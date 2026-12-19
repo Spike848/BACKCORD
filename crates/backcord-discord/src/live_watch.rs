@@ -44,7 +44,8 @@ pub struct Seen {
     pub channel: String,
 }
 
-static WATCH: RwLock<Option<Watch>> = RwLock::new(None);
+/// Shared, so each event takes it without copying its lists.
+static WATCH: RwLock<Option<std::sync::Arc<Watch>>> = RwLock::new(None);
 static SEEN: Mutex<VecDeque<Seen>> = Mutex::new(VecDeque::new());
 /// The status each watched person last had, so only changes show.
 static STATUS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
@@ -67,7 +68,7 @@ pub fn set(watch: Option<Watch>) {
     if watch.is_none() {
         clear();
     }
-    *WATCH.write().unwrap_or_else(|p| p.into_inner()) = watch;
+    *WATCH.write().unwrap_or_else(|p| p.into_inner()) = watch.map(std::sync::Arc::new);
 }
 
 /// What happens with each message this account sends: none stops counting.

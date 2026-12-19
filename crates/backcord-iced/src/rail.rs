@@ -1550,14 +1550,15 @@ impl<'a> View<'a> {
         };
         // Home Typing: someone typing in a DM shows on the button.
         let typing = backcord_core::tweaks::Tweak::HomeTyping.on()
-            && self.cx.state.rooms.iter().any(|room| {
-                room.direct
+            // The few rooms someone types in, not every room listed.
+            && self.cx.state.typing.iter().any(|(id, names)| {
+                !names.is_empty()
                     && self
                         .cx
                         .state
-                        .typing
-                        .get(&room.id)
-                        .is_some_and(|names| !names.is_empty())
+                        .rooms
+                        .iter()
+                        .any(|room| room.direct && room.id == *id)
             });
         let marks = Marks {
             selected: home.selected,

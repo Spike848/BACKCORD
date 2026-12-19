@@ -2153,6 +2153,7 @@ mod tests {
                 convert_emoticons: true,
                 email_verified: false,
                 required_action: None,
+                typing_style: None,
                 auth_session: None,
             }),
             servers: vec![MarkedServer::marked(

@@ -130,11 +130,13 @@ pub fn tr(english: &'static str) -> &'static str {
 /// The Italian for any English text, by the table's entry for it or a
 /// template it fits; the text as it is when none does, in English, or
 /// with the `english` feature.
-pub fn t(english: impl AsRef<str>) -> String {
-    let english = english.as_ref();
-    if self::english() || english.is_empty() {
-        return english.to_owned();
+pub fn t(english: impl AsRef<str> + Into<String>) -> String {
+    // In English the text goes as it came: a `String` made for it moves
+    // rather than being copied.
+    if self::english() || english.as_ref().is_empty() {
+        return english.into();
     }
+    let english = english.as_ref();
     // Two generations: past 10,000 the older goes, and what was asked
     // since stays, rather than every translation going at once.
     static KNOWN: OnceLock<Mutex<[HashMap<String, String>; 2]>> = OnceLock::new();

@@ -142,6 +142,7 @@ fn decorations_and_nameplates_reach_profiles_and_the_account() {
             convert_emoticons: true,
             email_verified: false,
             required_action: None,
+            typing_style: None,
             auth_session: None,
         }),
         ..Default::default()
@@ -208,6 +209,7 @@ fn profile_switches_that_are_off_ask_for_nothing() {
                 convert_emoticons: true,
                 email_verified: false,
                 required_action: None,
+                typing_style: None,
                 auth_session: None,
             }),
             ..Default::default()
@@ -1189,4 +1191,66 @@ fn a_fetched_profiles_theme_is_kept_for_call_tiles() {
         }),
     });
     assert!(app.state.profile_themes.is_empty(), "taken off");
+}
+
+#[test]
+#[cfg(feature = "discord")]
+fn a_chosen_typing_indicator_saves_and_reset_sends_discords_own_line() {
+    use crate::chat::typing_style::{TypingAnimation, TypingEmoji, TypingStyle};
+    let mut app = discord_server();
+    app.state.discord_user = Some("1".into());
+    app.dispatch(Action::EditProfile);
+    app.apply(Event::OwnProfile {
+        server: None,
+        result: Ok(chat::OwnProfile::default()),
+    });
+    let editor = app.state.profile_editor.as_ref().unwrap();
+    assert!(editor.change().is_none() && editor.typing_style.is_none());
+
+    let saved = |effects: Vec<Effect>| match effects.as_slice() {
+        [
+            Effect::Backend(Command::Discord(DiscordCommand::SaveProfile {
+                server: None,
+                change,
+            })),
+        ] => change.typing_style.clone(),
+        other => panic!("{} effects", other.len()),
+    };
+    let style = TypingStyle {
+        emojis: ["🔥", "✨", "💬"]
+            .map(|emoji| TypingEmoji::Unicode(emoji.into()))
+            .to_vec(),
+        animation: TypingAnimation::Wave,
+        suggestion: 1,
+    };
+    app.dispatch(Action::ChooseTypingStyle(Some(style.clone())));
+    assert_eq!(
+        saved(app.dispatch(Action::SaveProfile)),
+        Some(Some(style.clone()))
+    );
+    app.apply(Event::ProfileSaved {
+        server: None,
+        result: Ok(()),
+    });
+    let profile = app.state.profile_editor.as_ref().unwrap().profile.clone();
+    app.apply(Event::OwnProfile {
+        server: None,
+        result: Ok(profile.unwrap()),
+    });
+    let editor = app.state.profile_editor.as_ref().unwrap();
+    assert!(editor.change().is_none(), "saved, it's no longer a change");
+    assert_eq!(editor.kept_typing.as_ref(), Some(&style));
+    assert_eq!(editor.typing_style.as_ref(), Some(&style), "it stays shown");
+
+    // One that says nothing is Discord's own line, which goes as null.
+    app.dispatch(Action::ChooseTypingStyle(Some(TypingStyle::default())));
+    assert!(
+        app.state
+            .profile_editor
+            .as_ref()
+            .unwrap()
+            .typing_style
+            .is_none()
+    );
+    assert_eq!(saved(app.dispatch(Action::SaveProfile)), Some(None));
 }

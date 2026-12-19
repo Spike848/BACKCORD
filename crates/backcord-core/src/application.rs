@@ -1177,6 +1177,9 @@ pub struct AppState {
     pub tag_server: Option<(String, chat::TagServerAnswer)>,
     /// Who else is typing, by room.
     pub typing: HashMap<String, Vec<String>>,
+    /// The custom typing indicator of the one typing alone in a room, by
+    /// room ([`chat::TypingStyle`]).
+    pub typing_styles: HashMap<String, chat::TypingStyle>,
     /// The `@` or `#` word being typed in the composer, if any: its sigil and
     /// what follows it.
     pub mention_query: Option<(char, String)>,
@@ -1755,8 +1758,14 @@ impl AppState {
             .and_then(|room| self.typing.get(room))
             .map(Vec::as_slice)
             .unwrap_or_default();
+        let style = self
+            .selected
+            .as_ref()
+            .and_then(|room| self.typing_styles.get(room));
         match names {
             [] => String::new(),
+            // A custom typing indicator's word, as Discord's line says it.
+            [one] if let Some(style) = style => format!("{one} is {}...", style.word()),
             [one] => format!("{one} is typing..."),
             [one, two] => format!("{one} and {two} are typing..."),
             [one, two, three] => format!("{one}, {two} and {three} are typing..."),
@@ -3730,6 +3739,9 @@ pub enum Action {
         effect: u8,
         colours: String,
     },
+    /// Set the custom typing indicator from its window, in the main
+    /// profile's editor; none for Discord's own line.
+    ChooseTypingStyle(Option<crate::chat::typing_style::TypingStyle>),
     /// The profile editor's wishlist tab opened.
     OpenWishlist,
     /// The profile editor's choice of collectibles opened: what this
@@ -6667,6 +6679,10 @@ impl Application {
                 self.choose_name_style(font, effect, &colours);
                 vec![]
             }
+            Action::ChooseTypingStyle(style) => {
+                self.choose_typing_style(style);
+                vec![]
+            }
             Action::SetCosmetics(cosmetics) => {
                 self.state.cosmetics = cosmetics;
                 vec![]
@@ -7214,7 +7230,28 @@ impl Application {
                     english_body: false,
                 })];
             }
-            Event::Typing { room, names } => {
+            Event::Typing { room, names, style } => {
+                let mut pictures = Vec::new();
+                match style.filter(|_| names.len() == 1) {
+                    Some(style) => {
+                        // Its custom emojis' pictures, for the typing line.
+                        pictures = style
+                            .shown_emojis()
+                            .iter()
+                            .filter_map(|emoji| match emoji {
+                                chat::TypingEmoji::Custom { id, .. } => {
+                                    crate::discord::emoji_picture(id)
+                                }
+                                chat::TypingEmoji::Unicode(_) => None,
+                            })
+                            .collect();
+                        self.state.typing_styles.insert(room.clone(), style);
+                    }
+                    None => {
+                        self.state.typing_styles.remove(&room);
+                    }
+                }
+                let pictures = self.wanted_pictures(pictures);
                 // Typing Alerts: those watched who start typing notify.
                 let started = crate::watch_alerts::started_typing(
                     self.state
@@ -7258,8 +7295,8 @@ impl Application {
                 } else {
                     self.state.typing.insert(room, names);
                 }
-                if !alerts.is_empty() {
-                    return alerts;
+                if !alerts.is_empty() || !pictures.is_empty() {
+                    return alerts.into_iter().chain(pictures).collect();
                 }
             }
             #[cfg(feature = "discord")]

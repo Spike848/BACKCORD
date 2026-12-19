@@ -228,15 +228,27 @@ impl Application {
             self.known_channels = None;
             return vec![];
         }
+        // The same channels as before: nothing to make or compare a set of.
+        if let Some(known) = &self.known_channels {
+            let mut count = 0;
+            let same = self
+                .discord_index
+                .rooms()
+                .filter(|room| !room.direct && room.parent.is_none())
+                .all(|room| {
+                    count += 1;
+                    known.contains(&room.id)
+                });
+            if same && count == known.len() {
+                return vec![];
+            }
+        }
         let listed: std::collections::HashSet<String> = self
             .discord_index
             .rooms()
             .filter(|room| !room.direct && room.parent.is_none())
             .map(|room| room.id.clone())
             .collect();
-        if self.known_channels.as_ref() == Some(&listed) {
-            return vec![];
-        }
         let Some(known) = self.known_channels.replace(listed.clone()) else {
             return vec![];
         };

@@ -2367,17 +2367,30 @@ impl Names {
         };
         self.saw(user);
         let key = (guild, user);
-        let nick = member["nick"].as_str().map(str::to_owned);
-        let mut learned = changed(&mut self.nicknames, key, nick);
-        let avatar = member["avatar"].as_str().map(str::to_owned);
-        learned |= changed(&mut self.member_avatars, key, avatar);
+        // What's known already is compared as it came, so a member object
+        // that changes nothing (most of a member list's) makes no copies.
+        let nick = member["nick"].as_str();
+        let mut learned = self.nicknames.get(&key).map(String::as_str) != nick
+            && changed(&mut self.nicknames, key, nick.map(str::to_owned));
+        let avatar = member["avatar"].as_str();
+        learned |= self.member_avatars.get(&key).map(String::as_str) != avatar
+            && changed(&mut self.member_avatars, key, avatar.map(str::to_owned));
         // Some member objects leave the roles out.
         if let Some(roles) = member["roles"].as_array() {
-            let roles: Arc<[String]> = roles
-                .iter()
-                .filter_map(|role| role.as_str().map(str::to_owned))
-                .collect();
-            learned |= changed(&mut self.roles, key, Some(roles));
+            let same = self.roles.get(&key).is_some_and(|known| {
+                known.len() == roles.len()
+                    && known
+                        .iter()
+                        .zip(roles)
+                        .all(|(known, role)| role.as_str() == Some(known.as_str()))
+            });
+            if !same {
+                let roles: Arc<[String]> = roles
+                    .iter()
+                    .filter_map(|role| role.as_str().map(str::to_owned))
+                    .collect();
+                learned |= changed(&mut self.roles, key, Some(roles));
+            }
         }
         // What they equip for this server alone, which is there when they do
         // and null when they don't; a member object that leaves them out says

@@ -6,8 +6,9 @@
 //! [`look`] works out what a profile shows once each time the core's view
 //! of it changes; `body` draws the card in each of its three places;
 //! `full` the full profile's tabs; `activity` an activity's card;
-//! [`editor`] the profile editor, drawn with the card's parts, and
-//! [`name_style`] its Display Name Style window.
+//! [`editor`] the profile editor, drawn with the card's parts,
+//! [`name_style`] its Display Name Style window and [`typing_style`] its
+//! Custom Typing Indicator window.
 
 pub(crate) mod activity;
 pub mod body;
@@ -17,6 +18,7 @@ pub mod editor;
 mod full;
 pub mod look;
 pub mod name_style;
+pub mod typing_style;
 
 use crate::widgets::scroll_view;
 use std::{cell::RefCell, collections::HashMap, sync::Arc};

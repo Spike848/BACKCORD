@@ -131,6 +131,152 @@ impl<'a> From<Dots> for Element<'a, Message> {
     }
 }
 
+/// A custom typing indicator's three emojis, in place of the dots, moving
+/// as their owner chose (Discord's Pulse, Ring or Wave) while `plays`.
+struct Emojis {
+    pictures: Vec<Option<iced::advanced::image::Handle>>,
+    animation: backcord_core::chat::TypingAnimation,
+    plays: bool,
+}
+
+/// An emoji's side in the typing line, and the room between two.
+const EMOJI: f32 = 16.0;
+const EMOJI_GAP: f32 = 2.0;
+
+impl Emojis {
+    fn width(&self) -> f32 {
+        let count = self.pictures.len() as f32;
+        count * EMOJI + (count - 1.0).max(0.0) * EMOJI_GAP
+    }
+}
+
+impl Widget<Message, Theme, Renderer> for Emojis {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fixed(self.width()), Length::Fixed(LINE))
+    }
+
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Started>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(Started(Instant::now()))
+    }
+
+    fn layout(&mut self, _: &mut Tree, _: &Renderer, _: &layout::Limits) -> layout::Node {
+        layout::Node::new(Size::new(self.width(), LINE))
+    }
+
+    fn update(
+        &mut self,
+        _tree: &mut Tree,
+        event: &iced::Event,
+        _layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _renderer: &Renderer,
+        _clipboard: &mut dyn iced::advanced::Clipboard,
+        shell: &mut iced::advanced::Shell<'_, Message>,
+        _viewport: &Rectangle,
+    ) {
+        let moves = self.animation != backcord_core::chat::TypingAnimation::None;
+        if self.plays
+            && moves
+            && let iced::Event::Window(window::Event::RedrawRequested(now)) = event
+        {
+            shell.request_redraw_at(*now + backcord_iced_kit::widgets::paced(FRAME));
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        _theme: &Theme,
+        _style: &renderer::Style,
+        layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        use backcord_core::chat::TypingAnimation;
+        use iced::advanced::image::{self as raster, Renderer as _};
+        let Started(start) = tree.state.downcast_ref::<Started>();
+        let ms = if self.plays {
+            start.elapsed().as_millis() as f32
+        } else {
+            0.0
+        };
+        let bounds = layout.bounds();
+        for (at, picture) in self.pictures.iter().enumerate() {
+            let Some(handle) = picture else {
+                continue;
+            };
+            // Each a little after the one before, as Discord's stagger.
+            let phase = (ms * 0.36 - at as f32 * 60.0).to_radians().sin();
+            let (lift, grow, turn) = match self.animation {
+                TypingAnimation::None => (0.0, 1.0, 0.0),
+                TypingAnimation::Wave => (2.5 * phase, 1.0, 0.0),
+                TypingAnimation::Pulse => (0.0, 1.0 + 0.12 * phase.max(0.0), 0.0),
+                TypingAnimation::Ring => (0.0, 1.0, 0.25 * phase),
+            };
+            let side = EMOJI * grow;
+            let centre = iced::Point::new(
+                bounds.x + at as f32 * (EMOJI + EMOJI_GAP) + EMOJI / 2.0,
+                bounds.y + LINE / 2.0 - lift,
+            );
+            let drawn = Rectangle::new(
+                iced::Point::new(centre.x - side / 2.0, centre.y - side / 2.0),
+                Size::new(side, side),
+            );
+            renderer.draw_image(
+                raster::Image {
+                    handle: handle.clone(),
+                    filter_method: raster::FilterMethod::Linear,
+                    rotation: iced::Radians(turn),
+                    border_radius: iced::border::Radius::default(),
+                    opacity: 1.0,
+                    snap: false,
+                },
+                drawn,
+                *viewport,
+            );
+        }
+    }
+}
+
+impl<'a> From<Emojis> for Element<'a, Message> {
+    fn from(emojis: Emojis) -> Self {
+        Element::new(emojis)
+    }
+}
+
+/// The emojis of the custom typing indicator of the one typing alone in
+/// the open conversation, as pictures, when it has its three.
+fn style_emojis<'a>(ctx: &crate::ctx::Ctx<'a>) -> Option<Emojis> {
+    use backcord_core::chat::TypingEmoji;
+    let room = ctx.state.selected.as_ref()?;
+    let style = ctx.state.typing_styles.get(room)?;
+    let shown = style.shown_emojis();
+    if shown.is_empty() {
+        return None;
+    }
+    let size = (EMOJI * 2.0) as u32;
+    let pictures = shown
+        .iter()
+        .map(|emoji| match emoji {
+            TypingEmoji::Unicode(text) => {
+                emojis::get(text).and_then(|emoji| ctx.emoji_picture(emoji.as_str(), size))
+            }
+            TypingEmoji::Custom { id, .. } => backcord_core::discord::emoji_picture(id)
+                .and_then(|url| ctx.picture(&url, size, size, false)),
+        })
+        .collect();
+    Some(Emojis {
+        pictures,
+        animation: style.shown_animation(),
+        plays: ctx.plays,
+    })
+}
+
 /// Round the words, while `plays`: a veil of the line's `ground` over them,
 /// thickening and thinning, so they show at [`breath`] of their brightness.
 struct Breathe {
@@ -290,18 +436,29 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
             plays: ctx.plays,
         },
     );
-    let dots = container(Dots {
-        ink: theme.muted,
-        plays: ctx.plays,
-        scale: 1.0,
-    })
-    .style(move |_| crate::style::fill(chat));
+    // A custom typing indicator's emojis take the dots' place.
+    let (lead, width): (Element<'a, Message>, f32) = match style_emojis(&ctx) {
+        Some(emojis) => {
+            let width = emojis.width();
+            (emojis.into(), width)
+        }
+        None => (
+            Dots {
+                ink: theme.muted,
+                plays: ctx.plays,
+                scale: 1.0,
+            }
+            .into(),
+            DOTS,
+        ),
+    };
+    let dots = container(lead).style(move |_| crate::style::fill(chat));
     // The dots centred under the avatars' 72 px gutter, the words where
     // the messages' text starts.
     Some(
         // Over the list: a card's video playing leaves it out.
         container(crate::web_video::cover(
-            row![dots, words].spacing(68.0 - 20.0 - DOTS),
+            row![dots, words].spacing((68.0 - 20.0 - width).max(6.0)),
         ))
         .padding(Padding::ZERO.left(20))
         .width(Length::Fill)

@@ -297,6 +297,31 @@ pub(super) fn customize<'a>(
     ]
     .spacing(6)
     .align_y(Alignment::Center);
+    // Custom Typing Indicator: the line as the chat shows it, which opens
+    // its window. Discord offers it with Nitro alone; without (or with
+    // Basic) the tile does nothing and says so.
+    let mut typing = column![cell(
+        ctx,
+        crate::profile::typing_style::tile_face(
+            ctx,
+            core.typing_style.as_ref(),
+            profile.name.as_str()
+        ),
+        42.0,
+        None,
+        (ready && core.may_style_typing())
+            .then(|| message(Event::Typing(crate::profile::typing_style::Event::Open))),
+    )]
+    .spacing(6);
+    if !core.may_style_typing() {
+        typing = typing.push(
+            text(backcord_iced_kit::i18n::tr(
+                "Custom typing indicators take Nitro.",
+            ))
+            .size(12)
+            .color(theme.muted),
+        );
+    }
     let mut decorations = column![row![avatar, decoration].spacing(8)].spacing(6);
     if local_decoration(ctx) {
         decorations = decorations.push(local_note(
@@ -321,6 +346,10 @@ pub(super) fn customize<'a>(
             row![effect, frame].spacing(8).into()
         ),
         column![style_title, style].spacing(8),
+        group(
+            backcord_iced_kit::i18n::tr("Typing Indicator"),
+            typing.into()
+        ),
         group(backcord_iced_kit::i18n::tr("Badges"), badges.into()),
     ]
     .spacing(16)

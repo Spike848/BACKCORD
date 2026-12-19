@@ -1344,6 +1344,22 @@ Discord's usual white is no style at all. The server tag's chip under the
 pronouns lists the servers this account is in that offer a tag, from their
 `profile` in READY, searchable, and No Server Tag.
 
+The Typing Indicator tile, under the name style's, is Discord's Custom Typing
+Indicator (a Nitro perk, in beta since October 2026): in place of "is
+typing...", three emojis that move (None, Pulse, Ring or Wave) and a word from
+Discord's list ("is yapping...", "is meowing..."), which everyone in the chat
+sees while its owner is the only one typing. The tile shows the line as it
+stands and opens the window (`profile/typing_style.rs`): its preview, three
+emoji slots filled from a field where Unicode emojis are typed or pasted,
+`:shortcode:`s and custom emoji by `:name:` or `<:name:id>`, up to three;
+the animation, which takes all three, as Discord's editor has it; the word,
+"typing" being Default; Surprise Me, Reset (back to Discord's own line),
+Cancel and Apply. Applied, it waits with the profile's other changes, and
+Save Changes sends it as `typing_indicator_style` (`emojis`, `animation`,
+`typing_suggestion`) in `PATCH /users/@me`, `null` after a Reset. The
+editor starts from the account's own, as READY and USER_UPDATE give it. It
+takes Nitro or Classic, not Basic: without, the tile does nothing and says so.
+
 Discord's client checks the same Nitro as for server profiles: a banner, the
 theme and the name style take `canUsePremiumProfileCustomization`, so
 `premium_type` 2, and an animated avatar `canUseAnimatedAvatar`, so 1 or 2.

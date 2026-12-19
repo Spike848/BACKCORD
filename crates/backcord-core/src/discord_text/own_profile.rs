@@ -562,6 +562,17 @@ pub(super) fn main_bodies(change: &ProfileChange) -> (Value, Value) {
     if let Some(theme) = change.theme {
         profile.insert("theme_colors".into(), serde_json::json!(theme));
     }
+    // The custom typing indicator is the user's, as Discord's mobile
+    // client sends it; null goes back to Discord's own line.
+    if let Some(style) = &change.typing_style {
+        user.insert(
+            "typing_indicator_style".into(),
+            style.as_ref().map_or(
+                Value::Null,
+                backcord_discord::typing_style::TypingStyle::to_json,
+            ),
+        );
+    }
     if let Some(style) = &change.name_style {
         user.insert(
             "display_name_font_id".into(),

@@ -288,6 +288,7 @@ pub(super) fn live_events(
                 channel: channel(),
                 user: user.to_owned(),
                 name,
+                style: crate::typing_style::TypingStyle::parse(&data["typing_indicator_style"]),
             }]
         }
         Event::VoiceStateUpdate if data["user_id"] == me => {

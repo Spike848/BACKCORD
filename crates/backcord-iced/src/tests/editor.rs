@@ -268,6 +268,80 @@ fn the_name_style_tile_opens_its_window_which_applies_the_style_chosen() {
     assert!(app.client.state().profile_editor.is_none());
 }
 
+#[test]
+fn the_typing_indicator_tile_opens_its_window_which_applies_the_style_chosen() {
+    use crate::profile::typing_style::Event as Typing;
+    use backcord_core::chat::typing_style::{TypingAnimation, TypingEmoji};
+    let mut app = open();
+    let core = |app: &App| app.client.state().profile_editor.clone().expect("open");
+    let typing = |event: Typing| edit(EditorEvent::Typing(event));
+    // Without Nitro it doesn't open.
+    let _ = app.update(typing(Typing::Open));
+    assert!(!shows(&app, "Phrase"));
+    change(&mut app, |state| {
+        state.profile_editor.as_mut().expect("open").premium = 2;
+    });
+    let _ = app.update(typing(Typing::Open));
+    for words in [
+        "Typing Indicator",
+        "Emojis",
+        "Animation",
+        "Phrase",
+        "Default",
+        "yapping",
+        "Choose 3 emojis to animate them.",
+        "Surprise Me",
+        "Cancel",
+        "Apply",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    assert!(
+        shows(&app, "Alice is typing..."),
+        "the preview: Discord's own line"
+    );
+    // Three emojis, a wave and "yapping".
+    let _ = app.update(typing(Typing::Emojis("🔥 ✨ 💬".into())));
+    assert!(!shows(&app, "Choose 3 emojis to animate them."));
+    let _ = app.update(typing(Typing::Animation(TypingAnimation::Wave)));
+    let _ = app.update(typing(Typing::Word(1)));
+    assert!(shows(&app, "Alice is yapping..."));
+    let _ = app.update(typing(Typing::Apply));
+    assert!(!shows(&app, "Phrase"));
+    let applied = core(&app).typing_style.expect("a style");
+    assert_eq!(
+        applied.emojis,
+        ["🔥", "✨", "💬"]
+            .map(|emoji| TypingEmoji::Unicode(emoji.into()))
+            .to_vec()
+    );
+    assert_eq!(
+        (applied.animation, applied.suggestion),
+        (TypingAnimation::Wave, 1)
+    );
+    assert!(shows(&app, BAR), "kept with the other edits until saved");
+    // Opened again, it shows the style as it stands; Reset and Apply go
+    // back to Discord's own line.
+    let _ = app.update(typing(Typing::Open));
+    let window = app
+        .profiles
+        .editor
+        .get()
+        .and_then(|editor| editor.typing.as_ref());
+    assert_eq!(
+        window.map(|window| (window.field.clone(), window.changed())),
+        Some(("🔥 ✨ 💬".to_owned(), false))
+    );
+    let _ = app.update(typing(Typing::Reset));
+    let _ = app.update(typing(Typing::Apply));
+    assert!(core(&app).typing_style.is_none());
+    // Escape closes the window, keeping the editor.
+    let _ = app.update(typing(Typing::Open));
+    escape(&mut app);
+    assert!(!shows(&app, "Phrase"));
+    assert!(app.client.state().profile_editor.is_some());
+}
+
 /// The bio as the core holds it.
 fn bio(app: &App) -> String {
     app.client

@@ -162,6 +162,10 @@ pub struct Account {
     /// changes it, null once done.
     #[serde(default)]
     pub required_action: Option<String>,
+    /// Its custom typing indicator (Nitro), as READY's and USER_UPDATE's
+    /// `typing_indicator_style` say; none for Discord's own line.
+    #[serde(default)]
+    pub typing_style: Option<crate::typing_style::TypingStyle>,
     /// The hash of this login's session, as READY gives it, which marks
     /// this device among [`Discord::devices`].
     #[serde(default)]
@@ -967,6 +971,8 @@ pub enum Live {
         channel: String,
         user: String,
         name: String,
+        /// Their custom typing indicator, as the event carries it.
+        style: Option<crate::typing_style::TypingStyle>,
     },
     /// Names were learned, so mentions and authors may render differently.
     Names,

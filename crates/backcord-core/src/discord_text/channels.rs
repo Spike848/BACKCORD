@@ -51,7 +51,9 @@ pub struct Channels {
     pub(super) recent: Vec<OpenChannel>,
     pub(super) previews: SharedPreviews,
     /// Who is typing in each channel, by user id, with their name and until when.
-    pub(super) typing: HashMap<String, HashMap<String, (String, Instant)>>,
+    /// Who types, by room: each one's name, until when, and custom typing
+    /// indicator.
+    pub(super) typing: HashMap<String, HashMap<String, Typist>>,
     /// Where this account last told Discord it's typing, and when.
     pub(super) typed: Option<(String, Instant)>,
     /// Counts member searches, so one typed over before it went is dropped.
@@ -68,10 +70,16 @@ impl Channels {
     pub(super) fn typing_changed(&mut self, room: &str, events: &UnboundedSender<Event>) {
         let now = Instant::now();
         let mut names = Vec::new();
+        let mut style = None;
         if let Some(typing) = self.typing.get_mut(room) {
-            typing.retain(|_, (_, until)| *until > now);
-            names = typing.values().map(|(name, _)| name.clone()).collect();
+            typing.retain(|_, typist| typist.until > now);
+            names = typing.values().map(|typist| typist.name.clone()).collect();
             names.sort();
+            // A custom typing indicator shows while its owner types alone,
+            // as Discord's client shows it.
+            if let [(_, typist)] = typing.iter().collect::<Vec<_>>().as_slice() {
+                style.clone_from(&typist.style);
+            }
             if typing.is_empty() {
                 self.typing.remove(room);
             }
@@ -79,6 +87,7 @@ impl Channels {
         let _ = events.send(Event::Typing {
             room: room.to_owned(),
             names,
+            style,
         });
     }
 
@@ -181,6 +190,14 @@ pub(super) fn save(saved: Option<(String, Vec<Message>)>) {
             backcord_discord::cache::save_messages(&channel, messages);
         });
     }
+}
+
+/// Someone typing in a room: their name, until when it lasts, and their
+/// custom typing indicator, if they have one.
+pub(super) struct Typist {
+    pub name: String,
+    pub until: Instant,
+    pub style: Option<crate::chat::TypingStyle>,
 }
 
 #[cfg(test)]

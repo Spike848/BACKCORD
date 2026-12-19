@@ -29,6 +29,7 @@ fn linked(verified: bool) -> Application {
         convert_emoticons: true,
         email_verified: verified,
         required_action: None,
+        typing_style: None,
         auth_session: Some("this".into()),
     });
     app.apply(discord_event(snapshot));

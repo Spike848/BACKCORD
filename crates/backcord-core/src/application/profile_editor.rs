@@ -7,6 +7,7 @@
 //! in docs/discord/people.md.
 
 use super::*;
+use crate::chat::typing_style::TypingStyle;
 use crate::chat::{
     CollectibleKind, OwnProfile, Permission, PickedPicture, ProfileChange, ProfilePicture,
     Wardrobe, Wishlist,
@@ -60,6 +61,7 @@ pub struct Sent {
     pub colour: String,
     pub theme: Option<[u32; 2]>,
     pub name_style: Option<crate::chat::NameStyle>,
+    pub typing_style: Option<TypingStyle>,
     pub tag: Option<Option<String>>,
     /// [`ProfileEditor::picture_edits`] then.
     pub picture_edits: u32,
@@ -116,6 +118,11 @@ pub struct ProfileEditor {
     pub kept_theme: Option<[u32; 2]>,
     pub kept_style: Option<crate::chat::NameStyle>,
     pub look_loaded: bool,
+    /// The custom typing indicator as chosen (Discord's Nitro perk), none
+    /// for Discord's own "is typing...", and what Discord has, taken from
+    /// the account when the main profile's editor opens.
+    pub typing_style: Option<TypingStyle>,
+    pub kept_typing: Option<TypingStyle>,
     /// The server tag chosen: none while it stays as it is, then the server's
     /// id, or none for no tag.
     pub chosen_tag: Option<Option<String>>,
@@ -193,6 +200,12 @@ impl ProfileEditor {
     /// Whether it may set an animated avatar, which Classic may too.
     pub fn animated(&self) -> bool {
         matches!(self.premium, 1 | 2)
+    }
+
+    /// Whether this account may choose a custom typing indicator: the main
+    /// profile's, with Nitro or Classic, not Basic, as Discord offers it.
+    pub fn may_style_typing(&self) -> bool {
+        self.main() && matches!(self.premium, 1 | 2)
     }
 
     /// Whether this account may change a text. Discord shows the banner
@@ -375,6 +388,10 @@ impl ProfileEditor {
                 .accent()
                 .ok()
                 .filter(|accent| self.may_write(ProfileText::Colour) && *accent != profile.accent),
+            // The main profile's alone; going back to Discord's own line
+            // sends none.
+            typing_style: (self.main() && self.typing_style != self.kept_typing)
+                .then(|| self.typing_style.clone()),
         };
         let some = change.name.is_some()
             || change.pronouns.is_some()
@@ -384,7 +401,8 @@ impl ProfileEditor {
             || change.accent.is_some()
             || change.theme.is_some()
             || change.primary_server.is_some()
-            || change.name_style.is_some();
+            || change.name_style.is_some()
+            || change.typing_style.is_some();
         some.then_some(change)
     }
 }
@@ -432,8 +450,11 @@ impl Application {
             return vec![];
         }
         self.state.profile_editor_changed();
+        let typing = self.account_typing_style();
         self.state.profile_editor = Some(ProfileEditor {
             premium: self.premium_type(),
+            typing_style: typing.clone(),
+            kept_typing: typing,
             ..Default::default()
         });
         // The theme and name style come with the profile it reads.
@@ -491,6 +512,20 @@ impl Application {
             return account.premium_type;
         }
         0
+    }
+
+    /// This account's custom typing indicator, as READY and USER_UPDATE
+    /// give it: none for Discord's own line.
+    pub fn account_typing_style(&self) -> Option<TypingStyle> {
+        #[cfg(feature = "discord")]
+        if let Some(account) = self
+            .discord
+            .as_ref()
+            .and_then(|snapshot| snapshot.account.as_ref())
+        {
+            return account.typing_style.clone();
+        }
+        None
     }
 
     /// This account's place in a Nitro Squad, as READY gives it, if its
@@ -855,6 +890,21 @@ impl Application {
         }
     }
 
+    /// Sets the custom typing indicator its window chose, in the main
+    /// profile's editor; none, or one that says nothing, is Discord's own
+    /// line. Past three emojis are dropped, as Discord takes no more.
+    pub(super) fn choose_typing_style(&mut self, style: Option<TypingStyle>) {
+        let Some(editor) = self.state.edited_profile().filter(|editor| editor.main()) else {
+            return;
+        };
+        editor.typing_style = style
+            .map(|mut style| {
+                style.emojis.truncate(crate::chat::typing_style::EMOJIS);
+                style
+            })
+            .filter(|style| !style.is_empty());
+    }
+
     /// Picks the server whose tag to wear; an empty id for no tag.
     pub(super) fn choose_server_tag(&mut self, server: String) {
         if let Some(editor) = self.state.edited_profile() {
@@ -993,6 +1043,7 @@ impl Application {
         editor.bio.clone_from(&profile.bio);
         editor.colour = colour_text(profile.accent);
         editor.reset_look();
+        editor.typing_style.clone_from(&editor.kept_typing);
         editor.chosen_tag = None;
         editor.avatar = PictureEdit::Keep;
         editor.banner = PictureEdit::Keep;
@@ -1043,6 +1094,7 @@ impl Application {
             colour: editor.colour.clone(),
             theme: editor.theme().ok().flatten(),
             name_style: editor.name_style(),
+            typing_style: editor.typing_style.clone(),
             tag: editor.chosen_tag.clone(),
             picture_edits: editor.picture_edits,
         });
@@ -1082,6 +1134,7 @@ impl Application {
                 editor.kept_tag.clone_from(&sent.tag);
                 editor.kept_theme = sent.theme;
                 editor.kept_style = sent.name_style;
+                editor.kept_typing.clone_from(&sent.typing_style);
                 if let Some(profile) = editor.profile.as_mut() {
                     sent.name.trim().clone_into(&mut profile.name);
                     sent.pronouns.trim().clone_into(&mut profile.pronouns);

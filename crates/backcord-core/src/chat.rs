@@ -28,10 +28,20 @@ pub const VIEW_HEIGHT: u32 = 1200;
 /// What someone is doing on Discord: a game, music, a stream or a Hang
 /// status, shared as the gateway parsed it.
 #[cfg(feature = "discord")]
+/// A custom typing indicator (Discord's Nitro perk), the Discord crate's
+/// type; a build without Discord has the same type of its own, so the
+/// typing line and the profile editor read the same everywhere.
+#[cfg(feature = "discord")]
+pub use backcord_discord::typing_style::{self, TypingAnimation, TypingEmoji, TypingStyle};
+#[cfg(not(feature = "discord"))]
+#[path = "../../backcord-discord/src/typing_style.rs"]
+pub mod typing_style;
 pub use backcord_discord::activity::{Activities, Activity, Kind as ActivityKind};
 pub use backcord_discord::activity::{
     VoiceActivity, application_icon, application_limit, application_name,
 };
+#[cfg(not(feature = "discord"))]
+pub use typing_style::{TypingAnimation, TypingEmoji, TypingStyle};
 
 mod community;
 pub use community::*;
@@ -7368,6 +7378,8 @@ pub struct ProfileChange {
     pub name_style: Option<Option<NameStyle>>,
     /// The server whose tag the main profile wears, `None` for no tag.
     pub primary_server: Option<Option<String>>,
+    /// The custom typing indicator (Nitro), `None` for Discord's own line.
+    pub typing_style: Option<Option<TypingStyle>>,
 }
 
 /// A change to how the Discord account stands with someone.
@@ -8554,10 +8566,12 @@ pub enum Event {
         query: String,
         people: Vec<SwitcherPerson>,
     },
-    /// Who else is typing in a room now, by name.
+    /// Who else is typing in a room now, by name, and the custom typing
+    /// indicator of the one who does when only one does.
     Typing {
         room: String,
         names: Vec<String>,
+        style: Option<TypingStyle>,
     },
     /// A picture [`DiscordCommand::Pictures`] asked for, decoded.
     Picture {

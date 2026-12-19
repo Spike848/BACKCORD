@@ -9,6 +9,7 @@ fn typing_shows_for_the_open_conversation() {
         app.apply(Event::Typing {
             room: room.into(),
             names: names.iter().map(|name| (*name).to_owned()).collect(),
+            style: None,
         });
         app.state.typing_line()
     };
@@ -27,6 +28,26 @@ fn typing_shows_for_the_open_conversation() {
         "Several people are typing..."
     );
     assert_eq!(typing(&mut app, "dm", &[]), "");
+    // Someone typing alone with a custom typing indicator: its word, as
+    // Discord's line says it; with another, the plain line again.
+    let style = chat::TypingStyle {
+        emojis: vec![],
+        animation: chat::TypingAnimation::None,
+        suggestion: 1,
+    };
+    app.apply(Event::Typing {
+        room: "dm".into(),
+        names: vec!["Sam".into()],
+        style: Some(style.clone()),
+    });
+    assert_eq!(app.state.typing_line(), "Sam is yapping...");
+    app.apply(Event::Typing {
+        room: "dm".into(),
+        names: vec!["Riley".into(), "Sam".into()],
+        style: Some(style),
+    });
+    assert_eq!(app.state.typing_line(), "Riley and Sam are typing...");
+    assert!(app.state.typing_styles.is_empty());
     // Clearing the draft says this account stopped.
     app.dispatch(Action::SetDraft("Hi".into()));
     assert!(matches!(

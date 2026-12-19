@@ -939,6 +939,7 @@ fn watch_typing(active: &mut OpenRoom, room: &Room, events: &UnboundedSender<Eve
             let _ = events.send(Event::Typing {
                 room: id.clone(),
                 names,
+                style: None,
             });
         }
     });

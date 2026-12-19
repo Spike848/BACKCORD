@@ -151,6 +151,8 @@ pub enum Event {
     Profile(Option<String>),
     /// In the Display Name Style window.
     Style(crate::profile::name_style::Event),
+    /// In the Custom Typing Indicator window.
+    Typing(crate::profile::typing_style::Event),
     /// A style from the text formatting panel, for the bio.
     Format(crate::format::Style),
     /// An emoji's text picked for the bio, in place of its selection.
@@ -208,6 +210,8 @@ pub struct Editor {
     bio: Draft,
     /// The Display Name Style window, while it's open.
     pub(crate) style: Option<crate::profile::name_style::Window>,
+    /// The Custom Typing Indicator window, while it's open.
+    pub(crate) typing: Option<crate::profile::typing_style::Window>,
     /// The choice of collectibles, while it's open, by the kind it offers.
     wardrobe: Option<backcord_core::chat::CollectibleKind>,
     /// How many of the shop's the choice shows.
@@ -241,6 +245,7 @@ impl Editor {
             tag_query: String::new(),
             bio: Draft::default(),
             style: None,
+            typing: None,
             wardrobe: None,
             shop_shown: wardrobe::SHOP_PAGE,
             confirming: false,
@@ -453,6 +458,7 @@ impl Editor {
         let editor = self;
         match event {
             Event::Style(event) => return crate::profile::name_style::update(editor, event, cx),
+            Event::Typing(event) => return crate::profile::typing_style::update(editor, event, cx),
             Event::Edit(field) => {
                 editor.editing = field;
                 editor.colour_open = false;
@@ -814,7 +820,7 @@ impl Editor {
     /// Escape in the editor: what's being edited or open first, then the
     /// editor.
     pub fn escape(&mut self, cx: &mut Cx<'_>) -> Task<Message> {
-        if crate::profile::name_style::escape(self) {
+        if crate::profile::name_style::escape(self) || crate::profile::typing_style::escape(self) {
             return Task::none();
         }
         if self.crop.take().is_some() {
@@ -1190,6 +1196,13 @@ pub fn profile_editor_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, M
     ];
     if let Some(window) = &editor.style {
         layers = layers.push(crate::profile::name_style::name_style_view(
+            ctx,
+            window,
+            &editor.shown,
+        ));
+    }
+    if let Some(window) = &editor.typing {
+        layers = layers.push(crate::profile::typing_style::typing_style_view(
             ctx,
             window,
             &editor.shown,

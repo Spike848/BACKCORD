@@ -140,6 +140,8 @@ pub(super) struct Tracker {
     /// What Discord asks of the account first, as
     /// [`Account::required_action`].
     required_action: Option<String>,
+    /// Its custom typing indicator, as [`Account::typing_style`].
+    typing_style: Option<crate::typing_style::TypingStyle>,
     /// This login's session's hash, as [`Account::auth_session`].
     auth_session: Option<String>,
     /// Changed through [`Self::server_mut`], which copies one a snapshot
@@ -439,6 +441,9 @@ impl Tracker {
             email: ready["user"]["email"].is_string(),
             email_verified: ready["user"]["verified"].as_bool().unwrap_or_default(),
             required_action: required_action(&ready["required_action"]),
+            typing_style: crate::typing_style::TypingStyle::parse(
+                &ready["user"]["typing_indicator_style"],
+            ),
             auth_session: ready["auth_session_id_hash"].as_str().map(str::to_owned),
             nsfw_allowed: ready["user"]["nsfw_allowed"].as_bool().unwrap_or_default(),
             nsfw_commands_in_dms: false,
@@ -979,7 +984,13 @@ impl Tracker {
                 let email = data.get("email").map_or(self.email, Value::is_string);
                 let verified = data["verified"].as_bool().unwrap_or(self.email_verified);
                 let nsfw = data["nsfw_allowed"].as_bool().unwrap_or(self.nsfw_allowed);
-                let changed = premium != self.premium
+                // The custom typing indicator, when the update carries it.
+                let typing_style = match data.get("typing_indicator_style") {
+                    Some(style) => crate::typing_style::TypingStyle::parse(style),
+                    None => self.typing_style.clone(),
+                };
+                let changed = typing_style != self.typing_style
+                    || premium != self.premium
                     || mfa != self.mfa
                     || email != self.email
                     || verified != self.email_verified
@@ -990,6 +1001,7 @@ impl Tracker {
                 self.email = email;
                 self.email_verified = verified;
                 self.nsfw_allowed = nsfw;
+                self.typing_style = typing_style;
                 changed
             }
             // What Discord asks of the account before it may go on, or
@@ -2924,6 +2936,7 @@ impl Tracker {
                 has_email: self.email,
                 email_verified: self.email_verified,
                 required_action: self.required_action.clone(),
+                typing_style: self.typing_style.clone(),
                 auth_session: self.auth_session.clone(),
                 nsfw_allowed: self.nsfw_allowed,
                 nsfw_commands_in_dms: self.nsfw_commands_in_dms,

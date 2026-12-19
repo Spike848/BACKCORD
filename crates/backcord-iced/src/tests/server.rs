@@ -678,6 +678,7 @@ fn an_age_restricted_channel_asks_an_unconfirmed_account_to_confirm_its_age() {
         convert_emoticons: true,
         email_verified: true,
         required_action: None,
+        typing_style: None,
         auth_session: None,
     };
     let (mut app, _folder) = discord_server_as(
