@@ -893,6 +893,42 @@ impl Session<'_> {
         Some(names.nickname(guild, me).map(str::to_owned))
     }
 
+    /// A custom typing indicator's emojis in a server, as Discord's client
+    /// shows them: one from elsewhere shows only where its owner may use
+    /// external emojis in the channel (a thread's, its parent's); without,
+    /// the line keeps its word and drops the emojis.
+    fn external_typing_emojis(
+        &self,
+        guild: &str,
+        channel: &str,
+        user: &str,
+        style: &mut crate::typing_style::TypingStyle,
+        data: &Value,
+    ) {
+        let Some(server) = self
+            .tracker
+            .servers
+            .iter()
+            .find(|server| server.id == guild)
+        else {
+            return;
+        };
+        let Some(channel) = server.channel(channel) else {
+            return;
+        };
+        let roles: Vec<String> = data["member"]["roles"]
+            .as_array()
+            .map(|roles| {
+                roles
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        server.hide_external_typing_emojis(style, channel, user, &roles);
+    }
+
     /// Anti Nickname Change: sets this account's nickname back to `before`
     /// when someone else changed it, where it may change its own.
     fn keep_nickname(&self, data: &Value, before: Option<String>) {
@@ -1050,6 +1086,17 @@ impl Session<'_> {
             data,
             message.as_ref(),
         ) {
+            let mut live = live;
+            if let Live::Typing {
+                guild: Some(guild),
+                channel,
+                user,
+                style: Some(style),
+                ..
+            } = &mut live
+            {
+                self.external_typing_emojis(guild, channel, user, style, data);
+            }
             let _ = self.shared.live.send(live);
         }
         // A message request shows its latest message.

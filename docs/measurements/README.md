@@ -117,3 +117,45 @@ one build. Keep the hardware, workload, warm-up, window state and memory
 metric with every result. Dated records of past measurements are in the
 private `records.md` beside this file.
 
+## The Discord tracker's hot paths
+
+`scripts/bench-discord [ROUNDS]` times the work the Discord session does
+for each gateway event and each snapshot, on a large account it makes up:
+50 servers of 40 channels, 5,000 members learned, 500 friends with their
+presences, 110 DMs, 200 people in voice channels and 10 folders, with the
+first server's first channel open. It runs the ignored test
+`service::bench::tracker_hot_paths` in `crates/backcord-discord/src/service/bench.rs`
+with the `fast` profile, which feeds the tracker gateway events as the
+session does (`Tracker::apply`, then `Tracker::snapshot` as the publisher
+takes it), already parsed from JSON. The network, the member lists' own
+bookkeeping and the window are left out.
+
+It prints the commit, the load average, what the account came to, and a
+table with one row per case, each the median of ROUNDS rounds (7 by
+default) on a fresh account:
+
+- READY + READY_SUPPLEMENTAL, first snapshot: the account built from them.
+- snapshot, nothing changed: 600 snapshots in a row, what most events cost
+  the publisher.
+- friend PRESENCE_UPDATE + snapshot: 600 times, a friend's status or game
+  changes and a snapshot follows, so the lists of people change each time.
+- the bursts: 10,000 PRESENCE_UPDATEs (three in ten a friend's), 5,000
+  GUILD_MEMBER_UPDATEs renaming members of servers other than the open
+  channel's, 100 member list SYNCs of 100 rows each in those servers, and
+  2,000 VOICE_STATE_UPDATEs moving people between voice channels. A snapshot
+  follows every 64 events that changed the account (every SYNC that did),
+  about one a frame for a burst of a few thousand events a second.
+
+Its columns: the time in all and per event; per event without the
+snapshots, which is `Tracker::apply` alone; the snapshots taken and each
+one's time; how many times the open channel would render its messages again,
+as `OpenChannel::names_changed` compares the names' version for its server,
+checked where each snapshot could go; and the allocations and KiB asked for
+per event, which the test binary counts with a global allocator of its own.
+
+Run it on a quiet machine, and alternate the builds being compared: on a
+busy one the times of one build drift by 10% or more between runs, while
+the allocation and render counts stay the same. To compare an earlier
+commit, unpack it apart (`git archive COMMIT | tar -x -C DIR`), copy
+`bench.rs` and the `mod bench` line in `service.rs` into it, and give it
+a `CARGO_TARGET_DIR` of its own.

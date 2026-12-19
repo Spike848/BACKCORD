@@ -1512,6 +1512,29 @@ impl Server {
         self.overwritten(self.channel_overwrites(channel), user, roles)
     }
 
+    /// Drops a custom typing indicator's emojis, as Discord's client does in
+    /// a server, when one is from elsewhere and its owner, holding `roles`,
+    /// may not use external emojis in `channel` (a thread's, its parent's).
+    /// The word stays.
+    pub fn hide_external_typing_emojis(
+        &self,
+        style: &mut crate::typing_style::TypingStyle,
+        channel: &Channel,
+        user: &str,
+        roles: &[String],
+    ) {
+        use crate::typing_style::TypingEmoji;
+        let foreign = style.emojis.iter().any(|emoji| match emoji {
+            TypingEmoji::Custom { id, .. } => !self.emojis.iter().any(|own| own.id == *id),
+            TypingEmoji::Unicode(_) => false,
+        });
+        if foreign
+            && self.channel_permissions(channel, user, roles) & permission::USE_EXTERNAL_EMOJIS == 0
+        {
+            style.emojis.clear();
+        }
+    }
+
     /// The overwrites that apply in `channel`: its own, or a thread's
     /// channel's.
     pub fn channel_overwrites<'a>(&'a self, channel: &'a Channel) -> &'a [Overwrite] {
@@ -3605,5 +3628,60 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(dm.owner, None);
+    }
+
+    #[test]
+    fn emojis_from_elsewhere_take_external_emojis_where_they_show() {
+        use crate::typing_style::{TypingAnimation, TypingEmoji, TypingStyle};
+        use permission::USE_EXTERNAL_EMOJIS;
+        let server = Server {
+            id: "10".into(),
+            roles: std::collections::HashMap::from([("10".into(), USE_EXTERNAL_EMOJIS)]).into(),
+            emojis: std::sync::Arc::new(vec![Emoji {
+                id: "7".into(),
+                name: "own".into(),
+                animated: false,
+                available: true,
+            }]),
+            ..Default::default()
+        };
+        let closed = Channel {
+            overwrites: vec![Overwrite {
+                id: "10".into(),
+                member: false,
+                allow: 0,
+                deny: USE_EXTERNAL_EMOJIS,
+            }]
+            .into(),
+            ..Default::default()
+        };
+        let style = |ids: [&str; 3]| TypingStyle {
+            emojis: ids
+                .map(|id| TypingEmoji::Custom {
+                    id: id.into(),
+                    animated: false,
+                })
+                .to_vec(),
+            animation: TypingAnimation::Wave,
+            suggestion: 7,
+        };
+        let shown = |mut style: TypingStyle, channel: &Channel| {
+            server.hide_external_typing_emojis(&mut style, channel, "1", &[]);
+            (style.emojis.len(), style.word())
+        };
+        assert_eq!(
+            shown(style(["7", "7", "8"]), &Channel::default()),
+            (3, "meowing")
+        );
+        assert_eq!(
+            shown(style(["7", "7", "8"]), &closed),
+            (0, "meowing"),
+            "the word stays"
+        );
+        assert_eq!(
+            shown(style(["7", "7", "7"]), &closed),
+            (3, "meowing"),
+            "the server's own"
+        );
     }
 }

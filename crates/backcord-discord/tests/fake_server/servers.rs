@@ -2206,12 +2206,20 @@ async fn keeps_this_accounts_nickname_when_someone_else_changes_it() {
     until("she is Ally again", named("Ally")).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(named("Ally")(), "her own change stays");
+    // Bob's rename lasts only until BACKCORD sets hers back, which may be
+    // sooner than a look at her name: what Discord holds tells it did.
+    let held = || control(server, "GET", "/_control/alice-nick", "");
     post_control(server, "/_control/rename-alice", "Clown");
-    until("Bob renamed her", named("Clown")).await;
-    until("her nickname came back", named("Ally")).await;
+    until("her nickname came back", || {
+        held() == "Ally" && named("Ally")()
+    })
+    .await;
     // Taken away, it comes back too.
     post_control(server, "/_control/rename-alice", "");
-    until("her nickname came back again", named("Ally")).await;
+    until("her nickname came back again", || {
+        held() == "Ally" && named("Ally")()
+    })
+    .await;
 }
 
 /// AutoMod in Server Settings, as Discord's client uses it: the rules

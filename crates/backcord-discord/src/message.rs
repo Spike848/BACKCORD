@@ -2290,6 +2290,17 @@ impl Names {
             .wrapping_add(crate::larp::generation())
     }
 
+    /// As [`Self::version`], for what the servers people in `members`
+    /// belong to show, each counted once per (server, user) given: users'
+    /// own changes, and those servers' members', not others'.
+    pub fn version_over<'a>(&self, members: impl Iterator<Item = &'a str>) -> u64 {
+        members
+            .filter_map(|guild| self.guild_versions.get(&id(guild)?))
+            .fold(self.version_in(""), |version, members| {
+                version.wrapping_add(*members)
+            })
+    }
+
     /// A change of a known member of `guild`: the whole version and that
     /// server's.
     fn member_changed(&mut self, guild: Id) {
@@ -4750,15 +4761,27 @@ mod tests {
     #[test]
     fn a_servers_version_changes_with_its_members_and_users_alone() {
         let mut names = Names::default();
-        names.learn_member("1", &json!({"user": {"id": "5", "username": "sam"}, "nick": "Sam"}));
-        names.learn_member("2", &json!({"user": {"id": "5", "username": "sam"}, "nick": "Sammy"}));
+        names.learn_member(
+            "1",
+            &json!({"user": {"id": "5", "username": "sam"}, "nick": "Sam"}),
+        );
+        names.learn_member(
+            "2",
+            &json!({"user": {"id": "5", "username": "sam"}, "nick": "Sammy"}),
+        );
         let (one, two) = (names.version_in("1"), names.version_in("2"));
-        names.learn_member("2", &json!({"user": {"id": "5", "username": "sam"}, "nick": "S"}));
+        names.learn_member(
+            "2",
+            &json!({"user": {"id": "5", "username": "sam"}, "nick": "S"}),
+        );
         assert_eq!(names.version_in("1"), one, "another server's nickname");
         assert!(names.version_in("2") > two, "its own");
         let (one, dm) = (names.version_in("1"), names.version_in(""));
         names.learn_user(&json!({"id": "5", "username": "sam", "global_name": "Samuel"}));
-        assert!(names.version_in("1") > one, "a user's own name shows everywhere");
+        assert!(
+            names.version_in("1") > one,
+            "a user's own name shows everywhere"
+        );
         assert!(names.version_in("") > dm, "in DMs too");
         names.forget_member("1", "5");
         assert!(names.version_in("1") > one + 1, "one who left");

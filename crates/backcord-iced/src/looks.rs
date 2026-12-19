@@ -431,7 +431,11 @@ fn remembered_palette(style: &NameStyle, name: &str, ground: u32) -> NameLook {
     let key = (
         *style,
         ground,
-        if style.effect == 8 { name.to_owned() } else { String::new() },
+        if style.effect == 8 {
+            name.to_owned()
+        } else {
+            String::new()
+        },
     );
     KEPT.with(|kept| {
         let mut kept = kept.borrow_mut();

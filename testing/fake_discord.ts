@@ -1055,7 +1055,7 @@ function collectiblePicture(sku: string, animated: boolean): Uint8Array {
 // /_control/timeout-alice with a number of seconds has Bob time her out, which
 // leaves her only reading "Server" as it does in Discord, and 0 ends it.
 // POST /_control/rename-alice with a nickname has Bob rename her, and an
-// empty one takes hers away. POST /_control/restyle-bob with a name gives
+// empty one takes hers away; GET /_control/alice-nick says what it is. POST /_control/restyle-bob with a name gives
 // Bob that display name and a name style, as if set on another client. Staff may also mute,
 // deafen and move members in voice: PATCH .../members/{user} with `mute`,
 // `deaf` or `channel_id`, null to disconnect them, changes the voice state
@@ -13423,6 +13423,10 @@ const server = Bun.serve<SocketData>({
         memberUpdated(users.bob);
       });
       return new Response(`Bob is ${name} now\n`);
+    }
+    // Alice's nickname in "Server" as the fake holds it, empty for none.
+    if (req.method === "GET" && path === "/_control/alice-nick") {
+      return new Response(memberNicks.get(ALICE) ?? "");
     }
     if (req.method === "POST" && path === "/_control/rename-alice") {
       const nick = (await req.text()).trim();

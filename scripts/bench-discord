@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Times the Discord tracker's hot paths on a large account and prints a
+# table: READY, the snapshot the publisher takes up to 60 times a second,
+# and bursts of PRESENCE_UPDATE, GUILD_MEMBER_UPDATE, member list SYNCs and
+# VOICE_STATE_UPDATE with snapshots between them. The measurement is
+# crates/backcord-discord/src/service/bench.rs, an ignored test built with
+# the fast profile; docs/measurements/README.md says what each row means.
+# Usage: scripts/bench-discord [ROUNDS], the rounds each case runs, whose
+# median it prints (7 by default). Run nothing else heavy meanwhile: the
+# load it prints first tells how quiet the machine was.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+# Without Nix, it uses the tools already installed.
+if [[ -z "${IN_NIX_SHELL:-}" ]] && command -v nix >/dev/null; then
+  exec nix develop path:./nix --command "$0" "$@"
+fi
+
+rounds=${1:-7}
+cargo test --locked --profile fast -p backcord-discord --lib --no-run
+echo "commit: $(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+echo "machine: $(nproc) threads, load average $(cut -d' ' -f1-3 /proc/loadavg)"
+output=$(mktemp)
+trap 'rm -f "$output"' EXIT
+# One test, alone on its thread, so nothing else allocates beside it.
+if ! BENCH_ROUNDS=$rounds cargo test --locked --profile fast -p backcord-discord --lib -- \
+  --ignored --exact service::bench::tracker_hot_paths --nocapture --test-threads=1 >"$output" 2>&1; then
+  cat "$output" >&2
+  exit 1
+fi
+grep -E '^(account:|rounds:|\|)' "$output"

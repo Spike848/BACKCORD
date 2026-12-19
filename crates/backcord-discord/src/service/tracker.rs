@@ -1760,7 +1760,9 @@ impl Tracker {
     /// learned or given locally since, which changes no counter.
     fn voice_map(&self, names: &Names) -> Option<VoiceKept> {
         let edits = crate::localedit::version();
-        let version = names.version();
+        // Only the servers someone is in voice in: a nickname changed in
+        // another rebuilds nothing.
+        let version = names.version_over(self.voice.keys().map(|(guild, _)| guild.as_str()));
         if let Some(kept) = &self.voice_kept
             && kept.generation == self.voice_generation
             && kept.names == version
@@ -2531,7 +2533,8 @@ impl Tracker {
         // Nothing they're made from changed: all shared as they were. Each
         // person's name is looked up all the same, as building would, so
         // the names stay remembered and one learned since shows.
-        let version = names.version();
+        // Users' own names alone: no server's member changes show in them.
+        let version = names.version_in("");
         if let Some(made) = &kept.people
             && made.generation == self.people_generation
             && made.names == version

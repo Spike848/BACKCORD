@@ -599,6 +599,10 @@ mod tests {
     #[test]
     fn the_header_and_the_identify_say_the_same() {
         set_emulation(None);
+        // The desktop version is the process's, read once and kept: the
+        // version test beside this one learns the same, so neither of the
+        // two reads below sees it change between them.
+        learn_desktop_version(" 1.0.9300\n");
         let decoded = STANDARD.decode(super_properties()).unwrap();
         let header: Value = serde_json::from_slice(&decoded).unwrap();
         assert_eq!(header, identify_properties());

@@ -879,7 +879,11 @@ async fn types_and_mentions() {
     })
     .await;
     assert_eq!(
-        (style.shown_emojis().len(), style.shown_animation(), style.word()),
+        (
+            style.shown_emojis().len(),
+            style.shown_animation(),
+            style.word()
+        ),
         (
             3,
             backcord_discord::typing_style::TypingAnimation::Wave,

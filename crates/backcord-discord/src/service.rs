@@ -35,6 +35,8 @@ use crate::{
 mod auto_delete;
 pub mod automate;
 mod badge_farm;
+#[cfg(test)]
+mod bench;
 mod botlogin_members;
 mod client_state;
 mod community;

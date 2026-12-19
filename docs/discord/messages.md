@@ -758,7 +758,8 @@ BACKCORD is back, rather than showing an error.
   last said so or until their message arrives. Writing tells Discord Alice is
   typing, at most every eight seconds, unless a setting turns it off.
 - **Custom typing indicators.** Discord's Nitro perk (beta since October
-  2026, set from its mobile app): someone typing alone shows their own line,
+  2026, set from its mobile app; the desktop client's canary has it too):
+  someone typing alone shows their own line,
   "Sam is yapping...", with their three emojis in place of the dots, moving as
   they chose (Pulse, Ring or Wave). It comes as `typing_indicator_style` with
   each `TYPING_START` and on user objects, as Discord's protobuf
@@ -770,7 +771,13 @@ BACKCORD is back, rather than showing an error.
   adds later reads as "typing" (`backcord_discord::typing_style`). As in
   Discord's client, the emojis show only when there are three, and anyone
   else typing too brings the plain line back. A custom emoji from a server
-  this account isn't in shows by its picture from Discord's CDN. The account's
+  this account isn't in shows by its picture from Discord's CDN. In a server,
+  one from another server shows only where its owner may use external emojis
+  in the channel (a thread's, its parent's); without, the line keeps its word
+  and drops the emojis, as the desktop client's `TYPING_INDICATOR` emoji check
+  does (`Server::hide_external_typing_emojis`). The lines, in English and
+  Italian, are Discord's own ("sta ciarlando...", "si sta sfogando...",
+  "sta premendo tasti a caso..."), from its client's strings. The account's
   own comes with READY's and USER_UPDATE's user (`Account::typing_style`).
 - Clicking the account's avatar or name, bottom left, opens a menu of Online,
   Idle, Do Not Disturb and Invisible, as in Discord. BACKCORD saves the choice in

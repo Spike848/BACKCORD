@@ -277,7 +277,7 @@ fn the_typing_indicator_tile_opens_its_window_which_applies_the_style_chosen() {
     let typing = |event: Typing| edit(EditorEvent::Typing(event));
     // Without Nitro it doesn't open.
     let _ = app.update(typing(Typing::Open));
-    assert!(!shows(&app, "Phrase"));
+    assert!(!shows(&app, "is yapping..."));
     change(&mut app, |state| {
         state.profile_editor.as_mut().expect("open").premium = 2;
     });
@@ -286,10 +286,11 @@ fn the_typing_indicator_tile_opens_its_window_which_applies_the_style_chosen() {
         "Typing Indicator",
         "Emojis",
         "Animation",
-        "Phrase",
-        "Default",
-        "yapping",
-        "Choose 3 emojis to animate them.",
+        "Text",
+        "is typing...",
+        "is yapping...",
+        "is keysmashing...",
+        "Select 3 emojis to replace the dots.",
         "Surprise Me",
         "Cancel",
         "Apply",
@@ -302,12 +303,11 @@ fn the_typing_indicator_tile_opens_its_window_which_applies_the_style_chosen() {
     );
     // Three emojis, a wave and "yapping".
     let _ = app.update(typing(Typing::Emojis("🔥 ✨ 💬".into())));
-    assert!(!shows(&app, "Choose 3 emojis to animate them."));
     let _ = app.update(typing(Typing::Animation(TypingAnimation::Wave)));
     let _ = app.update(typing(Typing::Word(1)));
     assert!(shows(&app, "Alice is yapping..."));
     let _ = app.update(typing(Typing::Apply));
-    assert!(!shows(&app, "Phrase"));
+    assert!(!shows(&app, "is yapping..."));
     let applied = core(&app).typing_style.expect("a style");
     assert_eq!(
         applied.emojis,
@@ -339,7 +339,10 @@ fn the_typing_indicator_tile_opens_its_window_which_applies_the_style_chosen() {
         crate::format::Event::TypingEmoji,
     ));
     let target = app.win.picker.get().map(|picker| picker.target.clone());
-    assert!(matches!(target, Some(crate::picker::Target::TypingStyle(_))));
+    assert!(matches!(
+        target,
+        Some(crate::picker::Target::TypingStyle(_))
+    ));
     let _ = crate::picker::place_emoji(
         &mut app,
         crate::picker::Target::TypingStyle(iced::Point::ORIGIN),
@@ -362,7 +365,7 @@ fn the_typing_indicator_tile_opens_its_window_which_applies_the_style_chosen() {
     // Escape closes the window, keeping the editor.
     let _ = app.update(typing(Typing::Open));
     escape(&mut app);
-    assert!(!shows(&app, "Phrase"));
+    assert!(!shows(&app, "is yapping..."));
     assert!(app.client.state().profile_editor.is_some());
 }
 

@@ -399,23 +399,69 @@ pub(super) fn tile_face<'a>(
         .spacing(4)
         .padding([0, 10])
         .align_y(Alignment::Center);
-    for emoji in style.map_or(&[][..], TypingStyle::shown_emojis) {
-        line = line.push(emoji_face(ctx, &chosen(emoji, &[]), PREVIEW_EMOJI));
+    if let Some(style) = style {
+        let shown: Vec<Chosen> = style
+            .shown_emojis()
+            .iter()
+            .map(|emoji| chosen(emoji, &[]))
+            .collect();
+        line = line.push(emoji_line(ctx, &shown, style.shown_animation()));
     }
     let word = style.map_or(SUGGESTIONS[0], TypingStyle::word);
     line.push(
-        text(backcord_iced_kit::i18n::tf(
-            "{} is {}...",
-            &[
-                name.to_owned(),
-                backcord_iced_kit::i18n::tr(word).to_owned(),
-            ],
-        ))
-        .size(14)
-        .color(ctx.look.theme.text)
-        .wrapping(text::Wrapping::None),
+        text(said(name, word))
+            .size(14)
+            .color(ctx.look.theme.text)
+            .wrapping(text::Wrapping::None),
     )
     .into()
+}
+
+/// The three emojis moving as the chat will show them, once all three have
+/// pictures; until then each as it stands, a custom one by its name.
+fn emoji_line<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    emojis: &[Chosen],
+    animation: TypingAnimation,
+) -> Element<'a, Message> {
+    let pictures: Option<Vec<_>> = emojis
+        .iter()
+        .map(|chosen| emoji_handle(ctx, chosen, PREVIEW_EMOJI * 2))
+        .collect();
+    match pictures {
+        Some(pictures) if !pictures.is_empty() => {
+            crate::typing::Emojis::animated(pictures, animation, ctx.plays)
+        }
+        _ => row(emojis
+            .iter()
+            .map(|chosen| emoji_face(ctx, chosen, PREVIEW_EMOJI)))
+        .spacing(4)
+        .align_y(Alignment::Center)
+        .into(),
+    }
+}
+
+/// An animation's name as Discord's picker gives it. "Wave" alone is
+/// already a greeting's in the table ("Saluta"), so the motion's has a key
+/// of its own, shown as "Wave" where nothing translates it.
+fn animation_name(animation: TypingAnimation) -> &'static str {
+    use backcord_iced_kit::i18n::tr;
+    match animation {
+        TypingAnimation::None => tr("None"),
+        TypingAnimation::Pulse => tr("Pulse"),
+        TypingAnimation::Ring => tr("Ring"),
+        TypingAnimation::Wave => match tr("Wave (animation)") {
+            "Wave (animation)" => "Wave",
+            italian => italian,
+        },
+    }
+}
+
+/// "Alice is yapping...", in the words Discord's client has for each, as
+/// the chat's typing line says it; Italian's differ more than by the word
+/// ("si sta sfogando"), so the whole line is translated.
+fn said(name: &str, word: &str) -> String {
+    backcord_iced_kit::i18n::t(format!("{name} is {word}..."))
 }
 
 /// An emoji's picture at `size`: Twemoji's, or a custom one's once it has
@@ -454,7 +500,7 @@ fn emoji_face<'a>(ctx: crate::ctx::Ctx<'a>, chosen: &Chosen, size: u32) -> Eleme
 /// a message.
 fn chip<'a>(
     ctx: crate::ctx::Ctx<'a>,
-    label: &'a str,
+    label: impl text::IntoFragment<'a>,
     chosen: bool,
     pressed: Option<Message>,
 ) -> Element<'a, Message> {
@@ -507,35 +553,9 @@ pub(super) fn typing_style_view<'a>(
     let name = shown.look.profile().name.clone();
     let mut line = row![].spacing(4).align_y(Alignment::Center);
     if window.animates() {
-        // Moving as the chat will show them, once all three have pictures.
-        let pictures: Option<Vec<_>> = window
-            .emojis
-            .iter()
-            .map(|chosen| emoji_handle(ctx, chosen, PREVIEW_EMOJI * 2))
-            .collect();
-        match pictures {
-            Some(pictures) => {
-                line = line.push(crate::typing::Emojis::animated(
-                    pictures,
-                    window.animation,
-                    ctx.plays,
-                ));
-            }
-            None => {
-                for chosen in &window.emojis {
-                    line = line.push(emoji_face(ctx, chosen, PREVIEW_EMOJI));
-                }
-            }
-        }
+        line = line.push(emoji_line(ctx, &window.emojis, window.animation));
     }
-    line = line.push(
-        text(backcord_iced_kit::i18n::tf(
-            "{} is {}...",
-            &[name, backcord_iced_kit::i18n::tr(window.word()).to_owned()],
-        ))
-        .size(14)
-        .color(theme.text),
-    );
+    line = line.push(text(said(&name, window.word())).size(14).color(theme.text));
     let sunken = theme.sunken;
     let preview = container(line)
         .padding([10, 12])
@@ -575,7 +595,7 @@ pub(super) fn typing_style_view<'a>(
         TypingAnimation::ALL.map(|animation| -> Element<'a, Message> {
             chip(
                 ctx,
-                backcord_iced_kit::i18n::tr(animation.label()),
+                animation_name(animation),
                 window.animation == animation && window.animates(),
                 window
                     .animates()
@@ -584,51 +604,41 @@ pub(super) fn typing_style_view<'a>(
         }),
     )
     .spacing(8);
-    // Discord's words, four to a row; its plain "typing" is the default.
-    let mut words = column![].spacing(8);
-    let mut chips = SUGGESTIONS
-        .into_iter()
-        .enumerate()
-        .map(|(at, word)| {
-            let shown = if at == 0 {
-                backcord_iced_kit::i18n::tr("Default")
-            } else {
-                backcord_iced_kit::i18n::tr(word)
-            };
-            chip(
-                ctx,
-                shown,
-                usize::from(window.suggestion) == at,
-                Some(message(Event::Word(at as u16))),
-            )
-        })
-        .peekable();
-    while chips.peek().is_some() {
-        words = words.push(row(chips.by_ref().take(4)).spacing(8));
-    }
+    // Discord's texts, "is typing..." first, as its picker words them,
+    // wrapped to the window: Italian's run longer.
+    let chips = SUGGESTIONS.into_iter().enumerate().map(|(at, word)| {
+        chip(
+            ctx,
+            backcord_iced_kit::i18n::t(format!("is {word}...")),
+            usize::from(window.suggestion) == at,
+            Some(message(Event::Word(at as u16))),
+        )
+    });
+    let words = row(chips).spacing(8).wrap().vertical_spacing(8);
     let mut body = column![
         text(backcord_iced_kit::i18n::tr("Typing Indicator"))
             .size(20)
             .font(BOLD)
             .color(theme.text),
         note(backcord_iced_kit::i18n::tr(
-            "Shows everyone your emojis and word in place of \"is typing...\" while you're the only one typing."
+            "When you're typing, others will see this instead of the default typing indicator."
         )),
         preview,
         label(backcord_iced_kit::i18n::tr("Emojis")),
+        note(backcord_iced_kit::i18n::tr(
+            "Select 3 emojis to replace the dots."
+        )),
         slots,
         field,
         label(backcord_iced_kit::i18n::tr("Animation")),
         animations,
     ]
     .spacing(12);
-    if !window.animates() {
-        body = body.push(note(backcord_iced_kit::i18n::tr(
-            "Choose 3 emojis to animate them.",
-        )));
-    }
     body = body
-        .push(label(backcord_iced_kit::i18n::tr("Phrase")))
+        .push(label(backcord_iced_kit::i18n::tr("Text")))
+        .push(note(backcord_iced_kit::i18n::tr(
+            "Pick an option that shows after your name instead of \"is typing...\".",
+        )))
         .push(words);
     let body = crate::widgets::scroll_view(body.padding(24))
         .height(Length::Fill)

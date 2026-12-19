@@ -1349,13 +1349,14 @@ Indicator (a Nitro perk, in beta since October 2026): in place of "is
 typing...", three emojis that move (None, Pulse, Ring or Wave) and a word from
 Discord's list ("is yapping...", "is meowing..."), which everyone in the chat
 sees while its owner is the only one typing. The tile shows the line as it
-stands and opens the window (`profile/typing_style.rs`): its preview, three
+stands, its emojis moving, and opens the window (`profile/typing_style.rs`): its preview, three
 emoji slots filled from a field where Unicode emojis are typed or pasted,
 `:shortcode:`s and custom emoji by `:name:` or `<:name:id>`, or picked from
 the expression picker by the button beside it, up to three; the preview
 moves them as the chat will;
-the animation, which takes all three, as Discord's editor has it; the word,
-"typing" being Default; Surprise Me, Reset (back to Discord's own line),
+the animation, which takes all three, as Discord's editor has it; the text,
+its chips worded as Discord's picker words them ("is typing...", "is
+yapping..."); Surprise Me, Reset (back to Discord's own line),
 Cancel and Apply. Applied, it waits with the profile's other changes, and
 Save Changes sends it as `typing_indicator_style` (`emojis`, `animation`,
 `typing_suggestion`) in `PATCH /users/@me`, `null` after a Reset. The
