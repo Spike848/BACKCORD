@@ -542,7 +542,12 @@ was ten seconds: a camera whose frames came up to 350 ms late every 20 to
 30 s had the delay come down between, and each next stall held the video
 10 to 22 times in ten seconds (`starved` in the log). The delay moves
 towards that evenly, never by a jump: up by a tenth of the time going by
-(the video plays a tenth slower meanwhile), down by a fiftieth. While no
+(the video plays a tenth slower meanwhile), down by a two-hundredth
+(`smooth::FALL`; at a fiftieth it went from 219 to 18 ms in twenty seconds,
+and the next stall held the video). How late frames came is kept when a
+frame shows at once (a camera turned, its decoder starting over), so the
+frames after start at the delay the network needed; it was cleared, and
+a camera turned started at 30 ms, its next stall holding the video 1.7 s. While no
 later frame has come the newest is held, the delay growing by the time
 held, and the video goes on from it: it used to rise at once to what a
 late frame needed, so the video stepped back by as much, and frames held

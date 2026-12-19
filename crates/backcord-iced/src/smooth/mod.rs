@@ -71,8 +71,9 @@ const RISE: f64 = 0.1;
 
 /// How fast the delay comes down once frames come earlier than it allows
 /// for, as a share of the time going by: slowly, so pictures don't speed
-/// up visibly.
-const FALL: f64 = 0.02;
+/// up visibly, and so a stall soon after finds most of it still there. At
+/// a fiftieth it went from 219 to 18 ms in twenty seconds.
+const FALL: f64 = 0.005;
 
 /// A picture this close to a frame, as a share of the gap, is that frame.
 const SNAP: f32 = 0.02;
@@ -311,7 +312,10 @@ impl Pacer {
         self.offset = now.saturating_duration_since(filmed);
         self.delay = self.offset.as_secs_f64();
         self.played = None;
-        self.lateness.clear();
+        // How late frames came is the network's, not the frames': kept
+        // across a camera turned or its decoder starting over, so the next
+        // frames start at the delay they needed. Cleared, a camera turned
+        // at 16:36 started at 30 ms and its next stall held the video 1.7 s.
         self.pace = 0.0;
         self.at_once = true;
     }

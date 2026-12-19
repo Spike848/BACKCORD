@@ -397,6 +397,36 @@ fn a_smoothed_tile_says_sixty_a_second() {
     );
 }
 
+/// A camera turned (a new shape, shown at once) keeps the delay its
+/// network needed: its next frames start at it, not at nothing, so the
+/// next stall doesn't hold the video. Cleared, a camera turned started
+/// at 30 ms and its next stall held the video 1.7 s.
+#[test]
+fn a_turned_camera_keeps_the_delay_its_network_needed() {
+    let start = Instant::now();
+    let mut pacer = Pacer::default();
+    let at = |ms: u64| start + Duration::from_millis(ms);
+    pacer.came(id(), (640, 360), stamp(start, 0), start);
+    for n in 1..30_u64 {
+        // The tenth comes 300 ms late.
+        let came = if n == 10 { 33 * n + 300 } else { 33 * n };
+        pacer.came(id(), (640, 360), stamp(start, 33 * n), at(came));
+    }
+    let needed = pacer.delay().expect("smoothed");
+    assert!(needed >= Duration::from_millis(300), "{needed:?}");
+    // Turned: shown at once, then smoothed again at the delay it needed.
+    assert_eq!(
+        pacer.came(id(), (360, 640), stamp(start, 33 * 30), at(33 * 30)),
+        Some(Skip::First)
+    );
+    pacer.came(id(), (360, 640), stamp(start, 33 * 31), at(33 * 31));
+    let after = pacer.delay().expect("smoothed again");
+    assert!(
+        after >= Duration::from_millis(300),
+        "started over at {after:?}"
+    );
+}
+
 #[test]
 fn twenty_a_second_shows_two_pictures_between_frames_at_sixty() {
     let start = Instant::now();
