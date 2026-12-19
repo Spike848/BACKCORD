@@ -723,7 +723,9 @@ pub enum Event {
     ImportFriends,
     /// Bulk Actions' data package: picked, then read.
     PickPackage,
-    PackagePicked(Option<std::path::PathBuf>),
+    /// The data package's DM channels, read off the window's thread, or
+    /// why it couldn't be; none when no file was picked.
+    PackageRead(Option<Result<Vec<String>, String>>),
     FriendsPicked(Option<std::path::PathBuf>),
     SoundPadStop,
     SoundPicked(usize, Option<Result<crate::layout::ChosenSound, String>>),
@@ -1455,7 +1457,16 @@ impl Settings {
             }
             Event::FriendsSaved(None) | Event::FriendsPicked(None) => {}
             Event::FriendsSaved(Some(path)) => {
-                let quote = |text: &str| format!("\"{}\"", text.replace('"', "\"\""));
+                // A cell a spreadsheet would read as a formula (a name
+                // such as "=HYPERLINK(...)") starts with ' so it stays text.
+                let quote = |text: &str| {
+                    let text = text.replace('"', "\"\"");
+                    if text.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+                        format!("\"'{text}\"")
+                    } else {
+                        format!("\"{text}\"")
+                    }
+                };
                 let mut csv = String::from("id,name,nickname\n");
                 for friend in &cx.state().friends {
                     use std::fmt::Write as _;
@@ -1480,28 +1491,37 @@ impl Settings {
             Event::PickPackage => {
                 return Task::perform(
                     async {
-                        rfd::AsyncFileDialog::new()
+                        let path = rfd::AsyncFileDialog::new()
                             .add_filter("Discord data package", &["zip"])
                             .pick_file()
                             .await
-                            .map(|file| file.path().to_owned())
+                            .map(|file| file.path().to_owned())?;
+                        // A package has thousands of channels, each
+                        // unpacked: read on a thread of its own, so the
+                        // window doesn't stop while it goes.
+                        let (sent, read) = iced::futures::channel::oneshot::channel();
+                        std::thread::spawn(move || {
+                            let _ = sent.send(
+                                backcord_core::data_package::dm_channels(&path)
+                                    .map_err(|error| error.to_string()),
+                            );
+                        });
+                        read.await.ok()
                     },
-                    |path| Message::Settings(Event::PackagePicked(path)),
+                    |read| Message::Settings(Event::PackageRead(read)),
                 );
             }
-            Event::PackagePicked(None) => {}
-            Event::PackagePicked(Some(path)) => {
-                match backcord_core::data_package::dm_channels(&path) {
-                    Ok(channels) => {
-                        cx.dispatch(backcord_core::application::Action::MassActions(
-                            backcord_core::application::MassInput::Package(channels),
-                        ));
-                    }
-                    Err(error) => {
-                        self.mass_note = Some(format!("Couldn't read the package: {error}"));
-                    }
+            Event::PackageRead(None) => {}
+            Event::PackageRead(Some(read)) => match read {
+                Ok(channels) => {
+                    cx.dispatch(backcord_core::application::Action::MassActions(
+                        backcord_core::application::MassInput::Package(channels),
+                    ));
                 }
-            }
+                Err(error) => {
+                    self.mass_note = Some(format!("Couldn't read the package: {error}"));
+                }
+            },
             Event::ImportFriends => {
                 return Task::perform(
                     async {

@@ -103,7 +103,13 @@ impl Application {
     ) -> Vec<Effect> {
         // A message's card for it shows what Discord answered, whichever
         // asked.
-        if let Some(card) = self.state.invite_cards.get_mut(&code) {
+        // One Discord couldn't answer for now is asked again as it shows.
+        if result
+            .as_ref()
+            .is_err_and(|error| error.starts_with(crate::chat::PASSING))
+        {
+            self.state.invite_cards.remove(&code);
+        } else if let Some(card) = self.state.invite_cards.get_mut(&code) {
             *card = match &result {
                 Ok(preview) => InviteCard::Found(preview.clone()),
                 Err(_) => InviteCard::Invalid,

@@ -748,7 +748,10 @@ Settings → Game Overlay (`settings/pages/overlay.rs`) has Enable Overlay,
 off unless turned on; with it on, the voice widget's Avatar Size (Large or
 Small), Display Names (Always, Only While Speaking, Never) and Display
 Users (Always, Only While Speaking), its corner of the screen, its
-opacity, and Show text chat notifications. Kept under `overlay`.
+opacity, and Show text chat notifications. Kept under `overlay`. A message's
+notification shows there only where the desktop's would: Focus Mode, Stream
+Proof's Hold Back Notifications, Quiet Hours, No DM While Streaming and App
+Lock hold it back too, and it comes translated as the desktop's.
 
 With it on, the overlay opens as a call starts and closes as it ends. It
 lists who is in the call, a ring round whoever speaks, mute and deafen

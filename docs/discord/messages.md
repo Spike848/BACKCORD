@@ -111,7 +111,9 @@ placed, so opening a channel at its divider and leaving it doesn't. A
 channel whose new messages don't show, deleted, of a kind BACKCORD leaves out
 or hidden as blocked, has no divider once its newest page has come, and reads
 then. With the "Mark messages read on Discord" setting, on by default,
-BACKCORD acknowledges it on Discord within a second.
+BACKCORD acknowledges it on Discord within a second; reads still waiting
+that second when the connection drops or BACKCORD closes go then
+(`ReadAcks`' `Drop`), so they reach the account's other devices.
 Reads within that second go together: one channel as its own
 acknowledgement, several, as when a server is marked read from its menu, in
 one `POST /read-states/ack-bulk` of up to 100 channels, as the official

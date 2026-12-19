@@ -67,10 +67,21 @@ impl ReadAcks {
     /// Sends the batch once it's due.
     pub(super) async fn send_when_due(&mut self) {
         self.at.as_mut().await;
+        self.send();
+    }
+
+    /// Sends what waits now, on the runtime it runs on; none outside one.
+    fn send(&mut self) {
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
         let reads: Vec<(String, String)> = self.waiting.drain().collect();
+        if reads.is_empty() {
+            return;
+        }
         if let [(channel, message)] = reads.as_slice() {
             let (api, channel, message) = (self.api.clone(), channel.clone(), message.clone());
-            tokio::spawn(async move {
+            runtime.spawn(async move {
                 if let Err(error) = api.ack(&channel, &message).await {
                     tracing::warn!(%error, "could not mark a Discord channel read");
                 }
@@ -82,7 +93,7 @@ impl ReadAcks {
         // sent together, Discord limits them and turns some down.
         let (api, sending) = (self.api.clone(), self.sending.clone());
         let withdrawn = self.withdrawn.clone();
-        tokio::spawn(async move {
+        runtime.spawn(async move {
             let _turn = sending.lock().await;
             for (index, batch) in reads.chunks(ACK_BULK_LIMIT).enumerate() {
                 if index > 0 {
@@ -110,6 +121,15 @@ impl ReadAcks {
                 }
             }
         });
+    }
+}
+
+/// A session that ends (a dropped connection, the app closing) sends the
+/// reads still waiting their second, so they reach Discord and the
+/// account's other devices rather than staying read here alone.
+impl Drop for ReadAcks {
+    fn drop(&mut self) {
+        self.send();
     }
 }
 

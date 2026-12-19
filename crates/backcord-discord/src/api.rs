@@ -5522,6 +5522,19 @@ async fn body(response: Response) -> Value {
     }
 }
 
+/// Whether `error` is Discord's lasting answer about what was asked (a 4xx
+/// such as an unknown invite or a channel it can't read), not a passing one
+/// (no connection, a 5xx, a 429's wait) that asking again later may change.
+pub fn lasting_refusal(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<Refused>()
+            .is_some_and(|Refused(status)| {
+                status.is_client_error() && *status != StatusCode::TOO_MANY_REQUESTS
+            })
+    })
+}
+
 /// A refusal with this status and body, as an error a person can act on.
 fn refusal(status: StatusCode, body: &Value) -> anyhow::Error {
     // Discord's own words go in the error's chain, for logs: `{:#}` shows them.

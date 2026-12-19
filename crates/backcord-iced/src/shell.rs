@@ -998,11 +998,6 @@ impl App {
             if alert.notice == Some(OwnNotice::Game) && !self.layout.prefs.friend_games {
                 continue;
             }
-            // Messages show on the game overlay too; calls ring in the
-            // window.
-            if !alert.call && !alert.relationship && alert.friend.is_none() && !self.lock.locked {
-                tasks.push(crate::overlay::noted(self, &alert.title, &alert.body));
-            }
             // BUZZ!: a buzz shakes the window.
             tasks.push(crate::mq2::buzz_alert(self, &alert));
             // Messenger Skin: a nudge shakes the window (`mr3.rs`).
@@ -1134,6 +1129,20 @@ impl App {
             && self.layout.prefs.stream_proof.unwrap_or(true)
             && self.layout.prefs.stream_proof_quiet.unwrap_or(true);
         let quiet = ((self.layout.prefs.focus_mode || streaming) && !alert.call) || hidden;
+        // Messages show on the game overlay too, translated and held back
+        // as the desktop's are (Focus Mode, Stream Proof, Quiet Hours); calls
+        // ring in the window.
+        let overlaid = if !alert.call
+            && !alert.relationship
+            && alert.friend.is_none()
+            && !self.lock.locked
+            && !quiet
+            && !reading
+        {
+            crate::overlay::noted(self, &alert.title, &alert.body)
+        } else {
+            Task::none()
+        };
         // Questify's: the sound chosen for it, and a notification if chosen.
         let quest = crate::questify::told(alert.notice);
         if let Some(kind) = quest {
@@ -1209,7 +1218,7 @@ impl App {
             }
             notifier.show(alert, true);
         }
-        task
+        Task::batch([overlaid, task])
     }
 
     /// Takes the notifications of conversations read since from the

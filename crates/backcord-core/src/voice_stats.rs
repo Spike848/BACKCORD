@@ -61,7 +61,12 @@ fn write(kept: &Kept) {
     };
     match serde_json::to_vec(kept) {
         Ok(bytes) => {
-            if let Err(error) = std::fs::write(path, bytes) {
+            // Whole or not at all: a write cut short (a crash, the power
+            // going) leaves the last one, never half a file.
+            let fresh = path.with_extension("json.new");
+            if let Err(error) =
+                std::fs::write(&fresh, bytes).and_then(|()| std::fs::rename(&fresh, path))
+            {
                 tracing::warn!(%error, "could not keep Voice Stats");
             }
         }
@@ -111,10 +116,32 @@ pub fn keep_in(path: PathBuf) {
 }
 
 fn read() -> Kept {
-    PATH.get()
-        .and_then(|path| std::fs::read(path).ok())
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+    let Some(path) = PATH.get() else {
+        return Kept::default();
+    };
+    let Ok(bytes) = std::fs::read(path) else {
+        return Kept::default();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+        // One that can't be read is kept aside, not written over: the
+        // history in it isn't lost to the next call's save.
+        tracing::warn!(%error, "Voice Stats' file can't be read; kept as voice-stats.json.broken");
+        let _ = std::fs::rename(path, path.with_extension("json.broken"));
+        Kept::default()
+    })
+}
+
+/// Off, with no call or person counted: nothing to tell it of a call.
+pub fn idle() -> bool {
+    !crate::extras::voice_stats()
+        && CURRENT
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_none()
+        && WITH
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_empty()
 }
 
 /// `seconds` of a call that ends at `end`, split at midnights: each

@@ -25,6 +25,33 @@ static WRITING: Mutex<()> = Mutex::new(());
 #[derive(Default)]
 pub(super) struct Drafts {
     pending: Arc<Mutex<HashMap<String, String>>>,
+    /// When a key last changed one, so the write waits for typing to rest.
+    typed: Arc<Mutex<Option<std::time::Instant>>>,
+}
+
+/// Writes `changed` into the drafts file, one write at a time.
+fn write(changed: HashMap<String, String>) {
+    if changed.is_empty() {
+        return;
+    }
+    let _writing = lock(&WRITING);
+    let mut kept = backcord_discord::cache::drafts();
+    for (room, body) in changed {
+        if body.trim().is_empty() {
+            kept.remove(&room);
+        } else {
+            kept.insert(room, body);
+        }
+    }
+    backcord_discord::cache::keep_drafts(&kept);
+}
+
+/// What was typed in the last moment before BACKCORD closes, or the account
+/// changes, is written then rather than lost.
+impl Drop for Drafts {
+    fn drop(&mut self) {
+        write(std::mem::take(&mut *lock(&self.pending)));
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -38,24 +65,22 @@ impl Drafts {
         let mut pending = lock(&self.pending);
         let first = pending.is_empty();
         pending.insert(room, body);
+        *lock(&self.typed) = Some(std::time::Instant::now());
         if !first {
             return;
         }
-        let pending = self.pending.clone();
+        let (pending, typed) = (self.pending.clone(), self.typed.clone());
         tokio::spawn(async move {
-            tokio::time::sleep(SAVE_AFTER).await;
-            let _ = tokio::task::spawn_blocking(move || {
-                let _writing = lock(&WRITING);
-                let changed = std::mem::take(&mut *lock(&pending));
-                let mut kept = backcord_discord::cache::drafts();
-                for (room, body) in changed {
-                    if body.trim().is_empty() {
-                        kept.remove(&room);
-                    } else {
-                        kept.insert(room, body);
-                    }
+            // Each key waits the rest anew: one write once typing rests.
+            loop {
+                let since = lock(&typed).map_or(SAVE_AFTER, |at| at.elapsed());
+                if since >= SAVE_AFTER {
+                    break;
                 }
-                backcord_discord::cache::keep_drafts(&kept);
+                tokio::time::sleep(SAVE_AFTER - since).await;
+            }
+            let _ = tokio::task::spawn_blocking(move || {
+                write(std::mem::take(&mut *lock(&pending)));
             })
             .await;
         });

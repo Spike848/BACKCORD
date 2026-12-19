@@ -157,14 +157,22 @@ fn translate(english: &str, depth: u8) -> String {
     }
     for (pieces, italian) in templates() {
         if let Some(words) = fit(pieces, english) {
-            let words: Vec<String> = words
-                .into_iter()
-                .map(|word| translate(word, depth + 1))
-                .collect();
+            let words: Vec<String> = words.into_iter().map(|word| filled(word, depth)).collect();
             return fill(italian, &words);
         }
     }
     english.to_owned()
+}
+
+/// A word in a template's place, in Italian when it is one of the table's
+/// own words ("today", "5 minutes") and as it is when it's a name: one
+/// starting with a capital ("Lounge", "Voice", a server's or person's name)
+/// is a name, which the table's same English word mustn't turn Italian.
+fn filled(word: &str, depth: u8) -> String {
+    if word.chars().next().is_some_and(char::is_uppercase) && table().contains_key(word) {
+        return word.to_owned();
+    }
+    translate(word, depth + 1)
 }
 
 /// The words in place of each `{}` when `text` fits the template cut into
@@ -271,6 +279,25 @@ mod tests {
     /// Each English text has one line in the table: with two, only the
     /// later one's Italian shows, wherever the text is, so a text meant
     /// differently in two places needs English of its own in each.
+    /// A name in a template's place stays as it is, even one the table
+    /// knows as a word, while the table's own words in it turn Italian.
+    #[test]
+    fn a_name_in_a_template_stays_a_name() {
+        let template = templates()
+            .iter()
+            .find(|(pieces, _)| pieces.len() == 2 && !pieces[0].is_empty())
+            .expect("a template with one place");
+        let english = |word: &str| format!("{}{word}{}", template.0[0], template.0[1]);
+        let named = translate(&english("Voice"), 0);
+        assert!(named.contains("Voice"), "{named}");
+        assert!(
+            !named.contains(tr("Voice")) || tr("Voice") == "Voice",
+            "{named}"
+        );
+        let worded = translate(&english("today"), 0);
+        assert!(worded.contains(tr("today")), "{worded}");
+    }
+
     #[test]
     fn each_english_text_has_one_line() {
         let mut seen = std::collections::HashSet::new();

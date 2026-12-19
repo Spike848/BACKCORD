@@ -19,6 +19,9 @@ pub enum MessageCard {
     Unavailable,
 }
 
+/// How many cards of each kind are kept before those not loading go.
+const CARDS_KEPT: usize = 300;
+
 impl Application {
     /// Looks up what the links of the messages on screen lead to, each
     /// once whatever shows it later: the invites' servers (see
@@ -30,6 +33,20 @@ impl Application {
     pub(super) fn request_link_cards(&mut self) -> Vec<Effect> {
         if !self.state.discord_online || self.state.preview {
             return vec![];
+        }
+        // Cards none shows any more go past a few hundred, so a long session
+        // doesn't keep every linked message (and its pictures) it saw; those
+        // on screen are asked again.
+        if self.state.message_cards.len() > CARDS_KEPT || self.state.invite_cards.len() > CARDS_KEPT
+        {
+            self.state
+                .message_cards
+                .retain(|_, card| *card == MessageCard::Loading);
+            self.state
+                .invite_cards
+                .retain(|_, card| matches!(card, InviteCard::Loading));
+            self.carded_timeline = Arc::new(Vec::new());
+            self.carded_aside = Arc::new(Vec::new());
         }
         let state = &self.state;
         let timeline = if Arc::ptr_eq(&self.carded_timeline, &state.messages) {
@@ -111,6 +128,11 @@ impl Application {
         };
         *card = match result {
             Ok(Some(message)) => MessageCard::Found(Arc::from(message)),
+            // Asked again as it shows again, once Discord can answer.
+            Err(error) if error.starts_with(crate::chat::PASSING) => {
+                self.state.message_cards.remove(id);
+                return;
+            }
             Ok(None) | Err(_) => MessageCard::Unavailable,
         };
     }

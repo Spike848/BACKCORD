@@ -342,7 +342,11 @@ come from the same pass). `AppState::invite_cards` keeps what came of it by code
 loading (a grey placeholder card), the server (its icon, which joins the
 pictures on screen, name, "N Online" and "N Members" and a Join button),
 or invalid, for an invite Discord doesn't know or refused (a grey "Invalid
-Invite" card). Join joins as Join a Server does, the dialog opening on the
+Invite" card). One Discord couldn't answer for now (no connection, a 5xx, a
+429; its error starts with `chat::PASSING`) isn't kept as invalid: it's
+asked again as it shows again. Past 300 cards of either kind, those not
+loading go, and those on screen are asked again, so a long session doesn't
+keep every linked message and its pictures. Join joins as Join a Server does, the dialog opening on the
 invite to show how it goes and any captcha; for a server the account is
 in, the button reads Joined and opens the invite's channel. The link in
 the text still opens Join a Server as before.

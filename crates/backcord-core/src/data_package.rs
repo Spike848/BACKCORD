@@ -9,6 +9,7 @@ pub fn dm_channels(path: &Path) -> anyhow::Result<Vec<String>> {
     let file = std::fs::File::open(path)?;
     let mut archive = zip::ZipArchive::new(file)?;
     let mut found = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index)?;
         let Ok(name) = entry.name() else {
@@ -23,7 +24,7 @@ pub fn dm_channels(path: &Path) -> anyhow::Result<Vec<String>> {
             continue;
         }
         if let Some(id) = dm_channel(&text)
-            && !found.contains(&id)
+            && seen.insert(id.clone())
         {
             found.push(id);
         }

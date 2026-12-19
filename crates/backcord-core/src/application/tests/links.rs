@@ -422,6 +422,16 @@ fn the_messages_linked_to_on_screen_are_taken_or_looked_up_once_for_their_cards(
             "{gone}"
         );
     }
+    // One Discord couldn't answer for now isn't kept as gone: it's asked
+    // again as it shows again.
+    app.state
+        .message_cards
+        .insert("700".into(), MessageCard::Loading);
+    app.apply(Event::LinkedMessage {
+        id: "700".into(),
+        result: Err(format!("{}error sending request", crate::chat::PASSING)),
+    });
+    assert!(!app.state.message_cards.contains_key("700"));
 
     // Turned off, links aren't looked up; turned on again, those on screen
     // are.

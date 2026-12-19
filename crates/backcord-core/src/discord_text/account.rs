@@ -1006,7 +1006,7 @@ pub(super) fn command(
                                 error = format!("{error:#}"),
                                 "could not look up a linked message"
                             );
-                            let result = Err(error.to_string());
+                            let result = Err(crate::chat::failure_text(&error));
                             let _ = events.send(Event::LinkedMessage { id, result });
                             return;
                         }
@@ -1531,7 +1531,7 @@ pub(super) fn command(
                                 error = format!("{error:#}"),
                                 "could not look up an invite"
                             );
-                            error.to_string()
+                            crate::chat::failure_text(&error)
                         });
                     let _ = events.send(Event::InviteResolved { code, result });
                 });

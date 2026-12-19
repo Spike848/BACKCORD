@@ -8466,6 +8466,8 @@ pub enum Event {
     },
     /// What the invite [`DiscordCommand::ResolveInvite`] looked up by its
     /// code shows, or why Discord showed nothing.
+    /// Its error starts with [`PASSING`] when asking again later may
+    /// answer otherwise.
     InviteResolved {
         code: String,
         result: Result<InvitePreview, String>,
@@ -10268,5 +10270,20 @@ mod shop_picture_tests {
             "transparent where it is"
         );
         assert!(picture.frames().count() > 1);
+    }
+}
+
+/// What an error of Discord's that asking again may change (no connection,
+/// a 5xx, a 429's wait) starts with, so a card waits to ask again rather
+/// than keeping it: see [`failure_text`].
+pub const PASSING: &str = "Try again in a moment: ";
+
+/// A lookup's error as its event carries it: [`PASSING`] first for one
+/// that asking again later may change.
+pub fn failure_text(error: &anyhow::Error) -> String {
+    if backcord_discord::api::lasting_refusal(error) {
+        error.to_string()
+    } else {
+        format!("{PASSING}{error}")
     }
 }
