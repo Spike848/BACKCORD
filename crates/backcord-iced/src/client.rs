@@ -387,6 +387,8 @@ impl Client {
                 // The credential store answers at once.
                 Effect::ListSavedAccounts => {
                     self.app.state.saved_accounts = backcord_core::discord_link::saved_accounts();
+                    self.app.state.signed_out_accounts =
+                        backcord_core::discord_link::signed_out_accounts();
                 }
                 Effect::StopDiscordLink => self.linking.stop(),
                 Effect::StopDiscordQr => self.qr.stop(),

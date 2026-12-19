@@ -1803,8 +1803,8 @@ fn solo_media_chats_kept_from_before_run_again() {
 }
 
 /// Discord refused the saved login (4004): rather than "can't connect"
-/// until signed out and in by hand, the dead login is forgotten, here and
-/// among the accounts to switch to, and the sign-in shows why; once.
+/// until signed out and in by hand, the dead login is forgotten and the
+/// sign-in shows why, the account kept there to sign in to again; once.
 #[test]
 #[cfg(feature = "discord")]
 fn a_refused_login_takes_you_to_sign_in_again() {
@@ -1814,13 +1814,27 @@ fn a_refused_login_takes_you_to_sign_in_again() {
     snapshot.status = Status::Offline(REFUSED_LOGIN.into());
     let user = snapshot.user_id.clone().expect("signed in");
     let snapshot = Arc::new(snapshot);
+    // With no name to show, it goes.
+    let mut nameless = discord_dms(vec![]);
+    nameless.state.account_name = None;
+    let mut unnamed = (*snapshot).clone();
+    unnamed.account = None;
+    assert!(matches!(
+        nameless.apply(Event::Discord(Arc::new(unnamed))).as_slice(),
+        [
+            Effect::Backend(Command::Discord(DiscordCommand::Unlink)),
+            Effect::Backend(Command::Discord(DiscordCommand::ForgetAccount(id))),
+        ] if *id == user
+    ));
+    // Known by name, it stays for the sign-in to offer again.
+    app.state.account_name = Some("Me".into());
     let effects = app.apply(Event::Discord(snapshot.clone()));
     assert!(matches!(
         effects.as_slice(),
         [
             Effect::Backend(Command::Discord(DiscordCommand::Unlink)),
-            Effect::Backend(Command::Discord(DiscordCommand::ForgetAccount(id))),
-        ] if *id == user
+            Effect::Backend(Command::Discord(DiscordCommand::SignedOut(account))),
+        ] if account.id == user && account.name == "Me"
     ));
     assert!(matches!(
         &app.state.discord_link,

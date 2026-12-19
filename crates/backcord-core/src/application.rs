@@ -817,6 +817,9 @@ pub struct AppState {
     pub discord_user: Option<String>,
     /// The other Discord accounts whose logins are kept, to switch to.
     pub saved_accounts: Vec<chat::SavedAccount>,
+    /// The Discord accounts Discord signed out of this device, which the
+    /// sign-in screen offers to sign in to again.
+    pub signed_out_accounts: Vec<chat::SignedOutAccount>,
     /// Its status as its settings keep it: `online`, `idle`, `dnd` or
     /// `invisible`.
     pub discord_presence: Option<String>,
@@ -7811,6 +7814,7 @@ impl Application {
                 }
             }
             Event::DiscordUnlinked => return self.forget_discord(),
+            Event::SignedOutAccounts(accounts) => self.state.signed_out_accounts = accounts,
             Event::SavedAccounts(accounts) => {
                 self.state.saved_accounts = accounts;
                 // Summon Henchmen and its "react with all" waited for them.

@@ -4306,6 +4306,18 @@ pub struct SavedAccount {
     pub avatar: Option<String>,
 }
 
+/// An account Discord signed out of this device, as the sign-in screen
+/// offers it: Discord's own shows it to sign in to again, its email
+/// address or phone number already typed.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct SignedOutAccount {
+    pub id: String,
+    pub name: String,
+    pub avatar: Option<String>,
+    /// Its email address or phone number, when Discord gave it.
+    pub sign_in_name: Option<String>,
+}
+
 /// Game Mentions, in Plugins: what's asked of Discord's games.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GameAsk {
@@ -5176,6 +5188,10 @@ pub enum DiscordCommand {
     },
     /// Forgets a saved account's login, by its id.
     ForgetAccount(String),
+    /// Discord ended this account's login: it stays, without one, for the
+    /// sign-in screen to offer signing in to it again;
+    /// [`Event::SignedOutAccounts`] follows.
+    SignedOut(SavedAccount),
     /// Change a member of a Discord server, by its server id; a nickname,
     /// a timeout, a kick or a ban answers with [`Event::PersonSaved`], and
     /// a role with [`Event::Error`] when it fails.
@@ -7939,6 +7955,9 @@ pub enum Event {
     DiscordUnlinked,
     /// The Discord accounts kept to switch to.
     SavedAccounts(Vec<SavedAccount>),
+    /// The Discord accounts Discord signed out of this device, for the
+    /// sign-in screen to offer again.
+    SignedOutAccounts(Vec<SignedOutAccount>),
     /// [`DiscordCommand::Switch`] put another account in place, which
     /// connects when `restart`; else the sign-in shows.
     AccountSwitched {
@@ -9577,6 +9596,19 @@ pub async fn run(
                             tracing::warn!(%error, "could not forget a saved Discord account");
                         }
                         let _ = events.send(Event::SavedAccounts(saved_accounts()));
+                        let _ = events.send(Event::SignedOutAccounts(
+                            crate::discord_link::signed_out_accounts(),
+                        ));
+                    }
+                    Command::Discord(DiscordCommand::SignedOut(account)) => {
+                        let saved = backcord_discord::token::Saved::from(account);
+                        if let Err(error) = backcord_discord::token::ended(&saved) {
+                            tracing::warn!(%error, "could not keep the signed-out account");
+                        }
+                        let _ = events.send(Event::SavedAccounts(saved_accounts()));
+                        let _ = events.send(Event::SignedOutAccounts(
+                            crate::discord_link::signed_out_accounts(),
+                        ));
                     }
                     Command::Discord(DiscordCommand::Switch { current, to }) => {
                         tracing::info!(to = ?to, "asked to switch Discord accounts");

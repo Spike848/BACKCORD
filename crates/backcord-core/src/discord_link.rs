@@ -143,6 +143,20 @@ pub fn saved_accounts() -> Vec<crate::chat::SavedAccount> {
     token::saved().into_iter().map(Into::into).collect()
 }
 
+/// The accounts Discord signed out of this device, the last first, as the
+/// sign-in screen offers them to sign in to again.
+pub fn signed_out_accounts() -> Vec<crate::chat::SignedOutAccount> {
+    token::signed_out()
+        .into_iter()
+        .map(|account| crate::chat::SignedOutAccount {
+            id: account.id,
+            name: account.name,
+            avatar: account.avatar,
+            sign_in_name: account.sign_in_name,
+        })
+        .collect()
+}
+
 /// Starts signing in with an email or phone number and a password. The
 /// progress arrives as it does for [`start`].
 pub fn start_password(

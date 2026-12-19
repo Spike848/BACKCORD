@@ -132,6 +132,7 @@ pub(super) async fn run(
                     token = refreshed.to_owned();
                     relogin(&shared.api, &token).await;
                 }
+                note_sign_in_name(&ready, &token);
                 let started = tokio::time::Instant::now();
                 let ended = connected_session(gateway, ready, &mut requests, &mut shared).await;
                 shared.lists.disconnected();
@@ -242,6 +243,28 @@ impl Drop for AbortOnDrop {
     fn drop(&mut self) {
         self.0.abort();
     }
+}
+
+/// Keeps what the account signs in with, its email address or else its
+/// phone number, as READY gives it: once Discord signs it out, the sign-in
+/// screen offers it with that already typed. A bot has neither.
+fn note_sign_in_name(ready: &serde_json::Value, token: &str) {
+    let user = &ready["user"];
+    let (Some(id), Some(name)) = (
+        user["id"].as_str(),
+        user["email"].as_str().or_else(|| user["phone"].as_str()),
+    ) else {
+        return;
+    };
+    if name.is_empty() || crate::botlogin::is_bot(token) {
+        return;
+    }
+    let (id, name) = (id.to_owned(), name.to_owned());
+    tokio::task::spawn_blocking(move || {
+        if let Err(error) = token::note_sign_in_name(&id, &name) {
+            tracing::warn!(%error, "could not keep what the account signs in with");
+        }
+    });
 }
 
 /// Discord refreshed the login in READY, or gave a new one for a new

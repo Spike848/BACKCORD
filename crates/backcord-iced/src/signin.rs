@@ -187,6 +187,11 @@ pub enum Event {
     RefreshTrust,
     /// Sign in again with a saved account's kept login, by its id.
     UseSaved(String),
+    /// An account Discord signed out, by its id: its email address or
+    /// phone number goes in the form, the password to type; or it's
+    /// forgotten, off the list.
+    SignInAgain(String),
+    ForgetSignedOut(String),
     /// Discord's register form, on the card; Discord's page for a new
     /// account in the browser; back to signing in. A field of the form
     /// typed in, the terms ticked, the password shown, the form sent.
@@ -251,6 +256,8 @@ impl std::fmt::Debug for Event {
             Event::Recover => "Recover",
             Event::RefreshTrust => "RefreshTrust",
             Event::UseSaved(id) => return write!(formatter, "UseSaved({id:?})"),
+            Event::SignInAgain(id) => return write!(formatter, "SignInAgain({id:?})"),
+            Event::ForgetSignedOut(id) => return write!(formatter, "ForgetSignedOut({id:?})"),
             Event::Register => "Register",
             Event::RegisterBrowser => "RegisterBrowser",
             Event::RegisterLeave => "RegisterLeave",
@@ -452,6 +459,27 @@ impl SignIn {
             }
             Event::UseSaved(id) => {
                 cx.dispatch(Action::UseSavedAccount(id));
+                return Task::none();
+            }
+            Event::SignInAgain(id) => {
+                let typed = cx
+                    .state()
+                    .signed_out_accounts
+                    .iter()
+                    .find(|account| account.id == id)
+                    .and_then(|account| account.sign_in_name.clone());
+                forget(&mut self.password);
+                self.missing = (false, false);
+                return match typed {
+                    Some(typed) => {
+                        self.username = typed;
+                        operation::focus(PASSWORD)
+                    }
+                    None => operation::focus(USERNAME),
+                };
+            }
+            Event::ForgetSignedOut(id) => {
+                cx.dispatch(Action::ForgetAccount(id));
                 return Task::none();
             }
             // The sign-in's mistakes stay with it, and the last form's
@@ -992,7 +1020,7 @@ fn likely_height(cx: Ctx<'_>, step: bool, wide: bool) -> f32 {
     }
     let mut form = 64.0 + 70.0 + 2.0 * 72.0 + 30.0 + 44.0 + 40.0 + 40.0;
     form += if cx.sign_in.token_open { 190.0 } else { 44.0 };
-    form += 58.0 * state.saved_accounts.len() as f32;
+    form += 58.0 * (state.saved_accounts.len() + state.signed_out_accounts.len()) as f32;
     if backcord_core::chat::PASSKEYS {
         form += 30.0;
     }
@@ -1031,7 +1059,7 @@ fn form_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
     ]
     .spacing(8)
     .width(Length::Fill);
-    if !state.saved_accounts.is_empty() {
+    if !state.saved_accounts.is_empty() || !state.signed_out_accounts.is_empty() {
         side = side.push(Space::new().height(12));
         side = side.push(saved_accounts(cx, open));
     }
@@ -1504,6 +1532,58 @@ fn saved_accounts<'a>(cx: Ctx<'a>, open: bool) -> Element<'a, Message> {
                     theme.active,
                     8.0,
                 )),
+        );
+    }
+    // Those Discord signed out: kept, as Discord's sign-in keeps them, to
+    // sign in to again with the password, the email already typed.
+    for account in &cx.state.signed_out_accounts {
+        let who = column![
+            text(account.name.as_str())
+                .size(16)
+                .font(BOLD)
+                .color(theme.text)
+                .wrapping(text::Wrapping::None),
+            text(backcord_iced_kit::i18n::tr(
+                "Signed out · type your password"
+            ))
+            .size(12)
+            .color(theme.muted)
+            .wrapping(text::Wrapping::None),
+        ]
+        .width(Length::Fill);
+        let line = row![
+            cx.face(crate::pictures::Face::new(
+                account.avatar.as_deref(),
+                &account.name,
+                32.0
+            )),
+            who,
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+        let forget = button(cx.look.glyph(Icon::X, 14, theme.muted))
+            .padding(6)
+            .on_press_maybe(
+                open.then(|| Message::SignIn(Event::ForgetSignedOut(account.id.clone()))),
+            )
+            .style(crate::controls::lit_style(None, theme.active, 6.0));
+        list = list.push(
+            row![
+                button(line)
+                    .padding([8, 10])
+                    .width(Length::Fill)
+                    .on_press_maybe(
+                        open.then(|| Message::SignIn(Event::SignInAgain(account.id.clone())))
+                    )
+                    .style(crate::controls::lit_style(
+                        Some(theme.raised),
+                        theme.active,
+                        8.0,
+                    )),
+                forget,
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center),
         );
     }
     list.into()

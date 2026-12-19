@@ -303,9 +303,16 @@ tries three more times, seconds apart, before saying why it can't connect:
 a login that couldn't be read never opens the sign-in as if there were
 none. When Discord refreshes the login (READY's `auth_token`), the saved
 accounts that kept the old one (to switch back to, a window of its own's)
-take the new one too, the save tried again if it fails. For a refused login the core forgets the dead login, here and among the accounts to switch
-to, and the sign-in says why ("Discord ended this device's login...";
-`Application::sign_in_again`), where before "can't connect" stayed
+take the new one too, the save tried again if it fails. For a refused login the core forgets the dead login and the sign-in says
+why ("Discord ended this device's login..."; `Application::sign_in_again`).
+The account stays there, as Discord's sign-in keeps it: its picture and
+name under the saved accounts, "Signed out · type your password"
+(`token::ended`, a saved entry with no login; `token::signed_out`).
+Clicking it types its email address or phone number, as READY last gave
+it (`token::note_sign_in_name`, kept in the credential store beside its
+login), and puts the keys in the password; the × beside it forgets it.
+Signing in to it again makes it a saved account like any other. It used
+to be forgotten with its login, and the sign-in came up empty. Before, "can't connect" stayed
 under the profile and in every conversation until the person signed out
 and in themselves. A build without Matrix lays it out as Discord's: one card
 centred on the theme's ground (darkened towards its accent at the far

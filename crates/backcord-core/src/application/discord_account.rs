@@ -1239,8 +1239,9 @@ impl Application {
     /// Devices, by a new password or a security check, and won't connect
     /// again. Rather than "can't connect" under the profile and in every
     /// conversation until the person signs out and in themselves, the dead
-    /// login is forgotten (here and among the accounts to switch to) and
-    /// the sign-in shows, saying why. Once: the sign-in's note marks it.
+    /// login is forgotten and the sign-in shows, saying why, the account
+    /// offered there to sign in to again, its name and picture kept. Once:
+    /// the sign-in's note marks it.
     #[cfg(feature = "discord")]
     fn sign_in_again(
         &mut self,
@@ -1259,15 +1260,34 @@ impl Application {
         tracing::warn!("Discord refused the saved login: signing out, to sign in again");
         self.state.discord_link = Some(DiscordLink::Failed(REFUSED_LOGIN.into()));
         let mut effects = vec![Effect::Backend(Command::Discord(DiscordCommand::Unlink))];
-        if let Some(user) = snapshot
+        let user = snapshot
             .user_id
             .clone()
-            .or_else(|| self.state.discord_user.clone())
-        {
-            effects.push(Effect::Backend(Command::Discord(
-                DiscordCommand::ForgetAccount(user),
-            )));
-        }
+            .or_else(|| self.state.discord_user.clone());
+        let name = self
+            .state
+            .account_name
+            .clone()
+            .or_else(|| {
+                snapshot
+                    .account
+                    .as_ref()
+                    .map(|account| account.name.clone())
+            })
+            .filter(|name| !name.is_empty());
+        // The account stays, without its login, for the sign-in screen to
+        // offer signing in to it again, as Discord's does; one whose name
+        // isn't known yet has nothing to show, and goes.
+        effects.extend(user.map(|id| {
+            Effect::Backend(Command::Discord(match name {
+                Some(name) => DiscordCommand::SignedOut(chat::SavedAccount {
+                    id,
+                    name,
+                    avatar: self.state.account_avatar.clone(),
+                }),
+                None => DiscordCommand::ForgetAccount(id),
+            }))
+        }));
         Some(effects)
     }
 

@@ -22,6 +22,10 @@ const CACHE_KEY: &str = "discord-cache-key";
 /// store holds, however long the names and avatars.
 const SAVED: &str = "discord-accounts";
 const SAVED_TOKEN: &str = "discord-token-";
+/// The email address or phone number each account signs in with, as READY
+/// gives it, under this and its id: an account Discord signed out shows on
+/// the sign-in screen with it already typed, as Discord's own does.
+const SIGN_IN_NAME: &str = "discord-sign-in-";
 /// The most accounts kept.
 const MOST_SAVED: usize = 20;
 
@@ -46,6 +50,11 @@ struct Kept {
     name: String,
     #[serde(default)]
     avatar: Option<String>,
+    /// Discord ended this login (signed out from Devices, a new password,
+    /// a security check): the account stays, its name and picture, for the
+    /// sign-in screen to offer signing in to it again, but with no login.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    ended: bool,
 }
 
 /// An account BACKCORD keeps a login for, to switch to without signing in
@@ -56,6 +65,17 @@ pub struct Saved {
     pub name: String,
     #[serde(default)]
     pub avatar: Option<String>,
+}
+
+/// An account Discord signed out of this device: offered on the sign-in
+/// screen to sign in to again, its email address or phone number typed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignedOut {
+    pub id: String,
+    pub name: String,
+    pub avatar: Option<String>,
+    /// What it signs in with, when READY gave it.
+    pub sign_in_name: Option<String>,
 }
 
 /// One More Window: this BACKCORD's own account, pinned for as long as it
@@ -192,6 +212,17 @@ fn kept(id: &str) -> Result<Option<Kept>> {
     Ok(read(&format!("{SAVED_TOKEN}{id}"))?.and_then(|kept| serde_json::from_str(&kept).ok()))
 }
 
+/// The saved account `id`'s login, unless Discord ended it.
+fn live(id: &str) -> Result<Option<Kept>> {
+    Ok(kept(id)?.filter(|kept| !kept.ended))
+}
+
+/// Forgets the saved account `id`'s entry and what it signs in with.
+fn drop_kept(id: &str) -> Result<()> {
+    write(&format!("{SAVED_TOKEN}{id}"), None)?;
+    write(&format!("{SIGN_IN_NAME}{id}"), None)
+}
+
 /// The accounts kept to switch to, the last used first.
 pub fn saved() -> Vec<Saved> {
     // Bot Accounts: which of them are bots, for their badge.
@@ -199,7 +230,7 @@ pub fn saved() -> Vec<Saved> {
     let saved = ids()
         .into_iter()
         .filter_map(|id| {
-            let kept = kept(&id).ok().flatten()?;
+            let kept = live(&id).ok().flatten()?;
             if crate::botlogin::is_bot(&kept.token) {
                 bots.insert(id.clone());
             }
@@ -212,6 +243,57 @@ pub fn saved() -> Vec<Saved> {
         .collect();
     crate::botlogin::listed(bots);
     saved
+}
+
+/// The accounts Discord signed out of this device, the last first, for the
+/// sign-in screen to offer again.
+pub fn signed_out() -> Vec<SignedOut> {
+    ids()
+        .into_iter()
+        .filter_map(|id| {
+            let kept = kept(&id).ok().flatten().filter(|kept| kept.ended)?;
+            let sign_in_name = read(&format!("{SIGN_IN_NAME}{id}")).ok().flatten();
+            Some(SignedOut {
+                id,
+                name: kept.name,
+                avatar: kept.avatar,
+                sign_in_name,
+            })
+        })
+        .collect()
+}
+
+/// Keeps what `id` signs in with, its email address or phone number, for
+/// the sign-in screen once Discord signs it out; written only when it
+/// changed.
+pub fn note_sign_in_name(id: &str, name: &str) -> Result<()> {
+    let key = format!("{SIGN_IN_NAME}{id}");
+    if read(&key)?.as_deref() == Some(name) {
+        return Ok(());
+    }
+    write(&key, Some(name))
+}
+
+/// Discord ended `account`'s login: its entry stays first among the saved
+/// accounts, its name and picture, but with no login, so the sign-in screen
+/// offers it to sign in to again rather than forgetting it.
+pub fn ended(account: &Saved) -> Result<()> {
+    let kept = Kept {
+        token: String::new(),
+        name: account.name.clone(),
+        avatar: account.avatar.clone(),
+        ended: true,
+    };
+    let _list = LIST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut list = ids_to_change()?;
+    write(
+        &format!("{SAVED_TOKEN}{}", account.id),
+        Some(&serde_json::to_string(&kept)?),
+    )?;
+    for dropped in put_first(&mut list, &account.id, None) {
+        drop_kept(&dropped)?;
+    }
+    save_list(&list)
 }
 
 fn save_list(list: &[String]) -> Result<()> {
@@ -243,6 +325,7 @@ pub fn remember(account: &Saved, keep: Option<&str>) -> Result<()> {
         token: load()?,
         name: account.name.clone(),
         avatar: account.avatar.clone(),
+        ended: false,
     };
     let _list = LIST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut list = ids_to_change()?;
@@ -251,7 +334,7 @@ pub fn remember(account: &Saved, keep: Option<&str>) -> Result<()> {
         Some(&serde_json::to_string(&kept)?),
     )?;
     for dropped in put_first(&mut list, &account.id, keep) {
-        write(&format!("{SAVED_TOKEN}{dropped}"), None)?;
+        drop_kept(&dropped)?;
     }
     save_list(&list)
 }
@@ -263,6 +346,7 @@ pub fn keep_saved(account: &Saved, token: &str) -> Result<()> {
         token: token.to_owned(),
         name: account.name.clone(),
         avatar: account.avatar.clone(),
+        ended: false,
     };
     let _list = LIST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut list = ids_to_change()?;
@@ -272,7 +356,7 @@ pub fn keep_saved(account: &Saved, token: &str) -> Result<()> {
     )?;
     let last = list.first().cloned();
     for dropped in put_first(&mut list, &account.id, last.as_deref()) {
-        write(&format!("{SAVED_TOKEN}{dropped}"), None)?;
+        drop_kept(&dropped)?;
     }
     save_list(&list)
 }
@@ -280,7 +364,7 @@ pub fn keep_saved(account: &Saved, token: &str) -> Result<()> {
 /// The login kept for the saved account `id`, to sign in with from the
 /// sign-in screen.
 pub fn saved_login(id: &str) -> Result<String> {
-    kept(id)?
+    live(id)?
         .map(|kept| kept.token)
         .ok_or_else(|| anyhow!("BACKCORD no longer has that account's login"))
 }
@@ -290,7 +374,7 @@ pub fn saved_login(id: &str) -> Result<String> {
 /// apart ([`crate::cache::load`]): the account switched to shows as it was
 /// left, its avatar and everyone's at once.
 pub fn use_saved(id: &str) -> Result<()> {
-    let kept = kept(id)?.ok_or_else(|| anyhow!("BACKCORD no longer has that account's login"))?;
+    let kept = live(id)?.ok_or_else(|| anyhow!("BACKCORD no longer has that account's login"))?;
     switch_away()?;
     store(&kept.token)
 }
@@ -300,7 +384,7 @@ pub fn use_saved(id: &str) -> Result<()> {
 /// when it's `id`, or when its login isn't kept to switch back to, which
 /// an error says.
 pub fn link_at_start(id: &str) -> Result<bool> {
-    let wanted = kept(id)?.ok_or_else(|| anyhow!("BACKCORD keeps no login for account {id}"))?;
+    let wanted = live(id)?.ok_or_else(|| anyhow!("BACKCORD keeps no login for account {id}"))?;
     match load() {
         Ok(linked) if linked == wanted.token => return Ok(false),
         Ok(linked) => {
@@ -332,7 +416,7 @@ pub fn park() -> Result<()> {
 pub fn forget_saved(id: &str) -> Result<()> {
     let _list = LIST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut list = ids_to_change()?;
-    write(&format!("{SAVED_TOKEN}{id}"), None)?;
+    drop_kept(id)?;
     list.retain(|kept| kept != id);
     save_list(&list)
 }
@@ -571,6 +655,24 @@ mod tests {
         });
         assert!(matches!(answer, Err(keyring::Error::NoEntry)));
         assert_eq!(asked, 1);
+    }
+
+    #[test]
+    fn an_ended_login_is_kept_apart_and_older_entries_read_as_live() {
+        use super::Kept;
+        let older: Kept = serde_json::from_str(r#"{"token":"t","name":"alice"}"#).unwrap();
+        assert!(!older.ended);
+        let ended = Kept {
+            token: String::new(),
+            name: "alice".into(),
+            avatar: None,
+            ended: true,
+        };
+        let written = serde_json::to_string(&ended).unwrap();
+        assert!(serde_json::from_str::<Kept>(&written).unwrap().ended);
+        // A live one is written as before, for an older BACKCORD to read.
+        let live = serde_json::to_string(&older).unwrap();
+        assert!(!live.contains("ended"), "{live}");
     }
 
     #[test]

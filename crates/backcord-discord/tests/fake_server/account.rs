@@ -749,6 +749,32 @@ async fn refreshes_the_login_and_signs_out() {
         discord.own_profile(Some(&guild)).await.unwrap();
     }
 
+    // Discord ends the saved account's login: it stays, with no login, for
+    // the sign-in to offer again with what it signs in with typed; not
+    // among those to switch to. Signing in to it again makes it one.
+    token::note_sign_in_name(&saved.id, "alice@example.com").unwrap();
+    token::ended(&saved).unwrap();
+    assert!(token::saved().iter().all(|kept| kept.id != saved.id));
+    assert!(token::saved_login(&saved.id).is_err());
+    let out = token::signed_out();
+    assert!(
+        out.iter().any(|account| account.id == saved.id
+            && account.name == "alice"
+            && account.sign_in_name.as_deref() == Some("alice@example.com")),
+        "{out:?}"
+    );
+    token::keep_saved(&saved, client::TEST_TOKEN).unwrap();
+    assert!(
+        token::signed_out()
+            .iter()
+            .all(|account| account.id != saved.id)
+    );
+    assert_eq!(token::saved_login(&saved.id).unwrap(), client::TEST_TOKEN);
+    token::forget_saved(&saved.id).unwrap();
+    assert!(
+        token::signed_out().is_empty() && token::saved().iter().all(|kept| kept.id != saved.id)
+    );
+
     // Signing out ends the session on Discord.
     discord.logout().await.unwrap();
     assert_eq!(self::control(server, "GET", "/_control/logouts", ""), "1");
