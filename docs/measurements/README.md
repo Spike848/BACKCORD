@@ -198,3 +198,6 @@ Pictures go to the renderer's atlas, 2048×2048 layers of 16 MiB of video
 memory each. Stock iced_wgpu only ever added layers; the vendored one gives
 back the empty layers at the end once the pictures in them left (keeping one
 spare), as `Atlas::shrink` in `vendor/iced_wgpu/src/image/atlas.rs` says.
+It waits until those layers stayed empty for three seconds: a stream frame
+wider than 2048 takes several layers, and with no wait the atlas was rebuilt
+(64 to 80 MB) about every frame.

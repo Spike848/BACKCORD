@@ -492,9 +492,18 @@ workgroup memory, which each pass fills whole before reading it.
 
 The GPU's errors in these passes are caught (`upscale::gpu::caught`),
 not left to the device's handler: one with AI Upscale's network leaves
-that network out from then on, FSR's passes drawing instead; any other
-stops Upscale on the GPU for the run (`upscale::gpu::failed`), and video
-is drawn as it is without it. The log says which, with the error.
+that network out from then on, FSR's passes drawing instead; another
+validation error stops Upscale on the GPU for the run
+(`upscale::gpu::failed`), and video is drawn as it is without it. Out of
+memory (or the GPU's own error) lets go of every source's textures and
+pauses Upscale 2 s (4, 8... up to 64 s after more), video drawn without it
+meanwhile; it used to stop Upscale, or AI Upscale, for the run. The log
+says which, with the error. A source drawn at a new size lets go of its
+textures at the window's last one (`upscale::gpu::stays`), keeping
+those another window drew in the last 250 ms or this frame drew: a tile
+zoomed or resized frame by frame used to keep a set per size it passed
+through for 250 ms, with AI Upscale a network each, up to ~180 MB, some
+fifteen at once, until the GPU ran out of memory.
 
 AI Smoothness (Fluidità IA) is a third choice beside them in the same
 menus (AI Smoothness, AI Smoothness Camera, AI Smoothness Stream), off
@@ -636,8 +645,14 @@ window's own lines (`backcord_iced`, `backcord_iced_kit`) reach the log
 too, Upscale's and AI Smoothness's among them; the log used to keep only
 the core's and Discord's, so none of theirs was ever written.
 
-The frames go up to the GPU once each, five kept by source; the picture
-or frame shown is copied into the source's texture, then drawn as
+The frames go up to the GPU once each, five kept by source, each as it's
+drawn whether or not the picture shown changed (`Smoother::hold`): one
+that came while the same picture showed used to stay off the GPU, and the
+picture between it and the frame before showed the newest frame instead,
+the video jumping ahead and back. A frame asked for that isn't held
+leaves the last picture in place (the held one of a picture's two where
+one is); it used to show the newest frame, up to the delay ahead. The
+picture or frame shown is copied into the source's texture, then drawn as
 Upscale's are (deblocked and grown with Upscale, through AI Upscale's
 network with AI Upscale), or with neither drawn as it is: smoothed at
 the frames' size, upscaled after. The first time frames come at a size
@@ -665,7 +680,9 @@ timed at 6.5 to 6.6 ms at the network's full scale, shown unsmoothed and
 timed again every 30 s, still over (the tile said the stream's own
 rate); 1179×661 costs 6.3 ms at full scale and 3.1 ms at half. A size
 made coarser than its own is timed at its own again 30 s later, twice as
-long after each time it's still over. A size
+long after each time it's still over, whatever smaller sizes cost there
+(`smooth::gpu::known_cost`): it used to take a smaller size's cost over
+the budget, never time again, and stay coarse until restart. A size
 no larger than one timed within the budget at a scale isn't timed there
 again, nor one no smaller than one timed over it, which costs no less:
 a camera filming larger and smaller as its network allows came at

@@ -27,6 +27,15 @@ use crate::core::Size;
 use crate::graphics::color;
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// BACKCORD port: how long the layers at the end must stay empty before
+/// the atlas gives them back. A watched stream wider than 2048 (4K, or
+/// 3440 by 1440) is cut into pieces of a layer each, and the next frame's
+/// pieces are uploaded before the last frame's leave: with no wait, the
+/// atlas grew and shrank, rebuilding a texture of 64 to 80 MB, about every
+/// frame.
+const SHRINK_AFTER: Duration = Duration::from_secs(3);
 
 #[derive(Debug)]
 pub struct Atlas {
@@ -40,6 +49,10 @@ pub struct Atlas {
     texture_bind_group: Arc<wgpu::BindGroup>,
     texture_layout: wgpu::BindGroupLayout,
     layers: Vec<Layer>,
+    /// BACKCORD port: since when the atlas has had more layers than it
+    /// would keep on shrinking, without a break; `None` while it needs them
+    /// all.
+    spare_since: Option<Instant>,
 }
 
 impl Atlas {
@@ -120,6 +133,7 @@ impl Atlas {
             texture_bind_group: Arc::new(texture_bind_group),
             texture_layout,
             layers,
+            spare_since: None,
         }
     }
 
@@ -477,16 +491,22 @@ impl Atlas {
     /// once pictures left the cache (a channel full of pictures scrolled
     /// through, then closed), keeping one empty layer for the next
     /// picture. Stock, the atlas only grew: every layer is 16 MiB of video
-    /// memory at 2048 by 2048, held until the window closed.
+    /// memory at 2048 by 2048, held until the window closed. Only once the
+    /// spare layers stayed spare for `SHRINK_AFTER`, so a stream whose
+    /// frames take several layers doesn't rebuild the texture each frame.
     pub fn shrink(
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
     ) {
-        let kept = layers_kept(&self.layers, self.backend);
-        if kept >= self.layers.len() {
+        let Some(kept) = layers_to_shrink_to(
+            &self.layers,
+            self.backend,
+            &mut self.spare_since,
+            Instant::now(),
+        ) else {
             return;
-        }
+        };
         log::debug!(
             "Shrinking atlas from {} layers to {kept}",
             self.layers.len()
@@ -607,13 +627,35 @@ fn layers_kept(layers: &[Layer], backend: wgpu::Backend) -> usize {
     (used + 1).max(least)
 }
 
+/// BACKCORD port: how many layers the atlas shrinks to at `now`, if it
+/// shrinks: only when it has had layers to spare, with no break, for
+/// `SHRINK_AFTER`. `spare_since` remembers since when.
+fn layers_to_shrink_to(
+    layers: &[Layer],
+    backend: wgpu::Backend,
+    spare_since: &mut Option<Instant>,
+    now: Instant,
+) -> Option<usize> {
+    let kept = layers_kept(layers, backend);
+    if kept >= layers.len() {
+        *spare_since = None;
+        return None;
+    }
+    let since = *spare_since.get_or_insert(now);
+    if now.duration_since(since) < SHRINK_AFTER {
+        return None;
+    }
+    *spare_since = None;
+    Some(kept)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     /// BACKCORD port: the empty layers at the end go but one; the empty
     /// ones between pictures stay, as moving pictures would cost a copy
-    /// each.
+    /// each. (When it shrinks at all: see the test below.)
     #[test]
     fn a_shrinking_atlas_keeps_what_holds_pictures_and_one_spare() {
         use wgpu::Backend::{Dx12, Gl, Vulkan};
@@ -631,6 +673,38 @@ mod tests {
             5
         );
         assert_eq!(layers_kept(&[full(), full()], Dx12), 3);
+    }
+
+    /// BACKCORD port: a picture of two layers (a 4K frame's pieces)
+    /// uploaded and freed in turn, frame after frame, leaves the atlas
+    /// alone; once the layers stay empty for `SHRINK_AFTER`, it shrinks.
+    #[test]
+    fn an_atlas_shrinks_only_after_its_spare_layers_stayed_spare() {
+        use wgpu::Backend::Dx12;
+        let held = [Layer::Full, Layer::Full, Layer::Empty];
+        let freed = [Layer::Empty, Layer::Empty, Layer::Empty];
+        let start = Instant::now();
+        let frame = Duration::from_millis(16);
+        let mut spare_since = None;
+        for i in 0..1000u32 {
+            let now = start + frame * i;
+            let layers: &[Layer] = if i % 2 == 0 { &held } else { &freed };
+            assert_eq!(
+                layers_to_shrink_to(layers, Dx12, &mut spare_since, now),
+                None,
+                "frame {i}"
+            );
+        }
+        let mut now = start + frame * 1000;
+        assert_eq!(
+            layers_to_shrink_to(&freed, Dx12, &mut spare_since, now),
+            None
+        );
+        now += SHRINK_AFTER;
+        assert_eq!(
+            layers_to_shrink_to(&freed, Dx12, &mut spare_since, now),
+            Some(1)
+        );
     }
 
     /// BACKCORD port: every upload starts where DX12 copies from without

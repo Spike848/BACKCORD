@@ -1057,7 +1057,8 @@ async fn sending(
                     && !matches!(op, 2 | 4 | 6)
                 {
                     let mut text = data.to_string();
-                    text.truncate(400);
+                    // At a character's start: within one, truncate panics.
+                    text.truncate(text.floor_char_boundary(400));
                     tracing::debug!(op, data = %text, "the stream server said");
                     if op == 14 {
                         crate::call_video::learn_keyframe_interval(&data);
@@ -1571,7 +1572,7 @@ async fn receiving(
                 if let Some((op, data)) = handled {
                     if !matches!(op, 2 | 4 | 6) {
                         let mut text = data.to_string();
-                        text.truncate(400);
+                        text.truncate(text.floor_char_boundary(400));
                         tracing::debug!(op, data = %text, "the stream server said");
                     }
                     // The heartbeat's round trip paces asking for missing
@@ -1748,8 +1749,14 @@ async fn receiving(
                 received.frames += 1;
                 inbound.frame(frame.keyframe);
                 let Some(data) = connection.dave.decrypt(streamer_id, frame.data) else {
+                    // What follows needs this frame: it starts again from
+                    // a keyframe, asked for. It used to go on, the frames
+                    // after decoded against one missing, and the picture
+                    // smeared until the streamer's next keyframe.
                     received.unreadable += 1;
                     inbound.undecryptable += 1;
+                    video.assembler.wait_for_keyframe();
+                    lost = true;
                     continue;
                 };
                 received.decoded += 1;

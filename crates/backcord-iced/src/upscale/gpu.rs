@@ -36,14 +36,61 @@ const KEPT: Duration = Duration::from_secs(2);
 /// for its textures there to stay as it's drawn at a new one.
 const SHARED: Duration = Duration::from_millis(250);
 
-/// Set once the GPU reported an error drawing through Upscale's passes:
-/// from then on the window draws its video as it would without Upscale.
+/// After the GPU ran out of memory (or reported an error of its own),
+/// how long video is drawn without Upscale before its passes are tried
+/// again, doubling with each such error up to [`MOST_PAUSE`].
+const PAUSE: Duration = Duration::from_secs(2);
+const MOST_PAUSE: Duration = Duration::from_secs(64);
+
+/// Set once the GPU reported a validation error drawing through Upscale's
+/// passes: from then on the window draws its video as it would without
+/// Upscale.
 static FAILED: AtomicBool = AtomicBool::new(false);
 
-/// Whether Upscale's passes failed on this GPU, and video is drawn
-/// without them.
+/// Until when video is drawn without Upscale after the GPU ran out of
+/// memory: it used to turn Upscale (or AI Upscale) off for the session, a
+/// tile zoomed frame by frame having kept a set of textures per size.
+static PAUSED: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Whether Upscale's passes failed on this GPU, or are paused after it ran
+/// out of memory, and video is drawn without them.
 pub fn failed() -> bool {
     FAILED.load(Ordering::Relaxed)
+        || PAUSED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some_and(|until| Instant::now() < until)
+}
+
+/// How long Upscale pauses after the `errors`-th error that doesn't last
+/// (counted from 0).
+fn pause_for(errors: u32) -> Duration {
+    PAUSE.saturating_mul(1 << errors.min(6)).min(MOST_PAUSE)
+}
+
+/// Whether the GPU's `error` turns Upscale off for good: a validation
+/// error, which the same passes would make again. Out of memory (and the
+/// GPU's own errors) pass once what's kept is let go.
+fn lasts(error: &wgpu::Error) -> bool {
+    matches!(error, wgpu::Error::Validation { .. })
+}
+
+/// Whether a source's textures at another size than the one it's drawn at
+/// now stay: drawn in this same frame (the source drawn twice in a
+/// window), or lately by another `window` (by its size in pixels). The
+/// window's own textures at its last size go: a tile zoomed or resized
+/// frame by frame used to keep a set per size (with AI Upscale a whole
+/// network each, up to ~180 MB), about fifteen at once, until the GPU ran
+/// out of memory.
+/// `drawn` is the frame the slot was last drawn in, `by` that window's
+/// size and `used` when.
+fn stays(
+    (drawn, by, used): (u64, (u32, u32), Instant),
+    frame: u64,
+    window: (u32, u32),
+    now: Instant,
+) -> bool {
+    drawn == frame || (by != window && now.saturating_duration_since(used) < SHARED)
 }
 
 /// Set once the window's [`Pipeline`] is made: until then the GPU keeps
@@ -345,7 +392,24 @@ impl shader::Primitive for Upscaled {
             return;
         };
         pipeline.slots.retain(|(key, _), _| *key != self.key);
-        if self.smooth.is_some() && pipeline.smoother.ask(device, queue) {
+        if !lasts(&error) {
+            // Out of memory: everything kept goes, and Upscale is tried
+            // again after a pause, video drawn without it meanwhile.
+            let pause = pause_for(pipeline.errors);
+            pipeline.errors += 1;
+            tracing::warn!(
+                %error,
+                again_in_s = pause.as_secs(),
+                "Upscale: the GPU reported an error; tried again shortly, video drawn without it meanwhile"
+            );
+            pipeline.slots.clear();
+            if self.smooth.is_some() && pipeline.smoother.ask(device, queue) {
+                pipeline.smoother.fail(Some(&error));
+            }
+            *PAUSED
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now() + pause);
+        } else if self.smooth.is_some() && pipeline.smoother.ask(device, queue) {
             pipeline.smoother.fail(Some(&error));
         } else if self.ai && pipeline.networks().is_some() {
             tracing::warn!(%error, "AI Upscale: the GPU reported an error; Upscale instead");
@@ -433,16 +497,22 @@ impl Upscaled {
             (self.size, None, None)
         };
         let key = (self.key.clone(), target);
+        let window = {
+            let size = viewport.physical_size();
+            (size.width, size.height)
+        };
+        let frame = pipeline.frame;
         let fits = pipeline.slots.get(&key).is_some_and(|slot| {
             slot.from == self.size && slot.grown == grown && slot.doubled == doubled
         });
         if !fits {
-            // The source's textures at other sizes go unless another window
-            // drew them just now: a picture zoomed by the wheel, or a tile
-            // resized, doesn't keep one set per size it passed through.
+            // The source's textures at other sizes go unless drawn in this
+            // frame or lately by another window ([`stays`]): a picture
+            // zoomed by the wheel, or a tile resized, doesn't keep one set
+            // per size it passed through.
             let now = Instant::now();
             pipeline.slots.retain(|(key, _), slot| {
-                *key != self.key || now.saturating_duration_since(slot.used) < SHARED
+                *key != self.key || stays((slot.frame, slot.window, slot.used), frame, window, now)
             });
             let slot = Slot::new(device, pipeline, self.size, doubled, grown);
             pipeline.slots.insert(key.clone(), slot);
@@ -455,25 +525,47 @@ impl Upscaled {
             return;
         };
         slot.used = Instant::now();
+        slot.frame = frame;
+        slot.window = window;
         let (width, height) = self.size;
         let length = width as usize * height as usize * 4;
         // Smoothed: the frame or picture shown now, from the source's own.
         let shows = smooth.unwrap_or(crate::smooth::Show::Real(self.frame));
-        if let Some(show) = smooth
-            && slot.shows != Some(show)
-            && smoother.put(
-                device,
-                queue,
-                &self.key,
-                self.size,
-                (self.frame, &self.pixels),
-                show,
-                &slot.source,
-            )
-        {
-            slot.shows = Some(show);
+        // Smoothed, the picture put while it changes; the frame come is
+        // kept all the same while it doesn't, for the picture between it
+        // and the one before. A picture that couldn't be put (a frame
+        // asked for that isn't held) leaves the last one in place, rather
+        // than the newest frame, up to the pacer's delay ahead.
+        let put = smooth.map(|show| {
+            if slot.shows == Some(show) {
+                smoother.hold(
+                    device,
+                    queue,
+                    &self.key,
+                    self.size,
+                    (self.frame, &self.pixels),
+                    show,
+                );
+                false
+            } else {
+                smoother.put(
+                    device,
+                    queue,
+                    &self.key,
+                    self.size,
+                    (self.frame, &self.pixels),
+                    show,
+                    &slot.source,
+                )
+            }
+        });
+        if put == Some(true) {
+            slot.shows = smooth;
             slot.made = false;
-        } else if slot.shows != Some(shows) && self.pixels.len() >= length {
+        } else if (put.is_none() || slot.shows.is_none())
+            && slot.shows != Some(shows)
+            && self.pixels.len() >= length
+        {
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture: &slot.source,
@@ -596,6 +688,10 @@ struct Slot {
     /// while doubled, else the frame.
     present: wgpu::BindGroup,
     used: Instant,
+    /// The window's frame ([`Pipeline::frame`]) it was last drawn in, and
+    /// the size in pixels of the window that drew it.
+    frame: u64,
+    window: (u32, u32),
 }
 
 /// The textures a grown frame passes through: deblocked, doubled by the
@@ -699,6 +795,8 @@ impl Slot {
             passes,
             present,
             used: Instant::now(),
+            frame: pipeline.frame,
+            window: (0, 0),
         }
     }
 }
@@ -772,6 +870,11 @@ pub struct Pipeline {
     pub waits: bool,
     /// AI Smoothness's passes and its sources' frames.
     smoother: crate::smooth::gpu::Smoother,
+    /// The frames drawn, counted at each one's end ([`shader::Pipeline::trim`]).
+    frame: u64,
+    /// The errors that didn't last ([`lasts`]), for how long Upscale
+    /// pauses after the next.
+    errors: u32,
     /// Tests: the next frame's passes report an error.
     #[cfg(test)]
     spoiled: bool,
@@ -1080,6 +1183,8 @@ impl shader::Pipeline for Pipeline {
             #[cfg(test)]
             waits: true,
             smoother: crate::smooth::gpu::Smoother::default(),
+            frame: 0,
+            errors: 0,
             #[cfg(test)]
             spoiled: false,
         }
@@ -1087,6 +1192,7 @@ impl shader::Pipeline for Pipeline {
 
     fn trim(&mut self) {
         self.let_go();
+        self.frame = self.frame.wrapping_add(1);
         let now = Instant::now();
         self.slots
             .retain(|_, slot| now.saturating_duration_since(slot.used) < KEPT);
@@ -1103,5 +1209,34 @@ mod tests {
         assert_eq!(easu_size((2560, 1440), 4096), (2560, 1440));
         assert_eq!(easu_size((8192, 4608), 4096), (4096, 2304));
         assert_eq!(easu_size((1000, 9000), 4096), (455, 4096));
+    }
+
+    /// A tile zoomed frame by frame keeps only the textures at its newest
+    /// size; another window's, or another copy's in the same frame, stay.
+    #[test]
+    fn a_source_drawn_at_a_new_size_lets_go_of_its_window_s_last_one() {
+        let now = Instant::now();
+        let main = (1920, 1080);
+        let popped = (800, 600);
+        // This window's, drawn the frame before: it goes.
+        assert!(!stays((4, main, now), 5, main, now));
+        // Drawn in this frame, as a second copy of the source: it stays.
+        assert!(stays((5, main, now), 5, main, now));
+        // Another window's, drawn just now: it stays, until it's not drawn.
+        assert!(stays((4, popped, now), 5, main, now));
+        assert!(!stays((4, popped, now), 5, main, now + SHARED));
+    }
+
+    /// Out of memory pauses Upscale, longer each time; a validation error
+    /// is the only one that turns it off.
+    #[test]
+    fn upscale_pauses_longer_after_each_error_that_passes() {
+        assert_eq!(pause_for(0), PAUSE);
+        assert_eq!(pause_for(1), PAUSE * 2);
+        assert_eq!(pause_for(40), MOST_PAUSE);
+        let out = wgpu::Error::OutOfMemory {
+            source: Box::new(std::io::Error::other("out of memory")),
+        };
+        assert!(!lasts(&out));
     }
 }

@@ -1080,6 +1080,7 @@ impl Scales {
     ) -> u32 {
         self.collect(false);
         let own = rife::scale_for(size);
+        let mut retrying = false;
         if let Some(chosen) = self.chosen.get(&size).copied() {
             let again = RETRY.saturating_mul(1 << chosen.tries.min(5));
             let retry = chosen.scale > own && chosen.at.elapsed() >= again;
@@ -1091,9 +1092,10 @@ impl Scales {
                 self.costs
                     .retain(|(timed, scale), _| *timed != size || *scale >= chosen.scale);
             }
+            retrying = retry;
         }
         if self.timing.is_none() {
-            self.time(device, queue, passes, size, budget);
+            self.time(device, queue, passes, size, budget, retrying);
         }
         match self.chosen.get(&size) {
             Some(chosen) => chosen.scale,
@@ -1128,6 +1130,7 @@ impl Scales {
         passes: &Arc<Passes>,
         size: (u32, u32),
         budget: Duration,
+        retry: bool,
     ) {
         let (send, done) = mpsc::channel();
         let (device, queue, passes) = (device.clone(), queue.clone(), passes.clone());
@@ -1149,36 +1152,7 @@ impl Scales {
                 };
                 let mut tried = Vec::new();
                 let cost = |scale: u32| {
-                    // Timed already, or a size no smaller was within the
-                    // budget at this scale: it costs no more.
-                    let kept = known
-                        .iter()
-                        .filter(|(timed, at, cost)| {
-                            *at == scale
-                                && (*timed == size
-                                    || (*cost <= budget
-                                        && area(*timed, scale) >= area(size, scale)))
-                        })
-                        .map(|(_, _, cost)| *cost)
-                        .min();
-                    if let Some(cost) = kept {
-                        return cost;
-                    }
-                    // A size no larger was over the budget at this scale: it
-                    // costs no less. Timing it would work the GPU beside
-                    // the window's frames again at each of a camera's sizes
-                    // (one filming larger and smaller as its network allows
-                    // comes at a new one every few seconds), each a jerk.
-                    let over = known
-                        .iter()
-                        .filter(|(timed, at, cost)| {
-                            *at == scale
-                                && *cost > budget
-                                && area(*timed, scale) <= area(size, scale)
-                        })
-                        .map(|(_, _, cost)| *cost)
-                        .max();
-                    if let Some(cost) = over {
+                    if let Some(cost) = known_cost(&known, size, scale, budget, retry) {
                         return cost;
                     }
                     let cost = passes.cost(&device, &queue, size, scale);
@@ -1280,6 +1254,54 @@ impl Scales {
     }
 }
 
+/// What a picture of `size` at `scale` costs by what's `known` (each
+/// size timed, its scale and cost), without timing it: timed already, or a
+/// size no smaller was within the budget at this scale, so it costs no
+/// more; or, unless this is a `retry`, a size no larger was over the
+/// budget at this scale, so it costs no less. Timing it would work the GPU
+/// beside the window's frames again at each of a camera's sizes (one
+/// filming larger and smaller as its network allows comes at a new one
+/// every few seconds), each a jerk. A retry times it all the same: the
+/// cost over the budget may have been the GPU busy with something else,
+/// and taking it again kept the size at a coarser scale until restart.
+fn known_cost(
+    known: &[((u32, u32), u32, Duration)],
+    size: (u32, u32),
+    scale: u32,
+    budget: Duration,
+    retry: bool,
+) -> Option<Duration> {
+    let kept = known
+        .iter()
+        .filter(|(timed, at, cost)| {
+            *at == scale
+                && (*timed == size || (*cost <= budget && area(*timed, scale) >= area(size, scale)))
+        })
+        .map(|(_, _, cost)| *cost)
+        .min();
+    if kept.is_some() || retry {
+        return kept;
+    }
+    known
+        .iter()
+        .filter(|(timed, at, cost)| {
+            *at == scale && *cost > budget && area(*timed, scale) <= area(size, scale)
+        })
+        .map(|(_, _, cost)| *cost)
+        .max()
+}
+
+/// Which of a picture's two frames, each with whether it's held, shows in
+/// its place: the nearer at `time` where both are, else the one held (the
+/// second where neither is, which [`Smoother::put`] then doesn't find).
+fn nearer_held((first, has_first): (Id, bool), (second, has_second): (Id, bool), time: f32) -> Id {
+    match (has_first, has_second) {
+        (true, true) if time < 0.5 => first,
+        (true, false) => first,
+        _ => second,
+    }
+}
+
 /// The pixels the network works over at `scale` for frames of `size`.
 fn area(size: (u32, u32), scale: u32) -> u64 {
     let (w, h) = rife::padded(size, scale);
@@ -1318,9 +1340,12 @@ impl Default for Smoother {
 impl Smoother {
     /// Puts into `target` (a texture of `size`, as the frames) what `show`
     /// asks of the source `key`, whose newest frame is `newest`, its
-    /// pixels `pixels` (uploaded once): a frame, or the picture between
-    /// two. A picture whose frames aren't both on the GPU, or before the
-    /// passes are built, is the nearer frame. False when nothing was put.
+    /// pixels `pixels` (uploaded once, [`Self::hold`]): a frame, or the
+    /// picture between two. A picture whose frames aren't both on the GPU,
+    /// or before the passes are built, is the nearer of them held. False
+    /// when nothing was put: a frame asked for that isn't held. It used to
+    /// put the newest frame then, up to the pacer's delay ahead, and the
+    /// video jumped ahead and back; the caller keeps its last picture.
     #[allow(clippy::too_many_arguments, reason = "what a frame's drawn from")]
     pub fn put(
         &mut self,
@@ -1331,6 +1356,100 @@ impl Smoother {
         (newest, pixels): (Id, &[u8]),
         show: Show,
         target: &wgpu::Texture,
+    ) -> bool {
+        if !self.hold(device, queue, key, size, (newest, pixels), show) {
+            return false;
+        }
+        let at = |source: &Source, id: Id| source.frames.iter().position(|(kept, ..)| *kept == id);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("ai smoothness"),
+        });
+        let extent = wgpu::Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: 1,
+        };
+        let copy = |encoder: &mut wgpu::CommandEncoder, from: &wgpu::Texture| {
+            encoder.copy_texture_to_texture(from.as_image_copy(), target.as_image_copy(), extent);
+        };
+        let sources = self.sources.len();
+        #[cfg(test)]
+        let budget = self.budget.unwrap_or_else(|| budget(sources));
+        #[cfg(not(test))]
+        let budget = budget(sources);
+        let real = match show {
+            Show::Real(id) => Some(id),
+            Show::Between {
+                first,
+                second,
+                time,
+            } => {
+                let source = self.sources.get(key).expect("the source just kept");
+                let pair = at(source, first).zip(at(source, second));
+                match (pair, &self.build) {
+                    (Some(_), Build::Ready(passes)) => {
+                        let scale = self.scales.scale(device, queue, passes, size, budget);
+                        let source = self.sources.get_mut(key).expect("the source just kept");
+                        if source
+                            .network
+                            .as_ref()
+                            .is_some_and(|network| network.scale != scale)
+                        {
+                            source.network = None;
+                            source.bound = None;
+                        }
+                        let network = source
+                            .network
+                            .get_or_insert_with(|| Network::new(device, passes, size, scale));
+                        if source.bound != Some((first, second)) {
+                            let view = |id: Id| {
+                                source
+                                    .frames
+                                    .iter()
+                                    .find(|(kept, ..)| *kept == id)
+                                    .map(|(_, _, view)| view)
+                                    .expect("both frames kept")
+                            };
+                            network.bind(device, passes, (view(first), view(second)));
+                            source.bound = Some((first, second));
+                        }
+                        network.record(queue, passes, &mut encoder, time);
+                        copy(&mut encoder, &network.picture);
+                        None
+                    }
+                    _ => Some(nearer_held(
+                        (first, at(source, first).is_some()),
+                        (second, at(source, second).is_some()),
+                        time,
+                    )),
+                }
+            }
+        };
+        let source = self.sources.get(key).expect("the source just kept");
+        if let Some(id) = real {
+            let Some(found) = at(source, id) else {
+                return false;
+            };
+            copy(&mut encoder, &source.frames[found].1);
+        }
+        queue.submit([encoder.finish()]);
+        true
+    }
+
+    /// Uploads the source `key`'s newest frame `newest`, its pixels
+    /// `pixels`, unless it's held already, whatever is shown: those
+    /// `show` asks for are kept. A frame that came while the picture shown
+    /// stayed the same used to be uploaded never, and the picture between
+    /// it and the one before showed the newest frame instead. False when
+    /// the pixels aren't a frame of `size`.
+    pub fn hold(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        key: &str,
+        size: (u32, u32),
+        (newest, pixels): (Id, &[u8]),
+        show: Show,
     ) -> bool {
         let length = size.0 as usize * size.1 as usize * 4;
         if pixels.len() < length || size.0 == 0 || size.1 == 0 {
@@ -1402,79 +1521,6 @@ impl Smoother {
             );
             source.frames.push_back((newest, texture, view));
         }
-        let at = |source: &Source, id: Id| source.frames.iter().position(|(kept, ..)| *kept == id);
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("ai smoothness"),
-        });
-        let extent = wgpu::Extent3d {
-            width: size.0,
-            height: size.1,
-            depth_or_array_layers: 1,
-        };
-        let copy = |encoder: &mut wgpu::CommandEncoder, from: &wgpu::Texture| {
-            encoder.copy_texture_to_texture(from.as_image_copy(), target.as_image_copy(), extent);
-        };
-        let sources = self.sources.len();
-        #[cfg(test)]
-        let budget = self.budget.unwrap_or_else(|| budget(sources));
-        #[cfg(not(test))]
-        let budget = budget(sources);
-        let real = match show {
-            Show::Real(id) => Some(id),
-            Show::Between {
-                first,
-                second,
-                time,
-            } => {
-                let source = self.sources.get(key).expect("the source just kept");
-                let pair = at(source, first).zip(at(source, second));
-                match (pair, &self.build) {
-                    (Some(_), Build::Ready(passes)) => {
-                        let scale = self.scales.scale(device, queue, passes, size, budget);
-                        let source = self.sources.get_mut(key).expect("the source just kept");
-                        if source
-                            .network
-                            .as_ref()
-                            .is_some_and(|network| network.scale != scale)
-                        {
-                            source.network = None;
-                            source.bound = None;
-                        }
-                        let network = source
-                            .network
-                            .get_or_insert_with(|| Network::new(device, passes, size, scale));
-                        if source.bound != Some((first, second)) {
-                            let view = |id: Id| {
-                                source
-                                    .frames
-                                    .iter()
-                                    .find(|(kept, ..)| *kept == id)
-                                    .map(|(_, _, view)| view)
-                                    .expect("both frames kept")
-                            };
-                            network.bind(device, passes, (view(first), view(second)));
-                            source.bound = Some((first, second));
-                        }
-                        network.record(queue, passes, &mut encoder, time);
-                        copy(&mut encoder, &network.picture);
-                        None
-                    }
-                    _ => Some(if time < 0.5 && pair.is_some() {
-                        first
-                    } else {
-                        second
-                    }),
-                }
-            }
-        };
-        let source = self.sources.get(key).expect("the source just kept");
-        if let Some(id) = real {
-            let Some(found) = at(source, id).or_else(|| at(source, newest)) else {
-                return false;
-            };
-            copy(&mut encoder, &source.frames[found].1);
-        }
-        queue.submit([encoder.finish()]);
         true
     }
 
@@ -1609,5 +1655,42 @@ fn build(device: &wgpu::Device, queue: &wgpu::Queue) -> Build {
             UNAVAILABLE.store(true, Ordering::Relaxed);
             Build::Unavailable
         }
+    }
+}
+
+#[cfg(test)]
+mod unit {
+    use super::*;
+
+    /// A retry times a size again though a smaller one was over the budget
+    /// at that scale; a first timing takes that cost rather than time it.
+    #[test]
+    fn a_retry_times_a_size_again_though_a_smaller_one_was_over() {
+        let budget = Duration::from_millis(4);
+        let scale = rife::scale_for((1280, 720));
+        let known = [((640, 360), scale, Duration::from_millis(9))];
+        assert_eq!(
+            known_cost(&known, (1280, 720), scale, budget, false),
+            Some(Duration::from_millis(9))
+        );
+        assert_eq!(known_cost(&known, (1280, 720), scale, budget, true), None);
+        // Its own cost, kept at the coarser scale chosen, is taken all the same.
+        let known = [((1280, 720), scale * 2, Duration::from_millis(2))];
+        assert_eq!(
+            known_cost(&known, (1280, 720), scale * 2, budget, true),
+            Some(Duration::from_millis(2))
+        );
+    }
+
+    /// A picture whose frames aren't both held shows the one held, not the
+    /// newest frame come.
+    #[test]
+    fn a_picture_missing_a_frame_shows_the_one_held() {
+        let id = || iced::advanced::image::Handle::from_rgba(1, 1, vec![0; 4]).id();
+        let (a, b) = (id(), id());
+        assert_eq!(nearer_held((a, true), (b, true), 0.2), a);
+        assert_eq!(nearer_held((a, true), (b, true), 0.7), b);
+        assert_eq!(nearer_held((a, true), (b, false), 0.9), a);
+        assert_eq!(nearer_held((a, false), (b, true), 0.1), b);
     }
 }
