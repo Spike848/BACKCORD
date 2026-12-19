@@ -292,8 +292,12 @@ member list, the DMs, and the lists still to come build on it.
 
 Without a saved account the window opens on the sign-in screen
 (`signin.rs`). So does one whose saved login Discord refuses (gateway
-close 4004: signed out from Devices, a new password, a security check):
-the core forgets the dead login, here and among the accounts to switch
+close 4004: signed out from Devices, a new password, a security check),
+once `GET /users/@me` answers 401 twice, two seconds apart: a 4004 the
+account still answers to connects again, and the login stays. The other
+final closes (4010 to 4014: shard, API version, intents) are about how
+BACKCORD connected, never the login: the session stops, saying so, and the
+account stays signed in. For a refused login the core forgets the dead login, here and among the accounts to switch
 to, and the sign-in says why ("Discord ended this device's login...";
 `Application::sign_in_again`), where before "can't connect" stayed
 under the profile and in every conversation until the person signed out

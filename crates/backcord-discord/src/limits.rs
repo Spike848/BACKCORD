@@ -71,8 +71,14 @@ impl Window {
 /// many. BACKCORD stops asking long before: at a tenth of that, something is
 /// going wrong, and after a refused login nothing more can work.
 pub struct Refusals {
-    inner: Mutex<(Window, bool)>,
+    /// The refusals counted, and since when Discord refused the login.
+    inner: Mutex<(Window, Option<Instant>)>,
 }
+
+/// How long a refused login stops requests before one goes to see again:
+/// a login Discord really ended is refused again at once (and the gateway
+/// signs out), one refused by mistake comes back by itself.
+const UNAUTHORIZED_HOLD: Duration = Duration::from_secs(60);
 
 /// How many refusals in [`REFUSAL_SPAN`] stop BACKCORD's requests until fewer
 /// are recent.
@@ -82,7 +88,7 @@ const REFUSAL_SPAN: Duration = Duration::from_secs(10 * 60);
 impl Default for Refusals {
     fn default() -> Self {
         Self {
-            inner: Mutex::new((Window::new(REFUSAL_LIMIT, REFUSAL_SPAN), false)),
+            inner: Mutex::new((Window::new(REFUSAL_LIMIT, REFUSAL_SPAN), None)),
         }
     }
 }
@@ -100,10 +106,15 @@ impl Refusals {
     /// Whether a request may go.
     pub fn check(&self) -> Result<(), Stopped> {
         let mut inner = self.lock();
-        if inner.1 {
-            return Err(Stopped::Unauthorized);
+        let now = Instant::now();
+        match inner.1 {
+            Some(since) if now.duration_since(since) < UNAUTHORIZED_HOLD => {
+                return Err(Stopped::Unauthorized);
+            }
+            Some(_) => inner.1 = None,
+            None => {}
         }
-        match inner.0.full(Instant::now()) {
+        match inner.0.full(now) {
             Some(wait) => Err(Stopped::Refused(wait)),
             None => Ok(()),
         }
@@ -121,15 +132,15 @@ impl Refusals {
 
     /// A new login came: a refusal of the one before doesn't stop it.
     pub fn relogin(&self) {
-        self.lock().1 = false;
+        self.lock().1 = None;
     }
 
-    /// Discord refused the login itself; nothing more goes.
+    /// Discord refused the login itself; nothing more goes for a while.
     pub fn unauthorized(&self) {
-        self.lock().1 = true;
+        self.lock().1 = Some(Instant::now());
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, (Window, bool)> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, (Window, Option<Instant>)> {
         self.inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -549,6 +560,21 @@ mod tests {
             "full until the first is ten seconds old"
         );
         assert_eq!(window.full(start + Duration::from_secs(10)), None);
+    }
+
+    /// A refused login stops requests for a minute, then one goes again
+    /// to see: a login refused by mistake comes back by itself.
+    #[test]
+    fn a_refused_login_is_asked_again_after_a_minute() {
+        let refusals = Refusals::default();
+        refusals.unauthorized();
+        assert_eq!(refusals.check(), Err(Stopped::Unauthorized));
+        let long_ago = Instant::now()
+            .checked_sub(UNAUTHORIZED_HOLD + Duration::from_secs(1))
+            .expect("an instant a minute ago");
+        refusals.lock().1 = Some(long_ago);
+        assert_eq!(refusals.check(), Ok(()));
+        assert_eq!(refusals.check(), Ok(()), "and stays lifted");
     }
 
     #[test]

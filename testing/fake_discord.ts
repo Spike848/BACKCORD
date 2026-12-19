@@ -500,7 +500,9 @@
 // A gateway session whose connection drops resumes with op 6, getting the
 // events it missed; a close with 1000 or 1001 ends it instead. POST
 // /_control/gateway-reconnect sends op 7, and GET /_control/sessions counts
-// identifies and resumes. POST /_control/refresh-token with a token ends
+// identifies and resumes. POST /_control/gateway-close?code=N closes the
+// gateway with that close code, the login still taken by the API, as a
+// network in the way or a hiccup of Discord's can. POST /_control/refresh-token with a token ends
 // the session with op 9, and the READY after it refreshes the login to that
 // token in auth_token, as Discord does; from then on only that token works.
 // The API sets a device cookie, as Discord's does, and
@@ -12316,7 +12318,7 @@ const ENV_IDS = 1_450_000_000_000_000_000n;
 const GENERIC_CONTROLS = new Set([
   "media-requests", "history", "forwards", "gif-selects", "nitro", "profile", "profile-reset", "server-profile", "health", "presence", "logouts",
   "voice-identifies", "voice-changes", "call-audio", "call-video", "voice-link", "voice-drop", "voice-move", "voice-kick",
-  "stream-move", "stream-drop", "sessions", "other-session", "cookies", "list-requests", "audit-log", "slow", "gateway-reconnect", "qr-scan",
+  "stream-move", "stream-drop", "sessions", "other-session", "cookies", "list-requests", "audit-log", "slow", "gateway-reconnect", "gateway-close", "qr-scan",
   "qr-confirm", "qr-captcha", "qr-cancel", "qr-expire", "voice-audio", "video", "stream-codec", "reactor-pages",
   "reactor-removals", "reaction-clears", "burst-reactions", "flag-edits", "thread-searches", "thread-creates", "thread-members", "thread-settings", "forum-tags", "typed", "acks", "invites",
   "invite-joins", "invite-captcha", "invite-form", "event-interest", "gift-redeems", "oauth-authorizations", "mfa", "soundboard-sends", "custom-call-sounds", "voice-effects",
@@ -13440,6 +13442,11 @@ const server = Bun.serve<SocketData>({
     if (req.method === "POST" && path === "/_control/slow") {
       slowMs = Number(await req.text()) || 0;
       return new Response(`history and media take ${slowMs} ms\n`);
+    }
+    if (req.method === "POST" && path === "/_control/gateway-close") {
+      const code = Number(url.searchParams.get("code") ?? 4004);
+      for (const ws of sockets) if (ws.data.identified) ws.close(code, code === 4004 ? "Authentication failed." : "Closed by the test.");
+      return new Response(`closed gateways with ${code}\n`);
     }
     if (req.method === "POST" && path === "/_control/gateway-reconnect") {
       // Discord's op 7: the client should drop the connection and resume.

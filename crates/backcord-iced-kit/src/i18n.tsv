@@ -4728,6 +4728,7 @@ The stream ended before it started.	La diretta è terminata prima di iniziare.
 Discord didn't assign a stream server. Try again.	Discord non ha assegnato un server per la diretta. Riprova.
 Discord ended this device's login (signed out from Devices, a new password, or a security check). Sign in again.	Discord ha chiuso l'accesso di questo dispositivo (disconnessione da Dispositivi, nuova password o controllo di sicurezza). Accedi di nuovo.
 Discord keeps ending the connection, so BACKCORD stopped reconnecting. Restart BACKCORD to try again.	Discord continua a chiudere la connessione, quindi BACKCORD ha smesso di riconnettersi. Riavvia BACKCORD per riprovare.
+Discord didn't take BACKCORD's connection (code {}). Your login is kept: update or restart BACKCORD.	Discord non ha accettato la connessione di BACKCORD (codice {}). L'accesso resta salvato: aggiorna o riavvia BACKCORD.
 Can't reach Discord. Reconnecting...	Impossibile raggiungere Discord. Riconnessione...
 Discord isn't connected right now. Try again in a moment.	Discord non è connesso al momento. Riprova tra poco.
 Discord disconnected while joining voice.	Discord si è disconnesso durante l'ingresso in vocale.

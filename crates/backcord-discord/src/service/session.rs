@@ -159,13 +159,31 @@ pub(super) async fn run(
             let current = shared.api.login();
             !current.is_empty() && current != token
         };
+        let closed = error.downcast_ref::<Closed>();
         let stopped = if replaced {
             None
-        } else if error.downcast_ref::<Closed>().is_some_and(Closed::is_final) {
-            Some(super::REFUSED_LOGIN)
+        } else if closed.is_some_and(Closed::refuses_login) {
+            // Believed only once Discord refuses the account itself too: a
+            // 4004 alone (a network in the way, a hiccup on Discord's side)
+            // connects again, and the login stays.
+            if shared.api.login_refused().await {
+                Some(super::REFUSED_LOGIN.to_owned())
+            } else {
+                tracing::warn!(
+                    "Discord's gateway said the login failed, but the account still answers; connecting again"
+                );
+                None
+            }
+        } else if let Some(closed) = closed.filter(|closed| closed.is_final()) {
+            // How BACKCORD connected, not the login: it stays, signed in.
+            Some(format!(
+                "Discord didn't take BACKCORD's connection (code {}). Your login is kept: update or restart BACKCORD.",
+                closed.code
+            ))
         } else if error.downcast_ref::<TooManyIdentifies>().is_some() {
             Some(
-                "Discord keeps ending the connection, so BACKCORD stopped reconnecting. Restart BACKCORD to try again.",
+                "Discord keeps ending the connection, so BACKCORD stopped reconnecting. Restart BACKCORD to try again."
+                    .to_owned(),
             )
         } else {
             None
@@ -173,7 +191,7 @@ pub(super) async fn run(
         if let Some(reason) = stopped {
             snapshots.send_modify(|snapshot| {
                 let snapshot = Arc::make_mut(snapshot);
-                snapshot.status = Status::Offline(reason.into());
+                snapshot.status = Status::Offline(reason);
                 snapshot.voice = VoiceMap::default();
             });
             // Keep answering until BACKCORD drops the handles.

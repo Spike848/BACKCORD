@@ -537,6 +537,69 @@ async fn resumes_the_gateway() {
     assert_eq!(discord.snapshots().borrow().status, Status::Online);
 }
 
+/// The gateway says the login failed (4004) while the account still answers:
+/// BACKCORD checks, connects again and stays signed in, never signing out on
+/// Discord's gateway's word alone.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn a_4004_the_account_still_answers_to_keeps_the_login() {
+    let Fixture {
+        _fake,
+        discord,
+        server,
+        ..
+    } = Fixture::start("a_4004_the_account_still_answers_to_keeps_the_login").await;
+    let mut live = discord.live();
+    post_control(server, "/_control/gateway-close?code=4004", "");
+    timeout(WAIT, async {
+        while !self::control(server, "GET", "/_control/sessions", "").contains(r#""identifies":2"#)
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("BACKCORD didn't connect again after a 4004 the account still answers to");
+    post_control(server, "/_control/typing", "");
+    live_where(&mut live, |event| {
+        matches!(event, Live::Typing { .. }).then_some(())
+    })
+    .await;
+    assert_eq!(discord.snapshots().borrow().status, Status::Online);
+}
+
+/// A close about how BACKCORD connected (4013, invalid intents) stops the
+/// session but never reads as a refused login: the account stays.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn a_close_about_the_connection_keeps_the_login() {
+    let Fixture {
+        _fake,
+        discord,
+        server,
+        ..
+    } = Fixture::start("a_close_about_the_connection_keeps_the_login").await;
+    let mut snapshots = discord.snapshots();
+    post_control(server, "/_control/gateway-close?code=4013", "");
+    let status = timeout(WAIT, async {
+        loop {
+            let status = snapshots.borrow_and_update().status.clone();
+            if let Status::Offline(reason) = &status
+                && reason.contains("4013")
+            {
+                return status;
+            }
+            snapshots.changed().await.expect("the session went on");
+        }
+    })
+    .await
+    .expect("the session didn't stop on 4013");
+    let Status::Offline(reason) = status else {
+        unreachable!()
+    };
+    assert_ne!(reason, backcord_discord::service::REFUSED_LOGIN);
+    assert!(reason.contains("Your login is kept"), "{reason}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
 async fn links_by_qr_code() {

@@ -74,6 +74,13 @@ impl Closed {
         // API version, invalid intents, disallowed intents.
         matches!(self.code, 4004 | 4010 | 4011 | 4012 | 4013 | 4014)
     }
+
+    /// Discord said the login failed (4004), which the session checks
+    /// before believing it. The other final codes are about how BACKCORD
+    /// connected (shard, version, intents), never about the login.
+    pub fn refuses_login(&self) -> bool {
+        self.code == 4004
+    }
 }
 
 impl std::fmt::Display for Closed {
@@ -1544,6 +1551,11 @@ mod tests {
         }
         for code in [4004, 4010, 4011, 4012, 4013, 4014] {
             assert!(closed(code).is_final(), "{code} stops");
+            assert_eq!(
+                closed(code).refuses_login(),
+                code == 4004,
+                "{code} says something of the login"
+            );
         }
     }
 

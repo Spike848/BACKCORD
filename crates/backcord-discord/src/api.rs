@@ -19,6 +19,12 @@ const API: &str = "https://discord.com/api/v9";
 /// The web client's page, which carries its build number.
 const WEB_APP: &str = "https://discord.com/app";
 const UNAUTHORIZED: &str = "Discord rejected the login. Link Discord again.";
+
+/// How long [`Api::login_refused`] waits before asking again.
+#[cfg(not(test))]
+const LOGIN_RECHECK: std::time::Duration = std::time::Duration::from_secs(2);
+#[cfg(test)]
+const LOGIN_RECHECK: std::time::Duration = std::time::Duration::from_millis(10);
 /// How a message goes, besides what it says.
 #[derive(Clone, Copy, Debug)]
 pub struct Sending<'a> {
@@ -810,21 +816,33 @@ impl Api {
     /// Whether Discord refuses the login itself: asked for the account,
     /// as after another request's 401, it answers 401 too. An answer that
     /// doesn't come says nothing.
-    async fn login_refused(&self) -> bool {
-        let Ok(request) = self.request(Method::GET, "/users/@me").build() else {
-            return false;
-        };
-        match self.http.execute(request).await {
-            Ok(response) => {
-                let status = response.status();
-                tracing::info!(status = status.as_u16(), "the login checked after a 401");
-                status == StatusCode::UNAUTHORIZED
+    /// Whether Discord refuses the account's login itself, rather than
+    /// one request or one connection: `GET /users/@me` answered 401 twice,
+    /// two seconds apart. Anything else (an answer, no connection, a
+    /// network that answers for Discord once) keeps the login.
+    pub(crate) async fn login_refused(&self) -> bool {
+        for attempt in 0..2 {
+            if attempt > 0 {
+                tokio::time::sleep(LOGIN_RECHECK).await;
             }
-            Err(error) => {
-                tracing::info!("the login couldn't be checked after a 401: {error:#}");
-                false
+            let Ok(request) = self.request(Method::GET, "/users/@me").build() else {
+                return false;
+            };
+            match self.http.execute(request).await {
+                Ok(response) => {
+                    let status = response.status();
+                    tracing::info!(status = status.as_u16(), attempt, "the login checked");
+                    if status != StatusCode::UNAUTHORIZED {
+                        return false;
+                    }
+                }
+                Err(error) => {
+                    tracing::info!("the login couldn't be checked: {error:#}");
+                    return false;
+                }
             }
         }
+        true
     }
 
     /// The login requests go with now.
