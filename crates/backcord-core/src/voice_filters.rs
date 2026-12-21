@@ -13,19 +13,25 @@ pub const HIGH_PASS: f32 = 100.0;
 const SAMPLE_RATE: f32 = 48_000.0;
 
 /// A 12 dB per octave Butterworth high-pass, one per voice, on both
-/// channels.
+/// channels; from [`STEEP_FROM`] two in a row, 24 dB per octave.
 #[derive(Clone, Debug)]
 pub struct HighPass {
     b: [f64; 3],
     a: [f64; 2],
-    /// Each channel's last two inputs and outputs.
-    state: [[f64; 4]; 2],
+    /// Each stage's and channel's last two inputs and outputs.
+    state: [[[f64; 4]; 2]; 2],
+    /// One stage, or two.
+    stages: usize,
     cutoff: f32,
 }
 
+/// The cutoff from which the high-pass is twice as steep, in Hz.
+pub const STEEP_FROM: f32 = 300.0;
+
 /// The cutoffs Voice & video offers, in Hz: rumble and hum; plosives and
 /// a close microphone's boom too; and all a voice's body under its words.
-pub const HIGH_PASS_CUTOFFS: [u16; 3] = [100, 150, 200];
+/// 300 Hz, twice as steep, the most: a thin radio voice with no body.
+pub const HIGH_PASS_CUTOFFS: [u16; 4] = [100, 150, 200, 300];
 
 impl Default for HighPass {
     fn default() -> Self {
@@ -47,7 +53,8 @@ impl HighPass {
                 (1.0 + cos) / 2.0 / a0,
             ],
             a: [-2.0 * cos / a0, (1.0 - alpha) / a0],
-            state: [[0.0; 4]; 2],
+            state: [[[0.0; 4]; 2]; 2],
+            stages: if cutoff >= STEEP_FROM { 2 } else { 1 },
             cutoff,
         }
     }
@@ -58,14 +65,21 @@ impl HighPass {
     /// Filters `samples`, 48 kHz interleaved stereo, in place.
     pub fn process(&mut self, samples: &mut [i16]) {
         for pair in samples.chunks_exact_mut(2) {
-            for (sample, state) in pair.iter_mut().zip(&mut self.state) {
-                let [x1, x2, y1, y2] = *state;
-                let x = f64::from(*sample);
-                let y = self.b[0] * x + self.b[1] * x1 + self.b[2] * x2
-                    - self.a[0] * y1
-                    - self.a[1] * y2;
-                *state = [x, x1, y, y1];
-                *sample = y.round().clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16;
+            for (channel, sample) in pair.iter_mut().enumerate() {
+                let mut value = f64::from(*sample);
+                for stage in &mut self.state[..self.stages] {
+                    let state = &mut stage[channel];
+                    let [x1, x2, y1, y2] = *state;
+                    let x = value;
+                    value = self.b[0] * x + self.b[1] * x1 + self.b[2] * x2
+                        - self.a[0] * y1
+                        - self.a[1] * y2;
+                    *state = [x, x1, value, y1];
+                }
+                *sample = value
+                    .round()
+                    .clamp(f64::from(i16::MIN), f64::from(i16::MAX))
+                    as i16;
             }
         }
     }
@@ -75,15 +89,16 @@ impl HighPass {
 /// open once the voice is under its level; and how far under, in dB, the
 /// voice must go to close it, so a voice at the level doesn't flutter.
 const GATE_OPEN: f32 = 0.001;
-const GATE_CLOSE: f32 = 0.08;
-const GATE_HOLD: f32 = 0.15;
+const GATE_CLOSE: f32 = 0.01;
+const GATE_HOLD: f32 = 0.05;
 const GATE_HYSTERESIS: f32 = 4.0;
 /// How quickly the gate's level falls after a peak, in seconds.
 const GATE_LEVEL_FALL: f32 = 0.02;
 
 /// A noise gate, one per voice: it silences the voice while it stays under
-/// the level, both channels together, opening in 1 ms and closing over
-/// 80 ms after 150 ms of hold, so words' ends aren't cut.
+/// the level, both channels together, opening in 1 ms and closing quickly:
+/// over 10 ms after 50 ms of hold, its level falling in 20 ms. Closing in
+/// 3 ms after 15 ms, with a level falling in 5 ms, broke words up.
 #[derive(Clone, Debug, Default)]
 pub struct Gate {
     /// The voice's level, a peak that falls slowly, in full scale.
@@ -228,5 +243,90 @@ mod tests {
         // Half a second on, closing smoothly: 25 dB down and falling.
         let left = rms(&hiss[hiss.len() - 4_800..]) / rms(&input);
         assert!(20.0 * left.log10() < -25.0, "{left}");
+    }
+}
+
+/// How much more it turns it down per dB under that (1:3); the most
+/// it turns it down, in dB; its soft knee's width.
+const EXPANDER_SLOPE: f32 = 2.0;
+const EXPANDER_RANGE: f32 = 20.0;
+const EXPANDER_KNEE: f32 = 4.0;
+/// How quickly the expander's gain comes up and goes down, in seconds, and
+/// how quickly its level falls after a peak.
+const EXPANDER_UP: f32 = 0.001;
+const EXPANDER_DOWN: f32 = 0.03;
+const EXPANDER_LEVEL_FALL: f32 = 0.02;
+/// How long the expander holds its gain once the voice falls, in seconds:
+/// without it the gain followed each wave of a low voice, and buzzed.
+const EXPANDER_HOLD: f32 = 0.03;
+
+/// A downward expander, one per voice, before the gate: under a level
+/// its own level, set apart from the gate's, it turns the voice down gradually, after 30 ms of
+/// hold, over 30 ms, 2 dB more for
+/// each dB under (1:3), at most 20 dB, so the gate's cut, under it, isn't
+/// heard as a step. It follows the voice as it comes, with no look-ahead:
+/// no latency.
+#[derive(Clone, Debug)]
+pub struct Expander {
+    /// The voice's level, a peak that falls quickly, in full scale.
+    level: f32,
+    /// The gain applied now, in full scale.
+    gain: f32,
+    /// Samples left before the gain may go down.
+    hold: u32,
+}
+
+impl Default for Expander {
+    fn default() -> Self {
+        Self {
+            level: 0.0,
+            gain: 1.0,
+            hold: 0,
+        }
+    }
+}
+
+impl Expander {
+    /// Expands `samples`, 48 kHz interleaved stereo, in place, under
+    /// `start` dBFS.
+    pub fn process(&mut self, samples: &mut [i16], start: f32) {
+        let fall = coefficient(EXPANDER_LEVEL_FALL);
+        let (up, down) = (coefficient(EXPANDER_UP), coefficient(EXPANDER_DOWN));
+        for pair in samples.chunks_exact_mut(2) {
+            let peak = pair
+                .iter()
+                .map(|sample| f32::from(*sample).abs() / 32768.0)
+                .fold(0.0, f32::max);
+            self.level = if peak > self.level {
+                peak
+            } else {
+                peak + fall * (self.level - peak)
+            };
+            let db = 20.0 * self.level.max(1.0e-6).log10();
+            let under = start - db;
+            let under = if under <= -EXPANDER_KNEE / 2.0 {
+                0.0
+            } else if under >= EXPANDER_KNEE / 2.0 {
+                under
+            } else {
+                let x = under + EXPANDER_KNEE / 2.0;
+                x * x / (2.0 * EXPANDER_KNEE)
+            };
+            let target = 10f32.powf(-(under * EXPANDER_SLOPE).min(EXPANDER_RANGE) / 20.0);
+            if target >= self.gain {
+                self.hold = (EXPANDER_HOLD * SAMPLE_RATE) as u32;
+                self.gain = target + up * (self.gain - target);
+            } else if self.hold > 0 {
+                self.hold -= 1;
+            } else {
+                self.gain = target + down * (self.gain - target);
+            }
+            for sample in pair.iter_mut() {
+                *sample = (f32::from(*sample) * self.gain).round() as i16;
+            }
+        }
+        if !self.gain.is_finite() || !self.level.is_finite() {
+            *self = Self::default();
+        }
     }
 }

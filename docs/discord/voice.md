@@ -404,12 +404,19 @@ Matrix, nor bots' voices.
 Under it, "High-pass filter (100 Hz)" (`voice_high_pass`, off unless turned
 on) takes rumble, hum and breath out of each person's voice
 (`voice_filters.rs`): a 12 dB per octave Butterworth high-pass, 3 dB down at
-100 Hz, a second-order IIR filter, so it adds no latency. The Voice gate
+100 Hz (or 150 or 200), a second-order IIR filter, so it adds no latency; at
+300 Hz, the most, two in a row, 24 dB per octave. The Voice gate
 (`voice_gate`, in dBFS from -70 to -20, off unless set) silences a voice
 while it stays under its level, so the noise in someone's pauses doesn't
 play: its level is the voice's peak, falling over 20 ms; it opens in 1 ms
-once the voice reaches the level, stays open 150 ms after it goes 4 dB under
-it, then closes over 80 ms, so the ends of words aren't cut. It follows the
+once the voice reaches the level, and closes quickly: 50 ms after it goes
+4 dB under it, over 10 ms, its level falling in 20 ms. Before it, the
+Voice expander (`voice_expander`, in dBFS from -70 to -20, off unless set,
+its own slider) eases the voice down with no latency
+(`voice_filters::Expander`) from its level, 2 dB more for each dB under it (1:3, a
+4 dB soft knee), at most 20 dB, coming up in 1 ms and going down over 30 ms
+after 30 ms of hold,
+so the gate's cut isn't heard as a step. It follows the
 voice as it comes, with no look-ahead.
 
 Under it, the Voice compressor (`voice_compressor`, off unless turned on)
@@ -420,8 +427,32 @@ voice's power, and the gain follows it down in 5 ms and back up in 60 ms.
 7.5 dB of makeup gain after it leaves speech at -20 dBFS where it was, so
 quieter voices come up and louder ones go down.
 
-Each voice goes through the high-pass, the gate, the compressor, then the
-limiter, all in `VoiceEffects` in `discord_audio.rs`, and a voice not heard
+After it, the De-esser (`voice_deesser`, off unless turned on) softens the
+harsh "s" and "sh" (`voice_deesser.rs`): BACKQUALIZER's De-esser, as set
+there to its "Intelligente" detection on "Tutto il segnale", 5000 to
+20000 Hz, 40% sensitivity and at most 7 dB. The band of the "s" is weighed
+against the rest of the voice under 3.5 kHz, each a 1.5 ms running mean of
+its power, so it doesn't depend on how loud someone speaks; when the band is
+more than 3.6 dB over the rest the whole voice is turned down by how much,
+with a 4 dB soft knee, the gain going down in 0.5 ms and back up in 50 ms.
+The voice is delayed 95 samples (about 2 ms) so the gain is down before
+the "s" plays.
+
+Before all of them, Noise reduction for others (`voice_denoise`, off
+unless turned on) takes the noise out of each voice with the microphone's
+networks (`noise.rs`): Low latency's RNNoise (`voice_denoise_low_latency`),
+10 ms behind and light, or High quality's DeepFilterNet, 30 ms behind and
+the default, limited to 20 dB as Light strength is, so a little of the room
+stays and the voice itself isn't thinned. It works on the voice's middle,
+which then plays in both ears. Each voice's network loads on a thread of
+its own, the voice playing as it came until it's there, so the speakers
+never wait on it; in DeepFilterNet's pauses of noise alone, half a second
+of it, only its encoder runs, a third of its work. Each voice's network is kept a minute after it was last heard,
+since it takes about 60 ms to load and Discord sends nothing while someone
+is quiet.
+
+Each voice goes through the noise reduction, the high-pass, the gate, the
+compressor, the de-esser, then the limiter, all in `VoiceEffects` in `discord_audio.rs`, and a voice not heard
 for a second is forgotten. Someone's menu in a voice channel has "Bypass
 Effects" beside Mute Soundboard (`effects_bypassed_people`): their voice then
 skips all but the limiter, at once, with no latency. Bots go through none: a music bot plays as it comes. A bot is

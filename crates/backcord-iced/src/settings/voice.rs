@@ -318,6 +318,9 @@ pub enum Event {
     VoiceCompressor(bool),
     /// The compressor's choice: 0 off, then Light, Medium and Strong.
     VoiceCompressorPreset(usize),
+    VoiceDeEsser(bool),
+    /// Noise reduction for others: 0 off, 1 Low latency, 2 High quality.
+    VoiceDenoise(usize),
     VoiceHighPass(bool),
     /// The high-pass's choice: 0 off, then each of
     /// [`HIGH_PASS_CUTOFFS`](backcord_core::voice_filters::HIGH_PASS_CUTOFFS).
@@ -325,6 +328,8 @@ pub enum Event {
     /// The gate's slider: 0 for off, then -70 dB up to -20, and whether
     /// it's let go of.
     VoiceGate(u32, bool),
+    /// The expander's slider, as the gate's, and whether it's let go of.
+    VoiceExpander(u32, bool),
     TalkDelay(u32, bool),
     SoundboardVolume(u32, bool),
     EntranceServer(usize),
@@ -565,6 +570,16 @@ impl Settings {
                 backcord_core::volume::set_voice_high_pass(on);
                 crate::layout::store(&root, "voice_high_pass", on);
             }
+            Event::VoiceExpander(value, done) => {
+                voice.voice_expander = gate_db(value);
+                backcord_core::volume::set_voice_expander(f32::from(
+                    voice.voice_expander.unwrap_or(0),
+                ));
+                if done {
+                    crate::layout::store(&root, "voice_expander", voice.voice_expander);
+                }
+                return;
+            }
             Event::VoiceGate(value, done) => {
                 voice.voice_gate = gate_db(value);
                 backcord_core::volume::set_voice_gate(f32::from(voice.voice_gate.unwrap_or(0)));
@@ -595,6 +610,23 @@ impl Settings {
                 voice.voice_compressor = on;
                 backcord_core::volume::set_voice_compressor(on);
                 crate::layout::store(&root, "voice_compressor", on);
+            }
+            Event::VoiceDeEsser(on) => {
+                voice.voice_deesser = on;
+                backcord_core::volume::set_voice_deesser(on);
+                crate::layout::store(&root, "voice_deesser", on);
+            }
+            Event::VoiceDenoise(index) => {
+                let on = index > 0;
+                voice.voice_denoise = on;
+                backcord_core::volume::set_voice_denoise(on);
+                crate::layout::store(&root, "voice_denoise", on);
+                if on {
+                    let low = index == 1;
+                    voice.voice_denoise_low_latency = low;
+                    backcord_core::volume::set_voice_denoise_low_latency(low);
+                    crate::layout::store(&root, "voice_denoise_low_latency", low);
+                }
             }
             Event::MicWide(on) => microphone_wide(voice, &root, on),
             Event::MicPan(value, done) => {
@@ -777,6 +809,11 @@ impl<'a> Page<'a> {
         } else {
             0
         };
+        let expander_value = gate_value(voice.voice_expander);
+        let expander_shown = match voice.voice_expander {
+            Some(db) => format!("{db} dB"),
+            None => backcord_iced_kit::i18n::tr("Off").to_owned(),
+        };
         let gate_value = gate_value(voice.voice_gate);
         let gate_shown = match voice.voice_gate {
             Some(db) => format!("{db} dB"),
@@ -870,6 +907,7 @@ impl<'a> Page<'a> {
                             "100 Hz",
                             "150 Hz",
                             "200 Hz",
+                            "300 Hz",
                         ],
                         high_pass,
                         |index| voice_message(Event::VoiceHighPassCut(index)),
@@ -877,12 +915,29 @@ impl<'a> Page<'a> {
                     form::note(
                         theme,
                         backcord_iced_kit::i18n::tr(
-                            "Takes what's under the frequency out of the others' voices: 100 Hz rumble and hum, 150 Hz also the pops and boom of a close microphone, 200 Hz a thinner voice, like a radio.",
+                            "Takes what's under the frequency out of the others' voices: 100 Hz rumble and hum, 150 Hz also the pops and boom of a close microphone, 200 Hz a thinner voice, like a radio, 300 Hz the most, twice as steep.",
                         ),
                     ),
                 ]
                 .spacing(8)
                 .into(),
+                slider(
+                    backcord_iced_kit::i18n::tr("Voice expander"),
+                    expander_value,
+                    GATE_STEPS,
+                    |value| voice_message(Event::VoiceExpander(value, false)),
+                )
+                .step(1)
+                .mark(false)
+                .shown(expander_shown)
+                .on_release(voice_message(Event::VoiceExpander(expander_value, true)))
+                .view(theme),
+                form::note(
+                    theme,
+                    backcord_iced_kit::i18n::tr(
+                        "Before the gate, turns each person's voice down gradually under this level, 1:3 and at most 20 dB, so the gate's cut isn't heard. No latency.",
+                    ),
+                ),
                 slider(
                     backcord_iced_kit::i18n::tr("Voice gate"),
                     gate_value,
@@ -917,6 +972,43 @@ impl<'a> Page<'a> {
                         theme,
                         backcord_iced_kit::i18n::tr(
                             "Evens out each person's voice, so loud and quiet people sound closer. Light (2:1) only smooths the peaks; Medium (4:1) brings voices close; Strong (8:1) makes everyone sound about as loud.",
+                        ),
+                    ),
+                ]
+                .spacing(8)
+                .into(),
+                switch(
+                    backcord_iced_kit::i18n::tr("De-esser"),
+                    voice.voice_deesser,
+                    Some(voice_message(Event::VoiceDeEsser(!voice.voice_deesser))),
+                )
+                .description(backcord_iced_kit::i18n::tr(
+                    "After the compressor, softens the harsh \"s\" and \"sh\" in each person's voice: BACKQUALIZER's de-esser, 5 to 20 kHz, at most 7 dB, whatever their volume.",
+                ))
+                .view(self.cx.look),
+                column![
+                    form::heading(
+                        theme,
+                        backcord_iced_kit::i18n::tr("NOISE REDUCTION FOR OTHERS"),
+                    ),
+                    choices(
+                        theme,
+                        &[
+                            backcord_iced_kit::i18n::tr("Off"),
+                            backcord_iced_kit::i18n::tr("Low latency"),
+                            backcord_iced_kit::i18n::tr("High quality"),
+                        ],
+                        match (voice.voice_denoise, voice.voice_denoise_low_latency) {
+                            (false, _) => 0,
+                            (true, true) => 1,
+                            (true, false) => 2,
+                        },
+                        |index| voice_message(Event::VoiceDenoise(index)),
+                    ),
+                    form::note(
+                        theme,
+                        backcord_iced_kit::i18n::tr(
+                            "First of all, takes the noise out of each person's voice, gently, so their words stay clear; they play in the middle. Low latency (RNNoise) adds 10 ms and uses little; High quality (DeepFilterNet) adds 30 ms and takes out more. It rests while someone isn't speaking.",
                         ),
                     ),
                 ]

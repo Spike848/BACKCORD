@@ -1767,6 +1767,44 @@ fn the_voice_compressor_starts_off_and_is_kept() {
     assert!(!backcord_core::volume::voice_compressor());
 }
 
+/// The de-esser, under the compressor: off unless set, kept once set.
+#[test]
+fn the_voice_deesser_starts_off_and_is_kept() {
+    let (mut app, folder) = preview();
+    let _volumes = crate::layout::tests::hold_volumes();
+    app.layout.prefs.voice_advanced = Some(true);
+    open(&mut app, Section::Voice);
+    assert!(shows(&app, "De-esser"));
+    assert!(!app.layout.voice.voice_deesser, "off unless set");
+    let voice = |event| Message::Settings(Event::Voice(event));
+    let _ = app.update(voice(VoiceEvent::VoiceDeEsser(true)));
+    assert!(backcord_core::volume::voice_deesser());
+    assert!(
+        crate::layout::Layout::read(folder.path())
+            .voice
+            .voice_deesser
+    );
+    let _ = app.update(voice(VoiceEvent::VoiceDeEsser(false)));
+    assert!(!backcord_core::volume::voice_deesser());
+    assert!(
+        !crate::layout::Layout::read(folder.path())
+            .voice
+            .voice_deesser
+    );
+    // Noise reduction for others, beside it: off unless set, kept.
+    assert!(shows(&app, "NOISE REDUCTION FOR OTHERS"));
+    assert!(!app.layout.voice.voice_denoise, "off unless set");
+    let _ = app.update(voice(VoiceEvent::VoiceDenoise(1)));
+    assert!(backcord_core::volume::voice_denoise());
+    assert!(backcord_core::volume::voice_denoise_low_latency());
+    let stored = crate::layout::Layout::read(folder.path()).voice;
+    assert!(stored.voice_denoise && stored.voice_denoise_low_latency);
+    let _ = app.update(voice(VoiceEvent::VoiceDenoise(2)));
+    assert!(!backcord_core::volume::voice_denoise_low_latency());
+    let _ = app.update(voice(VoiceEvent::VoiceDenoise(0)));
+    assert!(!backcord_core::volume::voice_denoise());
+}
+
 /// The stereo widener and the panning under echo reduction: on at 20% and
 /// in the middle as they start, kept once set.
 #[test]

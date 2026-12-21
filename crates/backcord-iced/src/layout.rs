@@ -1638,13 +1638,25 @@ pub struct Voice {
     /// The compressor's preset: 0 Light, 1 Medium, 2 Strong; Medium unless
     /// set.
     pub voice_compressor_preset: Option<u8>,
+    /// People's voices go through the de-esser, after the compressor; off
+    /// unless set.
+    pub voice_deesser: bool,
+    /// People's voices go through noise reduction, before the limiter; off
+    /// unless set.
+    pub voice_denoise: bool,
+    /// That noise reduction is Low latency's RNNoise rather than High
+    /// quality's DeepFilterNet; High quality unless set.
+    pub voice_denoise_low_latency: bool,
     /// People's voices go through the 100 Hz high-pass; off unless set.
     pub voice_high_pass: bool,
-    /// The high-pass's cutoff, in Hz: 100, 150 or 200; 100 unless set.
+    /// The high-pass's cutoff, in Hz: 100, 150, 200 or 300; 100 unless set.
     pub voice_high_pass_cutoff: Option<u16>,
     /// The level under which the gate silences people's voices, in dBFS,
     /// from -70 to -20; off unless set.
     pub voice_gate: Option<i8>,
+    /// The level under which the expander, before the gate, turns people's
+    /// voices down, in dBFS, from -70 to -20; off unless set.
+    pub voice_expander: Option<i8>,
     /// Those whose voices skip the high-pass, the gate and the compressor.
     pub effects_bypassed_people: BTreeSet<String>,
     /// People's own volumes and their streams', by Discord or Matrix id.
@@ -1815,6 +1827,9 @@ impl Voice {
         );
         backcord_core::volume::set_voice_limit(f32::from(self.voice_limit.unwrap_or(0)));
         backcord_core::volume::set_voice_compressor(self.voice_compressor);
+        backcord_core::volume::set_voice_deesser(self.voice_deesser);
+        backcord_core::volume::set_voice_denoise(self.voice_denoise);
+        backcord_core::volume::set_voice_denoise_low_latency(self.voice_denoise_low_latency);
         backcord_core::volume::set_voice_compressor_preset(
             backcord_core::voice_compressor::Preset::ALL
                 [usize::from(self.voice_compressor_preset.unwrap_or(1)).min(2)],
@@ -1846,6 +1861,7 @@ impl Voice {
             self.voice_high_pass_cutoff.unwrap_or(100),
         ));
         backcord_core::volume::set_voice_gate(f32::from(self.voice_gate.unwrap_or(0)));
+        backcord_core::volume::set_voice_expander(f32::from(self.voice_expander.unwrap_or(0)));
     }
 
     /// How loud one of BACKCORD's sounds plays, as a gain.

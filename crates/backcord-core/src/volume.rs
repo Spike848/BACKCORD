@@ -381,6 +381,15 @@ pub fn voice_limit() -> Option<f32> {
 /// Whether people's voices in calls go through the voice compressor; off
 /// unless turned on. See [`crate::voice_compressor`].
 static VOICE_COMPRESSOR: AtomicBool = AtomicBool::new(false);
+/// Whether people's voices go through the de-esser, after the compressor;
+/// off unless turned on. See [`crate::voice_deesser`].
+static VOICE_DEESSER: AtomicBool = AtomicBool::new(false);
+/// Whether people's voices go through noise reduction, before the limiter;
+/// off unless turned on.
+static VOICE_DENOISE: AtomicBool = AtomicBool::new(false);
+/// Whether that noise reduction is Low latency's RNNoise rather than High
+/// quality's DeepFilterNet; High quality unless set.
+static VOICE_DENOISE_LOW_LATENCY: AtomicBool = AtomicBool::new(false);
 /// Whether people's voices go through the high-pass; off unless turned on.
 /// See [`crate::voice_filters`].
 static VOICE_HIGH_PASS: AtomicBool = AtomicBool::new(false);
@@ -434,6 +443,27 @@ pub fn set_voice_gate(db: f32) {
 /// The gate's level in dBFS, or none while it's off.
 pub fn voice_gate() -> Option<f32> {
     let db = f32::from_bits(VOICE_GATE.load(Ordering::Relaxed));
+    (db < 0.0).then_some(db)
+}
+
+/// The level under which the expander, before the gate, turns people's
+/// voices down, in dBFS as f32 bits; 0 is off.
+static VOICE_EXPANDER: AtomicU32 = AtomicU32::new(0f32.to_bits());
+
+/// Expands people's voices under `db` dBFS, in the gate's range; 0 or
+/// above turns the expander off.
+pub fn set_voice_expander(db: f32) {
+    let db = if db >= 0.0 {
+        0.0
+    } else {
+        db.clamp(VOICE_GATE_LOWEST, VOICE_GATE_HIGHEST)
+    };
+    VOICE_EXPANDER.store(db.to_bits(), Ordering::Relaxed);
+}
+
+/// The expander's level in dBFS, or none while it's off.
+pub fn voice_expander() -> Option<f32> {
+    let db = f32::from_bits(VOICE_EXPANDER.load(Ordering::Relaxed));
     (db < 0.0).then_some(db)
 }
 
@@ -593,6 +623,30 @@ pub fn set_voice_compressor(on: bool) {
 
 pub fn voice_compressor() -> bool {
     VOICE_COMPRESSOR.load(Ordering::Relaxed)
+}
+
+pub fn set_voice_deesser(on: bool) {
+    VOICE_DEESSER.store(on, Ordering::Relaxed);
+}
+
+pub fn voice_deesser() -> bool {
+    VOICE_DEESSER.load(Ordering::Relaxed)
+}
+
+pub fn set_voice_denoise(on: bool) {
+    VOICE_DENOISE.store(on, Ordering::Relaxed);
+}
+
+pub fn voice_denoise() -> bool {
+    VOICE_DENOISE.load(Ordering::Relaxed)
+}
+
+pub fn set_voice_denoise_low_latency(on: bool) {
+    VOICE_DENOISE_LOW_LATENCY.store(on, Ordering::Relaxed);
+}
+
+pub fn voice_denoise_low_latency() -> bool {
+    VOICE_DENOISE_LOW_LATENCY.load(Ordering::Relaxed)
 }
 
 /// Changes whenever a volume or a mute does.

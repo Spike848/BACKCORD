@@ -234,6 +234,7 @@ mod video_in;
 pub mod video_player;
 pub mod voice;
 pub mod voice_compressor;
+pub mod voice_deesser;
 #[cfg(feature = "matrix")]
 pub mod voice_demo;
 pub mod voice_filters;

@@ -338,8 +338,8 @@ impl Listener for Hearing {
 }
 
 /// What people's voices go through before the mix, as chosen in Voice &
-/// video, in this order: the high-pass, the gate at its level in dBFS, the
-/// compressor and the limiter's ceiling, a gain of full scale. Bots go
+/// video, in this order: the noise reduction, the high-pass, the gate at its level in dBFS, the
+/// compressor, the de-esser and the limiter's ceiling, a gain of full scale. Bots go
 /// through none of them, and those whose effects are bypassed only through
 /// the limiter.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -347,8 +347,13 @@ struct Chosen {
     high_pass: bool,
     high_pass_cutoff: f32,
     gate: Option<f32>,
+    expander: Option<f32>,
     compress: bool,
     compress_preset: crate::voice_compressor::Preset,
+    deess: bool,
+    denoise: bool,
+    /// RNNoise rather than DeepFilterNet: 10 ms behind rather than 30.
+    denoise_low_latency: bool,
     limit: Option<f32>,
 }
 
@@ -358,8 +363,12 @@ impl Chosen {
             high_pass: crate::volume::voice_high_pass(),
             high_pass_cutoff: crate::volume::voice_high_pass_cutoff(),
             gate: crate::volume::voice_gate(),
+            expander: crate::volume::voice_expander(),
             compress: crate::volume::voice_compressor(),
             compress_preset: crate::volume::voice_compressor_preset(),
+            deess: crate::volume::voice_deesser(),
+            denoise: crate::volume::voice_denoise(),
+            denoise_low_latency: crate::volume::voice_denoise_low_latency(),
             limit: crate::volume::voice_limit(),
         }
     }
@@ -370,7 +379,12 @@ impl Chosen {
 
     /// Any of those a bypass skips.
     fn filters(&self) -> bool {
-        self.high_pass || self.gate.is_some() || self.compress
+        self.high_pass
+            || self.expander.is_some()
+            || self.gate.is_some()
+            || self.compress
+            || self.deess
+            || self.denoise
     }
 }
 
@@ -439,6 +453,95 @@ struct VoiceEffects {
     voices: HashMap<u64, Effects>,
     /// A voice's frame as the filters change it.
     frame: Vec<i16>,
+    /// Each voice's noise reduction, while on: kept for a minute after the
+    /// voice was last heard, as DeepFilterNet takes about 60 ms to load and
+    /// Discord sends nothing while someone is quiet.
+    denoisers: HashMap<u64, Denoised>,
+}
+
+/// 20 ms frames a voice's noise reduction is kept after it was last heard.
+const DENOISER_FORGET_AFTER: u32 = 3000;
+
+/// How far the noise reduction turns others' noise down, in dB: as Light
+/// does the microphone's, leaving a little of the room in so the voice
+/// itself isn't touched.
+const DENOISE_LIMIT: f32 = 20.0;
+
+/// One voice's noise reduction, on the voice's middle, which then plays in
+/// both ears: High quality's DeepFilterNet, as the microphone's, 30 ms
+/// behind, or Low latency's RNNoise, 10 ms behind and far lighter. The
+/// network loads on a thread of its own (DeepFilterNet takes about 60 ms,
+/// which in the mix stalled the speakers and crackled); until it's there
+/// the voice plays as it came. It runs on every frame: sleeping while the
+/// voice was quiet jumped its delay each time it woke, and clicked.
+struct Denoised {
+    denoiser: Option<crate::noise::Denoiser>,
+    loading: Option<std::sync::mpsc::Receiver<crate::noise::Denoiser>>,
+    low_latency: bool,
+    pair: [[f32; crate::noise::BLOCK]; crate::noise::PAIR],
+    idle: u32,
+}
+
+impl Denoised {
+    fn new(low_latency: bool) -> Self {
+        let suppressor = if low_latency {
+            crate::noise::Suppressor::RNNoise
+        } else {
+            crate::noise::Suppressor::DeepFilterNet
+        };
+        let (send, loading) = std::sync::mpsc::sync_channel(1);
+        let _ = std::thread::Builder::new()
+            .name("voice-denoise-load".into())
+            .spawn(move || {
+                let _ = send.send(crate::noise::Denoiser::new(suppressor, DENOISE_LIMIT));
+            });
+        Self {
+            denoiser: None,
+            loading: Some(loading),
+            low_latency,
+            pair: [[0.0; crate::noise::BLOCK]; crate::noise::PAIR],
+            idle: 0,
+        }
+    }
+
+    /// Takes the noise out of 20 ms of interleaved stereo, in place.
+    fn process(&mut self, frame: &mut [i16]) {
+        if let Some(loading) = &self.loading {
+            match loading.try_recv() {
+                Ok(denoiser) => {
+                    self.denoiser = Some(denoiser);
+                    self.loading = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.loading = None;
+                    return;
+                }
+            }
+        }
+        let Some(denoiser) = &mut self.denoiser else {
+            return;
+        };
+        for (value, both) in self
+            .pair
+            .as_flattened_mut()
+            .iter_mut()
+            .zip(frame.chunks_exact(2))
+        {
+            *value = (f32::from(both[0]) + f32::from(both[1])) * 0.5;
+        }
+        denoiser.pair(&mut self.pair, crate::noise::Sent::Gated, false);
+        for (value, both) in self
+            .pair
+            .as_flattened()
+            .iter()
+            .zip(frame.chunks_exact_mut(2))
+        {
+            let sample = value.round().clamp(-32768.0, 32767.0) as i16;
+            both[0] = sample;
+            both[1] = sample;
+        }
+    }
 }
 
 /// One voice's filters, compressor and limiter.
@@ -446,7 +549,9 @@ struct VoiceEffects {
 struct Effects {
     high_pass: crate::voice_filters::HighPass,
     gate: crate::voice_filters::Gate,
+    expander: crate::voice_filters::Expander,
     compressor: crate::voice_compressor::Compressor,
+    deesser: crate::voice_deesser::DeEsser,
     limiter: crate::voice_limiter::Limiter,
     /// 20 ms frames since the voice was last heard.
     idle: u32,
@@ -463,12 +568,32 @@ impl VoiceEffects {
         let samples = if filtered {
             self.frame.clear();
             self.frame.extend_from_slice(samples);
+            // Noise reduction first, so the filters, the gate, the compressor
+            // and the de-esser all work on the voice without its noise.
+            if chosen.denoise {
+                let low_latency = chosen.denoise_low_latency;
+                let denoised = self
+                    .denoisers
+                    .entry(user)
+                    .or_insert_with(|| Denoised::new(low_latency));
+                if denoised.low_latency != low_latency {
+                    *denoised = Denoised::new(low_latency);
+                }
+                denoised.idle = 0;
+                denoised.process(&mut self.frame);
+            } else {
+                self.denoisers.clear();
+            }
             if chosen.high_pass {
                 if effects.high_pass.cutoff() != chosen.high_pass_cutoff {
                     effects.high_pass =
                         crate::voice_filters::HighPass::new(chosen.high_pass_cutoff);
                 }
                 effects.high_pass.process(&mut self.frame);
+            }
+            // The expander first, so the gate's cut comes gradually.
+            if let Some(start) = chosen.expander {
+                effects.expander.process(&mut self.frame, start);
             }
             if let Some(threshold) = chosen.gate {
                 effects.gate.process(&mut self.frame, threshold);
@@ -477,6 +602,9 @@ impl VoiceEffects {
                 effects
                     .compressor
                     .process_with(&mut self.frame, chosen.compress_preset);
+            }
+            if chosen.deess {
+                effects.deesser.process(&mut self.frame);
             }
             &self.frame
         } else {
@@ -501,11 +629,16 @@ impl VoiceEffects {
             effects.idle += 1;
             effects.idle <= FORGET_AFTER
         });
+        self.denoisers.retain(|_, denoised| {
+            denoised.idle += 1;
+            denoised.idle <= DENOISER_FORGET_AFTER
+        });
     }
 
     /// Forgets everyone, as the effects are all turned off.
     fn clear(&mut self) {
         self.voices.clear();
+        self.denoisers.clear();
     }
 }
 
@@ -1800,8 +1933,12 @@ mod tests {
             high_pass: true,
             high_pass_cutoff: crate::voice_filters::HIGH_PASS,
             gate: Some(-30.0),
+            expander: Some(-20.0),
             compress: true,
             compress_preset: crate::voice_compressor::Preset::Medium,
+            deess: true,
+            denoise: false,
+            denoise_low_latency: false,
             limit: Some(10f32.powf(-20.0 / 20.0)),
         };
         let mut effects = VoiceEffects::default();
