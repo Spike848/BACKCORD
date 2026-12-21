@@ -127,6 +127,11 @@ fn main() -> Result<()> {
         bail!("specify one Discord link");
     }
 
+    // "Can't log in? Reset everything": the data folder empties before
+    // anything opens a file in it, the log included.
+    #[cfg(feature = "desktop")]
+    let reset =
+        data_directory(&arguments).and_then(|directory| backcord_core::reset_if_asked(&directory));
     #[cfg(all(windows, feature = "desktop"))]
     match data_directory(&arguments) {
         // Always to the file: a start from Explorer or a shortcut can
@@ -153,6 +158,14 @@ fn main() -> Result<()> {
     #[cfg(feature = "desktop")]
     if let Some(directory) = data_directory(&arguments) {
         crash::install(&directory, build_info::current().summary());
+    }
+    #[cfg(feature = "desktop")]
+    if let Some(reset) = reset {
+        tracing::info!(
+            removed = reset.removed,
+            kept = ?reset.kept,
+            "reset everything, as the sign-in screen asked: the data folder is empty and the login forgotten on this computer"
+        );
     }
     if let Err(refused) = handed {
         tracing::warn!(

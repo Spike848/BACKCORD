@@ -739,16 +739,18 @@ impl Api {
         if client::test_server().is_some() || client::knows_desktop_version() {
             return;
         }
-        // Windows' app updates through the distributions' manifest, whose
-        // modules name the host version; the old endpoint still answers for
+        // The app updates through the distributions' manifest on Windows and
+        // Linux alike, asked as its updater asks it, with this install's id:
+        // only then does the manifest carry `metadata_version`, the native
+        // build the app's properties say. The old endpoint still answers for
         // Windows, with a version from 2021.
-        let url = if cfg!(windows) {
-            format!(
-                "{API}/updates/distributions/app/manifests/latest?channel=stable&platform=win&arch=x64"
-            )
-        } else {
-            format!("{API}/updates/stable?platform=linux")
-        };
+        let install = tokio::task::spawn_blocking(crate::cache::install_id)
+            .await
+            .unwrap_or_else(|_| client::random_uuid());
+        let platform = if cfg!(windows) { "win" } else { "linux" };
+        let url = format!(
+            "https://updates.discord.com/distributions/app/manifests/latest?install_id={install}&channel=stable&platform={platform}&arch=x64"
+        );
         let read = async {
             let answer: Value = self
                 .http
@@ -759,12 +761,17 @@ impl Api {
                 .bytes()
                 .await
                 .map(|body| serde_json::from_slice(&body).unwrap_or(Value::Null))?;
-            anyhow::Ok(manifest_version(&answer))
+            anyhow::Ok((manifest_version(&answer), manifest_native_build(&answer)))
         };
         match tokio::time::timeout(std::time::Duration::from_secs(10), read).await {
-            Ok(Ok(Some(version))) if client::learn_desktop_version(&version) => {
+            Ok(Ok((Some(version), native))) if client::learn_desktop_version(&version) => {
+                let native = native.filter(|&native| client::learn_native_build_number(native));
+                tracing::info!(%version, native, "Discord's desktop app, as its update server names it");
                 let _ = tokio::task::spawn_blocking(move || {
                     crate::cache::keep_desktop_version(&version);
+                    if let Some(native) = native {
+                        crate::cache::keep_native_build_number(native);
+                    }
                 })
                 .await;
             }
@@ -6227,6 +6234,14 @@ fn manifest_version(answer: &Value) -> Option<String> {
     answer["name"].as_str().map(str::to_owned)
 }
 
+/// The native build an update manifest names, its `metadata_version`: the
+/// number Discord's updater gives the app as `native_build_number`.
+fn manifest_native_build(answer: &Value) -> Option<u64> {
+    answer["metadata_version"]
+        .as_u64()
+        .filter(|&number| number > 0)
+}
+
 #[cfg(test)]
 mod desktop_version_tests {
     use super::*;
@@ -6243,6 +6258,18 @@ mod desktop_version_tests {
             Some("1.0.172")
         );
         assert_eq!(manifest_version(&json!({})), None);
+    }
+
+    #[test]
+    fn reads_the_native_build_from_the_manifest() {
+        let manifest = json!({"full": {"host_version": [1, 0, 9275]}, "metadata_version": 101988});
+        assert_eq!(manifest_native_build(&manifest), Some(101988));
+        // Asked without an install's id, the manifest names none.
+        assert_eq!(
+            manifest_native_build(&json!({"metadata_version": null})),
+            None
+        );
+        assert_eq!(manifest_native_build(&json!({"metadata_version": 0})), None);
     }
 }
 

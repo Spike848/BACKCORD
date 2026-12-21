@@ -267,6 +267,75 @@ pub fn data_root() -> Option<&'static std::path::Path> {
     DATA_ROOT.get().map(std::path::PathBuf::as_path)
 }
 
+/// The file "Can't log in? Reset everything" leaves in the data folder:
+/// the next start empties the folder before it opens anything in it.
+const RESET_ASKED: &str = "reset-everything";
+
+/// "Can't log in? Reset everything" on the sign-in screen: the next start
+/// empties `root`, as deleting the folder by hand does. Files the running
+/// BACKCORD holds open can't go now, so it's done on the way back in.
+pub fn ask_reset(root: &std::path::Path) -> anyhow::Result<()> {
+    std::fs::write(root.join(RESET_ASKED), b"asked\n")
+        .context("could not ask the next start to reset BACKCORD")
+}
+
+/// What a reset did: how many entries of the data folder went, and those
+/// that stayed (still held open by the BACKCORD that ended, say).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Reset {
+    pub removed: usize,
+    pub kept: Vec<String>,
+}
+
+/// Empties `root` when [`ask_reset`] asked, before anything opens a file in
+/// it, and forgets the linked Discord login on this computer (Discord isn't
+/// told: nothing signs out there). The folder itself stays, so a portable
+/// BACKCORD stays portable. None when no reset was asked. Called before
+/// logging starts, so it returns what it did for the log.
+pub fn reset_if_asked(root: &std::path::Path) -> Option<Reset> {
+    if !root.join(RESET_ASKED).is_file() {
+        return None;
+    }
+    // The BACKCORD that asked may still be ending, holding its log.
+    let mut reset = Reset::default();
+    for attempt in 0..10 {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+        reset.kept.clear();
+        let Ok(entries) = std::fs::read_dir(root) else {
+            break;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if entry.file_name() == RESET_ASKED {
+                continue;
+            }
+            let gone = if path.is_dir() {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
+            match gone {
+                Ok(()) => reset.removed += 1,
+                Err(_) => reset
+                    .kept
+                    .push(entry.file_name().to_string_lossy().into_owned()),
+            }
+        }
+        if reset.kept.is_empty() {
+            break;
+        }
+    }
+    let _ = std::fs::remove_file(root.join(RESET_ASKED));
+    // Never in tests: the credential store is this computer's own.
+    #[cfg(all(feature = "discord", not(test)))]
+    if backcord_discord::client::test_server().is_none() {
+        let _ = backcord_discord::token::forget();
+    }
+    Some(reset)
+}
+
 /// The portable data folder beside the program, while there is one.
 pub fn portable_directory() -> Option<std::path::PathBuf> {
     let program = std::env::current_exe().ok()?;
@@ -447,5 +516,30 @@ mod portable_tests {
         assert!(to.path().join("settings.json").is_file());
         assert!(!to.path().join("cache").exists());
         assert!(!to.path().join("instance.lock").exists());
+    }
+
+    /// "Can't log in? Reset everything" empties the folder on the next
+    /// start, and only when asked; the folder itself stays.
+    #[test]
+    fn a_reset_asked_empties_the_data_folder_on_the_next_start() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        std::fs::write(root.join("discord-cookies.json"), "{}").unwrap();
+        std::fs::create_dir_all(root.join("cache/pictures")).unwrap();
+        std::fs::write(root.join("cache/pictures/a"), "a").unwrap();
+        assert_eq!(super::reset_if_asked(root), None, "nothing asked");
+        assert!(root.join("discord-cookies.json").is_file());
+
+        super::ask_reset(root).unwrap();
+        let reset = super::reset_if_asked(root).expect("asked");
+        assert_eq!(reset.removed, 2);
+        assert!(reset.kept.is_empty());
+        assert!(root.is_dir());
+        assert_eq!(
+            std::fs::read_dir(root).unwrap().count(),
+            0,
+            "emptied, the request too"
+        );
+        assert_eq!(super::reset_if_asked(root), None, "once");
     }
 }

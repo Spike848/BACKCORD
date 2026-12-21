@@ -824,3 +824,25 @@ fn the_sign_in_answers_as_discords_does() {
     assert!(shows(&app, "Restore Account"));
     assert!(!format!("{:?}", app.client.state().discord_link).contains("password\""));
 }
+
+/// "Can't log in? Reset everything" says what it deletes before it does,
+/// and Cancel takes it back.
+#[test]
+fn the_reset_button_asks_before_it_resets_everything() {
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let mut app = start(&folder, false);
+    app.shell.frame = iced::Size::new(1120.0, 1000.0);
+    crate::window_bar::fit_window(&mut app);
+    assert!(shows(&app, "CAN'T LOG IN? RESET EVERYTHING"));
+    interact(&mut app, |ui| {
+        ui.click("CAN'T LOG IN? RESET EVERYTHING")
+            .expect("the reset button");
+    });
+    assert!(app.sign_in.wipe_confirm);
+    assert!(shows(&app, "Reset everything and restart"));
+    interact(&mut app, |ui| {
+        ui.click("Cancel").expect("cancel");
+    });
+    assert!(!app.sign_in.wipe_confirm);
+    assert!(!shows(&app, "Reset everything and restart"));
+}

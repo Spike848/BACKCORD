@@ -92,6 +92,10 @@ pub struct SignIn {
     /// The linking's phase last taken in ([`phase`]), so the field a new
     /// phase asks for takes the keys once.
     phase: u8,
+    /// "Can't log in? Reset everything" was pressed: what it deletes shows,
+    /// to confirm or cancel; and why it couldn't be asked, if it couldn't.
+    pub wipe_confirm: bool,
+    pub wipe_failed: Option<String>,
 }
 
 impl Default for SignIn {
@@ -121,6 +125,8 @@ impl Default for SignIn {
             register: None,
             missing: (false, false),
             phase: 0,
+            wipe_confirm: false,
+            wipe_failed: None,
         }
     }
 }
@@ -226,6 +232,11 @@ pub enum Event {
     ReviewNote(String),
     ReviewSend,
     Help(String),
+    /// "Can't log in? Reset everything": show what it deletes, take it
+    /// back, or reset and start again.
+    WipeAsk,
+    WipeCancel,
+    Wipe,
 }
 
 impl std::fmt::Debug for Event {
@@ -285,6 +296,9 @@ impl std::fmt::Debug for Event {
             Event::ReviewNote(_) => "ReviewNote(..)",
             Event::ReviewSend => "ReviewSend",
             Event::Help(_) => "Help(..)",
+            Event::WipeAsk => "WipeAsk",
+            Event::WipeCancel => "WipeCancel",
+            Event::Wipe => "Wipe",
         };
         formatter.write_str(name)
     }
@@ -622,6 +636,29 @@ impl SignIn {
                 return Task::none();
             }
             Event::Help(page) => crate::browser::open(&page),
+            Event::WipeAsk => {
+                self.wipe_confirm = true;
+                self.wipe_failed = None;
+            }
+            Event::WipeCancel => {
+                self.wipe_confirm = false;
+                self.wipe_failed = None;
+            }
+            Event::Wipe => {
+                let asked = backcord_core::data_root()
+                    .ok_or_else(|| anyhow::anyhow!("BACKCORD has no data folder"))
+                    .and_then(backcord_core::ask_reset);
+                match asked {
+                    Ok(()) => {
+                        tracing::info!("resetting everything from the sign-in screen: restarting");
+                        cx.request(crate::ctx::Request::Restart);
+                    }
+                    Err(error) => {
+                        tracing::warn!(error = format!("{error:#}"), "could not reset everything");
+                        self.wipe_failed = Some(format!("{error:#}"));
+                    }
+                }
+            }
         }
         Task::none()
     }
@@ -933,6 +970,7 @@ fn backcord_view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         });
     let muted = theme.muted;
     let footer = column![
+        wipe(cx),
         link(
             theme,
             backcord_iced_kit::i18n::tr("Local preview"),
@@ -1020,6 +1058,55 @@ fn backcord_view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         }
     })
     .into()
+}
+
+/// "Can't log in? Reset everything", under the card: on a press, what it
+/// deletes and the buttons to do it or not. It empties BACKCORD's data
+/// folder on the next start, as deleting it by hand does, and forgets the
+/// login on this computer; Discord isn't told.
+fn wipe<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
+    let theme = cx.look.theme;
+    let sign_in = cx.sign_in;
+    if !sign_in.wipe_confirm {
+        return action(
+            theme,
+            backcord_iced_kit::i18n::tr("CAN'T LOG IN? RESET EVERYTHING"),
+            Kind::Danger,
+            Some(Message::SignIn(Event::WipeAsk)),
+        )
+        .into();
+    }
+    let mut asked = column![
+        text(backcord_iced_kit::i18n::tr(
+            "BACKCORD restarts and deletes everything it keeps on this computer: settings, layout, saved logins, cookies and caches. It's as if it were installed for the first time. Your Discord account isn't touched."
+        ))
+        .size(14)
+        .color(theme.text)
+        .align_x(Alignment::Center)
+        .width(Length::Fill),
+        row![
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("Cancel"),
+                Kind::Plain,
+                Some(Message::SignIn(Event::WipeCancel)),
+            ),
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("Reset everything and restart"),
+                Kind::Danger,
+                Some(Message::SignIn(Event::Wipe)),
+            ),
+        ]
+        .spacing(12),
+    ]
+    .spacing(12)
+    .align_x(Alignment::Center)
+    .width(Length::Fill);
+    if let Some(failed) = &sign_in.wipe_failed {
+        asked = asked.push(text(failed.as_str()).size(13).color(theme.danger));
+    }
+    asked.into()
 }
 
 /// How tall the card and what's under it likely are, for the room above

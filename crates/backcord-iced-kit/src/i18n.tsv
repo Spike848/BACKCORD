@@ -5634,8 +5634,16 @@ Others hear your computer's sound with the stream	Gli altri sentono l'audio del 
 Sound on	Audio sì
 Sound off	Audio no
 HIGH-PASS FILTER	FILTRO PASSA-ALTO
-Takes what's under the frequency out of the others' voices: 100 Hz rumble and hum, 150 Hz also the pops and boom of a close microphone, 200 Hz a thinner voice, like a radio.	Toglie dalle voci degli altri ciò che sta sotto la frequenza: 100 Hz rombi e ronzii, 150 Hz anche gli scoppi e il rimbombo di un microfono vicino, 200 Hz una voce più sottile, tipo radio.
+Takes what's under the frequency out of the others' voices: 100 Hz rumble and hum, 150 Hz also the pops and boom of a close microphone, 200 Hz a thinner voice, like a radio, 300 Hz the most, twice as steep.	Toglie dalle voci degli altri ciò che sta sotto la frequenza: 100 Hz rombi e ronzii, 150 Hz anche gli scoppi e il rimbombo di un microfono vicino, 200 Hz una voce più sottile, tipo radio, 300 Hz il massimo, con pendenza doppia.
 VOICE COMPRESSOR	COMPRESSORE VOCALE
+De-esser	De-esser
+Voice expander	Expander voci
+Before the gate, turns each person's voice down gradually under this level, 1:3 and at most 20 dB, so the gate's cut isn't heard. No latency.	Prima del gate, abbassa gradualmente la voce di ognuno sotto questo livello, 1:3 e al massimo 20 dB, così il taglio del gate non si sente. Latenza zero.
+NOISE REDUCTION FOR OTHERS	RIDUZIONE RUMORE PER GLI ALTRI
+Low latency	Bassa latenza
+High quality	Alta qualità
+First of all, takes the noise out of each person's voice, gently, so their words stay clear; they play in the middle. Low latency (RNNoise) adds 10 ms and uses little; High quality (DeepFilterNet) adds 30 ms and takes out more. It rests while someone isn't speaking.	Prima di tutto toglie il rumore dalla voce di ognuno, in modo delicato, così le parole restano chiare; le voci arrivano al centro. Bassa latenza (RNNoise) aggiunge 10 ms e consuma poco; Alta qualità (DeepFilterNet) aggiunge 30 ms e toglie di più. Si ferma mentre qualcuno non parla.
+After the compressor, softens the harsh "s" and "sh" in each person's voice: BACKQUALIZER's de-esser, 5 to 20 kHz, at most 7 dB, whatever their volume.	Dopo il compressore, ammorbidisce le "s" e le "sc" taglienti nella voce di ognuno: il de-esser di BACKQUALIZER, da 5 a 20 kHz, al massimo 7 dB, a qualsiasi volume.
 Evens out each person's voice, so loud and quiet people sound closer. Light (2:1) only smooths the peaks; Medium (4:1) brings voices close; Strong (8:1) makes everyone sound about as loud.	Uniforma la voce di ognuno, così chi parla forte e chi parla piano si sentono più vicini. Minima (2:1) smussa solo i picchi; Media (4:1) avvicina le voci; Forte (8:1) fa sentire tutti quasi allo stesso volume.
 from {name}	da {name}
 Forward ({})	Inoltra ({})
@@ -7862,7 +7870,7 @@ Other people's profiles are drawn in BACKCORD's colours rather than their Nitro 
 Mutual Group DMs	Gruppi DM in comune
 Profiles list the group DMs you share with the person; a click opens one.	I profili elencano i gruppi DM che hai in comune con la persona; un clic ne apre uno.
 Relationship Indicators	Indicatori di rapporto
-A small mark by the author's name on messages: a heart for friends, an arrow for friend requests sent or received, and a ban sign for people you blocked.	Un piccolo segno accanto al nome dell'autore nei messaggi: un cuore per gli amici, un'icona per le richieste di amicizia inviate o ricevute e un divieto per le persone che hai bloccato.
+A small mark by the author's name on messages: an arrow for friend requests sent or received, and a ban sign for people you blocked.	Un piccolo segno accanto al nome dell'autore nei messaggi: un'icona per le richieste di amicizia inviate o ricevute e un divieto per le persone che hai bloccato.
 User Notes	Note utente
 Adds Local note to people's menus: a note of any length kept only on this PC, shown on their profile. Discord's own notes are left as they are.	Aggiunge Nota locale al menu delle persone: una nota di qualsiasi lunghezza salvata solo su questo PC e mostrata nel loro profilo. Le note di Discord restano come sono.
 User Flags	Etichette utente
@@ -11041,3 +11049,6 @@ Discord ended this login as soon as it gave it. Log in again.	Discord ha chiuso 
 Opened the link on your phone or in a browser? Log In again	Hai aperto il link sul telefono o in un browser? Accedi di nuovo
 Copy its address	Copia il suo indirizzo
 Nothing opened? Copy its address and paste it into your browser.	Non si è aperto niente? Copia il suo indirizzo e incollalo nel browser.
+CAN'T LOG IN? RESET EVERYTHING	NON RIESCO A LOGGARMI, RESETTA TUTTO
+BACKCORD restarts and deletes everything it keeps on this computer: settings, layout, saved logins, cookies and caches. It's as if it were installed for the first time. Your Discord account isn't touched.	BACKCORD si riavvia e cancella tutto quello che tiene su questo computer: impostazioni, layout, accessi salvati, cookie e cache. È come installarlo per la prima volta. Il tuo account Discord non viene toccato.
+Reset everything and restart	Resetta tutto e riavvia

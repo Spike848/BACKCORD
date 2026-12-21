@@ -115,6 +115,16 @@ BACKCORD follows the rules Discord documents for every client:
   identify, `X-Discord-Locale` and `Accept-Language` for English, and
   `X-Discord-Timezone` with this machine's time zone. `X-Debug-Options`
   stays off, as it does in the web client until a debug option is on.
+- **One app, described one way.** BACKCORD says it is Discord's desktop app,
+  and every part of that agrees with a real one: the version and the native
+  build (`native_build_number`, the update manifest's `metadata_version`)
+  come from Discord's update server each run, asked as the app's updater asks
+  with this install's id, and the user agent, `browser_version` and the
+  `Sec-CH-UA` client hints name the Electron and Chromium that version
+  ships (Electron 44.13.2, Chromium 152 for 1.0.9275). Discord revokes a
+  login whose description doesn't hold together: with a current version on
+  Electron 37 and an old native build, some accounts lost every new login
+  about three seconds after the gateway's identify.
 - **Downloads.** Pictures and files from Discord's CDN download eight at a
   time, over one HTTP/2 connection, as a browser's requests to one host go.
   Avatars, server icons, banners, emoji and stickers have eight turns of
@@ -502,6 +512,17 @@ answer is a phase of `DiscordLink`; the person answers with
   profile that can't save credentials), it's linked for as long as BACKCORD
   runs (`token::store_signed_in`), and the next start asks for a sign-in
   again.
+- **Can't log in? Reset everything.** Under the sign-in card, a red button
+  ("NON RIESCO A LOGGARMI, RESETTA TUTTO" in Italian) does what deleting
+  `%LOCALAPPDATA%\Spike848` by hand did for someone whose every new login
+  Discord revoked seconds after it: after a confirmation that says what goes,
+  it leaves `reset-everything` in the data folder and restarts, and the next
+  start empties the folder before anything opens a file in it, the log
+  included (`backcord_core::reset_if_asked`, retried for 3 s while the
+  BACKCORD that ended still holds a file). The folder itself stays, so a
+  portable BACKCORD stays portable. The linked login is forgotten on this
+  computer only: Discord isn't told and signs nothing out. The log's first
+  lines say how many entries went and which stayed.
 - **Password to change.** A sign-in that answers `required_actions` with
   `update_password` (a password found in a breach) signs in, and the banner
   asks for a new password with Change Password, until it's changed

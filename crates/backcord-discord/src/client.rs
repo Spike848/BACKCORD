@@ -44,13 +44,21 @@ fn firefox_version() -> i64 {
 
 /// The desktop app's version when BACKCORD last checked, for when Discord's
 /// update server can't be read.
-const DESKTOP_VERSION: &str = "1.0.9271";
-/// The Electron, and its Chromium, the desktop app runs on.
-const ELECTRON: &str = "37.6.0";
-const CHROMIUM: &str = "138.0.7204.251";
-const CHROMIUM_MAJOR: &str = "138";
-/// The desktop app's native build, which its properties carry.
-const NATIVE_BUILD_NUMBER: u64 = 72186;
+const DESKTOP_VERSION: &str = "1.0.9275";
+/// The Electron, and its Chromium, the desktop app runs on: read from
+/// 1.0.9275's own `Discord.exe`. Discord knows what each of its versions
+/// ships, so a current version on an old Electron describes no real app;
+/// bump these with [`DESKTOP_VERSION`] when Discord moves Electron.
+const ELECTRON: &str = "44.13.2";
+const CHROMIUM: &str = "152.0.7977.169";
+const CHROMIUM_MAJOR: u32 = 152;
+/// The desktop app's native build when BACKCORD last checked: the update
+/// manifest's `metadata_version`, which the app's updater reports as
+/// `native_build_number`. Read again each run, see [`native_build_number`].
+const NATIVE_BUILD_NUMBER: u64 = 101988;
+/// The native build read from Discord's update server, this run or the
+/// last time it was read; 0 before.
+static NATIVE: AtomicU64 = AtomicU64::new(0);
 /// The desktop app's version read from Discord's update server, this run
 /// or the last time it was read; empty before.
 static DESKTOP: Mutex<String> = Mutex::new(String::new());
@@ -65,6 +73,30 @@ pub fn desktop_version() -> String {
     } else {
         known.clone()
     }
+}
+
+/// The native build BACKCORD says the desktop app is.
+pub fn native_build_number() -> u64 {
+    match NATIVE.load(Ordering::Relaxed) {
+        0 => NATIVE_BUILD_NUMBER,
+        number => number,
+    }
+}
+
+/// Takes the native build Discord's update manifest names. Returns whether
+/// it was one.
+pub(crate) fn learn_native_build_number(number: u64) -> bool {
+    if number == 0 {
+        return false;
+    }
+    NATIVE.store(number, Ordering::Relaxed);
+    true
+}
+
+/// Takes the native build kept from the last time it was read, unless one
+/// was read this run.
+pub(crate) fn recall_native_build_number(number: u64) {
+    let _ = NATIVE.compare_exchange(0, number, Ordering::Relaxed, Ordering::Relaxed);
 }
 
 /// Whether the desktop version was read this run.
@@ -140,10 +172,7 @@ pub fn client_hints() -> Vec<(&'static str, String)> {
         return Vec::new();
     }
     vec![
-        (
-            "Sec-CH-UA",
-            format!("\"Not)A;Brand\";v=\"8\", \"Chromium\";v=\"{CHROMIUM_MAJOR}\""),
-        ),
+        ("Sec-CH-UA", brands(CHROMIUM_MAJOR)),
         ("Sec-CH-UA-Mobile", "?0".to_owned()),
         (
             "Sec-CH-UA-Platform",
@@ -254,6 +283,33 @@ pub(crate) fn known_build_number() -> u64 {
     BUILD_NUMBER.load(Ordering::Relaxed)
 }
 
+/// `Sec-CH-UA` as a Chromium of `major` without a brand of its own, as
+/// Electron is, says it: Chromium and a made-up "grease" brand, whose
+/// punctuation, version and place Chromium picks from the major version
+/// (`GenerateBrandVersionList` in its `user_agent_utils.cc`).
+fn brands(major: u32) -> String {
+    const CHARACTERS: [char; 11] = [' ', '(', ':', '-', '.', '/', ')', ';', '=', '?', '_'];
+    const VERSIONS: [&str; 3] = ["8", "99", "24"];
+    let seed = major as usize;
+    let grease = format!(
+        "\"Not{}A{}Brand\";v=\"{}\"",
+        CHARACTERS[seed % CHARACTERS.len()],
+        CHARACTERS[(seed + 1) % CHARACTERS.len()],
+        VERSIONS[seed % VERSIONS.len()]
+    );
+    let chromium = format!("\"Chromium\";v=\"{major}\"");
+    if seed.is_multiple_of(2) {
+        format!("{grease}, {chromium}")
+    } else {
+        format!("{chromium}, {grease}")
+    }
+}
+
+/// A random UUID, as the web client makes them.
+pub(crate) fn random_uuid() -> String {
+    uuid(0)
+}
+
 /// A random UUID, as the web client makes them, with `cleared` bits unset.
 fn uuid(cleared: u128) -> String {
     let mut bits = rand::random::<u128>();
@@ -355,7 +411,7 @@ fn desktop_properties() -> Value {
         "browser_user_agent": desktop_user_agent(),
         "browser_version": ELECTRON,
         "client_build_number": build_number(),
-        "native_build_number": NATIVE_BUILD_NUMBER,
+        "native_build_number": native_build_number(),
         "client_event_source": null,
         "launch_signature": launch_signature(),
         "client_heartbeat_session_id": heartbeat_session_id(),
@@ -637,6 +693,43 @@ mod tests {
         for key in fields {
             assert!(header.get(key).is_some(), "{key} is missing");
         }
+    }
+
+    /// The grease brand Chromium sends beside its own, by major version:
+    /// 138's as Discord's Electron 37 sent it, then 152's.
+    #[test]
+    fn client_hints_name_chromium_as_it_greases_them() {
+        assert_eq!(
+            brands(138),
+            "\"Not)A;Brand\";v=\"8\", \"Chromium\";v=\"138\""
+        );
+        assert_eq!(
+            brands(152),
+            "\"Not?A_Brand\";v=\"24\", \"Chromium\";v=\"152\""
+        );
+        // An odd major puts Chromium first.
+        assert!(brands(131).starts_with("\"Chromium\""));
+    }
+
+    /// The user agent, the client hints and the properties name the same
+    /// Electron and Chromium, and the native build the update server gave.
+    #[test]
+    fn the_desktop_app_is_described_one_way() {
+        let agent = desktop_user_agent();
+        assert!(
+            agent.contains(&format!("Chrome/{CHROMIUM} Electron/{ELECTRON}")),
+            "{agent}"
+        );
+        assert!(CHROMIUM.starts_with(&format!("{CHROMIUM_MAJOR}.")));
+        let hints = client_hints();
+        assert!(
+            hints[0]
+                .1
+                .contains(&format!("\"Chromium\";v=\"{CHROMIUM_MAJOR}\""))
+        );
+        let properties = desktop_properties();
+        assert_eq!(properties["browser_version"], ELECTRON);
+        assert_eq!(properties["native_build_number"], native_build_number());
     }
 
     #[test]

@@ -307,6 +307,51 @@ pub(crate) fn keep_desktop_version(version: &str) {
     }
 }
 
+/// The desktop app's native build as Discord's update server last gave it,
+/// kept beside the desktop version. It reads the disk, so the async side
+/// calls it off its threads.
+pub(crate) fn native_build_number() -> Option<u64> {
+    std::fs::read_to_string(file()?.with_file_name("discord-native-build"))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+        .filter(|&number| number > 0)
+}
+
+/// Keeps the native build for [`native_build_number`].
+pub(crate) fn keep_native_build_number(number: u64) {
+    let Some(file) = file().map(|file| file.with_file_name("discord-native-build")) else {
+        return;
+    };
+    if let Err(error) = write_bytes(&file, format!("{number}\n").as_bytes()) {
+        tracing::warn!(%error, "could not keep Discord's native build");
+    }
+}
+
+/// The id Discord's update server knows this install by, as the desktop
+/// app's updater sends it: a random UUID made once and kept beside the
+/// account cache, so each start asks as the same install. It names no
+/// account. It reads the disk, so the async side calls it off its threads.
+pub(crate) fn install_id() -> String {
+    let file = file().map(|file| file.with_file_name("discord-install-id"));
+    if let Some(kept) = file
+        .as_deref()
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .map(|kept| kept.trim().to_owned())
+        .filter(|kept| kept.len() == 36 && kept.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+    {
+        return kept;
+    }
+    let id = crate::client::random_uuid();
+    if let Some(file) = file
+        && let Err(error) = write_bytes(&file, id.as_bytes())
+    {
+        tracing::warn!(%error, "could not keep this install's id");
+    }
+    id
+}
+
 fn build_number_file() -> Option<PathBuf> {
     Some(file()?.with_file_name("discord-build-number"))
 }

@@ -221,6 +221,10 @@ BACKCORD starts from Discord as it last saw it, kept in the data directory by
   identify, as the web client does. A start with it kept connects at once
   and reads the page meanwhile, keeping what it finds for the next start;
   without it, the page is read before connecting.
+- `discord-desktop-version` and `discord-native-build` hold the desktop
+  app's version and native build as Discord's update server last named them,
+  and `discord-install-id` the random id BACKCORD asks it with, made once,
+  as the app's updater keeps its own.
 
 The files are readable only by the user and aren't encrypted. Each names its
 login by a SHA-256 hash of the token, so another linked account starts empty,
