@@ -775,6 +775,9 @@ pub struct Face<'a> {
     pub dot: Option<(Presence, u32, Point)>,
     /// Round whatever the roundness of avatars says.
     pub round: bool,
+    /// The speaking ring, top and foot colours: over the picture's edge
+    /// and under its decoration, as Discord's.
+    pub ring: Option<(iced::Color, iced::Color)>,
 }
 
 impl<'a> Face<'a> {
@@ -791,7 +794,13 @@ impl<'a> Face<'a> {
             play: false,
             dot: None,
             round: false,
+            ring: None,
         }
+    }
+
+    /// The speaking ring, over the picture's edge, under the decoration.
+    pub fn ring(self, ring: Option<(iced::Color, iced::Color)>) -> Self {
+        Self { ring, ..self }
     }
 
     /// Kept round whatever the roundness of avatars says.
@@ -1385,6 +1394,7 @@ impl<'a> crate::ctx::Ctx<'a> {
             play,
             dot,
             round,
+            ring,
         } = face;
         // Under a decoration, drawn for a round avatar, it stays round
         // whatever the roundness of avatars says.
@@ -1416,6 +1426,10 @@ impl<'a> crate::ctx::Ctx<'a> {
                 stack![self.avatar_tinted(url, name, key.unwrap_or(name), size, radius, opacity)]
             }
         };
+        if let Some((top, bottom)) = ring {
+            let ring = backcord_iced_kit::tile::Ring::new(2.0, size / 2.0, Some((top, bottom)));
+            layers = layers.push(iced::widget::container(ring).width(size).height(size));
+        }
         if let Some(decoration) = decoration {
             let side = (size * 1.2).round();
             let inset = -(side - size) / 2.0;

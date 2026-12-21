@@ -612,12 +612,13 @@ fn the_account_cards_avatar_rings_while_its_microphone_carries_voice() {
         }];
     });
     let speaking = super::drawn(&mut account_card(&app));
-    // The ring is drawn 3 px round the avatar, which is 20 px in.
+    // The ring is drawn over the avatar's edge, 2 px wide, and the avatar
+    // is 20 px in.
     let (width, _, _) = quiet;
     let scale = 2;
     let ring = |pixels: &[u8]| {
         let y = row_middle() as usize * scale;
-        let x = 17 * scale + 1;
+        let x = 21 * scale;
         let at = (y * width as usize + x) * 4;
         pixels[at..at + 4].to_vec()
     };

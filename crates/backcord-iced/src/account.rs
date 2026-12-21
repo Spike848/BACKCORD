@@ -334,6 +334,7 @@ fn account_row<'a>(ctx: crate::ctx::Ctx<'a>, docked: bool) -> Element<'a, Messag
         // Round as the ring lit while speaking, whatever avatars' corners.
         Face::new(account.avatar.as_deref(), &account.name, AVATAR)
             .round()
+            .ring(speaking_ring(ctx, account))
             .decoration(decoration, pointed)
             .dot(
                 account
@@ -684,6 +685,26 @@ fn device_pair<'a>(
     }
 }
 
+/// The speaking ring's colours while the microphone carries voice: green,
+/// or with Speaking lights in profile colours the profile's gradient or
+/// colour, as the call's ring takes them.
+fn speaking_ring(
+    ctx: crate::ctx::Ctx<'_>,
+    account: &Account,
+) -> Option<(iced::Color, iced::Color)> {
+    if !account.speaking {
+        return None;
+    }
+    let live = ctx.look.theme.live;
+    Some(
+        account
+            .caller
+            .as_ref()
+            .and_then(|(user, avatar)| crate::call::lights::colours(ctx, user, avatar.as_deref()))
+            .unwrap_or((live, live)),
+    )
+}
+
 /// The avatar in the green ring while the microphone carries voice, and,
 /// with no Discord presence to show, a dot saying whether the account
 /// syncs: the accent in the preview, green online, grey offline.
@@ -694,67 +715,25 @@ fn ring_and_dot<'a>(
 ) -> Element<'a, Message> {
     use iced::widget::{Space, pin, stack};
     let theme = ctx.look.theme;
-    // The ring first, so the presence dot on the face sits over it, as
-    // Discord's.
+    // The speaking ring's glow under the face; the ring itself is the
+    // face's, over the picture's edge and under its decoration.
     let mut layers = stack![];
-    if account.speaking {
-        let side = AVATAR + 6.0;
-        // Green, or with Speaking lights in profile colours the profile's
-        // gradient or colour, as neon, as the call's ring takes them.
-        let profile = account
-            .caller
-            .as_ref()
-            .and_then(|(user, avatar)| crate::call::lights::colours(ctx, user, avatar.as_deref()));
-        match profile {
-            Some((top, bottom)) => {
-                // Round as the avatar, whatever avatars' roundness, so it
-                // doesn't cut across its decoration; its glow on plain
-                // boxes under it, one per colour, as one box has one shadow.
-                let [upper, lower] = backcord_iced_kit::style::glows(top, bottom, side);
-                for shadow in [upper, lower] {
-                    layers = layers.push(
-                        pin(container(Space::new())
-                            .width(side)
-                            .height(side)
-                            .style(move |_| iced::widget::container::Style {
-                                border: iced::Border::default()
-                                    .rounded(backcord_iced_kit::renderer::ALWAYS_ROUND),
-                                shadow,
-                                ..Default::default()
-                            }))
-                        .x(-3.0)
-                        .y(-3.0),
-                    );
-                }
-                let ring = backcord_iced_kit::tile::Ring::new(2.0, side / 2.0, Some((top, bottom)));
-                layers = layers.push(
-                    pin(container(ring).width(side).height(side))
-                        .x(-3.0)
-                        .y(-3.0),
-                );
-            }
-            None => {
-                let ring = theme.live;
-                let glow = backcord_iced_kit::style::glow_shadow(ring, side);
-                layers = layers.push(
-                    pin(container(Space::new())
-                        .width(side)
-                        .height(side)
-                        .style(move |_| iced::widget::container::Style {
-                            // Round as the avatar, whatever avatars' roundness,
-                            // so it doesn't cut across its decoration.
-                            border: iced::Border {
-                                color: ring,
-                                width: 2.0,
-                                radius: backcord_iced_kit::renderer::ALWAYS_ROUND.into(),
-                            },
-                            shadow: glow,
-                            ..Default::default()
-                        }))
-                    .x(-3.0)
-                    .y(-3.0),
-                );
-            }
+    if let Some((top, bottom)) = speaking_ring(ctx, account) {
+        let [upper, lower] = backcord_iced_kit::style::glows(top, bottom, AVATAR);
+        let shadows = if top == bottom {
+            vec![upper]
+        } else {
+            vec![upper, lower]
+        };
+        for shadow in shadows {
+            layers = layers.push(container(Space::new()).width(AVATAR).height(AVATAR).style(
+                move |_| iced::widget::container::Style {
+                    border:
+                        iced::Border::default().rounded(backcord_iced_kit::renderer::ALWAYS_ROUND),
+                    shadow,
+                    ..Default::default()
+                },
+            ));
         }
     }
     layers = layers.push(face);
