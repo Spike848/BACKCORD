@@ -86,10 +86,9 @@ in its language, scrolling past 15; Collapse lets it go), link previews and bots
 their colour, site, author, title, description, fields, pictures,
 thumbnail and footer), stickers, a poll, a voice message, an app's
 components, and reactions. The author line has the name (in its role
-colour, else the brightest white), the server tag, a green star for an
-author who joined the server in the last week (`new_member`; not a bot, not
-one who left and came back, and not in a server itself under a week old, as
-Discord's client marks them), and, in a forum post, an "OP" tag for the
+colour, or a gradient or holographic role's colours letter by letter,
+else the brightest white), the server tag (no star for a new member: a
+mark by so many names said little), and, in a forum post, an "OP" tag for the
 post's author unless the APP tag is there; a reply's line quotes the
 author's tag a little smaller. Extra Features' Show Me Your Name, Show
 Roles in Chat and Staff Tags (each off unless turned on) add, after the
@@ -404,7 +403,10 @@ again, which hides it from then on (`layout.json`'s
   as Discord keeps trusted domains on its device, and that site's masked
   links open at once from then on. The text, and its embeds', is laid out once per message (`markdown.rs`):
 the core's blocks (headings, subtext, quotes, fenced code) apart, and in
-each the inline styles as runs, with mentions of people, roles and
+each the inline styles as runs (`__underlined__` text with its line, inline
+code on a faint ground of the text's ink, quotes behind Discord's grey bar,
+faint in the text's ink too, so they show on an embed's ground as on a
+message's), with mentions of people, roles and
 everyone on pills of their colour (a channel's and a notice's coloured text
 in its colour alone),
 links, and spoilers covered until clicked. A code block is coloured by the
@@ -432,8 +434,9 @@ their card over it, or "Loading..." until Discord answers; Escape or a
 click outside closes their card first, then the role's. An emoji in a
 message's text is a link too (a shortcode sent unexpanded, such as
 `:sob:` or Discord's own `:slight_frown:`, shows as its emoji, in an
-embed's text and fields too, and in its author, title and footer as plain
-emoji: `markdown::shortcodes`), and a click on it, or on a message's
+embed's text and fields too, and in its author and footer as plain
+emoji: `markdown::shortcodes`; an embed's title is laid out as its text
+is, bold, so its custom emoji show as pictures and its styles as styled), and a click on it, or on a message's
 sticker, opens its card 4 px under it, or above it without room (worked
 out by the core's `emoji::card`): the emoji or sticker at 48 px,
 its name and what it is, and for one of a server's this account can reach

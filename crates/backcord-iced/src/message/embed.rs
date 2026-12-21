@@ -120,9 +120,31 @@ pub(super) fn embed<'a>(
             author,
         ));
     }
-    if !embed.title.is_empty() {
-        // DeArrow: a YouTube video's title as its community wrote it.
-        let shown = backcord_core::dearrow::title(&embed.url);
+    // DeArrow: a YouTube video's title as its community wrote it.
+    let dearrowed = (!embed.title.is_empty())
+        .then(|| backcord_core::dearrow::title(&embed.url))
+        .flatten();
+    if let Some(title) = laid.title.as_ref().filter(|_| dearrowed.is_none()) {
+        // Its custom emoji as pictures, as in its description.
+        let ink = if embed.url.is_empty() {
+            theme.text
+        } else {
+            theme.link
+        };
+        let title = ctx.body_view(title, index, numbered(title), small(16.0, ink));
+        card = card.push(
+            container(if embed.url.is_empty() {
+                title
+            } else {
+                iced::widget::mouse_area(title)
+                    .interaction(iced::mouse::Interaction::Pointer)
+                    .on_press(Message::Link(embed.url.clone(), Point::ORIGIN))
+                    .into()
+            })
+            .padding(Padding::ZERO.bottom(2)),
+        );
+    } else if !embed.title.is_empty() {
+        let shown = dearrowed;
         let title = text(
             crate::markdown::shortcodes(shown.as_deref().unwrap_or(&embed.title)).into_owned(),
         )

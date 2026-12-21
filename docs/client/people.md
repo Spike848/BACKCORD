@@ -8,7 +8,8 @@ member list, the DMs, and the lists still to come build on it.
 
 - The member list (`members.rs`) shows role groups with
   their counts, the offline section, each member's decoration, nameplate,
-  name style, server tag, role icon, boosting gem, timeout clock and
+  name style, name in their role's colour (a gradient or holographic
+  role's colours run through its letters, as in the chat), server tag, role icon, boosting gem, timeout clock and
   activity line; the nameplate and the decoration play under the pointer
   or while their card is open. Over the list, a server's Activity panel
   shows the first three cards of Discord's activity feed (what each person

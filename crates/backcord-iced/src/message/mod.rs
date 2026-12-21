@@ -1404,11 +1404,6 @@ fn author_line<'a>(
         );
         line = line.push(crate::tag_card::opens(chip, tag));
     }
-    // After the server tag, as Discord's client puts it, in its green
-    // (#23a559).
-    if message.new_member {
-        line = line.push(ctx.look.glyph(Icon::StarFilled, 14, theme.live));
-    }
     // OP gives way to the APP tag, as in Discord's client.
     if let Some(platforms) = ctx.platforms(&message.sender, 14, 1.0) {
         line = line.push(platforms);

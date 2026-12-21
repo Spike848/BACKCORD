@@ -232,6 +232,18 @@ impl Application {
         vec![]
     }
 
+    /// A gradient or holographic role's other colours for a member with
+    /// `roles` in the Discord server `place` names: their highest coloured
+    /// role's second colour and, holographic, its third.
+    pub fn role_gradient(&self, place: &str, roles: &[String]) -> Option<(u32, Option<u32>)> {
+        #[cfg(feature = "discord")]
+        if let Some((server, _, _)) = self.discord_place(place) {
+            return server.server.gradient(roles);
+        }
+        let _ = (place, roles);
+        None
+    }
+
     /// Whether this account may do what `permission` names in a Discord
     /// server, by its server id, or in a channel or category of it, by its
     /// room id, as its roles and the channel's overwrites say.

@@ -93,6 +93,9 @@ impl std::ops::Deref for Laid {
 /// An embed's Markdown: its description and each field's name and value.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EmbedText {
+    /// The title laid out as Markdown, bold, as Discord's client draws it:
+    /// its custom emoji as pictures and its styles.
+    pub title: Option<Body>,
     pub description: Body,
     pub fields: Vec<(Body, Body)>,
 }
@@ -281,6 +284,7 @@ pub fn body_of(
         .embeds
         .iter()
         .map(|embed| EmbedText {
+            title: (!embed.title.is_empty()).then(|| laid(&format!("**{}**", embed.title), &[])),
             description: laid(&embed.description, &embed.description_mentions),
             fields: embed
                 .fields

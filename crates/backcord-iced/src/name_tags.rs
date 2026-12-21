@@ -139,25 +139,23 @@ pub struct AuthorTags {
 /// How this account stands with someone, as Relationship Indicators marks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bond {
-    Friend,
     /// A friend request: sent to this account, or by it.
     Incoming,
     Outgoing,
     Blocked,
 }
 
-/// Relationship Indicators' mark for `user`: none for strangers, bots and
-/// this account.
+/// Relationship Indicators' mark for `user`: none for friends (a heart by
+/// every friend's name only crowded it), strangers, bots and this account.
 pub fn bond(state: &backcord_core::application::AppState, user: &str) -> Option<Bond> {
     use backcord_core::application::Relation;
     if state.is_blocked(user) {
         return Some(Bond::Blocked);
     }
     match state.relation(user) {
-        Relation::Friend => Some(Bond::Friend),
         Relation::Incoming => Some(Bond::Incoming),
         Relation::Outgoing => Some(Bond::Outgoing),
-        Relation::Me | Relation::Bot | Relation::Stranger => None,
+        Relation::Friend | Relation::Me | Relation::Bot | Relation::Stranger => None,
     }
 }
 
@@ -166,7 +164,6 @@ pub fn bond(state: &backcord_core::application::AppState, user: &str) -> Option<
 pub fn bond_mark<'a>(look: crate::look::Look<'a>, bond: Bond, size: f32) -> Element<'a, Message> {
     let theme = look.theme;
     let (icon, ink, tip) = match bond {
-        Bond::Friend => (Icon::HeartFilled, theme.live, "Friend"),
         Bond::Incoming => (Icon::UserPlus, theme.secondary, "Sent you a friend request"),
         Bond::Outgoing => (Icon::UserPlus, theme.muted, "Friend request sent"),
         Bond::Blocked => (Icon::Ban, theme.danger, "Blocked"),

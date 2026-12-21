@@ -633,6 +633,17 @@ impl NamePicture {
         }
     }
 
+    /// [`Self::view`] at `opacity`.
+    pub fn view_faded<'a>(&self, opacity: f32) -> iced::Element<'a, crate::app::Message> {
+        crate::widgets::Pic::new(self.image.clone(), iced::Size::new(self.width, self.height))
+            .at(iced::Rectangle::new(
+                iced::Point::new(-self.margin, -self.margin),
+                self.full,
+            ))
+            .opacity(opacity)
+            .into()
+    }
+
     /// The name in its text box, its strokes and halos drawn past it.
     pub fn view<'a>(&self) -> iced::Element<'a, crate::app::Message> {
         crate::widgets::Pic::new(self.image.clone(), iced::Size::new(self.width, self.height))

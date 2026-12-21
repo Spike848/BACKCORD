@@ -859,15 +859,19 @@ impl<'a> View<'a> {
                     .filter(|presence| *presence != Presence::Offline)
                     .map(|presence| (presence, rgb(theme.sidebar), Point::new(20.0, 20.0))),
             );
+        let own_color = crate::user_colors::of(&self.cx.layout.prefs, &look.id);
         let color = faded(
-            crate::user_colors::of(&self.cx.layout.prefs, &look.id)
-                .or(look.color)
-                .map_or(theme.secondary, hex),
+            own_color.or(look.color).map_or(theme.secondary, hex),
             opacity,
         );
+        // A gradient or holographic role draws the name in its colours, as
+        // the chat does; a colour of your own for them comes first.
+        let gradient = look.gradient.filter(|_| own_color.is_none());
         let name = self.cx.person_name(
             &look.name,
-            NameInk::new(16.0, 500, color).style(look.style.as_ref()),
+            NameInk::new(16.0, 500, color)
+                .style(look.style.as_ref())
+                .gradient(gradient),
         );
         let mut name_line = row![name].spacing(4).align_y(Alignment::Center);
         if let Some(icon) = look

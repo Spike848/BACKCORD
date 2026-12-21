@@ -1355,8 +1355,14 @@ impl<'c> crate::ctx::Ctx<'c> {
             piece = piece.color(tint.color(theme));
         }
         if run.code {
+            // A faint ground of the text's own ink, as Discord's client
+            // draws inline code: seen on any ground, an embed's included,
+            // where the panel's colour vanished.
             piece = piece
-                .background(crate::mq10::glass_card(theme, theme.panel))
+                .background(Color {
+                    a: 0.12,
+                    ..theme.text
+                })
                 .border(crate::style::round(3))
                 .padding(Padding::from([0, 2]));
         }
@@ -1509,22 +1515,32 @@ impl<'c> crate::ctx::Ctx<'c> {
             };
             let shown = container(shown).padding(Padding {
                 top: part.padding,
-                left: if part.quoted { QUOTE_INSET } else { 0.0 },
+                left: if part.quoted {
+                    QUOTE_BAR + QUOTE_INSET
+                } else {
+                    0.0
+                },
                 ..Padding::ZERO
             });
             let shown: Element<'c, Message> = if part.quoted {
-                let spine = theme.reply_spine;
+                // Discord's grey bar: the text's ink, faint, so it shows on
+                // a message's ground and an embed's alike.
+                let spine = Color {
+                    a: 0.3,
+                    ..theme.text
+                };
                 let radius = Radius {
                     top_left: if part.quote_start { 2.0 } else { 0.0 },
                     top_right: if part.quote_start { 2.0 } else { 0.0 },
                     bottom_left: if part.quote_end { 2.0 } else { 0.0 },
                     bottom_right: if part.quote_end { 2.0 } else { 0.0 },
                 };
+                // Laid over the quoted text, which gives the stack its
+                // height: in a row as tall as its content a bar of Fill
+                // height had none, and never showed.
                 let bar = container(Space::new().width(QUOTE_BAR).height(Length::Fill))
                     .style(move |_| crate::style::rounded(spine, radius));
-                row![bar, shown.width(Length::Fill)]
-                    .height(Length::Shrink)
-                    .into()
+                iced::widget::stack![shown.width(Length::Fill), bar].into()
             } else {
                 shown.into()
             };

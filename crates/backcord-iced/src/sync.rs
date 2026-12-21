@@ -786,6 +786,7 @@ impl App {
                         app.staff(place, &member.id)
                             .filter(|staff| tags.marks(*staff))
                     },
+                    |member| app.role_gradient(place, &member.roles),
                 )
             }
             None => Vec::new(),

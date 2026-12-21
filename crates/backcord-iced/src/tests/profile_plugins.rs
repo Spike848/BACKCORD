@@ -125,7 +125,7 @@ fn relationship_indicators_tell_friends_requests_and_the_blocked() {
         avatar: None,
     }];
     assert_eq!(name_tags::bond(&state, "10"), None, "not oneself");
-    assert_eq!(name_tags::bond(&state, "11"), Some(Bond::Friend));
+    assert_eq!(name_tags::bond(&state, "11"), None, "a friend has no mark");
     assert_eq!(name_tags::bond(&state, "12"), Some(Bond::Incoming));
     assert_eq!(name_tags::bond(&state, "13"), Some(Bond::Outgoing));
     assert_eq!(name_tags::bond(&state, "14"), Some(Bond::Blocked));

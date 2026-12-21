@@ -2297,7 +2297,7 @@ fn an_authors_other_names_role_and_staff_mark_show_by_their_name() {
         role: Some(("Wardens".into(), Some(0x3498db))),
         staff: Some(Staff::Admin),
         new_days: None,
-        bond: Some(crate::name_tags::Bond::Friend),
+        bond: Some(crate::name_tags::Bond::Incoming),
         flag: Some("Guild lead".into()),
         pronouns: Some("they/them".into()),
         cover: None,

@@ -220,6 +220,10 @@
 // POST /_control/unlooked-reply?channel=ID&to=ID makes Bob reply to a message
 // in a channel, live and in its history without `referenced_message`, as when
 // Discord didn't look the original up, and answers with the reply's id.
+// POST /_control/welcome-embed makes the status bot post a server's welcome,
+// as such bots write them: a picture's embed, then one with a custom emoji
+// in its title and a description of code blocks, quotes with inline code,
+// underlines, bold, italics and a channel's mention, and a footer.
 // POST /_control/embeds makes Bob post an article link, whose preview arrives
 // a moment later in a MESSAGE_UPDATE as Discord's does, a YouTube link and a
 // GIF link, and a bot post a card with fields; their pictures come from
@@ -587,6 +591,9 @@ const { values: args } = parseArgs({
   options: {
     port: { type: "string", default: "18400" },
     host: { type: "string", default: "127.0.0.1" },
+    // The voice servers' UDP address, if not --host's: WSL's own address,
+    // for a Windows BACKCORD that reaches the rest through localhost.
+    "udp-host": { type: "string" },
     extra: { type: "string", default: "56" },
     servers: { type: "string", default: "1" },
     dms: { type: "string", default: "0" },
@@ -6929,8 +6936,9 @@ function spsSize(nal: Buffer): [number, number] | undefined {
   return [width * 16 - 2 * (crop[0]! + crop[1]!), (2 - frameOnly) * height * 16 - 2 * (crop[2]! + crop[3]!)];
 }
 
+const udpHost = args["udp-host"] ?? args.host;
 const udp = await Bun.udpSocket({
-  hostname: args.host,
+  hostname: udpHost,
   socket: {
     error(socketOrError, error) {
       // Bun can report an ICMP error after a viewer closes its UDP port.
@@ -7049,7 +7057,7 @@ function voiceMessage(ws: Socket, text: string) {
       } else callSessions.set(String(d.session_id), ws.data.ssrc);
       reply(2, {
         ssrc: ws.data.ssrc,
-        ip: args.host,
+        ip: udpHost,
         port: udp.port,
         modes: ["aead_aes256_gcm_rtpsize", "aead_xchacha20_poly1305_rtpsize"],
         ...(d.video
@@ -12070,6 +12078,28 @@ function postEmbeds(origin: string, channel = GENERAL) {
   dispatch("MESSAGE_CREATE", dispatched(card, origin));
 }
 
+function postWelcome(origin: string, channel: string) {
+  const card = post(channel, statusBot, "", Date.now(), {
+    embeds: (origin) => [
+      { type: "rich", color: 0x2b2d31, image: proxied(origin, "welcome", 800, 450) },
+      {
+        type: "rich",
+        color: 0x2b2d31,
+        title: `$ Welcome to /Server <:talk:${EMOJI_TALK}>`,
+        description:
+          "```\n            Look at this!\n```\n" +
+          "> `` - `` **Server**, the best **community** around, __hands down__.\n\n" +
+          "> `` - `` Our __own__ **community** has things __**never seen**__ here before. *(events, features, more…)*\n\n" +
+          "> `` - `` __Meet__ __our people__ in <#" + GENERAL + "> or in the **voice chats**!\n" +
+          "> **Enjoy** your __stay__ in **Server**!\n" +
+          "```\n            discord.gg/server\n```",
+        footer: { text: "Server $$ discord.gg/server" },
+      },
+    ],
+  });
+  dispatch("MESSAGE_CREATE", dispatched(card, origin));
+}
+
 /** A custom emoji or sticker: a ring of colour picked from its id, transparent around it. */
 function badge(id: string, size: number): Uint8Array {
   const hue = crc32(new TextEncoder().encode(id));
@@ -13613,6 +13643,10 @@ const server = Bun.serve<SocketData>({
       const message = post(channel, users.bob, "About that", Date.now(), { reply: to, unlooked: true });
       dispatch("MESSAGE_CREATE", dispatched(message, origin));
       return new Response(message.id);
+    }
+    if (req.method === "POST" && path === "/_control/welcome-embed") {
+      postWelcome(origin, url.searchParams.get("channel") ?? GENERAL);
+      return new Response("welcome posted\n");
     }
     if (req.method === "POST" && path === "/_control/embeds") {
       postEmbeds(origin, url.searchParams.get("channel") ?? GENERAL);

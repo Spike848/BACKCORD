@@ -130,7 +130,7 @@ impl Plugin {
             ),
             Self::RelationshipIndicators => (
                 "Relationship Indicators",
-                "A small mark by the author's name on messages: a heart for friends, an arrow for friend requests sent or received, and a ban sign for people you blocked.",
+                "A small mark by the author's name on messages: an arrow for friend requests sent or received, and a ban sign for people you blocked.",
             ),
             Self::UserNotes => (
                 "User Notes",

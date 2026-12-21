@@ -53,6 +53,9 @@ pub struct Elide<'a> {
     /// a search matched.
     marks: &'a [std::ops::Range<usize>],
     mark_ink: Color,
+    /// Colours the letters run through from its start to its end, as a
+    /// gradient or holographic role's name: two or more, or none.
+    stops: Vec<Color>,
 }
 
 /// One line of `content`, cut to its room: its line breaks show as spaces.
@@ -71,6 +74,7 @@ pub fn elide<'a>(content: impl Into<Cow<'a, str>>) -> Elide<'a> {
         glow_ink: None,
         marks: &[],
         mark_ink: Color::WHITE,
+        stops: Vec::new(),
     }
 }
 
@@ -131,6 +135,14 @@ impl<'a> Elide<'a> {
     pub fn marks(mut self, marks: &'a [std::ops::Range<usize>], ink: Color) -> Self {
         self.marks = marks;
         self.mark_ink = ink;
+        self
+    }
+
+    /// Its letters in colours running from the first of `stops` at its
+    /// start to the last at its end, at the text colour's opacity; fewer
+    /// than two leave it in its colour.
+    pub fn gradient(mut self, stops: Vec<Color>) -> Self {
+        self.stops = stops;
         self
     }
 
@@ -204,6 +216,16 @@ fn one_line(content: Cow<'_, str>) -> Cow<'_, str> {
     } else {
         content
     }
+}
+
+/// The colour `along` (0 to 1) the way through `stops`, two or more.
+fn along_stops(stops: &[Color], along: f32) -> Color {
+    let at = along * (stops.len() - 1) as f32;
+    let low = (at.floor() as usize).min(stops.len() - 2);
+    let share = at - low as f32;
+    let (a, b) = (stops[low], stops[low + 1]);
+    let mix = |a: f32, b: f32| a + (b - a) * share;
+    Color::from_rgba(mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b), mix(a.a, b.a))
 }
 
 /// Where to cut `content`, shaped in `whole`, so that it and an ellipsis
@@ -388,7 +410,30 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
                 clip,
             );
         }
-        renderer.fill_paragraph(&state.shown, iced::Point::new(x, y), self.color, clip);
+        if self.stops.len() < 2 {
+            renderer.fill_paragraph(&state.shown, iced::Point::new(x, y), self.color, clip);
+        } else {
+            // Each glyph in the colour where its middle falls, the text drawn
+            // again clipped across to it.
+            let width = state.width.max(1.0);
+            for run in state.shown.buffer().layout_runs() {
+                for glyph in run.glyphs {
+                    let along = ((glyph.x + glyph.w / 2.0) / width).clamp(0.0, 1.0);
+                    let ink = Color {
+                        a: self.color.a,
+                        ..along_stops(&self.stops, along)
+                    };
+                    let part = Rectangle {
+                        x: x + glyph.x,
+                        width: glyph.w,
+                        ..clip
+                    };
+                    if let Some(part) = part.intersection(&clip) {
+                        renderer.fill_paragraph(&state.shown, iced::Point::new(x, y), ink, part);
+                    }
+                }
+            }
+        }
         // Each part lit: the text drawn again in its ink, clipped across to
         // the glyphs it covers. Only what shows of a cut text counts.
         let kept = state

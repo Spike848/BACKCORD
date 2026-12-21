@@ -553,14 +553,20 @@ pub(super) fn custom_emoji(message: &Message) -> Vec<CustomEmoji> {
             }
         }
     }
-    // An embed's Markdown has custom emoji too, animated ones among them.
+    // An embed's Markdown has custom emoji too, animated ones among them,
+    // and so does its title.
     for embed in &message.embeds {
-        let texts = embed.description.iter().map(String::as_str).chain(
-            embed
-                .fields
-                .iter()
-                .flat_map(|field| [field.name.as_str(), field.value.as_str()]),
-        );
+        let texts = embed
+            .title
+            .iter()
+            .chain(&embed.description)
+            .map(String::as_str)
+            .chain(
+                embed
+                    .fields
+                    .iter()
+                    .flat_map(|field| [field.name.as_str(), field.value.as_str()]),
+            );
         for text in texts {
             for emoji in emoji_in(text) {
                 if !found.iter().any(|known| known.id == emoji.id) {
@@ -1125,7 +1131,12 @@ pub(super) fn chat_embed(
         provider: text(&embed.provider),
         author: text(&embed.author),
         author_icon: embed.author_icon.clone(),
-        title: text(&embed.title),
+        // Its custom emoji as the description's are, for the window to draw.
+        title: embed
+            .title
+            .as_deref()
+            .map(|title| rendered(discord, server, title).0)
+            .unwrap_or_default(),
         url: text(&embed.url),
         description,
         description_mentions,

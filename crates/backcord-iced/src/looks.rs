@@ -54,6 +54,9 @@ pub struct MemberLook {
     pub style: Option<NameLook>,
     /// The name's colour, from their highest coloured role.
     pub color: Option<u32>,
+    /// That role's gradient's second colour and a holographic one's third,
+    /// which draw the name in its colours.
+    pub gradient: Option<(u32, Option<u32>)>,
     pub role_icon: Option<Arc<str>>,
     /// The server tag's letters and its badge's address.
     pub tag: Option<(Arc<str>, Option<Arc<str>>)>,
@@ -171,7 +174,8 @@ impl LooksMadeWith {
 /// `before` (the members and lines shown, made with the same
 /// [`LooksMadeWith`]) whose member is as it was is kept: under presence
 /// churn most of a list stays. `staff` is Staff Tags' mark for a member
-/// besides the owner's crown, asked only of looks made anew.
+/// besides the owner's crown, asked only of looks made anew; `gradient`
+/// their role's other colours, when it's a gradient or holographic one.
 pub fn member_lines(
     state: &AppState,
     members: &[ChatMember],
@@ -179,6 +183,7 @@ pub fn member_lines(
     dark: bool,
     before: Option<(&[ChatMember], &[MemberLine])>,
     staff: impl Fn(&ChatMember) -> Option<backcord_core::application::Staff>,
+    gradient: impl Fn(&ChatMember) -> Option<(u32, Option<u32>)>,
 ) -> Vec<MemberLine> {
     let cosmetics = state.cosmetics;
     let in_server = in_server(state.selected.as_deref());
@@ -287,6 +292,7 @@ pub fn member_lines(
                 dark,
             ),
             color: member.color,
+            gradient: member.color.and_then(|_| gradient(member)),
             role_icon: member.role_icon.clone(),
             tag: cosmetics
                 .tag(member.tag.as_ref())
@@ -810,7 +816,15 @@ mod tests {
             member("bob", Role::Member, None),
             member("cat", Role::Member, None),
         ];
-        let lines = member_lines(&state, &by_role, Some("ann"), true, None, |_| None);
+        let lines = member_lines(
+            &state,
+            &by_role,
+            Some("ann"),
+            true,
+            None,
+            |_| None,
+            |_| None,
+        );
         assert_eq!(headings(&lines), ["ADMINS — 1", "MEMBERS — 2"]);
         assert_eq!(lines.len(), 5, "two headings and three rows");
         let owner: Vec<bool> = lines
@@ -827,7 +841,7 @@ mod tests {
             member("bob", Role::Member, Some("Online — 2")),
             member("cat", Role::Member, Some("Offline — 1")),
         ];
-        let lines = member_lines(&state, &grouped, None, true, None, |_| None);
+        let lines = member_lines(&state, &grouped, None, true, None, |_| None, |_| None);
         assert_eq!(headings(&lines), ["Online — 2", "Offline — 1"]);
     }
 
@@ -840,7 +854,7 @@ mod tests {
         let mut over = member("bob", Role::Member, None);
         over.timed_out_until = Some(now - 60_000);
         over.boosting_since = Some(1_700_000_000_000);
-        let lines = member_lines(&state, &[timed, over], None, true, None, |_| None);
+        let lines = member_lines(&state, &[timed, over], None, true, None, |_| None, |_| None);
         let looks: Vec<_> = lines
             .iter()
             .filter_map(|line| match line {
@@ -870,7 +884,7 @@ mod tests {
             member("bob", Role::Member, None),
             member("cat", Role::Member, None),
         ];
-        let lines = member_lines(&state, &before, None, true, None, |_| None);
+        let lines = member_lines(&state, &before, None, true, None, |_| None, |_| None);
         // Bob went idle, Dan came before Cat.
         let mut idle = member("bob", Role::Member, None);
         idle.presence = Some(Presence::Idle);
@@ -880,9 +894,15 @@ mod tests {
             member("dan", Role::Member, None),
             member("cat", Role::Member, None),
         ];
-        let new = member_lines(&state, &after, None, true, Some((&before, &lines)), |_| {
-            None
-        });
+        let new = member_lines(
+            &state,
+            &after,
+            None,
+            true,
+            Some((&before, &lines)),
+            |_| None,
+            |_| None,
+        );
         let look = |lines: &[MemberLine], id: &str| match lines
             .iter()
             .find(|line| matches!(line, MemberLine::Member(look) if look.id == id))
@@ -906,7 +926,7 @@ mod tests {
         assert_eq!(headings(&new), ["MEMBERS — 4"]);
         assert_eq!(
             new,
-            member_lines(&state, &after, None, true, None, |_| None),
+            member_lines(&state, &after, None, true, None, |_| None, |_| None),
             "as made anew"
         );
     }

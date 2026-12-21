@@ -111,6 +111,9 @@ pub struct NameInk<'a> {
     pub weight: u16,
     pub color: Color,
     pub style: Option<&'a NameLook>,
+    /// A gradient or holographic role's colours, from `color`'s: its second
+    /// and a holographic one's third.
+    pub gradient: Option<(u32, Option<u32>)>,
 }
 
 impl NameInk<'_> {
@@ -120,6 +123,7 @@ impl NameInk<'_> {
             weight,
             color,
             style: None,
+            gradient: None,
         }
     }
 }
@@ -127,6 +131,13 @@ impl NameInk<'_> {
 impl<'a> NameInk<'a> {
     pub fn style(mut self, style: Option<&'a NameLook>) -> Self {
         self.style = style;
+        self
+    }
+
+    /// The name from its colour through a role's gradient: its second
+    /// colour and a holographic one's third.
+    pub fn gradient(mut self, gradient: Option<(u32, Option<u32>)>) -> Self {
+        self.gradient = gradient;
         self
     }
 }
@@ -230,17 +241,37 @@ impl<'a> crate::ctx::Ctx<'a> {
     /// A name on one line, in its style's font and, outside a server, its
     /// style's first colour, as the lists draw a styled name.
     pub fn person_name(self, name: &'a str, ink: NameInk<'a>) -> Element<'a, Message> {
+        // A style beyond one flat colour (a gradient, a stroke, neon and
+        // the like) painted whole, as on the profile's card.
+        if let Some(style) = ink.style.filter(|style| {
+            !style.colors.is_empty() && (style.effect != 1 || style.colors.len() > 1)
+        }) {
+            return styled_picture(style, name, ink.size, ink.weight, ink.color.a);
+        }
         let color = match ink.style {
             Some(style) if !style.colors.is_empty() => {
                 crate::style::hex(style.main).scale_alpha(ink.color.a)
             }
             _ => ink.color,
         };
-        crate::elide::elide(shown_name(name, ink.style.and_then(NameLook::font)))
+        let mut line = crate::elide::elide(shown_name(name, ink.style.and_then(NameLook::font)))
             .size(ink.size)
-            .font(style_font(ink.style.and_then(NameLook::font), ink.weight))
-            .color(color)
-            .into()
+            .font(style_font(ink.style.and_then(NameLook::font), ink.weight));
+        // A style's own colours come before a role's gradient.
+        if let Some((second, third)) = ink
+            .gradient
+            .filter(|_| ink.style.is_none_or(|style| style.colors.is_empty()))
+        {
+            let first = Color {
+                a: 1.0,
+                ..ink.color
+            };
+            let stops = std::iter::once(first)
+                .chain([second].into_iter().chain(third).map(crate::style::hex))
+                .collect();
+            line = line.gradient(stops);
+        }
+        line.color(color).into()
     }
 
     /// The voice channel someone is in: a speaker in the live green and the
@@ -292,4 +323,40 @@ impl<'a> crate::ctx::Ctx<'a> {
         .align_y(Alignment::Center)
         .into()
     }
+}
+
+/// `name` painted in `style` at `size`, at `opacity`: each painted once
+/// and kept, as a list draws the same names every frame.
+fn styled_picture<'a>(
+    style: &crate::looks::NameLook,
+    name: &str,
+    size: f32,
+    weight: u16,
+    opacity: f32,
+) -> Element<'a, Message> {
+    use std::{cell::RefCell, collections::HashMap};
+    thread_local! {
+        static KEPT: RefCell<HashMap<String, crate::paint::NamePicture>> =
+            RefCell::new(HashMap::new());
+    }
+    let version = iced::advanced::graphics::text::font_system()
+        .read()
+        .expect("font system")
+        .version();
+    let key = format!("{name}\u{0}{size}\u{0}{weight}\u{0}{version:?}\u{0}{style:?}");
+    KEPT.with(|kept| {
+        let mut kept = kept.borrow_mut();
+        if !kept.contains_key(&key) {
+            // A few hundred names at most: forget them all past that.
+            if kept.len() >= 512 {
+                kept.clear();
+            }
+            let picture = crate::paint::NamePicture::new(style, name, size, weight);
+            kept.insert(key.clone(), picture);
+        }
+        let picture = &kept[&key];
+        iced::widget::container(picture.view_faded(opacity))
+            .clip(true)
+            .into()
+    })
 }

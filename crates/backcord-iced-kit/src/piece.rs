@@ -613,8 +613,8 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
             }
         }
         // Inline code's and spoilers' grounds, struck text's line, and the
-        // line under the link the pointer is on, as iced's rich text draws
-        // them.
+        // line under underlined text (Discord's `__text__`) and under the
+        // link the pointer is on, as iced's rich text draws them.
         let hovered = cursor
             .position_in(bounds)
             .and_then(|at| state.paragraph.hit_span(at))
@@ -628,7 +628,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
         let translation = bounds.position() - Point::ORIGIN;
         for (index, span) in self.spans.iter().enumerate() {
             let under = hovered == Some(index);
-            if span.highlight.is_none() && !span.strikethrough && !under {
+            if span.highlight.is_none() && !span.strikethrough && !span.underline && !under {
                 continue;
             }
             // Only what shows of the paragraph: one that doesn't wrap runs
@@ -676,7 +676,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
                         color,
                     );
                 };
-                if under {
+                if under || span.underline {
                     line(baseline - size * 0.08);
                 }
                 if span.strikethrough {
