@@ -153,6 +153,11 @@ fn ctrl_i_opens_the_inbox_ctrl_p_the_pins_and_ctrl_u_folds_the_members() {
     let letter = |c: &str| Key::Character(c.into());
     press(&mut app, letter("i"), Modifiers::CTRL);
     assert!(app.inbox.is_some());
+    app.shell.own_title_bar = false;
+    assert!(
+        crate::window_bar::inbox_view(&app).is_some(),
+        "it shows under the desktop's own title bar too"
+    );
     press(&mut app, letter("i"), Modifiers::CTRL);
     assert!(app.inbox.is_none());
     // The preview's rooms have no pins of their own: as a Discord

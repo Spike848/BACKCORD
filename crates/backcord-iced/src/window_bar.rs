@@ -345,8 +345,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.sync()
         }
         Event::AskMarkAllRead => {
-            if let Some(inbox) = &mut app.inbox {
-                inbox.asking_read = true;
+            // The question shows in the inbox, which the command palette
+            // asks from while it's closed.
+            let opens = app.inbox.is_none();
+            app.inbox.get_or_insert_default().asking_read = true;
+            if opens {
+                inbox_sync(app);
+                load_inbox(app);
+                return app.sync();
             }
             Task::none()
         }
@@ -1238,7 +1244,7 @@ fn inbox_tool<'a>(app: &'a App, icon: Icon, label: &'a str, event: Event) -> Ele
 /// messages, a check that marks it read, a click going there.
 pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
     let inbox = app.inbox.as_ref()?;
-    if bar_height(app) == 0.0 || !crate::signin::workspace(app) {
+    if full_screen(app) || !crate::signin::workspace(app) {
         return None;
     }
     let theme = &app.theme;
@@ -1471,7 +1477,9 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
         .style(move |_| crate::style::panel(raised, line, 8.0));
     let at = Point::new(
         (app.window.width - INBOX_WIDTH - 8.0).max(0.0),
-        HEIGHT + 4.0,
+        // At the window's top under the desktop's own title bar, where
+        // Ctrl+I opens it.
+        bar_height(app) + 4.0,
     );
     let mut layers = stack![
         controls::outside(Message::Bar(Event::CloseInbox), false),

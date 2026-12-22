@@ -244,6 +244,25 @@ mod tests {
         let left = rms(&hiss[hiss.len() - 4_800..]) / rms(&input);
         assert!(20.0 * left.log10() < -25.0, "{left}");
     }
+
+    #[test]
+    fn the_expander_turns_the_voice_down_and_up_gradually() {
+        let mut expander = Expander::default();
+        // Hiss at -50 dBFS, 20 dB under the expander's level.
+        let mut steepest = 0f32;
+        for _ in 0..24_000 {
+            let before = expander.gain;
+            expander.process(&mut [104, 104], -30.0);
+            steepest = steepest.max(before - expander.gain);
+        }
+        assert!(steepest < 0.01, "no step down: {steepest}");
+        assert!((expander.gain - 0.1).abs() < 0.01, "{}", expander.gain);
+        // Then a voice: up over about 1 ms, not at once.
+        expander.process(&mut [3_277; 10], -30.0);
+        assert!(expander.gain < 0.5, "{}", expander.gain);
+        expander.process(&mut [3_277; 960], -30.0);
+        assert!(expander.gain > 0.99, "{}", expander.gain);
+    }
 }
 
 /// How much more it turns it down per dB under that (1:3); the most
@@ -300,7 +319,7 @@ impl Expander {
             self.level = if peak > self.level {
                 peak
             } else {
-                peak + fall * (self.level - peak)
+                self.level - fall * (self.level - peak)
             };
             let db = 20.0 * self.level.max(1.0e-6).log10();
             let under = start - db;
@@ -315,11 +334,11 @@ impl Expander {
             let target = 10f32.powf(-(under * EXPANDER_SLOPE).min(EXPANDER_RANGE) / 20.0);
             if target >= self.gain {
                 self.hold = (EXPANDER_HOLD * SAMPLE_RATE) as u32;
-                self.gain = target + up * (self.gain - target);
+                self.gain += (target - self.gain) * up;
             } else if self.hold > 0 {
                 self.hold -= 1;
             } else {
-                self.gain = target + down * (self.gain - target);
+                self.gain += (target - self.gain) * down;
             }
             for sample in pair.iter_mut() {
                 *sample = (f32::from(*sample) * self.gain).round() as i16;

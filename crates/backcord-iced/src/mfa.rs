@@ -299,6 +299,15 @@ pub fn view<'a>(mfa: &'a Mfa, cx: Ctx<'a>) -> Option<Element<'a, Message>> {
             .push(crate::form::error(theme, backcord_iced_kit::i18n::t(error)).width(Length::Fill));
     }
     let open = !prompt.busy;
+    // On its own line: beside the other buttons it leaves Confirm no room.
+    if !listing && prompt.method == Some(MfaMethod::Sms) && prompt.phone.is_some() {
+        body = body.push(action(
+            theme,
+            backcord_iced_kit::i18n::tr("Resend Code"),
+            Kind::Ghost,
+            open.then_some(Message::Mfa(Event::Resend)),
+        ));
+    }
     let mut buttons = row![].spacing(8).align_y(Alignment::Center);
     if !listing && choices.len() > 1 {
         buttons = buttons.push(action(
@@ -306,14 +315,6 @@ pub fn view<'a>(mfa: &'a Mfa, cx: Ctx<'a>) -> Option<Element<'a, Message>> {
             backcord_iced_kit::i18n::tr("Verify with something else"),
             Kind::Ghost,
             open.then_some(Message::Mfa(Event::Choose(None))),
-        ));
-    }
-    if !listing && prompt.method == Some(MfaMethod::Sms) && prompt.phone.is_some() {
-        buttons = buttons.push(action(
-            theme,
-            backcord_iced_kit::i18n::tr("Resend Code"),
-            Kind::Ghost,
-            open.then_some(Message::Mfa(Event::Resend)),
         ));
     }
     buttons = buttons.push(Space::new().width(Length::Fill));

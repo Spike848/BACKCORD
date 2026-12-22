@@ -415,22 +415,26 @@ pub fn conversions(body: &str) -> Vec<(String, String)> {
             at += 1;
             continue;
         }
-        let begin = if at > 0 && chars[at - 1] == '-' {
-            at - 1
-        } else {
-            at
-        };
+        // A dash after a number or a word is a range's, as in 5-10 km.
+        let minus = at > 0 && chars[at - 1] == '-' && (at == 1 || !chars[at - 2].is_alphanumeric());
+        let begin = if minus { at - 1 } else { at };
         let mut end = at;
         while end < chars.len()
             && (chars[end].is_ascii_digit() || chars[end] == '.' || chars[end] == ',')
         {
             end += 1;
         }
-        let number: String = chars[begin..end]
-            .iter()
-            .filter(|c| **c != ',')
-            .collect::<String>();
-        let number = number.trim_end_matches('.');
+        let written: String = chars[begin..end].iter().collect();
+        let written = written.trim_end_matches(['.', ',']);
+        // A comma before anything but three digits is a decimal one: 3,5 km.
+        let number = match written.split_once(',') {
+            Some((_, after))
+                if after.len() != 3 && !after.contains(',') && !written.contains('.') =>
+            {
+                written.replace(',', ".")
+            }
+            _ => written.replace(',', ""),
+        };
         let mut unit_at = end;
         while unit_at < chars.len() && chars[unit_at] == ' ' {
             unit_at += 1;
@@ -590,6 +594,11 @@ mod tests {
             ]
         );
         assert!(conversions("version 2 is out").is_empty());
+        let one = |body: &str| conversions(body).remove(0).1;
+        assert_eq!(one("5-10 km away"), "6.21 mi", "a range, not a minus");
+        assert_eq!(one("it's -10°C"), "14 °F");
+        assert_eq!(one("3,5 km"), "2.17 mi", "a decimal comma");
+        assert_eq!(one("1,500 km"), "932.06 mi");
     }
 
     #[test]

@@ -766,7 +766,9 @@ impl<'a> crate::ctx::Ctx<'a> {
         match (row.checked_sub(ASIDE), self.lanes.aside) {
             (Some(index), Some(aside)) => (
                 LanePlace {
-                    left: self.look.window.width - aside.width,
+                    left: self.look.window.width
+                        - crate::free_layout::right_width(self.layout)
+                        - aside.width,
                     width: aside.width,
                     top: crate::header::HEIGHT + 1.0 + crate::thread::HEAD + 1.0,
                 },

@@ -164,6 +164,9 @@ pub fn command(
     let Some(command) = super::delete_all::command(command, discord, events) else {
         return;
     };
+    let Some(command) = super::wipe_dms::command(command, discord, events) else {
+        return;
+    };
     let Some(command) = super::paced::command(command, discord, done, events) else {
         return;
     };

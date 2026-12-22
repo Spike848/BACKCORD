@@ -620,6 +620,7 @@ impl Settings {
                 prefs.avatar_neon_colour = None;
                 prefs.neon_icons_mono = None;
                 prefs.neon_icons_colour = None;
+                self.neon_hex = None;
                 backcord_iced_kit::style::set_glow(
                     look.neon_glow
                         .unwrap_or(backcord_iced_kit::style::DEFAULT_GLOW),
@@ -2026,7 +2027,12 @@ impl<'a> Page<'a> {
     fn glass_controls(self) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let prefs = &self.cx.layout.prefs;
-        let value = u32::from(crate::mq10::glass_opacity(prefs));
+        // As it's typed, which may be under the least it draws at.
+        let value = u32::from(
+            prefs
+                .glass_opacity
+                .unwrap_or_else(|| crate::mq10::glass_opacity(prefs)),
+        );
         let blur = u32::from(crate::mq10::glass_blur(prefs));
         let blur_pref = |value, done| {
             Message::Settings(SettingsEvent::Pref(super::pages::Pref::GlassBlur(
@@ -2161,6 +2167,9 @@ impl<'a> Page<'a> {
             crate::controls::slider(label, value, most, move |value| pref(make(value, false)))
                 .on_release(pref(make(value, true)))
                 .typed(move |value| pref(make(value, true)))
+                // Few pixels go one by one: by five, the border's four had
+                // only its ends.
+                .step(if most < 100 { 1 } else { 5 })
                 // The pill's corners and border are in pixels.
                 .unit(if most < 100 { "px" } else { "%" })
                 .view(theme)

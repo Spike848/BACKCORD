@@ -611,9 +611,8 @@ fn style_choices<'a>(ctx: crate::ctx::Ctx<'a>, window: &'a Window) -> Element<'a
             window.font == font,
             message(Event::Font(font)),
         );
-        tooltip(tile, controls::tip(theme, label), tooltip::Position::Top)
-            .gap(6)
-            .into()
+        let tip = controls::tip(theme, backcord_iced_kit::i18n::tr(label));
+        tooltip(tile, tip, tooltip::Position::Top).gap(6).into()
     });
     let effects = EFFECTS.map(|(effect, label)| {
         let name = style_name(
@@ -622,7 +621,7 @@ fn style_choices<'a>(ctx: crate::ctx::Ctx<'a>, window: &'a Window) -> Element<'a
             11,
             effect,
             presets(effect)[0],
-            label,
+            backcord_iced_kit::i18n::tr(label),
             (TILE_NAME, DEFAULT_WEIGHT),
         );
         style_tile(
@@ -732,28 +731,34 @@ fn colour_choices<'a>(ctx: crate::ctx::Ctx<'a>, window: &'a Window) -> Element<'
     } else {
         let open = window.picker == Some(Picker::Own);
         let (raised, hover) = (theme.raised, theme.hover);
+        let own = button(
+            ctx.look
+                .glyph(Icon::Eyedropper, 16, theme.text)
+                .boxed(SWATCH as u32),
+        )
+        .padding(0)
+        .width(SWATCH)
+        .height(SWATCH)
+        .on_press(message(Event::Own))
+        .style(move |_, status| button::Style {
+            background: Some(
+                if open || lights(status) {
+                    hover
+                } else {
+                    raised
+                }
+                .into(),
+            ),
+            border: crate::style::round(12),
+            ..Default::default()
+        });
         line = line.push(
-            button(
-                ctx.look
-                    .glyph(Icon::Eyedropper, 16, theme.text)
-                    .boxed(SWATCH as u32),
+            tooltip(
+                own,
+                controls::tip(theme, backcord_iced_kit::i18n::tr("Choose a colour")),
+                tooltip::Position::Top,
             )
-            .padding(0)
-            .width(SWATCH)
-            .height(SWATCH)
-            .on_press(message(Event::Own))
-            .style(move |_, status| button::Style {
-                background: Some(
-                    if open || lights(status) {
-                        hover
-                    } else {
-                        raised
-                    }
-                    .into(),
-                ),
-                border: crate::style::round(12),
-                ..Default::default()
-            }),
+            .gap(6),
         );
     }
     let ink = theme.text;
@@ -887,8 +892,7 @@ fn style_previews<'a>(
             40.0 + 80.0 * 0.31 - size / 2.0,
         ));
     }
-    let handle_ink = if inks.themed { inks.ink } else { Color::WHITE };
-    let mut handle = row![text(profile.handle.as_str()).size(14).color(handle_ink)]
+    let mut handle = row![text(profile.handle.as_str()).size(14).color(inks.ink)]
         .spacing(6)
         .height(26)
         .align_y(Alignment::Center);
@@ -940,8 +944,15 @@ fn style_previews<'a>(
             72.0,
             20.0
         ),
-        placed(text(SAMPLE).size(16).color(sample_ink), 72.0, 46.0),
+        placed(
+            text(backcord_iced_kit::i18n::tr(SAMPLE))
+                .size(16)
+                .color(sample_ink),
+            72.0,
+            46.0
+        ),
     ])
+    .clip(true)
     .style(move |_| container::Style {
         border: crate::style::edge(sample_edge, 12.0),
         shadow: card_shadow(18.0, 0.33, 6.0),
@@ -961,6 +972,7 @@ fn style_previews<'a>(
             14.0
         ),
     ])
+    .clip(true)
     .style(move |_| container::Style {
         border: crate::style::edge(sample_edge, 10.0),
         shadow: card_shadow(14.0, 0.33, 4.0),
@@ -1015,29 +1027,40 @@ fn light_choice<'a>(ctx: crate::ctx::Ctx<'a>, light: bool) -> Element<'a, Messag
         } else {
             faded(Color::WHITE, 0.65)
         };
+        let label = if mode {
+            backcord_iced_kit::i18n::tr("Light theme")
+        } else {
+            backcord_iced_kit::i18n::tr("Dark theme")
+        };
+        let face = button(ctx.look.glyph(icon, 16, ink).boxed(32))
+            .padding(0)
+            .width(32)
+            .height(32)
+            .on_press(message(Event::Light(mode)))
+            .style(move |_, status| button::Style {
+                background: Some(
+                    faded(
+                        Color::WHITE,
+                        if chosen {
+                            0.15
+                        } else if lights(status) {
+                            0.08
+                        } else {
+                            0.0
+                        },
+                    )
+                    .into(),
+                ),
+                border: crate::style::round(9),
+                ..Default::default()
+            });
         choice = choice.push(
-            button(ctx.look.glyph(icon, 16, ink).boxed(32))
-                .padding(0)
-                .width(32)
-                .height(32)
-                .on_press(message(Event::Light(mode)))
-                .style(move |_, status| button::Style {
-                    background: Some(
-                        faded(
-                            Color::WHITE,
-                            if chosen {
-                                0.15
-                            } else if lights(status) {
-                                0.08
-                            } else {
-                                0.0
-                            },
-                        )
-                        .into(),
-                    ),
-                    border: crate::style::round(9),
-                    ..Default::default()
-                }),
+            tooltip(
+                face,
+                controls::tip(ctx.look.theme, label),
+                tooltip::Position::Top,
+            )
+            .gap(6),
         );
     }
     container(choice)

@@ -469,6 +469,8 @@ pub(crate) async fn call(
         "Voice",
         &[("channel_id", channel.to_owned())],
     );
+    // A SoundPad sound played outside a call isn't for this one.
+    backcord_discord::soundpad::stop();
     let (ended, mut endings) = mpsc::unbounded_channel();
     let hearing = Arc::new(Hearing::new(ended));
     // From before joining, so that a move while connecting is heard.
@@ -1717,6 +1719,8 @@ on_server.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone_from(&se
     drop(cameras);
     hearing.set_output(None);
     call.leave();
+    // What's left of a SoundPad sound would play into the next call.
+    backcord_discord::soundpad::stop();
     discord.leave(guild);
     result
 }

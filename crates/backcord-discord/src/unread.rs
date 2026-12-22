@@ -5,7 +5,10 @@
 
 #[cfg(not(test))]
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use serde_json::Value;
 
@@ -92,6 +95,10 @@ pub struct Unreads {
     /// ([`crate::notify_rules`]).
     #[serde(skip)]
     pinged: HashMap<String, u64>,
+    /// The channels with a read state that Discord marks as a server's or a
+    /// thread, so no DM; none until Discord sent every read state, as with a
+    /// cache from before they were kept.
+    in_servers: Option<HashSet<u64>>,
     /// Unread Count Badge's counts, by channel, while it's on; never kept.
     #[serde(skip)]
     counts: HashMap<String, Count>,
@@ -127,6 +134,7 @@ impl Unreads {
         let mut unreads = kept.unwrap_or_default();
         if ready["read_state"]["partial"] != true {
             unreads.reads.clear();
+            unreads.in_servers = Some(HashSet::new());
         }
         if ready["user_guild_settings"]["partial"] != true {
             unreads.settings.clear();
@@ -143,6 +151,13 @@ impl Unreads {
                 continue;
             }
             if let Some(channel) = read["id"].as_str() {
+                // IS_GUILD_CHANNEL and IS_THREAD.
+                if read["flags"].as_u64().unwrap_or_default() & 3 != 0
+                    && let Ok(id) = channel.parse()
+                    && let Some(in_servers) = &mut unreads.in_servers
+                {
+                    in_servers.insert(id);
+                }
                 unreads.reads.insert(
                     channel.to_owned(),
                     Read {
@@ -551,6 +566,33 @@ impl Unreads {
         self.read_state(guild, channel).last
     }
 
+    /// The channels with a read state that `known` doesn't hold and that
+    /// aren't marked as a server's, the last read first: closed DMs, among
+    /// channels gone or left.
+    pub fn unlisted(&self, known: impl Fn(&str) -> bool) -> Vec<String> {
+        let mut found: Vec<_> = self
+            .reads
+            .iter()
+            .filter(|(channel, _)| {
+                !known(channel)
+                    && channel.parse().is_ok_and(|id: u64| {
+                        !self
+                            .in_servers
+                            .as_ref()
+                            .is_some_and(|in_servers| in_servers.contains(&id))
+                    })
+            })
+            .map(|(channel, read)| (std::cmp::Reverse(read.last), channel.clone()))
+            .collect();
+        found.sort_unstable();
+        found.into_iter().map(|(_, channel)| channel).collect()
+    }
+
+    /// Whether it knows which read states are a server's channels'.
+    pub fn knows_servers(&self) -> bool {
+        self.in_servers.is_some()
+    }
+
     /// Whether this account has a read state of its own in a channel: it
     /// opened it, or for a thread, joined it.
     pub fn opened(&self, channel: &str) -> bool {
@@ -759,6 +801,21 @@ mod tests {
             let quiet = json!({"type": kind, "author": {"id": "3", "bot": true}});
             assert!(!notifies(&message(Some("20"), "21", quiet), None));
         }
+    }
+
+    #[test]
+    fn unlisted_channels_are_those_not_known_nor_a_servers() {
+        let read = |id: &str, last: &str, flags: u64| json!({"id": id, "last_message_id": last, "mention_count": 0, "flags": flags});
+        let unreads = Unreads::from_ready(&json!({
+            "read_state": {"entries": [
+                read("40", "500", 0),
+                read("41", "600", 0),
+                read("42", "700", 1),
+                read("43", "800", 2),
+                read("44", "900", 4),
+            ], "partial": false, "version": 1},
+        }));
+        assert_eq!(unreads.unlisted(|channel| channel == "40"), ["44", "41"]);
     }
 
     #[test]

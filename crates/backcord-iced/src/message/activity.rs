@@ -37,11 +37,7 @@ pub(super) fn activity_card<'a>(
     instance: &'a str,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
-    let room = ctx
-        .state
-        .selected
-        .as_deref()
-        .and_then(|open| ctx.state.rooms.iter().find(|room| room.id == open));
+    let room = ctx.state.selected_room();
     let running = room.and_then(|room| {
         room.voice_activities
             .iter()

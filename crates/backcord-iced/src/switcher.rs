@@ -1124,7 +1124,7 @@ impl<'a> View<'a> {
         if person.discord {
             let (accent, raised) = (theme.accent, theme.raised);
             face = face.push(placed(
-                container(self.cx.look.glyph(Icon::Discord, 9, iced::Color::WHITE))
+                container(self.cx.look.glyph(Icon::Discord, 9, theme.on_accent))
                     .center(14)
                     .style(move |_| container::Style {
                         border: Border {

@@ -13,7 +13,8 @@ the right the section's title and the close button over its page, a
 column at most 696 px wide that starts at its top for each section. The
 account card's gear opens it on the section it last showed (Account Info at
 first), a device menu's Voice Settings on Voice & Video. Edit Profile
-closes it under the profile editor. Escape closes an open dropdown, then stops recording a
+closes it under the profile editor. Escape closes an open dropdown, then a dialog over
+the page (not while Discord answers it), then stops recording a
 key, then Settings; so does a click outside or the close button.
 
 It's a screen on the contract in [Screens](structure.md#screens): its
@@ -543,7 +544,9 @@ Local Blur and Auto Stream Proof on:
   (`auto_unmute`, off by default) and Follow (`follow_voice`): see
   [voice](../discord/voice.md#anti-disconnect-and-follow). Anti Nickname
   Change (`keep_nickname`, off by default): see
-  [people](../discord/people.md#anti-nickname-change). Anti Group Call
+  [people](../discord/people.md#anti-nickname-change). Mark user
+  (`mark_users`, on by default): see
+  [people](../discord/people.md#mark-user). Anti Group Call
   (`anti_group_call`, off by default): see [DM calls](../discord/voice.md#dm-calls).
   Room mode (`room_mode`, off by default) adds a button to the call's
   controls: its popup (`call::popups::room`) is a square with this account
@@ -799,7 +802,8 @@ Local Blur and Auto Stream Proof on:
   lists MP3, Ogg and WAV files, each with Play and a bin, and Add Sounds and
   Stop. Play decodes up to two minutes, mixes it into what the microphone
   sends (`backcord-discord/src/soundpad.rs`, 20 ms a frame, not while
-  muted) and plays it here at half volume.
+  muted) and plays it here at half volume. What's left stops with the
+  call, and nothing played outside a call goes into the next one.
 - Status Cycler (`status_cycler`, `status_cycler_statuses`, up to 20,
   `status_cycler_minutes`): every 1, 2, 5 (by default), 10 or 30 minutes the
   custom status becomes the next one listed (`Action::CycleStatus`), round

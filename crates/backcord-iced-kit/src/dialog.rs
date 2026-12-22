@@ -6,7 +6,7 @@
 use crate::widgets::scroll_view;
 use iced::{
     Alignment, Element, Length,
-    widget::{Space, column, container, opaque, row, stack, text},
+    widget::{column, container, opaque, row, stack, text},
 };
 
 use crate::{controls::outside, fonts::BOLD, style::card_shadow, theme::Theme};
@@ -91,17 +91,18 @@ impl<'a> crate::look::Look<'a> {
     }
 }
 
-/// A dialog's buttons, at its end, a little below the rest.
+/// A dialog's buttons, at its end, a little below the rest; one under the
+/// other where they don't fit side by side.
 pub fn buttons<'a, M: Clone + 'a>(
     parts: impl IntoIterator<Item = Element<'a, M>>,
 ) -> Element<'a, M> {
-    let mut line = row![Space::new().width(Length::Fill)]
+    let line = row(parts)
         .spacing(8)
-        .align_y(Alignment::Center);
-    for part in parts {
-        line = line.push(part);
-    }
+        .align_y(Alignment::Center)
+        .wrap()
+        .align_x(Alignment::End);
     container(line)
+        .align_right(Length::Fill)
         .padding(iced::Padding {
             top: 4.0,
             ..iced::Padding::ZERO

@@ -670,7 +670,7 @@ impl Application {
     /// reply, which the message sent doesn't let go of either. With
     /// `unopened`, the room isn't on screen and its composer isn't asked
     /// whether it can send.
-    fn send_beside_composer(
+    pub(super) fn send_beside_composer(
         &mut self,
         room: String,
         text: String,
@@ -683,7 +683,7 @@ impl Application {
         if let Some(item) = reply {
             self.reply(item);
         }
-        let effects = if unopened {
+        let mut effects = if unopened {
             self.send_made(room.clone())
         } else {
             self.send_in(room.clone())
@@ -691,7 +691,13 @@ impl Application {
         self.sent_reply = None;
         self.state.compose.remove(&room);
         match draft {
-            Some(draft) => self.state.drafts.insert(room.clone(), draft),
+            Some(draft) => {
+                // The draft back in place stays saved: Message Burst let go
+                // of the text sent, not of it.
+                effects
+                    .retain(|effect| !matches!(effect, Effect::Backend(Command::SaveDraft { .. })));
+                self.state.drafts.insert(room.clone(), draft)
+            }
             None => self.state.drafts.remove(&room),
         };
         if let Some(compose) = compose {
@@ -1031,6 +1037,8 @@ impl Application {
             || !recent
             || self.state.edit.is_some()
             || self.state.preview
+            // The newest isn't loaded: the last here is an old one.
+            || self.state.detached
             || self.state.selected.as_deref() != Some(room)
             || self
                 .state

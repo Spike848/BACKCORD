@@ -80,8 +80,8 @@ pub enum MassInput {
     Run(MassKind),
     /// Send friend requests to these users, by id, as a file listed them.
     AddFriends(Vec<String>),
-    /// A data package's DM channels, by id.
-    Package(Vec<String>),
+    /// A data package's DMs and groups.
+    Package(Vec<crate::data_package::PackageDm>),
     /// The words to look for in the closed DMs, as typed.
     Query(String),
     /// Look for them.
@@ -135,9 +135,11 @@ impl Application {
                     })
                     .collect();
                 let closed: Vec<String> = channels
-                    .into_iter()
+                    .iter()
+                    .map(|dm| dm.channel.clone())
                     .filter(|channel| !open.contains(&channel.as_str()))
                     .collect();
+                self.state.dm_package = channels;
                 if let Some(dialog) = self.state.mass_actions.as_mut() {
                     dialog.package = Some(closed);
                     dialog.confirm = None;

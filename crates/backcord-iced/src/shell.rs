@@ -676,6 +676,8 @@ impl App {
         }
         let (id, opened) = window::open(self.window_settings());
         self.shell.window = Some(id);
+        // A picture being taken of the window as it closed never comes.
+        self.backdrop.capturing = false;
         opened.map(|id| Message::Shell(Event::Opened(id)))
     }
 

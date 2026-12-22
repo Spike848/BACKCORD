@@ -393,6 +393,11 @@ fn page(config: &Config) -> String {
 }
 
 fn answer(stream: TcpStream, shared: &Shared) {
+    // On Windows it comes as non-blocking as the listener is, and a picture
+    // too large for its buffer would end the connection.
+    if stream.set_nonblocking(false).is_err() {
+        return;
+    }
     let _ = stream.set_read_timeout(Some(HEAD_TIME));
     let _ = stream.set_nodelay(true);
     let Ok(mut writer) = stream.try_clone() else {

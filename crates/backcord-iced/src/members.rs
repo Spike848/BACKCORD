@@ -353,7 +353,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 return Task::none();
             };
             let top = header::HEIGHT + 1.0 + PANEL_TOP + ACTIVITY_HEAD + index as f32 * CARD_PITCH;
-            let left = app.window.width - width(&app.layout);
+            let left = list_left(app.window.width, &app.layout);
             let at = Point::new(left - 8.0 - profile::WIDTH, top - 16.0);
             app.open_card(card.id.clone(), at)
         }
@@ -382,6 +382,12 @@ pub fn make_activity_cards(app: &mut App) {
     }
 }
 
+/// The list's left edge in a window `window` wide: Free Layout's
+/// navigation at the right stands beside it there.
+fn list_left(window: f32, layout: &crate::layout::Layout) -> f32 {
+    window - crate::free_layout::right_width(layout) - width(layout)
+}
+
 /// A member's line was clicked: their card opens beside the list, its
 /// top 16 px above the row's.
 pub fn open_member(app: &mut App, id: &str) -> Task<Message> {
@@ -405,7 +411,7 @@ pub fn open_member(app: &mut App, id: &str) -> Task<Message> {
         + TOP
         + index as f32 * PITCH
         - app.roster.scroll.offset;
-    let left = app.window.width - width(&app.layout);
+    let left = list_left(app.window.width, &app.layout);
     let at = Point::new(left - 8.0 - profile::WIDTH, top - 16.0);
     let user = look.id.clone();
     app.open_card(user, at)
@@ -774,11 +780,12 @@ impl<'a> View<'a> {
         }
         Some(
             container(
-                text(summary)
+                // On its one line: with the voice count it can be wider than
+                // the list.
+                crate::elide::elide(summary)
                     .size(14)
                     .font(MEDIUM)
-                    .color(hex(HEADING))
-                    .width(Length::Fill),
+                    .color(hex(HEADING)),
             )
             .padding(Padding {
                 top: 12.0,
@@ -817,7 +824,8 @@ impl<'a> View<'a> {
             line = line.push(Pic::square(icon, 20.0));
         }
         line = line.push(
-            text(heading.to_owned())
+            // A long role's name is cut short: the row has one line.
+            crate::elide::elide(heading.to_owned())
                 .size(14)
                 .font(MEDIUM)
                 .color(hex(HEADING)),
@@ -1073,7 +1081,7 @@ impl<'a> View<'a> {
     /// click's point is taken from.
     fn member_list_origin(self) -> Vector {
         Vector::new(
-            self.cx.look.window.width - width(self.cx.layout) + 1.0,
+            list_left(self.cx.look.window.width, self.cx.layout) + 1.0,
             // Drawn only while the list shows.
             header::HEIGHT
                 + 1.0

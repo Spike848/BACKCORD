@@ -307,7 +307,7 @@ impl<'a> View<'a> {
         if let Some(error) = &commands.error {
             body = body.push(form::error(theme, backcord_iced_kit::i18n::t(error)));
         }
-        let changed = commands.saved(&edit.command) != edit.draft.as_slice();
+        let changed = commands.changed(edit);
         body = body.push(dialog::buttons([
             action(
                 theme,

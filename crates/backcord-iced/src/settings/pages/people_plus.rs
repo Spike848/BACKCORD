@@ -56,7 +56,7 @@ pub const ALL: [Switch; 12] = [
 
 impl Switch {
     /// Its key in `layout.json`'s `people_plus`.
-    fn key(self) -> &'static str {
+    pub fn key(self) -> &'static str {
         match self {
             Switch::UserPfp => "user_pfp",
             Switch::EditUsers => "edit_users",

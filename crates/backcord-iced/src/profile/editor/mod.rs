@@ -428,15 +428,17 @@ impl Editor {
     /// Takes in the core's editor: its card is made again only when what it
     /// would show changed.
     fn sync(&mut self, state: &AppState, core: &ProfileEditor, link: u32) {
-        // The preview is made from the editor and the servers' tags alone,
-        // and shows Badge Spoofer's badges as every other card does.
+        // The preview is made from the editor and the servers' tags, and
+        // shows Badge Spoofer's badges as every other card does.
         let made = (state.profile_editor_changes, state.list_changes);
         let spoofed = self.shown.look.spoofer == state.badge_spoofer;
-        if self.made == made && spoofed {
+        // The custom status, set in its own dialog over the editor.
+        let stands = self.shown.look.status_stands(state);
+        if self.made == made && spoofed && stands {
             return;
         }
         let view = Arc::new(preview(state, core));
-        if *self.shown.look.view != *view || !spoofed {
+        if *self.shown.look.view != *view || !spoofed || !stands {
             self.shown.look = crate::profile::look::Look::new(state, &view, None, &[], link);
         }
         let mut picked = std::collections::HashMap::new();
@@ -932,16 +934,15 @@ fn heading<'a>(
 }
 
 /// What says a text can be changed: an outline around it while pointed at,
-/// as Discord's editor draws it (1 px of 17% white, 7 px round).
+/// as Discord's editor draws it (1 px of 17% of the card's ink, white on a
+/// dark card, 7 px round).
 fn hover_edit<'a>(
     content: impl Into<Element<'a, Message>>,
     enabled: bool,
     pressed: Message,
+    ink: Color,
 ) -> Element<'a, Message> {
-    let outline = Color {
-        a: 0.17,
-        ..Color::WHITE
-    };
+    let outline = Color { a: 0.17, ..ink };
     button(content)
         .padding([4, 7])
         .on_press_maybe(enabled.then_some(pressed))
@@ -983,6 +984,7 @@ pub(super) fn editor_pictures(ctx: crate::ctx::Ctx<'_>) -> Vec<String> {
     );
     urls.extend(profile.badges.iter().map(|badge| badge.icon.clone()));
     urls.extend(profile.server_icon.clone());
+    urls.extend(editor.shown.look.thought.emoji.clone());
     if let Some(kind) = editor.wardrobe {
         urls.extend(wardrobe::pictures(ctx, kind, editor.shop_shown));
     }

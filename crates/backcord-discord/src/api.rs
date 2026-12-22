@@ -863,6 +863,12 @@ impl Api {
         true
     }
 
+    /// Whether Discord refused so many requests lately that a long job
+    /// should wait; see [`Refusals::many`].
+    pub(crate) fn often_refused(&self) -> bool {
+        self.refusals.many()
+    }
+
     /// The login requests go with now.
     pub(crate) fn login(&self) -> String {
         self.token().clone()

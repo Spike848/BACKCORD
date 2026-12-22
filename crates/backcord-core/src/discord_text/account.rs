@@ -1876,6 +1876,10 @@ pub(super) fn command(
         mass_actions(steps, discord, events);
         return None;
     }
+    if let Command::Discord(DiscordCommand::StopMass) = command {
+        stop_bulk();
+        return None;
+    }
     if let Command::Discord(DiscordCommand::SearchClosed { channels, query }) = command {
         search_closed(channels, query, discord, events);
         return None;
@@ -1984,8 +1988,32 @@ fn leave_groups(
 const BULK_GAP: std::time::Duration = std::time::Duration::from_millis(900);
 const BULK_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Carries out Bulk Actions' steps one at a time, answering with
-/// [`Event::MassDone`].
+/// The Stop of each Bulk Actions run and search going on.
+static BULK_STOPS: std::sync::Mutex<Vec<std::sync::Weak<std::sync::atomic::AtomicBool>>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// A Stop for a run that starts, which [`stop_bulk`] raises.
+fn bulk_stop() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut stops = BULK_STOPS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    stops.retain(|stop| stop.strong_count() > 0);
+    stops.push(std::sync::Arc::downgrade(&stop));
+    stop
+}
+
+/// Stops every Bulk Actions run and search: their account goes, and they
+/// would go on with its login.
+fn stop_bulk() {
+    let mut stops = BULK_STOPS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for stop in stops.drain(..).filter_map(|stop| stop.upgrade()) {
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// Searches each DM in turn, a little apart, telling what each found.
 fn search_closed(
     channels: Vec<String>,
@@ -2002,10 +2030,15 @@ fn search_closed(
         return;
     };
     let (discord, events) = (discord.clone(), events.clone());
+    let stop = bulk_stop();
+    let stopped = move || stop.load(std::sync::atomic::Ordering::Relaxed);
     tokio::spawn(async move {
         for (index, channel) in channels.iter().enumerate() {
             if index > 0 {
                 tokio::time::sleep(BULK_GAP * 2).await;
+            }
+            if stopped() {
+                return;
             }
             let searched = discord
                 .search(
@@ -2035,6 +2068,9 @@ fn search_closed(
                     Vec::new()
                 }
             };
+            if stopped() {
+                return;
+            }
             let _ = events.send(Event::ClosedFound { hits, ended: false });
         }
         let _ = events.send(Event::ClosedFound {
@@ -2044,6 +2080,8 @@ fn search_closed(
     });
 }
 
+/// Carries out Bulk Actions' steps one at a time, answering with
+/// [`Event::MassDone`].
 fn mass_actions(
     steps: Vec<crate::application::MassStep>,
     discord: Result<&Discord, &str>,
@@ -2058,11 +2096,16 @@ fn mass_actions(
         return;
     };
     let (discord, events) = (discord.clone(), events.clone());
+    let stop = bulk_stop();
     tokio::spawn(async move {
+        let stopped = || stop.load(std::sync::atomic::Ordering::Relaxed);
         let (mut done, mut failed) = (0, 0);
         for (index, step) in steps.iter().enumerate() {
             if index > 0 {
                 tokio::time::sleep(BULK_GAP).await;
+            }
+            if stopped() {
+                return;
             }
             let once = || async {
                 match step {
@@ -2073,12 +2116,7 @@ fn mass_actions(
                     MassStep::IgnoreRequest(user) => discord.remove_friend_request(user).await,
                     MassStep::AddFriend(user) => discord.befriend(user).await,
                     MassStep::WipeDm(channel) => discord
-                        .delete_own_messages(
-                            None,
-                            channel,
-                            &std::sync::atomic::AtomicBool::new(false),
-                            &|_| {},
-                        )
+                        .delete_own_messages(None, channel, &stop, &|_| {})
                         .await
                         .map(|_| ()),
                     MassStep::LeaveServer(server) => match discord::parse_server(server) {
@@ -2091,6 +2129,9 @@ fn mass_actions(
                 Ok(()) => Ok(()),
                 Err(_) => {
                     tokio::time::sleep(BULK_RETRY).await;
+                    if stopped() {
+                        return;
+                    }
                     once().await
                 }
             };
@@ -2102,7 +2143,9 @@ fn mass_actions(
                 }
             }
         }
-        let _ = events.send(Event::MassDone { done, failed });
+        if !stopped() {
+            let _ = events.send(Event::MassDone { done, failed });
+        }
     });
 }
 

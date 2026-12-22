@@ -416,6 +416,9 @@ impl Application {
             if crate::extras::local_nicknames() {
                 choices.push(MenuChoice::LocalName);
             }
+            if crate::extras::mark_users() {
+                choices.push(MenuChoice::MarkUser);
+            }
             if crate::localedit_status::on() {
                 choices.push(MenuChoice::StatusAlerts);
             }

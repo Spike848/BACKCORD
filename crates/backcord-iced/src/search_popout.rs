@@ -46,6 +46,21 @@ const ANSWERS: usize = 10;
 const SUGGESTED: usize = 3;
 /// The first day the calendar offers: Discord's first.
 const FIRST_DAY: (i32, u32, u32) = (2015, 5, 15);
+/// The months over the calendar, by their keys in the translations.
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
 
 /// What the popout shows.
 pub enum Shown {
@@ -1011,12 +1026,15 @@ pub(crate) fn calendar<'a>(
             -1,
             (year, month) > (first_day.year(), first_day.month())
         ),
-        text(first.format("%B %Y").to_string())
-            .size(14)
-            .font(SEMIBOLD)
-            .color(theme.text)
-            .width(Length::Fill)
-            .align_x(Alignment::Center),
+        text(format!(
+            "{} {year}",
+            backcord_iced_kit::i18n::tr(MONTHS[first.month0() as usize])
+        ))
+        .size(14)
+        .font(SEMIBOLD)
+        .color(theme.text)
+        .width(Length::Fill)
+        .align_x(Alignment::Center),
         arrow(
             Icon::ChevronRight,
             1,

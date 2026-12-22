@@ -12,7 +12,7 @@ use crate::{
     media::{Fit, Shot},
 };
 
-/// A tile's side, and how many a row holds.
+/// A tile's side, and how many a row holds at most.
 const TILE: f32 = 128.0;
 const ACROSS: usize = 5;
 
@@ -77,8 +77,10 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
         backcord_iced_kit::i18n::tr("Gallery"),
         Message::Gallery(Event::Close),
     );
+    let width = ((TILE + 6.0) * ACROSS as f32 + 40.0).min(ctx.look.window.width - 48.0);
+    let across = (((width - 40.0) / (TILE + 6.0)) as usize).clamp(1, ACROSS);
     let mut grid = column![].spacing(6);
-    for chunk in shown.chunks(ACROSS) {
+    for chunk in shown.chunks(across) {
         let mut line = row![].spacing(6);
         for (item, index, preview) in chunk {
             let tile = ctx.shot(
@@ -105,11 +107,10 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
     } else {
         scrollable(grid).height(Length::Fixed(440.0)).into()
     };
-    let width = (TILE + 6.0) * ACROSS as f32 + 40.0;
     Some(crate::dialog::dialog(
         theme,
         column![head, body].spacing(12).padding(20).into(),
-        width.min(ctx.look.window.width - 48.0),
+        width,
         Message::Gallery(Event::Close),
     ))
 }

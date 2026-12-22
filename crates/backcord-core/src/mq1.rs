@@ -811,8 +811,20 @@ pub fn marked(mut picture: image::RgbaImage, marks: &[Marked]) -> image::RgbaIma
 /// The picture in a file, to draw on; none when it isn't one BACKCORD
 /// reads.
 pub fn open_picture(path: &std::path::Path) -> Option<image::RgbaImage> {
+    use image::ImageDecoder as _;
     let bytes = std::fs::read(path).ok()?;
-    Some(image::load_from_memory(&bytes).ok()?.to_rgba8())
+    let mut decoder = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_decoder()
+        .ok()?;
+    // Saved without its EXIF, a phone's photo has to be turned here.
+    let orientation = decoder.orientation().ok();
+    let mut picture = image::DynamicImage::from_decoder(decoder).ok()?;
+    if let Some(orientation) = orientation {
+        picture.apply_orientation(orientation);
+    }
+    Some(picture.to_rgba8())
 }
 
 /// A picture open in Image Markup.

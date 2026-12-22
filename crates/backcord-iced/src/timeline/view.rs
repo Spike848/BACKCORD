@@ -884,11 +884,10 @@ pub(super) fn unread_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Mes
     let ink = theme.on_accent;
     let jump = button(
         container(
-            text(label)
+            crate::elide::elide(label)
                 .size(14)
                 .font(SEMIBOLD)
-                .color(ink)
-                .wrapping(text::Wrapping::None),
+                .color(ink),
         )
         .padding(Padding::ZERO.left(21))
         .height(UNREAD_BAR)

@@ -400,6 +400,8 @@ pub fn under<'a>(ctx: Ctx<'a>, item: &str) -> Option<Element<'a, Message>> {
         ]
         .spacing(6)
         .align_y(Alignment::Center)
+        // A long reason leaves Dismiss a line of its own, not no room.
+        .wrap()
         .into(),
     };
     Some(container(element).padding(Padding::ZERO.top(4)).into())

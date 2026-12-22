@@ -1161,7 +1161,13 @@ fn music_sync(app: &mut App) -> Task<Message> {
         && !crate::chatwin::is_child()
         && own_profile_open(app);
     if !wanted {
+        // Off, the song's samples go; one that failed is tried again the
+        // next time the profile opens.
+        let keeps = on(prefs, Mq8b::ProfileMusic) && matches!(app.mq8b.song, Some((_, Ok(_))));
         app.mq8b.playing = None;
+        if !keeps {
+            app.mq8b.song = None;
+        }
         return Task::none();
     }
     let settings = music_settings(prefs);
@@ -1185,7 +1191,8 @@ fn music_sync(app: &mut App) -> Task<Message> {
             .map(|player| (player, playing_as));
             Task::none()
         }
-        // A song that wouldn't play isn't read again until it changes.
+        // A song that wouldn't play isn't read again while the profile
+        // stays open.
         Some((read, Err(_))) if *read == source => Task::none(),
         _ if app.mq8b.loading => Task::none(),
         _ => {

@@ -175,6 +175,11 @@ fn fake_messages_show_here_and_send_nothing() {
     let state = app.client.state();
     assert_eq!(state.messages.len(), 3);
     assert!(state.messages[1].reactions.is_empty());
+    // Turned off, the fakes go with it.
+    assert!(enter(&mut app, "/fake once more").is_empty());
+    assert_eq!(app.client.state().messages.len(), 4);
+    set(&mut app, Setting::On(Mq1::FakeMessages, false));
+    assert_eq!(app.client.state().messages.len(), 3);
 }
 
 /// Image Commands' /img becomes a picture's link, which goes as the
@@ -211,6 +216,10 @@ fn image_commands_send_a_pictures_link() {
     )));
     let text = app.composer.draft.text();
     assert_eq!(app.composer.draft.caret(), text.len());
+    assert!(
+        text.starts_with("there there\n") && text.contains("perché 😂\n"),
+        "what was written meanwhile stays: {text}"
+    );
 }
 
 /// Upload Details times a message's files as they go: how fast and how
@@ -340,6 +349,13 @@ fn image_markup_marks_a_waiting_picture_and_replaces_it() {
     std::fs::write(&other, "notes").expect("a file");
     app.client
         .dispatch(Action::Stage(vec![picture.clone(), other]));
+    app.client.dispatch(Action::ModifyStaged {
+        aside: false,
+        index: 0,
+        name: String::new(),
+        description: "A blank sheet".into(),
+        spoiler: false,
+    });
     let _ = app.sync();
     assert!(app.client.state().staged()[0].image);
     // Off, Modify Attachment has no Crop and Draw.
@@ -382,5 +398,6 @@ fn image_markup_marks_a_waiting_picture_and_replaces_it() {
     let staged = app.client.state().staged();
     assert_eq!(staged.len(), 2);
     assert_eq!(staged[0].path, written);
+    assert_eq!(staged[0].description, "A blank sheet", "it stays described");
     assert_eq!(staged[1].name, "notes.txt");
 }

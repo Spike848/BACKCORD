@@ -950,7 +950,8 @@ pub fn going(app: &mut App, text: &str) {
         && animation.item.is_none()
         && animation.sent.is_none()
     {
-        animation.sent = Some(text.to_owned());
+        // As the core sends it: Auto Vaporwave's and Signature's part too.
+        animation.sent = Some(backcord_core::compose_plus::dress(text));
     }
 }
 
@@ -962,7 +963,8 @@ fn step(app: &mut App) -> bool {
         return false;
     };
     let state = app.client.state();
-    if state.selected.as_ref() != Some(&animation.room)
+    if !Switch::AnimatedMessages.on(&app.layout.prefs)
+        || state.selected.as_ref() != Some(&animation.room)
         || animation.started.elapsed() > ANIMATION_MOST
     {
         app.mp1.animation = None;
@@ -989,7 +991,8 @@ fn step(app: &mut App) -> bool {
                 message.own
                     && !message.deleted
                     && message.delivery == chat::Delivery::default()
-                    && message.body == first
+                    // Discord trims what it's sent.
+                    && message.body.trim() == first.trim()
             })
             .map(|message| message.item.clone());
     }

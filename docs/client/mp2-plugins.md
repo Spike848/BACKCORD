@@ -16,7 +16,7 @@ it's needed.
 | Bridge Names | A bot's or webhook's "[TG] Alice" shows as Alice with a TG badge in APP's place. | `message/mod.rs`, `mp2_text::bridged` |
 | Custom Quote | Quote, in a message's menu, writes it in the composer in the format chosen. | `mp2_actions::menu_act`, `mp2_text::quote` |
 | Edit Messages Locally | Edit Locally, in a message's menu, changes its text on this screen until BACKCORD closes. | `mp2_actions`, `timeline/rows.rs` |
-| External Editor | Write in External Editor, in the composer's + menu, opens the draft in an editor and takes back what it leaves. | `mp2_actions::open_editor` |
+| External Editor | Write in External Editor, in the composer's + menu, opens the draft in an editor and takes back what it leaves, as its chat's draft if another is open. | `mp2_actions::open_editor` |
 | Skip Confirmations | Deleting a message and blocking someone don't ask. | `mp2_actions::guard` |
 | Confirm First | A reaction on an old message, and every call, ask first. | `mp2_actions::guard` |
 | Auto-Save Files | Files that come in a DM or group DM while its chat is loaded are saved in a folder per person. | `mp2_actions::arrived` |
@@ -28,5 +28,5 @@ between the window and the core in `Client::dispatch`: `guard` answers a
 question at once, or holds the action until the plug-in's own dialog is
 answered. Auto-Save Files looks at each `Event::Timeline` of a direct room
 in `Client::apply` and asks the core to save the files of other people's
-messages sent since BACKCORD started, through `Action::SaveAttachment`; it
+messages sent since BACKCORD started or it was turned on, through `Action::SaveAttachment`; it
 doesn't tell of each file saved.

@@ -25,8 +25,13 @@ static ON: crate::shared::Shared<bool> = crate::shared::Shared::<bool>::new(fals
 static PICTURE: Mutex<Option<Arc<image::RgbaImage>>> = Mutex::new(None);
 static PICTURE_TURN: AtomicU64 = AtomicU64::new(0);
 
+/// Where that picture is, for a stream worker.
+static PICTURE_PATH: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
 /// Set to `1` for a stream worker started while it's on.
 pub const ENV: &str = "BACKCORD_MR2_EYES";
+/// The path of the picture chosen, for a stream worker.
+pub const PICTURE_ENV: &str = "BACKCORD_MR2_EYES_PICTURE";
 
 /// The widest the grey copy faces are looked for in is.
 const SEARCH_WIDTH: usize = 320;
@@ -55,7 +60,20 @@ pub fn on() -> bool {
 pub fn from_env() {
     if std::env::var_os(ENV).is_some_and(|value| value == "1") {
         set(true);
+        if let Some(path) = std::env::var_os(PICTURE_ENV)
+            && let Err(error) = set_picture(Some(path.as_ref()))
+        {
+            tracing::warn!(error, "Hide My Eyes shows its mark instead of the picture");
+        }
     }
+}
+
+/// The path of the picture chosen, as a stream worker's [`PICTURE_ENV`].
+pub fn picture_path() -> Option<std::path::PathBuf> {
+    PICTURE_PATH
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
 }
 
 /// The picture shown in place of the camera's with no face: the file at
@@ -81,6 +99,9 @@ pub fn set_picture(path: Option<&std::path::Path>) -> Result<(), String> {
     *PICTURE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = picture;
+    *PICTURE_PATH
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = path.map(Into::into);
     PICTURE_TURN.fetch_add(1, Ordering::Relaxed);
     Ok(())
 }

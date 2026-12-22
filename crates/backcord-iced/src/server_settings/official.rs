@@ -64,7 +64,7 @@ impl<'a> View<'a> {
                 )
                 .style(move |_, _| button::Style {
                     background: Some(hex(color).into()),
-                    border: crate::style::edge(if chosen { Color::WHITE } else { theme.line }, 6.0),
+                    border: crate::style::edge(if chosen { theme.text } else { theme.line }, 6.0),
                     ..Default::default()
                 })
         };

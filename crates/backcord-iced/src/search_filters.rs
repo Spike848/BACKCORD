@@ -234,12 +234,14 @@ impl Filters {
             names
                 .iter()
                 .filter(|name| {
-                    name.starts_with(&typed.to_lowercase())
+                    let typed = typed.to_lowercase();
+                    (name.starts_with(&typed)
+                        || word_label(name).to_lowercase().starts_with(&typed))
                         && !chosen.iter().any(|old| old == *name)
                 })
                 .map(|name| Chosen {
                     value: (*name).to_owned(),
-                    label: capitalized(name),
+                    label: word_label(name),
                     face: None,
                 })
                 .take(OPTIONS)
@@ -325,6 +327,17 @@ fn face_label(face: &Face, value: &str) -> String {
         Face::Person { name, .. } | Face::Channel { name, .. } => name.clone(),
         Face::Word => value.to_owned(),
     }
+}
+
+/// How `has:`'s and `authorType:`'s words show, in the window's language;
+/// the search takes them in English.
+fn word_label(word: &str) -> String {
+    use backcord_iced_kit::i18n::{Language, language, t, tr};
+    // The table's "Forward" is the button's.
+    if word == "forward" && language() == Language::Italian {
+        return tr("Forwarded").to_owned();
+    }
+    t(capitalized(word))
 }
 
 fn capitalized(word: &str) -> String {
@@ -554,7 +567,7 @@ pub fn view<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
             .iter()
             .map(|value| Chosen {
                 value: value.clone(),
-                label: capitalized(value),
+                label: word_label(value),
                 face: None,
             })
             .collect::<Vec<_>>()
@@ -569,7 +582,7 @@ pub fn view<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
     if in_server {
         fields = fields.push(multi(
             Field::In,
-            "In",
+            backcord_iced_kit::i18n::tr("In"),
             backcord_iced_kit::i18n::tr("Sent in any of the selected channels"),
             backcord_iced_kit::i18n::t(format!("ex. {here}")),
             filters.channels.clone(),
@@ -599,7 +612,7 @@ pub fn view<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
         Field::AuthorType,
         backcord_iced_kit::i18n::tr("Author Type"),
         backcord_iced_kit::i18n::tr("Sent by any of the selected types of author"),
-        "ex. Bot".to_owned(),
+        backcord_iced_kit::i18n::tr("ex. Bot").to_owned(),
         words(&filters.authors),
     ));
     let pinned = crate::form::dropdown(
@@ -878,10 +891,15 @@ fn chip<'a>(ctx: Ctx<'a>, chosen: &Chosen, remove: Message) -> Element<'a, Messa
             .wrapping(text::Wrapping::None),
     );
     line = line.push(
-        button(ctx.look.glyph(Icon::X, 12, theme.secondary))
-            .padding(2)
-            .on_press(remove)
-            .style(crate::controls::lit_style(None, theme.hover, 4.0)),
+        iced::widget::tooltip(
+            button(ctx.look.glyph(Icon::X, 12, theme.secondary))
+                .padding(2)
+                .on_press(remove)
+                .style(crate::controls::lit_style(None, theme.hover, 4.0)),
+            crate::controls::tip(theme, backcord_iced_kit::i18n::tr("Remove")),
+            iced::widget::tooltip::Position::Top,
+        )
+        .gap(6),
     );
     let ground = theme.active;
     container(line)

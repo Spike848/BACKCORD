@@ -445,11 +445,15 @@ impl Settings {
                 let Some(id) = devices.get(index).map(|device| device.id.clone()) else {
                     return;
                 };
-                let command = match drop {
-                    Drop::Microphone => Command::Microphone(id),
-                    Drop::Speaker => Command::Speaker(id),
-                    _ => Command::Camera(id),
+                // The voice thread says it back later; what restarts below
+                // opens the one chosen now.
+                let state = &mut cx.client.app.state.voice;
+                let (chosen, command) = match drop {
+                    Drop::Microphone => (&mut state.microphone, Command::Microphone(id.clone())),
+                    Drop::Speaker => (&mut state.speaker, Command::Speaker(id.clone())),
+                    _ => (&mut state.camera, Command::Camera(id.clone())),
                 };
+                *chosen = Some(id);
                 cx.dispatch(Action::Voice(command));
                 // The meter follows the microphone chosen, and the mic
                 // test the speakers too; the camera being tried the

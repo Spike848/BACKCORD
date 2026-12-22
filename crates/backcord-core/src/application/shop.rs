@@ -682,6 +682,15 @@ impl Application {
             }
             (None, _) => {
                 shop.details = None;
+                // The checkout it was just bought in too: it would stay over
+                // the editor.
+                if shop
+                    .checkout
+                    .as_ref()
+                    .is_some_and(|checkout| matches!(checkout.stage, CheckoutStage::Done { .. }))
+                {
+                    shop.checkout = None;
+                }
                 self.dispatch(Action::EditProfile)
             }
             _ => vec![],

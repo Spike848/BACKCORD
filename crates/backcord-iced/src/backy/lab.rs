@@ -309,7 +309,7 @@ fn add_session(lab: &mut Lab, now: u64) -> String {
         server: lab.server.clone(),
         channel: lab.channel.clone(),
         start,
-        duration: minutes * 60_000,
+        duration: minutes.saturating_mul(60_000),
         notes: lab.notes.clone(),
     };
     let user = person.id.clone();

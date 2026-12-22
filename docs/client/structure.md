@@ -133,7 +133,8 @@ what costs is kept out of the view:
   frames on a timer. A new frame only redraws the window: `Video` reads
   its source's newest frame as it's drawn (`video::Shared::frame`), and
   only a source's first frame (which brings its tile's face) or a
-  message's video (whose bar shows its time) builds the view again.
+  message's video while its bar or a quest shows its time
+  (`playback::bar_shown`) builds the view again.
 
 Each part of the window has its module:
 

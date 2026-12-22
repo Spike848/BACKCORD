@@ -47,6 +47,9 @@ pub struct HeldSend {
     pub text: String,
     /// How many files go with it.
     pub files: usize,
+    /// Timed Messages' clock was lit: how long after it goes it's deleted,
+    /// in ms.
+    pub timed: Option<u64>,
     compose: Option<Compose>,
     staged: Vec<chat::Staged>,
     /// The parts it goes in, made already; none in the preview, which
@@ -80,6 +83,15 @@ impl Sendguard {
     }
 
     fn went(&mut self, held: HeldSend, parts: usize) {
+        // Armed however it goes: its time, Send Now, another room or Quit.
+        #[cfg(feature = "discord")]
+        if let Some(after) = held.timed
+            && let Some((_, channel)) = crate::discord::parse_room(&held.room)
+        {
+            for _ in 0..parts {
+                crate::extras::arm_timed(channel, after);
+            }
+        }
         self.sent
             .retain(|(_, _, since)| since.elapsed() < ANSWER_WITHIN);
         self.sent.push((held, parts, std::time::Instant::now()));
@@ -132,12 +144,14 @@ impl MassMentions {
     }
 }
 
-/// `text` without its code, which mentions nobody.
+/// `text` without its code, which mentions nobody. What follows a backtick
+/// never closed isn't code.
 fn outside_code(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut code = false;
-    for part in text.split('`') {
-        if !code {
+    let mut parts = text.split('`').peekable();
+    while let Some(part) = parts.next() {
+        if !code || parts.peek().is_none() {
             out.push_str(part);
         }
         out.push(' ');
@@ -150,6 +164,20 @@ impl Application {
     /// The messages Undo Send holds, oldest first.
     pub fn sendguard_held(&self) -> &[HeldSend] {
         &self.sendguard.held
+    }
+
+    /// Timed Messages' clock was lit as the message held as `id` was
+    /// written: it's deleted `after` ms after it goes.
+    pub fn sendguard_timed(&mut self, id: u64, after: u64) {
+        if let Some(held) = self.sendguard.held.iter_mut().find(|held| held.id == id) {
+            held.timed = Some(after);
+        }
+    }
+
+    /// How many parts of the message sent last the backend hasn't answered
+    /// for yet.
+    pub fn parts_going(&self) -> usize {
+        self.sent_parts
     }
 
     /// Who `text`, written in `room`, would call on: nobody in a room where
@@ -283,6 +311,7 @@ impl Application {
                 until,
                 text,
                 files: 0,
+                timed: None,
                 compose,
                 staged: Vec::new(),
                 sends: Vec::new(),
@@ -331,6 +360,7 @@ impl Application {
             until,
             text,
             files: staged.len(),
+            timed: None,
             compose,
             staged,
             sends,
@@ -500,6 +530,8 @@ impl Application {
         }
         match error {
             Some(error) => {
+                #[cfg(feature = "discord")]
+                crate::extras::disarm_timed(room);
                 self.state.notice = Some(error);
                 self.sendguard_restore(held)
             }

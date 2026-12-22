@@ -119,6 +119,7 @@ mod staff;
 mod stage;
 mod stickers;
 mod threads;
+mod wipe_dms;
 
 pub use announcements::{FollowAction, FollowDialog, FollowTarget, PublishAction, PublishDialog};
 pub use app_directory::{AppDirectory, DirectoryInput};
@@ -276,6 +277,7 @@ pub use threads::{
 };
 pub use view_as::ViewAs;
 pub use voice_watch::{VoiceChange, VoiceLogEntry};
+pub use wipe_dms::{WipeDms, WipeInput, WipeQueue, WipeReport, WipeTarget};
 
 use calls::call_sounds;
 use compose::has_markdown;
@@ -902,6 +904,10 @@ pub struct AppState {
     pub clean_up: Option<CleanUp>,
     /// Bulk Actions' dialog, while it's open.
     pub mass_actions: Option<MassActions>,
+    /// Delete all DMs going on, or the last run, ended.
+    pub wipe_dms: Option<WipeDms>,
+    /// The DMs and groups the data package read lists, open ones too.
+    pub dm_package: Vec<crate::data_package::PackageDm>,
     /// Voice Watch's log, newest first.
     pub voice_log: std::collections::VecDeque<VoiceLogEntry>,
     /// Copy Emoji & Stickers' dialog, while it's open.
@@ -2411,6 +2417,12 @@ pub enum Action {
     /// spoiler, or not.
     ToggleAsideSpoiler(usize),
     SetDraft(String),
+    /// Text written elsewhere (External Editor) is this room's draft,
+    /// whichever shows now.
+    KeepDraft {
+        room: String,
+        body: String,
+    },
     /// The `@` or `#` word being typed in the composer changed, or there's
     /// none now: its sigil and what follows it.
     MentionQuery(Option<(char, String)>),
@@ -2457,6 +2469,12 @@ pub enum Action {
     React {
         item: String,
         key: String,
+    },
+    /// Sends `text` in the conversation open, as a reply to `reply` with
+    /// one; the composer keeps its text, files and reply.
+    SendBeside {
+        text: String,
+        reply: Option<String>,
     },
     /// Repeat Message, in Plugins: the message's text sent again, with
     /// `reply` as a reply to it.
@@ -3233,6 +3251,8 @@ pub enum Action {
     CleanUp(CleanUpInput),
     /// Something done in Bulk Actions.
     MassActions(MassInput),
+    /// Delete all DMs, in Bulk Actions: start it, or stop it.
+    WipeDms(WipeInput),
     /// Something done in Copy Emoji & Stickers.
     CopyExpressions(CopyInput),
     /// Fake Typing's beat: "typing…" shows again in the open Discord channel.
@@ -3708,6 +3728,12 @@ pub enum Action {
     /// Follow: joins the voice channels this Discord user goes to, in
     /// servers this account shares with them, until it's none.
     FollowVoice(Option<String>),
+    /// Mark User: marks this Discord user, holding the name they show by
+    /// now, or unmarks them.
+    MarkUser {
+        user: String,
+        on: bool,
+    },
     /// The window's tick for the risky voice automations, while in voice:
     /// Exit Sounds' leave and Auto Mute's silence.
     VoiceAutomationsTick,
@@ -4048,6 +4074,11 @@ pub struct Application {
     /// when the pictures of the rooms in scope were last asked for: those
     /// rooms are the same until one of them changes.
     pictured_rooms: Option<(u64, Navigation, Option<String>)>,
+    /// The account whose Delete all DMs run left was looked for, since it
+    /// connected.
+    wipe_asked: Option<String>,
+    /// How many Delete all DMs runs started, the last one's number.
+    wipe_run: u64,
     /// A DM with a friend is starting, to open once it has.
     starting_dm: bool,
     /// Its call starts once it opens, as [`Action::CallPerson`] asks.
@@ -5367,6 +5398,15 @@ impl Application {
             }
             Action::MentionQuery(query) => self.mention_query(query),
             Action::SetDraft(body) => self.set_draft(body),
+            Action::KeepDraft { room, body } => {
+                if !self.state.rooms.iter().any(|listed| listed.id == room) {
+                    return vec![];
+                }
+                let mut effects = self.set_draft_in(room, body);
+                // Nobody types there.
+                effects.retain(|effect| !matches!(effect, Effect::Backend(Command::Typing { .. })));
+                effects
+            }
             Action::Send => self.send(),
             Action::SendHeld(until) => {
                 self.send_hold = Some(until);
@@ -5397,6 +5437,10 @@ impl Application {
                 vec![]
             }
             Action::React { item, key } => self.react(item, key),
+            Action::SendBeside { text, reply } => match self.state.selected.clone() {
+                Some(room) => self.send_beside_composer(room, text, reply, false),
+                None => vec![],
+            },
             Action::RepeatMessage { item, reply } => self.repeat_message(item, reply),
             Action::SuperReact { item, key } => self.super_react(item, key),
             Action::RequestDelete(item) => self.request_delete(item),
@@ -5978,6 +6022,7 @@ impl Application {
             Action::AutoPurge(input) => self.auto_purge_input(input),
             Action::CleanUp(input) => self.clean_up(input),
             Action::MassActions(input) => self.mass_actions(input),
+            Action::WipeDms(input) => self.wipe_dms(input),
             Action::CopyExpressions(input) => self.copy_expressions(input),
             Action::Notice(notice) => {
                 self.state.notice = Some(notice);
@@ -6775,6 +6820,7 @@ impl Application {
             }
             Action::WaitForSpot(wait) => self.wait_for_spot(wait),
             Action::FollowVoice(user) => self.follow_voice(user),
+            Action::MarkUser { user, on } => self.mark_user(&user, on),
             Action::VoiceAutomationsTick => self.voice_automations_tick(),
             Action::MoveServer {
                 moved,
@@ -7308,6 +7354,7 @@ impl Application {
                 let snapshot = self.viewed_as(snapshot);
                 let awaited = self.awaited_events();
                 let mut effects = self.show_snapshot(snapshot);
+                effects.extend(self.resume_wipe());
                 // Bot Accounts: a bot has no friends page and, until it
                 // opens one, no DMs: it lands on its first server.
                 #[cfg(feature = "discord")]
@@ -7584,6 +7631,7 @@ impl Application {
             Event::Left { place, result } => self.left(place, result),
             Event::GroupsLeft(result) => self.groups_left(result),
             Event::MassDone { done, failed } => self.mass_done(done, failed),
+            Event::WipedDms(report) => self.wiped_dms(report),
             Event::PacedProgress {
                 kind,
                 done,
@@ -8083,6 +8131,8 @@ impl Application {
                         }
                     }
                     Err(error) => {
+                        #[cfg(feature = "discord")]
+                        crate::extras::disarm_timed(&room);
                         // Not sent: the reply comes back, to try again,
                         // unless another was chosen since.
                         if let Some((replied, compose)) = self.sent_reply.take()

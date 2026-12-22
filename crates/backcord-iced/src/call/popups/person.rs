@@ -4,7 +4,7 @@
 use backcord_core::{application::MenuChoice, chat::MemberChange, voice::Command};
 use iced::{
     Element, Point, Task,
-    widget::{column, operation, text},
+    widget::{column, operation},
 };
 
 use crate::call::Event;
@@ -304,7 +304,7 @@ pub(in crate::call) fn open_voice_menu(
             .map_or(choices.len(), |at| at + 1);
         choices.insert(at, MenuChoice::DisableVideo);
     }
-    let video_off = app.layout.voice.video_off_people.contains(&person);
+    let video_off = video_hidden(app, &person);
     let following = state.following.as_deref() == Some(person.as_str());
     let developer = app.layout.developer_mode;
     let voice = &state.voice;
@@ -326,6 +326,9 @@ pub(in crate::call) fn open_voice_menu(
                 MenuChoice::ServerMute => Some(server_muted),
                 MenuChoice::ServerDeafen => Some(server_deafened),
                 MenuChoice::FollowVoice => Some(following),
+                MenuChoice::MarkUser => Some(backcord_core::backcord_discord::local_names::marked(
+                    &person,
+                )),
                 _ => None,
             };
             let label = if choice == MenuChoice::DisableVideo && video_off {
@@ -660,11 +663,10 @@ pub fn volumes_view<'a>(ctx: crate::ctx::Ctx<'a>, volumes: &'a Volumes) -> Eleme
         .view(theme)
     };
     let mut panel = column![
-        text(volumes.name.as_str())
+        crate::elide::elide(volumes.name.as_str())
             .size(16)
             .font(BOLD)
-            .color(theme.text)
-            .wrapping(text::Wrapping::None),
+            .color(theme.text),
     ]
     .spacing(12)
     .padding(12);

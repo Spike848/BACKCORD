@@ -128,14 +128,17 @@ impl Application {
     pub fn reorder_refusal(&self, room: &str) -> Option<ReorderRefusal> {
         #[cfg(feature = "discord")]
         if let Some((server, Some(id), _)) = self.discord_place(room) {
-            if !self.state.discord_online || !self.may_drag(server, &kinds(server), id) {
+            let refusal = if server.marks.notifications.of(id).pinned() {
+                ReorderRefusal::Pinned
+            } else if server.follows_only() {
+                ReorderRefusal::FollowsOnly
+            } else {
                 return None;
-            }
-            if server.marks.notifications.of(id).pinned() {
-                return Some(ReorderRefusal::Pinned);
-            }
-            if server.follows_only() {
-                return Some(ReorderRefusal::FollowsOnly);
+            };
+            // Last, as it goes through all the server's channels, and each
+            // row in view asks.
+            if self.state.discord_online && self.may_drag(server, &kinds(server), id) {
+                return Some(refusal);
             }
         }
         let _ = room;

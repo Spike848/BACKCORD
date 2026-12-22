@@ -47,6 +47,45 @@ fn virtual_file() -> Option<std::path::PathBuf> {
         .clone()
 }
 
+/// The Virtual Camera's id in [`list`].
+const VIRTUAL_CAMERA: &str = "virtual-camera";
+
+/// Whether `id` is the Virtual Camera, which has no file (any more): a
+/// share of it films nothing, rather than another camera.
+pub fn gone_virtual(id: &str) -> bool {
+    id == VIRTUAL_CAMERA && virtual_file().is_none()
+}
+
+/// How a stream worker sharing a camera hears of the Virtual Camera's file
+/// and of Camera Image, which the window sets in its own process.
+const VIRTUAL_ENV: &str = "BACKCORD_VIRTUAL_CAMERA";
+const IMAGE_ENV: &str = "BACKCORD_CAMERA_IMAGE";
+
+/// What [`from_env`] reads in a stream worker started with these variables.
+pub fn for_worker() -> Vec<(&'static str, std::ffi::OsString)> {
+    let mut set = Vec::new();
+    if let Some(file) = virtual_file() {
+        set.push((VIRTUAL_ENV, file.into_os_string()));
+    }
+    let (exposure, saturation) = crate::mq7_camera::get();
+    set.push((IMAGE_ENV, format!("{exposure} {saturation}").into()));
+    set
+}
+
+/// A stream worker: the camera's settings as the window that started it
+/// had them.
+pub fn from_env() {
+    if let Some(file) = std::env::var_os(VIRTUAL_ENV) {
+        set_virtual(Some(file.into()));
+    }
+    if let Ok(image) = std::env::var(IMAGE_ENV)
+        && let Some((exposure, saturation)) = image.split_once(' ')
+        && let (Ok(exposure), Ok(saturation)) = (exposure.parse(), saturation.parse())
+    {
+        crate::mq7_camera::set(exposure, saturation);
+    }
+}
+
 /// One of the virtual camera's pictures, as I420 planes, and how long it shows.
 struct Still {
     width: u32,
@@ -211,7 +250,7 @@ pub fn list() -> Vec<Device> {
     let mut devices = vec![];
     if virtual_file().is_some() {
         devices.push(Device {
-            id: "virtual-camera".into(),
+            id: VIRTUAL_CAMERA.into(),
             name: "Virtual Camera (BACKCORD)".into(),
         });
     }

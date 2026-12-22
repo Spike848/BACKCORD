@@ -110,13 +110,14 @@ pub(super) fn editor_middle<'a>(
                         }),
                     true,
                     message(Event::Note),
+                    inks.ink,
                 )
             ]
             .spacing(6),
         );
     }
     if let Some(error) = &core.error {
-        body = body.push(form::error(theme, error.as_str()));
+        body = body.push(form::error(theme, backcord_iced_kit::i18n::t(error)));
     }
     let scroll = scroll_view(column![editor_top(ctx, editor, core, inks, pad), body])
         .height(Length::Fill)
@@ -309,6 +310,12 @@ pub(super) fn editor_top<'a>(
                 border: crate::style::round(18),
                 ..Default::default()
             });
+        let close = iced::widget::tooltip(
+            close,
+            crate::controls::tip(ctx.look.theme, backcord_iced_kit::i18n::tr("Close")),
+            iced::widget::tooltip::Position::Bottom,
+        )
+        .gap(6);
         top = top.push(
             container(close)
                 .width(Length::Fill)
@@ -425,7 +432,8 @@ pub(super) fn status_thought<'a>(
                 .color(inks.ink2),
         );
     }
-    let face = button(words)
+    // Two lines at most: a long status would go on over the name.
+    let face = button(container(words).max_height(37.0).clip(true))
         .padding([9, 13])
         .on_press(message(Event::Status))
         .style(move |_, _| button::Style {
@@ -494,6 +502,7 @@ pub(super) fn editor_names<'a>(
                 .align_y(Alignment::Center),
             enabled,
             message(Event::Edit(Some(Text::Name))),
+            inks.ink,
         ));
     }
     // The username, a dot and the pronouns, as Discord's; what doesn't
@@ -547,6 +556,7 @@ pub(super) fn editor_names<'a>(
             text(words).size(14).font(font).color(ink),
             ready,
             message(Event::Edit(Some(Text::Pronouns))),
+            inks.ink,
         ));
     }
     names = names.push(line.wrap().vertical_spacing(4));
@@ -591,14 +601,20 @@ pub(super) fn own_actions<'a>(
     editor: &'a Editor,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
-    let square = |icon: Icon, pressed: Message| {
+    let square = |icon: Icon, label: &'static str, pressed: Message| {
         let (ground, lit) = (theme.raised, theme.hover);
-        button(ctx.look.glyph(icon, 18, theme.text).boxed(34))
+        let face = button(ctx.look.glyph(icon, 18, theme.text).boxed(34))
             .padding(0)
             .width(34)
             .height(34)
             .on_press(pressed)
-            .style(crate::controls::lit_style(Some(ground), lit, 8.0))
+            .style(crate::controls::lit_style(Some(ground), lit, 8.0));
+        iced::widget::tooltip(
+            face,
+            crate::controls::tip(theme, label),
+            iced::widget::tooltip::Position::Top,
+        )
+        .gap(6)
     };
     let more = (editor.pop == Some(Pop::More)).then(|| {
         crate::profile::editor::menus::menu_list(
@@ -614,7 +630,11 @@ pub(super) fn own_actions<'a>(
         )
     });
     let more = Popover::new(
-        square(Icon::Ellipsis, message(Event::Pop(Some(Pop::More)))),
+        square(
+            Icon::Ellipsis,
+            backcord_iced_kit::i18n::tr("More"),
+            message(Event::Pop(Some(Pop::More))),
+        ),
         more,
         Side::Below,
     )
@@ -628,7 +648,11 @@ pub(super) fn own_actions<'a>(
             Kind::Plain,
             None
         ),
-        square(Icon::Shop, Message::Link(SHOP.into(), Point::ORIGIN)),
+        square(
+            Icon::Shop,
+            backcord_iced_kit::i18n::tr("Shop"),
+            Message::Link(SHOP.into(), Point::ORIGIN)
+        ),
         more,
     ]
     .spacing(8)
@@ -705,6 +729,12 @@ fn profile_sets<'a>(
             .padding(6)
             .style(crate::controls::lit_style(None, theme.active, 4.0))
             .on_press(message(Event::ForgetSet(at)));
+        let forget = iced::widget::tooltip(
+            forget,
+            crate::controls::tip(theme, backcord_iced_kit::i18n::tr("Delete preset")),
+            iced::widget::tooltip::Position::Top,
+        )
+        .gap(6);
         list = list.push(row![load, forget].align_y(Alignment::Center));
     }
     list.push(crate::controls::action(
@@ -833,6 +863,7 @@ pub(super) fn editor_bio<'a>(
             container(shown).width(width),
             ready && enabled,
             message(Event::Edit(Some(Text::Bio))),
+            inks.ink,
         ));
         if left < 0 {
             bio = bio.push(count);

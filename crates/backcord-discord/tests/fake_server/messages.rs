@@ -1383,6 +1383,104 @@ async fn deletes_all_of_its_own_messages_in_a_dm_or_a_server() {
     assert_eq!(again.deleted, 0);
 }
 
+/// Delete all DMs' own parts: a DM found by its person, not opened again
+/// while it's listed, and its history read through without the search.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn sweeps_its_own_messages_from_a_dms_whole_history() {
+    use backcord_discord::service::Purged;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let Fixture {
+        _fake,
+        discord,
+        snapshot,
+        ..
+    } = Fixture::start("sweeps_its_own_messages_from_a_dms_whole_history").await;
+    let bob = snapshot
+        .conversations
+        .iter()
+        .find(|dm| dm.name == "Bob")
+        .unwrap()
+        .clone();
+    let stop = AtomicBool::new(true);
+    let person = bob.person.clone().unwrap();
+    assert_eq!(discord.dm_to_wipe(&person, &stop).await.unwrap(), None);
+    assert_eq!(
+        discord
+            .sweep_own_messages(&bob.id, &stop, &|_| {})
+            .await
+            .unwrap(),
+        Purged::default()
+    );
+    stop.store(false, Ordering::Relaxed);
+    assert_eq!(
+        discord.dm_to_wipe(&person, &stop).await.unwrap(),
+        Some((bob.id.clone(), false))
+    );
+    let done = discord
+        .sweep_own_messages(&bob.id, &stop, &|_| {})
+        .await
+        .unwrap();
+    assert!(done.deleted > 0, "{done:?}");
+    let left = discord
+        .history(PRIVATE, &bob.id, Span::Latest)
+        .await
+        .unwrap()
+        .messages;
+    assert!(
+        left.iter()
+            .any(|message| message.content == "See you at nine")
+    );
+    assert!(
+        left.iter()
+            .all(|message| message.content != "Yes, bringing snacks")
+    );
+    let again = discord
+        .sweep_own_messages(&bob.id, &stop, &|_| {})
+        .await
+        .unwrap();
+    assert_eq!(again.deleted, 0);
+}
+
+/// Delete all DMs finds a DM once closed, and deletes from it as it is.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn finds_a_closed_dm_and_sweeps_it_without_opening_it() {
+    use std::sync::atomic::AtomicBool;
+    let Fixture { _fake, discord, .. } =
+        Fixture::start("finds_a_closed_dm_and_sweeps_it_without_opening_it").await;
+    let carol = discord.find_people("carol")[0].id.clone();
+    let stop = AtomicBool::new(false);
+    let (dm, new) = discord.dm_to_wipe(&carol, &stop).await.unwrap().unwrap();
+    assert!(new, "she had none with Carol");
+    for words in ["one", "two"] {
+        let nonce = backcord_discord::message::nonce();
+        discord
+            .send(PRIVATE, &dm, words, sending(&nonce, None), vec![])
+            .await
+            .unwrap();
+    }
+    discord.close_dm(&dm).await.unwrap();
+    let mut found = vec![];
+    for _ in 0..100 {
+        found = discord.unlisted_reads().await.unwrap();
+        if found.contains(&dm) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(found.contains(&dm), "{found:?}");
+    let closed = discord.unlisted_dm(&dm, &stop).await.unwrap().unwrap();
+    assert!(!closed.group);
+    assert_eq!(closed.recipients, [carol]);
+    assert_eq!(discord.unlisted_dm("1", &stop).await.unwrap(), None, "gone");
+    let done = discord
+        .sweep_own_messages(&dm, &stop, &|_| {})
+        .await
+        .unwrap();
+    assert_eq!(done.deleted, 2, "{done:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
 async fn exports_a_channels_history_a_page_at_a_time() {

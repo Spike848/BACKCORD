@@ -858,7 +858,9 @@ pub(super) fn chat_profile(
         .map(|server| &*server.server);
     let bio_emoji = profile.bio.as_deref().map(emoji_in).unwrap_or_default();
     Profile {
-        name: profile.name,
+        // Mark User: the name held.
+        name: backcord_discord::local_names::held(&profile.user_id)
+            .map_or(profile.name, str::to_owned),
         // User PFP and Edit Users: the avatar and banner chosen here.
         avatar: Some(
             backcord_discord::people_plus::avatar(&profile.user_id).unwrap_or(profile.avatar),

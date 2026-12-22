@@ -40,7 +40,7 @@ fn claim(key: &str, stop: &Arc<AtomicBool>) -> bool {
 }
 
 /// Why a run can't start where the last one hasn't ended yet. It used to
-/// return without a word, and the menu stayed on "avvio…" for good.
+/// return without a word, and the notice stayed on "starting…" for good.
 const STILL_GOING: &str = "The last run here hasn't stopped yet. Try again in a moment.";
 
 /// Starts or stops Cancella tutto, or gives back any other command.

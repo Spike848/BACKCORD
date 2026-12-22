@@ -73,7 +73,12 @@ pub(super) fn identify(snapshot: &Snapshot, kept: Option<&ClientState>) -> Value
         state["highest_last_message_id"] = json!(highest.to_string());
     }
     for (name, version) in [
-        ("read_state_version", kept.read_state_version),
+        // Without which are a server's, all are asked for again.
+        (
+            "read_state_version",
+            kept.read_state_version
+                .filter(|_| kept.unreads.knows_servers()),
+        ),
         (
             "user_guild_settings_version",
             kept.user_guild_settings_version,
@@ -143,5 +148,12 @@ mod tests {
         assert_eq!(state["read_state_version"], 7);
         assert_eq!(state["user_guild_settings_version"], 3);
         assert_eq!(state["api_code_version"], 1);
+        // Read states kept before BACKCORD noted which are a server's.
+        let mut old = serde_json::to_value(&kept).unwrap();
+        old["unreads"].as_object_mut().unwrap().remove("in_servers");
+        let old: ClientState = serde_json::from_value(old).unwrap();
+        let state = identify(&snapshot, Some(&old));
+        assert_eq!(state["read_state_version"], Value::Null);
+        assert_eq!(state["user_guild_settings_version"], 3);
     }
 }

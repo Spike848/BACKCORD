@@ -2275,6 +2275,7 @@ impl Names {
         self.version
             .wrapping_add(crate::people_plus::generation())
             .wrapping_add(crate::larp::generation())
+            .wrapping_add(crate::local_names::generation())
     }
 
     /// As [`Self::version`], for what one server shows (or a DM, for no
@@ -2288,6 +2289,7 @@ impl Names {
             .wrapping_add(members)
             .wrapping_add(crate::people_plus::generation())
             .wrapping_add(crate::larp::generation())
+            .wrapping_add(crate::local_names::generation())
     }
 
     /// As [`Self::version`], for what the servers people in `members`

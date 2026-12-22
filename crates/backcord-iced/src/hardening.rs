@@ -382,8 +382,9 @@ pub struct Page {
 }
 
 impl Page {
-    /// Reads the lists, the logs and the browsers again, as the page opens.
-    pub fn open(&mut self, prefs: &Prefs) {
+    /// Reads the lists and the logs again, as the page opens, and looks for
+    /// the browsers the first time.
+    pub fn open(&mut self, prefs: &Prefs) -> Task<Message> {
         self.editors = List::ALL
             .iter()
             .map(|list| text_editor::Content::with_text(&list.text(prefs)))
@@ -402,7 +403,9 @@ impl Page {
         );
         self.read();
         if self.browsers.is_none() {
-            self.browsers = Some(installed());
+            look_for_browsers()
+        } else {
+            Task::none()
         }
     }
 
@@ -482,6 +485,8 @@ pub enum Event {
     /// system's.
     Browser(Option<usize>),
     RefreshBrowsers,
+    /// Those a look found.
+    Browsers(Vec<Browser>),
 }
 
 pub fn message(event: Event) -> Message {
@@ -581,7 +586,8 @@ pub fn update(page: &mut Page, event: Event, cx: &mut Cx<'_>) -> Task<Message> {
             let chosen = at.and_then(|at| page.browsers.as_ref()?.get(at).cloned());
             set(Setting::Browser(chosen), cx);
         }
-        Event::RefreshBrowsers => page.browsers = Some(installed()),
+        Event::RefreshBrowsers => return look_for_browsers(),
+        Event::Browsers(found) => page.browsers = Some(found),
     }
     Task::none()
 }
@@ -740,6 +746,19 @@ pub fn window_unfocused(prefs: &Prefs) {
         push_to_talk::hold(false);
         push_to_talk::hold_priority(false);
     }
+}
+
+/// Looks for the browsers off the window's thread: Windows' registry is
+/// asked by a program run for each one not found in its folder.
+fn look_for_browsers() -> Task<Message> {
+    Task::perform(
+        async {
+            tokio::task::spawn_blocking(installed)
+                .await
+                .unwrap_or_default()
+        },
+        |found| message(Event::Browsers(found)),
+    )
 }
 
 /// The browsers on this computer links can open in, in the order offered.
@@ -1502,13 +1521,17 @@ fn links_part<'a>(page: &'a Page, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
     let current = chosen
         .and_then(|name| found.iter().position(|browser| browser.name == name))
         .map_or(0, |at| at + 1);
-    parts.push(choices_within(
-        theme,
-        &names,
-        current,
-        CHOICES_WIDTH,
-        |index| message(Event::Browser(index.checked_sub(1))),
-    ));
+    if page.browsers.is_some() {
+        parts.push(choices_within(
+            theme,
+            &names,
+            current,
+            CHOICES_WIDTH,
+            |index| message(Event::Browser(index.checked_sub(1))),
+        ));
+    } else {
+        parts.push(form::note(theme, tr("Loading...")));
+    }
     let missing = chosen.filter(|_| {
         !prefs
             .links_browser_path

@@ -108,7 +108,14 @@ pub(super) fn linked_card<'a>(
 /// name.
 pub fn place_name(state: &AppState, link: &MessageLink) -> Option<String> {
     let room = link.room();
-    let room = state.rooms.iter().find(|known| known.id == room)?;
+    // Most links lead to the open room, known without looking through all.
+    let room = state
+        .selected_room()
+        .filter(|open| open.id == room)
+        .or_else(|| {
+            let known = state.rooms.iter().find(|known| known.id == room)?;
+            Some(&**known)
+        })?;
     Some(if room.direct {
         room.name.clone()
     } else {

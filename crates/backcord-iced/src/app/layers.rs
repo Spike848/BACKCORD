@@ -100,6 +100,8 @@ pub enum Layer {
     /// An app's store's purchase dialog.
     AppPurchase,
     StatusEditor,
+    /// Channel Gallery's (`gallery.rs`).
+    Gallery,
     AccountPopover,
     HeaderPopover,
     ProfileEditor,
@@ -151,7 +153,7 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 79] = [
+const LAYERS: [Layer; 80] = [
     Layer::TtsPanel,
     // Over Schedule Message and Forward To, which it may ask about.
     Layer::Sendguard,
@@ -197,6 +199,7 @@ const LAYERS: [Layer; 79] = [
     Layer::AppLauncher,
     Layer::AppPurchase,
     Layer::StatusEditor,
+    Layer::Gallery,
     Layer::AccountPopover,
     Layer::HeaderPopover,
     Layer::ProfileEditor,
@@ -546,6 +549,7 @@ impl App {
             Layer::CallPopup => self.call.popup.is_some() || self.call.share_listing.is_some(),
             Layer::ClipFull => self.playback.clip_full,
             Layer::FullCall => crate::call::stage::full_shown(self),
+            Layer::Gallery => self.gallery_open,
             Layer::Theatre => crate::call::stage::theatre_shown(self),
             Layer::Picker => self.win.picker.is_open(),
             Layer::ServerCard => self.cards.server.is_some(),
@@ -1028,6 +1032,7 @@ impl App {
                 crate::playback::clip_event(self, crate::playback::Clip::Full(false))
             }
             Layer::FullCall => crate::call::update(self, crate::call::Event::Full(false)),
+            Layer::Gallery => self.gallery_event(crate::gallery::Event::Close),
             Layer::Theatre => crate::call::update(self, crate::call::Event::Theatre(false)),
             Layer::Picker => {
                 crate::picker::picker_event(self, picker::Event::Field(field::Event::Escape))

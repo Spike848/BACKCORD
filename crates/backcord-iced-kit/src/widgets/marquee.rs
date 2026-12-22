@@ -362,8 +362,8 @@ impl<M> Widget<M, Theme, Renderer> for Marquee<'_, M> {
             iced::Event::Mouse(mouse::Event::ButtonPressed(_))
                 | iced::Event::Window(iced::window::Event::Unfocused)
         );
-        if held.dragging && lost {
-            if let Some(from) = held.from.take() {
+        if lost && let Some(from) = held.from.take() {
+            if held.dragging {
                 shell.publish((self.on_change)(boxed(from, held.to + held.scrolled), true));
             }
             held.dragging = false;
@@ -769,6 +769,17 @@ mod tests {
                 .all(|(_, offset)| (*offset - last).abs() < 0.5),
             "still once let go: {said:?}"
         );
+    }
+
+    /// A press whose release never came, the window having lost the focus
+    /// before the pointer moved: moving it later draws no box.
+    #[test]
+    fn a_press_the_window_lost_starts_no_box() {
+        let mut ui = list_ui(false);
+        press(&mut ui, Point::new(150.0, 100.0));
+        ui.simulate([Event::Window(window::Event::Unfocused)]);
+        move_to(&mut ui, Point::new(150.0, 200.0));
+        assert_eq!(ui.into_messages().count(), 0);
     }
 
     /// Its owner moved the row the box started on (rows came above it):

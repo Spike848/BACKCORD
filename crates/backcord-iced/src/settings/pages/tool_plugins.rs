@@ -794,9 +794,12 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
                 with_profiles,
                 collected,
             } = *collection;
+            // Stopped, it doesn't go on to ask for every profile.
+            let mut with_profiles = with_profiles;
             let (members, words) = match collected {
                 Ok(collected) => {
                     let words = collected_report(&collected);
+                    with_profiles &= collected.finished;
                     (collected.members, words)
                 }
                 // Not connected: the member list's loaded rows, as before.
@@ -846,7 +849,8 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
                 },
                 move |done| {
                     Message::RiskyNotice(match done {
-                        None => String::new(),
+                        // Cancelled: an empty notice would show an empty banner.
+                        None => return Message::Nothing,
                         Some(Ok(())) => t(format!("Saved {count} members.")),
                         Some(Err(why)) => t(format!("Couldn't save the file: {why}")),
                     })

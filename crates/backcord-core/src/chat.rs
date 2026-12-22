@@ -4974,6 +4974,20 @@ pub enum DiscordCommand {
     Mass {
         steps: Vec<crate::application::MassStep>,
     },
+    /// Stop Bulk Actions' steps and its search of closed DMs, as the
+    /// account goes; no word of them follows.
+    StopMass,
+    /// Delete all DMs: delete this account's messages in each chat of the
+    /// run, many at once, and in the closed DMs it finds;
+    /// [`Event::WipedDms`] follows as it goes, and when it ends.
+    WipeDms(Box<crate::application::WipeQueue>),
+    /// Stop Delete all DMs after the deletions going on, and forget the
+    /// chats `user`'s run left, or with `keep` go on when the account
+    /// connects again.
+    StopWipeDms {
+        user: String,
+        keep: bool,
+    },
     /// Search these DMs, by channel id, for the words, one DM at a time;
     /// [`Event::ClosedFound`] follows with each one's hits.
     SearchClosed {
@@ -8399,6 +8413,8 @@ pub enum Event {
         added: usize,
         failed: Vec<String>,
     },
+    /// How Delete all DMs goes.
+    WipedDms(crate::application::WipeReport),
     MassDone {
         done: usize,
         failed: usize,

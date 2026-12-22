@@ -365,6 +365,8 @@ static STORE: Mutex<Store> = Mutex::new(Store {
     },
     owner: None,
 });
+/// The account whose trail was asked to be read.
+static ASKED: Mutex<Option<String>> = Mutex::new(None);
 /// Counts the trail's changes, so the window reads it again only then.
 static VERSION: AtomicU64 = AtomicU64::new(0);
 /// A write is waiting.
@@ -394,6 +396,36 @@ pub fn version() -> u64 {
 /// The records, oldest first.
 pub fn records() -> Vec<Record> {
     store().trail.records.clone()
+}
+
+/// Reads the trail kept for `me` once, on a thread of its own: as the
+/// first message comes, or as the history opens, recording or not.
+pub fn start_reading(me: &str) {
+    if !cache::keeps_files() {
+        return;
+    }
+    let mut asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner);
+    if asked.as_deref() == Some(me) {
+        return;
+    }
+    *asked = Some(me.to_owned());
+    let me = me.to_owned();
+    std::thread::spawn(move || load(&me));
+}
+
+/// Writes the trail and lets go of it, as BACKCORD leaves its account: a
+/// write still waiting would keep it as the next account's.
+pub(crate) fn leave_account() {
+    let left = {
+        let mut store = store();
+        let records = std::mem::take(&mut store.trail.records);
+        store.owner.take().map(|_| records)
+    };
+    if let Some(records) = left {
+        cache::keep_send_trail(Some(&records));
+    }
+    *ASKED.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    VERSION.fetch_add(1, Ordering::Relaxed);
 }
 
 /// Whether the trail was read for the account `me`.

@@ -376,6 +376,10 @@ pub struct Shared {
     /// Whether a source was zoomed in or out since a view was made, so its
     /// tile drops its ring and name meanwhile, or shows them again.
     zoom_changed: AtomicBool,
+    /// Whether nothing shows how far a message's video has got, so its
+    /// frames only redraw, and how far it got since a view was last asked.
+    bar_hidden: AtomicBool,
+    unsaid: Mutex<Option<u64>>,
 }
 
 /// A stream's clock against the window's: a frame's time on the stream's
@@ -476,6 +480,9 @@ impl Shared {
             .lock()
             .expect("video clocks")
             .retain(|key, _| sources.mapped.iter().any(|(id, _)| id == key));
+        if !sources.mapped.iter().any(|(id, _)| id.starts_with("clip:")) {
+            self.unsaid();
+        }
         let mut current = self.sources.lock().expect("video sources");
         if current.same(&sources) {
             return;
@@ -603,12 +610,28 @@ impl Shared {
                 }
             };
             if clip {
-                asked = Found::View(fresh.time);
+                let hidden = !first && self.bar_hidden.load(Ordering::Relaxed);
+                *self.unsaid.lock().expect("video time") = fresh.time.filter(|_| hidden);
+                if !hidden {
+                    asked = Found::View(fresh.time);
+                }
             } else if first && asked == Found::Redraw {
                 asked = Found::View(None);
             }
         }
         asked
+    }
+
+    /// Whether anything shows how far a message's video has got: while
+    /// nothing does, its frames ask for no view.
+    pub fn show_bar(&self, shown: bool) {
+        self.bar_hidden.store(!shown, Ordering::Relaxed);
+    }
+
+    /// How far a message's video got in the frames that asked for no view,
+    /// once.
+    pub fn unsaid(&self) -> Option<u64> {
+        self.unsaid.lock().expect("video time").take()
     }
 
     /// The window took a worker's frame in, by its key.
@@ -1568,6 +1591,18 @@ mod frame_tests {
         assert_eq!(
             shared.found(vec![fresh("bob", None), fresh("clip:i/0", Some(80))]),
             Found::View(Some(80))
+        );
+        // Its bar hidden, it only redraws, and how far it got is kept.
+        shared.show_bar(false);
+        assert_eq!(
+            shared.found(vec![fresh("clip:i/0", Some(120))]),
+            Found::Redraw
+        );
+        assert_eq!((shared.unsaid(), shared.unsaid()), (Some(120), None));
+        shared.show_bar(true);
+        assert_eq!(
+            shared.found(vec![fresh("clip:i/0", Some(160))]),
+            Found::View(Some(160))
         );
         // What no longer shows goes.
         shared.set(Sources::default());

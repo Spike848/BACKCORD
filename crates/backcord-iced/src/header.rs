@@ -325,6 +325,21 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             .wrapping(text::Wrapping::None),
     )
     .clip(true);
+    let buttons = buttons(ctx);
+    // Beside a topic or a status a long name takes no more than leaves the
+    // buttons and the search their room.
+    let name = if fills {
+        name
+    } else {
+        let after = buttons.len() as f32 * (BUTTON + 10.0)
+            + if header.search.is_some() {
+                crate::search::BOX_USED
+            } else {
+                0.0
+            };
+        let left = crate::free_layout::left_width(ctx.layout);
+        name.max_width((ctx.look.window.width - left - after - 100.0).max(120.0))
+    };
     // Only the name opens the card, not the room left after it.
     let name = card(name.into());
     head = head.push(if fills {
@@ -365,7 +380,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             .width(Length::Fill),
         );
     }
-    head = head.extend(buttons(ctx));
+    head = head.extend(buttons);
     // Black Glass's tint, as the lists' (none in other themes).
     let ground = crate::mq10::glass_header();
     container(head)

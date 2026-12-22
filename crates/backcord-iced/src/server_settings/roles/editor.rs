@@ -504,7 +504,11 @@ impl<'a> View<'a> {
         }
         let groups = match &draft.links {
             None => return parts.push(form::note(theme, "…")).into(),
-            Some(Err(why)) => return parts.push(form::error(theme, why.as_str())).into(),
+            Some(Err(why)) => {
+                return parts
+                    .push(form::error(theme, backcord_iced_kit::i18n::t(why)))
+                    .into();
+            }
             Some(Ok(groups)) => groups,
         };
         if groups.is_empty() {
@@ -841,8 +845,12 @@ impl<'a> View<'a> {
                 .filter(|info| page.original.community || !info.community)
                 .filter(|info| {
                     query.is_empty()
-                        || info.title.to_lowercase().contains(&query)
-                        || info.description.to_lowercase().contains(&query)
+                        || [info.title, info.description].into_iter().any(|words| {
+                            words.to_lowercase().contains(&query)
+                                || backcord_iced_kit::i18n::tr(words)
+                                    .to_lowercase()
+                                    .contains(&query)
+                        })
                 })
                 .collect();
             if shown.is_empty() {
@@ -850,7 +858,11 @@ impl<'a> View<'a> {
             }
             any = true;
             rows = rows.push(
-                container(form::heading(theme, group.heading.to_uppercase())).padding(Padding {
+                container(form::heading(
+                    theme,
+                    backcord_iced_kit::i18n::tr(group.heading).to_uppercase(),
+                ))
+                .padding(Padding {
                     top: 16.0,
                     bottom: 8.0,
                     ..Padding::ZERO
@@ -869,11 +881,11 @@ impl<'a> View<'a> {
                     None => "",
                 };
                 let switch = form::switch(
-                    info.title,
+                    backcord_iced_kit::i18n::tr(info.title),
                     on,
                     (editable && why.is_empty()).then(|| input(RoleInput::Permission(bit))),
                 )
-                .description(info.description)
+                .description(backcord_iced_kit::i18n::tr(info.description))
                 .locked(if locked { notice } else { why });
                 let mut entry = column![switch.view(self.cx.look)].spacing(4);
                 if let Some(warning) = info.warning {

@@ -77,6 +77,13 @@ fn a_nitro_client_theme_tints_the_window_and_goes() {
     assert!(app.theme_solid.chat.a > 0.99, "solid where it must be");
     assert!(crate::mq10::backdrop(&app).is_some());
     assert_eq!(stored(&folder)["mq10_text"]["nitro_preset"], "18");
+    // Another preset with no switch turned, as the account's own comes from
+    // Discord, tints the theme too.
+    let neon = app.theme.chat;
+    let text = &mut app.layout.prefs.mq10_text;
+    text.insert(mq10_plugins::NITRO_PRESET.to_owned(), "11".into());
+    let _ = app.sync();
+    assert_ne!(app.theme.chat, neon, "tinted again");
     // Settings Theme draws the same gradient behind Settings.
     set(&mut app, Setting::On(Mq10::SettingsTheme, true));
     assert!(crate::mq10::settings_ground(app.ctx()).is_some());

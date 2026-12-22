@@ -818,6 +818,39 @@ impl Act {
                 | Act::Moderate { .. }
         )
     }
+
+    /// Whether what decided it is still on: turned off, what waits in the
+    /// queues isn't done. The mass actions' steps have their own Stop.
+    fn wanted(&self, config: &Config) -> bool {
+        match self {
+            Act::React { .. } => !config.react.is_empty(),
+            Act::Reply {
+                message: Some(_), ..
+            } => !config.reply.is_empty(),
+            Act::Reply { guild: None, .. } => config.away.is_some(),
+            Act::Reply { .. } => {
+                config.claim.is_some() || config.recent_ban.is_some() || config.share_ban.is_some()
+            }
+            Act::Block { .. } => !config.scripts.is_empty(),
+            Act::Ban { .. } => config.ban_servers.len() >= 2,
+            Act::Disconnect { .. } | Act::ShutOut { .. } => {
+                !config.voice_banned.is_empty() || config.rejoins.is_some()
+            }
+            Act::RemoveMember { .. } => config.locked.is_some(),
+            Act::Moderate { .. } => !config.shares.is_empty(),
+            Act::LeaveGroup { .. } => config.anti_group.is_some(),
+            Act::Profile(_) | Act::Name(_) | Act::Nick { .. } | Act::Avatar(_) => {
+                config.rotator.is_on()
+            }
+            Act::Redeem { .. } => config.gifts.is_some(),
+            Act::Open(_)
+            | Act::Unfriend { .. }
+            | Act::LeaveServer { .. }
+            | Act::KickAll { .. }
+            | Act::Purge { .. }
+            | Act::Delete { .. } => true,
+        }
+    }
 }
 
 /// What the automations remember between events.
@@ -1647,7 +1680,34 @@ pub(super) fn note(world: &impl World, event: &Event, data: &Value, voice_before
 /// Does what waits, one thing every [`GAP_MS`], and Clan Switcher's turns,
 /// for as long as the service runs.
 pub(super) async fn run(api: Arc<Api>) {
+    if another_login(&api.login()) {
+        forget_waiting();
+    }
     tokio::join!(acts(api.clone()), clans(api.clone()), direct(api), rotate());
+}
+
+/// Whether `login` isn't the one the automations last ran for.
+fn another_login(login: &str) -> bool {
+    static LAST: Mutex<Option<String>> = Mutex::new(None);
+    let login = crate::token::fingerprint(login);
+    let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    last.replace(login.clone())
+        .is_some_and(|last| last != login)
+}
+
+/// Drops what waits and what was remembered for the account before: its
+/// steps left (friends to remove, servers to leave) aren't the next one's.
+fn forget_waiting() {
+    stop_mass();
+    for queue in [&QUEUE, &DIRECT] {
+        queue
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+    }
+    *STATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = State::new();
 }
 
 async fn acts(api: Arc<Api>) {
@@ -1660,6 +1720,9 @@ async fn acts(api: Arc<Api>) {
             WAKE.notified().await;
             continue;
         };
+        if !act.wanted(&config()) {
+            continue;
+        }
         if let Err(error) = perform(&api, &act).await {
             tracing::warn!(%error, ?act, "risky automations: Discord refused");
         }
@@ -1959,6 +2022,9 @@ async fn direct(api: Arc<Api>) {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .pop_front();
         if let Some(act) = next {
+            if !act.wanted(&config()) {
+                continue;
+            }
             if let Err(error) = perform(&api, &act).await {
                 tracing::warn!(%error, ?act, "automations: Discord refused");
             }
@@ -2074,6 +2140,26 @@ mod tests {
                 .expect("waited");
         });
         assert!(take_hops().contains(&url));
+    }
+
+    #[test]
+    fn what_waits_goes_once_its_automation_is_off() {
+        let answer = Act::Reply {
+            guild: None,
+            channel: "c".into(),
+            message: Some("m".into()),
+            content: "hi".into(),
+        };
+        let mut config = Config {
+            reply: parse_replies("* => hi"),
+            ..Config::default()
+        };
+        assert!(answer.wanted(&config));
+        config.reply.clear();
+        assert!(!answer.wanted(&config));
+        let user = "u".to_owned();
+        assert!(!Act::Block { user: user.clone() }.wanted(&config));
+        assert!(Act::Unfriend { user }.wanted(&config));
     }
 
     struct Fake {

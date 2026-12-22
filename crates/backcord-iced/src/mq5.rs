@@ -93,6 +93,13 @@ fn dialog_open(app: &App, plugin: Mq5) -> bool {
 pub fn sync(app: &mut App) {
     crate::mq5_regex::set_on(on(&app.layout.prefs, Mq5::RegexTester));
     crate::mq5_lyrics::sync(app);
+    // Image Compare turned off lets its pictures go, and its dialog.
+    let compare = &app.mq5.compare;
+    if (compare.first.is_some() || compare.second.is_some())
+        && !on(&app.layout.prefs, Mq5::ImageCompare)
+    {
+        app.mq5.compare = crate::mq5_compare::Compare::default();
+    }
     backcord_core::mq5_mpris::set_on(media(&app.layout.prefs));
 }
 

@@ -457,6 +457,15 @@ fn measure_aside(app: &mut App, old: &Messages, edge_changed: bool) {
         aside.looks = looks;
         aside.heights = heights;
         aside.place_rows();
+        // A time counting down here goes on though the channel's rows, which
+        // say it for both, aren't measured again.
+        if aside
+            .messages
+            .iter()
+            .any(|message| crate::timeline::clocks::relative_time(message))
+        {
+            app.timeline.clocks.relative = true;
+        }
     }
 }
 
@@ -694,7 +703,10 @@ impl<'a> SideComposer<'a> {
         .markdown()
         .spelling(&cx.composer.spelling, theme.danger)
         .passes(crate::shortcuts::passes)
-        .suggesting(crate::suggest::suggesting(cx, self.which));
+        .suggesting(crate::suggest::suggesting(cx, self.which))
+        // Compose Mode and Typing Settings, as in the channel's composer.
+        .compose_mode(cx.layout.prefs.compose_mode.unwrap_or(false))
+        .caret_look(crate::look_more::caret(&cx.layout.prefs));
         // Ctrl+V takes files and pictures where the thread takes them, as
         // the channel's composer does.
         let field = if self.which == Writing::Aside && cx.state.aside_can_attach() {

@@ -93,6 +93,10 @@ pub fn ids(written: &str) -> Vec<String> {
 /// Hands Discord's side Channel Bridge and Giveaway Joiner as `prefs` has
 /// them.
 pub fn configure(prefs: &Prefs) {
+    // Off, Soften Messages stops what it's at.
+    if !on(prefs, Mq9::Soften) {
+        mq9_auto::stop_rewrite();
+    }
     let giveaways = on(prefs, Mq9::GiveawayJoiner).then(|| Giveaways {
         join: text(prefs, plugins::GIVEAWAY_ONLY_TELL) != "on",
         servers: ids(text(prefs, plugins::GIVEAWAY_SERVERS)),
@@ -540,6 +544,13 @@ pub fn does(written: &str, fill: &Fill) -> Does {
 /// Sends `words` in the open conversation, as a reply to `item` with
 /// one, keeping what the message box held.
 pub(crate) fn send_now(app: &mut App, words: String, reply: Option<String>) {
+    // A bot's command runs from the message box alone; anything else goes
+    // beside it, taking neither its files nor its reply.
+    if !words.trim_start().starts_with('/') {
+        app.client
+            .dispatch(Action::SendBeside { text: words, reply });
+        return;
+    }
     let kept = app.client.state().draft().to_owned();
     if let Some(item) = reply {
         app.client.dispatch(Action::Reply(item));

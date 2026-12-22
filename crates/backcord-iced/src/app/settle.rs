@@ -223,6 +223,8 @@ impl App {
         tasks.push(crate::mq2::buzz_heard(self));
         // Staff Scanner: who joins the voice channel this account is in.
         crate::mod_tools::scan(self);
+        // Record My Mic turned off while it records: it stops there.
+        crate::palette::record_mic_off(self);
         let recording = self.recording_keybind();
         if recording != self.keybinds.paused {
             self.keybinds.paused = recording;
@@ -365,7 +367,7 @@ impl App {
                     .get()
                     .and_then(Settings::preview)
                     .cloned()
-                    .unwrap_or_else(|| self.themes.shown());
+                    .unwrap_or_else(|| crate::look_plugins::themed(self));
                 self.show_theme(shown);
                 // The window's backdrop and blur set again with it, as the
                 // theme or Glass blur changed.

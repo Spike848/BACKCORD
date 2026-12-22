@@ -181,9 +181,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             if app.client.state().selected.as_deref() != Some(room.as_str()) {
                 return Task::none();
             }
+            // Failed, what was typed stays in the composer.
             let text = match result {
                 Ok(text) => text,
-                Err(why) => format!("({why})"),
+                Err(why) => {
+                    app.client.app.state.notice = Some(why);
+                    return app.sync();
+                }
             };
             let caret = text.len();
             crate::composer::replace_text(app, crate::composer::Writing::Draft, text, caret);

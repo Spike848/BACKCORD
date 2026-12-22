@@ -12,7 +12,7 @@ use crate::relationship_alerts::{self as alerts, Kept, Known, RelationshipAlert}
 pub(super) struct Watch {
     /// Where each account's lists and alerts are kept; none in the tests
     /// that don't give one.
-    file: Option<std::path::PathBuf>,
+    pub(super) file: Option<std::path::PathBuf>,
     /// The account whose lists `known` are.
     account: Option<String>,
     known: Option<Known>,
@@ -60,11 +60,13 @@ impl Application {
     /// servers with those known: what others took away is listed first in
     /// Friend Alerts and notified, unless this account is set to Do Not
     /// Disturb. An account's first snapshot is compared with what was kept
-    /// as BACKCORD last saw it.
+    /// as BACKCORD last saw it. A request `requested` notifies of already,
+    /// with its Accept and Ignore, is only listed.
     #[cfg(feature = "discord")]
     pub(super) fn watch_relationships(
         &mut self,
         snapshot: &backcord_discord::service::Snapshot,
+        requested: &[Effect],
     ) -> Vec<Effect> {
         use backcord_discord::service::Status;
         if snapshot.status != Status::Online || self.state.preview {
@@ -108,8 +110,16 @@ impl Application {
         if self.state.do_not_disturb() {
             return vec![];
         }
+        let told = |alert: &RelationshipAlert| {
+            alert.removal == alerts::Removal::RequestReceived
+                && requested.iter().any(|effect| {
+                    matches!(effect, Effect::Notify(told)
+                        if told.friend.as_deref() == Some(alert.id.as_str()))
+                })
+        };
         fresh
             .iter()
+            .filter(|alert| !told(alert))
             .map(|alert| Effect::Notify(self.relationship_alert(alert, snapshot)))
             .collect()
     }

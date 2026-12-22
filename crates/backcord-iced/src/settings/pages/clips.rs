@@ -14,8 +14,8 @@ use backcord_core::{
     voice::Command,
 };
 use iced::{
-    Alignment, Element, Length, Task,
-    widget::{column, row, text},
+    Element, Length, Task,
+    widget::{Space, column, row, text},
 };
 
 use crate::settings::{Event, Page, Section, Settings};
@@ -462,13 +462,16 @@ impl<'a> Page<'a> {
                 .path
                 .extension()
                 .is_some_and(|extension| extension.eq_ignore_ascii_case("png"));
-            gallery = gallery.push(
+            // The buttons under the name: beside it, they left it no room in
+            // Italian.
+            gallery = gallery.push(column![
+                text(name)
+                    .size(14)
+                    .color(theme.text)
+                    .wrapping(text::Wrapping::WordOrGlyph),
+                text(size(clip.bytes)).size(12).color(theme.muted),
+                Space::new().height(6),
                 row![
-                    column![
-                        text(name).size(14).color(theme.text),
-                        text(size(clip.bytes)).size(12).color(theme.muted),
-                    ]
-                    .width(Length::Fill),
                     action(
                         theme,
                         if still {
@@ -503,8 +506,9 @@ impl<'a> Page<'a> {
                     .small(),
                 ]
                 .spacing(8)
-                .align_y(Alignment::Center),
-            );
+                .wrap()
+                .vertical_spacing(8),
+            ]);
         }
         parts.push(gallery.into());
         form::page(parts)

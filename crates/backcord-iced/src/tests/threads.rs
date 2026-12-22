@@ -717,4 +717,13 @@ fn a_forums_header_sorts_filters_lays_out_and_edits_its_tags() {
         .and_then(|forum| forum.editor.as_ref())
         .map_or(0, |editor| editor.tags.len());
     assert_eq!(tags, 3);
+    // An emoji pasted beside the tag's own takes its place.
+    let _ = crate::forum::update(&mut app, crate::forum::Event::TagEmoji(0, "🐛🎉".into()));
+    let emoji = app
+        .client
+        .state()
+        .forum()
+        .and_then(|forum| forum.editor.as_ref())
+        .and_then(|editor| editor.tags[0].emoji_name.clone());
+    assert_eq!(emoji.as_deref(), Some("🎉"));
 }

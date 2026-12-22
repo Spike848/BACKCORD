@@ -54,6 +54,8 @@ pub use profile_plugins::apply as apply_profile_plugins;
 pub mod server_plugins;
 pub use server_plugins::apply as apply_server_plugins;
 mod clip_editor;
+mod wipe_dms;
+pub use wipe_dms::confirmed as wipe_confirmed;
 pub mod localedit;
 pub mod mp4_plugins;
 pub mod people_plus;
@@ -444,6 +446,7 @@ pub enum Pref {
     FakeTyping(bool),
     NameHistory(bool),
     LocalNicknames(bool),
+    MarkUsers(bool),
     SoundboardEverywhere(bool),
     BulkActions(bool),
     FreeVoiceActivity(bool),
@@ -1090,14 +1093,16 @@ impl Settings {
                 self.neon_hex = Some((avatar, typed));
             }
             Pref::AvatarNeonGlow(value, done) => {
-                let percent = value.clamp(1, 100) as u8;
+                // None only as it's typed: an emptied field stays empty.
+                let percent = value.clamp(u32::from(!done), 100) as u8;
                 prefs.avatar_neon_glow = Some(percent);
                 if done {
                     cx.keep("avatar_neon_glow", percent);
                 }
             }
             Pref::NeonIconsGlow(value, done) => {
-                let percent = value.clamp(1, 100) as u8;
+                // None only as it's typed: an emptied field stays empty.
+                let percent = value.clamp(u32::from(!done), 100) as u8;
                 prefs.neon_icons_glow = Some(percent);
                 if done {
                     cx.keep("neon_icons_glow", percent);
@@ -1116,8 +1121,10 @@ impl Settings {
                 }
             }
             Pref::GlassOpacity(value, done) => {
-                let percent =
-                    (value.min(100) as u8).clamp(crate::mq10::GLASS_LEAST, crate::mq10::GLASS_MOST);
+                // Under the least only as it's typed: the "3" of "30" stays
+                // for the "0" to follow, and `glass_opacity` holds it.
+                let least = if done { 0 } else { crate::mq10::GLASS_LEAST };
+                let percent = (value.min(100) as u8).clamp(least, crate::mq10::GLASS_MOST);
                 prefs.glass_opacity = Some(percent);
                 if done {
                     cx.keep("glass_opacity", percent);
@@ -1493,6 +1500,7 @@ impl Settings {
                 prefs.reveal_links = Some(on);
                 backcord_core::extras::set_reveal_links(on);
                 cx.keep("reveal_links", on);
+                cx.request(Request::Changed(Shown::Rows));
             }
             Pref::LongAsFile(on) => {
                 prefs.long_as_file = Some(on);
@@ -1663,6 +1671,11 @@ impl Settings {
                 prefs.local_nicknames = Some(on);
                 apply_av(prefs);
                 cx.keep("local_nicknames", on);
+            }
+            Pref::MarkUsers(on) => {
+                prefs.mark_users = Some(on);
+                apply_av(prefs);
+                cx.keep("mark_users", on);
             }
             Pref::NameHistory(on) => {
                 prefs.name_history = Some(on);

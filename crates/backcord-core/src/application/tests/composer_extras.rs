@@ -418,6 +418,35 @@ fn what_goes_beside_the_composer_leaves_its_reply_once_sent() {
     assert!(matches!(app.state.compose(), Some(Compose::Reply { .. })));
 }
 
+/// Custom Menu's Send leaves the files waiting and the reply open to the
+/// composer.
+#[test]
+fn text_sent_beside_takes_neither_the_files_nor_the_reply() {
+    let mut app = discord_channel();
+    let folder = tempfile::tempdir().unwrap();
+    let notes = folder.path().join("notes.txt");
+    std::fs::write(&notes, "notes").unwrap();
+    app.dispatch(Action::SetDraft("kept".into()));
+    app.dispatch(Action::Reply("d:5".into()));
+    app.dispatch(Action::Stage(vec![notes]));
+    assert_eq!(app.state.staged().len(), 1);
+    let Command::Send {
+        body, reply, files, ..
+    } = send_command(app.dispatch(Action::SendBeside {
+        text: "on its own".into(),
+        reply: None,
+    }))
+    else {
+        unreachable!()
+    };
+    assert_eq!(body, "on its own");
+    assert_eq!(reply, None);
+    assert!(files.is_empty());
+    assert_eq!(app.state.draft(), "kept");
+    assert_eq!(app.state.staged().len(), 1);
+    assert!(matches!(app.state.compose(), Some(Compose::Reply { .. })));
+}
+
 #[test]
 fn message_burst_and_sed_edit_leave_an_edit_open_as_it_is() {
     let mut app = discord_channel();

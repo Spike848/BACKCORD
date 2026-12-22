@@ -73,8 +73,8 @@ pub fn offsets(text: &str) -> Vec<(&str, i32)> {
                 _ => (1, written),
             };
             let (hours, minutes) = rest.split_once(':').unwrap_or((rest, "0"));
-            let hours: i32 = hours.parse().ok()?;
-            let minutes: i32 = minutes.parse().ok()?;
+            let hours = i32::from(hours.parse::<u8>().ok()?);
+            let minutes = i32::from(minutes.parse::<u8>().ok()?);
             if id.is_empty() || hours > 14 || minutes >= 60 {
                 return None;
             }

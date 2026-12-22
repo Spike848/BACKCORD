@@ -560,8 +560,10 @@ pub fn sidebar(
     // match plain ones, one buffer for all.
     let wanted = backcord_core::name_search::fold(filter);
     let mut folded = String::new();
-    let mut listed: Vec<&ChatRoom> = state
-        .scoped_rooms()
+    let scoped: Vec<&ChatRoom> = state.scoped_rooms().collect();
+    let mut listed: Vec<&ChatRoom> = scoped
+        .iter()
+        .copied()
         .filter(|room| {
             if wanted.is_empty() {
                 return true;
@@ -574,7 +576,7 @@ pub fn sidebar(
     // mentions in them, as Discord's does. Only the row: the server's badge
     // counts each post already.
     let mut posts: HashMap<&str, (u64, u64)> = HashMap::new();
-    for room in state.scoped_rooms() {
+    for &room in &scoped {
         if let Some(parent) = room.parent.as_deref()
             && (room.unread > 0 || room.mentions > 0)
         {
@@ -627,7 +629,7 @@ pub fn sidebar(
         });
         // Pinned DMs come first, in the order they were pinned, then each
         // folder's in its order, then the rest.
-        listed.sort_by_key(|room| dm_place(state, &room.id));
+        listed.sort_by_cached_key(|room| dm_place(state, &room.id));
     }
     // Each DM folder's count, unread mark and mentions, of the DMs listed.
     let mut folders: HashMap<&str, (usize, bool, u64)> = HashMap::new();
@@ -662,7 +664,7 @@ pub fn sidebar(
     };
     let mut in_pinned = 0;
     if !pinned.is_empty() {
-        listed.sort_by_key(|room| pinned_at(room).unwrap_or(usize::MAX));
+        listed.sort_by_cached_key(|room| pinned_at(room).unwrap_or(usize::MAX));
         in_pinned = listed
             .iter()
             .take_while(|room| pinned_at(room).is_some())
@@ -747,7 +749,7 @@ pub fn sidebar(
         let selected = state.selected.as_ref() == Some(&room.id);
         let unread = room.unread > 0;
         // A DM folder's heading over its DMs, which a folded one hides but
-        // for the open one.
+        // for the open one, and for those a search finds.
         let folder = direct.then(|| state.dm_folder_of(&room.id)).flatten();
         if direct && folder.map(|folder| folder.id.as_str()) != in_folder {
             in_folder = folder.map(|folder| folder.id.as_str());
@@ -758,13 +760,13 @@ pub fn sidebar(
                     id: folder.id.clone(),
                     name: folder.name.clone(),
                     count,
-                    collapsed: folder.collapsed,
+                    collapsed: folder.collapsed && query.is_empty(),
                     unread,
                     badge: count_badge(mentions),
                 });
             }
         }
-        if folder.is_some_and(|folder| folder.collapsed) && !selected {
+        if folder.is_some_and(|folder| folder.collapsed) && query.is_empty() && !selected {
             continue;
         }
         // Under a folded category only the open channel, unread ones and
@@ -827,7 +829,7 @@ pub fn sidebar(
             SideRow::Room(_) | SideRow::Heading { .. } | SideRow::DmFolder { .. }
         )
     }) {
-        let empty = if state.scoped_rooms().next().is_some() {
+        let empty = if !scoped.is_empty() {
             backcord_iced_kit::i18n::tr("No matching conversations.")
         } else if direct {
             backcord_iced_kit::i18n::tr(

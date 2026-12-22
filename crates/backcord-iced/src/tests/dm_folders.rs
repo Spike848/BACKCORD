@@ -104,6 +104,15 @@ fn dms_picked_with_ctrl_go_in_a_folder_named_in_place() {
     assert!(
         !listed(&app).contains(&dms[0]) || app.client.state().selected.as_ref() == Some(&dms[0])
     );
+    // A search finds them in it all the same.
+    let name = {
+        let rooms = &app.client.state().rooms;
+        let room = rooms.iter().find(|room| room.id == dms[0]);
+        room.expect("the DM").name.clone()
+    };
+    let _ = app.update(Message::Side(Event::Filter(name)));
+    assert!(listed(&app).contains(&dms[0]), "found in a folded folder");
+    let _ = app.update(Message::Side(Event::Filter(String::new())));
     let _ = app.update(Message::Side(Event::ToggleFolder(folder.id.clone())));
 
     // Another DM dragged onto the folder goes in it; dragged onto the

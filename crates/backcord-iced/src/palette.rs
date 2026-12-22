@@ -624,6 +624,18 @@ fn act(app: &mut App, chosen: Act) -> Task<Message> {
     }
 }
 
+/// Record My Mic turned off while it records: its row to stop it is gone,
+/// so the recording ends and is saved.
+pub(crate) fn record_mic_off(app: &mut App) {
+    if app.layout.prefs.record_mic.unwrap_or(false) {
+        return;
+    }
+    if let Some(recording) = app.mic_recording.take() {
+        let notice = save_mic_recording(recording);
+        app.client.dispatch(Action::Notice(notice));
+    }
+}
+
 /// Record My Mic: stops the recording and saves it in Downloads as an
 /// Ogg Opus file; what to tell of it.
 fn save_mic_recording(recording: backcord_core::recorder::Recording) -> String {

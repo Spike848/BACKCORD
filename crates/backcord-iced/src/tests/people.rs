@@ -26,6 +26,20 @@ use crate::{
 /// Riley's message in the preview's #general.
 const RILEYS: &str = "Yep. I should be free after dinner.";
 
+/// One account's friend link goes as another is switched to.
+#[test]
+fn a_friend_link_is_its_accounts_alone() {
+    let (mut app, _folder) = preview();
+    app.client.app.state.discord_user = Some("1".into());
+    friends::friends_sync(&mut app);
+    app.friends.link = Some(Err("Made".into()));
+    friends::friends_sync(&mut app);
+    assert!(app.friends.link.is_some());
+    app.client.app.state.discord_user = Some("2".into());
+    friends::friends_sync(&mut app);
+    assert!(app.friends.link.is_none());
+}
+
 /// The labels of the open menu's rows.
 fn menu_rows(app: &App) -> Vec<String> {
     app.win

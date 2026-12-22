@@ -202,7 +202,7 @@ On the DM home (`sidebar/folders.rs`), DMs pinned from their menu (Pin,
 Unpin) come first, then the DM folders, each a heading (a chevron, a folder,
 its name or "New folder", how many DMs it lists, their mentions) over its
 DMs, set in 12 px, then the rest. A click on a folder's heading folds it,
-keeping the open DM; its menu renames it, in a field in its place (Enter
+keeping the open DM (a search finds its others all the same); its menu renames it, in a field in its place (Enter
 keeps the name), or deletes it, its DMs staying. A DM's menu offers New
 folder after Pin while it's in none, and Remove from folder while it's in
 one. A DM is in one place at a time: pinned, in one folder, or loose.
@@ -359,7 +359,9 @@ underlined. Under a dialog that takes the keys none fires.
   the oldest unread message.
 - Ctrl+I opens or closes the inbox; Ctrl+Shift+E, with it open, marks its top
   item read: the Unreads' first channel, or the Mentions' newest message.
-  Ctrl+P opens or closes the pins, Ctrl+U the member list.
+  Under the desktop's own title bar, which has no Inbox button, it opens at
+  the window's top right. Ctrl+P opens or closes the pins, Ctrl+U the member
+  list.
 - Ctrl+E and Ctrl+S open or close the emoji and the sticker picker
   (Ctrl+G the GIFs, as before); Ctrl+Shift+U opens the file dialog to
   upload; Alt+R starts a voice message where one may be sent,

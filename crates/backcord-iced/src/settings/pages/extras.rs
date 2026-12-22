@@ -276,6 +276,7 @@ pub fn apply_av(prefs: &crate::layout::Prefs) {
     backcord_core::extras::set_hidden_flags(prefs.hidden_flags.unwrap_or(false));
     backcord_core::backcord_discord::name_history::set_on(prefs.name_history.unwrap_or(false));
     backcord_core::extras::set_local_nicknames(prefs.local_nicknames.unwrap_or(false));
+    backcord_core::extras::set_mark_users(prefs.mark_users.unwrap_or(true));
     backcord_core::extras::set_soundboard_everywhere(prefs.soundboard_everywhere.unwrap_or(false));
     backcord_core::extras::set_free_voice_activity(prefs.free_voice_activity.unwrap_or(false));
     backcord_core::extras::set_typing_friends(prefs.typing_friends.unwrap_or(false));
@@ -284,9 +285,11 @@ pub fn apply_av(prefs: &crate::layout::Prefs) {
         prefs.message_peek.unwrap_or(false) || prefs.ghosted.unwrap_or(false),
     );
     stream_connection::set_stream_bitrate(
+        // On without a choice saved, it's the 10 the page shows.
         prefs
-            .stream_bitrate
-            .filter(|_| prefs.stream_bitrate_on.unwrap_or(false)),
+            .stream_bitrate_on
+            .unwrap_or(false)
+            .then(|| prefs.stream_bitrate.unwrap_or(10)),
     );
     let picture = prefs
         .custom_stream_preview
@@ -842,6 +845,7 @@ impl PluginGroup {
             | Pref::Husk(..)
             | Pref::WebVideos(..) => PluginGroup::Reading,
             Pref::LocalNicknames(..)
+            | Pref::MarkUsers(..)
             | Pref::NameHistory(..)
             | Pref::TypingFriends(..)
             | Pref::HiddenFlags(..)
@@ -1015,9 +1019,10 @@ thread_local! {
 }
 
 thread_local! {
-    /// Laying out a page's own plugin cards, which Plugins' search doesn't
-    /// narrow.
-    static HOMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The page whose own plugin cards are being laid out, which Plugins'
+    /// search doesn't narrow; none for Plugins itself.
+    static HOMED: std::cell::Cell<Option<crate::settings::Section>> =
+        const { std::cell::Cell::new(None) };
 }
 
 impl<'a> Page<'a> {
@@ -1050,14 +1055,14 @@ impl<'a> Page<'a> {
         section: crate::settings::Section,
     ) -> Vec<Element<'a, Message>> {
         let theme = self.cx.look.theme;
-        HOMED.set(true);
+        HOMED.set(Some(section));
         let cards: Vec<Element<'a, Message>> = self
             .plugin_cards()
             .into_iter()
             .filter(|card| card.home == Some(section))
             .filter_map(|card| card.element)
             .collect();
-        HOMED.set(false);
+        HOMED.set(None);
         if cards.is_empty() {
             return Vec::new();
         }
@@ -1161,6 +1166,7 @@ impl<'a> Page<'a> {
         let fake_typing = prefs.fake_typing.unwrap_or(false);
         let name_history = prefs.name_history.unwrap_or(false);
         let local_nicknames = prefs.local_nicknames.unwrap_or(false);
+        let mark_users = prefs.mark_users.unwrap_or(true);
         let soundboard_everywhere = prefs.soundboard_everywhere.unwrap_or(false);
         let bulk_actions = prefs.bulk_actions.unwrap_or(false);
         let free_voice_activity = prefs.free_voice_activity.unwrap_or(false);
@@ -1790,6 +1796,13 @@ impl<'a> Page<'a> {
                 tr("Adds Local nickname to people's menus: a name of your choice shown in place of theirs everywhere in BACKCORD, only to you. Discord isn't told."),
                 local_nicknames,
                 Pref::LocalNicknames(!local_nicknames),
+                None,
+            ),
+            self.plugin(
+                tr("Mark user"),
+                tr("Adds Mark user to people's menus: the marked show in bright red in voice, and keep the name they had when marked, their local nickname included, even if they change it. Only you see it."),
+                mark_users,
+                Pref::MarkUsers(!mark_users),
                 None,
             ),
             self.plugin(
@@ -2767,7 +2780,7 @@ impl<'a> Page<'a> {
                     t(format!("Loaded {id}: turn it on below.")),
                     theme.secondary,
                 ),
-                Err(error) => (error.clone(), theme.danger),
+                Err(error) => (t(error.clone()), theme.danger),
             };
             parts.push(text(words).size(14).color(colour).into());
         }
@@ -2871,7 +2884,7 @@ impl<'a> Page<'a> {
             card = card.push(text(commands.join("\n")).size(13).color(theme.secondary));
         }
         if let Some(error) = &plugin.error {
-            card = card.push(text(error.clone()).size(13).color(theme.danger));
+            card = card.push(text(t(error.clone())).size(13).color(theme.danger));
         }
         card = card.push(form::buttons([
             action(
@@ -2919,7 +2932,18 @@ impl<'a> Page<'a> {
                 });
             }
         });
-        if !HOMED.get() && !plugin_found(&self.s.plugin_search, name, description) {
+        let star = super::tool_plugins::starred(&self.cx.layout.prefs, name);
+        // Only the cards that show are laid out: every view makes them all.
+        let shown = match HOMED.get() {
+            Some(section) => home == Some(section),
+            None => {
+                plugin_found(&self.s.plugin_search, name, description)
+                    && (home.is_none()
+                        || star == Some(true)
+                        || !self.s.plugin_search.trim().is_empty())
+            }
+        };
+        if !shown {
             // Still counted in Plugins' title.
             return Some(Card {
                 home,
@@ -2929,6 +2953,26 @@ impl<'a> Page<'a> {
                 element: None,
             });
         }
+        // In a section folded shut, only counted in its heading.
+        if HOMED.get().is_none()
+            && star != Some(true)
+            && self.s.plugin_search.trim().is_empty()
+            && self
+                .cx
+                .layout
+                .prefs
+                .folded_plugin_groups
+                .iter()
+                .any(|key| key == group.key())
+        {
+            return Some(Card {
+                home,
+                group,
+                on,
+                starred: false,
+                element: Some(Space::new().into()),
+            });
+        }
         let theme = self.cx.look.theme;
         let open = self.s.plugin_info.as_deref() == Some(name);
         let mut top = row![
@@ -2936,6 +2980,7 @@ impl<'a> Page<'a> {
                 .size(16)
                 .font(BOLD)
                 .color(theme.text)
+                .wrapping(text::Wrapping::WordOrGlyph)
                 .width(Length::Fill)
         ]
         .spacing(10)
@@ -2950,7 +2995,6 @@ impl<'a> Page<'a> {
                 )
                 .size(32.0, 20),
         );
-        let star = super::tool_plugins::starred(&self.cx.layout.prefs, name);
         if let Some(starred) = star {
             top = top.push(
                 self.cx
@@ -3699,7 +3743,7 @@ impl<'a> Page<'a> {
                 options.push(buttons.into());
                 options.push(form::note(
                     theme,
-                    tr("PNG, JPEG, GIF or WebP, shown at up to 1280 by 720. It doesn't show while your stream previews are hidden."),
+                    tr("PNG, JPEG, GIF or WebP, shown at up to 512 by 288. It doesn't show while your stream previews are hidden."),
                 ));
                 (
                     tr("Custom Stream Preview"),
@@ -4853,6 +4897,7 @@ impl<'a> Page<'a> {
                             backcord_iced_kit::i18n::t(format!("Close all {dms} DMs")),
                             backcord_iced_kit::i18n::t(format!("Click again to close {dms} DMs")),
                         ));
+                        self.wipe_dms(idle, &mut options);
                         options.push(form::heading(theme, tr("FRIEND REQUESTS")));
                         let requests = dialog.requests.len();
                         options.push(run(

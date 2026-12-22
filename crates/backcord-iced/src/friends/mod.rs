@@ -74,6 +74,8 @@ pub struct Friends {
     /// What accepting a friend link pasted in the field came to: who's a
     /// friend now, or why not.
     link_note: Option<Result<String, String>>,
+    /// The Discord account they're of.
+    link_user: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -156,7 +158,19 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Filter(filter) => {
             app.friends.filter = filter;
-            return app.ask();
+            // From the top: a shorter list under the old place would show
+            // nothing.
+            app.friends.scroll = None;
+            return Task::batch([
+                operation::scroll_to(
+                    LIST,
+                    iced::widget::scrollable::AbsoluteOffset {
+                        x: None,
+                        y: Some(0.0),
+                    },
+                ),
+                app.ask(),
+            ]);
         }
         Event::Scrolled(scroll) => {
             app.friends.scroll = Some(scroll);
@@ -485,6 +499,13 @@ pub fn friends_sync(app: &mut App) {
         app.friends.add_name.clear();
     }
     app.friends.add_sent = sent;
+    // Another account's link isn't this one's to share.
+    let user = &app.client.state().discord_user;
+    if app.friends.link_user != *user {
+        app.friends.link_user.clone_from(user);
+        app.friends.link = None;
+        app.friends.link_note = None;
+    }
 }
 
 /// The pictures the friends and requests screens show: the avatars of
@@ -996,7 +1017,9 @@ fn blocked_note<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                 link
             ]
             .spacing(4)
-            .width(Length::Fill),
+            .width(Length::Fill)
+            // The link under the words where both don't fit on a line.
+            .wrap(),
             ctx.look
                 .icon_button(
                     Icon::X,
@@ -1075,16 +1098,13 @@ fn add_friend_page<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         )
         .height(24)
         .align_y(Alignment::Center),
-        container(
-            text(backcord_iced_kit::i18n::tr(
-                "You can add friends with their Discord username, or paste their friend link."
-            ))
-            .size(16)
-            .font(SEMIBOLD)
-            .color(theme.text)
-        )
-        .height(20)
-        .align_y(Alignment::Center),
+        // As tall as its lines: two where the page is narrow.
+        text(backcord_iced_kit::i18n::tr(
+            "You can add friends with their Discord username, or paste their friend link."
+        ))
+        .size(16)
+        .font(SEMIBOLD)
+        .color(theme.text),
         Space::new().height(8),
         field,
     ]
@@ -1110,7 +1130,7 @@ fn add_friend_page<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         AddFriend {
             outcome: Some(Err(error)),
             ..
-        } => (error.clone(), theme.danger),
+        } => (backcord_iced_kit::i18n::t(error), theme.danger),
         _ => (String::new(), theme.muted),
     };
     if !note.is_empty() {
@@ -1126,7 +1146,13 @@ fn add_friend_page<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                 .color(theme.live),
             );
         }
-        Some(Err(error)) => page = page.push(text(error.clone()).size(14).color(theme.danger)),
+        Some(Err(error)) => {
+            page = page.push(
+                text(backcord_iced_kit::i18n::t(error))
+                    .size(14)
+                    .color(theme.danger),
+            );
+        }
         None => {}
     }
     page = page.push(Space::new().height(24)).push(friend_link(ctx));
@@ -1212,7 +1238,11 @@ fn friend_link<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             .spacing(12)
             .align_y(Alignment::Center);
             if let Some(Err(error)) = other {
-                line = line.push(text(error.clone()).size(14).color(theme.danger));
+                line = line.push(
+                    text(backcord_iced_kit::i18n::t(error))
+                        .size(14)
+                        .color(theme.danger),
+                );
             }
             line.into()
         }
@@ -1362,10 +1392,11 @@ pub fn add_friend_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Messa
         return None;
     }
     let theme = ctx.look.theme;
-    let close = button(ctx.look.glyph(Icon::X, 18, theme.secondary).boxed(28))
-        .padding(0)
-        .on_press(Message::Friends(Event::CloseAdd))
-        .style(lit_style(None, theme.hover, 6.0));
+    let close = ctx.look.icon_button(
+        Icon::X,
+        backcord_iced_kit::i18n::tr("Close"),
+        Message::Friends(Event::CloseAdd),
+    );
     let sending = dialog_state.sending;
     let name = &ctx.friends.add_name;
     let mut input = field(
@@ -1422,7 +1453,7 @@ pub fn add_friend_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Messa
         AddFriend {
             outcome: Some(Err(error)),
             ..
-        } => (error.clone(), theme.danger),
+        } => (backcord_iced_kit::i18n::t(error), theme.danger),
         _ => (String::new(), theme.muted),
     };
     if !note.is_empty() {

@@ -105,7 +105,7 @@ pub fn apply_ceiling(prefs: &Prefs) {
         on(prefs, Mq11::MemoryCeiling) && plugins::text_of(prefs, plugins::MEMORY_HARD) == "on"
     });
     match wanted {
-        Some(mb) => match mq11_memory::hard_ceiling(Some(mb * 1024 * 1024)) {
+        Some(mb) => match mq11_memory::hard_ceiling(Some(mb.saturating_mul(1024 * 1024))) {
             Ok(()) => HARD_SET.store(true, Ordering::Relaxed),
             Err(error) => tracing::info!(%error, "Memory Ceiling: no hard ceiling"),
         },

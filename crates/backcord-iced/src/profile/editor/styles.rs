@@ -40,7 +40,7 @@ pub(super) fn customize<'a>(
     let banner_enabled = ready && core.may_picture(ProfilePicture::Banner);
     let look_enabled = core.may_write(ProfileText::ThemeTop);
     let choose = |kind: CollectibleKind| Some(message(Event::Wardrobe(Some(kind))));
-    let plus = || Element::from(ctx.look.glyph(Icon::Plus, 26, Color::WHITE));
+    let plus = || Element::from(ctx.look.glyph(Icon::Plus, 26, theme.text));
     let group = |title: &'a str, body: Element<'a, Message>| {
         column![elide(title).size(14).font(SEMIBOLD).color(theme.text), body].spacing(8)
     };
@@ -84,7 +84,7 @@ pub(super) fn customize<'a>(
                         let hover = theme.hover;
                         move |_| rounded(hover, 6)
                     }),
-                ctx.look.glyph(Icon::Plus, 22, Color::WHITE),
+                ctx.look.glyph(Icon::Plus, 22, theme.text),
             ]
             .spacing(8)
             .padding([0, 8])
@@ -280,7 +280,7 @@ pub(super) fn customize<'a>(
         text(backcord_iced_kit::i18n::tr("NEW"))
             .size(10)
             .font(BOLD)
-            .color(Color::WHITE)
+            .color(theme.on_accent)
             .wrapping(text::Wrapping::None),
     )
     .padding([1, 6])
@@ -438,7 +438,7 @@ fn nitro_offer<'a>(ctx: crate::ctx::Ctx<'a>, core: &'a ProfileEditor) -> Element
             elide(label)
                 .size(14)
                 .font(SEMIBOLD)
-                .color(Color::WHITE)
+                .color(theme.on_accent)
                 .centred(),
         )
         .center_y(34),

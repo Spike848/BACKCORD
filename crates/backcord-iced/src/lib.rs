@@ -456,6 +456,8 @@ pub fn run(
     layout::flush_all();
     chatwin::flush();
     backcord_core::backcord_discord::name_history::flush();
+    backcord_core::presence_lab::flush();
+    backcord_core::voice_stats::finish();
     match ran {
         Ok(()) => {}
         // Only the GPU may start when it's chosen (`renderer::choose`): the

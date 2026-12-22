@@ -524,7 +524,8 @@ pub(super) fn stickers<'a>(
             .interaction(iced::mouse::Interaction::Pointer);
         stickers = stickers.push(crate::widgets::Spot::new(pressable, ctx.link_spot).by_press());
     }
-    any.then(|| stickers.into())
+    // Wrapped where the lane (a thread beside) is narrower than the three.
+    any.then(|| stickers.wrap().vertical_spacing(8).into())
 }
 
 /// A file's card: its icon in the accent, its name and size (and why a
@@ -717,6 +718,8 @@ fn file_preview<'a>(
                     "Pages 1–{} of {total}: save it to read the rest.",
                     pages.len()
                 ))
+            } else if *total == 1 {
+                backcord_iced_kit::i18n::tr("1 page").to_owned()
             } else {
                 backcord_iced_kit::i18n::t(format!("{total} pages"))
             };

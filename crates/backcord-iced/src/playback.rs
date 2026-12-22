@@ -1114,6 +1114,21 @@ fn fallbacks<'a>(
 /// The core's word for a video whose message or file is gone.
 const GONE: &str = "This video is no longer available.";
 
+/// Whether anything may show how far the playing video has got: its bar,
+/// under the pointer, paused or full screen, or a quest's count. While
+/// nothing does, its frames ask for no view (`Shared::show_bar`).
+pub fn bar_shown(app: &App) -> bool {
+    app.playback.clip_full
+        || app.playback.clip_volume > 0
+        || app.pointed.clip.is_some()
+        || app
+            .client
+            .state()
+            .video
+            .as_ref()
+            .is_none_or(|video| !video.playing || video.room == backcord_core::quests::VIDEO_ROOM)
+}
+
 /// A video's speed button's width.
 const SPEED_BUTTON: f32 = 40.0;
 

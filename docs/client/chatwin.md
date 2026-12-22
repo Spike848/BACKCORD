@@ -46,9 +46,11 @@ It differs from the main window in what `chatwin.rs` changes at its start:
 - It has no tray icon, notifications, sounds, taskbar badge, keybinds or
   update check, and doesn't claim the folder or take links handed to
   BACKCORD (`src/main.rs`). The risky plug-ins, the tools, the presence
-  plug-ins, the status cycler, Auto Bump, Fake Typing, Questify, scheduled
-  messages, reminders, Message Logger's log and Relationship Notifier are
-  off in it: they stay the main window's, so nothing runs twice. What
+  plug-ins, Custom Activity, Music Rich Presence, the status cycler, Auto
+  Bump, Fake Typing, Questify, BadgeFarmer, scheduled messages, reminders,
+  Message Logger's log and ghost pings, Media Only and Text Only,
+  Relationship Notifier, Name History, Presence Lab,
+  Stalking, Streaks and I Remember You are off in it: they stay the main window's, so nothing runs twice. What
   changes how a message is written or sent (Silent Typing, signatures,
   text replacement and the like) stays as set.
 

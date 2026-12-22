@@ -125,8 +125,47 @@ fn push_at(now: Instant, block: &[f32]) {
     }
 }
 
+/// Opus frames, each with when it was said.
+pub(super) type Frames = Vec<(Instant, Arc<[u8]>)>;
+
+/// The frames kept, each as how many ms ago it was said and its bytes in
+/// base64, for the worker process that saves the clip; none when the
+/// setting doesn't allow it.
+pub fn recent() -> Vec<(u64, String)> {
+    use base64::Engine;
+    if !allowed() {
+        return Vec::new();
+    }
+    let now = Instant::now();
+    lock()
+        .frames
+        .iter()
+        .map(|(at, opus)| {
+            (
+                now.saturating_duration_since(*at).as_millis() as u64,
+                base64::engine::general_purpose::STANDARD.encode(opus),
+            )
+        })
+        .collect()
+}
+
+/// [`recent`]'s frames back, on this process's clock.
+pub(super) fn from_recent(now: Instant, recent: &[(u64, String)]) -> Frames {
+    use base64::Engine;
+    recent
+        .iter()
+        .filter_map(|(ago, opus)| {
+            let at = now.checked_sub(Duration::from_millis(*ago))?;
+            let opus = base64::engine::general_purpose::STANDARD
+                .decode(opus)
+                .ok()?;
+            Some((at, opus.into()))
+        })
+        .collect()
+}
+
 /// The frames from `since` on.
-pub(super) fn take(since: Instant) -> Vec<(Instant, Arc<[u8]>)> {
+pub(super) fn take(since: Instant) -> Frames {
     lock()
         .frames
         .iter()

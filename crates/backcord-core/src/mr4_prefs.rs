@@ -94,9 +94,14 @@ pub fn read(root: &Path) -> Mr4Prefs {
 
 /// Turns a switch on or off in `root`'s `layout.json`, as `backcord cli
 /// enable` does. A window open on the folder keeps its own copy and
-/// writes it back when its settings change.
+/// writes it back when its settings change. A file that's there but can't
+/// be read stays as it is: written over, every other setting would be lost.
 pub fn set_on(root: &Path, key: &str, on: bool) -> std::io::Result<()> {
-    let mut layout = layout(root);
+    let mut layout: Value = match std::fs::read(root.join(LAYOUT)) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(std::io::Error::other)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Value::Null,
+        Err(error) => return Err(error),
+    };
     if !layout.is_object() {
         layout = Value::Object(serde_json::Map::new());
     }
@@ -157,6 +162,16 @@ mod tests {
         assert!(!prefs.is_on(IRC));
         assert_eq!(prefs.text(IRC_PORT), "6668");
         assert_eq!(layout(folder.path())["theme"], 3, "the rest stays");
+    }
+
+    #[test]
+    fn a_layout_that_cannot_be_read_is_not_written_over() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let broken = br#"{"theme": 3, "#;
+        std::fs::write(folder.path().join(LAYOUT), broken).expect("written");
+        assert!(set_on(folder.path(), CLI, true).is_err());
+        let kept = std::fs::read(folder.path().join(LAYOUT)).expect("read");
+        assert_eq!(kept, broken);
     }
 
     #[test]

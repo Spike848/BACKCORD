@@ -671,7 +671,9 @@ impl<'a> Page<'a> {
                 parts.push(form::note(theme, tr("Clip saved")));
                 parts.push(form::note(theme, saved));
             }
-            Some(Err(why)) => parts.push(form::error(theme, why.clone()).into()),
+            Some(Err(why)) => {
+                parts.push(form::error(theme, backcord_iced_kit::i18n::t(why)).into());
+            }
             None => {}
         }
         form::page(parts)

@@ -589,9 +589,25 @@ pub fn start_rewrite(job: Rewrite) -> bool {
     true
 }
 
-/// Stops the job running, after the message it's on.
+/// Stops the job running, after the message it's on; one no session has
+/// taken up yet is dropped.
 pub fn stop_rewrite() {
     STOP.store(true, std::sync::atomic::Ordering::Relaxed);
+    let mut jobs = lock(&JOBS);
+    if !jobs.is_empty() {
+        jobs.clear();
+        lock(&PROGRESS).running = false;
+    }
+}
+
+/// A job under way: over when dropped, also as the session's end cuts it
+/// short, else no other could start.
+struct Running;
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        lock(&PROGRESS).running = false;
+    }
 }
 
 pub fn rewrite_progress() -> Progress {
@@ -605,11 +621,11 @@ async fn rewrites(api: Arc<Api>) {
             WAKE_JOBS.notified().await;
             continue;
         };
+        let _running = Running;
         if let Err(error) = rewrite(&api, &job).await {
             tracing::warn!(%error, "Soften Messages: stopped");
             lock(&PROGRESS).failed += 1;
         }
-        lock(&PROGRESS).running = false;
     }
 }
 
@@ -797,6 +813,27 @@ mod tests {
                 .expect("waited");
         });
         assert!(take_seen().iter().any(|kept| kept.message == "wakes"));
+    }
+
+    #[test]
+    fn a_rewrite_cut_short_or_never_taken_up_lets_another_start() {
+        let job = || Rewrite {
+            channel: "20".into(),
+            target: Target::Latest {
+                me: "1".into(),
+                count: 1,
+            },
+            keywords: Arc::new(str::to_owned),
+            llm: None,
+        };
+        assert!(start_rewrite(job()));
+        assert!(!start_rewrite(job()), "one at a time");
+        stop_rewrite();
+        assert!(!rewrite_progress().running, "no session took it up");
+        assert!(start_rewrite(job()));
+        lock(&JOBS).clear();
+        drop(Running);
+        assert!(!rewrite_progress().running, "the session ended under it");
     }
 
     #[test]

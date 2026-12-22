@@ -81,7 +81,11 @@ pub fn voice_rows(prefs: &Prefs, core: &Application, room: &str) -> Vec<MenuRow>
         add(VoiceAll::Unmute, "Server Unmute All", Icon::Mic, false);
     }
     let here = core.state.voice.room.as_deref();
-    if core.may(room, Permission::MoveMembers) && here.is_some_and(|here| here != room) {
+    // Discord moves members only within a server.
+    let server = |room| backcord_core::discord::parse_room(room).map(|(guild, _)| guild);
+    if core.may(room, Permission::MoveMembers)
+        && here.is_some_and(|here| here != room && server(here) == server(room))
+    {
         add(
             VoiceAll::MoveHere,
             "Move All to My Channel",

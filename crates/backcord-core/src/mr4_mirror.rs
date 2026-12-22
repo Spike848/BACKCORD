@@ -344,6 +344,8 @@ pub async fn run(folder: PathBuf) {
         }
     };
     let mut listed = tokio::time::Instant::now();
+    // Whether to list again at the next look, whenever that last was.
+    let mut relist = false;
     let mut last: Vec<Found> = Vec::new();
     let mut sent = 0usize;
     let mut tick = tokio::time::interval(EVERY);
@@ -364,8 +366,7 @@ pub async fn run(folder: PathBuf) {
                         }
                     }
                     Ok(event) if event.name == "CHANNEL_CREATE" => {
-                        // Listed again at the next look.
-                        listed = tokio::time::Instant::now() - RELIST;
+                        relist = true;
                     }
                     Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                     Err(_) => return,
@@ -373,7 +374,8 @@ pub async fn run(folder: PathBuf) {
                 continue;
             }
         }
-        if listed.elapsed() >= RELIST {
+        if relist || listed.elapsed() >= RELIST {
+            relist = false;
             if let Ok(fresh) = build(&api, &folder).await {
                 places = fresh;
             }

@@ -52,6 +52,14 @@ pub fn arm_timed(channel: &str, after_ms: u64) {
         .push((channel.to_owned(), after_ms, until));
 }
 
+/// Timed Messages: `channel`'s armed message wasn't sent.
+pub fn disarm_timed(channel: &str) {
+    ARMED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .retain(|(armed, ..)| armed != channel);
+}
+
 /// The arming of the channel a message of this account came in, taken.
 fn take_armed(data: &Value, me: &str, now: u64) -> Option<u64> {
     if me.is_empty() || data["author"]["id"].as_str() != Some(me) {

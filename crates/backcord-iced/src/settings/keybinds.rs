@@ -211,7 +211,7 @@ impl<'a> Page<'a> {
         let settings = self.s;
         let names = Action::OFFERED
             .iter()
-            .map(|action| action.label().to_owned())
+            .map(|action| backcord_iced_kit::i18n::tr(action.label()).to_owned())
             .collect();
         let chosen = Action::OFFERED
             .iter()
@@ -278,11 +278,14 @@ impl<'a> Page<'a> {
             row![actions, keys, switch, remove]
                 .spacing(12)
                 .align_y(Alignment::Start),
-            form::note(theme, binding.action.description()),
+            form::note(
+                theme,
+                backcord_iced_kit::i18n::tr(binding.action.description())
+            ),
         ]
         .spacing(12);
         if let Some(given) = self.cx.keybinds.given_note(&binding.shortcut_id()) {
-            body = body.push(form::note(theme, given));
+            body = body.push(form::note(theme, backcord_iced_kit::i18n::t(given)));
         }
         let ground = theme.sunken;
         container(body)

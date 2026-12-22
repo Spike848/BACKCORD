@@ -72,6 +72,13 @@ fn starting_over_keeps_the_stickers_and_badgefarmer_of_this_device() {
     }]);
     app.remember_sticker_favorites(vec![sticker.clone()]);
     app.dispatch(Action::BadgeFarm(FarmInput::Enable(true)));
+    app.dispatch(Action::Quests(QuestInput::Questify(Some(Box::new(
+        Questify {
+            ignored: vec!["7".into()],
+            auto_enroll: true,
+            ..Questify::default()
+        },
+    )))));
     app.dispatch(Action::Logout);
     app.apply(Event::LoggedOut);
     assert!(app.state.account.is_none());
@@ -79,6 +86,9 @@ fn starting_over_keeps_the_stickers_and_badgefarmer_of_this_device() {
     assert_eq!(app.sticker_uses()[0].uses, 3);
     assert_eq!(app.sticker_favorites(), [sticker]);
     assert!(app.state.badge_farm.on, "as its setting still shows");
+    let questify = app.state.quests.questify.as_ref().unwrap();
+    assert_eq!(questify.ignored, ["7"]);
+    assert!(!questify.auto_enroll, "not on the next account by itself");
     assert!(
         app.badge_farm_reload().is_empty(),
         "Discord isn't online yet"

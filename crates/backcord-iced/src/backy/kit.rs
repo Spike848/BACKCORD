@@ -353,7 +353,8 @@ pub fn meter<'a>(share: f32, fill: Color, track: Color, tall: f32) -> Element<'a
             container(Space::new().height(tall))
                 .width(Length::FillPortion(filled))
                 .style(move |_| crate::style::rounded(fill, tall / 2.0)),
-            Space::new().width(Length::FillPortion(1000 - filled)),
+            // Never a portion of 0, which would take the whole row.
+            Space::new().width(Length::FillPortion((1000 - filled).max(1))),
         ]
         .into()
     };

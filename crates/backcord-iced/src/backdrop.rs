@@ -914,6 +914,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::IconPicked(None) => {}
         Event::IconPicked(Some(Err(error))) => {
             tracing::warn!(%error, "could not take the icon");
+            let words = backcord_iced_kit::i18n::tr("BACKCORD couldn't read that picture.");
+            app.client.app.state.notice = Some(words.to_owned());
         }
         Event::IconPicked(Some(Ok(file))) => {
             crate::layout::store(&root, "home_icon", &file);
@@ -939,6 +941,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Picked(None) => {}
         Event::Picked(Some(Err(error))) => {
             tracing::warn!(%error, "could not take the background");
+            let words = backcord_iced_kit::i18n::tr("BACKCORD couldn't read that picture.");
+            app.client.app.state.notice = Some(words.to_owned());
         }
         Event::Picked(Some(Ok(file))) => {
             prefs.backdrop = Some(file.clone());
@@ -1141,8 +1145,10 @@ fn copy_as(root: &Path, path: &Path, name: &str) -> Result<String, String> {
     if size > MOST_PICTURE {
         return Err("larger than 64 MiB".to_owned());
     }
+    // Read before the one before is removed: it may be the file picked.
+    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
     let target = clear_as(root, name, &extension);
-    std::fs::copy(path, &target).map_err(|error| error.to_string())?;
+    std::fs::write(&target, bytes).map_err(|error| error.to_string())?;
     Ok(target.to_string_lossy().into_owned())
 }
 

@@ -334,7 +334,7 @@ impl<'a> View<'a> {
                 },
                 ..Default::default()
             });
-        bare(face, press)
+        bare(face, press, theme.wash(0.06))
     }
 
     /// Mute's box of an override's row, ticked while it's muted.
@@ -344,7 +344,7 @@ impl<'a> View<'a> {
         let inside: Element<'a, Message> = if on {
             self.cx
                 .look
-                .glyph(Icon::Check, BOX_GLYPH, iced::Color::WHITE)
+                .glyph(Icon::Check, BOX_GLYPH, theme.on_accent)
                 .into()
         } else {
             Space::new().into()
@@ -360,17 +360,21 @@ impl<'a> View<'a> {
                 },
                 ..Default::default()
             });
-        bare(face, press)
+        bare(face, press, theme.wash(0.06))
     }
 }
 
-/// A press on `face`, lit under the pointer.
-fn bare<'a>(face: impl Into<Element<'a, Message>>, press: Message) -> Element<'a, Message> {
+/// A press on `face`, on `wash` under the pointer.
+fn bare<'a>(
+    face: impl Into<Element<'a, Message>>,
+    press: Message,
+    wash: iced::Color,
+) -> Element<'a, Message> {
     button(face)
         .padding(4)
         .on_press(press)
-        .style(|_, status| button::Style {
-            background: lights(status).then(|| iced::Color::from_rgba(1.0, 1.0, 1.0, 0.06).into()),
+        .style(move |_, status| button::Style {
+            background: lights(status).then(|| wash.into()),
             border: Border::default().rounded(6),
             ..Default::default()
         })

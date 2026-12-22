@@ -173,21 +173,23 @@ pub fn view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
     username.extend(said("username"));
     side = side.push(part(tr("Username"), true, username));
 
-    let eye = button(
-        container(cx.look.glyph(
+    let eye = cx
+        .look
+        .icon_button(
             if form.show_password {
                 Icon::EyeOff
             } else {
                 Icon::Eye
             },
-            18,
-            theme.muted,
-        ))
-        .center(36),
-    )
-    .padding(0)
-    .on_press(Message::SignIn(Event::RegisterTogglePassword))
-    .style(|_, _| button::Style::default());
+            tr(if form.show_password {
+                "Hide Password"
+            } else {
+                "View Password"
+            }),
+            Message::SignIn(Event::RegisterTogglePassword),
+        )
+        .size(36.0, 18)
+        .ink(theme.muted);
     let mut password = vec![
         row![
             container(input(

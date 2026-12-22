@@ -494,7 +494,9 @@ pub fn server_figures(ctx: Ctx<'_>, server: &str) -> Option<String> {
     let (unread, mentions) = state
         .rooms
         .iter()
-        .filter(|room| found.channels.contains(&room.id))
+        // Its own rooms by their id first: Bulk Actions asks this of every
+        // server listed, on each look.
+        .filter(|room| room.id.starts_with(server) && found.channels.contains(&room.id))
         .fold((0u64, 0u64), |(unread, mentions), room| {
             (
                 unread + u64::from(room.unread > 0),

@@ -117,10 +117,18 @@ impl AppState {
             Some(aside) if aside.room == room => aside.ready,
             _ => self.selected.as_deref() == Some(room) && self.room_ready,
         };
-        match self.rooms.iter().find(|listed| listed.id == room) {
-            Some(listed) if ready && !self.busy => self.reactable(listed),
-            _ => Reacts::None,
+        if !ready || self.busy {
+            return Reacts::None;
         }
+        // Asked for each message in view: the open room is known without
+        // looking through them all.
+        self.selected_room()
+            .filter(|open| open.id == room)
+            .or_else(|| {
+                let listed = self.rooms.iter().find(|listed| listed.id == room)?;
+                Some(&**listed)
+            })
+            .map_or(Reacts::None, |listed| self.reactable(listed))
     }
 
     /// The room of the composer an action names: the thread's beside, when

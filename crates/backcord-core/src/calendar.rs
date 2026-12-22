@@ -177,7 +177,8 @@ pub fn due(
     now: NaiveDateTime,
     before: i64,
 ) -> Vec<(NaiveDateTime, &Event)> {
-    let ahead = Duration::minutes(before.max(0));
+    // A year at most: more would be past what a date holds.
+    let ahead = Duration::minutes(before.clamp(0, 366 * 24 * 60));
     events
         .iter()
         .filter_map(|event| {
@@ -264,6 +265,8 @@ mod tests {
         assert_eq!(due(&events, before, tick, 10).len(), 1, "ten minutes ahead");
         assert!(due(&events, tick, at("2026-12-08", "09:51"), 10).is_empty());
         assert_eq!(due(&events, tick, at("2026-12-08", "10:00"), 0).len(), 1);
+        // However far ahead is asked, the dates hold.
+        let _ = due(&events, before, tick, i64::MAX);
     }
 
     #[test]

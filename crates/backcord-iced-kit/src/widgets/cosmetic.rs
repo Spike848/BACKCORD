@@ -293,7 +293,11 @@ impl<M> Widget<M, Theme, Renderer> for PlateRow<'_, M> {
                 );
                 // iced draws a layer's quads, then its pictures, then its
                 // text: what goes over the plate's picture is a layer above.
-                renderer.with_layer(bounds, |renderer| above(renderer, !self.account));
+                // A layer's clip replaces the one around it, so it keeps
+                // to what the list shows of the row.
+                if let Some(shown) = bounds.intersection(viewport) {
+                    renderer.with_layer(shown, |renderer| above(renderer, !self.account));
+                }
             }
             _ => above(renderer, false),
         }

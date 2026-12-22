@@ -138,6 +138,11 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
         Setting::On(plugin, on) => {
             prefs.mq1_on.insert(plugin.key().to_owned(), on);
             cx.keep("mq1_on", &cx.layout.prefs.mq1_on);
+            // Off, /fakeclear is gone too: the fakes go now.
+            if plugin == Mq1::FakeMessages && !on {
+                backcord_core::mq1::clear_fakes();
+                cx.dispatch(backcord_core::application::Action::RefilterHidden);
+            }
         }
         Setting::Text(key, written) => {
             prefs.mq1_text.insert(key.to_owned(), written);
@@ -222,7 +227,7 @@ impl<'a> Page<'a> {
                 options.push(form::note(
                     theme,
                     t(format!(
-                        "{count} fakes now. They're kept until BACKCORD closes and are never sent."
+                        "{count} fakes now. They're kept until this is turned off or BACKCORD closes, and are never sent."
                     )),
                 ));
             }

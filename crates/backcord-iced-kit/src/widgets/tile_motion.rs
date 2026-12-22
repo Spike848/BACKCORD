@@ -35,9 +35,9 @@ const CUBE: f32 = 6.0;
 const REACH: f32 = 7.0;
 
 /// How long the placeholder takes to fade in as the grid appears:
-/// Phoenix's 60 ms, else none.
+/// Phoenix's 60 ms, else none, as with Reduce Motion.
 pub fn placeholder_fade() -> Duration {
-    if super::motion::phoenix() {
+    if super::motion::phoenix() && !super::motion::reduce_motion() {
         Duration::from_millis(60)
     } else {
         Duration::ZERO
@@ -45,9 +45,9 @@ pub fn placeholder_fade() -> Duration {
 }
 
 /// How long a tile takes to slide to its new place: Phoenix's 200 ms, else
-/// none.
+/// none, as with Reduce Motion.
 pub fn glide_time() -> Duration {
-    if super::motion::phoenix() {
+    if super::motion::phoenix() && !super::motion::reduce_motion() {
         Duration::from_millis(200)
     } else {
         Duration::ZERO
@@ -374,6 +374,10 @@ mod tests {
             glided(from, since, since + Duration::from_millis(200)),
             Vector::ZERO
         );
+        super::super::motion::set_reduce_motion(true);
+        assert_eq!(glided(from, since, since), Vector::ZERO, "Reduce Motion");
+        assert_eq!(placeholder_fade(), Duration::ZERO);
+        super::super::motion::set_reduce_motion(false);
         super::super::motion::set_phoenix(false);
     }
 }

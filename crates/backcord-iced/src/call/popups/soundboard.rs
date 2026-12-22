@@ -1017,6 +1017,12 @@ fn volume_button<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             border: crate::style::round(8),
             ..Default::default()
         });
+    let face = iced::widget::tooltip(
+        face,
+        controls::tip(theme, backcord_iced_kit::i18n::tr("Soundboard volume")),
+        iced::widget::tooltip::Position::Top,
+    )
+    .gap(6);
     let panel = open.then(|| {
         iced::widget::opaque(
             container(

@@ -1096,22 +1096,14 @@ impl App {
                 want(Some(url.as_str()));
             }
         }
-        // The custom emoji of voice channels' statuses.
-        for room in state
-            .rooms
-            .iter()
-            .filter(|room| room.voice_status.is_some())
-        {
-            for (_, picture, _) in &room.voice_status_emoji {
-                want(Some(picture));
+        // The custom emoji of voice channels' statuses, and the icons of the
+        // Activities going on in them.
+        for room in &state.rooms {
+            if room.voice_status.is_some() {
+                for (_, picture, _) in &room.voice_status_emoji {
+                    want(Some(picture));
+                }
             }
-        }
-        // The icons of the Activities going on in voice channels.
-        for room in state
-            .rooms
-            .iter()
-            .filter(|room| !room.voice_activities.is_empty())
-        {
             for activity in &room.voice_activities {
                 let icon = backcord_core::chat::application_icon(&activity.application);
                 want(icon.as_deref());

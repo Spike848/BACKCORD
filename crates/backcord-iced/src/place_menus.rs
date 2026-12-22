@@ -966,30 +966,19 @@ fn is_thread(state: &backcord_core::application::AppState, id: &str) -> bool {
 }
 
 impl Notify {
-    fn kind(&self) -> &'static str {
-        if self.category {
-            "category"
-        } else if self.thread {
-            "thread"
-        } else {
-            "channel"
-        }
-    }
-
     /// Mute for a time, in a submenu (a click on the row itself mutes
     /// until it's turned back on), or while muted, unmute, saying till
     /// when.
     fn mute_row(&self, twelve: bool) -> MenuRow {
         let muted = self.settings.muted;
-        let label = format!(
-            "{} {}",
-            if muted {
-                backcord_iced_kit::i18n::tr("Unmute")
-            } else {
-                backcord_iced_kit::i18n::tr("Mute")
-            },
-            self.kind()
-        );
+        let label = match (muted, self.category, self.thread) {
+            (false, true, _) => backcord_iced_kit::i18n::tr("Mute category"),
+            (true, true, _) => backcord_iced_kit::i18n::tr("Unmute category"),
+            (false, _, true) => backcord_iced_kit::i18n::tr("Mute thread"),
+            (true, _, true) => backcord_iced_kit::i18n::tr("Unmute thread"),
+            (false, ..) => backcord_iced_kit::i18n::tr("Mute channel"),
+            (true, ..) => backcord_iced_kit::i18n::tr("Unmute channel"),
+        };
         let mut row = MenuRow {
             icon: Some(if muted { Icon::Bell } else { Icon::BellOff }),
             subtitle: self
@@ -1356,7 +1345,7 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::RenameFavoriteCategory => Icon::Pencil,
         C::DeleteFavoriteCategory => Icon::Trash,
         C::AddNote => Icon::StickyNote,
-        C::AddNickname | C::EditNickname | C::LocalName => Icon::UserPen,
+        C::AddNickname | C::EditNickname | C::LocalName | C::MarkUser => Icon::UserPen,
         C::NameHistory => Icon::Clock,
         C::LeaveGroup | C::LeaveServer | C::LeaveThread => Icon::LogOut,
         C::EditGroup => Icon::Pencil,
@@ -1458,6 +1447,7 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::AddNickname => backcord_iced_kit::i18n::tr("Add friend nickname"),
         MenuChoice::EditNickname => backcord_iced_kit::i18n::tr("Change friend nickname"),
         MenuChoice::LocalName => backcord_iced_kit::i18n::tr("Local nickname"),
+        MenuChoice::MarkUser => backcord_iced_kit::i18n::tr("Mark user"),
         MenuChoice::NameHistory => backcord_iced_kit::i18n::tr("Name history"),
         MenuChoice::StatusAlerts => backcord_iced_kit::i18n::tr("Status alerts…"),
         MenuChoice::EditLocally => backcord_iced_kit::i18n::tr("Edit locally…"),

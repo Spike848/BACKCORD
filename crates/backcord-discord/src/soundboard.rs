@@ -356,10 +356,15 @@ pub fn write_join_sound(
             put_field(&mut written, number, &value);
             continue;
         };
+        // Every server's key, 0, may be left out, as proto3 leaves it.
         let of_server = number == ALL_GUILDS
-            && fields(old).any(|(field, value)| {
-                field == KEY && matches!(value, Field::Fixed64(at) if at == key)
-            });
+            && fields(old)
+                .find_map(|(field, value)| match value {
+                    Field::Fixed64(at) if field == KEY => Some(at),
+                    _ => None,
+                })
+                .unwrap_or(0)
+                == key;
         if !of_server {
             put_field(&mut written, number, &value);
             continue;
@@ -618,6 +623,29 @@ mod tests {
         );
         let cleared = write_join_sound(&joined, Some("10"), None);
         assert_eq!(read_settings(&cleared).join_sounds.unwrap().len(), 1);
+    }
+
+    #[test]
+    fn every_servers_join_sound_replaces_one_whose_key_was_left_out() {
+        let mut sound = Vec::new();
+        put_fixed64(&mut sound, JOIN_SOUND_ID, 5);
+        let mut server = Vec::new();
+        put_bytes(&mut server, JOIN_SOUND, &sound);
+        let mut entry = Vec::new();
+        put_bytes(&mut entry, VALUE, &server);
+        let mut guilds = Vec::new();
+        put_bytes(&mut guilds, ALL_GUILDS, &entry);
+        let mut data = Vec::new();
+        put_bytes(&mut data, GUILDS, &guilds);
+        let written = write_join_sound(&encode(&data), None, Some(("1", None)));
+        assert_eq!(
+            read_settings(&written).join_sounds.unwrap(),
+            [JoinSound {
+                server: None,
+                sound: "1".into(),
+                guild: None,
+            }]
+        );
     }
 
     #[test]

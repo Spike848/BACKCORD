@@ -39,7 +39,7 @@ use crate::{
 /// The panel's width, and the box's at rest and while it holds a search.
 pub const WIDTH: f32 = 420.0;
 const BOX: f32 = 244.0;
-const BOX_USED: f32 = 300.0;
+pub(crate) const BOX_USED: f32 = 300.0;
 const BOX_HEIGHT: f32 = 32.0;
 const HEAD: f32 = 48.0;
 pub const FIELD: &str = "header-search";
@@ -895,7 +895,12 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
         );
     }
     let (mut blocked, mut ignored) = (0, 0);
+    // A channel's heading goes over the first of its results that shows.
+    let mut heading = None;
     for result in &searching.results {
+        if let Some(new) = &result.heading {
+            heading = Some((new, &result.room));
+        }
         let hidden = hidden_why(cx, &result.found.message);
         match hidden {
             Some(true) => blocked += 1,
@@ -906,8 +911,10 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
             continue;
         }
         let mut entry = column![].spacing(6);
-        if let Some(heading) = &result.heading {
-            entry = entry.push(channel_heading(cx, heading, &result.room));
+        if let Some((heading, room)) = heading.take()
+            && *room == result.room
+        {
+            entry = entry.push(channel_heading(cx, heading, room));
         }
         let jump = Message::Search(Event::Jump(
             result.room.clone(),

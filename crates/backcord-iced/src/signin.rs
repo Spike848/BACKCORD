@@ -10,7 +10,7 @@
 //! is verified. Everything goes to the core.
 
 use crate::widgets::scroll_view;
-use backcord_core::application::{Action, AppState, DiscordLink, QrLink};
+use backcord_core::application::{Action, AppState, DiscordLink, QrLink, Recover};
 use iced::{
     Alignment, Color, Element, Length, Padding, Task,
     widget::{Space, column, container, operation, row, stack, text},
@@ -306,12 +306,13 @@ impl std::fmt::Debug for Event {
 
 /// Which phase of the linking shows, for [`SignIn::sync`] to tell a new
 /// one: none, the form's failure, the two-factor step, a recovery screen,
-/// or another.
+/// its new password's, or another.
 fn phase(link: Option<&DiscordLink>) -> u8 {
     match link {
         None => 0,
         Some(DiscordLink::Failed(_)) => 1,
         Some(DiscordLink::Mfa { .. }) => 2,
+        Some(DiscordLink::Recover(Recover::NewPassword { .. })) => 5,
         Some(DiscordLink::Location { .. } | DiscordLink::Recover(_)) => 3,
         Some(_) => 4,
     }
@@ -698,6 +699,9 @@ impl SignIn {
         // back on the form, the email or phone number.
         match state.discord_link.as_ref() {
             Some(DiscordLink::Mfa { .. }) if changed => operation::focus(MFA),
+            Some(DiscordLink::Recover(Recover::NewPassword { .. })) if changed => {
+                operation::focus(recover::NEW_PASSWORD)
+            }
             Some(DiscordLink::Location { .. } | DiscordLink::Recover(_)) if changed => {
                 operation::focus(recover::TEXT)
             }
@@ -729,6 +733,8 @@ impl SignIn {
                 self.show_password = false;
                 self.show_token = false;
                 self.missing = (false, false);
+                self.wipe_confirm = false;
+                self.wipe_failed = None;
             }
             return;
         }
@@ -1139,7 +1145,6 @@ fn likely_height(cx: Ctx<'_>, step: bool, wide: bool) -> f32 {
 /// signing in with a token. The accounts used here before come first, to go
 /// back to without signing in again.
 fn form_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
-    use iced::widget::button;
     let theme = cx.look.theme;
     let state = cx.state;
     let form = cx.sign_in;
@@ -1201,17 +1206,18 @@ fn form_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
             .on_submit(Message::SignIn(Event::DiscordLogin));
     }
     let eye = |shown: bool, toggle: Event| {
-        button(
-            container(cx.look.glyph(
+        cx.look
+            .icon_button(
                 if shown { Icon::EyeOff } else { Icon::Eye },
-                18,
-                theme.muted,
-            ))
-            .center(36),
-        )
-        .padding(0)
-        .on_press(Message::SignIn(toggle))
-        .style(|_, _| button::Style::default())
+                backcord_iced_kit::i18n::tr(if shown {
+                    "Hide Password"
+                } else {
+                    "View Password"
+                }),
+                Message::SignIn(toggle),
+            )
+            .size(36.0, 18)
+            .ink(theme.muted)
     };
     // Log In always answers, as Discord's: empty, the field says so.
     let ready = open;
@@ -1397,7 +1403,8 @@ fn qr_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
                 .size(16)
                 .font(BOLD)
                 .color(theme.text)
-                .wrapping(text::Wrapping::None),
+                .align_x(Alignment::Center)
+                .wrapping(text::Wrapping::WordOrGlyph),
         ]
         .spacing(8)
         .align_x(Alignment::Center)
@@ -1664,12 +1671,15 @@ fn saved_accounts<'a>(cx: Ctx<'a>, open: bool) -> Element<'a, Message> {
         ]
         .spacing(10)
         .align_y(Alignment::Center);
-        let forget = button(cx.look.glyph(Icon::X, 14, theme.muted))
-            .padding(6)
-            .on_press_maybe(
+        let forget = cx
+            .look
+            .icon_button(
+                Icon::X,
+                backcord_iced_kit::i18n::tr("Remove"),
                 open.then(|| Message::SignIn(Event::ForgetSignedOut(account.id.clone()))),
             )
-            .style(crate::controls::lit_style(None, theme.active, 6.0));
+            .size(26.0, 14)
+            .ink(theme.muted);
         list = list.push(
             row![
                 button(line)

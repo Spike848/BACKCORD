@@ -306,17 +306,21 @@ impl<M> Widget<M, Theme, Renderer> for Fold<'_, M> {
         };
         if long && self.folded {
             let cursor = self.body_cursor(long, body, cursor);
-            renderer.with_layer(self.cut_of(body), |renderer| {
-                self.parts[0].as_widget().draw(
-                    &tree.children[0],
-                    renderer,
-                    theme,
-                    style,
-                    body,
-                    cursor,
-                    viewport,
-                );
-            });
+            // A layer's clip replaces the one around it, so it keeps to
+            // what the list shows of the body.
+            if let Some(shown) = self.cut_of(body).intersection(viewport) {
+                renderer.with_layer(shown, |renderer| {
+                    self.parts[0].as_widget().draw(
+                        &tree.children[0],
+                        renderer,
+                        theme,
+                        style,
+                        body,
+                        cursor,
+                        viewport,
+                    );
+                });
+            }
         } else {
             self.parts[0].as_widget().draw(
                 &tree.children[0],

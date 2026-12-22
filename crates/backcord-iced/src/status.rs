@@ -603,10 +603,14 @@ impl<'a> View<'a> {
                 .width(Length::Fill)
                 .style(controls::lit_style(None, theme.active, 4.0))
                 .on_press(message(Event::UseMode(at)));
-                let forget = button(self.cx.look.glyph(Icon::X, 14, theme.muted))
-                    .padding(4)
-                    .style(controls::lit_style(None, theme.active, 4.0))
-                    .on_press(message(Event::ForgetMode(at)));
+                let forget = iced::widget::tooltip(
+                    button(self.cx.look.glyph(Icon::X, 14, theme.muted))
+                        .padding(4)
+                        .style(controls::lit_style(None, theme.active, 4.0))
+                        .on_press(message(Event::ForgetMode(at))),
+                    controls::tip(theme, backcord_iced_kit::i18n::tr("Remove")),
+                    iced::widget::tooltip::Position::Top,
+                );
                 first = first.push(row![pick, forget].align_y(Alignment::Center));
             }
             first = first.push(self.popover_row(
@@ -1022,10 +1026,14 @@ impl<'a> View<'a> {
     /// it.
     fn saved_account(self, saved: &'a backcord_core::chat::SavedAccount) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
-        let forget = button(self.cx.look.glyph(Icon::X, 14, theme.muted))
-            .padding(4)
-            .on_press(message(Event::ForgetAccount(saved.id.clone())))
-            .style(controls::lit_style(None, theme.active, 4.0));
+        let forget = iced::widget::tooltip(
+            button(self.cx.look.glyph(Icon::X, 14, theme.muted))
+                .padding(4)
+                .on_press(message(Event::ForgetAccount(saved.id.clone())))
+                .style(controls::lit_style(None, theme.active, 4.0)),
+            controls::tip(theme, backcord_iced_kit::i18n::tr("Forget")),
+            iced::widget::tooltip::Position::Top,
+        );
         // Account Windows: this account in a window of its own, beside.
         let window = backcord_core::extras::account_windows().then(|| {
             iced::widget::tooltip(
@@ -1297,18 +1305,28 @@ impl<'a> View<'a> {
             let mut presets = column![].spacing(4);
             for (at, (emoji, words)) in self.cx.layout.prefs.status_presets.iter().enumerate() {
                 let shown = match emoji {
-                    Some(emoji) if !emoji.contains(':') => format!("{emoji} {words}"),
-                    _ => words.clone(),
+                    Some(emoji) => {
+                        // A custom emoji (`name:id`) by its name.
+                        let emoji = emoji
+                            .split_once(':')
+                            .map_or_else(|| emoji.clone(), |(name, _)| format!(":{name}:"));
+                        format!("{emoji} {words}").trim_end().to_owned()
+                    }
+                    None => words.clone(),
                 };
                 let pick = button(text(shown).size(14).color(theme.text))
                     .padding([6, 10])
                     .width(Length::Fill)
                     .style(controls::lit_style(None, theme.active, 4.0))
                     .on_press_maybe((!editor.saving).then(|| message(Event::UsePreset(at))));
-                let forget = button(self.cx.look.glyph(Icon::X, 14, theme.muted))
-                    .padding(6)
-                    .style(controls::lit_style(None, theme.active, 4.0))
-                    .on_press(message(Event::ForgetPreset(at)));
+                let forget = iced::widget::tooltip(
+                    button(self.cx.look.glyph(Icon::X, 14, theme.muted))
+                        .padding(6)
+                        .style(controls::lit_style(None, theme.active, 4.0))
+                        .on_press(message(Event::ForgetPreset(at))),
+                    controls::tip(theme, backcord_iced_kit::i18n::tr("Delete preset")),
+                    iced::widget::tooltip::Position::Top,
+                );
                 presets = presets.push(row![pick, forget].align_y(Alignment::Center));
             }
             body = body.push(presets).push(action(

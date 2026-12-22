@@ -57,6 +57,8 @@ pub struct Lyrics {
     pub shown: Option<String>,
     /// The status there was before the first line was set.
     pub before: Option<Option<CustomStatus>>,
+    /// Whose status `before` was.
+    pub account: Option<String>,
 }
 
 /// The Spotify song among the account's own activities.
@@ -107,7 +109,11 @@ pub fn stop(app: &mut App) {
     if lyrics.song.is_some() {
         say(app, String::new());
     }
-    let Some(before) = lyrics.before else {
+    // Another account since: its status isn't the one to give back.
+    let Some(before) = lyrics
+        .before
+        .filter(|_| lyrics.account == app.client.state().discord_user)
+    else {
         return;
     };
     let action = match before {
@@ -184,7 +190,9 @@ pub fn tick(app: &mut App, now_ms: u64) -> Task<Message> {
     if status.is_empty() || app.mq5.lyrics.shown.as_deref() == Some(status.as_str()) {
         return Task::none();
     }
-    if app.mq5.lyrics.before.is_none() {
+    let account = &app.client.state().discord_user;
+    if app.mq5.lyrics.before.is_none() || app.mq5.lyrics.account != *account {
+        app.mq5.lyrics.account = account.clone();
         app.mq5.lyrics.before = Some(app.client.state().custom_status.clone());
     }
     app.mq5.lyrics.shown = Some(status.clone());

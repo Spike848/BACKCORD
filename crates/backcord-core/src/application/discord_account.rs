@@ -249,15 +249,29 @@ impl Application {
             .filter(|room| !room.direct && room.parent.is_none())
             .map(|room| room.id.clone())
             .collect();
+        // An account signed in to for the first time lists nothing until it
+        // connects: taken as the first list, all its channels would be new.
+        if listed.is_empty() && self.known_channels.is_none() {
+            return vec![];
+        }
         let Some(known) = self.known_channels.replace(listed.clone()) else {
             return vec![];
         };
         if self.state.do_not_disturb() {
             return vec![];
         }
+        // A server just joined, or back from an outage, lists all its
+        // channels at once: none of them is new.
+        let servers: std::collections::HashSet<&str> = known
+            .iter()
+            .filter_map(|room| discord::parse_room(room).map(|(guild, _)| guild))
+            .collect();
         self.discord_index
             .rooms()
             .filter(|room| listed.contains(&room.id) && !known.contains(&room.id))
+            .filter(|room| {
+                discord::parse_room(&room.id).is_some_and(|(guild, _)| servers.contains(guild))
+            })
             .take(5)
             .map(|room| {
                 let guild = discord::parse_room(&room.id).map(|(guild, _)| guild.to_owned());
@@ -562,6 +576,34 @@ impl Application {
         ))]
     }
 
+    /// Mark User: marks `user`, holding the name they show by now (their
+    /// local nickname, or a friend's, over theirs), or unmarks them.
+    pub(super) fn mark_user(&mut self, user: &str, on: bool) -> Vec<Effect> {
+        #[cfg(feature = "discord")]
+        {
+            let name = on.then(|| {
+                backcord_discord::local_names::of(user)
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        let friend = self.state.friends.iter().find(|friend| friend.id == user)?;
+                        friend.nickname.clone()
+                    })
+                    .or_else(|| self.state.person(user).map(|person| person.name))
+                    .or_else(|| self.state.dm_with(user).map(|room| room.name.clone()))
+                    .or_else(|| {
+                        let names = self.discord.as_ref()?.names.read();
+                        names.user_name(user).map(str::to_owned)
+                    })
+                    .unwrap_or_default()
+            });
+            backcord_discord::local_names::mark(user, name.as_deref());
+        }
+        #[cfg(not(feature = "discord"))]
+        let _ = (user, on);
+        self.state.people_changed();
+        vec![]
+    }
+
     /// Opens a dialog about a Discord user, from their DM's menu, their
     /// menu as a server member or their profile's, which `location` names,
     /// fetching the note it shows. A server's own dialogs open through
@@ -609,7 +651,7 @@ impl Application {
             PersonAsk::NameHistory => Some(String::new()),
             PersonAsk::LocalName => {
                 #[cfg(feature = "discord")]
-                let kept = backcord_discord::local_names::of(&user)
+                let kept = backcord_discord::local_names::given(&user)
                     .unwrap_or_default()
                     .to_owned();
                 #[cfg(not(feature = "discord"))]
@@ -1098,7 +1140,7 @@ impl Application {
                         now.id != then.id || !Arc::ptr_eq(&now.stickers, &then.stickers)
                     })
         });
-        let watched = self.watch_relationships(&snapshot);
+        let watched = self.watch_relationships(&snapshot, &requested);
         self.discord = Some(snapshot);
         self.follow_profile_roles();
         let mut effects = self.list_discord();
@@ -1316,6 +1358,8 @@ impl Application {
         self.state.discord_linked = false;
         self.state.discord_online = false;
         self.state.discord_user = None;
+        // Linked again, its Delete all DMs goes on.
+        self.wipe_asked = None;
         self.state.discord_friends = Arc::default();
         self.state.discord_blocked.clear();
         self.state.discord_ignored = Arc::default();
@@ -1335,6 +1379,9 @@ impl Application {
         self.state.friend_requests.clear();
         self.state.people_changed();
         self.state.custom_status = None;
+        // The next account's popover would show the old one's card until its
+        // own came.
+        self.state.account_profile = None;
         self.state.discord_show_game = false;
         self.state.discord_status_until = None;
         self.state.discord_privacy = Arc::default();

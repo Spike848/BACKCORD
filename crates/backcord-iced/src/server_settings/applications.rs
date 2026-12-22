@@ -108,7 +108,7 @@ impl<'a> View<'a> {
     ) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let applied = clock::date(request.created_ms / 1000)
-            .map(|day| day.format("%b %-d, %Y").to_string())
+            .map(|day| backcord_iced_kit::i18n::t(day.format("%b %-d, %Y").to_string()))
             .unwrap_or_default();
         let mut head = row![
             button(

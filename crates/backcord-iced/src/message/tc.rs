@@ -188,10 +188,25 @@ pub fn song_links(body: &str) -> Vec<&str> {
     ];
     let mut found: Vec<&str> = addresses(body)
         .filter(|word| word.starts_with("https://") || word.starts_with("http://"))
-        .filter(|word| SITES.iter().any(|site| word.contains(site)) && !word.contains("song.link/"))
+        .filter(|word| {
+            let plain = unlocalized(word);
+            SITES.iter().any(|site| plain.contains(site)) && !word.contains("song.link/")
+        })
         .collect();
     found.dedup();
     found
+}
+
+/// A Spotify link without the language its web player writes in it
+/// (`open.spotify.com/intl-it/track/…`); any other as it is.
+fn unlocalized(link: &str) -> String {
+    match link.split_once("open.spotify.com/intl-") {
+        Some((head, rest)) => match rest.split_once('/') {
+            Some((_, path)) => format!("{head}open.spotify.com/{path}"),
+            None => link.to_owned(),
+        },
+        None => link.to_owned(),
+    }
 }
 
 /// How many words `body` has.
@@ -248,7 +263,7 @@ pub fn under<'a>(ctx: crate::ctx::Ctx<'a>, message: &'a ChatMessage) -> Vec<Elem
                 )
                 .padding(0)
                 .on_press(Message::Link(
-                    format!("https://song.link/{link}"),
+                    format!("https://song.link/{}", unlocalized(link)),
                     Point::ORIGIN,
                 ))
                 .style(controls::ink_style(theme.link, theme.text))
@@ -386,6 +401,10 @@ mod tests {
             song_links("https://open.spotify.com/track/x https://song.link/y https://example.com"),
             vec!["https://open.spotify.com/track/x"]
         );
+        // The web player's, with its language.
+        let italian = "https://open.spotify.com/intl-it/track/x";
+        assert_eq!(song_links(italian), vec![italian]);
+        assert_eq!(unlocalized(italian), "https://open.spotify.com/track/x");
     }
 
     #[test]

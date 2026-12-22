@@ -2,23 +2,44 @@
 //! BACKCORD's window in place of their own and their server nicknames;
 //! Discord isn't told. They're kept beside the cache, in
 //! `local-nicknames.json`, as an object of user ids to names.
+//!
+//! Mark User: someone marked keeps the name they had when marked (their
+//! local nickname, if they had one), whatever they rename to and whatever
+//! local nickname they're given after, until unmarked; kept in
+//! `marked-users.json` the same way, and shown in red in voice.
 
 use std::{
     collections::HashMap,
-    sync::{PoisonError, RwLock},
+    sync::{
+        PoisonError, RwLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
 };
 
 /// The names, by user id. Each is leaked once set, so lookups can lend it
 /// for as long as the names they stand in for; a person renames rarely.
 static NAMES: RwLock<Option<HashMap<u64, &'static str>>> = RwLock::new(None);
 
+/// The marked, by user id, with the name each keeps (empty when none was
+/// known as they were marked).
+static MARKED: RwLock<Option<HashMap<u64, &'static str>>> = RwLock::new(None);
+
+/// Mark User, on unless turned off: while off, nobody shows as marked and
+/// their names aren't held.
+static MARKS_ON: AtomicBool = AtomicBool::new(true);
+
+type Names = RwLock<Option<HashMap<u64, &'static str>>>;
+
 fn file() -> Option<std::path::PathBuf> {
     Some(crate::cache::file()?.with_file_name("local-nicknames.json"))
 }
 
-/// Reads the kept names, once, as a session starts.
-pub fn load() {
-    let read: HashMap<String, String> = file()
+fn marked_file() -> Option<std::path::PathBuf> {
+    Some(crate::cache::file()?.with_file_name("marked-users.json"))
+}
+
+fn read(file: Option<std::path::PathBuf>, into: &Names) {
+    let read: HashMap<String, String> = file
         .and_then(|file| std::fs::read(file).ok())
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
@@ -26,17 +47,82 @@ pub fn load() {
         .into_iter()
         .filter_map(|(user, name)| Some((user.parse().ok()?, &*Box::leak(name.into_boxed_str()))))
         .collect();
-    *NAMES.write().unwrap_or_else(PoisonError::into_inner) = Some(names);
+    *into.write().unwrap_or_else(PoisonError::into_inner) = Some(names);
 }
 
-/// The local nickname of `user`, if one was given.
-pub fn get(user: u64) -> Option<&'static str> {
-    NAMES
+/// Reads the kept names and marks, once, as a session starts.
+pub fn load() {
+    read(file(), &NAMES);
+    read(marked_file(), &MARKED);
+}
+
+fn lookup(names: &Names, user: u64) -> Option<&'static str> {
+    names
         .read()
         .unwrap_or_else(PoisonError::into_inner)
         .as_ref()?
         .get(&user)
         .copied()
+}
+
+/// How often a name or mark changed, for what shows names to notice.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Changes with each name given, mark or turn of Mark User's switch; always
+/// 0 in this crate's tests, which run together and compare versions.
+pub fn generation() -> u64 {
+    if cfg!(test) {
+        0
+    } else {
+        GENERATION.load(Ordering::Relaxed)
+    }
+}
+
+/// The local nickname `user` was given, whatever name a mark holds.
+pub fn given(user: &str) -> Option<&'static str> {
+    lookup(&NAMES, user.parse().ok()?)
+}
+
+/// The name held for `user` since they were marked, with Mark User on.
+pub fn held(user: &str) -> Option<&'static str> {
+    marked(user)
+        .then(|| lookup(&MARKED, user.parse().ok()?))
+        .flatten()
+        .filter(|held| !held.is_empty())
+}
+
+/// The name `user` shows by here: the one held since they were marked,
+/// else their local nickname, if either.
+pub fn get(user: u64) -> Option<&'static str> {
+    if MARKS_ON.load(Ordering::Relaxed)
+        && let Some(held) = lookup(&MARKED, user).filter(|held| !held.is_empty())
+    {
+        return Some(held);
+    }
+    lookup(&NAMES, user)
+}
+
+/// Turns Mark User on or off.
+pub fn set_marks_on(on: bool) {
+    if MARKS_ON.swap(on, Ordering::Relaxed) != on {
+        GENERATION.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Whether `user`, as their id's text, is marked, with Mark User on.
+pub fn marked(user: &str) -> bool {
+    MARKS_ON.load(Ordering::Relaxed)
+        && user
+            .parse::<u64>()
+            .is_ok_and(|user| lookup(&MARKED, user).is_some())
+}
+
+/// Marks `user`, holding `name` as theirs, or unmarks them with None.
+pub fn mark(user: &str, name: Option<&str>) {
+    let Ok(id) = user.parse::<u64>() else {
+        return;
+    };
+    change(&MARKED, marked_file(), id, name.map(str::trim), "marks");
 }
 
 /// The local nickname of the user with this id, as text.
@@ -50,25 +136,36 @@ pub fn set(user: &str, name: &str) {
     let Ok(id) = user.parse::<u64>() else {
         return;
     };
-    let name = name.trim();
+    let name = Some(name.trim()).filter(|name| !name.is_empty());
+    change(&NAMES, file(), id, name, "local nicknames");
+}
+
+/// Sets or removes `id`'s entry in `names` and keeps them in `file`.
+fn change(
+    names: &Names,
+    file: Option<std::path::PathBuf>,
+    id: u64,
+    name: Option<&str>,
+    what: &str,
+) {
     let kept: HashMap<String, String> = {
-        let mut names = NAMES.write().unwrap_or_else(PoisonError::into_inner);
+        let mut names = names.write().unwrap_or_else(PoisonError::into_inner);
         let names = names.get_or_insert_with(HashMap::new);
-        if name.is_empty() {
-            names.remove(&id);
-        } else {
-            names.insert(id, Box::leak(name.to_owned().into_boxed_str()));
-        }
+        match name {
+            None => names.remove(&id),
+            Some(name) => names.insert(id, Box::leak(name.to_owned().into_boxed_str())),
+        };
         names
             .iter()
             .map(|(user, name)| (user.to_string(), (*name).to_owned()))
             .collect()
     };
-    if let Some(file) = file()
+    GENERATION.fetch_add(1, Ordering::Relaxed);
+    if let Some(file) = file
         && let Ok(json) = serde_json::to_vec_pretty(&kept)
         && let Err(error) = crate::cache::write_bytes(&file, &json)
     {
-        tracing::warn!(%error, "could not keep the local nicknames");
+        tracing::warn!(%error, "could not keep the {what}");
     }
 }
 
@@ -81,5 +178,27 @@ mod tests {
         super::set("77", "");
         assert_eq!(super::of("77"), None);
         assert_eq!(super::of("not a number"), None);
+    }
+
+    /// Someone marked keeps the name they were marked with, over a new
+    /// local nickname too, until unmarked, and only while Mark User is on.
+    #[test]
+    fn a_marked_name_is_held() {
+        super::set("78", "Before");
+        super::mark("78", Some("Before"));
+        assert!(super::marked("78"));
+        super::set("78", "After");
+        assert_eq!(super::of("78"), Some("Before"));
+        assert_eq!(super::held("78"), Some("Before"));
+        assert_eq!(super::given("78"), Some("After"));
+        super::set_marks_on(false);
+        assert_eq!(super::held("78"), None);
+        assert!(!super::marked("78"));
+        assert_eq!(super::of("78"), Some("After"));
+        super::set_marks_on(true);
+        super::mark("78", None);
+        assert!(!super::marked("78"));
+        assert_eq!(super::of("78"), Some("After"));
+        super::set("78", "");
     }
 }

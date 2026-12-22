@@ -729,6 +729,7 @@ impl App {
             return false;
         };
         self.themes.choose(self.client.root(), &theme.id);
+        let theme = crate::look_plugins::themed(self);
         self.show_theme(theme);
         // The Terminal theme's tree is another list: made again now.
         self.make_lists();

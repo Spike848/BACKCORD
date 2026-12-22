@@ -230,10 +230,19 @@ impl Log {
     }
 }
 
-/// The log, and whose it is: the account it was read from disk for.
+/// The log, and whose it is: the account it was read from disk for, and
+/// the cache's session then. After a switch the files are another login's.
 struct Store {
     log: Log,
     owner: Option<String>,
+    session: u64,
+}
+
+impl Store {
+    /// Whether the files on disk are those of this log.
+    fn on_disk(&self) -> bool {
+        self.owner.is_some() && self.session == cache::current_session()
+    }
 }
 
 static STORE: Mutex<Store> = Mutex::new(Store {
@@ -241,6 +250,7 @@ static STORE: Mutex<Store> = Mutex::new(Store {
         entries: Vec::new(),
     },
     owner: None,
+    session: 0,
 });
 /// Counts the log's changes, so the window reads it again only then.
 static VERSION: AtomicU64 = AtomicU64::new(0);
@@ -320,7 +330,8 @@ pub fn entries() -> Vec<Entry> {
 
 /// Whether the log was read for the account `me`.
 pub fn read_for(me: &str) -> bool {
-    store().owner.as_deref() == Some(me)
+    let store = store();
+    store.owner.as_deref() == Some(me) && store.on_disk()
 }
 
 /// Reads the log kept for the account `me`, unless it was; those caught
@@ -329,6 +340,15 @@ pub fn read_for(me: &str) -> bool {
 pub fn load(me: &str) {
     if read_for(me) || !cache::keeps_files() {
         return;
+    }
+    let session = cache::current_session();
+    {
+        // The same account's, linked again.
+        let mut store = store();
+        if store.owner.as_deref() == Some(me) {
+            store.session = session;
+            return;
+        }
     }
     let kept: Vec<Entry> = if with_settings(|settings| settings.keep) {
         cache::message_log().unwrap_or_default()
@@ -348,6 +368,7 @@ pub fn load(me: &str) {
             }
         }
         store.owner = Some(me.to_owned());
+        store.session = session;
     }
     VERSION.fetch_add(1, Ordering::Relaxed);
     tidy_files();
@@ -395,9 +416,16 @@ pub fn file_data(name: &str) -> Option<Vec<u8>> {
 
 /// Deletes the files no entry names, then the oldest past the space
 /// Settings give them, all of them while they aren't kept; the entries
-/// forget those that went.
+/// forget those that went. Not before the log was read, when it names none
+/// of them.
 pub fn tidy_files() {
-    let names = store().log.file_names();
+    let names = {
+        let store = store();
+        if !store.on_disk() {
+            return;
+        }
+        store.log.file_names()
+    };
     let budget = with_settings(|settings| {
         if settings.files {
             settings.file_budget
@@ -427,11 +455,12 @@ fn changed() {
     }
 }
 
-/// Writes the log, unless it isn't kept or wasn't read yet.
+/// Writes the log, unless it isn't kept, wasn't read yet, or is the
+/// account's before a switch.
 fn write() {
     let entries = {
         let store = store();
-        if store.owner.is_none() {
+        if !store.on_disk() {
             return;
         }
         store.log.entries.clone()

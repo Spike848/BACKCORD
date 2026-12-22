@@ -116,7 +116,7 @@ impl Application {
         {
             return vec![];
         }
-        self.state.notice = Some(format!("Cancella tutto in {}: avvio…", dialog.name));
+        self.state.notice = Some(format!("Delete all in {}: starting…", dialog.name));
         self.state.deleting_all.push(DeletingAll {
             place: dialog.place.clone(),
             name: dialog.name,
@@ -184,7 +184,35 @@ impl Application {
                     }))
                 }),
         );
+        // One the window has as ended may still be ending.
+        if let Some(wipe) = &self.state.wipe_dms {
+            effects.push(Effect::Backend(Command::Discord(
+                DiscordCommand::StopWipeDms {
+                    user: wipe.user.clone(),
+                    keep: true,
+                },
+            )));
+        }
+        // Bulk Actions and the paced jobs would go on with that login too.
+        if self
+            .state
+            .mass_actions
+            .as_ref()
+            .is_some_and(|dialog| dialog.running.is_some() || dialog.searching)
+        {
+            effects.push(Effect::Backend(Command::Discord(DiscordCommand::StopMass)));
+        }
+        self.state.mass_actions = None;
+        effects.extend(self.stop_paced());
+        self.state.paced = None;
+        self.state.paced_jobs = 0;
         self.stop_deleting();
+        // Until the account goes its snapshots still come, and would start
+        // again the run just stopped.
+        self.wipe_asked.clone_from(&self.state.discord_user);
+        // What it did, and the data package read, are the account's that goes.
+        self.state.wipe_dms = None;
+        self.state.dm_package.clear();
         effects
     }
 
@@ -202,6 +230,7 @@ impl Application {
         }
         self.purged_sent(0, 0, true, Some(STOPPED.into()));
         self.auto_purge_stopped();
+        self.wipe_stopped();
     }
 
     pub(super) fn deleted_all(
@@ -222,22 +251,20 @@ impl Application {
         let going = &mut self.state.deleting_all[at];
         going.deleted = going.deleted.max(deleted);
         let (name, count, stopping) = (going.name.clone(), going.deleted, going.stopping);
-        let messages = if count == 1 { "messaggio" } else { "messaggi" };
+        let messages = if count == 1 { "message" } else { "messages" };
         if !ended {
-            self.state.notice = Some(format!(
-                "Cancella tutto in {name}: {count} {messages} cancellati…"
-            ));
+            self.state.notice = Some(format!("Delete all in {name}: {count} {messages} deleted…"));
             return;
         }
         self.state.deleting_all.remove(at);
         self.state.notice = Some(match error {
             Some(error) => {
-                format!("Cancella tutto in {name} si è fermato dopo {count} {messages}: {error}")
+                format!("Delete all in {name} stopped after {count} {messages}: {error}")
             }
             None if stopping => {
-                format!("Cancella tutto in {name} fermato: {count} {messages} cancellati.")
+                format!("Delete all in {name} stopped: {count} {messages} deleted.")
             }
-            None => format!("Cancella tutto in {name} finito: {count} {messages} cancellati."),
+            None => format!("Delete all in {name} finished: {count} {messages} deleted."),
         });
     }
 }

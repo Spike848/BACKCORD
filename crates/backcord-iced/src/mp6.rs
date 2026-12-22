@@ -261,7 +261,7 @@ fn offset(written: &str) -> Option<i32> {
     let (hours, minutes) = rest.split_once(':').unwrap_or((rest, "0"));
     let hours: i32 = hours.parse().ok()?;
     let minutes: i32 = minutes.parse().ok()?;
-    (hours <= 14 && minutes < 60).then_some(sign * (hours * 60 + minutes))
+    ((0..=14).contains(&hours) && (0..60).contains(&minutes)).then(|| sign * (hours * 60 + minutes))
 }
 
 /// World Clock's places as written: each a name and its offset from UTC,
@@ -549,6 +549,7 @@ mod tests {
             zones("Rome +1, New York -5;Delhi UTC+5:30\nnowhere, Mars +40, +2"),
             [("Rome", 60), ("New York", -300), ("Delhi", 330)]
         );
+        assert!(zones("Rome +99999999, Oslo +-5, Bonn +1:-30").is_empty());
         assert_eq!(
             clock_line("Rome +1, Tokyo +9", 0, false).as_deref(),
             Some("Rome 01:00  ·  Tokyo 09:00")

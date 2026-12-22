@@ -297,6 +297,8 @@ pub struct State {
     base: Option<Theme>,
     /// The theme was shown through them once since BACKCORD started.
     applied: bool,
+    /// Nitro Client Themes' preset the theme was last tinted with.
+    nitro: Option<u32>,
     /// Wallpaper Colours: its settings as last looked at, and the picture
     /// asked for and its time then.
     wall_key: Option<String>,
@@ -352,9 +354,11 @@ pub fn restyle(app: &mut App, theme: Theme) -> Theme {
     let prefs = &app.layout.prefs;
     if !tints(prefs) {
         app.mq10.base = None;
+        app.mq10.nitro = None;
         return theme;
     }
     app.mq10.base = Some(theme.clone());
+    app.mq10.nitro = nitro(prefs).map(|preset| preset.id);
     if let Some(preset) = nitro(prefs) {
         let theme = if preset.light == theme.dark {
             // A light preset over a light theme, a dark one over a dark.
@@ -1107,7 +1111,10 @@ pub fn over_ground(ground: Color, themed: bool) -> Color {
 pub fn sync(app: &mut App) -> Task<Message> {
     let prefs = &app.layout.prefs;
     backcord_iced_kit::mq10_focus::set(wanted_ring(prefs));
-    if !app.mq10.applied && tints(prefs) {
+    // The account's own preset comes with Discord's READY, after the first
+    // look, and may change later: the tint follows it as the gradient does.
+    let preset = nitro(prefs).map(|preset| preset.id);
+    if (!app.mq10.applied && tints(prefs)) || app.mq10.nitro != preset {
         app.mq10.applied = true;
         reshow(app);
     }

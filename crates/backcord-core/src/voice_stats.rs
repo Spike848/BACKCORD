@@ -225,6 +225,13 @@ pub fn in_call(now: Option<(&str, &str)>) {
     *current = now.map(|(room, name)| (room.to_owned(), name.to_owned(), Instant::now()));
 }
 
+/// Keeps the time of the call going on, which ends with no more word of
+/// it: BACKCORD closes, or changes account.
+pub fn finish() {
+    in_call(None);
+    with_people(&[]);
+}
+
 /// What's kept, with the call going on counted in.
 pub fn summary() -> Summary {
     let mut kept = read();

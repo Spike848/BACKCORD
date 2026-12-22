@@ -706,6 +706,10 @@ impl App {
         // What's on top, only while the backstop's log is read.
         let top = tracing::enabled!(tracing::Level::DEBUG).then(|| self.layers().next());
         self.focus_asked = false;
+        // How far a video got while its bar was hidden, before it's used.
+        if let Some(at) = self.video.unsaid() {
+            self.playback.clip_time = Some(at);
+        }
         crate::timeline::keys::follow_press(self);
         let task = self.handle_message(message);
         let task = Task::batch([
@@ -720,6 +724,7 @@ impl App {
         }
         self.follow_popups();
         crate::web_video::follow(self);
+        self.video.show_bar(crate::playback::bar_shown(self));
         // The bar comes and goes with full screen, and the room under it
         // with it.
         crate::window_bar::fit_window(self);

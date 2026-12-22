@@ -245,7 +245,7 @@ impl<'a> View<'a> {
         )
         .description(backcord_iced_kit::i18n::t(mfa_text));
         if let Some(lock) = lock {
-            switch = switch.locked(lock);
+            switch = switch.locked(backcord_iced_kit::i18n::tr(lock));
         }
         let mut mfa = vec![switch.view(self.cx.look)];
         let alerts = self.activity_alerts(core, page);
@@ -698,7 +698,8 @@ impl<'a> View<'a> {
         let entry = &page.rows[index];
         let twelve_hour = self.cx.layout.prefs.twelve_hour_clock;
         let now = clock::now_ms() / 1000;
-        let when = |seconds: u64| clock::calendar(seconds, now, twelve_hour);
+        let when =
+            |seconds: u64| backcord_iced_kit::i18n::t(clock::calendar(seconds, now, twelve_hour));
         let (start, end) = (when(entry.start), when(entry.end));
         // A row of several entries gives when the first and the last
         // were, as Discord's does.
@@ -809,18 +810,65 @@ impl<'a> View<'a> {
         let spans: Vec<Span<'a, (), iced::Font>> = words
             .spans()
             .filter_map(|piece| match piece {
-                AuditSpan::Text(words) => Some(span(words).color(ink)),
+                AuditSpan::Text(words) => Some(span(audit_text(words)).color(ink)),
                 AuditSpan::Bold("") => None,
-                AuditSpan::Bold(words) => Some(span(words).font(BOLD).color(strong)),
+                AuditSpan::Bold(words) => {
+                    let words =
+                        AUDIT_DONE
+                            .iter()
+                            .find(|done| **done == words)
+                            .map_or(words, |done| match *done {
+                                // The table's "Disabled" alone is a list's "none".
+                                "Disabled" => backcord_iced_kit::i18n::tr("Disabled ").trim_end(),
+                                done => backcord_iced_kit::i18n::tr(done),
+                            });
+                    Some(span(words).font(BOLD).color(strong))
+                }
                 AuditSpan::Time(seconds) => Some(
-                    span(clock::calendar(seconds, now, twelve_hour))
-                        .font(BOLD)
-                        .color(strong),
+                    span(backcord_iced_kit::i18n::t(clock::calendar(
+                        seconds,
+                        now,
+                        twelve_hour,
+                    )))
+                    .font(BOLD)
+                    .color(strong),
                 ),
             })
             .collect();
         rich_text(spans).size(size).into()
     }
+}
+
+/// What a line of Audit Log's says in bold was done; its other bold words
+/// are names, which stay as they are.
+const AUDIT_DONE: [&str; 11] = [
+    "Granted",
+    "Denied",
+    "Removed override",
+    "Cleared",
+    "Enabled",
+    "Disabled",
+    "Removed",
+    "Muted",
+    "Unmuted",
+    "Deafened",
+    "Undeafened",
+];
+
+/// The words between a sentence of Audit Log's names, in the window's
+/// language, keeping the spaces around them.
+fn audit_text(words: &str) -> String {
+    use backcord_iced_kit::i18n::{t, tr};
+    // "Changed the name from ", whose first words the table has alone.
+    if let Some(changed) = words.strip_suffix(" from ") {
+        return t(changed) + tr(" from ");
+    }
+    let said = t(words);
+    let bare = words.trim();
+    if said != words || bare.is_empty() {
+        return said;
+    }
+    words.replacen(bare, &t(bare), 1)
 }
 
 /// A list's empty state, as Discord's: a heading and what it means,

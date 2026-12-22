@@ -257,6 +257,14 @@ fn music_previews_offer_a_button_under_a_music_link() {
     assert!(shows(&app, "Stop Preview"));
     let _ = app.update(Message::Mq4(Mq4Event::PreviewTick));
     assert!(shows(&app, "Play Preview"));
+    // Turned off, what plays stops.
+    app.layout
+        .prefs
+        .mq4_text
+        .insert(PREVIEW_PLAYING.into(), link.into());
+    set(&mut app, Setting::On(Mq4::MusicPreview, false));
+    let _ = app.sync();
+    assert_eq!(said(&app, PREVIEW_PLAYING), "");
 }
 
 /// MCP Server: turned on, it has a token of its own, kept; its tools read

@@ -158,6 +158,8 @@ pub fn placed(app: &App) -> Rectangle {
             CORNER,
         )
     });
+    // Moved from where it shows, not from where a larger window had it.
+    let left = fit_in(left, area);
     let by = app.call.drag.unwrap_or_default();
     let moved = match app.call.resize {
         Some(edges) => resized(left, edges, by),

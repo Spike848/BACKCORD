@@ -32,7 +32,9 @@ pub mod edit;
 mod mp4;
 pub mod shrink;
 mod voice;
-pub use voice::{allowed as voice_allowed, push as push_voice, set_allowed as set_voice};
+pub use voice::{
+    allowed as voice_allowed, push as push_voice, recent as recent_voice, set_allowed as set_voice,
+};
 
 /// The clip lengths settings offer, in seconds: Discord's, 30 seconds by
 /// default up to 2 minutes, then 3 and 5 minutes, which Discord's don't.
@@ -133,7 +135,7 @@ impl Lively {
 /// sharper or smoother than its stream: at the stream's own of each, its
 /// frames go into the file as they came; else they're decoded, scaled and
 /// encoded again as H264 when it's saved.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Quality {
     pub height: u32,
     pub fps: u32,
@@ -282,6 +284,23 @@ fn active() -> usize {
     ACTIVE.load(Ordering::Relaxed)
 }
 
+/// Counts a stream recorded in a worker process as active here, where the
+/// microphone is, while it lives.
+pub(crate) struct Recorded(());
+
+impl Recorded {
+    pub(crate) fn new() -> Self {
+        ACTIVE.fetch_add(1, Ordering::Relaxed);
+        Self(())
+    }
+}
+
+impl Drop for Recorded {
+    fn drop(&mut self) {
+        ACTIVE.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 #[derive(Default)]
 struct Ring {
     codec: Option<Codec>,
@@ -328,6 +347,9 @@ pub struct Recorder {
     ring: Mutex<Ring>,
     /// What each save came to, until the stream's loop reports it.
     results: Mutex<Vec<Outcome>>,
+    /// The account's voice for the next clip, handed over by the process
+    /// with the microphone ([`Self::give_voice`]).
+    voice: Mutex<Option<voice::Frames>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -350,6 +372,7 @@ impl Recorder {
             seconds: AtomicU32::new(seconds),
             ring: Mutex::default(),
             results: Mutex::default(),
+            voice: Mutex::default(),
         })
     }
 
@@ -453,6 +476,12 @@ impl Recorder {
         ring.sound.push_back((at, opus.into()));
     }
 
+    /// The account's voice for the next clip, as [`recent_voice`] gave it
+    /// in the process with the microphone.
+    pub fn give_voice(&self, recent: &[(u64, String)]) {
+        *lock(&self.voice) = Some(voice::from_recent(Instant::now(), recent));
+    }
+
     /// What a clip now would hold; none before a keyframe came.
     fn take(&self) -> Option<Taken> {
         let ring = lock(&self.ring);
@@ -467,10 +496,14 @@ impl Recorder {
                 .cloned()
                 .collect(),
         }];
-        if voice_allowed() {
+        let voice = lock(&self.voice)
+            .take()
+            .or_else(|| voice_allowed().then(|| voice::take(first)));
+        if let Some(mut frames) = voice {
+            frames.retain(|(at, _)| *at >= first);
             audio.push(Audio {
                 name: SPEAKER.to_owned(),
-                frames: voice::take(first),
+                frames,
             });
         }
         Some(Taken {
@@ -1203,6 +1236,20 @@ mod tests {
         };
         assert!(clip.export(&nothing, &folder.join("never.mp4")).is_err());
         assert!(!folder.join("never.mp4").exists());
+    }
+
+    /// The stream's recorder is in a worker process, the microphone in
+    /// BACKCORD's: the voice handed over is the clip's Speaker track.
+    #[test]
+    fn a_voice_handed_over_is_in_the_clip() {
+        use base64::Engine;
+        let recorder = record(Codec::H264, 30);
+        let opus = base64::engine::general_purpose::STANDARD.encode([0xfc, 1, 2]);
+        recorder.give_voice(&[(0, opus), (3_600_000, "not base64".into())]);
+        let taken = recorder.take().unwrap();
+        let speaker = taken.audio.iter().find(|track| track.name == SPEAKER);
+        assert_eq!(speaker.unwrap().frames.len(), 1);
+        assert_eq!(&*speaker.unwrap().frames[0].1, [0xfc, 1, 2]);
     }
 
     #[test]

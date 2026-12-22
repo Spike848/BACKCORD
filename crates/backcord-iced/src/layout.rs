@@ -709,6 +709,8 @@ pub struct Prefs {
     pub name_history: Option<bool>,
     /// Local Nicknames: people's menus offer a name only this account sees; off unless turned on.
     pub local_nicknames: Option<bool>,
+    /// Mark User: people's menus offer to mark them, red in voice with their name held; on unless turned off.
+    pub mark_users: Option<bool>,
     /// Soundboard Everywhere: every server's sounds in any call, through the microphone where Discord wouldn't play them; off unless turned on.
     pub soundboard_everywhere: Option<bool>,
     /// Bulk Actions: off unless turned on.
@@ -2196,8 +2198,10 @@ fn writer() -> &'static mpsc::Sender<()> {
 /// Writes `root`'s waiting changes now.
 pub fn flush(root: &Path) {
     let mut pending = pending();
-    if let Some(waiting) = pending.remove(root) {
-        write(root, &waiting);
+    if let Some(waiting) = pending.remove(root)
+        && !write(root, &waiting)
+    {
+        pending.insert(root.to_owned(), waiting);
     }
 }
 
@@ -2206,19 +2210,22 @@ pub fn flush_all() {
     // Held while writing, so a change meanwhile waits for the file it
     // goes on rather than reading the one being replaced.
     let mut pending = pending();
-    for (root, waiting) in std::mem::take(&mut *pending) {
-        write(&root, &waiting);
-    }
+    pending.retain(|root, waiting| !write(root, waiting));
 }
 
-fn write(root: &Path, waiting: &Waiting) {
+/// Writes `waiting`; whether nothing is left to write. What a full disk or
+/// a scanner holding the file kept from being written waits for the next
+/// change, or the end.
+fn write(root: &Path, waiting: &Waiting) -> bool {
     if waiting.folder && !root.is_dir() {
-        return;
+        return true;
     }
     let bytes = serde_json::to_vec(&waiting.layout).expect("layout serializes");
     if let Err(error) = backcord_core::layout_file::write(root, &bytes) {
         tracing::warn!(%error, "could not keep the window's layout");
+        return false;
     }
+    true
 }
 
 #[cfg(test)]
@@ -2249,6 +2256,18 @@ mod writing {
         flush(root);
         let aside = std::fs::read(root.join(SET_ASIDE)).expect("set aside");
         assert_eq!(aside, b"{\"theme\": \"sak");
+        assert_eq!(Layout::read(root).zoom, Some(1.25));
+    }
+
+    #[test]
+    fn a_change_that_couldnt_be_written_is_written_later() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        // A folder in the file's place: nothing can be written there.
+        std::fs::create_dir(root.join(LAYOUT)).expect("in the way");
+        store(root, "zoom", 1.25);
+        flush(root);
+        std::fs::remove_dir(root.join(LAYOUT)).expect("out of the way");
         assert_eq!(Layout::read(root).zoom, Some(1.25));
     }
 

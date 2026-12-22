@@ -120,6 +120,7 @@ impl Application {
                 self.paced_done(*kind, 0, steps.len(), &[STOPPED.into()], false);
             }
             Command::Discord(DiscordCommand::Mass { .. }) => self.mass_stopped(),
+            Command::Discord(DiscordCommand::WipeDms(_)) => self.wipe_stopped(),
             Command::Discord(DiscordCommand::ExportChat(_)) => self.export_stopped(),
             Command::Discord(DiscordCommand::AutoPurge { room, mode, .. }) => {
                 self.auto_purged(
@@ -176,6 +177,17 @@ impl Application {
             view.loading = false;
             view.note = Some("Discord didn't share the rest of this profile.".into());
         }
+        if let Some(dialog) = self.state.mass_actions.as_mut() {
+            dialog.searching = false;
+        }
+        if let Some(dialog) = self.state.clean_up.as_mut().filter(|dialog| dialog.leaving) {
+            dialog.leaving = false;
+            dialog.error = Some(STOPPED.into());
+        }
+        if self.state.inventory.busy {
+            self.state.inventory.busy = false;
+            self.state.inventory.error = Some(STOPPED.into());
+        }
     }
 
     /// Call after the event stream closes. Error details from the last event survive.
@@ -189,6 +201,8 @@ impl Application {
         // Bulk Actions, a chat's export or a scheduled message sent.
         self.stop_deleting();
         self.mass_stopped();
+        self.state.paced = None;
+        self.state.paced_jobs = 0;
         self.export_stopped();
         self.scheduled_unanswered();
         self.stop_waiting();
@@ -224,8 +238,22 @@ impl Application {
     /// device's and stays: the window doesn't tell it again, and it saves
     /// back what it reads here, so the DM list's folders would be lost.
     pub(super) fn reset(&mut self) {
+        // The call goes with its account, and nothing more is told of it.
+        crate::voice_stats::finish();
+        self.forget_exit_leave();
         let was = std::mem::take(self);
         self.reaction_uses = was.reaction_uses;
+        // The runs of Delete all DMs go on counting: one of the account that
+        // goes may still end, and isn't the next one's.
+        self.wipe_run = was.wipe_run;
+        // Where Relationship Notifier keeps each account's lists.
+        self.relationships.file = was.relationships.file;
+        #[cfg(feature = "discord")]
+        {
+            crate::presence_lab::leave_account();
+            crate::send_trail::leave_account();
+            crate::mutual_scanner::leave_account();
+        }
         let (state, kept) = (&mut self.state, was.state);
         state.selection_version = kept.selection_version.wrapping_add(1);
         state.reset_version = kept.reset_version.wrapping_add(1);
@@ -258,10 +286,20 @@ impl Application {
             chat.running = false;
             chat.next_ms = 0;
         }
+        // So are the Quests page's sort and filters.
+        state.quests.sort = kept.quests.sort;
+        state.quests.filters = kept.quests.filters;
         // The stickers this device sent and keeps are the device's too, as
         // the reactions it used are.
         state.stickers.uses = kept.stickers.uses;
         state.stickers.favorites = kept.stickers.favorites;
+        // Questify's settings are this device's; what acts by itself on an
+        // account's quests waits to be turned on for the next one.
+        state.quests.questify = kept.quests.questify.map(|questify| Questify {
+            auto_enroll: false,
+            auto_complete: false,
+            ..questify
+        });
         // BadgeFarmer stays on, as its setting in Extra Features does, and
         // reads the next account's badges once Discord is online for it.
         if kept.badge_farm.on {

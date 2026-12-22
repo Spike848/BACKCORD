@@ -341,7 +341,11 @@ pub(super) fn view<'a>(
             }
         }
         Wardrobe::Failed(error) => {
-            body = body.push(text(error.as_str()).size(14).color(theme.danger));
+            body = body.push(
+                text(backcord_iced_kit::i18n::t(error))
+                    .size(14)
+                    .color(theme.danger),
+            );
         }
         _ => body = body.push(note("Loading...")),
     }
@@ -419,7 +423,11 @@ pub(super) fn view<'a>(
         .wide(38.0),
     });
     if let Some(error) = core.and_then(|core| core.wear_error.as_deref()) {
-        side = side.push(text(error).size(14).color(theme.danger));
+        side = side.push(
+            text(backcord_iced_kit::i18n::t(error))
+                .size(14)
+                .color(theme.danger),
+        );
     } else if core.is_some_and(|core| core.wear_saved) {
         side = side.push(
             text(backcord_iced_kit::i18n::tr("Saved on your profile."))

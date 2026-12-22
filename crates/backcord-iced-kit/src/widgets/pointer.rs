@@ -519,8 +519,12 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Hover<'_, M> {
             cursor,
             viewport,
         );
-        if self.shown(tree) {
-            renderer.with_layer(layout.bounds(), |renderer| {
+        // A layer's clip replaces the one around it, so it keeps to what
+        // the list it's in shows.
+        if self.shown(tree)
+            && let Some(shown) = layout.bounds().intersection(viewport)
+        {
+            renderer.with_layer(shown, |renderer| {
                 self.over.as_widget().draw(
                     &tree.children[1],
                     renderer,

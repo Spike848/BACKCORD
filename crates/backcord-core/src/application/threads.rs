@@ -500,19 +500,29 @@ impl Application {
             None if public || private => String::new(),
             None => return vec![],
         };
+        // What the form already open for the channel has written stays.
+        let mut body = self
+            .state
+            .new_thread
+            .take()
+            .filter(|form| form.room == room)
+            .map(|form| form.body)
+            .unwrap_or_default();
         let mut effects = self.close_threads();
         if self.state.selected.as_ref() != Some(&room) {
             effects.extend(self.open(room.clone(), false));
         }
         effects.extend(self.close_aside());
-        let mut body = String::new();
         if let Some(draft) = self
             .state
             .drafts
             .remove(&room)
             .filter(|draft| !draft.is_empty())
         {
-            body = draft;
+            if !body.is_empty() {
+                body.push('\n');
+            }
+            body.push_str(&draft);
             effects.push(Effect::Backend(Command::SaveDraft {
                 room: room.clone(),
                 body: String::new(),

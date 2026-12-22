@@ -7,7 +7,7 @@
 
 use std::{cell::RefCell, collections::HashMap, time::Instant};
 
-use backcord_core::application::{Action, Compose};
+use backcord_core::application::{Action, Compose, GifView};
 use backcord_core::chat::{self, ChatMessage};
 use backcord_core::mq1::GifProvider;
 use backcord_iced_kit::i18n::{t, tr};
@@ -78,6 +78,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                     return app.sync();
                 }
             };
+            // It takes the command's place; what was written since stays
+            // before it.
+            let draft = app.composer.draft.text();
+            let text = if draft.trim().is_empty() || image_asked(&draft).is_some() {
+                text
+            } else {
+                format!("{draft}\n{text}")
+            };
             let caret = text.len();
             crate::composer::replace_text(app, crate::composer::Writing::Draft, text, caret);
             app.sync()
@@ -87,9 +95,21 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let keyed = |key| !plugins::text_of(prefs, key).trim().is_empty();
             let now = plugins::text_of(prefs, plugins::GIF_FROM);
             let next = gif_next(now, keyed(plugins::TENOR_KEY), keyed(plugins::GIPHY_KEY));
-            app.settings_apply(crate::settings::Event::Pref(crate::settings::Pref::Mq1(
-                Setting::Text(plugins::GIF_FROM, next.to_owned()),
-            )))
+            let applied = app.settings_apply(crate::settings::Event::Pref(
+                crate::settings::Pref::Mq1(Setting::Text(plugins::GIF_FROM, next.to_owned())),
+            ));
+            // What the picker shows is asked of the new one.
+            let picker = &app.client.state().gifs;
+            let again = match picker.view {
+                _ if !picker.open => None,
+                GifView::Search => Some(Action::SearchGifs(picker.query.clone())),
+                GifView::Favorites => None,
+                view => Some(Action::ShowGifs(view)),
+            };
+            if let Some(again) = again {
+                app.client.dispatch(again);
+            }
+            Task::batch([applied, app.sync()])
         }
     }
 }

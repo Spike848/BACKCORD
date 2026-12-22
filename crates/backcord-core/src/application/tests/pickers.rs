@@ -91,6 +91,39 @@ fn a_start_asks_for_the_gif_pickers_home_and_favourites_once() {
     assert_eq!(asks(&app.apply(snapshot())), 0);
 }
 
+/// GIF Provider: what one answered isn't shown as another's.
+#[cfg(feature = "test-fixtures")]
+#[test]
+fn another_gif_provider_is_asked_again() {
+    use crate::chat::{Gif, GifCategory};
+    use crate::mq1::{GifProvider, set_gif_provider};
+    let mut app = Application::default();
+    app.state.gifs.open = true;
+    app.dispatch(Action::ShowGifs(GifView::Trending));
+    app.apply(Event::Gifs {
+        query: None,
+        result: Ok(vec![Gif::default()]),
+    });
+    app.apply(Event::GifCategories(Ok((
+        vec![GifCategory {
+            name: "happy".into(),
+            src: String::new(),
+        }],
+        None,
+    ))));
+    assert!(app.dispatch(Action::ShowGifs(GifView::Trending)).is_empty());
+    set_gif_provider(Some((GifProvider::Tenor, "key".into())));
+    let asked = app.dispatch(Action::ShowGifs(GifView::Trending));
+    set_gif_provider(None);
+    assert!(matches!(
+        asked.as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::Gifs(
+            None
+        )))]
+    ));
+    assert!(app.state.gifs.results.is_empty() && app.state.gifs.categories.is_empty());
+}
+
 #[test]
 fn discords_list_of_favourite_gifs_is_what_is_fetched_ahead() {
     use crate::chat::{FavoriteGif, Gif};

@@ -761,8 +761,8 @@ impl<'a> View<'a> {
     /// The round buttons either side that step to the previous and next
     /// picture.
     fn step_buttons(self) -> Element<'a, Message> {
-        let step = |icon: Icon, by: isize| {
-            button(self.cx.look.glyph(icon, 28, Color::WHITE).boxed(STEP))
+        let step = |icon: Icon, label: &'static str, by: isize| {
+            let face = button(self.cx.look.glyph(icon, 28, Color::WHITE).boxed(STEP))
                 .padding(0)
                 .width(STEP)
                 .height(STEP)
@@ -771,13 +771,27 @@ impl<'a> View<'a> {
                     Some(STEP_GROUND),
                     STEP_LIT,
                     STEP / 2.0,
-                ))
+                ));
+            iced::widget::tooltip(
+                face,
+                crate::controls::tip(self.cx.look.theme, label),
+                iced::widget::tooltip::Position::Top,
+            )
+            .gap(6)
         };
         container(
             row![
-                step(Icon::ChevronLeft, -1),
+                step(
+                    Icon::ChevronLeft,
+                    backcord_iced_kit::i18n::tr("Previous picture"),
+                    -1
+                ),
                 Space::new().width(Length::Fill),
-                step(Icon::ChevronRight, 1)
+                step(
+                    Icon::ChevronRight,
+                    backcord_iced_kit::i18n::tr("Next picture"),
+                    1
+                )
             ]
             .align_y(Alignment::Center),
         )

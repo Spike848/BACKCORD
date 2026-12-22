@@ -142,4 +142,5 @@ pub mod webauthn;
 pub mod webhook_send;
 mod websocket;
 pub mod widgets;
+pub mod wipe_queue;
 pub mod wishlist;

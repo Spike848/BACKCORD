@@ -1332,6 +1332,15 @@ fn a_video_in_the_gallery_jumps_to_its_message() {
     );
 }
 
+#[test]
+fn escape_closes_the_gallery() {
+    use iced::keyboard::{Key, Modifiers, key::Named};
+    let (mut app, _folder) = preview();
+    app.gallery_open = true;
+    let _ = app.key(Key::Named(Named::Escape), Modifiers::default());
+    assert!(!app.gallery_open);
+}
+
 /// Metadata Scanner: a scan closed and replaced by another may still
 /// answer; its reports don't fill the new scan's files.
 #[test]

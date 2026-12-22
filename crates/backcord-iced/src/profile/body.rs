@@ -699,6 +699,7 @@ fn private_note<'a>(profile: &chat::Profile, inks: &Inks) -> Element<'a, Message
     let words = format!(
         "{who}'s profile is private, so some information is hidden. Add them as a friend to see more."
     );
+    let ground = faded(inks.ink, 0.08);
     container(
         text(backcord_iced_kit::i18n::t(words))
             .size(14)
@@ -706,7 +707,7 @@ fn private_note<'a>(profile: &chat::Profile, inks: &Inks) -> Element<'a, Message
     )
     .padding(12)
     .width(Length::Fill)
-    .style(|_| rounded(Color::from_rgba8(255, 255, 255, 20.0 / 255.0), 8))
+    .style(move |_| rounded(ground, 8))
     .into()
 }
 
@@ -977,8 +978,9 @@ fn thought_bubble<'a>(
         .on_enter(Message::Profile(Event::Bubble(true)))
         .on_exit(Message::Profile(Event::Bubble(false)));
     // Someone else's, with the box to message them: a click replies to it.
+    // The full profile has no such box, so its bubble only reads.
     let look = &shown.look;
-    let bubble_box = if !look.own && look.can_message && !status.words.trim().is_empty() {
+    let bubble_box = if !large && !look.own && look.can_message && !status.words.trim().is_empty() {
         bubble_box
             .on_press(Message::Profile(Event::ReplyToStatus))
             .interaction(iced::mouse::Interaction::Pointer)
@@ -1309,22 +1311,33 @@ fn profile_actions<'a>(
             }),
         );
     }
-    let round = |icon: Icon, message: Message| {
-        button(ctx.look.glyph(icon, 18, ink).boxed(32))
+    let round = |icon: Icon, label: &'static str, message: Message| {
+        let face = button(ctx.look.glyph(icon, 18, ink).boxed(32))
             .padding(0)
             .width(32)
             .height(32)
             .on_press(message)
-            .style(lit_style(Some(rest), lit, 16.0))
+            .style(lit_style(Some(rest), lit, 16.0));
+        iced::widget::tooltip(
+            face,
+            crate::controls::tip(ctx.look.theme, label),
+            iced::widget::tooltip::Position::Top,
+        )
+        .gap(6)
     };
     if look.can_message {
         row = row.push(round(
             Icon::MessageCircle,
+            backcord_iced_kit::i18n::tr("Message"),
             Message::Profile(Event::Message(id.clone())),
         ));
     }
     if !id.is_empty() {
-        row = row.push(round(Icon::Ellipsis, Message::Profile(Event::More(id))));
+        row = row.push(round(
+            Icon::Ellipsis,
+            backcord_iced_kit::i18n::tr("More"),
+            Message::Profile(Event::More(id)),
+        ));
     }
     Some(row.into())
 }
@@ -1876,7 +1889,13 @@ fn role_chips<'a>(
         let chip = container(
             row![
                 dot_face,
-                text(role.name.as_str()).size(12).font(SEMIBOLD).color(ink)
+                // One line, cut at the chip's edge where a long name is wider
+                // than the card.
+                text(role.name.as_str())
+                    .size(12)
+                    .font(SEMIBOLD)
+                    .color(ink)
+                    .wrapping(text::Wrapping::None)
             ]
             .spacing(6)
             .align_y(Alignment::Center),
@@ -1888,6 +1907,7 @@ fn role_chips<'a>(
         })
         .height(24)
         .align_y(Alignment::Center)
+        .clip(true)
         .style(move |_| container::Style {
             border: crate::style::edge(faded(ink, 0.2), 8.0),
             ..Default::default()
@@ -1936,7 +1956,10 @@ fn role_chips<'a>(
                     .padding(0)
                     .on_press(Message::Profile(Event::Roles))
                     .style(|_, _| iced::widget::button::Style::default()),
-                controls::tip(ctx.look.theme, "Vedi tutti i ruoli"),
+                controls::tip(
+                    ctx.look.theme,
+                    backcord_iced_kit::i18n::tr("View All Roles"),
+                ),
                 tooltip::Position::Top,
             )
             .gap(6),

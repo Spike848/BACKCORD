@@ -75,7 +75,8 @@ pub enum Event {
     Reveal(String),
     RevealPassword(String),
     RevealTry,
-    Revealed(Option<String>),
+    /// What was found in the message's text given first.
+    Revealed(String, Option<String>),
     Close,
     /// Login With QR: a picture to read, the clipboard's, and what was read.
     PickQr,
@@ -123,18 +124,26 @@ pub fn sync(app: &mut App) -> Task<Message> {
     if app.look.more.last == now {
         return Task::none();
     }
-    let arrived = app
-        .look
-        .more
-        .last
-        .as_ref()
-        .is_some_and(|(was, _)| *was == room);
+    // The last one seen is still loaded, or was itself just arriving (this
+    // account's own, sent now under its real id): after a deletion or a jump
+    // the last message is an older one, which didn't just come.
+    let arrived = app.look.more.last.as_ref().is_some_and(|(was, seen)| {
+        *was == room
+            && (state.messages.iter().any(|message| message.item == *seen)
+                || ARRIVED.with_borrow(|arriving| {
+                    arriving.as_ref().is_some_and(|(item, _)| item == seen)
+                }))
+    });
     app.look.more.last = now;
     if !arrived {
         return Task::none();
     }
-    ARRIVED.with_borrow_mut(|arriving| *arriving = Some((last, Instant::now())));
-    tick()
+    // Frames already come while one arrives, until `Event::Tick` clears it.
+    if ARRIVED.with_borrow_mut(|arriving| arriving.replace((last, Instant::now())).is_some()) {
+        Task::none()
+    } else {
+        tick()
+    }
 }
 
 fn tick() -> Task<Message> {
@@ -216,6 +225,7 @@ pub fn invisible_line<'a>(
 
 /// What reveals the message in `body` with `passwords`, off the window's thread.
 fn try_passwords(body: String, passwords: String) -> Task<Message> {
+    let of = body.clone();
     Task::perform(
         async move {
             tokio::task::spawn_blocking(move || {
@@ -225,7 +235,7 @@ fn try_passwords(body: String, passwords: String) -> Task<Message> {
             .ok()
             .flatten()
         },
-        |found| message(Event::Revealed(found)),
+        move |found| message(Event::Revealed(of, found)),
     )
 }
 
@@ -233,10 +243,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     let more = &mut app.look.more;
     match event {
         Event::Tick => {
-            let going = ARRIVED.with_borrow(|arriving| {
-                arriving
+            let going = ARRIVED.with_borrow_mut(|arriving| {
+                if arriving
                     .as_ref()
-                    .is_some_and(|(_, since)| since.elapsed() < GLOW)
+                    .is_some_and(|(_, since)| since.elapsed() >= GLOW)
+                {
+                    *arriving = None;
+                }
+                arriving.is_some()
             });
             if going { tick() } else { Task::none() }
         }
@@ -334,6 +348,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             reveal.trying = true;
             // A comma is part of a password typed here.
             let (body, password) = (reveal.body.clone(), reveal.password.clone());
+            let of = body.clone();
             Task::perform(
                 async move {
                     tokio::task::spawn_blocking(move || invisible_chat::reveal(&body, &password))
@@ -341,11 +356,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                         .ok()
                         .flatten()
                 },
-                |found| message(Event::Revealed(found)),
+                move |found| message(Event::Revealed(of, found)),
             )
         }
-        Event::Revealed(found) => {
-            if let Some(reveal) = &mut more.reveal {
+        Event::Revealed(of, found) => {
+            // Another message's dialog may have opened meanwhile.
+            if let Some(reveal) = &mut more.reveal
+                && reveal.body == of
+            {
                 reveal.trying = false;
                 reveal.failed = found.is_none() && !reveal.password.is_empty();
                 if found.is_some() {

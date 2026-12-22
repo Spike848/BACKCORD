@@ -1150,7 +1150,7 @@ impl<'a> super::View<'a> {
                 theme.raised
             };
             let words = if *kind == "NSFW" {
-                Color::WHITE
+                theme.on_danger
             } else {
                 theme.secondary
             };

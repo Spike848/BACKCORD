@@ -181,8 +181,8 @@ Delete as they were while Discord was last online (the core names no page
 while it's away, and the sidebar stays as it was), takes the keys from the
 composer as it opens and gives them back when it closes. The form kit's
 `Unsaved` bar saves the page's draft, and leaving the page or the
-settings with changes shakes it. Escape closes Add, then the question,
-then the settings.
+settings with changes shakes it. Escape closes an open list, then Add,
+then the question, then the settings.
 
 - Overview: the name, and for a text channel the topic, slowmode stepped
   through Discord's intervals with the arrows either side of it, Hide

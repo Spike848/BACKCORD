@@ -237,6 +237,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
         }
         Event::PreviewTick => {
+            // Turned off as one plays: its Stop button is gone, so it stops.
+            if !on(&app.layout.prefs, Mq4::MusicPreview) {
+                backcord_core::mq4_preview::stop();
+            }
             if !backcord_core::mq4_preview::playing() {
                 app.layout.prefs.mq4_text.remove(PREVIEW_PLAYING);
             }
@@ -294,6 +298,14 @@ pub fn sync(app: &mut App) -> Task<Message> {
     backcord_core::backcord_discord::own_activity::stream_deck(
         on(&app.layout.prefs, Mq4::StreamDeck) && !crate::chatwin::is_child(),
     );
+    // Off, a preview has no Stop: it stops with the switch.
+    if !on(&app.layout.prefs, Mq4::MusicPreview) {
+        let texts = &mut app.layout.prefs.mq4_text;
+        let loading = texts.remove(PREVIEW_LOADING).is_some();
+        if texts.remove(PREVIEW_PLAYING).is_some() || loading {
+            backcord_core::mq4_preview::stop();
+        }
+    }
     aurora_sync(app)
 }
 

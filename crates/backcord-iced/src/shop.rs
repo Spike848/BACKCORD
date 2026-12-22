@@ -22,7 +22,7 @@ use iced::{
 
 use crate::{
     app::Message,
-    controls::{self, Kind, bar, lit_style},
+    controls::{self, Kind, bar},
     ctx::{Ctx, Cx},
     dialog::dialog,
     elide::elide,
@@ -704,7 +704,7 @@ pub fn screen(ctx: Ctx<'_>) -> Element<'_, Message> {
             let why = shop.catalog.error.clone().unwrap_or_default();
             container(
                 column![
-                    text(why).size(14).color(theme.muted),
+                    text(t(why)).size(14).color(theme.muted),
                     controls::action(
                         theme,
                         tr("Try Again"),
@@ -955,11 +955,9 @@ pub fn view(ctx: Ctx<'_>) -> Option<Element<'_, Message>> {
 }
 
 pub(crate) fn close_button<'a>(ctx: Ctx<'a>, message: Option<Message>) -> Element<'a, Message> {
-    let theme = ctx.look.theme;
-    button(ctx.look.glyph(Icon::X, 18, theme.secondary).boxed(28))
-        .padding(0)
-        .on_press_maybe(message)
-        .style(lit_style(None, theme.hover, 6.0))
+    ctx.look
+        .icon_button(Icon::X, tr("Close"), message)
+        .below()
         .into()
 }
 
@@ -1118,7 +1116,7 @@ fn details_view<'a>(
         );
     }
     if let Some(why) = &shop.use_error {
-        part = part.push(paragraph(why.clone(), 14, theme.danger));
+        part = part.push(paragraph(t(why), 14, theme.danger));
     }
     scroll_view(part)
         .height(Length::Shrink)
@@ -1212,12 +1210,26 @@ fn checkout_view<'a>(
         }
         let mut buttons = Vec::new();
         if !checkout.gift {
+            // How putting it on went, as in the details.
+            let shop = &ctx.state.shop;
+            if shop.used {
+                part = part.push(paragraph(
+                    tr("It's on your profile now."),
+                    14,
+                    theme.secondary,
+                ));
+            }
+            if let Some(why) = &shop.use_error {
+                part = part.push(paragraph(t(why), 14, theme.danger));
+            }
+            // Once the catalog says it's owned, and one at a time.
+            let usable = shop.using.is_none() && catalog.owns(product);
             buttons.push(
                 controls::action(
                     theme,
                     tr("Use Now"),
                     Kind::Plain,
-                    Some(input(ShopInput::Use(product.sku.clone()))),
+                    usable.then(|| input(ShopInput::Use(product.sku.clone()))),
                 )
                 .into(),
             );
@@ -1292,7 +1304,7 @@ fn checkout_view<'a>(
             );
         }
         CheckoutStage::Failed { why, unsure } => {
-            part = part.push(paragraph(why.clone(), 14, theme.danger));
+            part = part.push(paragraph(t(why), 14, theme.danger));
             if *unsure {
                 part = part.push(paragraph(
                     tr("Discord didn't answer, so it may have gone through. Check your email or billing history before buying again: a new Buy here is this same purchase, which Discord charges once."),
@@ -1503,7 +1515,7 @@ fn invoice<'a>(
         return Space::new().into();
     }
     if let Some(why) = &checkout.invoice.error {
-        return paragraph(why.clone(), 14, theme.danger);
+        return paragraph(t(why), 14, theme.danger);
     }
     let Some(invoice) = checkout
         .invoice
@@ -1598,7 +1610,7 @@ fn friends<'a>(ctx: Ctx<'a>, checkout: &'a Checkout) -> Element<'a, Message> {
             12,
             theme.danger,
         )),
-        (Some(_), Some(Err(why))) => Some(paragraph(why.clone(), 12, theme.danger)),
+        (Some(_), Some(Err(why))) => Some(paragraph(t(why), 12, theme.danger)),
         _ => None,
     };
     let ground = theme.sunken;

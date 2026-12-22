@@ -33,6 +33,8 @@ use crate::{
 /// The bar over the tiles, and the audience's row under them.
 pub const BAR: f32 = 56.0;
 pub const AUDIENCE: f32 = 156.0;
+/// What an error under the bar's line adds to it.
+const ERROR: f32 = 32.0;
 /// How wide each of the audience is, their name cut to it.
 const FACE: f32 = 84.0;
 /// The topic's field, for focus and the tests.
@@ -129,16 +131,32 @@ fn audience(app: &App) -> Vec<&Participant> {
     audience
 }
 
+/// What went wrong last, said in the bar.
+fn error(app: &App) -> Option<&String> {
+    let state = &app.client.state().stage;
+    state
+        .editor
+        .as_ref()
+        .and_then(|editor| editor.error.as_ref())
+        .or(state.error.as_ref())
+}
+
+/// How high the bar is: taller while it says an error.
+fn bar_height(app: &App) -> f32 {
+    BAR + if error(app).is_some() { ERROR } else { 0.0 }
+}
+
 /// How much of the call's height the stage's bar and audience take.
 pub fn height(app: &App) -> f32 {
     if shown(app).is_none() {
         return 0.0;
     }
-    BAR + if audience(app).is_empty() && !welcome(app) {
-        0.0
-    } else {
-        AUDIENCE
-    }
+    bar_height(app)
+        + if audience(app).is_empty() && !welcome(app) {
+            0.0
+        } else {
+            AUDIENCE
+        }
 }
 
 /// Welcome to Stages! shows: this account is in a stage's audience for the
@@ -412,13 +430,8 @@ pub fn bar(app: &App) -> Option<Element<'_, Message>> {
             }
         }
     }
-    let error = state
-        .editor
-        .as_ref()
-        .and_then(|editor| editor.error.as_ref())
-        .or(state.error.as_ref());
     let mut bar = column![line].spacing(4);
-    if let Some(error) = error {
+    if let Some(error) = error(app) {
         let mut said = row![
             backcord_iced_kit::form::error(theme, backcord_iced_kit::i18n::t(error.clone()))
                 .width(Length::Fill)
@@ -440,7 +453,7 @@ pub fn bar(app: &App) -> Option<Element<'_, Message>> {
                 bottom: 8.0,
                 left: 16.0,
             })
-            .height(BAR)
+            .height(bar_height(app))
             .width(Length::Fill)
             .clip(true)
             .into(),
@@ -541,7 +554,7 @@ pub fn audience_row(app: &App) -> Option<Element<'_, Message>> {
         let mut name = row![
             backcord_iced_kit::elide::elide(person.user.as_str())
                 .size(12)
-                .color(theme.text)
+                .color(crate::call::stage::marked_ink(person).unwrap_or(theme.text))
         ]
         .spacing(4)
         .align_y(Alignment::Center);
@@ -591,7 +604,7 @@ pub fn audience_row(app: &App) -> Option<Element<'_, Message>> {
                 column![
                     backcord_iced_kit::elide::elide(person.user.as_str())
                         .size(12)
-                        .color(theme.muted)
+                        .color(crate::call::stage::marked_ink(person).unwrap_or(theme.muted))
                         .centred(),
                     action(
                         theme,

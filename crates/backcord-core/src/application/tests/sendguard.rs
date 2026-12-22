@@ -237,6 +237,10 @@ fn mass_mentions_are_found_outside_code() {
         !app.sendguard_mentions(&room, "write `@everyone` to ping")
             .any()
     );
+    assert!(
+        app.sendguard_mentions(&room, "it`s time @everyone").any(),
+        "a backtick alone starts no code"
+    );
     assert!(!app.sendguard_mentions(&room, "nobody at all").any());
     assert!(!app.sendguard_mentions("dm", "@everyone").any());
 }

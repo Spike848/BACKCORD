@@ -57,7 +57,7 @@ mod tracker;
 mod voice_join;
 
 pub(crate) use auto_delete::Waiting as AutoDeleteWaiting;
-pub use auto_delete::{arm_timed, set_auto_delete, set_edit_before_delete};
+pub use auto_delete::{arm_timed, disarm_timed, set_auto_delete, set_edit_before_delete};
 pub use client_state::ClientState;
 pub use keep_nick::set_keep_nickname;
 pub use new_servers::{NewServerSettings, set_new_server_settings};
@@ -508,6 +508,29 @@ const PURGE_GAP: Duration = Duration::from_millis(250);
 const PURGE_BACKOFF: Duration = Duration::from_secs(5);
 const PURGE_PATIENCE: u32 = 12;
 
+/// How far apart Delete all DMs' requests go, over all its chats: 40 a
+/// second of the 50 Discord allows an account on all routes together, the
+/// rest being the window's. Each chat's own limits come on top.
+const WIPE_PACE: Duration = Duration::from_millis(25);
+
+/// Waits for the turn of Delete all DMs' next request, and first, until
+/// `stop`, while Discord refused many lately: with a few more, BACKCORD
+/// would stop every request, the window's too.
+async fn wipe_turn(api: &Api, stop: &std::sync::atomic::AtomicBool) {
+    while api.often_refused() && !stop.load(std::sync::atomic::Ordering::Relaxed) {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    static NEXT: Mutex<Option<Instant>> = Mutex::new(None);
+    let at = {
+        let mut next = NEXT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let now = Instant::now();
+        let at = next.map_or(now, |next| next.max(now));
+        *next = Some(at + WIPE_PACE);
+        at
+    };
+    tokio::time::sleep_until(at.into()).await;
+}
+
 /// A message a search for this account's own found.
 struct OwnHit {
     id: u64,
@@ -557,6 +580,40 @@ fn refused_here(error: &anyhow::Error) -> bool {
         .is_some_and(|refused| {
             refused.0.is_client_error() && !refused.rate_limited() && refused.0.as_u16() != 401
         })
+}
+
+/// What a failed request means to a job that goes through many chats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setback {
+    /// Discord refused this chat: the job goes on to the next.
+    Chat,
+    /// Discord wants the account verified first: the job ends.
+    Account,
+    /// Discord failed on its side: the same again, later, and if it goes on,
+    /// it may be this chat alone.
+    Server,
+    /// No connection, Discord's limits, or a login refused, which may be by
+    /// mistake (`api::login_refused`): the same again, later.
+    Later,
+}
+
+pub fn setback(error: &anyhow::Error) -> Setback {
+    match error
+        .downcast_ref::<crate::api::DiscordError>()
+        .map(|error| error.code)
+    {
+        // "You need to verify your account" and "You are opening direct
+        // messages too fast".
+        Some(40002) => return Setback::Account,
+        Some(40003) => return Setback::Later,
+        _ => {}
+    }
+    match error.downcast_ref::<crate::api::Refused>() {
+        Some(refused) if refused.0.is_server_error() => Setback::Server,
+        Some(refused) if refused.0.as_u16() == 401 || refused.rate_limited() => Setback::Later,
+        Some(_) => Setback::Chat,
+        None => Setback::Later,
+    }
 }
 
 /// What a search's text is checked against: see [`Service::search_query`].
@@ -1313,6 +1370,9 @@ enum Request {
     Inactive(Option<u64>, bool),
     /// This gateway session's id, from READY.
     Session(oneshot::Sender<Option<String>>),
+    /// The channels read that aren't listed; see
+    /// [`Discord::unlisted_reads`].
+    UnlistedReads(oneshot::Sender<Vec<String>>),
     /// Asks for these servers' soundboard sounds.
     Soundboard {
         guilds: Vec<String>,
@@ -2767,6 +2827,144 @@ impl Discord {
                 progress(done);
                 tokio::time::sleep(PURGE_GAP).await;
             }
+        }
+    }
+
+    /// Deletes every message this account sent in the DM `channel`, for
+    /// Delete all DMs: it reads the whole history, newest first, where
+    /// [`Self::delete_own_messages`] searches, as the search's index misses
+    /// some and its limits are tighter. Requests wait for Discord's limits
+    /// and [`WIPE_PACE`] alone, so many chats can go at once.
+    pub async fn sweep_own_messages(
+        &self,
+        channel: &str,
+        stop: &std::sync::atomic::AtomicBool,
+        progress: &(dyn Fn(Purged) + Send + Sync),
+    ) -> Result<Purged> {
+        use std::sync::atomic::Ordering;
+        let Some(me) = self.snapshots.borrow().user_id.clone() else {
+            bail!("BACKCORD doesn't know this account yet.");
+        };
+        let mut done = Purged::default();
+        let mut before: Option<String> = None;
+        let (mut waits, mut failures) = (0, 0);
+        loop {
+            wipe_turn(&self.api, stop).await;
+            if stop.load(Ordering::Relaxed) {
+                return Ok(done);
+            }
+            let page = match self
+                .api
+                .messages_before(channel, before.as_deref(), crate::api::EXPORT_PAGE)
+                .await
+            {
+                Ok(page) => {
+                    waits = 0;
+                    page
+                }
+                Err(error) if slowed(&error) && waits < PURGE_PATIENCE => {
+                    waits += 1;
+                    tokio::time::sleep(PURGE_BACKOFF).await;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            let Some(oldest) = page
+                .iter()
+                .filter_map(|message| message["id"].as_str()?.parse::<u64>().ok())
+                .min()
+            else {
+                return Ok(done);
+            };
+            before = Some(oldest.to_string());
+            for message in &page {
+                // Of the messages Discord writes in someone's name, it
+                // deletes a pin's notice and a poll's result.
+                let deletable = matches!(message["type"].as_u64().unwrap_or(0), 0 | 6 | 19 | 46);
+                if !deletable || message["author"]["id"].as_str() != Some(me.as_str()) {
+                    continue;
+                }
+                let Some(id) = message["id"].as_str() else {
+                    continue;
+                };
+                wipe_turn(&self.api, stop).await;
+                match self.purge_message(channel, id, stop).await {
+                    Ok(None) => return Ok(done),
+                    Ok(Some(true)) => {
+                        failures = 0;
+                        done.deleted += 1;
+                    }
+                    Ok(Some(false)) => done.skipped += 1,
+                    // One message Discord always fails on doesn't keep the
+                    // older ones; several in a row are Discord's own trouble.
+                    Err(error) if setback(&error) == Setback::Server && failures < 2 => {
+                        failures += 1;
+                        done.skipped += 1;
+                    }
+                    Err(error) => return Err(error),
+                }
+                progress(done);
+            }
+        }
+    }
+
+    /// The channels this account read that aren't in its lists, for Delete
+    /// all DMs to find closed DMs among: Discord lists those nowhere, but
+    /// READY's read states have them.
+    pub async fn unlisted_reads(&self) -> Result<Vec<String>> {
+        let (reply, answer) = oneshot::channel();
+        self.requests
+            .send(Request::UnlistedReads(reply))
+            .map_err(|_| anyhow!("Discord isn't connected. Restart BACKCORD and try again."))?;
+        answer
+            .await
+            .context("Discord isn't connected yet. Try again in a moment.")
+    }
+
+    /// Whether `channel`, one of [`Self::unlisted_reads`], is a DM or
+    /// group this account can still read, and which.
+    pub async fn unlisted_dm(
+        &self,
+        channel: &str,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<Option<ready::Private>> {
+        wipe_turn(&self.api, stop).await;
+        match self.api.channel(channel).await {
+            Ok(found) => Ok(ready::private_channel(&found)),
+            Err(error) if setback(&error) == Setback::Chat => {
+                // Discord blocks an address with too many of these.
+                if error
+                    .downcast_ref::<crate::api::Refused>()
+                    .is_some_and(|refused| refused.0.as_u16() == 403)
+                {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The DM with `user` for Delete all DMs, and whether it had to be
+    /// opened, to close again after. It waits while this account started as
+    /// many DMs as [`Self::dm_with`] allows; none when `stop` came first.
+    pub async fn dm_to_wipe(
+        &self,
+        user: &str,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<Option<(String, bool)>> {
+        loop {
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                return Ok(None);
+            }
+            if let Some(dm) = self.listed_dm(user) {
+                return Ok(Some((dm, false)));
+            }
+            let started = self.lock_new_dms().count(Instant::now());
+            if started < NEW_DMS {
+                return Ok(Some((self.dm_with(user).await?, true)));
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
         }
     }
 
@@ -7345,16 +7543,7 @@ impl Discord {
     /// which may be new. Discord limits how many new DMs with people (not
     /// bots) an account starts, and flags one that starts many as a spammer.
     async fn dm_with(&self, user: &str) -> Result<String> {
-        let listed = self
-            .snapshots
-            .borrow()
-            .conversations
-            .iter()
-            .find(|conversation| {
-                !conversation.group && conversation.person.as_deref() == Some(user)
-            })
-            .map(|conversation| conversation.id.clone());
-        if let Some(dm) = listed {
+        if let Some(dm) = self.listed_dm(user) {
             return Ok(dm);
         }
         let person = !self.read_names().is_bot(user);
@@ -7374,6 +7563,18 @@ impl Discord {
             let _ = self.requests.send(Request::PutDm { channel });
         }
         Ok(dm)
+    }
+
+    /// The DM with `user` the DM list has, if it's open.
+    fn listed_dm(&self, user: &str) -> Option<String> {
+        self.snapshots
+            .borrow()
+            .conversations
+            .iter()
+            .find(|conversation| {
+                !conversation.group && conversation.person.as_deref() == Some(user)
+            })
+            .map(|conversation| conversation.id.clone())
     }
 
     fn lock_new_dms(&self) -> std::sync::MutexGuard<'_, limits::Window> {

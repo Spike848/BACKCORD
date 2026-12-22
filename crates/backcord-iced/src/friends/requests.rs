@@ -280,10 +280,9 @@ pub(super) fn request_item<'a>(
             .size(16)
             .font(if bold { BOLD } else { MEDIUM })
             .color(theme.text),
-        text(under)
+        crate::elide::elide(under)
             .size(14)
-            .color(if spam { theme.loud } else { theme.muted })
-            .wrapping(text::Wrapping::None),
+            .color(if spam { theme.loud } else { theme.muted }),
     ]
     .spacing(1)
     .width(Length::Fill);

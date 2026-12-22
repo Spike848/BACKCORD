@@ -115,6 +115,9 @@ pub fn text_of<'p>(prefs: &'p Prefs, key: &str) -> &'p str {
 /// "off" when the end of an outage isn't told.
 pub const CLOCK_ZONES: &str = "clock_zones";
 pub const VOICE_PATH: &str = "voice_path";
+/// The file as it's typed, not written to until it's kept: each path on
+/// the way would be made, or written over.
+const VOICE_TYPED: &str = "~voice_path";
 pub const STATUS_OVER: &str = "status_over";
 
 /// A setting changed.
@@ -253,12 +256,26 @@ impl<'a> Page<'a> {
             }
             Mp6::VoiceExport => {
                 options.push(form::heading(theme, tr("FILE")));
+                let kept = text_of(prefs, VOICE_PATH);
+                let typed = prefs.mp6_text.get(VOICE_TYPED).map_or(kept, String::as_str);
+                let keep = pref(Pref::Mp6(Setting::Text(VOICE_PATH, typed.to_owned())));
                 options.push(
-                    field(
+                    form::field(
                         theme,
-                        prefs,
-                        VOICE_PATH,
+                        VOICE_TYPED,
                         tr("Where to write it (empty: BACKCORD's data folder)"),
+                        typed,
+                    )
+                    .on_input(|typed| pref(Pref::Mp6(Setting::Text(VOICE_TYPED, typed))))
+                    .on_submit(keep.clone())
+                    .into(),
+                );
+                options.push(
+                    action(
+                        theme,
+                        tr("Save"),
+                        Kind::Primary,
+                        (typed != kept).then_some(keep),
                     )
                     .into(),
                 );

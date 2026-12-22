@@ -1,5 +1,5 @@
 //! The badges' window: this account's badges, each picked to see what it
-//! is, hidden or shown again (not Nitro's), and with Nitro moved earlier or
+//! is, hidden or shown again, and with Nitro moved earlier or
 //! later; a preview of the row others see; Save asks before Discord is
 //! told. Those it could still earn follow, as Discord's window has them.
 
@@ -213,7 +213,11 @@ pub(super) fn view<'a>(ctx: crate::ctx::Ctx<'a>, draft: &'a Draft) -> Element<'a
     let badges: &[OwnBadge] = match core.map(|core| &core.badges) {
         Some(OwnBadges::Loaded(badges)) => badges,
         Some(OwnBadges::Failed(error)) => {
-            body = body.push(text(error.as_str()).size(14).color(theme.danger));
+            body = body.push(
+                text(backcord_iced_kit::i18n::t(error))
+                    .size(14)
+                    .color(theme.danger),
+            );
             &[]
         }
         _ => {
@@ -328,7 +332,13 @@ pub(super) fn view<'a>(ctx: crate::ctx::Ctx<'a>, draft: &'a Draft) -> Element<'a
     }
     side = side.push(Space::new().height(Length::Fill));
     match core.and_then(|core| core.arranged.as_ref()) {
-        Some(Err(error)) => side = side.push(text(error.as_str()).size(14).color(theme.danger)),
+        Some(Err(error)) => {
+            side = side.push(
+                text(backcord_iced_kit::i18n::t(error))
+                    .size(14)
+                    .color(theme.danger),
+            );
+        }
         Some(Ok(())) if !draft.changed(badges) => {
             side = side.push(note("Saved on your profile."));
         }

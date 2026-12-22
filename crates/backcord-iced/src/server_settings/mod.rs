@@ -285,6 +285,9 @@ impl Screen {
                 cx.dispatch(Action::ServerSettingsSection(section));
                 if shown(cx) != before {
                     self.people.leave();
+                    // Emoji's list starts at its top again too: with the
+                    // offset kept, only the rows further down were built.
+                    self.expressions = expressions::Local::default();
                 }
                 return operation::snap_to(
                     iced::widget::Id::new(crate::sheet::PAGE),

@@ -440,6 +440,20 @@ pub fn local_nicknames() -> bool {
     LOCAL_NICKNAMES.load()
 }
 
+/// Mark User: people's menus offer to mark them; the window turns it on
+/// unless its preferences turned it off.
+static MARK_USERS: Shared<bool> = Shared::<bool>::new(false);
+
+pub fn set_mark_users(on: bool) {
+    MARK_USERS.store(on);
+    #[cfg(feature = "discord")]
+    backcord_discord::local_names::set_marks_on(on);
+}
+
+pub fn mark_users() -> bool {
+    MARK_USERS.load()
+}
+
 /// Soundboard Everywhere: every server's sounds in any call; those
 /// Discord wouldn't play for this account go through the microphone.
 static SOUNDBOARD_EVERYWHERE: Shared<bool> = Shared::<bool>::new(false);
@@ -1042,6 +1056,15 @@ pub fn timed_messages() -> Option<u64> {
 #[cfg(feature = "discord")]
 pub fn arm_timed(channel: &str, after_ms: u64) {
     backcord_discord::service::arm_timed(channel, after_ms);
+}
+
+/// Timed Messages: what was armed for `room` wasn't sent, so its next
+/// message isn't deleted in its place.
+#[cfg(feature = "discord")]
+pub fn disarm_timed(room: &str) {
+    if let Some((_, channel)) = crate::discord::parse_room(room) {
+        backcord_discord::service::disarm_timed(channel);
+    }
 }
 
 /// Reply Ping Control: whether a new reply mentions the person it replies

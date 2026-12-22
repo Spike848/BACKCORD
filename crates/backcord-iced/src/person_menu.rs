@@ -180,6 +180,9 @@ pub fn open_person_menu(
                 MenuChoice::AlwaysNotify => Some(notified),
                 MenuChoice::SilencePings => Some(silenced),
                 MenuChoice::BypassDnd => Some(bypassed),
+                MenuChoice::MarkUser => {
+                    Some(backcord_core::backcord_discord::local_names::marked(user))
+                }
                 choice => ticked(choice),
             };
             let mut row = MenuRow {
@@ -437,6 +440,11 @@ pub fn choose_person(
         MenuChoice::AddNote => Some(ask(PersonAsk::Note)),
         MenuChoice::AddNickname | MenuChoice::EditNickname => Some(ask(PersonAsk::Nickname)),
         MenuChoice::LocalName => Some(ask(PersonAsk::LocalName)),
+        MenuChoice::MarkUser => Some(Action::MarkUser {
+            on: ticked
+                .unwrap_or_else(|| !backcord_core::backcord_discord::local_names::marked(&user)),
+            user: user.clone(),
+        }),
         MenuChoice::LocalNote => Some(ask(PersonAsk::LocalNote)),
         MenuChoice::LocalFlag => Some(ask(PersonAsk::LocalFlag)),
         MenuChoice::LocalLook(look) => Some(ask(PersonAsk::LocalLook(look))),
@@ -1245,6 +1253,7 @@ pub(crate) fn discord_rank(choice: MenuChoice) -> u8 {
         MenuChoice::AddNickname
         | MenuChoice::EditNickname
         | MenuChoice::LocalName
+        | MenuChoice::MarkUser
         | MenuChoice::LocalNote
         | MenuChoice::LocalFlag
         | MenuChoice::LocalLook(_)

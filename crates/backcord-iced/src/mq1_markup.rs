@@ -51,6 +51,8 @@ pub struct Shown {
     pub path: PathBuf,
     pub name: String,
     spoiler: bool,
+    /// Its description (alt text), which the marked picture keeps.
+    description: String,
     /// The small copy the marks are tried on; none until it's read.
     small: Option<Arc<Sheet>>,
     /// The small copy with the marks, as drawn, and its size.
@@ -140,6 +142,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 path: path.clone(),
                 name: file.name.clone(),
                 spoiler: file.spoiler,
+                description: file.description.clone(),
                 small: None,
                 drawn: None,
                 marks: Vec::new(),
@@ -311,11 +314,15 @@ fn replace(app: &mut App, shown: &Shown, written: PathBuf) {
             later: false,
         });
     }
-    if shown.spoiler {
-        app.client.dispatch(if shown.aside {
-            Action::ToggleAsideSpoiler(shown.index)
-        } else {
-            Action::ToggleSpoiler(shown.index)
+    // Covered and described as the original was; an empty name keeps the
+    // marked file's own.
+    if shown.spoiler || !shown.description.is_empty() {
+        app.client.dispatch(Action::ModifyStaged {
+            aside: shown.aside,
+            index: shown.index,
+            name: String::new(),
+            description: shown.description.clone(),
+            spoiler: shown.spoiler,
         });
     }
 }
@@ -532,9 +539,13 @@ impl Widget<Message, Theme, Renderer> for Area<'_> {
                     shell.capture_event();
                 }
             }
-            iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
-                if drag.from.is_some() {
-                    drag.to = *position;
+            // The event's own position is the window's; the cursor's is where
+            // this area lies, under BACKCORD's own title bar.
+            iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                if drag.from.is_some()
+                    && let Some(at) = cursor.position()
+                {
+                    drag.to = at;
                     shell.request_redraw();
                 }
             }

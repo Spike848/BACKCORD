@@ -146,6 +146,8 @@ pub fn close_popup(app: &mut App) {
     app.call.share = None;
     app.call.share_listing = None;
     app.call.board_menu = None;
+    app.call.board_volume_open = false;
+    app.call.board_volume = None;
     app.call.hench_menu = None;
     app.call.listing = false;
     app.call.meter = None;

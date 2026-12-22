@@ -460,6 +460,25 @@ impl Tracker {
         Ok((tracker, merged))
     }
 
+    /// The channels read that no server or DM listed has; see
+    /// [`Unreads::unlisted`].
+    pub(super) fn unlisted_reads(&self) -> Vec<String> {
+        let known: HashSet<&str> = self
+            .servers
+            .iter()
+            .flat_map(|server| {
+                server
+                    .text_channels
+                    .iter()
+                    .chain(&server.voice_channels)
+                    .chain(&server.threads)
+            })
+            .map(|channel| channel.id.as_str())
+            .chain(self.private.iter().map(|private| private.id.as_str()))
+            .collect();
+        self.unreads.unlisted(|channel| known.contains(channel))
+    }
+
     /// What the cache keeps beside the snapshot, for the next IDENTIFY: a
     /// copy of the unread state, made only to be saved.
     pub(super) fn kept_state(&self) -> ClientState {

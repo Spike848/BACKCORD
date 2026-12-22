@@ -157,6 +157,10 @@ fn black_glass_has_its_opacity_and_blur_in_appearance() {
     assert_eq!(app.layout.prefs.glass_opacity, Some(95));
     let _ = app.update(pref(crate::settings::Pref::GlassOpacity(0, false)));
     assert_eq!(app.layout.prefs.glass_opacity, Some(5), "as it's dragged");
+    // The first digit typed of "30" stays as it is, drawn at the least.
+    let _ = app.update(pref(crate::settings::Pref::GlassOpacity(3, true)));
+    assert_eq!(app.layout.prefs.glass_opacity, Some(3));
+    assert_eq!(crate::mq10::glass_opacity(&app.layout.prefs), 5);
     let _ = app.update(pref(crate::settings::Pref::GlassOpacity(60, true)));
     let _ = app.update(pref(crate::settings::Pref::GlassBlur(140, false)));
     assert_eq!(app.layout.prefs.glass_blur, Some(100), "as it's dragged");
@@ -2044,6 +2048,19 @@ fn the_password_dialog_checks_what_is_typed_and_escape_forgets_it() {
     write(&mut app, AccountField::NewPassword, "long enough");
     write(&mut app, AccountField::Confirm, "long enougH");
     assert!(shows(&app, "Passwords do not match!"));
+    // While Discord answers, Escape leaves the dialog and Settings open.
+    let busy = |app: &mut App, busy| {
+        let editor = app.client.app.state.security.editor.as_mut();
+        editor.expect("the dialog").busy = busy;
+    };
+    busy(&mut app, true);
+    let _ = app.update(Message::Key(
+        Key::Named(key::Named::Escape),
+        Default::default(),
+    ));
+    assert!(app.client.app.state.security.editor.is_some());
+    assert!(app.win.settings.is_open(), "still open");
+    busy(&mut app, false);
     let _ = app.update(Message::Key(
         Key::Named(key::Named::Escape),
         Default::default(),

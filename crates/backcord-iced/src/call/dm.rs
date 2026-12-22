@@ -117,7 +117,7 @@ fn call_invite<'a>(app: &'a App, room: &'a ChatRoom) -> Element<'a, Message> {
     let mut buttons = row![].spacing(16);
     if incoming {
         buttons = buttons.push(call_button(
-            app.look().glyph(Icon::PhoneOff, 22, iced::Color::WHITE),
+            app.look().glyph(Icon::PhoneOff, 22, theme.on_danger),
             backcord_iced_kit::i18n::tr("Decline"),
             theme.danger,
             theme,
@@ -177,13 +177,11 @@ pub fn incoming_view(app: &App) -> Option<Element<'_, Message>> {
     let answer = |accept: bool| Message::Call(Event::Answer(room.id.clone(), accept));
     let card = column![
         container(ring).center_x(Length::Fill),
-        text(room.name.as_str())
+        crate::elide::elide(room.name.as_str())
             .size(18)
             .font(BOLD)
             .color(theme.text)
-            .wrapping(text::Wrapping::None)
-            .width(Length::Fill)
-            .align_x(Alignment::Center),
+            .centred(),
         text(detail)
             .size(16)
             .color(theme.secondary)
@@ -192,7 +190,7 @@ pub fn incoming_view(app: &App) -> Option<Element<'_, Message>> {
         container(
             row![
                 call_button(
-                    app.look().glyph(Icon::PhoneOff, 22, iced::Color::WHITE),
+                    app.look().glyph(Icon::PhoneOff, 22, theme.on_danger),
                     backcord_iced_kit::i18n::tr("Decline"),
                     theme.danger,
                     theme,
@@ -352,7 +350,7 @@ fn don_t_show_again(app: &App) -> Element<'_, Message> {
     let ticked = app.call.switch_ticked;
     let (accent, edge) = (theme.accent, theme.edge);
     let tick = container(if ticked {
-        Element::from(app.look().glyph(Icon::Check, 14, iced::Color::WHITE))
+        Element::from(app.look().glyph(Icon::Check, 14, theme.on_accent))
     } else {
         Element::from(Space::new())
     })

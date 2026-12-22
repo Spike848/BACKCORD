@@ -102,11 +102,16 @@ pub fn page<'a, M: Clone + 'a>(parts: impl IntoIterator<Item = Element<'a, M>>) 
     column(parts).spacing(GAP).width(Length::Fill).into()
 }
 
-/// A row of buttons and the like, `TIGHT` apart, from the start.
+/// A row of buttons and the like, `TIGHT` apart, from the start; those
+/// that don't fit go on under it.
 pub fn buttons<'a, M: Clone + 'a>(
     parts: impl IntoIterator<Item = Element<'a, M>>,
 ) -> Element<'a, M> {
-    row(parts).spacing(TIGHT).align_y(Alignment::Center).into()
+    row(parts)
+        .spacing(TIGHT)
+        .align_y(Alignment::Center)
+        .wrap()
+        .into()
 }
 
 /// Something beside a thing that stretches: a label and its button.
@@ -788,7 +793,7 @@ pub fn colour_row<'a, M: Clone + 'a>(
     card: Option<Element<'a, M>>,
     close: M,
 ) -> Element<'a, M> {
-    let edge = theme.line;
+    let (edge, edge_lit) = (theme.line, theme.text);
     let open = card.is_some();
     let swatch = iced::widget::button(Space::new())
         .width(28)
@@ -799,7 +804,7 @@ pub fn colour_row<'a, M: Clone + 'a>(
             background: Some(colour.into()),
             border: crate::style::edge(
                 if open || matches!(status, iced::widget::button::Status::Hovered) {
-                    Color::WHITE
+                    edge_lit
                 } else {
                     edge
                 },

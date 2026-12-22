@@ -1272,7 +1272,7 @@ fn cancella_tutto_asks_first_counts_and_stops() {
         error: None,
     });
     assert_eq!(app.state.deleting_all(&dm).unwrap().deleted, 3);
-    assert!(app.state.notice.as_deref().unwrap().contains("3 messaggi"));
+    assert!(app.state.notice.as_deref().unwrap().contains("3 messages"));
     assert!(matches!(
         app.dispatch(Action::StopDeleteAll(dm.clone())).as_slice(),
         [Effect::Backend(Command::Discord(DiscordCommand::StopDeleteAll { place }))] if *place == dm
@@ -1293,7 +1293,7 @@ fn cancella_tutto_asks_first_counts_and_stops() {
             .notice
             .as_deref()
             .unwrap()
-            .contains("fermato: 4 messaggi")
+            .contains("stopped: 4 messages")
     );
 
     // An error ends it, keeping the count so far.
@@ -1317,7 +1317,7 @@ fn cancella_tutto_asks_first_counts_and_stops() {
             .notice
             .as_deref()
             .unwrap()
-            .contains("dopo 2 messaggi: no")
+            .contains("after 2 messages: no")
     );
 
     // The backend stopping ends it: no word of it can come.
@@ -1330,6 +1330,113 @@ fn cancella_tutto_asks_first_counts_and_stops() {
     // Discord takes it only while connected.
     app.state.discord_online = false;
     assert!(!app.state.may_delete_all(&dm));
+}
+
+/// Delete all DMs: every chat once, the open ones, the package's, then the
+/// people without an open DM; one run at a time, and an account that goes
+/// stops it but keeps the chats left.
+#[test]
+#[cfg(feature = "discord")]
+fn delete_all_dms_goes_through_every_chat_once() {
+    let mut app = discord_dms(vec![]);
+    app.state.discord_user = Some("1".into());
+    let blocked = |id: &str, name: &str| chat::Blocked {
+        id: id.into(),
+        name: name.into(),
+        username: None,
+        avatar: None,
+    };
+    app.state.discord_blocked = vec![blocked("77", "Mallory"), blocked("78", "Trudy")];
+    app.dispatch(Action::MassActions(MassInput::Open));
+    let dm = |channel: &str, people: &[&str]| crate::data_package::PackageDm {
+        channel: channel.into(),
+        people: people.iter().map(|id| (*id).to_owned()).collect(),
+    };
+    app.dispatch(Action::MassActions(MassInput::Package(vec![
+        dm("30", &["1", "2"]),
+        dm("90", &["1", "78"]),
+    ])));
+    // Leaving Bulk Actions doesn't lose the package.
+    app.dispatch(Action::MassActions(MassInput::Close));
+    let targets = app.state.wipe_targets();
+    let count = |target: WipeTarget| targets.iter().filter(|other| **other == target).count();
+    assert_eq!(count(WipeTarget::Channel("30".into())), 1, "{targets:?}");
+    assert_eq!(count(WipeTarget::Channel("31".into())), 1, "a group too");
+    assert_eq!(count(WipeTarget::Channel("90".into())), 1, "the package's");
+    assert_eq!(count(WipeTarget::User("77".into())), 1, "blocked");
+    assert_eq!(count(WipeTarget::User("2".into())), 0, "Annie's DM is open");
+    assert_eq!(count(WipeTarget::User("78".into())), 0, "the package's DM");
+
+    let effects = app.dispatch(Action::WipeDms(WipeInput::Start));
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::WipeDms(queue)))]
+            if queue.user == "1" && queue.total == targets.len() && queue.left == targets
+    ));
+    assert!(
+        app.dispatch(Action::WipeDms(WipeInput::Start)).is_empty(),
+        "one at a time"
+    );
+    assert!(matches!(
+        app.dispatch(Action::WipeDms(WipeInput::Stop)).as_slice(),
+        [Effect::Backend(Command::Discord(
+            DiscordCommand::StopWipeDms { user, keep: false }
+        ))] if user == "1"
+    ));
+    assert!(
+        app.dispatch(Action::WipeDms(WipeInput::Stop)).is_empty(),
+        "asked once"
+    );
+    // Another run's end, late, isn't this one's.
+    app.apply(Event::WipedDms(WipeReport {
+        ended: true,
+        ..WipeReport::default()
+    }));
+    assert!(app.state.wipe_dms.as_ref().unwrap().running());
+    app.apply(Event::WipedDms(WipeReport {
+        run: app.state.wipe_dms.as_ref().unwrap().run,
+        total: targets.len(),
+        done: 1,
+        deleted: 5,
+        missed: vec![
+            WipeTarget::User("77".into()),
+            WipeTarget::Channel("90".into()),
+        ],
+        ended: true,
+        ..WipeReport::default()
+    }));
+    let wipe = app.state.wipe_dms.clone().unwrap();
+    assert!(!wipe.running());
+    assert_eq!(wipe.deleted, 5);
+    assert_eq!(wipe.missed, ["Mallory", "90"]);
+
+    // The backend stopping pauses it, which can be cancelled; signing out
+    // keeps what's left.
+    app.dispatch(Action::WipeDms(WipeInput::Start));
+    app.stopped();
+    assert!(app.state.wipe_dms.as_ref().unwrap().paused());
+    assert!(matches!(
+        app.dispatch(Action::WipeDms(WipeInput::Stop)).as_slice(),
+        [Effect::Backend(Command::Discord(
+            DiscordCommand::StopWipeDms { keep: false, .. }
+        ))]
+    ));
+    assert!(app.state.wipe_dms.is_none());
+    app.state.discord_online = true;
+    app.dispatch(Action::WipeDms(WipeInput::Start));
+    assert!(app.state.wipe_dms.as_ref().unwrap().running());
+    assert!(app.stop_every_deletion().iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Discord(DiscordCommand::StopWipeDms {
+            keep: true,
+            ..
+        }))
+    )));
+    assert!(app.state.wipe_dms.is_none());
+    assert_eq!(
+        app.wipe_asked, app.state.discord_user,
+        "the account's last snapshots don't start it again"
+    );
 }
 
 #[test]

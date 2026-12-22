@@ -86,6 +86,11 @@ const SECRET_WORDS: &[&str] = &[
     "gift_webhook",
     "bridge_webhook",
     "webhook_url",
+    // VLESS Tunnel's link holds the server's id, its password.
+    "vless_link",
+    // No secret, but a program BACKCORD starts: a setup someone shared
+    // must not choose it.
+    "vless_xray",
 ];
 
 /// The pictures a backup carries: their key in `layout.json` and their
@@ -750,6 +755,17 @@ mod tests {
         assert!(!secret("secret_guard"));
         assert!(!secret("secret_guard_patterns"));
         assert!(secret("client_secret"));
+    }
+
+    /// VLESS Tunnel's link is a login, and its program someone else's file
+    /// must not set.
+    #[test]
+    fn the_vless_tunnels_link_and_program_stay_here() {
+        let mut value = json!({
+            "vless_link": "vless://id@host:443", "vless_xray": "x.exe", "vless_port": "1080",
+        });
+        scrub(&mut value);
+        assert_eq!(value, json!({"vless_port": "1080"}));
     }
 
     fn layout_in(root: &Path, layout: &Value) {

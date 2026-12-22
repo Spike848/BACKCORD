@@ -609,6 +609,7 @@ fn take(shared: &Shared, progress: &Progress, control: Control) {
         | Control::Blur(_)
         | Control::Limit { .. }
         | Control::ClipLength(_)
+        | Control::ClipWith { .. }
         | Control::Clip(_) => {}
     }
     shared.changed.notify_all();

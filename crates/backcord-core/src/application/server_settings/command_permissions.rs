@@ -144,6 +144,17 @@ impl CommandPerms {
             .map_or(&[], |(_, list)| list.as_slice())
     }
 
+    /// Whether the open entry's draft differs from what's saved, in whatever
+    /// order Discord lists the overrides.
+    pub fn changed(&self, edit: &CommandEdit) -> bool {
+        let saved = self.saved(&edit.command);
+        saved.len() != edit.draft.len()
+            || edit
+                .draft
+                .iter()
+                .any(|overwrite| !saved.contains(overwrite))
+    }
+
     /// The commands whose names hold the search.
     pub fn listed(&self) -> Vec<&AppCommand> {
         let query = self.search.trim().to_lowercase();
@@ -212,9 +223,11 @@ impl CommandPerms {
                 self.data = Some(data);
                 self.error = None;
                 // A save went through: its entry closes.
-                if self.edit.as_ref().is_some_and(|edit| {
-                    edit.refusal.is_none() && self.saved(&edit.command) == edit.draft.as_slice()
-                }) {
+                if self
+                    .edit
+                    .as_ref()
+                    .is_some_and(|edit| edit.refusal.is_none() && !self.changed(edit))
+                {
                     self.edit = None;
                 }
             }
@@ -389,7 +402,7 @@ impl CommandPerms {
             }
             CommandInput::Save => {
                 let edit = self.edit.as_ref()?;
-                if self.saved(&edit.command) == edit.draft.as_slice() {
+                if !self.changed(edit) {
                     self.edit = None;
                     return None;
                 }
@@ -691,6 +704,20 @@ mod tests {
             perms.edit.is_none() && !perms.busy,
             "a save closes the entry"
         );
+    }
+
+    #[test]
+    fn overrides_in_another_order_are_the_same_ones() {
+        let mut perms = perms(vec![(
+            "901".into(),
+            vec![rule("10", 1, true), rule("12", 1, false)],
+        )]);
+        perms.input(CommandInput::Open("901".into()), &context(), "Bot");
+        let mut edit = perms.edit.clone().unwrap();
+        edit.draft.reverse();
+        assert!(!perms.changed(&edit));
+        edit.draft[0].allowed = true;
+        assert!(perms.changed(&edit));
     }
 
     #[test]

@@ -876,6 +876,10 @@ impl Session<'_> {
                 self.publisher.changed();
                 Ok(())
             }
+            Request::UnlistedReads(reply) => {
+                let _ = reply.send(self.tracker.unlisted_reads());
+                Ok(())
+            }
             Request::Session(reply) => {
                 let _ = reply.send(self.tracker.session.clone());
                 Ok(())

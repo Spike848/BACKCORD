@@ -280,6 +280,9 @@ pub fn ask_view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
                 )
                 .padding(12)
                 .width(Length::Fill)
+                // A long line mustn't push the buttons out of the window.
+                .max_height(160)
+                .clip(true)
                 .style(move |_| crate::style::outlined(ground, edge, 8.0)),
             );
         }
@@ -339,14 +342,25 @@ pub fn leaving_view<'a>(
         text(backcord_iced_kit::i18n::tr("This link goes to"))
             .size(16)
             .color(theme.secondary),
-        text(host).size(18).font(BOLD).color(theme.text),
+        text(host)
+            .size(18)
+            .font(BOLD)
+            .color(theme.text)
+            .wrapping(text::Wrapping::WordOrGlyph),
+        // A long address scrolls, rather than push the buttons out of the
+        // window.
         container(
-            text(link)
-                .size(14)
-                .color(theme.secondary)
-                .wrapping(text::Wrapping::Glyph),
+            crate::widgets::scroll_view(
+                text(link)
+                    .size(14)
+                    .color(theme.secondary)
+                    .wrapping(text::Wrapping::Glyph)
+                    .width(Length::Fill),
+            )
+            .style(crate::style::scrollbar(theme)),
         )
         .padding([8, 10])
+        .max_height(160)
         .width(Length::Fill)
         .style(move |_| crate::style::rounded(sunken, 6)),
         iced::widget::button(
@@ -511,5 +525,11 @@ pub fn emoji_slot<'a>(
         },
         ..Default::default()
     });
+    let remove = iced::widget::tooltip(
+        remove,
+        crate::controls::tip(theme, backcord_iced_kit::i18n::tr("Remove")),
+        iced::widget::tooltip::Position::Top,
+    )
+    .gap(6);
     iced::widget::stack![pick, crate::controls::placed(remove, 28.0, 0.0)].into()
 }

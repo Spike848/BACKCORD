@@ -43,8 +43,11 @@ fn stamp(written: &str) -> Option<u64> {
     let (minutes, seconds) = written.split_once(':')?;
     let minutes: u64 = minutes.trim().parse().ok()?;
     let seconds: f64 = seconds.trim().parse().ok()?;
-    (seconds.is_finite() && (0.0..60.0).contains(&seconds))
-        .then(|| minutes * 60_000 + (seconds * 1000.0).round() as u64)
+    (seconds.is_finite() && (0.0..60.0).contains(&seconds)).then(|| {
+        minutes
+            .saturating_mul(60_000)
+            .saturating_add((seconds * 1000.0).round() as u64)
+    })
 }
 
 /// LRC's lines in order of time. A line with several times is sung at
@@ -135,6 +138,7 @@ mod tests {
         assert_eq!(line_at(&lines, 19_999), Some("First"));
         assert_eq!(line_at(&lines, 25_000), Some(""));
         assert_eq!(line_at(&lines, 900_000), Some("Twice"));
+        assert_eq!(parse("[18446744073709551615:01.00] far")[0].0, u64::MAX);
     }
 
     #[test]

@@ -326,8 +326,10 @@ pub fn plus_react(text: &str) -> Option<(usize, String)> {
     {
         return (!name.is_empty() && !name.contains(':')).then(|| (pluses, name.to_owned()));
     }
-    // An emoji itself: no letters or digits in it, as a word would have.
-    (!emoji.chars().any(char::is_alphanumeric)).then(|| (pluses, emoji.to_owned()))
+    // An emoji itself: no letters or digits in it, as a word would have,
+    // and more than punctuation, as `+?` is a message.
+    (!emoji.is_ascii() && !emoji.chars().any(char::is_alphanumeric))
+        .then(|| (pluses, emoji.to_owned()))
 }
 
 /// Sed Edit: `s/old/new/` with `g` for every match and `i` for any case;
@@ -476,6 +478,8 @@ mod tests {
         assert_eq!(plus_react("+👍"), Some((1, "👍".into())));
         assert_eq!(plus_react("+1"), None);
         assert_eq!(plus_react("+ok then"), None);
+        assert_eq!(plus_react("+?"), None);
+        assert_eq!(plus_react("+:)"), None);
         assert_eq!(plus_react("hello"), None);
     }
 

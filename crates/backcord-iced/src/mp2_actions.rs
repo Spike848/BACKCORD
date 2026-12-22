@@ -268,8 +268,16 @@ pub fn arrived(state: &AppState, event: &CoreEvent) -> Vec<Action> {
     if SINCE.get() == 0 {
         SINCE.set(now());
     }
-    let files = SEEN
-        .with_borrow_mut(|seen| to_save(messages, folder, SINCE.get(), seen, |path| path.exists()));
+    // One still downloading has its name taken too.
+    let taken = |path: &Path| {
+        path.exists()
+            || SAVING.with_borrow(|saving| {
+                saving
+                    .iter()
+                    .any(|name| path.file_name().is_some_and(|file| file == name.as_str()))
+            })
+    };
+    let files = SEEN.with_borrow_mut(|seen| to_save(messages, folder, SINCE.get(), seen, taken));
     files
         .into_iter()
         .filter_map(|(item, index, path)| {
@@ -284,7 +292,9 @@ pub fn arrived(state: &AppState, event: &CoreEvent) -> Vec<Action> {
 /// Auto-Save Files starts watching, so that only what comes from now on is
 /// saved: as the window starts and as the plug-in is turned on.
 pub fn watch() {
-    if SINCE.get() == 0 {
+    if mp2_text::config().autosave.is_none() {
+        SINCE.set(0);
+    } else if SINCE.get() == 0 {
         SINCE.set(now());
     }
 }
@@ -420,20 +430,40 @@ fn command_words(command: &str) -> Vec<String> {
 /// returns, and gives back what the file holds then, without the new line
 /// editors end it with.
 fn edit_outside(command: &str, draft: &str) -> Result<String, String> {
-    let mut words = command_words(command).into_iter();
-    let program = words.next().ok_or_else(|| "no editor".to_owned())?;
+    let words = command_words(command);
+    let (program, arguments) = words.split_first().ok_or_else(|| "no editor".to_owned())?;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos());
     let path =
         std::env::temp_dir().join(format!("backcord-draft-{}-{stamp}.md", std::process::id()));
     std::fs::write(&path, draft).map_err(|error| error.to_string())?;
-    let ran = std::process::Command::new(&program)
-        .args(words)
-        .arg(&path)
-        .status();
+    let run = |program: &str| {
+        let mut run = std::process::Command::new(program);
+        run.args(arguments).arg(&path);
+        run
+    };
+    let ran = run(program).status();
+    // Windows finds only an .exe by its bare name, and VS Code's `code` is
+    // a .cmd, whose console stays hidden.
+    #[cfg(windows)]
+    let ran = match ran {
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                && Path::new(program).extension().is_none() =>
+        {
+            use std::os::windows::process::CommandExt as _;
+            run(&format!("{program}.cmd"))
+                .creation_flags(0x0800_0000)
+                .status()
+        }
+        ran => ran,
+    };
     let read = std::fs::read_to_string(&path);
-    std::fs::remove_file(&path).ok();
+    // What was written stays there if it couldn't be read back.
+    if read.is_ok() || ran.is_err() {
+        std::fs::remove_file(&path).ok();
+    }
     match ran {
         Ok(_) => read
             .map(|text| text.trim_end_matches(['\r', '\n']).replace("\r\n", "\n"))
@@ -516,14 +546,19 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Edited(room, result) => {
             app.mp2.editing = false;
             match result {
-                // Back in the chat it was written for; elsewhere it's left
-                // as the draft was.
+                // Back in the chat it was written for, the one open or not.
                 Ok(written) if app.client.state().selected.as_deref() == Some(room.as_str()) => {
                     let caret = written.len();
                     crate::composer::replace_text(app, Writing::Draft, written, caret);
                     Task::batch([app.sync(), operation::focus(crate::composer::COMPOSER)])
                 }
-                Ok(_) => Task::none(),
+                Ok(written) => {
+                    app.client.dispatch(Action::KeepDraft {
+                        room,
+                        body: written,
+                    });
+                    app.sync()
+                }
                 Err(error) => {
                     app.client.dispatch(Action::Notice(format!(
                         "{} {error}",

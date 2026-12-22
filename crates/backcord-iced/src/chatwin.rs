@@ -228,7 +228,23 @@ fn chat_layout(layout: &mut Layout) {
     prefs.questify = Some(false);
     prefs.scheduled_messages = Some(false);
     prefs.message_logger = Some(false);
+    prefs.ghost_ping_alert = Some(false);
+    // Media Only and Text Only delete once: from the main window.
+    prefs.auto_purge_on.clear();
     prefs.relationship_notifier = Some(false);
+    prefs.badge_farmer = Some(false);
+    prefs.custom_activity = Some(false);
+    prefs.music_presence = Some(false);
+    // Each of these writes its file whole, from what its own window saw.
+    prefs.name_history = Some(false);
+    prefs.presence_lab = Some(false);
+    prefs.stalking = Some(false);
+    {
+        use crate::settings::people_plus::Switch;
+        for switch in [Switch::Streaks, Switch::RememberYou] {
+            prefs.people_plus.remove(switch.key());
+        }
+    }
     // A gift is redeemed once and a file saved once: by the main window.
     prefs
         .mp5_on

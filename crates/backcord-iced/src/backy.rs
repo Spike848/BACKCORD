@@ -376,6 +376,10 @@ pub fn update(scanner: &mut Scanner, event: Event, cx: &mut Cx<'_>) -> Task<Mess
     cx.request(Request::Ask);
     match event {
         Event::Tick => {
+            // The trail kept shows while recording is off too.
+            if let Some(me) = cx.state().discord_user.as_deref() {
+                send_trail::start_reading(me);
+            }
             lab::tick(&mut scanner.lab, cx);
             mutual::tick(&mut scanner.mutual, cx);
             stalking::tick(&mut scanner.stalking);

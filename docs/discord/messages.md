@@ -1805,6 +1805,42 @@ The service's `Discord::delete_own_messages` does the work;
 `discord_text/delete_all.rs` runs it and keeps each run's stop, and the
 core's `application/delete_all.rs` the dialog and the counts.
 
+## Delete all DMs
+
+Bulk Actions offers **Delete all DMs**, once the word it shows is typed: it
+deletes every message this account sent in its DMs and groups, open or
+closed. Nobody is unblocked.
+
+It starts with the open chats, those a data package lists, and the people
+blocked and friends without an open DM (`AppState::wipe_targets`). Discord
+lists closed DMs nowhere, but READY's read states name the channels this
+account read: the run asks for each one that isn't listed nor marked as a
+server's (`Discord::unlisted_reads`, `GET /channels/{id}`), and adds those
+that are DMs or groups. Discord doesn't say it keeps a read state for every
+closed DM, so a data package may still find more. The DMs with friends and
+people blocked not found so are opened last (`Discord::dm_to_wipe`), at most
+8 in 10 minutes, as many as BACKCORD allows, and closed again.
+
+Twenty chats go at once, as Discord limits each channel's deletions on
+their own. In each, the whole history is read and this account's messages
+deleted one after another, pin notices and poll results too
+(`Discord::sweep_own_messages`), as fast as that channel's limits allow. All
+the run's requests stay under 40 a second, of the 50 Discord allows an
+account, and wait while Discord refused 500 lately, as BACKCORD stops every
+request at 1000 (`crate::limits::Refusals`). The search isn't used: its index misses messages.
+
+A chat Discord refuses is skipped and named at the end; with no connection
+it waits 30 s and goes again, up to 20 times in a row, then pauses, with
+**Go on now** and **Cancel it**. A chat Discord's servers keep failing on is
+skipped, two in a row pause the run.
+
+The chats left, and the channels still to look at, are kept beside the
+cache in `delete-all-dms-<user id>.json` (`wipe_queue.rs`), and the run goes
+on when that account connects again. Stop forgets them at once; switching
+accounts or signing out keeps them. Starting anew takes a paused run's chats
+too. `discord_text/wipe_dms.rs` does the work, and the core's
+`application/wipe_dms.rs` the start, the stop and the counts.
+
 ## Media Only and Text Only
 
 Media Only ("Solo media") and Text Only ("Solo testo") are two plug-ins

@@ -460,6 +460,17 @@ fn load(me: &str) {
     VERSION.fetch_add(1, Ordering::Relaxed);
 }
 
+/// Writes what's kept and lets go of it, as BACKCORD leaves its account: a
+/// write still waiting would keep it as the next account's.
+pub(crate) fn leave_account() {
+    let left = STORE.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let Some(left) = left.filter(|left| left.owner.is_some()) {
+        cache::keep_mutual_scanner(Some(&left.kept));
+    }
+    *ASKED.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    VERSION.fetch_add(1, Ordering::Relaxed);
+}
+
 fn changed() {
     VERSION.fetch_add(1, Ordering::Relaxed);
     if !cache::keeps_files() {

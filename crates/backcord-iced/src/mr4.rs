@@ -58,6 +58,10 @@ pub fn mirror_folder(app: &App) -> std::path::PathBuf {
     )
 }
 
+/// How long the settings rest before a service starts with them: a port or
+/// folder being typed doesn't start one at each letter.
+const SETTLE: Duration = Duration::from_secs(1);
+
 /// A service that runs until its subscription goes, saying nothing.
 fn service<F>(work: F) -> impl iced::futures::Stream<Item = Message>
 where
@@ -66,6 +70,7 @@ where
     iced::stream::channel(
         1,
         async move |_out: iced::futures::channel::mpsc::Sender<Message>| {
+            tokio::time::sleep(SETTLE).await;
             work.await;
         },
     )
@@ -86,7 +91,17 @@ pub fn may_run_here(app: &App) -> bool {
 pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
     let prefs = &app.layout.prefs;
     let mut subscriptions = Vec::new();
-    if may_run(app) && on(prefs, Mr4::IrcBridge) {
+    // They sign in as the account in the window: none before it's in, and
+    // started again for another one.
+    let account = app
+        .client
+        .state()
+        .discord_user
+        .clone()
+        .filter(|_| may_run(app));
+    if let Some(account) = account.clone()
+        && on(prefs, Mr4::IrcBridge)
+    {
         if !RULES_SET.load(Ordering::Relaxed) {
             rules_changed(prefs);
         }
@@ -95,14 +110,17 @@ pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
             plugins::text_of(prefs, keys::IRC_PASSWORD),
             plugins::text_of(prefs, keys::IRC_HISTORY),
         );
-        subscriptions.push(Subscription::run_with(config, |config| {
+        subscriptions.push(Subscription::run_with((account, config), |(_, config)| {
             service(mr4_irc::serve(config.clone()))
         }));
     }
-    if may_run(app) && on(prefs, Mr4::FolderMirror) {
-        subscriptions.push(Subscription::run_with(mirror_folder(app), |folder| {
-            service(mr4_mirror::run(folder.clone()))
-        }));
+    if let Some(account) = account
+        && on(prefs, Mr4::FolderMirror)
+    {
+        subscriptions.push(Subscription::run_with(
+            (account, mirror_folder(app)),
+            |(_, folder)| service(mr4_mirror::run(folder.clone())),
+        ));
     }
     let dialog = app
         .win

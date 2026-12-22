@@ -483,7 +483,7 @@ before sending) and the limit is checked.
   to 120. When it ends the window lets it go on its next beat, one message
   at a time; in a slowed channel it waits the slowmode out, or with Send
   Queue goes into the queue. Timed Messages' clock, lit when it was held,
-  arms as it goes. The backend sends only in the channel on screen, so
+  arms as it goes, however it goes (`Sendguard::went`). The backend sends only in the channel on screen, so
   what's held goes at once before another room shows
   (`Application::select_showing`) and as BACKCORD quits, which then waits a
   moment and a half before ending. One the backend refuses, or can't take

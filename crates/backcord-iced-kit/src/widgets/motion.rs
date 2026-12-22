@@ -821,7 +821,7 @@ impl<M> Hooks<M> for Play {
             _ => Instant::now(),
         };
         let over = at.cursor.is_over(at.child.expand(PLAY_REACH));
-        if over && !state.over && phoenix() {
+        if over && !state.over && phoenix() && !reduce_motion() {
             state.since = Some(now);
             shell.request_redraw();
         }

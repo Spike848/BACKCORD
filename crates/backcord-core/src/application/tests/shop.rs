@@ -427,6 +427,22 @@ fn a_gift_goes_to_a_friend_discord_says_may_have_it() {
 }
 
 #[test]
+fn a_bundle_just_bought_opens_the_editor_without_its_checkout() {
+    let mut app = shop();
+    let load_id = previewed(&mut app, "21", false, 899);
+    input(&mut app, ShopInput::Buy);
+    app.apply(Event::Shop(ShopAnswer::Bought {
+        load_id,
+        outcome: ShopOutcome::Done { gift_code: None },
+    }));
+    let mut catalog = catalog();
+    catalog.owned.insert("21".to_owned());
+    app.apply(Event::Shop(ShopAnswer::Loaded(Ok(catalog))));
+    input(&mut app, ShopInput::Use("21".into()));
+    assert!(app.state.shop.checkout.is_none());
+}
+
+#[test]
 fn an_owned_item_is_put_on_from_the_shop() {
     let mut app = shop();
     assert!(

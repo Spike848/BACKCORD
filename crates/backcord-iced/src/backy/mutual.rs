@@ -345,19 +345,24 @@ pub fn update(mutual: &mut Mutual, event: Event, cx: &mut Cx<'_>) -> Task<Messag
             let Some((guild, place, held)) = cx.client.app.mutual_export(&server) else {
                 return Task::none();
             };
-            let (members, report) = match *collected {
+            let (members, report, finished) = match *collected {
                 Ok(collected) => {
                     let report = collected_report(&collected);
-                    (collected.members, report)
+                    (collected.members, report, collected.finished)
                 }
-                Err(why) => (held, t(format!("Couldn't collect every member: {why}"))),
+                Err(why) => (
+                    held,
+                    t(format!("Couldn't collect every member: {why}")),
+                    true,
+                ),
             };
             mutual.note = Some(report.clone());
             // Member Export's own profile requests: one after another,
-            // waiting out Discord's limits, with its progress and Stop.
+            // waiting out Discord's limits, with its progress and Stop. Stop
+            // pressed while collecting asks for none.
             let users: Vec<String> = members
                 .iter()
-                .filter(|member| !member.bot)
+                .filter(|member| finished && !member.bot)
                 .map(|member| member.id.clone())
                 .collect();
             return Task::perform(

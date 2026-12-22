@@ -54,6 +54,8 @@ pub struct Composer {
     pub draft_known: String,
     /// Whether the composer's field has the keys, which its outline shows.
     pub focused: bool,
+    /// The pointer is on the buttons Compact Compose hides.
+    pub pointed: bool,
     /// The message being edited in its row (the core's `edit`), and the
     /// edit's own field.
     pub editing: Option<String>,
@@ -241,6 +243,8 @@ pub enum Writing {
 /// What the composer's parts send.
 #[derive(Clone, Debug)]
 pub enum Event {
+    /// The pointer on the composer's buttons, or off them.
+    Pointed(bool),
     /// Timed Messages' clock, lit or not.
     ToggleTimed,
     /// A field's keys and text.
@@ -418,6 +422,10 @@ pub fn composer_top(app: &App) -> f32 {
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Field(which, event) => field_event(app, which, event),
+        Event::Pointed(on) => {
+            app.composer.pointed = on;
+            Task::none()
+        }
         Event::ToggleTimed => {
             app.composer.timed = !app.composer.timed;
             Task::none()
@@ -940,6 +948,7 @@ fn plus_has_menu(app: &App, look: &Look) -> bool {
         || crate::anonli::ready(prefs)
         || prefs.file_hosts.unwrap_or(false)
         || crate::mq2::has_rows(prefs, app.client.state())
+        || !crate::mp2_actions::composer_rows(app).is_empty()
         || !crate::mq3_games::composer_rows(app).is_empty()
 }
 
@@ -1195,11 +1204,7 @@ pub(crate) fn send_gated(
             let (_, channel) = backcord_core::discord::parse_room(room)?;
             Some((channel.to_owned(), after))
         });
-    let arm_timed = || {
-        if let Some((channel, after)) = &timed {
-            backcord_core::extras::arm_timed(channel, *after);
-        }
-    };
+    let idle = app.client.state().sending.is_none();
     // A slowmode this account waits out: nothing goes until its countdown
     // ends, as Discord's composer holds it, and a message sent starts it.
     let slowed = app
@@ -1241,13 +1246,21 @@ pub(crate) fn send_gated(
             app.composer.suggest.clear(&mut app.client);
             return Task::batch([to_end, app.sync()]);
         }
-        Some(false) => arm_timed(),
-        None => {
-            arm_timed();
-            app.client.dispatch(match hold {
-                Some(left) => Action::SendHeld(std::time::SystemTime::now() + left),
-                None => Action::Send,
-            });
+        Some(false) => {}
+        None => app.client.dispatch(match hold {
+            Some(left) => Action::SendHeld(std::time::SystemTime::now() + left),
+            None => Action::Send,
+        }),
+    }
+    // Each part of a message that went is timed. Enter that sent nothing
+    // used to arm the channel too, and its next message, not a timed one,
+    // was deleted.
+    if let Some((channel, after)) = &timed
+        && idle
+        && app.client.state().sending.is_some()
+    {
+        for _ in 0..app.client.app.parts_going() {
+            backcord_core::extras::arm_timed(channel, *after);
         }
     }
     crate::composing::sent(app);
@@ -2045,9 +2058,12 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
         buttons = buttons.push(lift(mic));
     }
     // Compact Compose: the buttons wait until the field has the keys or a
-    // draft, or a picker of theirs is open.
-    let compact = crate::settings::Tweak::CompactCompose.on(&ctx.layout.prefs)
+    // draft, or a picker of theirs is open; under the pointer they stay, as
+    // a press on one takes the keys from the field before it's let go.
+    let tweak = crate::settings::Tweak::CompactCompose.on(&ctx.layout.prefs);
+    let compact = tweak
         && !ctx.composer.focused
+        && !ctx.composer.pointed
         && shown.is_none()
         && ctx.composer.draft.text().is_empty();
     let emoji = if compact {
@@ -2063,6 +2079,14 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
             tint(Tab::Emoji),
             opens(Tab::Emoji),
         )))
+    };
+    let emoji: Element<'a, Message> = if tweak && !compact {
+        iced::widget::mouse_area(emoji)
+            .on_enter(Message::Write(Event::Pointed(true)))
+            .on_exit(Message::Write(Event::Pointed(false)))
+            .into()
+    } else {
+        emoji.into()
     };
     let line: Element<'a, Message> = match crate::voice_note::bar(ctx) {
         Some(bar) => bar,
@@ -2122,12 +2146,11 @@ fn thread_suggestion<'a>(
     container(
         row![
             ctx.look.glyph(Icon::Thread, 16, theme.muted),
-            text(backcord_iced_kit::i18n::t(format!(
+            crate::elide::elide(backcord_iced_kit::i18n::t(format!(
                 "Want to make it easier to follow this chain of {replies} replies?"
             )))
             .size(14)
-            .color(theme.secondary)
-            .width(Length::Fill),
+            .color(theme.secondary),
             button(
                 text(backcord_iced_kit::i18n::tr("Create Thread"))
                     .size(14)
@@ -2264,9 +2287,10 @@ fn locked_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         text(words)
             .size(16)
             .color(theme.muted)
-            .wrapping(text::Wrapping::None)
+            // Two lines where one is too narrow: the bar has room for them.
             .width(Length::Fill)
     ]
+    .spacing(12)
     .align_y(Alignment::Center);
     if let Some(room) = announcement {
         line = line.push(
@@ -2313,10 +2337,10 @@ fn blocked_bar<'a>(ctx: crate::ctx::Ctx<'a>, person: &str) -> Element<'a, Messag
             ))
             .size(16)
             .color(theme.muted)
-            .wrapping(text::Wrapping::None)
             .width(Length::Fill),
             unblock
         ]
+        .spacing(12)
         .align_y(Alignment::Center),
     )
     .padding(Padding::ZERO.left(16).right(16))
@@ -2405,17 +2429,12 @@ fn request_bar<'a>(ctx: crate::ctx::Ctx<'a>, title: &str) -> Element<'a, Message
     let theme = ctx.look.theme;
     let ground = theme.field;
     let words = column![
-        text(title.to_owned())
-            .size(16)
-            .font(BOLD)
-            .color(theme.text)
-            .wrapping(text::Wrapping::None),
+        text(title.to_owned()).size(16).font(BOLD).color(theme.text),
         text(backcord_iced_kit::i18n::tr(
             "Accept to reply. Ignoring removes it without telling them."
         ))
         .size(14)
-        .color(theme.secondary)
-        .wrapping(text::Wrapping::None),
+        .color(theme.secondary),
     ]
     .spacing(2)
     .width(Length::Fill)

@@ -260,6 +260,10 @@ fn a_chat_window_shows_its_conversation_alone_and_keeps_its_own_place() {
         &serde_json::json!({
             "chatwin": true,
             "auto_bump": true,
+            "auto_purge_on": {"media_only": true},
+            "badge_farmer": true,
+            "name_history": true,
+            "people_plus": {"streaks": true, "friend_tags": true},
             "keybinds": [],
             "mp5_on": {"gift_redeem": true, "mention_shield": true},
             "mp2_on": {"autosave_files": true, "greentext": true},
@@ -276,6 +280,11 @@ fn a_chat_window_shows_its_conversation_alone_and_keeps_its_own_place() {
     assert!(!chatwin::on(&app.layout.prefs), "it opens no windows");
     assert_eq!(app.layout.prefs.auto_bump, Some(false), "nor bumps");
     let prefs = &app.layout.prefs;
+    assert!(prefs.auto_purge_on.is_empty(), "nor purges");
+    assert_eq!(prefs.badge_farmer, Some(false), "nor farms badges");
+    assert_eq!(prefs.name_history, Some(false), "nor keeps names");
+    assert_ne!(prefs.people_plus.get("streaks"), Some(&true), "nor counts");
+    assert_eq!(prefs.people_plus.get("friend_tags"), Some(&true));
     assert_ne!(prefs.mp5_on.get("gift_redeem"), Some(&true), "nor redeems");
     assert_ne!(prefs.mp2_on.get("autosave_files"), Some(&true), "nor saves");
     assert_eq!(

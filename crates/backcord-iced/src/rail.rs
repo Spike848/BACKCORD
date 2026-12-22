@@ -2036,7 +2036,9 @@ impl<'a> View<'a> {
         } else {
             theme.button_default
         };
-        let glyph = self.cx.look.glyph(icon, 12, Color::WHITE);
+        // The grey ground is light on a light theme.
+        let ink = if joined { Color::WHITE } else { theme.text };
+        let glyph = self.cx.look.glyph(icon, 12, ink);
         let face: Element<'a, Message> = if joined {
             let shadow = Color {
                 a: 0.45,

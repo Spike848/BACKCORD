@@ -1121,7 +1121,32 @@ fn inline(markdown: &str) -> Vec<Run> {
             _ => {}
         }
     }
+    for run in runs.iter_mut().filter(|run| run.hidden) {
+        run.text = covered_emoji(&run.text);
+    }
     runs
+}
+
+/// A covered spoiler's text with a square for each emoji: they're drawn in
+/// their own colours, which the cover's ink would leave showing.
+fn covered_emoji(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(next) = rest.chars().next() {
+        let length = if could_be_emoji(next) {
+            emoji_at(rest)
+        } else {
+            0
+        };
+        if length > 0 {
+            out.push('\u{25a0}');
+            rest = &rest[length..];
+        } else {
+            out.push(next);
+            rest = &rest[next.len_utf8()..];
+        }
+    }
+    out
 }
 
 /// The colour of a `<font color="#rrggbb">` tag.
@@ -1276,6 +1301,15 @@ pub struct Look {
 }
 
 pub use crate::piece::FIRST_PART;
+
+/// A heading's span: bold, its slant and inline code's face kept.
+fn emboldened<'a>(span: Span<'a, &'a str, Font>) -> Span<'a, &'a str, Font> {
+    let font = Font {
+        weight: BOLD.weight,
+        ..span.font.unwrap_or(BOLD)
+    };
+    span.font(font)
+}
 
 impl<'c> crate::ctx::Ctx<'c> {
     /// A run as a span: its weight and slant, code in monospace on its
@@ -1446,7 +1480,7 @@ impl<'c> crate::ctx::Ctx<'c> {
                             return span.size(side);
                         }
                         match part.shape {
-                            Shape::Heading(_) => span.font(BOLD),
+                            Shape::Heading(_) => emboldened(span),
                             Shape::Code => span.background(
                                 run.ground.map_or(Color::TRANSPARENT, crate::style::hex),
                             ),
@@ -1584,7 +1618,7 @@ impl<'c> crate::ctx::Ctx<'c> {
                             }
                             return span.size(side);
                         }
-                        if index == 0 { span.font(BOLD) } else { span }
+                        if index == 0 { emboldened(span) } else { span }
                     })
                     .collect();
                 let piece = Piece::new(spans, usize::MAX, 0, Message::Link, Message::Select)
@@ -1593,6 +1627,7 @@ impl<'c> crate::ctx::Ctx<'c> {
                     .size(size, line_height)
                     .color(ink)
                     .starts(false)
+                    .spot(self.link_spot)
                     .titles(link_title, theme.tooltip, theme.text)
                     .link_menu(|link| Message::Timeline(crate::timeline::Event::RowLink(link)));
                 let align = match table.aligns.get(column) {
@@ -1874,6 +1909,29 @@ mod tests {
         assert!(secret.hidden);
         let shown = parse("||secret||", &[], 0, "m", |_| true);
         assert!(!shown.parts[0].runs[0].hidden);
+    }
+
+    #[test]
+    fn a_covered_spoilers_emoji_dont_show_through() {
+        let covered = runs("||won 🎉 1st||");
+        assert_eq!(covered[0].text, "won \u{25a0} 1st");
+        let shown = parse("||won 🎉 1st||", &[], 0, "m", |_| true);
+        assert_eq!(shown.plain(), "won 🎉 1st");
+    }
+
+    #[test]
+    fn a_headings_text_keeps_its_slant() {
+        let slanted: Span<'_, &str, Font> = span("x").font(Font {
+            style: FontStyle::Italic,
+            ..REGULAR
+        });
+        assert_eq!(
+            emboldened(slanted).font,
+            Some(Font {
+                style: FontStyle::Italic,
+                ..BOLD
+            })
+        );
     }
 
     #[test]

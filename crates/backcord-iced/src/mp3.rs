@@ -86,7 +86,8 @@ pub fn kept_zoom(prefs: &Prefs, account: &str) -> Option<f32> {
 }
 
 /// Zoom per Account: an account just switched to takes the level kept for
-/// it, if one was.
+/// it; one with none yet keeps the level the window shows, so it comes back
+/// to it after another account's.
 fn sync_zoom(app: &mut App) -> Task<Message> {
     if !is_on(&app.layout.prefs, Mp3::AccountZoom) {
         app.mp3.zoom_account = None;
@@ -97,9 +98,16 @@ fn sync_zoom(app: &mut App) -> Task<Message> {
         return Task::none();
     }
     app.mp3.zoom_account.clone_from(&account);
-    match account.and_then(|account| kept_zoom(&app.layout.prefs, &account)) {
+    let Some(account) = account else {
+        return Task::none();
+    };
+    match kept_zoom(&app.layout.prefs, &account) {
         Some(level) => app.zoom_to(level),
-        None => Task::none(),
+        None => {
+            let level = app.shell.zoom;
+            zoomed(app, level);
+            Task::none()
+        }
     }
 }
 

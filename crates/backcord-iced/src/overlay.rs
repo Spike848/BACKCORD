@@ -424,7 +424,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 container(
                     text(person.user.as_str())
                         .size(if prefs.large_avatars { 14 } else { 12 })
-                        .color(Color::WHITE)
+                        .color(crate::call::stage::marked_ink(person).unwrap_or(Color::WHITE))
                         .wrapping(text::Wrapping::None),
                 )
                 .padding([2, 6])

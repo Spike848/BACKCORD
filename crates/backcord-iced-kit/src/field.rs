@@ -1183,6 +1183,15 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
         if state.focus.is_some() != state.told {
             state.told = state.focus.is_some();
             shell.publish((self.on)(Event::Focus(state.told)));
+            // An input method composing as the focus went tells no one of
+            // its end: what it was writing goes here, or the keys would
+            // go nowhere once the focus is back.
+            let mut inner = self.draft.0.borrow_mut();
+            if !state.told && inner.preedit.is_some() {
+                inner.drop_preedit();
+                shell.invalidate_layout();
+                shell.request_redraw();
+            }
         }
         if !self.enabled {
             return;
@@ -2062,6 +2071,31 @@ mod pointer_tests {
             repeat: false,
             text: text.map(Into::into),
         })
+    }
+
+    #[test]
+    fn a_press_elsewhere_drops_what_an_input_method_was_composing() {
+        let draft = Draft::default();
+        let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let composing = Event::InputMethod(iced::advanced::input_method::Event::Preedit(
+            "ni".to_owned(),
+            None,
+        ));
+        let within = (Point::new(10.0, 10.0), vec![press.clone(), composing]);
+        run(
+            &draft,
+            &mut Clipboards::default(),
+            std::slice::from_ref(&within),
+        );
+        assert!(draft.0.borrow().preedit.is_some(), "composing");
+        draft.reset("");
+        let elsewhere = Point::new(10.0, 90.0);
+        run(
+            &draft,
+            &mut Clipboards::default(),
+            &[within, (elsewhere, vec![press]), (elsewhere, Vec::new())],
+        );
+        assert!(draft.0.borrow().preedit.is_none());
     }
 
     #[test]

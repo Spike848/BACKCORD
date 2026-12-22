@@ -158,7 +158,7 @@ impl<'a> View<'a> {
             container(tick).center_x(SWATCH).center_y(SWATCH)
         ];
         let edge = if chosen {
-            Color::WHITE
+            look.theme.text
         } else {
             look.theme.line
         };

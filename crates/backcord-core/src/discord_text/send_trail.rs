@@ -4,14 +4,9 @@
 //! bulk delete, leaves the trail. Other people's messages are never
 //! recorded.
 
-use std::sync::{Mutex, PoisonError};
-
 use backcord_discord::service::{Discord, Live, Snapshot};
 
 use crate::send_trail::{self, Record, Trail};
-
-/// The account whose trail was asked to be read.
-static ASKED: Mutex<Option<String>> = Mutex::new(None);
 
 /// Records or forgets what a gateway event did to this account's sent
 /// messages.
@@ -20,7 +15,7 @@ pub(super) fn observe(event: &Live, discord: &Discord) {
         Live::Created(_) if send_trail::recording() => {
             let snapshot = discord.snapshots().borrow().clone();
             if let Some(me) = snapshot.user_id.as_deref() {
-                read(me);
+                send_trail::start_reading(me);
             }
             if let Some(record) = record_of(event, &snapshot) {
                 send_trail::record(record);
@@ -66,17 +61,6 @@ fn record_of(event: &Live, snapshot: &Snapshot) -> Option<Record> {
         })
         .unwrap_or_default();
     Some(Record::of(message, guild, server, place, recipients))
-}
-
-/// Reads the trail kept for `me` once, off the async threads.
-fn read(me: &str) {
-    let mut asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner);
-    if asked.as_deref() == Some(me) || !backcord_discord::cache::keeps_files() {
-        return;
-    }
-    *asked = Some(me.to_owned());
-    let me = me.to_owned();
-    tokio::task::spawn_blocking(move || send_trail::load(&me));
 }
 
 #[cfg(test)]

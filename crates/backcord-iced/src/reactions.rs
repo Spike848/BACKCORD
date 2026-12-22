@@ -108,6 +108,12 @@ impl<'a> View<'a> {
             .padding(0)
             .on_press(Message::Reactions(Event::Close))
             .style(lit_style(None, theme.hover, 6.0));
+        let close = iced::widget::tooltip(
+            close,
+            controls::tip(theme, backcord_iced_kit::i18n::tr("Close")),
+            iced::widget::tooltip::Position::Bottom,
+        )
+        .gap(6);
         let head = row![
             text(if window.poll {
                 backcord_iced_kit::i18n::tr("Votes")
@@ -215,7 +221,7 @@ impl<'a> View<'a> {
                     .on_exit(Message::Reactions(Event::Pointed(None))),
             );
         }
-        if window.loading || state.more_reactors() {
+        if window.loading || (window.error.is_none() && state.more_reactors()) {
             people = people.push(
                 container(
                     text(backcord_iced_kit::i18n::tr("Loading..."))
@@ -282,13 +288,7 @@ impl<'a> View<'a> {
             face = face.push(container(emoji).center_x(24));
         }
         if let Some(name) = name {
-            face = face.push(
-                text(name)
-                    .size(14)
-                    .color(theme.text)
-                    .wrapping(text::Wrapping::None)
-                    .width(Length::Fill),
-            );
+            face = face.push(crate::elide::elide(name).size(14).color(theme.text));
         }
         face = face.push(
             text(count.to_string())

@@ -749,10 +749,13 @@ impl crate::look::Look<'_> {
         } else {
             theme.text
         };
+        // A disabled row: the whole of it at .45.
+        let fade = if item.disabled { 0.45 } else { 1.0 };
+        let ink = crate::style::faded(ink, fade);
         let icon_ink = if item.danger || lit {
             ink
         } else {
-            theme.secondary
+            crate::style::faded(theme.secondary, fade)
         };
         let slot = ITEM_ICON as f32;
         let current = item.check == Check::Current;
@@ -778,7 +781,7 @@ impl crate::look::Look<'_> {
                 label,
                 text(subtitle)
                     .size(12)
-                    .color(theme.muted)
+                    .color(crate::style::faded(theme.muted, fade))
                     .wrapping(text::Wrapping::None)
             ]
             .spacing(3)
@@ -808,12 +811,6 @@ impl crate::look::Look<'_> {
             crate::style::faded(theme.danger, 0.1)
         } else {
             theme.wash(0.06)
-        };
-        // A disabled row: the whole of it at .45.
-        let ink = if item.disabled {
-            crate::style::faded(ink, 0.45)
-        } else {
-            ink
         };
         button(face)
             .padding([0, 8])
@@ -1028,15 +1025,16 @@ impl<'a, M: Clone + 'a> From<IconButton<'a, M>> for Element<'a, M> {
                     face_in(rest_ink),
                     lit_style(fill, fill.unwrap_or_default(), radius),
                 );
-                if !enabled {
-                    return rest.into();
+                if enabled {
+                    let red = Color {
+                        a: 0.16,
+                        ..theme.danger
+                    };
+                    let lit = pressed(face_in(theme.danger), lit_style(Some(red), red, radius));
+                    crate::widgets::Hover::new(rest, lit).into()
+                } else {
+                    rest.into()
                 }
-                let red = Color {
-                    a: 0.16,
-                    ..theme.danger
-                };
-                let lit = pressed(face_in(theme.danger), lit_style(Some(red), red, radius));
-                crate::widgets::Hover::new(rest, lit).into()
             }
         };
         if label.is_empty() {

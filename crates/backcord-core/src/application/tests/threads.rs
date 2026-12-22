@@ -810,6 +810,13 @@ fn a_thread_starts_from_discords_new_thread_form() {
     assert!(app.state.new_thread().unwrap().leaving);
     app.dispatch(Action::StayInNewThread);
     assert!(!app.state.new_thread().unwrap().leaving);
+    // Opened again, it keeps what was written, the draft after it.
+    app.dispatch(Action::SetDraft("Dips too".into()));
+    app.dispatch(Action::NewThread {
+        message: None,
+        from: ThreadFrom::PlusButton,
+    });
+    assert_eq!(app.state.new_thread().unwrap().body, "Chips?\nDips too");
     app.dispatch(Action::CloseNewThread);
     app.dispatch(Action::LeaveNewThread);
     assert!(app.state.new_thread.is_none());

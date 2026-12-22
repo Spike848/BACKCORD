@@ -188,7 +188,8 @@ pub fn activity_card_view<'a>(
         }
         (None, None) => {}
     }
-    body = body.push(lines);
+    // Its long lines are cut at the card's edge.
+    body = body.push(container(lines).width(Length::Fill).clip(true));
     card = card.push(body);
     if let Some(url) = &activity.url {
         card = card.push(card_button(

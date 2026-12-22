@@ -727,6 +727,17 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 // The level follows the microphone chosen.
                 app.call.meter = Some(InputMeter::start(Some(&id)));
             }
+            // So does the mic test, and the speakers.
+            if app.call.mic_test.is_some() {
+                let (microphone, speaker) = if input {
+                    (Some(id.as_str()), voice.speaker.as_deref())
+                } else {
+                    (voice.microphone.as_deref(), Some(id.as_str()))
+                };
+                app.call.mic_test = Some(backcord_core::discord_audio::GateMeter::start(
+                    microphone, speaker, true,
+                ));
+            }
             Action::Voice(if input {
                 Command::Microphone(id)
             } else {
@@ -1110,13 +1121,14 @@ pub fn call_sync(app: &mut App) {
         app.call.full = false;
         app.call.theatre = false;
         camera_preview::close(app);
-        if matches!(
-            app.call.popup,
-            Some(Popup::Share | Popup::Soundboard | Popup::QuickSounds)
-        ) || app.call.share_listing.is_some()
+        // Only the devices' menus open outside a call too.
+        if !matches!(app.call.popup, None | Some(Popup::Input | Popup::Output))
+            || app.call.share_listing.is_some()
         {
             crate::call::popups::close_popup(app);
         }
+    } else if voice.sharing.is_none() && app.call.popup == Some(Popup::Live) {
+        crate::call::popups::close_popup(app);
     }
     crate::call::stage::keep_focus(app);
     crate::call::dock::time_call(app);

@@ -270,6 +270,12 @@ fn the_camera_button_opens_its_quality_and_turns_it_on() {
         app.client.state().voice.camera_phase,
         voice::CameraPhase::Off
     );
+    // Its menu goes with the call.
+    let _ = crate::call::update(&mut app, Event::Open(Popup::Camera));
+    super::change(&mut app, |state| {
+        state.voice.phase = voice::Phase::Disconnected;
+    });
+    assert_eq!(app.call.popup, None);
 }
 
 /// What a listing of the screens and windows says, as it comes.
@@ -1917,6 +1923,11 @@ fn a_stages_audience_searches_counts_hands_and_welcomes() {
             .iter()
             .any(|(_, _, label)| *label == Some("Stage Moderator"))
     );
+    // An error makes the bar taller, so it isn't cut off.
+    let height = crate::call::stage_channel::height(&app);
+    super::change(&mut app, |state| state.stage.error = Some("No".into()));
+    assert!(crate::call::stage_channel::height(&app) > height);
+    super::change(&mut app, |state| state.stage.error = None);
     let _ = update(&mut app, StageEvent::Search("bo".into()));
     assert!(shows(&app, "Bob") && !shows(&app, "Carol"));
     let _ = update(&mut app, StageEvent::Search("zed".into()));

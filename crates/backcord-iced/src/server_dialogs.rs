@@ -760,13 +760,30 @@ impl Dialogs {
         Task::none()
     }
 
-    /// The keys while one is open: Escape closes it, and Enter carries out
-    /// a channel dialog or a leave without a field.
+    /// Closes the list open in `which`; whether there was one.
+    fn shut_list(&mut self, which: Which) -> bool {
+        match which {
+            Which::Events => std::mem::take(&mut self.frequency),
+            Which::Notify => std::mem::take(&mut self.notify_pick),
+            Which::CallSound => std::mem::take(&mut self.sound_server_open),
+            Which::Membership => std::mem::take(&mut self.member_drop),
+            Which::Follow => self.follow_open.take().is_some(),
+            _ => false,
+        }
+    }
+
+    /// The keys while one is open: Escape closes its open list, else the
+    /// dialog, and Enter carries out a channel dialog or a leave without a
+    /// field.
     pub fn key(&mut self, named: Option<key::Named>, cx: &mut Cx<'_>) -> Task<Message> {
         let state = cx.state();
         let Some(which) = open(state) else {
             return Task::none();
         };
+        // An open list closes first, keeping what's typed around it.
+        if named == Some(key::Named::Escape) && self.shut_list(which) {
+            return Task::none();
+        }
         let (close, enter) = match which {
             Which::CallSound => (
                 Event::CallSound(backcord_core::application::CallSoundInput::Form(
@@ -2042,5 +2059,19 @@ mod tests {
         });
         assert_eq!(open(&state), Some(Which::Guide));
         assert!(is_open(&state), "Escape closes it, not the channel");
+    }
+
+    #[test]
+    fn escape_shuts_a_dialogs_open_list_before_the_dialog() {
+        let mut dialogs = Dialogs {
+            frequency: true,
+            follow_open: Some(false),
+            ..Dialogs::default()
+        };
+        assert!(!dialogs.shut_list(Which::Quests));
+        assert!(dialogs.shut_list(Which::Events));
+        assert!(!dialogs.shut_list(Which::Events), "then the dialog");
+        assert!(dialogs.shut_list(Which::Follow));
+        assert!(!dialogs.shut_list(Which::Follow));
     }
 }

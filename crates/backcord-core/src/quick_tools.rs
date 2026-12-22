@@ -151,7 +151,10 @@ fn time_at(rest: &str) -> Option<(usize, u32, u32)> {
         .unwrap_or(&rest[after..])
         .to_ascii_lowercase();
     for (written, pm) in [("a.m.", false), ("p.m.", true), ("am", false), ("pm", true)] {
-        if lower.starts_with(written) {
+        // Not the start of a longer word: "15:30 amici" is a time.
+        if lower.starts_with(written)
+            && !rest[after + written.len()..].starts_with(char::is_alphanumeric)
+        {
             half = Some(pm);
             at = after + written.len();
             break;
@@ -265,6 +268,7 @@ mod tests {
         assert_eq!(convert("12am"), at(0, 0));
         assert_eq!(convert("12pm"), at(12, 0));
         assert_eq!(convert("08:05"), at(8, 5));
+        assert_eq!(convert("15:30 amici"), format!("{} amici", at(15, 30)));
     }
 
     #[test]
@@ -272,6 +276,7 @@ mod tests {
         let convert = |text: &str| times_in(&Utc, text, day());
         for text in [
             "I have 3 cats",
+            "siamo 3 amici",
             "version 1.2:30",
             "12:30:45",
             "24:00",

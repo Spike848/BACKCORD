@@ -304,8 +304,17 @@ impl Directory {
         Some(self.add_dm_nick(id, username))
     }
 
+    /// A DM's nick: its person's, or with the DM's last digits after it when
+    /// another's reads the same in IRC (`ann.b` and `ann_b`), so what's
+    /// written to it never goes to the other.
     fn add_dm_nick(&mut self, id: &str, username: &str) -> String {
-        let nick = nick(username);
+        if let Some(known) = self.dm_nick.get(id) {
+            return known.clone();
+        }
+        let mut nick = nick(username);
+        if self.nicks.contains_key(&nick.to_lowercase()) {
+            nick = format!("{nick}_{}", tail(id));
+        }
         self.nicks.insert(nick.to_lowercase(), id.to_owned());
         self.dm_nick.insert(id.to_owned(), nick.clone());
         nick
@@ -764,11 +773,19 @@ impl Shared {
     }
 }
 
+/// An author's nick.
+fn author_nick(message: &Value) -> String {
+    nick(message["author"]["username"].as_str().unwrap_or("unknown"))
+}
+
 /// Lines of one Discord message for IRC, from its author to `target`;
 /// none when the rules drop it.
 fn message_lines(message: &Value, target: &str, prefix: &str) -> Vec<String> {
+    lines_from(&author_nick(message), message, target, prefix)
+}
+
+fn lines_from(from: &str, message: &Value, target: &str, prefix: &str) -> Vec<String> {
     let author = &message["author"];
-    let from = nick(author["username"].as_str().unwrap_or("unknown"));
     let mut shown = line(message);
     shown["content"] = readable(message).into();
     let text = mr4_rest::plain_text(&shown);
@@ -787,8 +804,24 @@ struct Client {
     shared: Arc<Shared>,
 }
 
+/// A client counted while it's served, also when the bridge stops first.
+struct Counted;
+
+impl Counted {
+    fn new() -> Self {
+        CLIENTS.fetch_add(1, Ordering::Relaxed);
+        Self
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        CLIENTS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 async fn client(stream: TcpStream, shared: Arc<Shared>) {
-    CLIENTS.fetch_add(1, Ordering::Relaxed);
+    let _counted = Counted::new();
     let (reader, writer) = stream.into_split();
     let mut lines = BufReader::new(reader).lines();
     let mut feed = mr4_feed::subscribe();
@@ -820,7 +853,6 @@ async fn client(stream: TcpStream, shared: Arc<Shared>) {
             },
         }
     }
-    CLIENTS.fetch_sub(1, Ordering::Relaxed);
 }
 
 impl Client {
@@ -1086,9 +1118,17 @@ impl Client {
             {
                 directory.add_dm_nick(channel, username);
             }
+            // From the DM's own nick, which an answer is written to.
+            let author = author_nick(data);
+            let from = directory
+                .dm_nick
+                .get(channel)
+                .filter(|known| known.starts_with(&author))
+                .cloned()
+                .unwrap_or(author);
             drop(directory);
             let nick = self.session.nick.clone();
-            return message_lines(data, &nick, edited);
+            return lines_from(&from, data, &nick, edited);
         };
         let mut lines = Vec::new();
         if !self.session.joined.contains(&place) {
@@ -1250,6 +1290,13 @@ mod tests {
         let dm = json!({"id": "40", "type": 1, "recipients": [{"id": "9", "username": "bob.x"}]});
         assert_eq!(directory.add_dm(&dm).as_deref(), Some("bob_x"));
         assert_eq!(directory.dm_of_nick("BOB_X"), Some("40"));
+        // Another person whose name reads the same in IRC.
+        let other =
+            json!({"id": "56789", "type": 1, "recipients": [{"id": "7", "username": "bob_x"}]});
+        assert_eq!(directory.add_dm(&other).as_deref(), Some("bob_x_6789"));
+        assert_eq!(directory.add_dm(&other).as_deref(), Some("bob_x_6789"));
+        assert_eq!(directory.dm_of_nick("bob_x"), Some("40"));
+        assert_eq!(directory.dm_of_nick("bob_x_6789"), Some("56789"));
         let group = json!({"id": "50", "type": 3, "name": "Friends"});
         assert_eq!(directory.add_dm(&group).as_deref(), Some("#dm.friends"));
     }

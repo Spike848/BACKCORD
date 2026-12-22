@@ -257,9 +257,13 @@ impl Screen {
         }
     }
 
-    /// Escape in the settings: Add's picker closes, then the question, then
-    /// the settings (unless they have changes, which shakes the bar).
+    /// Escape in the settings: an open list closes, Add's picker, then the
+    /// question, then the settings (unless they have changes, which shakes
+    /// the bar).
     pub fn escape(&mut self, cx: &mut Cx<'_>) -> Task<Message> {
+        if std::mem::take(&mut self.regions_open) || std::mem::take(&mut self.webhook_channels) {
+            return Task::none();
+        }
         let Some(core) = cx.state().channel_settings.as_ref() else {
             return Task::none();
         };
@@ -550,7 +554,11 @@ impl<'a> View<'a> {
         ];
         if core.kind == ChannelKind::Text {
             let (shorter, longer) = slowmode_steps(draft.slowmode);
-            let to = |index: usize| input(ChannelInput::Slowmode(SLOWMODES[index]));
+            // Nothing at the ends, where there's no step further.
+            let to = |index: usize| {
+                (ready && SLOWMODES[index] != draft.slowmode)
+                    .then(|| input(ChannelInput::Slowmode(SLOWMODES[index])))
+            };
             parts.extend([
                 form::group([
                     form::heading(theme, backcord_iced_kit::i18n::tr("CHANNEL TOPIC")),
@@ -566,14 +574,14 @@ impl<'a> View<'a> {
                 form::group([
                     form::heading(theme, backcord_iced_kit::i18n::tr("SLOWMODE")),
                     row![
-                        self.cx.look.icon_button(Icon::ChevronLeft, backcord_iced_kit::i18n::tr("Shorter slowmode"), ready.then(|| to(shorter))).size(STEP, STEP_GLYPH).fill(iced::Color::TRANSPARENT),
+                        self.cx.look.icon_button(Icon::ChevronLeft, backcord_iced_kit::i18n::tr("Shorter slowmode"), to(shorter)).size(STEP, STEP_GLYPH).fill(iced::Color::TRANSPARENT),
                         container(
                             text(slowmode_name(draft.slowmode))
                                 .size(16)
                                 .color(theme.text)
                         )
                         .center_x(SLOWMODE_SHOWN),
-                        self.cx.look.icon_button(Icon::ChevronRight, backcord_iced_kit::i18n::tr("Longer slowmode"), ready.then(|| to(longer))).size(STEP, STEP_GLYPH).fill(iced::Color::TRANSPARENT),
+                        self.cx.look.icon_button(Icon::ChevronRight, backcord_iced_kit::i18n::tr("Longer slowmode"), to(longer)).size(STEP, STEP_GLYPH).fill(iced::Color::TRANSPARENT),
                     ]
                     .spacing(form::TIGHT)
                     .align_y(Alignment::Center)
@@ -1077,7 +1085,7 @@ impl<'a> View<'a> {
             ),
         };
         let cancel = input(ChannelInput::Cancel);
-        let mut answers = row![Space::new().width(Length::Fill)].spacing(form::TIGHT);
+        let mut answers = row![].spacing(form::TIGHT);
         match confirm {
             OverwriteConfirm::DenySelf(_) => {
                 answers = answers.push(action(
@@ -1121,7 +1129,8 @@ impl<'a> View<'a> {
         let body = column![
             text(title).size(20).font(BOLD).color(theme.text),
             text(question).size(16).color(theme.secondary),
-            answers
+            // One under the other where they don't fit side by side.
+            container(answers.wrap().align_x(Alignment::End)).align_right(Length::Fill)
         ]
         .spacing(12)
         .padding(16);

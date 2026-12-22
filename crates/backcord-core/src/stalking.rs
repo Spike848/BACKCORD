@@ -1205,7 +1205,14 @@ pub fn observe(snapshot: &Arc<Snapshot>) {
     if let Some(me) = snapshot.user_id.as_deref() {
         let mut known = lock(&ME);
         if known.as_deref() != Some(me) {
-            *known = Some(me.to_owned());
+            let before = known.replace(me.to_owned());
+            drop(known);
+            // What another account saw isn't compared with this one's.
+            if before.is_some()
+                && let Some(engine) = lock(&ENGINE).as_mut()
+            {
+                *engine = Engine::default();
+            }
         }
     }
     take_in(snapshot);

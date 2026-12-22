@@ -328,6 +328,11 @@ fn picked(source: Source) -> Source {
     }
 }
 
+/// Whether what [`Source::Screen`] shares now is a camera.
+pub fn picked_camera() -> bool {
+    matches!(picked(Source::Screen), Source::Camera(_))
+}
+
 /// What BACKCORD tells a running job.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -392,6 +397,13 @@ pub enum Control {
     /// Keep this many seconds of a shared or watched stream for a clip
     /// from now on, 0 for none.
     ClipLength(u32),
+    /// What the next clip takes from BACKCORD's own process, where the
+    /// settings and the microphone are: the quality it's saved at, and the
+    /// account's voice ([`crate::clips::recent_voice`]).
+    ClipWith {
+        quality: crate::clips::Quality,
+        voice: Vec<(u64, String)>,
+    },
     /// Save the seconds kept as a clip, an MP4 file at this path, or at a
     /// `.png` path the newest picture.
     Clip(PathBuf),
@@ -583,7 +595,9 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
             clips,
         } => {
             let fps = fps.clamp(1, 60);
-            // Hide My Eyes and Share to a Browser, as the window has them.
+            // The camera's settings, Hide My Eyes and Share to a Browser, as
+            // the window has them.
+            crate::camera::from_env();
             crate::mr2_eyes::from_env();
             let _web = crate::mr2_webshare::serve_for_share();
             let media = media.and_then(|path| {
@@ -1104,6 +1118,10 @@ impl Sink {
                 }
                 Control::Blur(on) => self.blur = on,
                 Control::ClipLength(seconds) => self.clips.set_seconds(seconds),
+                Control::ClipWith { quality, voice } => {
+                    crate::clips::set_quality(quality);
+                    self.clips.give_voice(&voice);
+                }
                 Control::Clip(path) => self.clips.save(path),
                 _ => {}
             }
@@ -1390,6 +1408,10 @@ fn watch(
                     (limit_height, limit_fps) = (height, fps);
                 }
                 Control::ClipLength(seconds) => sound.clips.set_seconds(seconds),
+                Control::ClipWith { quality, voice } => {
+                    crate::clips::set_quality(quality);
+                    sound.clips.give_voice(&voice);
+                }
                 Control::Clip(path) => sound.clips.save(path),
                 _ => {}
             }
@@ -1975,6 +1997,10 @@ impl Capture {
     /// Films with the camera `id` into the sink, at the stream's size and
     /// frame rate at most. Each picture goes into a buffer kept for the next.
     fn camera(id: &str, sink: &Arc<Mutex<Sink>>, max_width: u32, max_height: u32) -> Result<Self> {
+        anyhow::ensure!(
+            !crate::camera::gone_virtual(id),
+            "No camera found. Connect one and try again."
+        );
         let fps = sink
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -2116,20 +2142,7 @@ impl Capture {
                                 if video.picture(&mut rgba, width, height).is_err() {
                                     continue;
                                 }
-                                let (y_stride, u_stride, v_stride) = picture.strides();
-                                let (y, u, v) = picture.data_mut();
-                                yuv_helper::abgr_to_i420(
-                                    &rgba,
-                                    width * 4,
-                                    y,
-                                    y_stride,
-                                    u,
-                                    u_stride,
-                                    v,
-                                    v_stride,
-                                    width as i32,
-                                    height as i32,
-                                );
+                                rgba_sent(&mut rgba, &mut picture);
                                 let taken = into
                                     .lock()
                                     .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -2220,6 +2233,44 @@ fn copy_planes(frame: &crate::picture::I420<'_>, picture: &mut I420Buffer) {
             into[..width].copy_from_slice(&from[..width]);
         }
     }
+}
+
+/// Puts `rgba`, a picture of `picture`'s size, into it in the colours of a
+/// stream of its height. `rgba` is spent: BT.709's has its red and blue
+/// swapped on the way.
+fn rgba_sent(rgba: &mut [u8], picture: &mut I420Buffer) {
+    let (width, height) = (picture.width(), picture.height());
+    let strides = picture.strides();
+    let (y, u, v) = picture.data_mut();
+    if Colours::of_stream(height) == Colours::Bt709 {
+        for pixel in rgba.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+        }
+        crate::picture::argb_to_h420(
+            rgba,
+            width * 4,
+            (width, height),
+            &mut Vec::new(),
+            (y, u, v),
+            strides,
+            width,
+            height,
+        );
+        return;
+    }
+    // libyuv's ABGR is R, G, B, A in memory.
+    yuv_helper::abgr_to_i420(
+        rgba,
+        width * 4,
+        y,
+        strides.0,
+        u,
+        strides.1,
+        v,
+        strides.2,
+        width as i32,
+        height as i32,
+    );
 }
 
 /// A captured frame as it's sent: scaled down to fit `max_width` by
@@ -2459,6 +2510,9 @@ pub struct Worker {
     stdin: Option<Box<dyn Write + Send>>,
     /// A share's lanes for BACKCORD's own media, kept while it shares.
     _media: Option<stream_media::Published>,
+    /// A shared or watched stream's, so this process keeps the account's
+    /// voice for its clips.
+    _recorded: Option<crate::clips::Recorded>,
 }
 
 impl Worker {
@@ -2493,6 +2547,7 @@ impl Worker {
         );
         let (mut worker, reports) = Self::start(&job)?;
         worker._media = media;
+        worker._recorded = Some(crate::clips::Recorded::new());
         Ok((worker, frames, reports))
     }
 
@@ -2536,7 +2591,8 @@ impl Worker {
             volume,
             clips: crate::clips::length(),
         };
-        let (worker, reports) = Self::start(&job)?;
+        let (mut worker, reports) = Self::start(&job)?;
+        worker._recorded = Some(crate::clips::Recorded::new());
         Ok((worker, frames, reports))
     }
 
@@ -2620,6 +2676,13 @@ impl Worker {
     /// Saves the seconds kept as a clip at `path`; a
     /// [`Report::Clipped`] says how it went.
     pub fn clip(&mut self, path: PathBuf) -> Result<()> {
+        // A screenshot has neither.
+        if path.extension().is_none_or(|extension| extension != "png") {
+            self.control(&Control::ClipWith {
+                quality: crate::clips::quality(),
+                voice: crate::clips::recent_voice(),
+            })?;
+        }
         self.control(&Control::Clip(path))
     }
 
@@ -2687,6 +2750,7 @@ impl Worker {
                 child: None,
                 stdin: Some(Box::new(writer)),
                 _media: None,
+                _recorded: None,
             },
             receiver,
         ))
@@ -2702,13 +2766,18 @@ impl Worker {
             Some(child) => child,
             None => {
                 let mut command = worker_command()?;
-                // Share to a Browser and Hide My Eyes, as the window has them.
+                // The camera's settings, Share to a Browser and Hide My Eyes,
+                // as the window has them.
                 if matches!(job, Job::Share { .. }) {
+                    command.envs(crate::camera::for_worker());
                     if let Some(config) = crate::mr2_webshare::for_worker() {
                         command.env(crate::mr2_webshare::ENV, config);
                     }
                     if crate::mr2_eyes::on() {
                         command.env(crate::mr2_eyes::ENV, "1");
+                        if let Some(path) = crate::mr2_eyes::picture_path() {
+                            command.env(crate::mr2_eyes::PICTURE_ENV, path);
+                        }
                     }
                 }
                 command
@@ -2769,6 +2838,7 @@ impl Worker {
                 child: Some(child),
                 stdin,
                 _media: None,
+                _recorded: None,
             },
             receiver,
         ))

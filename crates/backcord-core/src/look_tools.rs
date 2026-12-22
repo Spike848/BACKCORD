@@ -116,14 +116,17 @@ pub async fn google_font(
     if faces.is_empty() {
         return Err(format!("Google Fonts has no font named {family}."));
     }
-    let _ = std::fs::create_dir_all(&folder);
     let mut fonts = Vec::new();
     for (weight, url) in faces {
-        let bytes = fetch(&url, 16 * 1024 * 1024).await?;
-        let _ = std::fs::write(folder.join(format!("{weight}.ttf")), &bytes);
-        fonts.push(bytes);
+        fonts.push((weight, fetch(&url, 16 * 1024 * 1024).await?));
     }
-    Ok(fonts)
+    // Kept once all came: some alone would be taken for the whole family
+    // from then on.
+    let _ = std::fs::create_dir_all(&folder);
+    for (weight, bytes) in &fonts {
+        let _ = std::fs::write(folder.join(format!("{weight}.ttf")), bytes);
+    }
+    Ok(fonts.into_iter().map(|(_, bytes)| bytes).collect())
 }
 
 /// The faces kept in `folder`, by weight.

@@ -136,6 +136,12 @@ pub(super) fn full_view<'a>(
         .height(32)
         .on_press(Message::Profile(Event::Close))
         .style(lit_style(None, inks.hover, 16.0));
+    let close = iced::widget::tooltip(
+        close,
+        crate::controls::tip(ctx.look.theme, backcord_iced_kit::i18n::tr("Close")),
+        iced::widget::tooltip::Position::Bottom,
+    )
+    .gap(6);
     let head = row![
         tabs,
         container(close).padding(Padding {

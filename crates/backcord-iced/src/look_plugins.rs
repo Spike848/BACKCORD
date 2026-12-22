@@ -23,10 +23,10 @@ use crate::{
 /// What they hold between syncs.
 #[derive(Default)]
 pub struct State {
-    /// Living Accent: the cover its colour was asked for, and whether the
-    /// window shows it.
+    /// Living Accent: the cover its colour was asked for, and the colour
+    /// while the window shows it.
     cover: Option<String>,
-    tinted: bool,
+    accent: Option<u32>,
     /// Font Loader: the family asked for, and whether one shows.
     font: Option<String>,
     font_shown: bool,
@@ -124,9 +124,18 @@ pub fn sync(app: &mut App) -> Task<Message> {
 
 /// The theme's own accent again, after Living Accent's.
 fn untint(app: &mut App) {
-    if std::mem::take(&mut app.look.tinted) {
+    if app.look.accent.take().is_some() {
         let theme = app.themes.shown();
         app.show_theme(theme);
+    }
+}
+
+/// The theme chosen, with Living Accent's colour while it shows one.
+pub fn themed(app: &App) -> crate::theme::Theme {
+    let theme = app.themes.shown();
+    match app.look.accent {
+        Some(colour) => tinted(theme, colour),
+        None => theme,
     }
 }
 
@@ -163,9 +172,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             {
                 match colour {
                     Some(colour) => {
-                        let theme = tinted(app.themes.shown(), colour);
+                        app.look.accent = Some(colour);
+                        let theme = themed(app);
                         app.show_theme(theme);
-                        app.look.tinted = true;
                     }
                     None => untint(app),
                 }
@@ -247,6 +256,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             match path {
                 Some(path) => {
                     let path = path.to_string_lossy().into_owned();
+                    // Read again: the file may have changed since it was last.
+                    ICONS.with_borrow_mut(|icons| icons.remove(&path));
                     if icon(&path).is_none() {
                         app.client.app.state.notice =
                             Some(tr("BACKCORD couldn't read that picture.").to_owned());

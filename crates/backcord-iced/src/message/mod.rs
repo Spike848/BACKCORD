@@ -1678,7 +1678,8 @@ fn delivery_line<'a>(
             .small(),
         );
     }
-    Some(line.into())
+    // Retry and Cancel on a line of their own where the reason fills the row.
+    Some(line.wrap().into())
 }
 
 /// Under an announcement of one's own just written, the newest in its

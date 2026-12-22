@@ -359,7 +359,7 @@ impl Section {
         match self {
             Section::Appearance => &[
                 "Phoenix animations",
-                "Glowing avatars",
+                "Speaking lights in profile colours",
                 "Flaming buttons",
                 "Neon icons and text",
                 "Avatar neon",
@@ -527,6 +527,8 @@ pub struct Settings {
     pub section: Option<Section>,
     /// How Bulk Actions' last friends list export or import went.
     pub mass_note: Option<String>,
+    /// The word typed to confirm Delete all DMs.
+    pub wipe_word: String,
     pub query: String,
     pub open: Option<Drop>,
     /// The version was copied a moment ago, which the stamp and About say.
@@ -704,6 +706,10 @@ pub enum Event {
     SoundPadPlay(usize),
     /// Something done in Bulk Actions' dialog.
     Mass(backcord_core::application::MassInput),
+    /// Delete all DMs, in Bulk Actions: the word typed to confirm it, and
+    /// its start or stop.
+    WipeWord(String),
+    WipeDms(backcord_core::application::WipeInput),
     /// Bulk Actions' friends list: saved to a file, or read from one.
     ExportFriends,
     /// Fake Typing's beat, every few seconds while it's on.
@@ -725,7 +731,7 @@ pub enum Event {
     PickPackage,
     /// The data package's DM channels, read off the window's thread, or
     /// why it couldn't be; none when no file was picked.
-    PackageRead(Option<Result<Vec<String>, String>>),
+    PackageRead(Option<Result<Vec<backcord_core::data_package::PackageDm>, String>>),
     FriendsPicked(Option<std::path::PathBuf>),
     SoundPadStop,
     SoundPicked(usize, Option<Result<crate::layout::ChosenSound, String>>),
@@ -976,9 +982,11 @@ impl Settings {
         if crate::backy::is_page(section) {
             self.backy.read(section);
         }
-        if section == Section::Security {
-            self.hardening.open(&cx.layout.prefs);
-        }
+        let looked = if section == Section::Security {
+            self.hardening.open(&cx.layout.prefs)
+        } else {
+            Task::none()
+        };
         if ACCOUNT_PAGES.contains(&section) {
             self.account_folded = false;
         }
@@ -988,10 +996,13 @@ impl Settings {
         }
         cx.touch();
         // Another page starts at its top.
-        iced::widget::operation::snap_to(
-            iced::widget::Id::new(PAGE),
-            iced::widget::scrollable::RelativeOffset::START,
-        )
+        Task::batch([
+            looked,
+            iced::widget::operation::snap_to(
+                iced::widget::Id::new(PAGE),
+                iced::widget::scrollable::RelativeOffset::START,
+            ),
+        ])
     }
 
     pub fn update(&mut self, event: Event, cx: &mut Cx<'_>) -> Task<Message> {
@@ -1553,6 +1564,19 @@ impl Settings {
                     cx.dispatch(backcord_core::application::Action::MassActions(input));
                 }
             }
+            Event::WipeWord(word) => self.wipe_word = word,
+            Event::WipeDms(input) => {
+                use backcord_core::application::{Action, WipeInput};
+                let start = input == WipeInput::Start;
+                if start
+                    && !(cx.layout.prefs.bulk_actions.unwrap_or(false)
+                        && pages::wipe_confirmed(&self.wipe_word))
+                {
+                    return Task::none();
+                }
+                self.wipe_word.clear();
+                cx.dispatch(Action::WipeDms(input));
+            }
             Event::SoundPadStop => backcord_core::backcord_discord::soundpad::stop(),
             Event::SoundPicked(_, None) => {}
             Event::SoundPicked(index, Some(picked)) => self.sound_picked(index, picked, cx),
@@ -1573,32 +1597,46 @@ impl Settings {
         Task::none()
     }
 
-    /// Escape closes an open dropdown, stops recording a key, then closes
-    /// Settings.
+    /// Escape closes an open dropdown, a dialog over the page (one Discord
+    /// is answering stays), stops recording a key, then closes Settings.
     pub fn escape(&mut self, cx: &mut Cx<'_>) {
-        if self.extra.take().is_some() {
+        if self.open.take().is_some() {
+            return;
+        }
+        if self.extra.is_some() {
+            // As its X closes it, so the core lets go of what it held.
+            drop(self.update(Event::Extra(None), cx));
             return;
         }
         let security = &cx.state().security;
-        if security.editor.as_ref().is_some_and(|editor| !editor.busy) {
-            cx.dispatch(Action::Security(SecurityInput::Edit(None)));
+        if let Some(editor) = &security.editor {
+            if !editor.busy {
+                cx.dispatch(Action::Security(SecurityInput::Edit(None)));
+            }
             return;
         }
-        if security.devices.asking.is_some() && !security.devices.busy {
-            cx.dispatch(Action::Security(SecurityInput::AskLogOut(None)));
+        if security.devices.asking.is_some() {
+            if !security.devices.busy {
+                cx.dispatch(Action::Security(SecurityInput::AskLogOut(None)));
+            }
             return;
         }
         let linked = &cx.state().linked;
-        if linked.asking.is_some() && !linked.busy {
-            cx.dispatch(Action::Linked(LinkedInput::Ask(None)));
+        if linked.asking.is_some() {
+            if !linked.busy {
+                cx.dispatch(Action::Linked(LinkedInput::Ask(None)));
+            }
             return;
         }
         let inventory = &cx.state().inventory;
-        if inventory.asking.is_some() && !inventory.busy {
-            cx.dispatch(Action::Inventory(InventoryInput::Ask(None)));
+        if inventory.asking.is_some() {
+            if !inventory.busy {
+                cx.dispatch(Action::Inventory(InventoryInput::Ask(None)));
+            }
             return;
         }
-        if self.open.take().is_some() {
+        if self.section() == Section::Stalking && self.backy.stalking.asking {
+            self.backy.stalking.asking = false;
             return;
         }
         if self.record.take().is_some() {

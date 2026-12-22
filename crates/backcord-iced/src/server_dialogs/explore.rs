@@ -9,7 +9,7 @@ use backcord_core::{
 use backcord_iced_kit::{i18n::tr, widgets::scroll_view};
 use iced::{
     Alignment, Element, Length,
-    widget::{button, column, container, row, text},
+    widget::{column, container, row, text},
 };
 
 use super::{Event, View, message};
@@ -203,26 +203,19 @@ impl<'a> View<'a> {
             );
             if long {
                 words = words.push(
-                    button(self.cx.look.glyph(
-                        if expanded {
-                            Icon::ChevronUp
-                        } else {
-                            Icon::ChevronDown
-                        },
-                        16,
-                        theme.muted,
-                    ))
-                    .padding([2.0, 8.0])
-                    .on_press(message(Event::ExploreExpand(server.guild.clone())))
-                    .style(move |_, status| button::Style {
-                        background: matches!(
-                            status,
-                            button::Status::Hovered | button::Status::Pressed
+                    self.cx
+                        .look
+                        .icon_button(
+                            if expanded {
+                                Icon::ChevronUp
+                            } else {
+                                Icon::ChevronDown
+                            },
+                            tr(if expanded { "Show less" } else { "Show more" }),
+                            message(Event::ExploreExpand(server.guild.clone())),
                         )
-                        .then(|| theme.raised.into()),
-                        border: iced::Border::default().rounded(4.0),
-                        ..button::Style::default()
-                    }),
+                        .size(24.0, 16)
+                        .ink(theme.muted),
                 );
             }
         }

@@ -511,6 +511,17 @@ struct Store {
     owner: Option<String>,
 }
 
+impl Store {
+    /// Ends the voice sessions going on and writes the lab, unless it
+    /// wasn't read yet.
+    fn finish(&mut self) {
+        if self.owner.is_some() {
+            self.lab.end_voice(None, crate::clock::now_ms());
+            cache::keep_presence_lab(Some(&self.lab));
+        }
+    }
+}
+
 static STORE: Mutex<Option<Store>> = Mutex::new(None);
 /// Counts the lab's changes, so the window reads it again only then.
 static VERSION: AtomicU64 = AtomicU64::new(0);
@@ -744,6 +755,32 @@ fn changed() {
             write();
         });
     }
+}
+
+/// Ends the voice sessions going on and writes the lab at once, as BACKCORD
+/// closes: left open, the next start would end them only then.
+pub fn flush() {
+    let mut store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(store) = store.as_mut() {
+        store.finish();
+    }
+}
+
+/// Writes the lab and lets go of it, as BACKCORD leaves its account: a
+/// write still waiting would keep it as the next account's.
+pub(crate) fn leave_account() {
+    {
+        let mut store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+        // Not read from disk yet, it's no account's.
+        let Some(mut left) = store.take_if(|store| store.owner.is_some()) else {
+            return;
+        };
+        left.finish();
+    }
+    *ASKED.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    *LAST.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    *EARLY.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    VERSION.fetch_add(1, Ordering::Relaxed);
 }
 
 /// Writes the lab, unless it wasn't read yet.

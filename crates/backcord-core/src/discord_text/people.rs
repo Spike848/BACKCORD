@@ -645,8 +645,9 @@ fn filter_body(
 /// A found member as Members lists them, with their name here.
 fn listed(member: FoundMember, now: u64) -> ListedMember {
     let user = member.user;
-    let name = member
-        .nick
+    let name = backcord_discord::local_names::held(&user.id)
+        .map(str::to_owned)
+        .or(member.nick)
         .or(user.global_name)
         .unwrap_or_else(|| user.username.clone());
     let joined_by = match member.join_source {

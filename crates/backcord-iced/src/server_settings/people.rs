@@ -136,10 +136,14 @@ fn invite(input: InviteInput) -> Message {
 
 /// The members' rows in view, of those on the page.
 fn in_view(page: &MembersPage, local: &Local, height: f32) -> (usize, usize) {
-    local
-        .scroll
-        .unwrap_or(Scroll::new(height))
-        .range(page.on_page().len(), ROW, 0.0)
+    let count = page.on_page().len();
+    let mut scroll = local.scroll.unwrap_or(Scroll::new(height));
+    // A search or page with fewer rows than were scrolled past tells of no
+    // scroll of its own: the last rows are in view, not none.
+    scroll.offset = scroll
+        .offset
+        .min((count as f32 * ROW - scroll.height).max(0.0));
+    scroll.range(count, ROW, 0.0)
 }
 
 /// The pictures of the members' rows in view.

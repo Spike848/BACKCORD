@@ -500,17 +500,18 @@ pub fn synced(app: &mut App) {
         return;
     }
     let now = Instant::now();
+    // The time since the last look counts as the call ends, too.
+    let since = app.mq7.voice_since.take();
     if app.client.state().voice.active() {
-        if let Some(since) = app.mq7.voice_since.replace(now) {
-            app.mq7.voice_left += now.saturating_duration_since(since);
-            let minutes = app.mq7.voice_left.as_secs() / 60;
-            if minutes > 0 {
-                app.mq7.voice_left -= Duration::from_secs(minutes * 60);
-                add(app, VOICE, minutes);
-            }
+        app.mq7.voice_since = Some(now);
+    }
+    if let Some(since) = since {
+        app.mq7.voice_left += now.saturating_duration_since(since);
+        let minutes = app.mq7.voice_left.as_secs() / 60;
+        if minutes > 0 {
+            app.mq7.voice_left -= Duration::from_secs(minutes * 60);
+            add(app, VOICE, minutes);
         }
-    } else {
-        app.mq7.voice_since = None;
     }
     if app.mq7.look_due.is_some_and(|due| now < due) {
         return;

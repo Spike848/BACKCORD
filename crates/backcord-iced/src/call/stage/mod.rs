@@ -315,6 +315,22 @@ pub fn place_videos(app: &mut App) {
             sources.feeds.push((person.id.clone(), feed.clone()));
         }
     }
+    // Cameras without a tile (this account's own, hidden from the grid) are
+    // made only for a window popped out.
+    for (index, person) in on_stage(voice).iter().enumerate() {
+        let Some(feed) = &person.video else {
+            continue;
+        };
+        if slots.contains(&Slot::Person(index)) {
+            continue;
+        }
+        let at = popped(&person.id);
+        feed.show_at(at);
+        feed.show_large(false);
+        if at.is_some() {
+            sources.feeds.push((person.id.clone(), feed.clone()));
+        }
+    }
     // Every stream watched on the stage; in the corner, the one it shows.
     if shown || corner == Pip::Watched || popout.is_some() {
         let in_corner = (corner == Pip::Watched)
@@ -743,7 +759,7 @@ fn join_view(app: &App) -> Element<'_, Message> {
             .size(24)
             .font(crate::fonts::BOLD)
             .color(theme.text)
-            .wrapping(text::Wrapping::None),
+            .align_x(Alignment::Center),
         text(voice_description(app))
             .color(theme.secondary)
             .align_x(Alignment::Center),
@@ -1372,9 +1388,18 @@ fn tile_name<'a>(
     (name, crate::fonts::style_font(styled, 500))
 }
 
-/// Role Colors Everywhere: someone's name on their tile in their highest
-/// coloured role's colour.
+/// Mark User: the colour of a participant's name while they're marked.
+pub(crate) fn marked_ink(person: &voice::Participant) -> Option<Color> {
+    crate::sidebar::voice::marked_ink(&person.person)
+        .or_else(|| crate::sidebar::voice::marked_ink(&person.id))
+}
+
+/// Someone's name on their tile: red while marked (Mark User), else with
+/// Role Colors Everywhere in their highest coloured role's colour.
 fn tile_color(app: &App, person: &voice::Participant) -> Option<Color> {
+    if let Some(marked) = marked_ink(person) {
+        return Some(marked);
+    }
     if !backcord_core::extras::role_colors_everywhere() {
         return None;
     }

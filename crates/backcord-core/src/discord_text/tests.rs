@@ -1183,6 +1183,48 @@ async fn the_sticker_picker_lists_the_servers_own_stickers() {
     );
 }
 
+/// Delete all DMs passes over a chat Discord refuses, and ends saying which.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn delete_all_dms_skips_a_chat_it_cant_reach() {
+    use crate::application::{WipeQueue, WipeTarget};
+    let discord = fake_discord().await;
+    let (done, _finished) = tokio::sync::mpsc::unbounded_channel();
+    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let mut channels = Channels::default();
+    let user = discord.snapshots().borrow().user_id.clone().unwrap();
+    let gone = [
+        WipeTarget::Channel("999999999999999998".into()),
+        WipeTarget::User("999999999999999999".into()),
+    ];
+    command(
+        Command::Discord(DiscordCommand::WipeDms(Box::new(WipeQueue {
+            user,
+            total: gone.len(),
+            left: gone.clone().into(),
+            ..WipeQueue::default()
+        }))),
+        Ok(&discord),
+        &mut channels,
+        &done,
+        &events,
+    );
+    let end = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            if let Event::WipedDms(report) = received.recv().await.expect("it answers")
+                && report.ended
+            {
+                break report;
+            }
+        }
+    })
+    .await
+    .expect("it ends");
+    assert_eq!((end.done, end.deleted), (2, 0));
+    assert_eq!(end.missed, gone);
+    assert_eq!(end.error, None);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
 async fn export_chat_writes_a_channels_history_to_a_file() {

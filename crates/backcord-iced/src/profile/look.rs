@@ -329,6 +329,20 @@ impl Look {
     pub fn profile(&self) -> &Profile {
         &self.view.profile
     }
+
+    /// Whether the bubble still says one's own custom status, which changes
+    /// without the profile; anyone else's comes with their profile.
+    pub fn status_stands(&self, state: &AppState) -> bool {
+        !self.own
+            || matches!(
+                &self.live,
+                Some(Live {
+                    activity: Some(_),
+                    ..
+                })
+            )
+            || self.thought == thought(state, self.profile())
+    }
 }
 
 /// What the DM list knows of someone now: the panel beside their DM shows
@@ -405,8 +419,11 @@ pub(crate) fn activity_look(activity: &Activity) -> ActivityLook {
     };
     let (name_emoji, name) = backcord_core::discord::status_parts(&name);
     let state = match (&activity.state, activity.party) {
-        (Some(state), Some((size, most))) => format!("{state} ({size} of {most})"),
-        (None, Some((size, most))) => format!("{size} of {most}"),
+        (Some(state), Some((size, most))) => {
+            let party = backcord_iced_kit::i18n::t(format!("{size} of {most}"));
+            format!("{state} ({party})")
+        }
+        (None, Some((size, most))) => backcord_iced_kit::i18n::t(format!("{size} of {most}")),
         (state, None) => state.as_deref().unwrap_or_default().to_owned(),
     };
     // Spotify's card is titled by the song, then by whom and on which album.
@@ -417,8 +434,8 @@ pub(crate) fn activity_look(activity: &Activity) -> ActivityLook {
         };
         (
             activity.details.as_deref().unwrap_or(name).to_owned(),
-            after("by", &activity.state),
-            after("on", &activity.large_text),
+            after(backcord_iced_kit::i18n::tr("by"), &activity.state),
+            after(backcord_iced_kit::i18n::tr("on"), &activity.large_text),
         )
     } else {
         (

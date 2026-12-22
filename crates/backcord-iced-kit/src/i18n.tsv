@@ -161,6 +161,11 @@ As BACKCORD starts, what changed while it was closed.	All'avvio di BACKCORD, ci�
 Attach files	Allega file
 Audit Log	Registro eventi
 Author Type	Tipo di autore
+In	In
+Embed	Embed
+Poll	Sondaggio
+User	Utente
+Webhook	Webhook
 Automatically move members to this channel and mute them when they have been idle for longer than the inactive timeout. This does not affect browsers.	Sposta automaticamente i membri in questo canale e li silenzia quando restano inattivi oltre il tempo limite. Non riguarda i browser.
 Avatar & Decorations	Avatar e decorazioni
 Average ping:	Ping medio:
@@ -287,6 +292,8 @@ DESCRIPTION	DESCRIZIONE
 DM Sans	DM Sans
 DURATION	DURATA
 Dark	Scuro
+Dark theme	Tema scuro
+Light theme	Tema chiaro
 Date	Data
 Deafen	Disattiva audio
 Decline	Rifiuta
@@ -737,6 +744,18 @@ New message	Nuovo messaggio
 New theme	Nuovo tema
 Next	Avanti
 Next month	Mese successivo
+January	Gennaio
+February	Febbraio
+March	Marzo
+April	Aprile
+May	Maggio
+June	Giugno
+July	Luglio
+August	Agosto
+September	Settembre
+October	Ottobre
+November	Novembre
+December	Dicembre
 No Bans	Nessun ban
 No Emoji	Nessuna emoji
 No Inactive Channel	Nessun canale inattivo
@@ -784,6 +803,12 @@ Nothing on your wishlist yet.	Ancora niente nella tua lista dei desideri.
 Notification settings	Impostazioni di notifica
 Notification Settings	Impostazioni di notifica
 Mute {}	Silenzia {}
+Mute channel	Silenzia canale
+Unmute channel	Riattiva canale
+Mute category	Silenzia categoria
+Unmute category	Riattiva categoria
+Mute thread	Silenzia thread
+Unmute thread	Riattiva thread
 Muting a server prevents unread indicators and notifications from appearing unless you are mentioned.	Silenziare un server impedisce la comparsa di indicatori di messaggi non letti e notifiche, a meno che tu non venga menzionato.
 SERVER NOTIFICATION SETTINGS	IMPOSTAZIONI DI NOTIFICA DEL SERVER
 @mentions + Unreads	@menzioni + non letti
@@ -920,6 +945,7 @@ Privacy & Safety	Privacy e sicurezza
 Privacy Settings	Impostazioni privacy
 Profile Privacy	Privacy del profilo
 HOW DISCORD USES MY DATA	COME DISCORD USA I MIEI DATI
+How Discord Uses My Data	Come Discord usa i miei dati
 Use data to improve Discord	Usa i dati per migliorare Discord
 Allows us to use and process your information to understand and improve our services.	Ci consente di usare ed elaborare le tue informazioni per capire e migliorare i nostri servizi.
 Use data to personalize my Discord experience	Usa i dati per personalizzare la mia esperienza su Discord
@@ -1849,6 +1875,12 @@ Show Activity Cards	Mostra le schede attività
 Show less	Mostra meno
 Show post guidelines	Mostra le linee guida dei post
 Solid	Tinta unita
+Neon	Neon
+Toon	Cartone
+Pop	Pop
+Gummy	Gommoso
+Prism	Prisma
+does anyone read this?	qualcuno legge qui?
 Someone joins the call	Qualcuno entra nella chiamata
 Someone leaves the call	Qualcuno esce dalla chiamata
 Someone starts streaming	Qualcuno avvia una trasmissione
@@ -2105,6 +2137,16 @@ Delete all	Cancella tutto
 Stop deleting	Ferma Cancella tutto
 {count} deleted	{count} cancellati
 Delete all in '{name}'	Cancella tutto in '{name}'
+Delete all in {}: starting…	Cancella tutto in {}: avvio…
+The last run here hasn't stopped yet. Try again in a moment.	L'ultima cancellazione qui non si è ancora fermata. Riprova tra un momento.
+Delete all in {}: 1 message deleted…	Cancella tutto in {}: 1 messaggio cancellato…
+Delete all in {}: {} messages deleted…	Cancella tutto in {}: {} messaggi cancellati…
+Delete all in {} stopped after 1 message: {}	Cancella tutto in {} si è fermato dopo 1 messaggio: {}
+Delete all in {} stopped after {} messages: {}	Cancella tutto in {} si è fermato dopo {} messaggi: {}
+Delete all in {} stopped: 1 message deleted.	Cancella tutto in {} fermato: 1 messaggio cancellato.
+Delete all in {} stopped: {} messages deleted.	Cancella tutto in {} fermato: {} messaggi cancellati.
+Delete all in {} finished: 1 message deleted.	Cancella tutto in {} finito: 1 messaggio cancellato.
+Delete all in {} finished: {} messages deleted.	Cancella tutto in {} finito: {} messaggi cancellati.
 Every message you sent in {name}, in all of its channels, will be deleted, one at a time. This can't be undone.	Tutti i messaggi che hai mandato in {name}, in tutti i suoi canali, verranno cancellati uno alla volta. Non si può annullare.
 Every message you sent in your DM with {name} will be deleted, one at a time. This can't be undone.	Tutti i messaggi che hai mandato a {name} in privato verranno cancellati uno alla volta. Non si può annullare.
 Invite friends to	Invita gli amici su
@@ -2297,6 +2339,17 @@ Sep {}, {}	{0} set {1}
 Oct {}, {}	{0} ott {1}
 Nov {}, {}	{0} nov {1}
 Dec {}, {}	{0} dic {1}
+January {}, {}	{0} gennaio {1}
+February {}, {}	{0} febbraio {1}
+March {}, {}	{0} marzo {1}
+April {}, {}	{0} aprile {1}
+June {}, {}	{0} giugno {1}
+July {}, {}	{0} luglio {1}
+August {}, {}	{0} agosto {1}
+September {}, {}	{0} settembre {1}
+October {}, {}	{0} ottobre {1}
+November {}, {}	{0} novembre {1}
+December {}, {}	{0} dicembre {1}
 {} is calling you.	{} ti sta chiamando.
 {} are calling you.	{} ti stanno chiamando.
 {} is in the call.	{} è nella chiamata.
@@ -2546,6 +2599,9 @@ A card, "{}", hidden while link previews are off.	Una scheda, "{}", nascosta per
 1 other	un'altra persona
 {} others	altre {} persone
 {} people	{} persone
+1 person	1 persona
+{} cameras	{} videocamere
+1 camera	1 videocamera
 this build can't start at sign-in	questa build non può avviarsi all'accesso
 Enter the 6-digit code from your authenticator app.	Inserisci il codice a 6 cifre della tua app di autenticazione.
 6-digit code	Codice a 6 cifre
@@ -2759,6 +2815,8 @@ Remove date filter 3	Rimuovi filtro data 3
 Remove date filter 4	Rimuovi filtro data 4
 Clear Filters ({})	Cancella i filtri ({})
 ex. True	es. True
+ex. Bot	es. Bot
+ex. {}	es. {}
 1 message	1 messaggio
 {} messages	{} messaggi
 {}, archived	{}, archiviato
@@ -2984,6 +3042,7 @@ Deafen Members	Disattiva audio dei membri
 Allows members to deafen other members in this voice channel, which means they won’t be able to speak or hear others.	Consente ai membri di disattivare l'audio di altri membri in questo canale vocale: non potranno parlare né ascoltare gli altri.
 Allows members to deafen other members in these voice channels, which means they won’t be able to speak or hear others.	Consente ai membri di disattivare l'audio di altri membri in questi canali vocali: non potranno parlare né ascoltare gli altri.
 Move Members	Sposta membri
+Allows members to disconnect or move other members between voice channels that the member with this permission has access to.	Consente ai membri di disconnettere o spostare altri membri tra i canali vocali a cui ha accesso chi ha questo permesso.
 Allows members to disconnect other members from this channel. They will also be able to move somebody into other channels that they have this permission in.	Consente ai membri di disconnettere altri membri da questo canale. Potranno anche spostare qualcuno in altri canali in cui hanno questo permesso.
 Allows members to disconnect other members from these channels. They will also be able to move somebody into other channels that they have this permission in.	Consente ai membri di disconnettere altri membri da questi canali. Potranno anche spostare qualcuno in altri canali in cui hanno questo permesso.
 Manage Threads	Gestisci thread
@@ -3373,6 +3432,7 @@ deleted	ha eliminato
  deleted 	 ha eliminato 
  deleted	 ha eliminato
 by	di
+on	su
  by 	 di 
  by	 di
 pinned a message by	ha fissato un messaggio di
@@ -4263,6 +4323,8 @@ You can forward that message once it has been sent.	Potrai inoltrare quel messag
 The message you added is over 4,000 characters.	Il messaggio che hai aggiunto supera i 4.000 caratteri.
 Couldn't load apps' commands: {}	Impossibile caricare i comandi delle app: {}
 Oh no! Something went wrong. {}	Oh no! Qualcosa è andato storto. {}
+Please select a different image, this one is not valid.	Scegli un'altra immagine, questa non è valida.
+Failed to crop the animated image. Please try again.	Impossibile ritagliare l'immagine animata. Riprova.
 That emoji was too big! Emoji must be under {} KB.	Quell'emoji era troppo grande! Le emoji devono pesare meno di {} KB.
 an emoji	un'emoji
 That sticker was too big! Stickers must be under {}.	Quello sticker era troppo grande! Gli sticker devono pesare meno di {}.
@@ -4321,6 +4383,7 @@ Link expires in 1 hour	Il link scade tra 1 ora
 Link expires in {} hours	Il link scade tra {} ore
 Revoke	Revoca
 Couldn't read your gifts: {}	Impossibile leggere i tuoi regali: {}
+Couldn't read your Orbs: {}	Impossibile leggere i tuoi Orbs: {}
 Discord's answer had no gift link	La risposta di Discord non conteneva il link del regalo
 That isn't an authorization link.	Questo non è un link di autorizzazione.
 Couldn't authorize it: {}	Impossibile autorizzarlo: {}
@@ -4551,6 +4614,19 @@ Yesterday at {}	Ieri alle {}
 Tomorrow at {}	Domani alle {}
 Last {} at {}	{} scorso alle {}
 Last Sunday at {}	Domenica scorsa alle {}
+Last Monday at {}	Lunedì scorso alle {}
+Monday at {}	Lunedì alle {}
+Last Tuesday at {}	Martedì scorso alle {}
+Tuesday at {}	Martedì alle {}
+Last Wednesday at {}	Mercoledì scorso alle {}
+Wednesday at {}	Mercoledì alle {}
+Last Thursday at {}	Giovedì scorso alle {}
+Thursday at {}	Giovedì alle {}
+Last Friday at {}	Venerdì scorso alle {}
+Friday at {}	Venerdì alle {}
+Last Saturday at {}	Sabato scorso alle {}
+Saturday at {}	Sabato alle {}
+Sunday at {}	Domenica alle {}
 Monday	Lunedì
 Tuesday	Martedì
 Wednesday	Mercoledì
@@ -4985,6 +5061,10 @@ PRESET	PRESET
 SOUNDS	SUONI
 New preset	Nuovo preset
 Delete preset	Elimina preset
+View All Roles	Vedi tutti i ruoli
+Choose a colour	Scegli un colore
+Drag the badges to reorder them; pick one to hide it.	Trascina i distintivi per riordinarli; scegline uno per nasconderlo.
+on @{}	su @{}
 Preset name	Nome del preset
 Choose a sound	Scegli un suono
 Play Discord's	Usa quello di Discord
@@ -6580,6 +6660,9 @@ Playground	Playground
 Search by style or drawing	Cerca per stile o disegno
 Type scale	Scala tipografica
 Attachment pages	Pagine degli allegati
+{} pages	{} pagine
+1 page	1 pagina
+Pages 1–{} of {}: save it to read the rest.	Pagine 1–{} di {}: salvalo per leggere il resto.
 Profile card blur (0 off)	Sfocatura delle schede profilo (0 disattivata)
 The same, behind profile cards.	Lo stesso, dietro le schede profilo.
 Window corner roundness	Arrotondamento degli angoli della finestra
@@ -6785,9 +6868,46 @@ Anyone with access to this text channel will be able to see the notifications.	C
 EVENT FREQUENCY	FREQUENZA DELL'EVENTO
 Does not repeat	Non si ripete
 Weekly on {}	Ogni settimana di {}
+Weekly on Monday	Ogni settimana di lunedì
+Weekly on Tuesday	Ogni settimana di martedì
+Weekly on Wednesday	Ogni settimana di mercoledì
+Weekly on Thursday	Ogni settimana di giovedì
+Weekly on Friday	Ogni settimana di venerdì
+Weekly on Saturday	Ogni settimana di sabato
+Weekly on Sunday	Ogni settimana di domenica
 Every other {}	A settimane alterne di {}
+Every other Monday	A settimane alterne di lunedì
+Every other Tuesday	A settimane alterne di martedì
+Every other Wednesday	A settimane alterne di mercoledì
+Every other Thursday	A settimane alterne di giovedì
+Every other Friday	A settimane alterne di venerdì
+Every other Saturday	A settimane alterne di sabato
+Every other Sunday	A settimane alterne di domenica
 Monthly on the {} {}	Ogni mese il {} {}
+Monthly on the {} Monday	Ogni mese il {} lunedì
+Monthly on the {} Tuesday	Ogni mese il {} martedì
+Monthly on the {} Wednesday	Ogni mese il {} mercoledì
+Monthly on the {} Thursday	Ogni mese il {} giovedì
+Monthly on the {} Friday	Ogni mese il {} venerdì
+Monthly on the {} Saturday	Ogni mese il {} sabato
+Monthly on the first Sunday	Ogni mese la prima domenica
+Monthly on the second Sunday	Ogni mese la seconda domenica
+Monthly on the third Sunday	Ogni mese la terza domenica
+Monthly on the fourth Sunday	Ogni mese la quarta domenica
+Monthly on the fifth Sunday	Ogni mese la quinta domenica
 Annually on {}	Ogni anno il {}
+Annually on January {}	Ogni anno il {} gennaio
+Annually on February {}	Ogni anno il {} febbraio
+Annually on March {}	Ogni anno il {} marzo
+Annually on April {}	Ogni anno il {} aprile
+Annually on May {}	Ogni anno il {} maggio
+Annually on June {}	Ogni anno il {} giugno
+Annually on July {}	Ogni anno il {} luglio
+Annually on August {}	Ogni anno il {} agosto
+Annually on September {}	Ogni anno il {} settembre
+Annually on October {}	Ogni anno il {} ottobre
+Annually on November {}	Ogni anno il {} novembre
+Annually on December {}	Ogni anno il {} dicembre
 Every day	Ogni giorno
 Every weekday (Monday to Friday)	Ogni giorno feriale (da lunedì a venerdì)
 Every weekend (Saturday and Sunday)	Ogni fine settimana (sabato e domenica)
@@ -6826,6 +6946,7 @@ Member Applications	Candidature dei membri
 Reason: {}	Motivo: {}
 Couldn't review the applications: {}	Impossibile esaminare le candidature: {}
 Official Messages	Messaggi ufficiali
+Enter a colour as six hex digits, like 3498db.	Inserisci un colore di sei cifre esadecimali, come 3498db.
 Official messages are announcements from your server's team, shown to members in a colour of your choice. People who can manage official messages mark a message from its menu.	I messaggi ufficiali sono annunci del team del tuo server, mostrati ai membri nel colore che scegli. Chi può gestire i messaggi ufficiali segna un messaggio dal suo menu.
 This is how an official message of your server looks.	Così appare un messaggio ufficiale del tuo server.
 COLOR	COLORE
@@ -6913,7 +7034,7 @@ Discord's client uses 3.5 Mbit/s up to 720p and 9 Mbit/s above. It takes effect 
 PICTURE	IMMAGINE
 None chosen	Nessuna scelta
 Choose a Picture	Scegli un'immagine
-PNG, JPEG, GIF or WebP, shown at up to 1280 by 720. It doesn't show while your stream previews are hidden.	PNG, JPEG, GIF o WebP, mostrata fino a 1280 per 720. Non compare mentre le anteprime delle tue dirette sono nascoste.
+PNG, JPEG, GIF or WebP, shown at up to 512 by 288. It doesn't show while your stream previews are hidden.	PNG, JPEG, GIF o WebP, mostrata fino a 512 per 288. Non compare mentre le anteprime delle tue dirette sono nascoste.
 Play sends one into your call, mixed with your microphone, and plays it here too. Nothing goes while you're muted.	Riproduci lo manda nella chiamata, insieme al microfono, e lo fa sentire anche qui. Mentre sei mutato non parte niente.
 Add Sounds	Aggiungi suoni
 MP3, Ogg or WAV, up to two minutes each.	MP3, Ogg o WAV, fino a due minuti ciascuno.
@@ -6985,6 +7106,15 @@ Extensions separated by commas.	Estensioni separate da virgole.
 Split Large Files	Dividi file grandi
 A file larger than the channel takes is cut in parts that fit (name.001, name.002…), up to 10, sent in one message. 7-Zip opens the first part and joins them; on Windows, copy /b also does.	Un file più grande di quanto accetta il canale viene diviso in parti che ci stanno (nome.001, nome.002…), fino a 10, inviate in un messaggio. 7-Zip apre la prima parte e le riunisce; su Windows lo fa anche copy /b.
 Splitting the large files…	Divisione dei file grandi…
+BACKCORD couldn't split the file.	BACKCORD non è riuscito a dividere il file.
+BACKCORD couldn't split {}.	BACKCORD non è riuscito a dividere {}.
+{} would need {} parts; a message carries up to {} files.	{} richiederebbe {} parti; un messaggio porta fino a {} file.
+Previous picture	Immagine precedente
+Next picture	Immagine successiva
+Add to {}	Aggiungi a {}
+Remove from {}	Rimuovi da {}
+That isn't a clip BACKCORD can edit	Questo non è un clip che BACKCORD può modificare
+The clip has nothing between its start and end	Il clip non ha nulla tra l'inizio e la fine
 External Upload	Caricamento esterno
 The + in the composer offers Upload to the host you choose: the file goes there and its link goes in your message. Catbox keeps files up to 200 MB; Litterbox takes up to 1 GB and deletes them after the time chosen. No account needed; anyone with the link can download it.	Il + nel composer offre Carica sul servizio scelto: il file va lì e il link finisce nel messaggio. Catbox tiene i file fino a 200 MB; Litterbox accetta fino a 1 GB e li cancella dopo il tempo scelto. Non serve un account; chiunque abbia il link può scaricarlo.
 HOST	SERVIZIO
@@ -7430,6 +7560,8 @@ Adds Local nickname to people's menus: a name of your choice shown in place of t
 Local nickname for {}	Nickname locale per {}
 Shown in place of their name everywhere in BACKCORD, only to you: Discord isn't told. Leave it empty to remove it.	Mostrato al posto del suo nome ovunque in BACKCORD, solo a te: Discord non lo sa. Lascia vuoto per toglierlo.
 Local nickname	Nickname locale
+Mark user	Marca utente
+Adds Mark user to people's menus: the marked show in bright red in voice, and keep the name they had when marked, their local nickname included, even if they change it. Only you see it.	Aggiunge "Marca utente" al menu delle persone: i marchiati appaiono in rosso acceso in vocale e mantengono il nome che avevano quando li hai marcati, nickname locale compreso, anche se lo cambiano. Lo vedi solo tu.
 Name History	Cronologia nomi
 Keeps the names and usernames BACKCORD sees people go by, from when it's turned on, and adds Name history to their menus.	Tiene traccia dei nomi e degli username che BACKCORD vede usare alle persone, da quando la attivi, e aggiunge "Cronologia nomi" al loro menu.
 Names {} went by	Nomi usati da {}
@@ -7464,6 +7596,25 @@ Pick the zip Discord mails from Privacy & Safety › Request all of my data: eve
 Read a data package	Leggi un pacchetto dati
 Delete my messages in {} closed DMs	Cancella i miei messaggi in {} DM chiusi
 Click again to delete them in {} DMs	Clicca di nuovo per cancellarli in {} DM
+Go on now	Riprendi ora
+Cancel it	Annulla
+DELETE ALL DMS	CANCELLA TUTTI I DM
+Deletes every message you ever sent in DMs and groups, open or closed, with people you blocked too. It looks for closed DMs by itself; a data package, read below first, also finds those Discord no longer lists. There's no undo.	Cancella ogni messaggio che hai mai inviato nei DM e nei gruppi, aperti o chiusi, anche con chi hai bloccato. I DM chiusi li cerca da solo; un pacchetto dati, letto prima qui sotto, trova anche quelli che Discord non elenca più. Non si può annullare.
+It goes through many chats at once, as fast as Discord's limits allow, and can still take hours or days. At most 8 DMs are opened every 10 minutes, and meanwhile you may not be able to start new ones. It goes on at the next start if you close BACKCORD. Discord forbids automating an account and may act against yours.	Lavora su molte chat insieme, alla massima velocità che i limiti di Discord permettono, e può comunque richiedere ore o giorni. Si aprono al massimo 8 DM ogni 10 minuti, e intanto potresti non riuscire ad aprirne di nuovi. Se chiudi BACKCORD riprende al prossimo avvio. Discord vieta di automatizzare un account e potrebbe prendere provvedimenti sul tuo.
+DELETE	ELIMINA
+Type {} to confirm	Scrivi {} per confermare
+Delete my messages in {} chats and closed DMs	Cancella i miei messaggi in {} chat e nei DM chiusi
+Looking for closed DMs: {} chats to check	Cerco i DM chiusi: {} chat da controllare
+{} of {} chats done, {} messages deleted	{} chat su {} fatte, {} messaggi cancellati
+Last run: {} of {} chats done, {} messages deleted	Ultima volta: {} chat su {} fatte, {} messaggi cancellati
+{} messages Discord wouldn't delete	{} messaggi che Discord non ha voluto cancellare
+Chats not reached: {}	Chat non raggiunte: {}
+Paused: {} It goes on when BACKCORD starts again.	In pausa: {} Riprende al prossimo avvio di BACKCORD.
+Another account is signed in.	È collegato un altro account.
+Delete all DMs goes on from where it stopped.	Cancella tutti i DM riprende da dove si era fermato.
+Delete all DMs paused: {} messages deleted	Cancella tutti i DM in pausa: {} messaggi cancellati
+Delete all DMs stopped: {} messages deleted	Cancella tutti i DM fermato: {} messaggi cancellati
+Delete all DMs done: {} messages deleted	Cancella tutti i DM finito: {} messaggi cancellati
 Couldn't read the package: {}	Impossibile leggere il pacchetto: {}
 New Channel Alerts	Avvisi nuovi canali
 Notifies you when a channel appears in one of your servers, text or voice; a click opens it.	Ti avvisa quando compare un canale in uno dei tuoi server, testuale o vocale; un clic lo apre.
@@ -7715,6 +7866,8 @@ EMOJI	EMOJI
 Emoji or their names, separated by spaces or commas.	Emoji o i loro nomi, separati da spazi o virgole.
 Not sent: it has a word Word Guard blocks.	Non inviato: contiene una parola bloccata da Word Guard.
 Plus Reacts: no such emoji or message.	Plus Reacts: emoji o messaggio inesistente.
+Discord messages are at most {} characters. Turn on Split Long Messages to send it in parts.	I messaggi di Discord hanno al massimo {} caratteri. Attiva Dividi messaggi lunghi per inviarlo in più parti.
+This message has already been sent.	Questo messaggio è già stato inviato.
 Sed Edit: you have no message here to edit.	Sed Edit: qui non hai messaggi da modificare.
 Sed Edit: nothing matched in your last message.	Sed Edit: nessuna corrispondenza nel tuo ultimo messaggio.
 Sed Edit: save or cancel the edit open first.	Sed Edit: prima salva o annulla la modifica aperta.
@@ -7797,6 +7950,7 @@ Favourite GIFs saved.	GIF preferite salvate.
 Favourite GIFs added.	GIF preferite aggiunte.
 No GIFs found in that file.	Nessuna GIF trovata in quel file.
 Couldn't read the file: {}	Impossibile leggere il file: {}
+Couldn't read the sound: {}	Impossibile leggere il suono: {}
 The file is too large.	Il file è troppo grande.
 Blocked sticker: {}	Sticker bloccato: {}
 Your own host	Il tuo host
@@ -7852,6 +8006,9 @@ Record My Microphone	Registra il mio microfono
 Adds Record My Microphone to the command palette (Ctrl+Shift+K): it records your microphone, in or out of calls, until you choose it again, up to 20 minutes, and saves it in Downloads as an .ogg file. Only your own voice is recorded.	Aggiunge Registra il mio microfono alla palette dei comandi (Ctrl+Shift+K): registra il tuo microfono, in chiamata o fuori, finché non lo scegli di nuovo, fino a 20 minuti, e lo salva in Download come file .ogg. Viene registrata solo la tua voce.
 Recording your microphone: choose Record My Microphone again to stop and save it.	Registrazione del microfono in corso: scegli di nuovo Registra il mio microfono per fermarla e salvarla.
 The microphone recorded nothing.	Il microfono non ha registrato nulla.
+Couldn't record the microphone: {}	Impossibile registrare il microfono: {}
+Couldn't save the recording: {}	Impossibile salvare la registrazione: {}
+Your microphone's recording is saved in Downloads: {}	La registrazione del tuo microfono è salvata in Download: {}
 Couldn't find the Downloads folder.	Cartella Download non trovata.
 Bigger Stream Preview	Anteprima stream più grande
 The stream's preview that Stream Peek shows over LIVE in the channel list is twice as large: 640 by 360.	L'anteprima dello stream che Stream Peek mostra sopra LIVE nella lista canali è grande il doppio: 640 per 360.
@@ -8065,6 +8222,23 @@ Voice Chat Utilities	Strumenti canale vocale
 Adds Disconnect All, Server Mute All, Server Unmute All and Move All to My Channel to a voice channel's menu, as your permissions allow: each acts on everyone else in it when you click it.	Aggiunge Disconnetti tutti, Silenzia tutti nel server, Riattiva tutti nel server e Sposta tutti nel mio canale al menu di un canale vocale, secondo i tuoi permessi: ognuno agisce su tutti gli altri presenti quando lo clicchi.
 Staff Scanner	Rilevatore staff
 Marks a server's owner, administrators and moderators in its voice channels, and tells you with a notice and a chime when one joins the voice channel you're in.	Segna proprietario, amministratori e moderatori di un server nei suoi canali vocali, e ti avvisa con un messaggio e un rintocco quando uno entra nel canale vocale in cui sei.
+Ask Me To Mute	Chiedimi di silenziarmi
+Auto Disconnect	Auto-disconnessione
+Auto Mute	Auto-silenzia
+Exit Sounds	Suoni di uscita
+Follow Majority	Segui la maggioranza
+Status While Active	Stato in vocale
+Fake Camera	Cam finta
+Anti Group	Anti-gruppi
+Hop On	Entra in gioco
+Rotator Suite	Rotazione del profilo
+Friends Remover	Rimuovi amici
+Relationship Pruner	Sfoltisci amici
+Group Kicker	Espelli dai gruppi
+Purge Messages	Elimina messaggi
+Staff Scanner: {} (the owner) joined your voice channel.	Rilevatore staff: {} (il proprietario) è entrato nel tuo canale vocale.
+Staff Scanner: {} (an administrator) joined your voice channel.	Rilevatore staff: {} (un amministratore) è entrato nel tuo canale vocale.
+Staff Scanner: {} (a moderator) joined your voice channel.	Rilevatore staff: {} (un moderatore) è entrato nel tuo canale vocale.
 Disconnect All	Disconnetti tutti
 Server Mute All	Silenzia tutti nel server
 Server Unmute All	Riattiva tutti nel server
@@ -8292,6 +8466,7 @@ muted	silenziato
 By {}	Di {}
 Never expires	Non scade mai
 Expires in {}	Scade tra {}
+Expires in {}d	Scade tra {}g
 Who Reacted	Chi ha reagito
 Each reaction's chip shows the avatars of the first few who reacted, and +N for the rest.	Ogni reazione mostra gli avatar dei primi che hanno reagito, e +N per gli altri.
 Custom Folder Icons	Icone cartelle personalizzate
@@ -8356,6 +8531,8 @@ What only they read	Ciò che leggono solo loro
 COVER MESSAGE	MESSAGGIO DI COPERTURA
 Two words at least	Almeno due parole
 No cover: only the invisible characters	Senza copertura: solo i caratteri invisibili
+Write the secret message first.	Scrivi prima il messaggio segreto.
+The cover message needs two words at least.	Il messaggio di copertura deve avere almeno due parole.
 It goes in the composer for you to send. Vencord's and Equicord's Invisible Chat read it with the same password.	Va nel compositore, pronto da inviare. Invisible Chat di Vencord ed Equicord lo leggono con la stessa password.
 Put in Composer	Metti nel compositore
 Hidden Message	Messaggio nascosto
@@ -8535,6 +8712,15 @@ The file is larger than 2 MB.	Il file supera i 2 MB.
 The file isn't text or a ZIP.	Il file non è testo né uno ZIP.
 That's a web page, not a plug-in: give the address of its raw file.	È una pagina web, non un plugin: indica l'indirizzo del suo file grezzo.
 The ZIP has no {}.	Lo ZIP non ha {}.
+The plug-in's {} is too long to show in full ({} KB at most).	{} del plug-in è troppo lungo per essere mostrato per intero (al massimo {} KB).
+{} isn't text.	{} non è testo.
+The plug-in host hasn't started.	Il gestore dei plug-in non è partito.
+Choose a plug-in's plugin.toml or a ZIP of its folder.	Scegli il plugin.toml di un plug-in o uno ZIP della sua cartella.
+The plug-in has no main.lua.	Il plug-in non ha main.lua.
+The plug-in has no name.	Il plug-in non ha un nome.
+It needs a newer BACKCORD (plug-in API {}).	Serve un BACKCORD più recente (API dei plug-in {}).
+Turned off after too many errors: see the console.	Spento dopo troppi errori: guarda la console.
+BACKCORD couldn't make its web client.	BACKCORD non è riuscito a creare il suo client web.
 That isn't a Discord webhook's address.	Non è l'indirizzo di un webhook Discord.
 Write a message or fill in the embed first.	Scrivi prima un messaggio o compila l'embed.
 Discord answered {}: {}	Discord ha risposto {}: {}
@@ -9114,7 +9300,7 @@ How many pixels across the lens is, from 80 to 600.	Quanti pixel è larga la len
 /fakereact EMOJI NUMBER: a reaction on the message you're replying to, or the last one.	/fakereact EMOJI NUMERO: una reazione sul messaggio a cui stai rispondendo, o sull'ultimo.
 /faketag TEXT: a tag by the name of whoever you're replying to; with no text, their own again.	/faketag TESTO: un tag accanto al nome di chi stai citando in risposta; senza testo torna il suo.
 /fakeclear: every fake goes.	/fakeclear: toglie tutti i finti.
-{} fakes now. They're kept until BACKCORD closes and are never sent.	{} finti al momento. Restano finché BACKCORD non si chiude e non vengono mai inviati.
+{} fakes now. They're kept until this is turned off or BACKCORD closes, and are never sent.	{} finti al momento. Restano finché non lo disattivi o BACKCORD non si chiude, e non vengono mai inviati.
 PROVIDER	FORNITORE
 TENOR API KEY	CHIAVE API DI TENOR
 Your key from Google Cloud's Tenor API	La tua chiave dell'API Tenor di Google Cloud
@@ -9145,6 +9331,7 @@ Reply to a message with a picture to caption it.	Rispondi a un messaggio con un'
 There's no avatar to put the overlay on.	Non c'è un avatar su cui mettere la sovrapposizione.
 Image Commands: /img hug, /img meme TEMPLATE | TOP | BOTTOM, /img caption TOP | BOTTOM or /img overlay KIND. Its gear in Plugins lists them all.	Comandi immagine: /img hug, /img meme MODELLO | SOPRA | SOTTO, /img caption SOPRA | SOTTO o /img overlay TIPO. L'ingranaggio nei Plugin li elenca tutti.
 nekos.best sent no GIF.	nekos.best non ha inviato nessuna GIF.
+{} sent no answer.	{} non ha inviato nessuna risposta.
 BACKCORD can't draw this picture. Save it to open it elsewhere.	BACKCORD non può disegnare questa immagine. Salvala per aprirla altrove.
 about {} left	mancano circa {}
 Auto Code Block	Blocco di codice automatico
@@ -9662,6 +9849,7 @@ Local port (empty: 10808)	Porta locale (vuoto: 10808)
 Takes effect at the next start, in place of Security's proxy. Get Xray-core from its project's releases; BACKCORD writes its config to vless-tunnel.json in its data folder, starts it with a SOCKS5 door on this PC only, and stops it on closing. Messages, pictures and the gateway go through it; voice may not.	Vale dal prossimo avvio, al posto del proxy di Sicurezza. Scarica Xray-core dalle release del suo progetto; BACKCORD scrive la configurazione in vless-tunnel.json nella sua cartella dati, lo avvia con un ingresso SOCKS5 solo su questo PC e lo chiude all'uscita. Messaggi, immagini e gateway ci passano; la voce potrebbe no.
 Xray is running; Discord goes through it.	Xray è attivo; Discord passa da lì.
 Xray didn't start: {}	Xray non è partito: {}
+Xray ended at once ({})	Xray si è chiuso subito ({})
 the link doesn't start with vless://	il link non inizia con vless://
 the link has no id@server	il link non ha id@server
 the link's server has no port	il server del link non ha la porta
@@ -10622,6 +10810,14 @@ BACKCORD IN THE BACKGROUND	BACKCORD IN BACKGROUND
 Press Esc again to leave without saving the changes.	Premi di nuovo Esc per uscire senza salvare le modifiche.
 YOUR BADGES	I TUOI BADGE
 Reading your badges...	Lettura dei badge...
+Couldn't read your badges: {}	Impossibile leggere i tuoi badge: {}
+Couldn't read Discord's game list: {}	Impossibile leggere l'elenco dei giochi di Discord: {}
+Discord refused a heartbeat: {}	Discord ha rifiutato un heartbeat: {}
+Discord refused a request: {}	Discord ha rifiutato una richiesta: {}
+Stopped after {} refusals in a row: {}	Interrotto dopo {} rifiuti di fila: {}
+Claimed {} new games. Discord updates the badge in a day or two.	Registrati {} giochi nuovi. Discord aggiorna il badge in un giorno o due.
+Game Time: {} of {} · {} heartbeats · {}	Tempo di gioco: {} di {} · {} heartbeat · {}
+Game Variety: {} of {} games · {}	Varietà di giochi: {} di {} giochi · {}
 No tier yet	Nessun livello
 every tier reached	tutti i livelli raggiunti
 Sync Profile	Sincronizza profilo

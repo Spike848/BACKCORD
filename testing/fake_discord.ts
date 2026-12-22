@@ -1798,6 +1798,8 @@ const messages = new Map<string, Message[]>([
 // Alice is of those she makes.
 type Private = { type: 1 | 3; recipients: User[]; name?: string; owner?: string; request?: boolean; spam?: boolean };
 const privates = new Map<string, Private>();
+/** The DMs she closed, which Discord still gives by their id. */
+const closedDms = new Map<string, Private>();
 const byId = new Map<string, Message>();
 let lastId = 0n;
 
@@ -10843,6 +10845,9 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     }
     return empty();
   }
+  if (method === "GET" && (m = path.match(/^\/channels\/(\d+)$/)) && closedDms.has(m[1]!)) {
+    return json(wirePrivate(m[1]!, closedDms.get(m[1]!)!, "objects"));
+  }
   if (method === "GET" && (m = path.match(/^\/channels\/(\d+)$/)) && threads.has(m[1]!)) {
     return json(wireThread(threads.get(m[1]!)!));
   }
@@ -10998,6 +11003,7 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     if (!dm) return notFound("Unknown Channel", 10003);
     if (dm.type === 3) groupLeaves.push({ channel: m[1]!, silent: url.searchParams.get("silent") });
     privates.delete(m[1]!);
+    if (dm.type === 1) closedDms.set(m[1]!, dm);
     const wire = wirePrivate(m[1]!, dm, "objects");
     dispatch("CHANNEL_DELETE", wire);
     return json(wire);

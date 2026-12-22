@@ -124,6 +124,8 @@ pub struct GifPicker {
     pub trending_preview: Option<Gif>,
     pub home_loading: bool,
     pub home_error: Option<String>,
+    /// GIF Provider's choice that the home and the results came from.
+    provider: Option<crate::mq1::GifProvider>,
     /// The GIFs found: a search's, or those trending.
     pub results: Vec<Gif>,
     /// What they're for: a search, or `None` for those trending; `None`
@@ -194,10 +196,30 @@ impl AppState {
 }
 
 impl Application {
+    /// Lets go of what another provider answered, once GIF Provider's choice
+    /// changed.
+    fn gif_provider_changed(&mut self) {
+        let provider = crate::mq1::gif_provider().map(|(provider, _)| provider);
+        let picker = &mut self.state.gifs;
+        if picker.provider == provider {
+            return;
+        }
+        picker.provider = provider;
+        picker.categories.clear();
+        picker.trending_preview = None;
+        picker.home_loading = false;
+        picker.home_error = None;
+        picker.results.clear();
+        picker.results_for = None;
+        picker.loading = false;
+        picker.error = None;
+    }
+
     pub(super) fn open_gifs(&mut self) -> Vec<Effect> {
         if !self.state.can_pick_gifs() {
             return vec![];
         }
+        self.gif_provider_changed();
         let picker = &mut self.state.gifs;
         picker.open = true;
         // Better GIF Picker, in Plugins: it opens on the favourites.
@@ -230,6 +252,7 @@ impl Application {
         if self.state.preview || std::mem::replace(&mut self.state.gifs.prefetched, true) {
             return vec![];
         }
+        self.gif_provider_changed();
         // The home's answer first: it is one small request, and its terms' pictures
         // are what the home draws. The favourites' list is the larger call, and
         // the GIFs it leads to take the longest to fetch, so it follows.
@@ -267,6 +290,7 @@ impl Application {
     /// The search field changed, after a pause in typing: search for it,
     /// or in Favorites filter them.
     pub(super) fn search_gifs(&mut self, query: String) -> Vec<Effect> {
+        self.gif_provider_changed();
         let picker = &mut self.state.gifs;
         picker.query.clone_from(&query);
         if picker.view == GifView::Favorites {
@@ -286,9 +310,23 @@ impl Application {
 
     /// Shows one of the picker's views; the home empties the search.
     pub(super) fn show_gifs(&mut self, view: GifView) -> Vec<Effect> {
+        self.gif_provider_changed();
         let picker = &mut self.state.gifs;
         picker.view = view;
         match view {
+            // Another provider's home was let go of.
+            GifView::Home
+                if picker.open
+                    && picker.categories.is_empty()
+                    && !picker.home_loading
+                    && picker.home_error.is_none() =>
+            {
+                picker.query.clear();
+                picker.home_loading = true;
+                vec![Effect::Backend(Command::Discord(
+                    DiscordCommand::GifCategories,
+                ))]
+            }
             GifView::Home | GifView::Favorites => {
                 picker.query.clear();
                 vec![]
@@ -307,6 +345,7 @@ impl Application {
 
     /// A trending term's tile: search for it at once.
     pub(super) fn search_gif_category(&mut self, name: String) -> Vec<Effect> {
+        self.gif_provider_changed();
         let picker = &mut self.state.gifs;
         picker.view = GifView::Search;
         picker.query.clone_from(&name);

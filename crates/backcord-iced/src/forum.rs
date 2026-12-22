@@ -89,6 +89,10 @@ pub struct Post {
     /// chosen show.
     pub(crate) gallery: bool,
     filtered: bool,
+    /// The posts sort by when they were made.
+    by_creation: bool,
+    /// The forum showing, by room id: another starts without its search.
+    room: String,
     /// The custom emoji pictures of the forum's tags, which the header and
     /// Edit Tags show.
     tag_pictures: Vec<String>,
@@ -135,6 +139,8 @@ pub enum Event {
     Query(String),
     Search,
     Scrolled(f32, f32, f32),
+    /// Show more, under posts too few to scroll.
+    More,
     Open(String),
     NewPost,
     Title(String),
@@ -236,8 +242,16 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 .and_then(|editor| editor.tags.get(at))
                 .map(emoji_text)
                 .unwrap_or_default();
+            // Pasted beside the tag's own, it comes with it.
+            let beside = typed
+                .strip_prefix(was.as_str())
+                .or_else(|| typed.strip_suffix(was.as_str()))
+                .unwrap_or(typed)
+                .trim();
             let emoji = if typed.is_empty() || emojis::get(typed).is_some() {
                 typed.to_owned()
+            } else if emojis::get(beside).is_some() {
+                beside.to_owned()
             } else if typed.chars().count() < was.chars().count() {
                 String::new()
             } else {
@@ -269,6 +283,17 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 return Task::none();
             }
             app.client.dispatch(Action::MorePosts);
+        }
+        Event::More => {
+            let cards = app.forum_post.cards.len();
+            if app
+                .client
+                .state()
+                .forum()
+                .is_some_and(|forum| forum.wants_more(cards) && !forum.loading())
+            {
+                app.client.dispatch(Action::MorePosts);
+            }
         }
         Event::Open(room) => app.client.dispatch(if app.modifiers.shift() {
             Action::Open(room)
@@ -355,6 +380,11 @@ pub fn forum_sync(app: &mut App) {
         return;
     };
     let room = forum.list.room.clone();
+    if app.forum_post.room != room {
+        app.forum_post.room.clone_from(&room);
+        app.forum_post.query.clear();
+        app.forum_post.sort_menu = false;
+    }
     let posts = app.client.app.forum_posts().unwrap_or_default();
     let cards = posts.active.len() + posts.older.len();
     let (note, empty) = match &posts.found {
@@ -396,6 +426,7 @@ pub fn forum_sync(app: &mut App) {
     app.forum_post.searched = posts.found.is_some();
     app.forum_post.gallery = posts.gallery;
     app.forum_post.filtered = posts.filtered;
+    app.forum_post.by_creation = posts.by_creation;
     // A card's time is when it was made while they sort by that.
     let info = ForumInfo {
         by_creation: posts.by_creation,
@@ -561,7 +592,14 @@ pub fn post_bar_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message
             )
         });
     }
-    buttons = buttons.push(pill(Icon::Link, None, 0, Event::CopyLink));
+    buttons = buttons.push(
+        iced::widget::tooltip(
+            pill(Icon::Link, None, 0, Event::CopyLink),
+            controls::tip(theme, backcord_iced_kit::i18n::tr("Copy link")),
+            iced::widget::tooltip::Position::Bottom,
+        )
+        .gap(6),
+    );
     let (ground, line) = (theme.chat, theme.outline_chat);
     Some(
         column![
@@ -702,12 +740,33 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         page = page.push(container(top).padding(Padding::new(16.0).bottom(8)));
     }
     page = page.push(filter_row(ctx, &forum.list.room, &forum.tags));
+    // Scrolling asks for older posts; a list too short to scroll, as one of
+    // the tags chosen may be, has a button for them.
+    let more = (forum.list.error.is_none()
+        && forum.wants_more(ctx.forum_post.cards.len())
+        && !forum.loading())
+    .then(|| {
+        container(
+            controls::action(
+                theme,
+                backcord_iced_kit::i18n::tr("Show more"),
+                Kind::Plain,
+                Some(Message::Forum(Event::More)),
+            )
+            .small(),
+        )
+        .padding(8)
+        .center_x(Length::Fill)
+    });
     if let Some(note) = &ctx.forum_post.note {
         page = page.push(
             container(text(note).size(14).color(theme.muted).center())
                 .padding(24)
                 .center(Length::Fill),
         );
+        if let Some(more) = more {
+            page = page.push(more);
+        }
     } else if ctx.forum_post.empty {
         let words = if ctx.forum_post.searched {
             backcord_iced_kit::i18n::tr("No results found")
@@ -728,6 +787,9 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
             .padding(32)
             .center(Length::Fill),
         );
+        if let Some(more) = more {
+            page = page.push(more);
+        }
     } else {
         let mut list = column![];
         // A gallery's tiles fill rows as wide as the forum, a heading
@@ -775,6 +837,9 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 .padding(8)
                 .center_x(Length::Fill),
             );
+        }
+        if let Some(more) = more {
+            list = list.push(more);
         }
         page = page.push(
             scroll_view(list)
@@ -900,7 +965,7 @@ fn filter_row<'a>(
 /// as a List or a Gallery, the ones that apply checked.
 fn sort_menu<'a>(ctx: crate::ctx::Ctx<'a>, gallery: bool) -> Element<'a, Message> {
     let theme = ctx.look.theme;
-    let by_creation = ctx.app.forum_posts().is_some_and(|posts| posts.by_creation);
+    let by_creation = ctx.forum_post.by_creation;
     let heading = |words: &'static str| {
         container(text(words).size(12).font(BOLD).color(theme.muted))
             .padding(Padding::ZERO.left(8))

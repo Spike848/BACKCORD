@@ -39,13 +39,10 @@ const BEAT: Duration = Duration::from_millis(200);
 /// How long BACKCORD stays after Quit for what was held to leave.
 const LEAVING: Duration = Duration::from_millis(1500);
 
-/// The question over the window, and what Undo Send's messages wait with.
+/// The question over the window.
 #[derive(Default)]
 pub struct Sendguard {
     pub ask: Option<Ask>,
-    /// Timed Messages' clock was lit when these were held: by held id, the
-    /// time each is deleted after, armed as it goes.
-    timed: Vec<(u64, u64)>,
     /// Send Anyway over a forward or a scheduled message: it goes on
     /// without being asked again.
     bypass: bool,
@@ -219,8 +216,8 @@ pub fn hold(app: &mut App, timed: Option<u64>, aside: bool) -> Option<bool> {
     if held.len() <= before {
         return Some(false);
     }
-    if let (Some(held), Some(after)) = (held.last(), timed) {
-        app.sendguard.timed.push((held.id, after));
+    if let (Some(id), Some(after)) = (held.last().map(|held| held.id), timed) {
+        app.client.app.sendguard_timed(id, after);
     }
     // Silent Message Toggle goes off with the message, as when it's sent.
     if app.client.state().silent_send && !app.layout.prefs.silent_toggle_stays.unwrap_or(false) {
@@ -254,12 +251,6 @@ fn release(app: &mut App, id: u64) {
     if cooling.is_some() && !backcord_core::extras::send_queue() {
         return;
     }
-    let timed = app.sendguard.timed.iter().find(|(held, _)| *held == id);
-    if let Some((_, after)) = timed
-        && let Some((_, channel)) = backcord_core::discord::parse_room(&room)
-    {
-        backcord_core::extras::arm_timed(channel, *after);
-    }
     app.client
         .dispatch(Action::Sendguard(SendguardAct::Release {
             id,
@@ -275,7 +266,6 @@ fn release(app: &mut App, id: u64) {
     {
         return;
     }
-    app.sendguard.timed.retain(|(held, _)| *held != id);
     crate::status_plugins::sent(app);
     // The countdown is the channel's own composer's.
     if let Some(every) = slowmode
@@ -299,7 +289,6 @@ pub fn quit(app: &mut App) -> Option<Task<Message>> {
         return None;
     }
     app.client.dispatch(Action::Sendguard(SendguardAct::Flush));
-    app.sendguard.timed.clear();
     Some(Task::perform(tokio::time::sleep(LEAVING), |()| {
         Message::Sendguard(Event::Leave)
     }))
@@ -365,7 +354,6 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             });
             app.client
                 .dispatch(Action::Sendguard(SendguardAct::Undo(id)));
-            app.sendguard.timed.retain(|(held, _)| *held != id);
             let focus = if aside {
                 operation::focus(crate::thread::field_id(crate::composer::Writing::Aside))
             } else {

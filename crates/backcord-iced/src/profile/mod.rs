@@ -624,6 +624,7 @@ fn account_card_sync(app: &mut App, link: u32) -> bool {
         && Arc::ptr_eq(kept, profile)
         && shown.look.spoofer == state.badge_spoofer
         && shown.look.larp == crate::larpcord::generation()
+        && shown.look.status_stands(state)
     {
         return false;
     }
@@ -713,6 +714,7 @@ fn make_shown(
             && shown.look.relation == app.state.relation(&view.profile.id)
             && shown.look.live == live
             && shown.look.spoofer == app.state.badge_spoofer
+            && shown.look.status_stands(&app.state)
     };
     if shown.as_ref().is_some_and(same) {
         return shown;

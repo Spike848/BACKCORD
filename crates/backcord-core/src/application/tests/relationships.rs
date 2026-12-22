@@ -195,6 +195,38 @@ fn what_others_take_away_is_told_and_listed_and_what_this_account_does_is_not() 
 }
 
 #[test]
+fn another_account_still_reads_and_keeps_its_lists() {
+    crate::extras::test_relationship_alerts(Kinds::ALL);
+    let folder = tempfile::tempdir().expect("a folder");
+    let mut app = Application::default();
+    app.keep_relationship_alerts_in(folder.path());
+    app.apply(discord_event(everyone()));
+    app.reset();
+    let mut snapshot = everyone();
+    snapshot.user_id = Some("9".into());
+    app.apply(discord_event(snapshot));
+    let file = folder.path().join(crate::relationship_alerts::FILE);
+    assert!(crate::relationship_alerts::read(&file, "9").known.is_some());
+}
+
+#[test]
+fn a_request_that_comes_notifies_once_and_is_listed() {
+    crate::extras::test_relationship_alerts(Kinds::ALL);
+    let mut app = Application::default();
+    let mut snapshot = everyone();
+    snapshot.friend_requests = Vec::new().into();
+    app.apply(discord_event(snapshot.clone()));
+    snapshot.friend_requests = vec![everyone().friend_requests[0].clone()].into();
+    let effects = app.apply(discord_event(snapshot));
+    assert!(notified(&effects).is_empty());
+    let asked = effects
+        .iter()
+        .filter(|effect| matches!(effect, Effect::Notify(alert) if alert.friend.is_some()));
+    assert_eq!(asked.count(), 1);
+    assert_eq!(listed(&app), [(Removal::RequestReceived, "Erin", false)]);
+}
+
+#[test]
 fn a_start_tells_of_what_went_while_backcord_was_closed() {
     crate::extras::test_relationship_alerts(Kinds::ALL);
     let folder = tempfile::tempdir().expect("a folder");

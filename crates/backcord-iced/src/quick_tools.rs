@@ -127,7 +127,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
 /// Quick Delete: this account's newest message in the open channel,
 /// deleted at once, while the plug-in is on.
 pub fn quick_delete(app: &mut App) -> Task<Message> {
-    if !backcord_core::quick_tools::quick_delete() {
+    // Among older messages jumped to, the last one isn't the newest.
+    if !backcord_core::quick_tools::quick_delete() || app.client.state().detached {
         return Task::none();
     }
     let newest = app.timeline.messages.iter().rev().find(|message| {

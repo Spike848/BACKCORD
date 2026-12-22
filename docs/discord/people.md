@@ -162,7 +162,8 @@ Each alert is listed first in the inbox's Friend Alerts, with the person's,
 group's or server's picture and name, what happened and when, and
 notified as messages are (not while set to Do Not Disturb, and only with
 desktop notifications on), in front too; its click opens the DM with the
-person, when there is one. Settings choose which of the four kinds are
+person, when there is one. A request that came is only listed when the
+friend request's own notification, with Accept and Ignore, tells of it. Settings choose which of the four kinds are
 told of, and whether a start tells of what went while BACKCORD was
 closed: each account's lists and its last 200 alerts are kept by user id in
 the data folder's `relationship-alerts.json`, and an account's first
@@ -1519,6 +1520,20 @@ another client looks like anyone's and is set back too. It sets it back at
 most five times a minute, so a bot that keeps renaming the account doesn't
 start a fight. The fake's `POST /_control/rename-alice` has Bob rename
 Alice.
+
+### Mark user
+
+Mark user (`mark_users`, on by default) adds a ticked row to people's
+menus, under Local nickname in Other, their voice menu's too. Marking
+someone holds the name they show by then (their local nickname over
+theirs, else their server name or display name) as theirs everywhere in
+BACKCORD, whatever they rename to and whatever local nickname they're given
+after, and draws their name bright red in voice: channels' lists and cards,
+the call's tiles, a stage's audience and the overlay. Unticking
+lets the name go back to what it would be. The marks and their names are
+kept beside the cache in `marked-users.json` (`local_names.rs`); with the
+switch off nobody shows as marked and the names aren't held, but the marks
+stay for when it's back on. Discord isn't told.
 
 ## Rich Presence
 

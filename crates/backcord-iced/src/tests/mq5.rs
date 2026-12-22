@@ -249,6 +249,9 @@ fn image_compare_picks_two_pictures_from_their_menus() {
     });
     assert!(!crate::mq5_compare::open(&app.mq5.compare));
     assert!(app.mq5.compare.first.is_some(), "the first stays picked");
+    set(&mut app, Setting::On(Mq5::ImageCompare, false));
+    crate::mq5::sync(&mut app);
+    assert!(app.mq5.compare.first.is_none(), "turned off, it goes");
 }
 
 /// A picture's own file that comes after Swap moved it to the other side
@@ -256,6 +259,7 @@ fn image_compare_picks_two_pictures_from_their_menus() {
 #[test]
 fn image_compare_file_finds_its_picture_after_swap() {
     let (mut app, _folder) = preview();
+    set(&mut app, Setting::On(Mq5::ImageCompare, true));
     let shot = |item: &str| crate::mq5_compare::Shot {
         item: item.into(),
         index: 0,
@@ -286,6 +290,7 @@ fn image_compare_file_finds_its_picture_after_swap() {
 #[test]
 fn image_compare_draws_each_picture_on_its_side() {
     let (mut app, _folder) = preview();
+    set(&mut app, Setting::On(Mq5::ImageCompare, true));
     let shot = |name: &str, colour| crate::mq5_compare::Shot {
         item: name.into(),
         index: 0,

@@ -58,6 +58,12 @@ impl Window {
             .then(|| self.span.saturating_sub(now.duration_since(self.times[0])))
     }
 
+    /// How many times it happened within the span.
+    pub fn count(&mut self, now: Instant) -> usize {
+        self.full(now);
+        self.times.len()
+    }
+
     pub fn push(&mut self, now: Instant) {
         if self.full(now).is_some() {
             self.times.pop_front();
@@ -123,6 +129,12 @@ impl Refusals {
             Some(wait) => Err(Stopped::Refused(wait)),
             None => Ok(()),
         }
+    }
+
+    /// Whether half the refusals that stop BACKCORD's requests came lately:
+    /// a job that sends many waits then, so the rest goes on.
+    pub fn many(&self) -> bool {
+        self.lock().0.count(Instant::now()) >= REFUSAL_LIMIT / 2
     }
 
     /// Counts the answer to a request, if Discord refused it.
@@ -599,6 +611,18 @@ mod tests {
         assert_eq!(refusals.check(), Err(Stopped::Unauthorized));
         refusals.relogin();
         assert_eq!(refusals.check(), Ok(()));
+    }
+
+    #[test]
+    fn many_refusals_hold_long_jobs_before_they_stop_every_request() {
+        let refusals = Refusals::default();
+        for _ in 0..REFUSAL_LIMIT / 2 - 1 {
+            refusals.answered(StatusCode::TOO_MANY_REQUESTS);
+        }
+        assert!(!refusals.many());
+        refusals.answered(StatusCode::FORBIDDEN);
+        assert!(refusals.many());
+        assert_eq!(refusals.check(), Ok(()), "the window's still go");
     }
 
     #[test]

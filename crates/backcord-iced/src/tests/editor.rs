@@ -160,6 +160,25 @@ fn a_banner_colour_that_isnt_one_says_so() {
 }
 
 #[test]
+fn a_custom_status_set_meanwhile_shows_on_the_card() {
+    let mut app = open();
+    change(&mut app, |state| {
+        state.custom_status = Some(backcord_core::chat::CustomStatus {
+            text: "Testing".into(),
+            emoji: Some("blob".into()),
+            emoji_id: Some("77".into()),
+            ..Default::default()
+        });
+    });
+    // Its emoji's picture is asked for by the card alone.
+    let picture = backcord_core::discord::emoji_picture("77").expect("an address");
+    let asked = |app: &App| crate::profile::profile_pictures(app.ctx()).contains(&picture);
+    assert!(asked(&app));
+    change(&mut app, |state| state.custom_status = None);
+    assert!(!asked(&app));
+}
+
+#[test]
 fn the_effect_worn_shows_on_its_tile() {
     let mut app = open();
     assert!(!shows(&app, "Effect on"));

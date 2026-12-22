@@ -468,6 +468,13 @@ impl Application {
         ))])
     }
 
+    /// The call is left now: Exit Sounds' own leave is no longer due.
+    pub(super) fn forget_exit_leave(&mut self) {
+        if self.voice_auto.leaving_since.take().is_some() {
+            LEAVING.store(false, Ordering::Relaxed);
+        }
+    }
+
     /// The window's tick while in voice: Exit Sounds' leave, once its sound
     /// played, and Auto Mute's after a silence.
     pub(super) fn voice_automations_tick(&mut self) -> Vec<Effect> {
@@ -821,6 +828,11 @@ mod tests {
             [voice::Command::Leave]
         ));
         assert!(!leaving_soon());
+        // Moved to another call while it waits: that one isn't left.
+        assert!(app.play_exit_sound("42".into(), 0).is_some());
+        let _ = app.voice_command_quietly(voice::Command::Leave);
+        assert!(!leaving_soon());
+        assert!(app.tick_voice_automations(&config, EXIT_WAIT_MS).is_empty());
     }
 
     #[test]

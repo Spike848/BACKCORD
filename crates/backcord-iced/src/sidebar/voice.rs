@@ -25,7 +25,13 @@ impl<'a> super::View<'a> {
     /// its marks.
     pub(super) fn voice_channel_card(self, people: &'a [VoicePerson]) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
-        let summary = backcord_core::voice_roster::Roster::of(people).summary();
+        // Each count ("3 people", "1 live") in the interface's language.
+        let summary = backcord_core::voice_roster::Roster::of(people)
+            .summary()
+            .split(" · ")
+            .map(backcord_iced_kit::i18n::t)
+            .collect::<Vec<_>>()
+            .join(" · ");
         let mut card = column![elide(summary).size(12).font(BOLD).color(theme.secondary)]
             .spacing(4)
             .padding(Padding {
@@ -41,7 +47,7 @@ impl<'a> super::View<'a> {
                 elide(person.name.as_str())
                     .size(14)
                     .font(MEDIUM)
-                    .color(faded(theme.text, opacity)),
+                    .color(faded(marked_ink(&person.id).unwrap_or(theme.text), opacity)),
             ]
             .spacing(8)
             .height(26)
@@ -94,7 +100,10 @@ impl<'a> super::View<'a> {
             .color
             .filter(|_| backcord_core::extras::role_colors_everywhere())
             .map(role_ink);
-        let ink = if live.is_some_and(|live| !live.connected) {
+        // Mark User: the marked in bright red, over everything else.
+        let ink = if let Some(marked) = marked_ink(&person.id) {
+            marked
+        } else if live.is_some_and(|live| !live.connected) {
             theme.muted
         } else if let Some(role) = role {
             role
@@ -446,6 +455,14 @@ pub(crate) fn person_marks(
     )
     .map(move |(icon, server, label)| (icon, if server { danger } else { grey }, label))
 }
+
+/// Mark User: the colour of someone's name in voice while they're marked.
+pub(crate) fn marked_ink(user: &str) -> Option<iced::Color> {
+    backcord_core::backcord_discord::local_names::marked(user).then_some(MARKED_RED)
+}
+
+/// The name of someone marked (Mark User), in voice.
+const MARKED_RED: iced::Color = iced::Color::from_rgb(1.0, 0.1, 0.1);
 
 /// A role's colour, `0xRRGGBB`, as a name is drawn in it.
 pub(crate) fn role_ink(color: u32) -> iced::Color {

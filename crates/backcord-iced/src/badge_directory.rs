@@ -20,7 +20,7 @@ use iced::{
 
 use crate::{
     app::Message,
-    controls::{self, Kind, bar, lit_style},
+    controls::{self, Kind, bar},
     ctx::{Ctx, Cx, Focus, Request},
     dialog::dialog,
     fonts::{BOLD, MEDIUM, SEMIBOLD},
@@ -336,10 +336,10 @@ fn tiles<'a>(
 /// it's unlocked, and its tiers.
 fn details<'a>(directory: &'a BadgeDirectory, cx: Ctx<'a>) -> Element<'a, Message> {
     let theme = cx.look.theme;
-    let close = button(cx.look.glyph(Icon::X, 18, theme.secondary).boxed(28))
-        .padding(0)
-        .on_press(Message::Badges(Event::Close))
-        .style(lit_style(None, theme.hover, 6.0));
+    let close = cx
+        .look
+        .icon_button(Icon::X, tr("Close"), Message::Badges(Event::Close))
+        .below();
     let head = row![Space::new().width(Length::Fill), close];
     let badges = directory.badges();
     let Some(badge) = badges.get(directory.selected) else {

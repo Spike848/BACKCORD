@@ -52,8 +52,8 @@ static SEEN_MESSAGES: Mutex<VecDeque<Seen>> = Mutex::new(VecDeque::new());
 /// before its first edit of a run and when it was last edited, the newest
 /// last.
 static EDITS: Mutex<VecDeque<(String, String, u64)>> = Mutex::new(VecDeque::new());
-/// The account whose log was asked to be read.
-static ASKED: Mutex<Option<String>> = Mutex::new(None);
+/// The account whose log was asked to be read, and the cache's session then.
+static ASKED: Mutex<Option<(String, u64)>> = Mutex::new(None);
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -127,10 +127,11 @@ pub(super) fn observe(
 /// Reads the log kept for `me` once, off the async threads.
 fn read(me: &str) {
     let mut asked = lock(&ASKED);
-    if asked.as_deref() == Some(me) || !cache::keeps_files() {
+    let now = (me.to_owned(), cache::current_session());
+    if asked.as_ref() == Some(&now) || !cache::keeps_files() {
         return;
     }
-    *asked = Some(me.to_owned());
+    *asked = Some(now);
     let me = me.to_owned();
     tokio::task::spawn_blocking(move || message_log::load(&me));
 }

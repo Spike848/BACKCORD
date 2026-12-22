@@ -781,8 +781,16 @@ fn logged_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || byte == b'-')
 }
 
-/// Deletes the logged files not named in `kept`, then the oldest until
-/// those left take at most `size` bytes; the names of those left.
+/// Whether `file` is sealed as another login's than the one linked.
+fn another_login(file: &Path) -> bool {
+    let (Some(key), Some(login)) = (current_key(), current_login()) else {
+        return false;
+    };
+    sealed::open(file, &key).is_ok_and(|(owner, _)| owner != login)
+}
+
+/// Deletes this login's logged files not named in `kept`, then the oldest
+/// until those left take at most `size` bytes; the names of those left.
 pub fn retain_logged_files(kept: &std::collections::HashSet<String>, size: u64) -> Vec<String> {
     let Some(folder) = message_log_folder() else {
         return vec![];
@@ -795,6 +803,10 @@ pub fn retain_logged_files(kept: &std::collections::HashSet<String>, size: u64) 
             let entry = entry.ok()?;
             let name = entry.file_name().to_str()?.to_owned();
             let path = entry.path();
+            // Another account's, kept with its log until it's switched back to.
+            if another_login(&path) {
+                return None;
+            }
             if !kept.contains(&name) {
                 let _ = std::fs::remove_file(&path);
                 return None;
@@ -1451,7 +1463,7 @@ fn current_key() -> Option<Key> {
 }
 
 /// The session the last [`load`] began.
-fn current_session() -> u64 {
+pub fn current_session() -> u64 {
     SESSION.load(std::sync::atomic::Ordering::Relaxed)
 }
 
@@ -2394,9 +2406,13 @@ mod tests {
         assert_ne!(std::fs::read(folder.join("5-0")).unwrap(), b"picture");
         assert_eq!(logged_file("5-0").as_deref(), Some(&b"picture"[..]));
         let named = std::collections::HashSet::from(["5-0".to_owned()]);
+        // Another account's file stays, whatever this one's log names.
+        let others = folder.join("8-0");
+        write_sealed_for(&others, &hash("another"), &"theirs").unwrap();
         assert_eq!(retain_logged_files(&named, u64::MAX), ["5-0"]);
         assert_eq!(logged_file("6-0"), None);
         assert!(retain_logged_files(&named, 0).is_empty());
+        assert!(others.exists());
         assert!(keep_logged_file("7-0", b"kept"));
         // Their thumbnails, made from a download or written.
         let (gif, video) = (

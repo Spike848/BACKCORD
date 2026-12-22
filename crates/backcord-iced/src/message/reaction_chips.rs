@@ -272,7 +272,7 @@ fn add_chip<'a>(
         message.item.clone(),
         at,
     ));
-    iced::widget::button(
+    let add = iced::widget::button(
         container(
             ctx.look
                 .glyph(crate::pictures::Icon::SmilePlus, 16, theme.secondary),
@@ -294,7 +294,13 @@ fn add_chip<'a>(
             },
             ..Default::default()
         }
-    })
+    });
+    tooltip(
+        add,
+        controls::tip(theme, backcord_iced_kit::i18n::tr("Add reaction")),
+        tooltip::Position::Top,
+    )
+    .gap(6)
     .into()
 }
 

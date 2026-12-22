@@ -913,7 +913,8 @@ channels; BACKCORD leaves that to Discord's refusal.
 ## Welcome Screen
 
 Welcome Screen reads `GET /guilds/{id}/welcome-screen`, and whether it's on
-from the guild's `WELCOME_SCREEN_ENABLED`; Save Changes sends `PATCH
+from the guild's `WELCOME_SCREEN_ENABLED` (Discord refuses one never set up
+with code 10069, which reads as off and empty); Save Changes sends `PATCH
 /guilds/{id}/welcome-screen` with `enabled`, `description` (up to 140)
 and `welcome_channels`, up to five, each a channel with its `description`
 (1 to 50) and a Unicode emoji's `emoji_name`, moved up and down or removed.

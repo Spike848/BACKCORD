@@ -12,6 +12,9 @@ use crate::chat::{
     SettingsSection, TemplateAction, WelcomeChannel, WelcomeScreen,
 };
 
+/// Discord's code for a server that never set a Welcome Screen up.
+const UNKNOWN_WELCOME_SCREEN: u64 = 10069;
+
 fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
 }
@@ -349,8 +352,16 @@ pub(super) async fn load(
                 .features
                 .iter()
                 .any(|f| f == "WELCOME_SCREEN_ENABLED");
+            let screen = match screen {
+                Err(error)
+                    if backcord_discord::api::code(&error) == Some(UNKNOWN_WELCOME_SCREEN) =>
+                {
+                    Value::Null
+                }
+                screen => screen?,
+            };
             Ok(ServerSettingsPage::WelcomeScreen(welcome_screen(
-                &screen?, enabled,
+                &screen, enabled,
             )))
         }
         SettingsSection::Onboarding => discord

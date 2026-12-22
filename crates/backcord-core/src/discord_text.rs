@@ -87,6 +87,7 @@ mod shop;
 mod stage;
 mod stickers;
 mod unopened;
+mod wipe_dms;
 
 pub use channels::Channels;
 pub use commands::{command, finished, live};

@@ -208,10 +208,12 @@ pub fn same_text(a: &ChatMessage, b: &ChatMessage) -> bool {
             == b.reply.as_ref().map(|reply| reply.body.as_str())
         && a.cards == b.cards
         && a.embeds.len() == b.embeds.len()
-        && a.embeds
-            .iter()
-            .zip(&b.embeds)
-            .all(|(a, b)| a.description == b.description && a.fields == b.fields)
+        && a.embeds.iter().zip(&b.embeds).all(|(a, b)| {
+            a.title == b.title
+                && a.description == b.description
+                && a.description_mentions == b.description_mentions
+                && a.fields == b.fields
+        })
 }
 
 /// A message's text laid out: a notice's words, plain text as typed, or
@@ -554,6 +556,19 @@ mod tests {
         assert!(continues(&first, &message("ann", 1_000_000 + 6 * 60)));
         assert!(!continues(&first, &message("ann", 1_000_000 + 8 * 60)));
         assert!(!continues(&first, &message("bob", 1_000_010)));
+    }
+
+    #[test]
+    fn an_embeds_new_title_lays_the_message_out_again() {
+        let titled = |title: &str| ChatMessage {
+            embeds: vec![chat::Embed {
+                title: title.into(),
+                ..chat::Embed::default()
+            }],
+            ..message("bot", 1_000_000)
+        };
+        assert!(same_text(&titled("Open"), &titled("Open")));
+        assert!(!same_text(&titled("Open"), &titled("Closed")));
     }
 
     #[test]

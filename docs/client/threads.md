@@ -13,7 +13,8 @@ account may (`Application::may_edit_forum_tags`); then its posts as cards (tags,
 wrote the first message and how it starts, the top reaction or the
 forum's own, replies, how long ago, the first picture), or in a gallery
 as 260 px tiles in rows that wrap (`post_tile`), the active ones
-first and older ones a page at a time as the list nears its end. The
+first and older ones a page at a time as the list nears its end, or by
+Show more where it is too short to scroll. The
 core sorts and filters them (`ForumView`'s `sort`, `gallery` and
 `tags`), so the cards only follow `ForumPosts`. Edit Tags
 (`tags_editor_view`) shows in the list's place, as New Post does: a row

@@ -99,7 +99,9 @@ goes straight to the dialog. The worker films the camera through the same
 capture module (`camera::Camera::open_at`), asking for the stream's
 resolution and frame rate rather than the call camera's 720p at 30, and
 copies each picture into one buffer it keeps for the next before the encoder
-takes it. Switching between a camera and a screen works as between two
+takes it. The Virtual Camera's file, Camera Image and Hide My Eyes' picture
+reach the worker in its environment as it starts, so a change shows from the
+next share; Hardening's camera switch refuses a camera shared too. Switching between a camera and a screen works as between two
 screens. `BACKCORD_CAMERA_TEST_PATTERN=1` lists a test pattern camera to share.
 
 Once Discord has started the stream, BACKCORD unpauses it with op 22, as
@@ -525,7 +527,7 @@ decoded. The ring starts at a keyframe and keeps what a clip of its length
 needs back to the keyframe before; a codec or size change starts it again.
 With no keyframe for twice the length, the worker asks for one (the
 encoder's next frame, or a PLI to the streamer), at most every half
-length. It's bounded to 384 MiB. Length 0 (clipping off) keeps nothing.
+length. It's bounded to 768 MiB. Length 0 (clipping off) keeps nothing.
 
 The length goes to workers in the `Job` (`clips`) and changes with
 `Control::ClipLength`; `voice::Command::Clip(path)` sends `Control::Clip` to
@@ -541,7 +543,7 @@ frame, silence where none came.
 Settings' Clip Resolution, Clip Frame Rate and Clip Quality reach the core
 as `clips::set_quality` (`Quality`: the most lines and frames a second, 0
 for the stream's own, and a share of its bitrate), read when a clip is
-saved. Asking nothing less than the stream gives (a resolution or frame
+saved: `Control::ClipWith` hands it to the worker just before the clip. Asking nothing less than the stream gives (a resolution or frame
 rate at or over its own, 100%), the frames go in as they came. Else the
 save thread decodes them (one thread, so each picture comes at once),
 drops frames to the rate chosen, scales them to fit the lines chosen, and
@@ -557,7 +559,8 @@ when the account allows it, its own voice (track "Speaker"): the
 microphone thread hands each 10 ms block it sends to `clips::voice`, which
 makes Opus frames of two (48 kbit/s) and keeps a clip's length of them,
 only while clipping is on, a stream is up and the setting allows; what the
-gate or push to talk keeps out is left out. The setting is Discord's
+gate or push to talk keeps out is left out. It's kept in BACKCORD's own
+process, where the microphone is, and goes to the worker with the quality. The setting is Discord's
 "Allow my voice to be recorded in Clips", the `clips` field (19) of
 `PreloadedUserSettings` with its `allow_voice_recording` (1), a
 `BoolValue` that is on unless the settings say otherwise; BACKCORD reads it
@@ -590,8 +593,6 @@ decoding anything. A crop or an overlay (text drawn by the window's font
 system, a picture file) decodes every picture from that keyframe, crops
 it around the middle, lays the overlays by their alpha, and encodes it
 again with x264 (the `encoded` path's settings: light effort, a keyframe
-every 2 s) at the part's own bitrate, so the cut is at the very frame. An
-AV1 clip can only be cut, as its units can't be handed back to a decoder
-from the file. Not done: dragging on a timeline, an image's shadow, a
+every 2 s) at the part's own bitrate, so the cut is at the very frame. Not done: dragging on a timeline, an image's shadow, a
 soundboard track (BACKCORD doesn't keep one) and overlays that start or end
 inside the clip.

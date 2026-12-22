@@ -66,12 +66,19 @@ impl Ask {
 /// the window, whose answer goes back.
 pub fn listen(port: u16, token: String) -> impl iced::futures::Stream<Item = Ask> {
     iced::stream::channel(16, async move |out| {
-        let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
-            Ok(listener) => listener,
-            Err(error) => {
-                tracing::warn!(%error, port, "the MCP server couldn't listen");
-                return;
+        // Tried until it opens: with a new token, the listener before may
+        // still hold the port as this one starts.
+        let mut told = false;
+        let listener = loop {
+            match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+                Ok(listener) => break listener,
+                Err(error) if !told => {
+                    tracing::warn!(%error, port, "the MCP server couldn't listen yet");
+                    told = true;
+                }
+                Err(_) => {}
             }
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         };
         while let Ok((stream, _)) = listener.accept().await {
             tokio::spawn(connection(stream, token.clone(), out.clone()));

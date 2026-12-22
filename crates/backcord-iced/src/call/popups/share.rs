@@ -648,19 +648,25 @@ pub(super) fn share_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &'a Share) -> Elem
             theme.raised
         };
         let hover = theme.hover;
+        let gear = button(
+            container(ctx.look.glyph(Icon::Settings, 20, theme.secondary)).center(Length::Fill),
+        )
+        .padding(0)
+        .width(40)
+        .height(40)
+        .on_press(share_message(ShareEvent::Gear(!gear_open)))
+        .style(move |_, status| button::Style {
+            background: Some(if controls::lights(status) { hover } else { lit }.into()),
+            border: crate::style::round(8),
+            ..Default::default()
+        });
         foot = foot.push(
-            button(
-                container(ctx.look.glyph(Icon::Settings, 20, theme.secondary)).center(Length::Fill),
+            iced::widget::tooltip(
+                gear,
+                controls::tip(theme, tr("Stream settings")),
+                iced::widget::tooltip::Position::Top,
             )
-            .padding(0)
-            .width(40)
-            .height(40)
-            .on_press(share_message(ShareEvent::Gear(!gear_open)))
-            .style(move |_, status| button::Style {
-                background: Some(if controls::lights(status) { hover } else { lit }.into()),
-                border: crate::style::round(8),
-                ..Default::default()
-            }),
+            .gap(6),
         );
     }
     let label = if share.switching {
@@ -839,16 +845,16 @@ fn source_card<'a>(
     let ink = if chosen { theme.text } else { theme.secondary };
     let name = row![
         ctx.look.glyph(glyph, 16, ink),
-        text(title)
+        // A long window's title is cut short rather than running over the
+        // card beside.
+        crate::elide::elide(title)
             .size(14)
             .font(if chosen {
                 SEMIBOLD
             } else {
                 crate::fonts::REGULAR
             })
-            .color(ink)
-            .wrapping(text::Wrapping::None)
-            .width(Length::Fill),
+            .color(ink),
     ]
     .spacing(8)
     .align_y(Alignment::Center);

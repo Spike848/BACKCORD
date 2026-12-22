@@ -50,6 +50,9 @@ pub enum MenuChoice {
     EditNickname,
     /// Local Nicknames: a name for them only this account sees, here.
     LocalName,
+    /// Mark User: their name held as it is and red in voice, ticked while
+    /// they're marked.
+    MarkUser,
     /// User Notes and User Flags: a note and a label for them only this
     /// account sees, here.
     LocalNote,
@@ -522,6 +525,9 @@ impl AppState {
             }
             if crate::extras::local_nicknames() {
                 choices.push(MenuChoice::LocalName);
+            }
+            if crate::extras::mark_users() {
+                choices.push(MenuChoice::MarkUser);
             }
             if crate::localedit_status::on() {
                 choices.push(MenuChoice::StatusAlerts);

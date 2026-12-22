@@ -884,6 +884,8 @@ impl Application {
             self.state.switch_voice = None;
             self.state.pending_watch = None;
             self.state.pending_camera = None;
+            // An Exit Sounds leave still waiting would end the next call.
+            self.forget_exit_leave();
         }
         if !self.state.preview {
             return vec![Effect::Backend(Command::Voice(command))];
@@ -994,7 +996,14 @@ fn refused_device(command: &voice::Command, voice: &voice::State) -> Option<&'st
     use crate::hardening::{Device, refusal};
     match command {
         voice::Command::Video(true) => refusal(Device::Camera),
-        voice::Command::GoLive(..) | voice::Command::SwitchLive => refusal(Device::Screen),
+        voice::Command::GoLive(..) | voice::Command::SwitchLive => {
+            // The worker that opens a shared camera doesn't know of this.
+            refusal(Device::Screen).or_else(|| {
+                crate::stream_worker::picked_camera()
+                    .then(|| refusal(Device::Camera))
+                    .flatten()
+            })
+        }
         voice::Command::Mute(false) if voice.muted => refusal(Device::Microphone),
         _ => None,
     }

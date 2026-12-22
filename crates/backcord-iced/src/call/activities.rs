@@ -45,7 +45,8 @@ pub struct Activities {
 
 #[derive(Clone, Debug)]
 pub enum Event {
-    Shelf(Result<Vec<Listed>, String>),
+    /// The shelf of a server (none for a DM's call), as it comes.
+    Shelf(Option<String>, Result<Vec<Listed>, String>),
     Start(String),
     Launched(Result<(), String>),
     /// Looks again for the Activity started, this many times more.
@@ -92,14 +93,18 @@ pub fn opened(app: &mut App) -> Task<Message> {
     }
     app.call.activities.shelf = None;
     app.call.activities.shelf_for = Some(guild.clone());
-    Task::perform(activity_host::shelf(guild), |shelf| {
-        call_event(Event::Shelf(shelf))
+    Task::perform(activity_host::shelf(guild.clone()), move |shelf| {
+        call_event(Event::Shelf(guild, shelf))
     })
 }
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
-        Event::Shelf(shelf) => {
+        Event::Shelf(guild, shelf) => {
+            // Another server's shelf was asked for since.
+            if app.call.activities.shelf_for.as_ref() != Some(&guild) {
+                return Task::none();
+            }
             if let Err(error) = &shelf {
                 tracing::warn!(%error, "could not list Discord's Activities");
             }
@@ -136,7 +141,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             match found(app, &application, &name, since) {
                 Some(launch) => {
                     app.call.activities.starting = None;
-                    crate::call::popups::close_popup(app);
+                    if app.call.popup == Some(crate::call::Popup::Activities) {
+                        crate::call::popups::close_popup(app);
+                    }
                     Task::batch([open(app, launch), app.sync()])
                 }
                 None if left == 0 => {
