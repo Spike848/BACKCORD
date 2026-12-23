@@ -349,9 +349,13 @@ fn styled_picture<'a>(
     opacity: f32,
 ) -> Element<'a, Message> {
     use std::{cell::RefCell, collections::HashMap};
+    /// The most bytes of names kept: at a large size on a sharp display
+    /// one takes fifty kilobytes.
+    const MOST_BYTES: usize = 8 * 1024 * 1024;
+    // With the bytes they take together.
     thread_local! {
-        static KEPT: RefCell<HashMap<String, crate::paint::NamePicture>> =
-            RefCell::new(HashMap::new());
+        static KEPT: RefCell<(HashMap<String, crate::paint::NamePicture>, usize)> =
+            RefCell::new((HashMap::new(), 0));
     }
     let version = iced::advanced::graphics::text::font_system()
         .read()
@@ -359,13 +363,15 @@ fn styled_picture<'a>(
         .version();
     let key = format!("{name}\u{0}{size}\u{0}{weight}\u{0}{version:?}\u{0}{style:?}");
     KEPT.with(|kept| {
-        let mut kept = kept.borrow_mut();
+        let (kept, bytes) = &mut *kept.borrow_mut();
         if !kept.contains_key(&key) {
             // A few hundred names at most: forget them all past that.
-            if kept.len() >= 512 {
+            if kept.len() >= 512 || *bytes >= MOST_BYTES {
                 kept.clear();
+                *bytes = 0;
             }
             let picture = crate::paint::NamePicture::new(style, name, size, weight);
+            *bytes += picture.bytes();
             kept.insert(key.clone(), picture);
         }
         let picture = &kept[&key];

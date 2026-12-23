@@ -391,6 +391,24 @@ fn a_backend_starting_again_opens_the_conversation_on_screen_again() {
     assert_eq!(opens(&app.apply(event)), 0, "once");
 }
 
+/// The window tells which rows are in view only as they change: what it
+/// said last is forgotten with the actor it was said to, or the new one
+/// never fetched their pictures.
+#[test]
+fn a_backend_starting_again_is_told_the_rows_in_view_again() {
+    let mut app = connected();
+    app.visible_messages = vec!["e:$bob".into()];
+    app.aside_visible = vec!["d:5".into()];
+    app.apply(Event::Restarting("Tries again in 2 s.".into()));
+    let lists = Event::Rooms(RoomIndex {
+        rooms: owned(&app.state.rooms),
+        servers: owned(&app.state.servers),
+    });
+    app.apply(lists);
+    assert!(app.visible_messages.is_empty());
+    assert!(app.aside_visible.is_empty());
+}
+
 /// Signed out, Discord that couldn't start yet with a kept login says so
 /// and when it tries again, and the sign-in stays usable meanwhile.
 #[test]

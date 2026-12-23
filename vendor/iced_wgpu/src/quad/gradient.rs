@@ -1,4 +1,5 @@
 use crate::Buffer;
+use crate::buffer::Kept;
 use crate::graphics::gradient;
 use crate::quad::{self, Quad};
 
@@ -26,6 +27,8 @@ unsafe impl Zeroable for Gradient {}
 pub struct Layer {
     instances: Buffer<Gradient>,
     instance_count: usize,
+    /// BACKCORD port: what `instances` holds.
+    kept: Kept,
 }
 
 impl Layer {
@@ -33,13 +36,14 @@ impl Layer {
         let instances = Buffer::new(
             device,
             "iced_wgpu.quad.gradient.buffer",
-            quad::INITIAL_INSTANCES,
+            quad::INITIAL_GRADIENTS,
             wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         );
 
         Self {
             instances,
             instance_count: 0,
+            kept: Kept::default(),
         }
     }
 
@@ -50,6 +54,14 @@ impl Layer {
         belt: &mut crate::belt::StagingBelt,
         instances: &[Gradient],
     ) {
+        // BACKCORD port: nothing of this layer moved.
+        if !self
+            .kept
+            .changed(&[bytemuck::cast_slice(instances)], crate::errors::count())
+        {
+            return;
+        }
+
         let _ = self.instances.resize(device, instances.len());
         let _ = self.instances.write(device, encoder, belt, 0, instances);
 

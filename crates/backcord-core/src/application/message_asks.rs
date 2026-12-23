@@ -254,7 +254,7 @@ impl Application {
     }
 
     /// Unpins `item` from the pins on screen, which stop listing it at
-    /// once; a refusal comes back as the room's error.
+    /// once; a refusal comes back as the room's error, and lists it again.
     fn unpin(&mut self, item: String) -> Vec<Effect> {
         if !self.unpins(&item) {
             return vec![];
@@ -262,10 +262,7 @@ impl Application {
         let Some(pins) = self.state.pins.as_mut() else {
             return vec![];
         };
-        if let Some(Ok(pinned)) = pins.messages.as_mut() {
-            pinned.retain(|message| message.item != item);
-        }
-        pins.unpinned.push(item.clone());
+        pins.take_off(&item);
         let room = pins.room.clone();
         if self.state.preview {
             self.update_sample(&room, &item, |message| message.pinned = false);

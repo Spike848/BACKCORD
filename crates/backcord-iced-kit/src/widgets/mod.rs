@@ -158,6 +158,12 @@ pub trait Hooks<M> {
         Vector::ZERO
     }
 
+    /// How much further, under a pixel, the child is drawn this frame alone:
+    /// what puts a scrolled list on the screen's pixels.
+    fn nudge(&self, _at: At) -> Vector {
+        Vector::ZERO
+    }
+
     /// An event; `child.update` hands it on, when the hook wants it to.
     fn update(
         &mut self,
@@ -263,6 +269,27 @@ impl<M> Inner<'_, '_, M> {
         {
             *cursor = *cursor + self.shift;
         }
+    }
+
+    /// Hands the redraw on to the child, as if it came at `now`.
+    pub fn redraw(&mut self, now: std::time::Instant, shell: &mut Shell<'_, M>) {
+        let event = iced::Event::Window(iced::window::Event::RedrawRequested(now));
+        self.send(&event, self.cursor, shell);
+    }
+
+    /// Sends the child another `event`, as if the pointer were at `cursor`:
+    /// what a key stands for.
+    pub fn send(&mut self, event: &iced::Event, cursor: mouse::Cursor, shell: &mut Shell<'_, M>) {
+        self.child.as_widget_mut().update(
+            self.tree,
+            event,
+            self.layout,
+            cursor,
+            self.renderer,
+            self.clipboard,
+            shell,
+            &self.viewport,
+        );
     }
 
     /// Runs `operation` over the child.
@@ -454,7 +481,7 @@ impl<H: Hooks<M>, M> Widget<M, Theme, Renderer> for Wrap<'_, H, M> {
         viewport: &Rectangle,
     ) {
         use iced::advanced::Renderer as _;
-        let shift = self.hooks.shift();
+        let shift = self.hooks.shift() + self.hooks.nudge(Self::at(layout, cursor, viewport));
         let child_layout = Self::child_layout(layout);
         let mut child = |renderer: &mut Renderer| {
             let draw = |renderer: &mut Renderer| {

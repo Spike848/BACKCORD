@@ -836,6 +836,7 @@ fn field_event(app: &mut App, which: Writing, event: field::Event) -> Task<Messa
         field::Event::Step(step) => {
             let count = crate::suggest::suggestion_count(app);
             app.composer.suggest.step(step, count);
+            crate::app::focus::tell_lit(|| crate::suggest::lit_words(app));
             if which == Writing::Draft && crate::commands::command_list(app.ctx()).is_some() {
                 let lit = app.composer.suggest.lit(count);
                 return crate::commands::keep_lit_in_view(app, lit, count);
@@ -1616,8 +1617,9 @@ pub fn composer_button(
         .padding(0)
         .width(32)
         .height(32)
-        .on_press_maybe(message)
+        .on_press_maybe(message.clone())
         .style(lit_style(None, ctx.look.theme.wash(0.1), 6.0));
+    let face = crate::widgets::press::key_button(label, ctx.look.theme.accent, 6.0, message, face);
     tooltip(
         face,
         controls::tip(ctx.look.theme, label),

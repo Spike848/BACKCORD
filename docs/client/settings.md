@@ -192,7 +192,7 @@ out of its history (`copy_secret`).
   and its strength, and echo reduction, the last two applying in studio
   mode too; under the mic test either the gate's sensitivity
   over the microphone's level as the gate hears it (read as it's drawn,
-  twenty times a second, only while it shows) or push to talk's keybind and release delay;
+  with every frame of the screen, only while it shows) or push to talk's keybind and release delay;
   the input profile over them (Voice Isolation, Studio, Custom); in Discord
   calls [attenuation](../voice.md#attenuation); under Refresh devices, Reset
   Voice Settings, which asks, then puts the page back as it started, but for
@@ -454,7 +454,9 @@ out of its history (`copy_secret`).
 - Security (`pages/security.rs`): a proxy and encrypted DNS for every
   connection (`backcord-discord/src/net.rs`), which take effect on the next
   start. Every HTTP client is made through `net::configure` or
-  `net::https_client`, which a test there checks. A SOCKS5 proxy looks the
+  `net::https_client`, which a test there checks. The saved account is read
+  while the window still reads these settings, so its client waits until
+  they are in place (`net::hold`, released in `App::new`). A SOCKS5 proxy looks the
   hosts' names up itself; when the encrypted DNS fails, the lookup fails
   rather than asking the system's. A proxy, or VLESS
   Tunnel (`mq11_vless.rs`: Xray's SOCKS5 port on 127.0.0.1, a free one
@@ -1217,9 +1219,10 @@ the `Mr3` layer, over Settings.
   under the whole window, through iced's shader widget: Silk Waves, Aurora,
   Bokeh, Plasma or Starfield, tinted by the theme's accent over its chat
   ground. The grounds become see-through by Show Through (40% unless set),
-  and a custom background picture wins over it. Each frame asks for the
-  next at the frames a second set (30); a frame later than the time limit
-  (8 ms) counts, and twelve in a row step the pack down: less detail, then
+  and a custom background picture wins over it. It's
+  drawn at each of the screen's frames, or as many a second as set, on
+  their own beat (`Pace`); a frame later than the time limit
+  (8 ms, past the screen's frame it had to wait for) counts, and twelve in a row step the pack down: less detail, then
   half the frames, then still until the next start (600 frames in time
   step it back up, but not from still). It's frame pacing measured on the
   CPU, not the GPU's own timer. With software rendering the shader widget

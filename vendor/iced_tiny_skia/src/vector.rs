@@ -38,7 +38,8 @@ impl Pipeline {
         opacity: f32,
         pixels: &mut tiny_skia::PixmapMut<'_>,
         transform: Transform,
-        clip_mask: Option<&tiny_skia::Mask>,
+        // BACKCORD port (patch 32): from the frame to the part of it drawn on.
+        shift: Transform,
     ) {
         if let Some(image) = self.cache.borrow_mut().draw(
             handle,
@@ -56,8 +57,8 @@ impl Pipeline {
                     opacity,
                     ..tiny_skia::PixmapPaint::default()
                 },
-                Transform::default(),
-                clip_mask,
+                shift,
+                None,
             );
         }
     }

@@ -501,7 +501,7 @@ pub fn call_layers(app: &App) -> Vec<Element<'_, Message>> {
 
 /// A round ring of `color`, `width` px, under its child, its opacity
 /// pulsing between 0.05 and 0.85 once a second (`0.45 + 0.4 × sin`), drawn
-/// anew every [`PULSE_FRAME`] while it shows: a call ringing. It stands
+/// anew in each of the screen's frames while it shows: a call ringing. It stands
 /// still at its brightest while moving pictures do.
 pub struct Pulse {
     color: Color,
@@ -527,17 +527,23 @@ impl Pulse {
     }
 }
 
-/// How often the ring is drawn anew: a fade over a second needs no more
-/// than 30 frames a second, whatever the screen's rate.
-const PULSE_FRAME: Duration = Duration::from_millis(33);
 /// The ring's opacity while it stands still: its pulse's brightest.
 const STILL: f32 = 0.85;
 
-/// When it began, and the time of the frame being drawn.
+/// The time of the frame being drawn, while it pulses.
 #[derive(Default)]
 pub struct PulseState {
-    began: Option<std::time::Instant>,
     now: Option<std::time::Instant>,
+}
+
+impl PulseState {
+    /// How far into its second's pulse it is: by the window's one clock, so
+    /// a ring made again as the view around it changes goes on.
+    fn pulsed(&self) -> Duration {
+        self.now.map_or(Duration::ZERO, |now| {
+            Duration::from_nanos(crate::video::loop_time(now).subsec_nanos().into())
+        })
+    }
 }
 
 /// The ring's opacity `elapsed` into its pulse.
@@ -560,9 +566,8 @@ impl Hooks<Message> for Pulse {
         if !self.plays {
             *state = PulseState::default();
         } else if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
-            state.began.get_or_insert(*now);
             state.now = Some(*now);
-            shell.request_redraw_at(*now + backcord_iced_kit::widgets::paced(PULSE_FRAME));
+            shell.request_redraw_at(crate::video::next_frame(*now));
         }
         child.update(shell);
     }
@@ -575,10 +580,10 @@ impl Hooks<Message> for Pulse {
         child: &mut dyn FnMut(&mut Renderer),
     ) {
         use iced::advanced::Renderer as _;
-        let opacity = match (state.began, state.now) {
-            _ if !self.plays => STILL,
-            (Some(began), Some(now)) => pulse_opacity(now.duration_since(began)),
-            _ => pulse_opacity(Duration::ZERO),
+        let opacity = if self.plays {
+            pulse_opacity(state.pulsed())
+        } else {
+            STILL
         };
         let bounds = at.bounds;
         renderer.fill_quad(

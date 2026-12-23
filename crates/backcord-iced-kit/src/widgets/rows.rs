@@ -14,7 +14,10 @@ use iced::{
     },
 };
 
-use super::Renderer;
+use super::{
+    Renderer,
+    motion::{next_frame, redraw},
+};
 
 /// The rows of a list built near its viewport, each at its own place in the
 /// list's full height (so no spacers), with their widget state kept by key.
@@ -349,11 +352,11 @@ impl<M> Widget<M, Theme, Renderer> for Rows<'_, M> {
         }
         // Rows gliding ask for frames until they're there, and no more.
         if let Some(since) = self.since
-            && let iced::Event::Window(iced::window::Event::RedrawRequested(now)) = event
+            && let Some(now) = redraw(event)
         {
-            tree.state.downcast_mut::<RowsState>().now = Some(*now);
+            tree.state.downcast_mut::<RowsState>().now = Some(now);
             if now.saturating_duration_since(since) < GLIDE {
-                shell.request_redraw();
+                next_frame(shell, event);
             }
         }
         // The last drawn first, as iced's stack does: a row's hover bar

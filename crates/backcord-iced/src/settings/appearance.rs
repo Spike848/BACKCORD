@@ -2505,7 +2505,7 @@ impl<'a> Page<'a> {
                 super::pages::Pref::FlamingButtons(!on),
             ))),
         )
-        .description(backcord_iced_kit::i18n::tr("The buttons of the call and of your account, at the bottom left, burn in pixel-art flames, taller under the pointer, and Backy, our mascot, burns beside the call's noise suppression. They hold still while animations don't play or BACKCORD isn't in front."))
+        .description(backcord_iced_kit::i18n::tr("The buttons of the call and of your account, at the bottom left, burn in pixel-art flames, taller under the pointer, and Backy, our mascot, burns beside the call's noise suppression. They hold still while animations don't play or BACKCORD is minimized."))
         .view(self.cx.look)
     }
 

@@ -18,9 +18,14 @@
 //! and a channel switch always. What a popup leaves as it closes is
 //! [`super::ghost`]'s; the soundboard's panel ([`Kind::Panel`]) and a
 //! dialog's steps ([`slide`]) move only with Phoenix's.
+//!
+//! All of them, and the wrappers beside this one, read one clock
+//! ([`frame_time`], [`draw_time`], [`moment`]), never `Instant::now()`: it
+//! steps evenly from frame to frame and doesn't leap after a long one.
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
@@ -38,6 +43,212 @@ use super::{At, Hooks, Inner, Renderer, Stateless, Wrap};
 pub const DURATION: Duration = Duration::from_millis(100);
 /// How large a card opens from, BACKCORD's own.
 pub const FROM: f32 = 0.8;
+
+/// The longest a movement's first frame counts, and any later one: past
+/// that the frame was held up (a card's words laid out, a view built), and
+/// the movement goes on from where it was drawn instead of leaping.
+const FIRST_FRAME: Duration = Duration::from_millis(17);
+const LONG_FRAME: Duration = Duration::from_millis(50);
+/// The most the frames' time falls behind the clock's, and the longest
+/// between two frames that are still one movement: hidden for longer, what
+/// moved is just there.
+const MOST_BEHIND: Duration = Duration::from_millis(400);
+const PAUSED: Duration = Duration::from_secs(1);
+/// A redraw heard of later than this after its own time is a test's.
+const FRESH: Duration = Duration::from_millis(250);
+
+/// The time the window's animations go by: one for all that's drawn in a
+/// frame, a frame's length on from the last. A redraw is told when it was
+/// handled, not when it shows, so its times come a few ms early or late,
+/// and after a long frame all at once; here what's early or late is evened
+/// out, and what a frame was held up by is left out and made up for a
+/// little in each that follows.
+#[derive(Debug)]
+struct FrameClock {
+    /// The last redraw's own time, and the clock's as it was heard of.
+    told: Option<(Instant, Instant)>,
+    /// The time drawn at then.
+    now: Option<Instant>,
+    /// How far that's behind the clock's.
+    behind: Duration,
+    /// How far apart the frames are; none as a movement starts.
+    apart: Duration,
+    /// How many have come evenly since the pace last changed: the first few
+    /// tell it, those after hardly move it.
+    even: u16,
+    /// Something moving asked for the next frame.
+    asked: bool,
+}
+
+impl FrameClock {
+    const fn new() -> Self {
+        Self {
+            told: None,
+            now: None,
+            behind: Duration::ZERO,
+            apart: Duration::ZERO,
+            even: 0,
+            asked: false,
+        }
+    }
+
+    /// The time to draw at for the redraw of `at`, heard of at `heard`: the
+    /// same however many ask.
+    fn frame(&mut self, at: Instant, heard: Instant) -> Instant {
+        let (Some((last, last_heard)), Some(before)) = (self.told, self.now) else {
+            return self.restart(at, heard);
+        };
+        if last == at {
+            return before;
+        }
+        let asked = std::mem::take(&mut self.asked);
+        let gone = at.checked_duration_since(last);
+        let Some(gone) = gone.filter(|gone| asked && *gone < PAUSED) else {
+            // At rest since, or a time before the last.
+            return self.restart(at, heard);
+        };
+        self.told = Some((at, heard));
+        let most = (self.apart * 2).clamp(FIRST_FRAME, LONG_FRAME);
+        // Only what really passed holds a frame up, not a test's own times.
+        let held = gone
+            .min(heard.saturating_duration_since(last_heard))
+            .saturating_sub(most);
+        self.behind = if held.is_zero() {
+            self.behind.saturating_sub(gone / 10)
+        } else {
+            (self.behind + held).min(MOST_BEHIND)
+        };
+        let due = at.checked_sub(self.behind).unwrap_or(at);
+        let next = before + self.apart;
+        // How far off the even step it is: evened out within half a frame,
+        // taken as it is past that, a frame missed or a new pace.
+        let (off, late) = match due.checked_duration_since(next) {
+            Some(off) => (off, true),
+            None => (next.saturating_duration_since(due), false),
+        };
+        let now = if off < self.apart / 2 {
+            // As a line is fitted to the frames so far, then to the last few.
+            self.even = self.even.saturating_add(1);
+            let count = f32::from(self.even);
+            let part = (count + 1.0) * (count + 2.0);
+            let step = off.mul_f32((2.0 * (2.0 * count + 1.0) / part).clamp(0.2, 1.0));
+            let pace = off.mul_f32((6.0 / part).clamp(0.02, 0.5));
+            if late {
+                self.apart += pace;
+                next + step
+            } else {
+                self.apart = self.apart.saturating_sub(pace);
+                next.checked_sub(step).unwrap_or(next)
+            }
+        } else {
+            self.even = 0;
+            self.apart = gone.min(LONG_FRAME);
+            due.max(before)
+        };
+        self.now = Some(now);
+        now
+    }
+
+    fn restart(&mut self, at: Instant, heard: Instant) -> Instant {
+        *self = Self {
+            told: Some((at, heard)),
+            now: Some(at),
+            ..Self::new()
+        };
+        at
+    }
+
+    /// The time at `real`, between two frames.
+    fn moment(&self, real: Instant) -> Instant {
+        real.checked_sub(self.behind).unwrap_or(real)
+    }
+
+    /// The time what's drawn at `real` shows: its frame's, unless none was
+    /// told of just now.
+    fn drawn(&self, real: Instant) -> Instant {
+        match (self.told, self.now) {
+            (Some((at, heard)), Some(now))
+                if heard.saturating_duration_since(at) < FRESH
+                    && real.saturating_duration_since(heard) < PAUSED =>
+            {
+                now
+            }
+            _ => self.moment(real),
+        }
+    }
+}
+
+thread_local! {
+    /// One for each thread, as the window updates and draws on one.
+    static CLOCK: RefCell<FrameClock> = const { RefCell::new(FrameClock::new()) };
+}
+
+/// The time to draw at for a redraw told of as `at` ([`FrameClock`]).
+pub fn frame_time(at: Instant) -> Instant {
+    CLOCK.with_borrow_mut(|clock| clock.frame(at, Instant::now()))
+}
+
+/// Now, for what starts moving between two frames: on the same clock as
+/// [`frame_time`] and [`draw_time`].
+pub fn moment() -> Instant {
+    CLOCK.with_borrow(|clock| clock.moment(Instant::now()))
+}
+
+/// The time of the frame being drawn: the same for all that's in it,
+/// however long drawing it takes.
+pub fn draw_time() -> Instant {
+    CLOCK.with_borrow(|clock| clock.drawn(Instant::now()))
+}
+
+/// The time of the frame `event` announces, if it does.
+pub(super) fn redraw(event: &iced::Event) -> Option<Instant> {
+    match event {
+        iced::Event::Window(window::Event::RedrawRequested(now)) => Some(frame_time(*now)),
+        _ => None,
+    }
+}
+
+/// Asks for the next frame, for what moves: asked at a frame, the time to
+/// the next one is the movement's, not a rest.
+pub(super) fn next_frame<M>(shell: &mut Shell<'_, M>, event: &iced::Event) {
+    if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
+        CLOCK.with_borrow_mut(|clock| clock.asked = true);
+        let period = SCREEN_PERIOD.load(Ordering::Relaxed);
+        // The CPU's frames don't wait for the screen: asked for at once,
+        // they'd come as fast as they can be drawn, and unevenly.
+        if period > 0 && !crate::renderer::gpu() {
+            shell.request_redraw_at(on_beat(began(), *now, Duration::from_nanos(period)));
+            return;
+        }
+    }
+    shell.request_redraw();
+}
+
+/// How long the screen shows a frame, in ns; 0 until the window says.
+static SCREEN_PERIOD: AtomicU64 = AtomicU64::new(0);
+
+/// Says how long the screen shows a frame, for the CPU renderer's frames.
+pub fn set_screen_period(period: Duration) {
+    let nanos = u64::try_from(period.as_nanos()).unwrap_or(0);
+    SCREEN_PERIOD.store(nanos, Ordering::Relaxed);
+}
+
+/// When the window's one beat began, which all that moves without end goes
+/// by.
+pub fn began() -> Instant {
+    static BEGAN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    *BEGAN.get_or_init(Instant::now)
+}
+
+/// The next beat after `now` of a clock that beats every `period` from
+/// `began`. Drawn a little before a beat, a frame was that beat's; one that
+/// came late moves none of the beats after it.
+pub fn on_beat(began: Instant, now: Instant, period: Duration) -> Instant {
+    let period = period.as_nanos().max(1);
+    let since = now.saturating_duration_since(began).as_nanos();
+    let beat = (since + period / 4) / period + 1;
+    began + Duration::from_nanos((beat * period) as u64)
+}
 
 /// Which of the window's animations: each moves as [`Kind::timing`] says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -377,8 +588,8 @@ impl<M: Clone> Hooks<M> for Motion<'_, M> {
         shell: &mut Shell<'_, M>,
         child: &mut Inner<'_, '_, M>,
     ) {
-        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
-            let start = *self.start.get().get_or_insert(*now);
+        if let Some(now) = redraw(event) {
+            let start = *self.start.get().get_or_insert(now);
             self.start.set(Some(start));
             let length = if self.closed.is_some() {
                 self.timing.close
@@ -386,7 +597,7 @@ impl<M: Clone> Hooks<M> for Motion<'_, M> {
                 self.timing.open
             };
             if now.saturating_duration_since(start) < length {
-                shell.request_redraw();
+                next_frame(shell, event);
             } else if let Some(closed) = &self.closed {
                 shell.publish(closed.clone());
             }
@@ -418,7 +629,7 @@ impl<M: Clone> Hooks<M> for Motion<'_, M> {
         child: &mut dyn FnMut(&mut Renderer),
     ) {
         // The dim is never slower than the card, so it's gone with it.
-        let drawn = self.drawn(Instant::now());
+        let drawn = self.drawn(draw_time());
         if drawn.card <= 0.0 {
             return;
         }
@@ -630,23 +841,23 @@ impl<M> Hooks<M> for Ground {
         shell: &mut Shell<'_, M>,
         child: &mut Inner<'_, '_, M>,
     ) {
-        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
+        if let Some(now) = redraw(event) {
             match state.to {
                 None => {
                     state.from = Some(self.color);
                     state.to = Some(self.color);
                 }
                 Some(to) if to != self.color => {
-                    state.from = Some(state.color(*now, self.color));
+                    state.from = Some(state.color(now, self.color));
                     state.to = Some(self.color);
-                    state.since = Some(*now);
+                    state.since = Some(now);
                 }
                 Some(_) => {}
             }
             if let (Some(since), Some(from), Some(to)) = (state.since, state.from, state.to) {
                 let length = state.length(lightness(to) >= lightness(from));
                 if now.saturating_duration_since(since) < length {
-                    shell.request_redraw();
+                    next_frame(shell, event);
                 } else {
                     state.since = None;
                 }
@@ -668,7 +879,7 @@ impl<M> Hooks<M> for Ground {
                 border: iced::Border::default().rounded(self.radius),
                 ..Default::default()
             },
-            state.color(Instant::now(), self.color),
+            state.color(draw_time(), self.color),
         );
         child(renderer);
     }
@@ -727,11 +938,11 @@ impl<M> Hooks<M> for Slide {
         shell: &mut Shell<'_, M>,
         child: &mut Inner<'_, '_, M>,
     ) {
-        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
-            state.take(self.step, *now);
+        if let Some(now) = redraw(event) {
+            state.take(self.step, now);
             if let Some(since) = state.since {
                 if now.saturating_duration_since(since) < Kind::Step.timing().open {
-                    shell.request_redraw();
+                    next_frame(shell, event);
                 } else {
                     state.since = None;
                 }
@@ -747,7 +958,7 @@ impl<M> Hooks<M> for Slide {
         at: At,
         child: &mut dyn FnMut(&mut Renderer),
     ) {
-        let shown = state.shown(Instant::now());
+        let shown = state.shown(draw_time());
         if shown >= 1.0 {
             child(renderer);
             return;
@@ -866,10 +1077,10 @@ impl<M> Hooks<M> for Coming {
         shell: &mut Shell<'_, M>,
         child: &mut Inner<'_, '_, M>,
     ) {
-        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
-            && self.take(state, *now)
+        if let Some(now) = redraw(event)
+            && self.take(state, now)
         {
-            shell.request_redraw();
+            next_frame(shell, event);
         }
         child.update(shell);
     }
@@ -886,7 +1097,7 @@ impl<M> Hooks<M> for Coming {
             return;
         };
         let timing = self.timing();
-        let shown = shown(since, Instant::now(), timing.open);
+        let shown = shown(since, draw_time(), timing.open);
         let transformation = match self.how {
             Come::Grow(from) => {
                 let scale = timing.from + (1.0 - timing.from) * shown;
@@ -966,10 +1177,10 @@ impl<M> Hooks<M> for Arrive {
         shell: &mut Shell<'_, M>,
         child: &mut Inner<'_, '_, M>,
     ) {
-        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
-            && self.moves(*now)
+        if let Some(now) = redraw(event)
+            && self.moves(now)
         {
-            shell.request_redraw();
+            next_frame(shell, event);
         }
         if self.left.is_none() {
             child.update(shell);
@@ -983,7 +1194,7 @@ impl<M> Hooks<M> for Arrive {
         _at: At,
         child: &mut dyn FnMut(&mut Renderer),
     ) {
-        let away = self.away(Instant::now());
+        let away = self.away(draw_time());
         if away <= 0.0 {
             child(renderer);
             return;
@@ -1076,14 +1287,14 @@ impl<M> Hooks<M> for Lit {
         let now = match event {
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 state.held = over;
-                Instant::now()
+                moment()
             }
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 state.held = false;
-                Instant::now()
+                moment()
             }
-            iced::Event::Window(window::Event::RedrawRequested(now)) => *now,
-            _ => Instant::now(),
+            iced::Event::Window(window::Event::RedrawRequested(now)) => frame_time(*now),
+            _ => moment(),
         };
         let face = match (over, state.held) {
             (true, true) => 2,
@@ -1094,11 +1305,11 @@ impl<M> Hooks<M> for Lit {
             let from = self.color(state, now);
             state.face = face;
             state.fading = (!fade_time(face).is_zero()).then_some((from, now));
-            shell.request_redraw();
+            next_frame(shell, event);
         }
         if let Some((_, since)) = state.fading {
             if now.saturating_duration_since(since) < fade_time(state.face) {
-                shell.request_redraw();
+                next_frame(shell, event);
             } else {
                 state.fading = None;
             }
@@ -1113,7 +1324,7 @@ impl<M> Hooks<M> for Lit {
         at: At,
         child: &mut dyn FnMut(&mut Renderer),
     ) {
-        let color = self.color(state, Instant::now());
+        let color = self.color(state, draw_time());
         if color.a > 0.0 {
             renderer.fill_quad(
                 renderer::Quad {
@@ -1239,17 +1450,18 @@ impl<M> Hooks<M> for Toggle {
     ) {
         match event {
             iced::Event::Window(window::Event::RedrawRequested(now)) => {
-                state.take(self.key, self.on, *now);
+                let now = frame_time(*now);
+                state.take(self.key, self.on, now);
                 if let Some(since) = state.since {
                     if now.saturating_duration_since(since) < Kind::Switch.timing().open {
-                        shell.request_redraw();
+                        next_frame(shell, event);
                     } else {
                         state.since = None;
                     }
                 }
                 if let Some((_, since)) = state.squeeze {
                     if now.saturating_duration_since(since) < Kind::Switch.timing().open {
-                        shell.request_redraw();
+                        next_frame(shell, event);
                     } else {
                         state.squeeze = None;
                     }
@@ -1258,12 +1470,12 @@ impl<M> Hooks<M> for Toggle {
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
                 if self.enabled && at.cursor.is_over(at.child) =>
             {
-                state.hold(true, Instant::now());
-                shell.request_redraw();
+                state.hold(true, moment());
+                next_frame(shell, event);
             }
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.held => {
-                state.hold(false, Instant::now());
-                shell.request_redraw();
+                state.hold(false, moment());
+                next_frame(shell, event);
             }
             _ => {}
         }
@@ -1283,7 +1495,7 @@ impl<M> Hooks<M> for Toggle {
             Some((key, on)) if key == self.key => on,
             _ => self.on,
         };
-        let now = Instant::now();
+        let now = draw_time();
         let along = state.along(on, now);
         let lit = usize::from(at.cursor.is_over(at.child));
         let [off, over] = self.tracks;
@@ -1413,15 +1625,15 @@ impl<M> Hooks<M> for Tick {
         shell: &mut Shell<'_, M>,
         child: &mut Inner<'_, '_, M>,
     ) {
-        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
+        if let Some(now) = redraw(event) {
             let pressed = state
                 .pressed
                 .is_some_and(|at| now.saturating_duration_since(at) < TICKED_BY);
-            if state.swing.take(self.ticked, pressed, *now) {
-                shell.request_redraw();
+            if state.swing.take(self.ticked, pressed, now) {
+                next_frame(shell, event);
             }
         } else if chooses(event) {
-            state.pressed = Some(Instant::now());
+            state.pressed = Some(moment());
         }
         child.update(shell);
     }
@@ -1433,7 +1645,7 @@ impl<M> Hooks<M> for Tick {
         at: At,
         child: &mut dyn FnMut(&mut Renderer),
     ) {
-        let along = state.swing.along(self.ticked, Instant::now());
+        let along = state.swing.along(self.ticked, draw_time());
         let part = |color: Color, part: f32| Color {
             a: color.a * part,
             ..color
@@ -1486,10 +1698,10 @@ impl<M> Hooks<M> for Underline {
         shell: &mut Shell<'_, M>,
         child: &mut Inner<'_, '_, M>,
     ) {
-        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
-            && state.take(self.chosen, true, *now)
+        if let Some(now) = redraw(event)
+            && state.take(self.chosen, true, now)
         {
-            shell.request_redraw();
+            next_frame(shell, event);
         }
         child.update(shell);
     }
@@ -1501,7 +1713,7 @@ impl<M> Hooks<M> for Underline {
         at: At,
         child: &mut dyn FnMut(&mut Renderer),
     ) {
-        let along = state.along(self.chosen, Instant::now());
+        let along = state.along(self.chosen, draw_time());
         if along > 0.0 {
             let width = at.child.width * along;
             renderer.fill_quad(
@@ -1577,12 +1789,12 @@ impl<M> Hooks<M> for Follow<'_> {
         shell: &mut Shell<'_, M>,
         child: &mut Inner<'_, '_, M>,
     ) {
-        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
+        if let Some(now) = redraw(event) {
             let foot = at.viewport.y + at.viewport.height - at.bounds.y;
-            let placed = self.placed.get().take(foot, *now);
+            let placed = self.placed.get().take(foot, now);
             self.placed.set(placed);
             if placed.from.is_some() {
-                shell.request_redraw();
+                next_frame(shell, event);
             }
         }
         child.update(shell);
@@ -1595,7 +1807,7 @@ impl<M> Hooks<M> for Follow<'_> {
         _at: At,
         child: &mut dyn FnMut(&mut Renderer),
     ) {
-        let off = self.placed.get().off(Instant::now());
+        let off = self.placed.get().off(draw_time());
         if off == 0.0 {
             child(renderer);
             return;
@@ -1677,11 +1889,11 @@ impl<M> Hooks<M> for Thumb<'_> {
         shell: &mut Shell<'_, M>,
         child: &mut Inner<'_, '_, M>,
     ) {
-        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
+        if let Some(now) = redraw(event) {
             let to = (self.place)(at.child.size());
             match state.shows {
                 Some((key, was)) if key == self.key && was != self.chosen => {
-                    state.sliding = Some((state.at(state.to, *now), *now));
+                    state.sliding = Some((state.at(state.to, now), now));
                 }
                 Some((key, _)) if key == self.key => {}
                 _ => state.sliding = None,
@@ -1690,7 +1902,7 @@ impl<M> Hooks<M> for Thumb<'_> {
             state.to = to;
             if let Some((_, since)) = state.sliding {
                 if now.saturating_duration_since(since) < Kind::Switch.timing().open {
-                    shell.request_redraw();
+                    next_frame(shell, event);
                 } else {
                     state.sliding = None;
                 }
@@ -1706,7 +1918,7 @@ impl<M> Hooks<M> for Thumb<'_> {
         at: At,
         child: &mut dyn FnMut(&mut Renderer),
     ) {
-        let place = state.at((self.place)(at.child.size()), Instant::now());
+        let place = state.at((self.place)(at.child.size()), draw_time());
         renderer.fill_quad(
             renderer::Quad {
                 bounds: Rectangle {
@@ -1785,18 +1997,18 @@ impl<M> Hooks<M> for Play {
         child: &mut Inner<'_, '_, M>,
     ) {
         let now = match event {
-            iced::Event::Window(window::Event::RedrawRequested(now)) => *now,
-            _ => Instant::now(),
+            iced::Event::Window(window::Event::RedrawRequested(now)) => frame_time(*now),
+            _ => moment(),
         };
         let over = at.cursor.is_over(at.child.expand(PLAY_REACH));
         if over && !state.over && phoenix() && !reduce_motion() {
             state.since = Some(now);
-            shell.request_redraw();
+            next_frame(shell, event);
         }
         state.over = over;
         if let Some(since) = state.since {
             if now.saturating_duration_since(since) < self.length {
-                shell.request_redraw();
+                next_frame(shell, event);
             } else {
                 state.since = None;
             }
@@ -1811,7 +2023,7 @@ impl<M> Hooks<M> for Play {
         at: At,
         child: &mut dyn FnMut(&mut Renderer),
     ) {
-        match self.frame(state.since, Instant::now()) {
+        match self.frame(state.since, draw_time()) {
             Some(frame) => {
                 let bounds = at.child;
                 let side = self.side;
@@ -1831,6 +2043,84 @@ impl<M> Hooks<M> for Play {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Frames `gaps` µs apart, each asked for by something moving: how far
+    /// the time drawn at goes on for each.
+    fn steps(clock: &mut FrameClock, start: Instant, gaps: &[u64]) -> Vec<f32> {
+        let mut at = start;
+        let mut last = clock.frame(at, at);
+        gaps.iter()
+            .map(|gap| {
+                clock.asked = true;
+                at += Duration::from_micros(*gap);
+                let now = clock.frame(at, at);
+                assert_eq!(clock.frame(at, at), now, "one time for a frame");
+                assert_eq!(clock.drawn(at + Duration::from_millis(30)), now);
+                let step = now.duration_since(last).as_secs_f32() * 1000.0;
+                last = now;
+                step
+            })
+            .collect()
+    }
+
+    #[test]
+    fn frames_told_of_early_and_late_are_drawn_evenly() {
+        // 144 Hz, each told of up to 1.5 ms early or late.
+        let late = [0_u64, 1500, 200, 1400, 0, 900, 1500, 100];
+        let gaps: Vec<u64> = (1..200)
+            .map(|frame| 6944 + late[frame % 8] - late[(frame - 1) % 8])
+            .collect();
+        let steps = steps(&mut FrameClock::new(), Instant::now(), &gaps);
+        for step in &steps[50..] {
+            assert!((step - 6.944).abs() < 0.5, "{step}");
+        }
+        let gone: f32 = steps.iter().sum();
+        let real = gaps.iter().sum::<u64>() as f32 / 1000.0;
+        assert!(
+            (gone - real).abs() < 3.5,
+            "and keeps time: {gone} of {real}"
+        );
+    }
+
+    #[test]
+    fn a_long_first_frame_skips_none_of_the_movement() {
+        let mut clock = FrameClock::new();
+        let start = Instant::now();
+        let mut gaps = vec![90_000];
+        gaps.extend([6944; 200]);
+        let steps = steps(&mut clock, start, &gaps);
+        assert!(steps[0] < 17.1, "{}", steps[0]);
+        for step in &steps[1..] {
+            assert!((6.0..8.5).contains(step), "never still nor a leap: {step}");
+        }
+        assert_eq!(clock.behind, Duration::ZERO, "made up for by and by");
+    }
+
+    #[test]
+    fn slow_frames_that_go_on_keep_the_movements_length() {
+        let steps = steps(&mut FrameClock::new(), Instant::now(), &[40_000; 10]);
+        for step in &steps[1..] {
+            assert!(*step > 39.0, "{step}");
+        }
+    }
+
+    #[test]
+    fn a_rest_or_a_hidden_window_leaves_the_clock_at_the_real_time() {
+        let mut clock = FrameClock::new();
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        clock.frame(start, start);
+        clock.asked = true;
+        let held = start + ms(200);
+        assert!(clock.frame(held, held) < held);
+        assert!(clock.moment(held) < held, "what starts now is on it too");
+        // Nothing asked for the next one.
+        let rested = held + ms(300);
+        assert_eq!(clock.frame(rested, rested), rested);
+        clock.asked = true;
+        let shown = rested + ms(5000);
+        assert_eq!(clock.frame(shown, shown), shown);
+    }
 
     #[test]
     fn a_popup_opens_eased_out_over_its_duration() {

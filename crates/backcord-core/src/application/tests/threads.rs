@@ -1438,10 +1438,43 @@ fn starting_thread(body: &str) -> NewThread {
     form
 }
 
+/// A form not sent yet let go of its first message with the channel, and
+/// with a thread shown beside it: it's the channel's draft again, before
+/// what was written there since.
+#[test]
+fn a_new_threads_first_message_goes_back_to_its_channels_draft() {
+    let written = |body: &str| {
+        let mut form = starting_thread(body);
+        form.starting = false;
+        form
+    };
+    let draft = |app: &Application| app.state.drafts.get("general").cloned();
+    let mut app = connected();
+    app.dispatch(Action::Open("general".into()));
+    app.state.new_thread = Some(written("Who's driving?"));
+    let effects = app.dispatch(Action::SelectRoom("games".into()));
+    assert!(app.state.new_thread.is_none());
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::SaveDraft { room, body })
+            if room == "general" && body == "Who's driving?"
+    )));
+    assert_eq!(draft(&app).as_deref(), Some("Who's driving?"));
+
+    app.state.new_thread = Some(written("Snacks?"));
+    app.state.drafts.insert("general".into(), "Later".into());
+    app.show_aside("discord:10:500".into());
+    assert_eq!(draft(&app).as_deref(), Some("Snacks?\nLater"));
+    // Nothing written changes nothing.
+    app.state.new_thread = Some(written("  "));
+    assert!(app.drop_new_thread().is_empty());
+    assert_eq!(draft(&app).as_deref(), Some("Snacks?\nLater"));
+}
+
 #[test]
 fn a_thread_being_made_keeps_its_first_message_when_another_room_shows() {
     let mut app = connected();
-    app.dispatch(Action::SelectRoom("general".into()));
+    app.dispatch(Action::Open("general".into()));
     app.state.new_thread = Some(starting_thread("Who's driving?"));
     app.dispatch(Action::SelectRoom("games".into()));
     assert!(

@@ -102,6 +102,10 @@ fn main() -> Result<()> {
     #[cfg(feature = "discord")]
     if std::env::args().nth(1).as_deref() == Some(backcord_core::stream_worker::ARGUMENT) {
         logging::init_to_stderr();
+        // Its frames show in BACKCORD's window, but it has none of its own:
+        // Windows 11 may take it for a background process, and run its
+        // decoding on efficient cores at a low clock.
+        backcord_core::mr1_quiet::window_shown(true);
         return backcord_core::stream_worker::run();
     }
     // Nor does a preview worker, which reads one file someone sent.

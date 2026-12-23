@@ -42,6 +42,10 @@ const ZOOM_NOTE: Duration = Duration::from_millis(1200);
 /// go of the window's last pieces as its event loop goes on.
 const RELEASE_AFTER: Duration = Duration::from_millis(500);
 
+/// How long after the window opens the speller is made: Windows' takes tens
+/// of milliseconds for each language, which the first frame waited for.
+const SPELLER_AFTER: Duration = Duration::from_millis(400);
+
 /// How this start of BACKCORD opens.
 pub struct Start {
     /// To the tray, with a saved session, as starting at sign-in does.
@@ -169,6 +173,8 @@ pub enum Event {
     Closed(window::Id),
     /// The window's memory is due to be given back.
     Release,
+    /// The window has shown for a moment: its fields' speller is made.
+    Speller,
     /// The zoom level's note is due to go.
     ZoomNoted(u64),
     /// An in-app notification's card was clicked, dismissed, or went.
@@ -379,6 +385,14 @@ impl App {
         self.shell.window.is_some() && !self.shell.minimized
     }
 
+    /// Whether a window of BACKCORD's beside the main one is open: the
+    /// overlay, Picture in Picture, or a video popped out of the call.
+    pub fn others_show(&self) -> bool {
+        (self.overlay.id.is_some() && !self.overlay.hidden)
+            || self.playback.pip.is_some()
+            || !self.call.popouts.is_empty()
+    }
+
     /// Starts the tray, notifications and listening for later starts, then
     /// opens the window, unless this start goes to the tray.
     pub fn start_shell(&mut self, start: Start) -> Task<Message> {
@@ -388,6 +402,7 @@ impl App {
         });
         let desktop = desktop::desktop();
         desktop.start(tell.clone());
+        backcord_iced_kit::widgets::motion::set_screen_period(crate::video::screen_period());
         // A chat window has neither: they're the main window's.
         if !crate::chatwin::is_child() {
             self.shell.tray = desktop.tray(tell.clone());
@@ -501,6 +516,11 @@ impl App {
             }
             Event::Release => {
                 desktop::desktop().release_memory();
+                Task::none()
+            }
+            Event::Speller => {
+                let root = self.client.root().to_owned();
+                self.composer.spelling.follow(&self.layout.prefs, &root);
                 Task::none()
             }
             Event::DismissGpuNotice => {
@@ -672,13 +692,14 @@ impl App {
         }
     }
 
-    /// Keeps Windows from slowing BACKCORD down while its window shows, in
-    /// front or not, and lets it once nobody sees it.
+    /// Keeps Windows from slowing BACKCORD down while a window of its shows,
+    /// in front or not, and lets it once nobody sees it.
     pub(crate) fn follow_shown(&mut self) {
         let shown = self.window_shows();
-        if std::mem::replace(&mut self.shell.told_shown, shown) != shown {
-            backcord_core::mr1_quiet::window_shown(shown);
-            if shown {
+        let any = shown || self.others_show();
+        if std::mem::replace(&mut self.shell.told_shown, any) != any {
+            backcord_core::mr1_quiet::window_shown(any);
+            if any {
                 crate::mr1::window_back(self);
             }
         }
@@ -1136,6 +1157,9 @@ impl App {
             tasks.push(iced::widget::operation::focus(crate::app_lock::FIELD));
         } else if crate::signin::workspace(self) && self.client.state().shows_text() {
             tasks.push(iced::widget::operation::focus(crate::composer::COMPOSER));
+        }
+        if self.composer.spelling.speller().is_none() {
+            tasks.push(after(SPELLER_AFTER, Message::Shell(Event::Speller)));
         }
         // The call's videos show again.
         crate::call::stage::place_videos(self);

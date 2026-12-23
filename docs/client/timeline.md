@@ -317,7 +317,10 @@ picture shown came (`image_viewer::fetch_ahead`, never a covered one), a note wh
   pointer is on it, or it's paused, a bar along its foot plays or pauses
   it, goes back or ahead 10 seconds (Discord's SkipBackward and
   SkipForward icons), shows its time, moves through it (a white knob on
-  the track where it's played to, as Discord's), changes its speed
+  the track where it's played to, as Discord's, running at the screen's
+  frames from one time told to the next with no view built,
+  `playback::Track`, as a voice message's waveform and a sound file's bar
+  do), changes its speed
   (the "1x" button, "Playback speed", through 1.25x, 1.5x, 2x, 0.5x and
   0.75x) and mutes it, what doesn't fit a narrow cell left out (the speed
   first, then rewind and skip, then the time); a volume slider rises

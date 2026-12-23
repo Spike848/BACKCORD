@@ -294,6 +294,116 @@ fn the_new_divider_marks_the_first_unread_message_until_the_channel_is_left() {
     assert_eq!(app.state.unread_jump, 2);
 }
 
+/// The divider's message deleted, it goes above the next one of somebody
+/// else's, and waits where it was while only what's on one side shows.
+#[test]
+#[cfg(feature = "discord")]
+fn the_new_divider_skips_ones_own_and_waits_for_both_sides() {
+    let general = "discord:10:21";
+    let mut app = connected();
+    app.apply(unread_channel(true, 103));
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.dispatch(Action::SelectRoom(general.into()));
+    app.apply(window(general, chat::Direction::Around, true));
+    let show = |app: &mut Application, ids: std::ops::RangeInclusive<u64>, gone: &[&str]| {
+        let mut messages = discord_messages(ids, &[105]);
+        messages.retain(|message| !gone.contains(&message.item.as_str()));
+        app.apply(Event::Timeline {
+            room: general.into(),
+            messages: timeline(messages),
+        });
+        app.state.first_unread.clone()
+    };
+    assert_eq!(show(&mut app, 95..=110, &[]).as_deref(), Some("d:104"));
+    assert_eq!(
+        show(&mut app, 95..=110, &["d:104"]).as_deref(),
+        Some("d:106"),
+        "not above her own"
+    );
+    assert_eq!(show(&mut app, 107..=110, &[]).as_deref(), Some("d:106"));
+    assert_eq!(show(&mut app, 95..=105, &[]).as_deref(), Some("d:106"));
+    assert_eq!(
+        show(&mut app, 95..=110, &["d:106"]).as_deref(),
+        Some("d:107")
+    );
+}
+
+/// A channel marked unread stayed so after sending in it, or marking it
+/// read by hand.
+#[test]
+#[cfg(feature = "discord")]
+fn sending_in_or_reading_a_channel_marked_unread_lets_go_of_it() {
+    let general = "discord:10:11";
+    let mut app = discord_server();
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.dispatch(Action::SelectRoom(general.into()));
+    app.apply(Event::Timeline {
+        room: general.into(),
+        messages: timeline(discord_messages(1..=3, &[])),
+    });
+    app.held_unread = Some(general.into());
+    app.dispatch(Action::SetDraft("  ".into()));
+    assert!(app.dispatch(Action::Send).is_empty());
+    assert!(app.held_unread.is_some(), "nothing was sent");
+    app.dispatch(Action::SetDraft("Hi".into()));
+    assert!(!app.dispatch(Action::Send).is_empty());
+    assert_eq!(app.held_unread, None);
+
+    for read in [
+        Action::MarkRead("discord:10:21".into()),
+        Action::MarkRead("discord:10".into()),
+        Action::MarkAllRead,
+    ] {
+        let mut app = connected();
+        app.apply(unread_channel(true, 103));
+        app.held_unread = Some("discord:10:21".into());
+        assert!(app.dispatch(read).iter().any(|effect| matches!(
+            effect,
+            Effect::Backend(Command::MarkRead { room, .. }) if room == "discord:10:21"
+        )));
+        assert_eq!(app.held_unread, None);
+    }
+}
+
+/// What comes in a forum or a thread beside while the window is behind
+/// another isn't read: nobody saw it.
+#[test]
+#[cfg(feature = "discord")]
+fn a_forum_and_a_thread_beside_read_only_with_the_window_in_front() {
+    let reads = |effects: &[Effect], id: &str| {
+        effects.iter().any(
+            |effect| matches!(effect, Effect::Backend(Command::MarkRead { room, .. }) if room == id),
+        )
+    };
+    let mut app = connected();
+    app.apply(unread_channel(true, 103));
+    let forum = "discord:10:21";
+    app.state.selected = Some(forum.into());
+    app.state.room_ready = true;
+    for room in &mut app.state.rooms {
+        if room.id == forum {
+            Arc::make_mut(room).forum = true;
+        }
+    }
+    app.window_focused(false);
+    assert!(!reads(&app.mark_discord_read(), forum));
+    app.window_focused(true);
+    assert!(reads(&app.mark_discord_read(), forum));
+
+    // The other channel stands in for a thread: only its room matters.
+    let thread = "discord:10:22";
+    for room in &mut app.state.rooms {
+        if room.id == thread {
+            Arc::make_mut(room).unread = 1;
+        }
+    }
+    app.show_aside(thread.into());
+    app.window_focused(false);
+    let messages = timeline(discord_messages(1..=3, &[]));
+    assert!(!reads(&app.aside_timeline(messages), thread));
+    assert!(reads(&app.dispatch(Action::WindowFocused(true)), thread));
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn mark_unread_reads_up_to_the_message_before_and_holds_until_the_channel_is_left() {
@@ -1185,6 +1295,34 @@ fn hiding_stream_previews_goes_to_discord_once_changed() {
     assert!(app.state.notice.is_some(), "a failure says so");
 }
 
+/// The inbox asked again before Discord took a mention off its list
+/// brought back the one just marked read.
+#[test]
+#[cfg(feature = "discord")]
+fn a_mention_marked_read_stays_gone_from_a_late_answer() {
+    let mut app = connected();
+    app.apply(unread_channel(false, 0));
+    let filter = chat::MentionFilter::default();
+    app.state.inbox.mentions = true;
+    app.state.inbox.filter = filter.clone();
+    let answer = |app: &mut Application| {
+        let messages = ["9", "8"].map(|id| chat::InboxMessage {
+            id: id.into(),
+            ..Default::default()
+        });
+        app.apply(Event::Inbox {
+            mentions: true,
+            filter: filter.clone(),
+            result: Ok(messages.to_vec()),
+        });
+        app.state.inbox.messages.len()
+    };
+    assert_eq!(answer(&mut app), 2);
+    app.dispatch(Action::MarkMentionRead("9".into()));
+    assert_eq!(answer(&mut app), 1);
+    assert_eq!(app.state.inbox.messages[0].id, "8");
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn for_you_marks_read_and_removes_and_goes_with_its_account() {
@@ -1217,6 +1355,10 @@ fn for_you_marks_read_and_removes_and_goes_with_its_account() {
     assert!(app.dispatch(remove()).is_empty(), "gone already");
     assert_eq!(app.state.for_you.value.as_ref().map(Vec::len), Some(1));
 
+    app.dispatch(load());
+    app.dispatch(Action::ForYou(ForYouInput::Remove("1".into())));
+    app.apply(Event::ForYou(Ok(vec![item("1")])));
+    assert_eq!(app.state.for_you.value.as_ref().map(Vec::len), Some(0));
     // Unlinked, nothing of the account's inbox is left for the next one.
     app.state.inbox.mentions = true;
     app.state.inbox.messages = vec![chat::InboxMessage::default()];

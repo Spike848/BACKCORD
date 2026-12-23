@@ -387,6 +387,23 @@ mod tests {
         assert_eq!(solution.await.unwrap().unwrap(), "solved");
     }
 
+    /// Closing a purchase's captcha left it waiting for minutes, as if it
+    /// were still on its way.
+    #[tokio::test]
+    async fn closing_the_captchas_window_ends_what_waits_for_it() {
+        let mut sent = 0;
+        let ended: Result<()> = solving_while_open(
+            |_| {
+                sent += 1;
+                async { Err(captcha().into()) }
+            },
+            closed,
+        )
+        .await;
+        assert!(ended.unwrap_err().is::<Closed>());
+        assert_eq!(sent, 1, "nothing goes again");
+    }
+
     #[tokio::test]
     async fn an_idle_browser_connection_does_not_block_the_captcha() {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();

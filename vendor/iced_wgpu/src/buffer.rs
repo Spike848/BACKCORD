@@ -122,6 +122,43 @@ impl<T: bytemuck::Pod> Buffer<T> {
     }
 }
 
+/// BACKCORD port: what a GPU buffer was last written with, so that a layer
+/// where nothing moved isn't written again each frame for one that did.
+#[derive(Debug, Default)]
+pub struct Kept {
+    bytes: Vec<u8>,
+    /// The device's errors by then: one since may have spoiled the write.
+    errors: u32,
+}
+
+impl Kept {
+    /// Whether the buffer has to be written with `parts`, one after the
+    /// other, which it's then taken to hold. `errors` are the device's so
+    /// far (`errors.rs` `count`).
+    pub fn changed(&mut self, parts: &[&[u8]], errors: u32) -> bool {
+        let length: usize = parts.iter().map(|part| part.len()).sum();
+        let mut rest = self.bytes.as_slice();
+        let same = self.errors == errors
+            && rest.len() == length
+            && parts.iter().all(|part| {
+                let (own, after) = rest.split_at(part.len());
+                rest = after;
+                own == *part
+            });
+
+        if same {
+            return false;
+        }
+
+        self.bytes.clear();
+        for part in parts {
+            self.bytes.extend_from_slice(part);
+        }
+        self.errors = errors;
+        true
+    }
+}
+
 fn next_copy_size<T>(amount: usize) -> u64 {
     let align_mask = wgpu::COPY_BUFFER_ALIGNMENT - 1;
 
@@ -129,4 +166,38 @@ fn next_copy_size<T>(amount: usize) -> u64 {
         + align_mask)
         & !align_mask)
         .max(wgpu::COPY_BUFFER_ALIGNMENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Kept;
+
+    /// A hundred layers, one of them with something moving: the others are
+    /// written once, not once a frame.
+    #[test]
+    fn only_the_layer_that_moved_is_written_again() {
+        let mut layers: Vec<Kept> =
+            (0..100).map(|_| Kept::default()).collect();
+        let mut writes = 0;
+        for frame in 0..60u8 {
+            for (at, layer) in layers.iter_mut().enumerate() {
+                let moved = if at == 7 { frame } else { 0 };
+                if layer.changed(&[&[1, 2], &[moved]], 0) {
+                    writes += 1;
+                }
+            }
+        }
+        assert_eq!(writes, 100 + 59);
+    }
+
+    #[test]
+    fn an_error_of_the_device_has_it_written_again() {
+        let mut kept = Kept::default();
+        assert!(kept.changed(&[&[1, 2, 3]], 0));
+        assert!(!kept.changed(&[&[1], &[2, 3]], 0), "the same bytes");
+        assert!(kept.changed(&[&[1, 2, 3]], 1));
+        assert!(!kept.changed(&[&[1, 2, 3]], 1));
+        assert!(kept.changed(&[&[1, 2]], 1));
+        assert!(kept.changed(&[&[1, 2, 3]], 1));
+    }
 }

@@ -27,7 +27,12 @@ iced builds the whole view again after every message and lays it out, so
 what costs is kept out of the view:
 
 - The backend's events come on its receiver, batched, as messages
-  (`app::batches`); nothing polls. Each batch says which backend it's from
+  (`app::batches`); nothing polls. The first after a quiet while comes at
+  once; what follows goes together every 32 ms, as each message builds the
+  whole window again, and so do the pictures the fitter made
+  (`Message::Fitted`). While something in the window moves
+  (`perf::moving`), a batch is taken in for about 2 ms at a time and the
+  rest after a frame (`App::take_left`), in order. Each batch says which backend it's from
   (`backend_generation`), and `App::take_in` drops one from a backend since
   replaced and, once the account is switched or signed out, everything the
   old one still answers but why it ended and the logins kept: its email,
@@ -77,8 +82,11 @@ what costs is kept out of the view:
   window's redraws, all on one clock, so a frame costs no message and no
   rebuild of the view. Their players (`animated::Players`) are one for each
   picture and size however many places show it, start on the first redraw
-  that finds the picture in view, and go after each view that no longer
-  shows it; the window's are `Pictures::players`, and the emoji picker's
+  that finds the picture in view, and rest after each view that no longer
+  shows it, to go on from their frame if it's back within 30 seconds. However
+  many play, they ask for no redraw before the screen's next frame
+  (`Players::paced`), and all show every frame while the threads that
+  decode keep up (`pictures/budget.rs`); the window's are `Pictures::players`, and the emoji picker's
   tab holds its own, so they go with the tab before the heap is given
   back. A piece of text plays the custom emoji over its spans through the
   kit's `piece::Moving`, which `Animated` implements. One rule says
@@ -140,8 +148,15 @@ what costs is kept out of the view:
 - What moves on its own (`widgets/live.rs`): meters are `Gauge`s that
   read the level as they're drawn and clocks (the call's length, an
   activity's time, an invite's countdown) `LiveText`s that read their
-  text so, each drawn again on a timer of its own while it shows; neither
-  sends a message, so no view is built for them.
+  text so, each drawn again on a timer of its own while it shows; a gauge
+  asked for more than ten times a second moves, so it's drawn with every
+  frame of the screen, as a fire and a flowing name are
+  (`widgets::each_frame`). Neither sends a message, so no view is built for
+  them.
+- What follows the pointer (a selection box, a panel's edge, a slider, a
+  seek bar, text being selected) keeps where it is and says it once a
+  frame, at the redraw that shows it, and as it's let go: a mouse moves up
+  to a thousand times a second, and each message has the view built.
 - Fonts (`fonts.rs`): DM Sans and Figtree with their italics, the packed
   Twemoji (the app's `build.rs` makes it), the system's monospace face for
   code, and the display-name fonts on first use. The window's text asks for
@@ -177,9 +192,15 @@ what costs is kept out of the view:
   writes only for a client that asked to be woken. Nothing looks for
   frames on a timer. A new frame only redraws the window: `Video` reads
   its source's newest frame as it's drawn (`video::Shared::frame`), and
-  only a source's first frame (which brings its tile's face) or a
-  message's video while its bar or a quest shows its time
-  (`playback::bar_shown`) builds the view again.
+  only a source's first frame (which brings its tile's face) or, once a
+  second, a message's video while its bar or a quest shows its time
+  (`playback::bar_shown`) builds the view again. What moves by itself (the
+  typing dots, a super reaction's glow, the snow, a seek bar) asks for
+  the screen's next frame with `video::next_frame`: with the GPU the one
+  its vsync gives, on the CPU the next beat at the screen's rate, the same
+  for all of them. What moves in the main window steps by an even clock
+  (`even_clock.rs`), which a frame begun a few milliseconds late doesn't
+  shift.
 
 Each part of the window has its module:
 
@@ -243,17 +264,29 @@ fields: `widgets::press` wraps each with its words and its `Role`, draws the
 ring while the keys are on it, and has Space and Enter press it (the arrows,
 in a slider or a row of choices). The kit's own come wrapped; a plain
 `button` of iced's takes `press::key_button` round it, or Tab passes it by.
-The account's popover and a profile card are such places too: each begins with
-the container `popover::POPUP` names, and its `Layer` is in `tabs_fields`.
+The account's popover, a profile, server, role or expression card, the inbox,
+the header's popovers and the call's are such places too: each begins with
+the container `popover::POPUP` names (`controls::outside` has it), and its
+`Layer` is in `tabs_fields`; a call full screen begins with `focus::START`. A
+context menu's layer (`controls::MENU`) takes the keys from what's under it.
 The mouse never gives one the keys, and a press of it takes them away. One
-pressed with a key has them again once what it opened closes.
+pressed with a key has them again once what it opened closes: in a dialog by
+`focus::back`, anywhere once Escape closed it by `focus::home`, which goes by
+the press (`press::last_pressed`, noted with the layer in `note_pressed`).
+
+The Menu key and Shift+F10 on a control find where it shows (`focus::menu`)
+and have the window's next frame press the right button there
+(`press::ask_menu`), so whatever `RightPress` opens for the mouse opens by
+key. What lights its own rows (menus, the picker, the switcher, suggestions,
+the soundboard) tells a screen reader the lit one with `focus::tell_lit`.
 
 In the window itself F6 and Shift+F6 (`focus::next_place`) go among its
-parts: the servers, the channels, the messages, the composer and the
-members, those that show (`focus::list_shown`: not the servers in Focus
+parts: the servers, the channels, the messages, the composer, the members
+and the window's buttons (`Place::Buttons`: every wrapped control outside the
+lists, which Tab and the arrows then go round), those that show (`focus::list_shown`: not the servers in Focus
 View). The channels' rows are the Terminal theme's top rows and Messenger
 Skin's buddies as well. Up and Down step through a list's rows
-(`Role::Row`), Enter opens one and Escape goes back to the composer.
+(`Role::Row`), Home and End go to its ends, Enter opens one and Escape goes back to the composer.
 
 `LAYERS` (`app/layers.rs`) says who has the keys and Escape first. What
 `app/view.rs` draws over a screen of settings comes before it there, which a

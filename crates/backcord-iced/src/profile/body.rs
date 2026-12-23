@@ -417,9 +417,6 @@ pub(super) fn profile_body<'a>(
             .spacing(6),
         );
     }
-    if mode.large() && look.note_editable {
-        body = body.push(21, note_editor(ctx, &inks));
-    }
     if !waiting && !look.note.is_empty() {
         body = body.push(
             22,
@@ -453,7 +450,10 @@ pub(super) fn profile_body<'a>(
         );
     }
     // Under the column, not in it: iced's keyed column starts the parts after
-    // one that comes late over, and a message being written lost the keys.
+    // one that comes late over, and a note or a message being written lost the
+    // keys.
+    let note =
+        (mode.large() && look.note_editable).then(|| body.apart(21, note_editor(ctx, &inks)));
     let message = (mode != Mode::Side && !look.message_hint.is_empty())
         .then(|| body.apart(24, message_box(ctx, shown, &inks)));
     let mut content = column![].padding(Padding {
@@ -467,18 +467,17 @@ pub(super) fn profile_body<'a>(
     if private {
         content = content.push(private_bar(ctx, &inks));
     }
-    let content = content
+    let mut content = content
         .push(profile_top(ctx, shown, mode, width, &inks))
         .push(body.column);
-    let content = match message {
-        Some(message) => content.push(container(message).padding(Padding {
+    for part in [note, message].into_iter().flatten() {
+        content = content.push(container(part).padding(Padding {
             top: 12.0,
             right: metrics.pad,
             bottom: 0.0,
             left: metrics.pad,
-        })),
-        None => content,
-    };
+        }));
+    }
     let content = shown.melts(content);
     // A press on its blank space clears a selection, as the timeline's
     // does, and letting go ends a drag through its bio.

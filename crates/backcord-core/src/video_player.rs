@@ -570,6 +570,8 @@ fn show(
     // without stopping again at once. A move starts afresh.
     let mut starved = false;
     let mut generation = 0;
+    // Held while it plays: Windows' usual 15.6 ms timer shows pictures late.
+    let mut speed = None;
     while !stop.load(Ordering::Relaxed) {
         let wait = {
             let state = shared.lock();
@@ -675,6 +677,10 @@ fn show(
                 finished = true;
                 report(Report::Finished);
             }
+        }
+        drop(state);
+        if running != speed.is_some() {
+            speed = running.then(crate::audio_io::FullSpeed::hold);
         }
     }
     Ok(())

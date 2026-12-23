@@ -26,6 +26,7 @@ use backcord_discord::{
 use crate::{
     audio_io::{Heard, LastingOutput, RATE},
     stream_media,
+    voice_limiter::Peaks,
 };
 
 const CHANNELS: usize = 2;
@@ -313,14 +314,37 @@ fn scale(pcm: &mut [i16], volume: f32) {
 
 /// Sets `pcm`, stereo, to a volume that goes from `from` to `to` over it,
 /// so a fade makes no steps.
-fn fade(pcm: &mut [i16], from: f32, to: f32) {
-    if from == to {
+/// Over 100 %, `peaks` holds it at full scale.
+fn fade(pcm: &mut [i16], from: f32, to: f32, peaks: &mut Peaks) {
+    let frames = (pcm.len() / CHANNELS).max(1);
+    let gain = |index: usize| {
+        if from == to {
+            to
+        } else {
+            from + (to - from) * (index + 1) as f32 / frames as f32
+        }
+    };
+    // Turned up no further than 100 %, it fits as it came.
+    let peak = if from.max(to) > 1.0 {
+        pcm.chunks_exact(CHANNELS)
+            .enumerate()
+            .flat_map(|(index, frame)| {
+                let gain = gain(index);
+                frame
+                    .iter()
+                    .map(move |sample| f32::from(*sample).abs() * gain)
+            })
+            .fold(0.0, f32::max)
+    } else {
+        0.0
+    };
+    let turn = peaks.take(peak, frames);
+    if turn.is_none() && from == to {
         scale(pcm, to);
         return;
     }
-    let frames = (pcm.len() / CHANNELS).max(1) as f32;
     for (index, frame) in pcm.chunks_exact_mut(CHANNELS).enumerate() {
-        scale(frame, from + (to - from) * (index + 1) as f32 / frames);
+        scale(frame, gain(index) * turn.map_or(1.0, |turn| turn.at(index)));
     }
 }
 
@@ -413,6 +437,7 @@ fn play(
             // The volume the last sound played at, which a new one is
             // reached from over the next.
             let mut played = volume.get();
+            let mut peaks = Peaks::default();
             while !stop.load(Ordering::Relaxed) {
                 let opus = match sounds.recv_timeout(Duration::from_millis(100)) {
                     Ok(opus) => opus,
@@ -436,7 +461,7 @@ fn play(
                             Duration::from_micros(samples as u64 * 1_000_000 / u64::from(RATE));
                         let from = played * lowered.gain();
                         played = volume.get();
-                        fade(pcm, from, played * lowered.stream(length));
+                        fade(pcm, from, played * lowered.stream(length), &mut peaks);
                         output.write(pcm);
                     }
                     Err(error) => tracing::debug!(%error, "a stream sound frame didn't decode"),
@@ -612,8 +637,20 @@ mod tests {
         );
         // Fading, each stereo frame a step further.
         let mut faded = [1000i16; 8];
-        fade(&mut faded, 1.0, 0.6);
+        let mut peaks = Peaks::default();
+        fade(&mut faded, 1.0, 0.6, &mut peaks);
         assert_eq!(faded, [900, 900, 800, 800, 700, 700, 600, 600]);
+        // Turned up past full scale it all goes down together: what's half
+        // as loud stays half as loud, rather than the top being cut flat.
+        let loud: [i16; 8] = [30_000, 15_000, -30_000, -15_000, 30_000, 15_000, 0, 0];
+        let mut first = loud;
+        fade(&mut first, 2.0, 2.0, &mut peaks);
+        let mut held = loud;
+        fade(&mut held, 2.0, 2.0, &mut peaks);
+        for (sample, whole) in held.iter().zip(loud) {
+            let expected = f32::from(whole) * 32_767.0 / 30_000.0;
+            assert!((f32::from(*sample) - expected).abs() < 40.0, "{held:?}");
+        }
     }
 
     /// With `BACKCORD_TEST_AUDIO=1`, on a private PulseAudio.

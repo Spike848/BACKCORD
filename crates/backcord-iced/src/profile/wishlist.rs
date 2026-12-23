@@ -793,10 +793,12 @@ impl<M> Hooks<M> for Lift {
         child: &mut Inner<'_, '_, M>,
     ) {
         let drawn = match event {
-            iced::Event::Window(window::Event::RedrawRequested(now)) => Some(*now),
+            iced::Event::Window(window::Event::RedrawRequested(now)) => {
+                Some(motion::frame_time(*now))
+            }
             _ => None,
         };
-        let now = drawn.unwrap_or_else(Instant::now);
+        let now = drawn.unwrap_or_else(motion::moment);
         if state.point(at.cursor.is_over(at.bounds), now) || (drawn.is_some() && state.moves(now)) {
             shell.request_redraw();
         }
@@ -811,7 +813,7 @@ impl<M> Hooks<M> for Lift {
         child: &mut dyn FnMut(&mut Renderer),
     ) {
         use iced::advanced::Renderer as _;
-        let up = state.at(Instant::now());
+        let up = state.at(motion::draw_time());
         // Without the time to rise in, it stays where it is.
         if up <= 0.0 || motion::Kind::Hover.timing().open.is_zero() {
             child(renderer);

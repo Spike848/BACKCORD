@@ -456,15 +456,22 @@ impl<'a> crate::ctx::Ctx<'a> {
                 hidden = true;
                 real = true;
                 // Its first frame until the player has one, so it never
-                // goes bare as it starts or goes on. No copy is made: one
-                // that a cover would stretch has none.
-                let fits = (picture.width, picture.height) == (width, height);
-                let still = (fits || fit != Fit::Cover).then(|| {
-                    self.pictures
-                        .previews
-                        .borrow_mut()
-                        .get(picture, crate::pictures::shared)
-                });
+                // goes bare as it starts or goes on: the picture's own
+                // pixels, or where a cover would stretch those, the frame
+                // it's playing, or before any its first cut to its place.
+                let fits =
+                    crate::animated::same_shape((picture.width, picture.height), (width, height));
+                let still = if fits || fit != Fit::Cover {
+                    let mut previews = self.pictures.previews.borrow_mut();
+                    Some(previews.get(picture, crate::pictures::shared))
+                } else {
+                    let playing = self.pictures.players.frame_of(picture);
+                    playing.or_else(|| {
+                        (width > 0 && height > 0)
+                            .then(|| self.fit_here(picture, width, height, true))
+                            .flatten()
+                    })
+                };
                 self.pictures.players.at_scale(self.scale);
                 self.pictures
                     .animated(picture, size, at, fit == Fit::Cover)

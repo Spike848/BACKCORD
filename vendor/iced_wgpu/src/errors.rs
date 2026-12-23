@@ -78,10 +78,33 @@ pub(crate) fn guarded<T>(ask: impl FnOnce() -> T) -> Option<T> {
     let done = catch_unwind(AssertUnwindSafe(ask));
     GUARDED.set(false);
     match done {
+        // Nothing panicked, but a texture there was no memory for is broken
+        // for good, and so is every frame that uses it.
+        Ok(_) if OUT_OF_MEMORY.load(Ordering::Relaxed) && !device_lost() => {
+            lose_for_memory();
+            None
+        }
         Ok(done) => Some(done),
         Err(_) if device_lost() => None,
         Err(_) if OUT_OF_MEMORY.load(Ordering::Relaxed) => {
             lose_for_memory();
+            None
+        }
+        Err(panic) => resume_unwind(panic),
+    }
+}
+
+/// [`guarded`], for what's asked of the windows' device on a thread beside
+/// a frame, whose own memory error stays the frame's to find.
+pub(crate) fn beside<T>(ask: impl FnOnce() -> T) -> Option<T> {
+    GUARDED.set(true);
+    let done = catch_unwind(AssertUnwindSafe(ask));
+    GUARDED.set(false);
+    match done {
+        Ok(done) => Some(done),
+        Err(_)
+            if device_lost() || OUT_OF_MEMORY.load(Ordering::Relaxed) =>
+        {
             None
         }
         Err(panic) => resume_unwind(panic),
@@ -175,6 +198,11 @@ mod tests {
         // Lost, a panic elsewhere is still a bug.
         assert!(!panic_is_the_devices());
         assert_eq!(guarded(|| panic!("lost")), None::<()>);
+        LOST.store(false, Ordering::Relaxed);
+        // Out of memory with no panic: let go of too.
+        let drawn = guarded(|| OUT_OF_MEMORY.store(true, Ordering::Relaxed));
+        assert_eq!(drawn, None::<()>);
+        assert!(device_lost());
         LOST.store(false, Ordering::Relaxed);
     }
 

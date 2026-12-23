@@ -14,6 +14,7 @@ use std::{
 };
 
 use backcord_iced_kit::widgets::frost::Glass;
+use iced_wgpu::glass::Taken;
 
 use iced::{
     Alignment, Border, ContentFit, Element, Length, Point, Rectangle, Size, Task,
@@ -129,8 +130,13 @@ pub enum Event {
     /// file and that blur, its size and pixels.
     PanelBlur(u32, bool),
     PanelMade(String, u8, Option<(u32, u32, Vec<u8>)>),
-    /// The window as drawn without what's over it, for the glass.
+    /// The window as drawn without what's over it, for the glass, when the
+    /// CPU draws.
     Shot(iced::window::Screenshot),
+    /// The frame without what's over the window was drawn, and its small
+    /// copy, if it could be read.
+    Drawn,
+    Taken(Option<Taken>),
     /// The DM home's picture: Choose image, the file copied in, Reset.
     PickIcon,
     IconPicked(Option<Result<String, String>>),
@@ -358,8 +364,7 @@ pub fn panel_frost<'a>(app: &App, panel: Element<'a, Message>) -> Element<'a, Me
 /// over it, after what's under that changed (the background, its veil, the
 /// panels' blur): so the glass shows the window as it is now.
 fn retake(app: &mut App) -> Task<Message> {
-    let prefs = &app.layout.prefs;
-    if app.backdrop.covered && (frosted(prefs) || profile_frosted(prefs)) {
+    if app.backdrop.covered && wants_glass(app) {
         return capture(app);
     }
     Task::none()
@@ -439,13 +444,27 @@ pub fn follow_layers(app: &mut App) -> Task<Message> {
         app.backdrop.profile_glass = None;
         app.backdrop.sample = None;
     }
-    // Settings is taken even without a blur, so turning it on there shows
-    // at once, with nothing taken again.
-    let prefs = &app.layout.prefs;
-    if opened && (frosted(prefs) || profile_frosted(prefs) || app.win.settings.is_open()) {
+    if opened && wants_glass(app) {
         return Task::batch([picture, capture(app)]);
     }
     picture
+}
+
+/// Whether anything over the window shows it frosted.
+fn wants_glass(app: &App) -> bool {
+    let prefs = &app.layout.prefs;
+    frosted(prefs) || profile_frosted(prefs)
+}
+
+/// After a slider of the glass: the window taken for it if it wasn't when
+/// this opened over it, as no glass was wanted then; else what `made` does
+/// with the copy there is.
+fn taken_or(app: &mut App, made: impl FnOnce(&App) -> Task<Message>) -> Task<Message> {
+    if app.backdrop.sample.is_none() && wants_glass(app) {
+        capture(app)
+    } else {
+        made(app)
+    }
 }
 
 /// A window taken: its size, then its small sharp copy and the copy
@@ -486,6 +505,11 @@ fn reblur(app: &App, blur: u8) -> Task<Message> {
 /// before it's taken: a frame and a little.
 const CAPTURE_AFTER: std::time::Duration = std::time::Duration::from_millis(24);
 
+/// How long a copy of the window drawn with the GPU may take, after which
+/// there's none: a window that isn't shown draws no frame to take.
+const TAKEN_WITHIN: std::time::Duration = std::time::Duration::from_millis(1500);
+const DRAWN_WITHIN: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// Takes the window without what's over it: one frame drawn without it.
 fn capture(app: &mut App) -> Task<Message> {
     // A see-through window is never taken: its copy would be opaque, and
@@ -494,6 +518,9 @@ fn capture(app: &mut App) -> Task<Message> {
         return Task::none();
     }
     app.backdrop.capturing = true;
+    if backcord_iced_kit::renderer::gpu() {
+        return capture_frame(app.shell.frame);
+    }
     // A frame later: the window drawn again without what's over it, or
     // something already open over it (Settings) would be taken in it.
     Task::perform(async { tokio::time::sleep(CAPTURE_AFTER).await }, |()| ())
@@ -502,8 +529,45 @@ fn capture(app: &mut App) -> Task<Message> {
         .map(|shot| message(Event::Shot(shot)))
 }
 
-/// The window taken, made small and blurred off the UI thread.
-fn glass(shot: iced::window::Screenshot, blur: u8) -> Task<Message> {
+/// The `window`'s next frame, which is drawn without what's over it, copied
+/// as it's shown: what's over it is back with the one after, and nothing
+/// waits for the copy.
+fn capture_frame(window: Size) -> Task<Message> {
+    let (drawn, was_drawn) = tokio::sync::oneshot::channel();
+    let (made, was_made) = tokio::sync::oneshot::channel();
+    // One that nobody waits for any more is let go of.
+    iced_wgpu::glass::ask(
+        window,
+        move || {
+            drawn.send(()).ok();
+        },
+        move |taken| {
+            made.send(taken).ok();
+        },
+    );
+    Task::batch([
+        Task::perform(
+            async move {
+                if tokio::time::timeout(DRAWN_WITHIN, was_drawn).await.is_err() {
+                    iced_wgpu::glass::forget();
+                }
+            },
+            |()| message(Event::Drawn),
+        ),
+        Task::perform(
+            async move {
+                tokio::time::timeout(TAKEN_WITHIN, was_made)
+                    .await
+                    .ok()?
+                    .ok()?
+            },
+            |taken| message(Event::Taken(taken)),
+        ),
+    ])
+}
+
+/// The window taken, made small off the UI thread.
+fn small(shot: iced::window::Screenshot) -> Task<Message> {
     let scale = shot.scale_factor.max(0.1);
     let window = Size::new(
         shot.size.width as f32 / scale,
@@ -512,40 +576,41 @@ fn glass(shot: iced::window::Screenshot, blur: u8) -> Task<Message> {
     Task::perform(
         async move {
             tokio::task::spawn_blocking(move || {
-                let (width, height) = (shot.size.width as usize, shot.size.height as usize);
-                if width == 0 || height == 0 || shot.rgba.len() < width * height * 4 {
-                    return None;
-                }
-                // A small copy: blurred, it loses nothing, and it's quick.
-                let step = (width.max(height) / 640).max(1);
-                let (small_width, small_height) = (width / step, height / step);
-                let mut pixels = Vec::with_capacity(small_width * small_height * 4);
-                for y in 0..small_height {
-                    for x in 0..small_width {
-                        let mut sum = [0u32; 4];
-                        for dy in 0..step {
-                            for dx in 0..step {
-                                let at = ((y * step + dy) * width + x * step + dx) * 4;
-                                for (channel, total) in sum.iter_mut().enumerate() {
-                                    *total += u32::from(shot.rgba[at + channel]);
-                                }
-                            }
-                        }
-                        let count = (step * step) as u32;
-                        pixels.extend(sum.map(|total| (total / count) as u8));
-                    }
-                }
-                // Opaque: what's under the window doesn't show through it.
-                for alpha in pixels.iter_mut().skip(3).step_by(4) {
-                    *alpha = 255;
-                }
-                let (width, height) = (small_width as u32, small_height as u32);
-                let shown = blurred(width, height, &pixels, blur);
-                Some((width, height, Arc::new(pixels), shown))
+                let size = (shot.size.width as usize, shot.size.height as usize);
+                let (width, height, pixels) =
+                    iced_wgpu::glass::smaller(&shot.rgba, size, size.0 * 4, false)?;
+                Some(Taken {
+                    width,
+                    height,
+                    pixels: Arc::new(pixels),
+                    window,
+                })
             })
             .await
             .ok()
             .flatten()
+        },
+        |taken| message(Event::Taken(taken)),
+    )
+}
+
+/// The window's small copy blurred, off the UI thread.
+fn glass(taken: Taken, blur: u8) -> Task<Message> {
+    let window = taken.window;
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                let Taken {
+                    width,
+                    height,
+                    pixels,
+                    ..
+                } = taken;
+                let shown = blurred(width, height, &pixels, blur);
+                (width, height, pixels, shown)
+            })
+            .await
+            .ok()
         },
         move |made| message(Event::Glassed(blur, made, window)),
     )
@@ -911,7 +976,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             refresh(app);
             // See-through now, profile cards take their glass at once.
             if app.backdrop.covered && app.backdrop.profile_glass.is_none() {
-                return profile_reblur(app);
+                return taken_or(app, profile_reblur);
             }
         }
         Event::MenuBlur(value, done) => {
@@ -922,14 +987,20 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             // Made again from what was taken, as the slider moves.
             if app.backdrop.covered && blur > 0 {
-                return reblur(app, blur);
+                return taken_or(app, |app| reblur(app, blur));
             }
         }
         Event::Shot(shot) => {
             app.backdrop.capturing = false;
-            app.backdrop.retaken = true;
             if app.backdrop.covered {
-                return glass(shot, menu_blur(prefs));
+                return small(shot);
+            }
+        }
+        Event::Drawn => app.backdrop.capturing = false,
+        Event::Taken(taken) => {
+            app.backdrop.retaken = true;
+            if let Some(taken) = taken.filter(|_| app.backdrop.covered) {
+                return glass(taken, menu_blur(prefs));
             }
         }
         Event::Glassed(blur, made, window) => {
@@ -968,7 +1039,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 crate::layout::store(&root, "profile_blur", blur);
             }
             if app.backdrop.covered && blur > 0 {
-                return profile_reblur(app);
+                return taken_or(app, profile_reblur);
             }
         }
         Event::ProfileGlassed(blur, made) => {

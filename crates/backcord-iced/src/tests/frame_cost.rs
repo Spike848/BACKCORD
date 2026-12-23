@@ -100,3 +100,63 @@ fn frame_cost() {
         eprintln!("  {what:<16} {median:>12?} {slowest:>12?}");
     }
 }
+
+/// The emoji picker over the window, its grid as many emoji as show, most
+/// of them servers' own.
+#[test]
+#[ignore = "measures what the picker costs; run it by name with --ignored --nocapture"]
+fn picker_cost() {
+    use backcord_core::{backcord_discord::ready, chat::Picture};
+
+    let (mut app, _folder) = super::server::discord_server(0, |server, _| {
+        server.emojis = Arc::new(
+            (0..200)
+                .map(|at| ready::Emoji {
+                    id: format!("{}", 6000 + at),
+                    name: format!("emoji{at}"),
+                    animated: at % 2 == 0,
+                    available: true,
+                })
+                .collect(),
+        );
+    });
+    app.layout.prefs.animate = crate::layout::Animate::Always;
+    let bare = measured(200, || drop(app.view()));
+    let _ = app.update(Message::OpenPicker(
+        crate::picker::Target::Composer,
+        crate::picker::Tab::Emoji,
+    ));
+    let without = measured(200, || drop(app.view()));
+    let sets = app.client.app.emoji_sets();
+    let moving = super::animated_emoji();
+    change(&mut app, |state| {
+        for emoji in sets.into_iter().flat_map(|set| set.emoji) {
+            let still = Arc::new(Picture {
+                width: 64,
+                height: 64,
+                rgba: backcord_core::chat::Pixels::new(64, 64, vec![200; 64 * 64 * 4]),
+                ..Default::default()
+            });
+            let picture = if emoji.animated {
+                moving.clone()
+            } else {
+                still
+            };
+            state.pictures.insert(emoji.picture, picture);
+        }
+    });
+    app.layout.prefs.animate = crate::layout::Animate::Never;
+    let still = measured(1, || drop(app.view()));
+    let stills = measured(5, || drop(app.view()));
+    println!("still: first {still:?}, then {stills:?}");
+    app.layout.prefs.animate = crate::layout::Animate::Always;
+    let first = measured(1, || drop(app.view()));
+    let after = measured(200, || drop(app.view()));
+    println!(
+        "no picker {bare:?}, no pictures {without:?}, their first view {first:?}, after {after:?}"
+    );
+    let rounds = std::env::var("PICKER_ROUNDS")
+        .ok()
+        .and_then(|rounds| rounds.parse().ok());
+    measured(rounds.unwrap_or(1), || drop(app.view()));
+}

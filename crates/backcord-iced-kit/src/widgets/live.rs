@@ -1,7 +1,8 @@
 //! What moves while the view stays as it was built: a meter's level and a
-//! clock, read as they're drawn and drawn again on a timer of their own
-//! while they show. Neither sends a message, so iced builds and lays out
-//! nothing anew for them; tiny-skia repaints only what changed.
+//! clock, read as they're drawn and drawn again while they show: a clock on
+//! a timer of its own, what moves ([`each_frame`]) with every frame of the
+//! screen. Neither sends a message, so iced builds and lays out nothing anew
+//! for them; tiny-skia repaints only what changed.
 
 use std::time::Duration;
 
@@ -17,7 +18,10 @@ use iced::{
     window,
 };
 
-use super::Renderer;
+use super::{
+    Renderer,
+    motion::{next_frame, redraw, reduce_motion},
+};
 use crate::fonts::REGULAR;
 
 /// Game Mode is on: a game runs and BACKCORD isn't in front.
@@ -46,11 +50,41 @@ pub fn paced(every: Duration) -> Duration {
     }
 }
 
+/// Asks, at a redraw, for the next frame of what moves all the while it
+/// shows (a fire, colours that run): the screen's own next one, so it moves
+/// as evenly at 60 as at 240 Hz, where a timer beats against the screen's
+/// pace; or one each [`GAME_FRAME`] while Game Mode is on.
+pub fn each_frame<M>(shell: &mut Shell<'_, M>, event: &iced::Event) {
+    let iced::Event::Window(window::Event::RedrawRequested(now)) = event else {
+        return;
+    };
+    if game_mode() {
+        shell.request_redraw_at(*now + GAME_FRAME);
+    } else {
+        go_on(shell, event);
+    }
+}
+
+/// Asks, at a redraw, for the screen's next frame, for what moves outside
+/// the widgets here: on the animations' own clock
+/// ([`super::motion::frame_time`]).
+pub(crate) fn go_on<M>(shell: &mut Shell<'_, M>, event: &iced::Event) {
+    // The clock hears of this frame before it's asked for the next.
+    redraw(event);
+    next_frame(shell, event);
+}
+
 /// What paints a [`Gauge`] into its bounds.
 type Paint<'a> = dyn Fn(&mut Renderer, Rectangle) + 'a;
 
+/// A gauge drawn again sooner than this moves, rather than ticks: it's
+/// drawn with every frame of the screen.
+const MOVES: Duration = Duration::from_millis(100);
+
 /// A box of its own size painted from what it reads as it's drawn (a
-/// meter's level), drawn again every `every` while it shows.
+/// meter's level), drawn again every `every` while it shows; one that
+/// moves (an `every` under a tenth of a second), with every frame of the
+/// screen, unless Reduce Motion or Game Mode holds it to its timer.
 pub struct Gauge<'a> {
     paint: Box<Paint<'a>>,
     every: Duration,
@@ -126,7 +160,11 @@ impl<M> Widget<M, Theme, Renderer> for Gauge<'_> {
             } else {
                 paced(self.every)
             };
-            shell.request_redraw_at(*now + every);
+            if every < MOVES && !reduce_motion() {
+                go_on(shell, event);
+            } else {
+                shell.request_redraw_at(*now + every);
+            }
         }
     }
 
@@ -387,10 +425,83 @@ impl<'a, M: 'a> From<LiveText<'a>> for Element<'a, M> {
 mod tests {
     use std::cell::Cell;
 
-    use iced::{Settings, Size, window};
-    use iced_test::Simulator;
+    use iced::{
+        Color, Element, Font, Pixels, Settings, Size,
+        advanced::renderer::Headless as _,
+        window::{self, RedrawRequest},
+    };
+    use iced_test::{
+        Simulator,
+        runtime::{
+            UserInterface,
+            user_interface::{Cache, State},
+        },
+    };
 
-    use super::live_text;
+    use super::{GAME_FRAME, gauge, live_text, set_game_mode};
+    use crate::{
+        testing::Message,
+        widgets::{flames, motion::set_reduce_motion},
+    };
+
+    /// The frame `element` asks for as the window redraws at `now`.
+    fn asks(element: Element<'_, Message>, now: std::time::Instant) -> RedrawRequest {
+        crate::testing::install_fonts();
+        let mut renderer = iced_test::futures::futures::executor::block_on(iced::Renderer::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            None,
+        ))
+        .expect("a headless renderer");
+        let size = Size::new(200.0, 50.0);
+        let mut ui = UserInterface::build(element, size, Cache::default(), &mut renderer);
+        let (state, _) = ui.update(
+            &[iced::Event::Window(window::Event::RedrawRequested(now))],
+            iced::mouse::Cursor::Unavailable,
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut Vec::new(),
+        );
+        match state {
+            State::Updated { redraw_request, .. } => redraw_request,
+            State::Outdated => panic!("laid out as it was"),
+        }
+    }
+
+    /// What moves goes with the screen's own frames, at any rate, where a
+    /// timer of so many milliseconds beats against them; what ticks, and
+    /// all of it in Game Mode, waits for its timer.
+    #[test]
+    fn what_moves_is_drawn_with_every_frame_of_the_screen() {
+        let ms = std::time::Duration::from_millis;
+        let now = std::time::Instant::now();
+        let meter = || gauge(ms(50), |_, _| {}).height(10);
+        let burning = || {
+            let flame = flames::Flame::new(flames::Tone::Rest, true);
+            flames::flames(iced::widget::Space::new().width(40).height(30), flame)
+        };
+        let flowing = || {
+            crate::elide::elide("Riley")
+                .gradient(vec![Color::WHITE, Color::BLACK])
+                .flowing(true)
+        };
+        assert_eq!(asks(meter().into(), now), RedrawRequest::NextFrame);
+        assert_eq!(asks(burning(), now), RedrawRequest::NextFrame);
+        assert_eq!(asks(flowing().into(), now), RedrawRequest::NextFrame);
+        let clock = gauge(ms(1000), |_, _| {}).height(10);
+        assert_eq!(asks(clock.into(), now), RedrawRequest::At(now + ms(1000)));
+        set_reduce_motion(true);
+        assert_eq!(asks(meter().into(), now), RedrawRequest::At(now + ms(50)));
+        set_reduce_motion(false);
+        set_game_mode(true);
+        let slow = RedrawRequest::At(now + GAME_FRAME);
+        assert_eq!(asks(meter().into(), now), slow);
+        assert_eq!(asks(burning(), now), slow);
+        assert_eq!(asks(flowing().into(), now), slow);
+        let steady = meter().steady();
+        assert_eq!(asks(steady.into(), now), RedrawRequest::NextFrame);
+        set_game_mode(false);
+    }
 
     #[test]
     fn a_live_text_shows_what_it_reads_as_the_window_redraws() {

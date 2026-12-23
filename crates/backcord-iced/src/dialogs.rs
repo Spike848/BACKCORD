@@ -117,6 +117,17 @@ pub fn confirm_key(app: &mut App, named: Option<key::Named>) -> Task<Message> {
         }
         Some(key::Named::Tab | key::Named::ArrowLeft | key::Named::ArrowRight) => {
             app.confirm_focus = !app.confirm_focus;
+            let label = if app.confirm_focus {
+                "Delete"
+            } else {
+                "Cancel"
+            };
+            crate::app::focus::tell_lit(|| {
+                crate::app::focus::spoken(
+                    backcord_iced_kit::i18n::tr(label),
+                    crate::widgets::press::Role::Button,
+                )
+            });
             Task::none()
         }
         _ => Task::none(),

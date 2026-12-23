@@ -82,7 +82,11 @@ messages of the eight closed last, 100 of the others), so going back shows
 them before the chat side answers, without "Loading messages...". Channels also
 go to disk, as the startup cache below describes, so a channel opened after a
 restart shows its saved messages while the latest page loads and fits in the
-same way.
+same way. While BACKCORD is still connecting, at the start or after switching
+account, the open channel's newest page is asked for at once (`Load::Early`),
+so new messages show without waiting for READY; a failure then says nothing,
+and the latest page is asked for again once online, as live events only
+follow from there.
 
 All channels share one cache for decoded preview pixels, with least
 recently used eviction: 8 MiB, and on a display sharper than one to one twice
@@ -341,9 +345,11 @@ BACKCORD is back, rather than showing an error.
   BACKCORD asks for each one once it shows: in the rail, beside people in a
   voice channel of the open server, in the call, or beside a message. A
   member's server avatar wins over their own. BACKCORD decodes them at 128px
-  before the UI sees them. Once more than 400 have arrived, those off
-  screen go, and BACKCORD asks for them again, from disk, when they show.
-  Custom emoji stay, since the picker asks for hundreds at once.
+  before the UI sees them. Once more than 400 have arrived, or 64 MiB of
+  them, those off screen go, and BACKCORD asks for them again, from disk,
+  when they show. Custom emoji stay, since the picker asks for hundreds at
+  once, until they take 8 MiB with no emoji picker open: those nothing shows
+  go then, as when a picker closes (`picker::thin_emoji`).
   Initials show until a picture arrives or when it fails. A download that
   may work later, when the CDN is out of reach, fails or answers 429, is
   tried up to eight times, one that got no answer without counting; every
@@ -501,9 +507,10 @@ BACKCORD is back, rather than showing an error.
   in `discord-media/`, or in memory when it isn't kept there, as one over 8
   MB isn't. Its frames decode a few ahead of the one showing, the next
   pass's first ones before this pass ends, on threads all
-  moving pictures share, reading the file, and it lets its decoder go once a
-  view no longer shows it. Decoded whole, a few seconds of a GIF take tens
-  of megabytes, so only a small one (1 MiB as drawn) is kept to replay. Frames of
+  moving pictures share, reading the file; out of view it rests at its frame for up
+  to 30 seconds, so scrolled back to it goes on. Decoded whole, a few seconds of a GIF take tens
+  of megabytes, so only a small one is kept to replay: 1 MiB as drawn, or 4 MiB of
+  what changes from frame to frame. Frames of
   10 ms or less play at 100 ms, as browsers do; any other keeps its own time, and
   a redraw that comes late skips to the frame due rather than play slower. Tenor
   and Giphy links arrive as MP4 "gifv" embeds, which play the same way, silent
@@ -966,7 +973,11 @@ BACKCORD is back, rather than showing an error.
   server shows as a mention, and clicking it opens the channel, a voice
   channel's chat without joining its call. Any other shows as
   `#unknown`, a role the server doesn't have as `@unknown-role`, and someone
-  unknown as the `<@id>` it is, as in Discord's client.
+  unknown as the `<@id>` it is, as in Discord's client. In a server, those
+  the open channel's messages, embeds and topic name with no name known are
+  asked of the gateway once a run, up to 100 at a time
+  (`service/unnamed.rs`), and show by name once it answers; someone who
+  isn't in the server stays an id.
 - Who else is typing shows above the composer, for ten seconds after Discord
   last said so or until their message arrives. Writing tells Discord Alice is
   typing, at most every eight seconds, unless a setting turns it off.
@@ -1753,10 +1764,18 @@ newest go to disk. Pages loading for a window that a newer jump or the
 present replaced are dropped when they come.
 
 The window holds what was asked for, not every page between it and the
-present. Growing upwards past 200 messages, it lets go of its newest,
-below the screen, which load again; growing downwards it keeps its oldest,
-which are above the rows on screen and would move them if they went, until
-it joins the newest messages.
+present. Growing upwards past 200 messages, it lets go of its newest, but
+those on screen and 100 below them; growing downwards past 300, of its
+oldest, but 50 above the screen. Both load again, and the row being read
+stays where it is.
+
+A channel scrolled up far above its newest message becomes such a window
+too (`OpenChannel::let_go_below_view`): once it holds more than 600
+messages, by the pages scrolled past or the messages that came since, and
+more than 400 from the screen down. So one left scrolled up for hours in a
+busy channel holds about 400 messages, not every one that came. The thread
+beside the channel shows no windows, and holds what it loaded until it
+closes.
 
 ### Jumping to a date
 

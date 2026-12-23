@@ -1216,6 +1216,14 @@ fn manage_members_lists_adds_and_removes_members() {
         role_action(app.dispatch(Action::Roles(RoleInput::Confirm))),
         RoleAction::RemoveMember { role, member } if role == "30" && member == "3"
     ));
+    // The others stay listed while Discord takes it.
+    let listed = |app: &Application| -> Vec<String> {
+        let draft = roles_of(app).open.as_ref().expect("the role");
+        let members = draft.members.as_ref().expect("still listed");
+        let members = members.as_ref().expect("no refusal");
+        members.iter().map(|member| member.id.clone()).collect()
+    };
+    assert_eq!(listed(&app), ["2"]);
     app.apply(Event::RoleHolders {
         server: "discord:10".into(),
         role: "30".into(),
@@ -1260,6 +1268,13 @@ fn manage_members_lists_adds_and_removes_members() {
         role_action(app.dispatch(Action::Roles(RoleInput::AddPicked))),
         RoleAction::AddMembers { role, members } if role == "30" && members == ["4"]
     ));
+    assert_eq!(listed(&app), ["2", "4"]);
+    let count = |app: &Application| {
+        let roles = &roles_of(app).original.roles;
+        let role = roles.iter().find(|role| role.id == "30");
+        role.expect("the role").members
+    };
+    assert_eq!(count(&app), 2);
 }
 
 /// A role held by more than Discord lists is searched whole.

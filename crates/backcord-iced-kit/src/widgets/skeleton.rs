@@ -13,17 +13,15 @@ use iced::{
         Clipboard, Layout, Renderer as _, Shell, Widget, layout, mouse, renderer,
         widget::{Tree, tree},
     },
-    window,
 };
 
 use super::{Renderer, motion};
 use crate::theme::Theme;
 
-/// How long the light takes from one pass to the next, how far apart two
-/// passes are, and how often a bone takes a new shade.
+/// How long the light takes from one pass to the next, and how far apart two
+/// passes are.
 const PASS: f32 = 1.8;
 const APART: f32 = 1400.0;
-const FRAME: Duration = Duration::from_millis(33);
 /// How long the light goes on passing.
 pub const TIRED: Duration = Duration::from_secs(20);
 
@@ -122,10 +120,14 @@ impl<M> Widget<M, iced::Theme, Renderer> for Bone {
         shell: &mut Shell<'_, M>,
         viewport: &Rectangle,
     ) {
-        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
-            let since = *tree.state.downcast_mut::<Since>().0.get_or_insert(*now);
-            if passes(since, *now) && viewport.intersects(&layout.bounds()) {
-                shell.request_redraw_at(*now + super::paced(FRAME));
+        if let Some(now) = motion::redraw(event) {
+            let since = *tree.state.downcast_mut::<Since>().0.get_or_insert(now);
+            if passes(since, now) && viewport.intersects(&layout.bounds()) {
+                if super::game_mode() {
+                    shell.request_redraw_at(Instant::now() + super::paced(Duration::ZERO));
+                } else {
+                    motion::next_frame(shell, event);
+                }
             }
         }
     }
@@ -141,7 +143,7 @@ impl<M> Widget<M, iced::Theme, Renderer> for Bone {
         _viewport: &Rectangle,
     ) {
         let bounds = layout.bounds();
-        let now = Instant::now();
+        let now = motion::draw_time();
         let lit = tree
             .state
             .downcast_ref::<Since>()

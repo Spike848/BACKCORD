@@ -101,6 +101,8 @@ pub fn start() {
             if !stale {
                 return;
             }
+            // Turned on before the window says how BACKCORD connects.
+            crate::net::wait_released();
             // On from the start, it can fetch before any other request has
             // chosen rustls' provider.
             let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();

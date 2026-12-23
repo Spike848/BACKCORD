@@ -102,6 +102,19 @@ impl Gifs {
         let to = self.grid.step(from, way, scroll, true, takes);
         (to, to.and_then(|to| self.grid.reveal(to, scroll)))
     }
+
+    /// The tile at `index` as a screen reader says it: a GIF, which has no
+    /// name, by its number.
+    pub(super) fn named(&self, index: usize) -> Option<String> {
+        use backcord_iced_kit::i18n::tr;
+        Some(match &self.grid.tiles.get(index)?.item {
+            Item::Gif { .. } => format!("GIF {}", index + 1),
+            Item::Favorites(_) => tr("Favorites").to_owned(),
+            Item::Trending(_) => tr("Trending GIFs").to_owned(),
+            Item::Term { name, .. } => name.clone(),
+            Item::Placeholder | Item::Suggestions => return None,
+        })
+    }
 }
 
 /// GIF Collections' collections, while it's on.

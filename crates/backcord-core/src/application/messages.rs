@@ -1066,6 +1066,18 @@ impl Application {
         }
         if self.state.selected.as_ref() == Some(&room) {
             effects.extend(self.jump(item, false));
+        } else if self.pending_open.as_ref() == Some(&room) {
+            // A thread asked for: it opens on the message once it's listed.
+            self.pending_jump = Some((room, item));
+        } else if effects.is_empty()
+            && self.state.discord_online
+            && !self.state.preview
+            && Network::of(&room) == Network::Discord
+        {
+            self.state.notice = Some(
+                "BACKCORD can't open that conversation. It may be closed, or in a server you left."
+                    .into(),
+            );
         }
         effects
     }

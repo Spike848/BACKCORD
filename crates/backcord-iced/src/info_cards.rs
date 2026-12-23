@@ -457,9 +457,14 @@ impl<'a> View<'a> {
             .collect::<Vec<_>>()
             .join(" · ");
         let mut lines = column![
-            container(elide(server.name).size(16).font(BOLD).color(theme.text))
-                .height(20)
-                .align_y(Alignment::Center)
+            container(
+                elide(server.name.clone())
+                    .size(16)
+                    .font(BOLD)
+                    .color(theme.text)
+            )
+            .height(20)
+            .align_y(Alignment::Center)
         ]
         .spacing(2);
         if !counts.is_empty() {
@@ -470,11 +475,14 @@ impl<'a> View<'a> {
             );
         }
         let hover = theme.hover;
+        let open = Message::Info(Event::OpenServer(server.id));
         let row = button(row![icon, lines].spacing(8).align_y(Alignment::Center))
             .padding(0)
             .width(Length::Fill)
-            .on_press(Message::Info(Event::OpenServer(server.id)))
+            .on_press(open.clone())
             .style(crate::controls::lit_style(None, hover, 6.0));
+        let row =
+            crate::widgets::press::key_button(server.name, theme.accent, 6.0, Some(open), row);
         let heading = if sticker {
             expression::STICKER_FROM
         } else {
@@ -596,14 +604,20 @@ impl<'a> View<'a> {
                 .spacing(10)
                 .align_y(Alignment::Center)
                 .height(Length::Fill);
-                list = list.push(
-                    button(face)
-                        .padding([0, 6])
-                        .height(ROLE_ROW)
-                        .width(Length::Fill)
-                        .on_press(Message::Info(Event::RoleMember(member.id.clone())))
-                        .style(crate::controls::lit_style(None, hover, 6.0)),
-                );
+                let open = Message::Info(Event::RoleMember(member.id.clone()));
+                let face = button(face)
+                    .padding([0, 6])
+                    .height(ROLE_ROW)
+                    .width(Length::Fill)
+                    .on_press(open.clone())
+                    .style(crate::controls::lit_style(None, hover, 6.0));
+                list = list.push(crate::widgets::press::key_button(
+                    member.name.as_str(),
+                    theme.accent,
+                    6.0,
+                    Some(open),
+                    face,
+                ));
             }
             let tall = (members.len() as f32 * ROLE_ROW).min(ROLE_LIST);
             card = card.push(scroll_view(list).height(tall).style(scrollbar(theme)));

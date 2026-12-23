@@ -248,6 +248,42 @@ pub fn suggestion_count(app: &App) -> usize {
     }
 }
 
+/// The lit suggestion as a screen reader says it.
+pub fn lit_words(app: &App) -> String {
+    let suggest = &app.composer.suggest;
+    let two = |name: &str, more: &str| {
+        if more.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{name}, {more}")
+        }
+    };
+    let words = match shown_suggestions(app.ctx()) {
+        Some(Shown::Commands(rows, _)) => rows
+            .get(suggest.lit(rows.len()))
+            .map(|row| two(&row.name, &row.description)),
+        Some(Shown::Mentions(found)) => found
+            .get(suggest.lit(found.len()))
+            .map(|one| two(&one.name, one.username.as_deref().unwrap_or_default())),
+        Some(Shown::Emoji) => {
+            let lit = suggest.lit(suggest.emoji.len() + suggest.stickers.len());
+            match suggest.emoji.get(lit) {
+                Some(emoji) => Some(emoji.name.clone()),
+                None => suggest
+                    .stickers
+                    .get(lit.wrapping_sub(suggest.emoji.len()))
+                    .map(|sticker| sticker.name.clone()),
+            }
+        }
+        Some(Shown::Times) => {
+            let (_, name) = TIME_STYLES[suggest.lit(TIME_STYLES.len())];
+            Some(backcord_iced_kit::i18n::tr(name).to_owned())
+        }
+        None => None,
+    };
+    words.unwrap_or_default()
+}
+
 /// The caret moved in `which`: the `@`, `#` or `:name` word at it is
 /// found, unless Escape closed its suggestions.
 pub fn caret_moved(app: &mut App, which: Writing, text: &str, caret: usize) {

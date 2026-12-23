@@ -663,6 +663,11 @@ impl NamePicture {
         }
     }
 
+    /// The memory its pixels take.
+    pub fn bytes(&self) -> usize {
+        self.full.width as usize * self.full.height as usize * 4
+    }
+
     /// [`Self::view`] at `opacity`.
     pub fn view_faded<'a>(&self, opacity: f32) -> iced::Element<'a, crate::app::Message> {
         crate::widgets::Pic::new(self.image.clone(), iced::Size::new(self.width, self.height))

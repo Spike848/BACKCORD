@@ -655,6 +655,7 @@ impl App {
         }
         tasks.push(crate::timeline::scroll::follow_jumps(self));
         crate::message::linked::linked_sync(self);
+        crate::picker::thin_emoji(self);
         // Images of pictures the core let go of go too.
         self.win.pictures.prune();
         crate::call::call_sync(self);

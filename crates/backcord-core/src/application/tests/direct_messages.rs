@@ -763,6 +763,33 @@ fn discord_dms(extra: Vec<backcord_discord::service::Conversation>) -> Applicati
     app
 }
 
+/// Close DMs unpinned every DM as it was pressed, those Discord then kept
+/// too: a DM's pin goes once Discord closed it.
+#[test]
+#[cfg(feature = "discord")]
+fn a_dm_keeps_its_pin_until_discord_closed_it() {
+    use crate::application::{MassInput, MassKind, MassStep};
+    let annie = "discord:@me:30".to_owned();
+    let mut app = discord_dms(vec![]);
+    app.state.pinned = vec![annie.clone()];
+    app.dispatch(Action::MassActions(MassInput::Open));
+    let close = || Action::MassActions(MassInput::Run(MassKind::CloseDms));
+    assert!(app.dispatch(close()).is_empty(), "asks first");
+    assert!(matches!(
+        app.dispatch(close()).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::Mass { steps }))]
+            if *steps == [MassStep::CloseDm(annie.clone())]
+    ));
+    let removed = |result| Event::Removed {
+        place: annie.clone(),
+        result,
+    };
+    app.apply(removed(Err("no".into())));
+    assert_eq!(app.state.pinned, std::slice::from_ref(&annie));
+    app.apply(removed(Ok(())));
+    assert!(app.state.pinned.is_empty());
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn leaving_a_group_dm_asks_first_and_may_tell_no_one() {
@@ -1070,6 +1097,14 @@ fn a_dms_pins_load_when_shown_and_close_with_the_conversation() {
     let pinned = app.state.pins.as_ref().unwrap().messages.clone();
     let pinned = pinned.unwrap().unwrap();
     assert_eq!((pinned.len(), pinned[0].item.as_str()), (1, "d:8"));
+    // Discord refused: it's back, first as it was.
+    app.apply(Event::UnpinRefused {
+        room: "discord:@me:30".into(),
+        item: "d:9".into(),
+    });
+    let pinned = app.state.pins.as_ref().unwrap().messages.clone();
+    let pinned = pinned.unwrap().unwrap();
+    assert_eq!((pinned.len(), pinned[0].item.as_str()), (2, "d:9"));
 
     app.dispatch(Action::ShowPins(false));
     assert!(app.state.pins.is_none());

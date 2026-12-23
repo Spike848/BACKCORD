@@ -24,10 +24,9 @@ type Renderer = iced::Renderer;
 
 /// The words that start it unless others are chosen.
 pub const WORDS: &str = "congratulations, congrats, happy birthday, 🎉";
-/// How many pieces fall, for how long, and how often they move.
+/// How many pieces fall, and for how long.
 const PIECES: usize = 110;
 const LASTS: Duration = Duration::from_millis(3800);
-const FRAME: Duration = Duration::from_millis(33);
 /// The pieces' colours.
 const COLOURS: [u32; 6] = [0xf94144, 0xf9c74f, 0x90be6d, 0x43aa8b, 0x577590, 0xb5179e];
 
@@ -139,7 +138,7 @@ impl Widget<Message, Theme, Renderer> for Confetti {
         if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
             && self.start.elapsed() < LASTS
         {
-            shell.request_redraw_at(*now + backcord_iced_kit::widgets::paced(FRAME));
+            shell.request_redraw_at(crate::video::next_frame(*now));
         }
     }
 
@@ -178,6 +177,8 @@ impl Widget<Message, Theme, Renderer> for Confetti {
                         size,
                     ),
                     border: iced::Border::default().rounded(1.0),
+                    // As wide as it flutters, not a whole pixel more or less.
+                    snap: false,
                     ..Default::default()
                 },
                 Color { a: left, ..ink },

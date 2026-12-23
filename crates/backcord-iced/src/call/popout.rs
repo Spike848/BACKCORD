@@ -54,7 +54,10 @@ pub(crate) fn pop_out_at(app: &mut App, key: String, size: Size) -> Task<Message
         size
     };
     if let Some(popout) = app.call.popouts.iter().find(|popout| popout.key == key) {
-        return window::gain_focus(popout.id);
+        return Task::batch([
+            window::minimize(popout.id, false),
+            window::gain_focus(popout.id),
+        ]);
     }
     let mut settings = app.window_settings();
     settings.size = size;

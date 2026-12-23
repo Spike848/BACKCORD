@@ -180,3 +180,24 @@ fn write(copy: u64, kept: &HashMap<String, Vec<Seen>>) {
         tracing::warn!(%error, "could not keep the name history");
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Everyone met was kept for good, and the file grew with them. Whoever
+    /// changed names isn't what goes to make room.
+    #[test]
+    fn a_full_history_forgets_the_oldest_who_never_changed_names() {
+        let seen = |name: &str, at: u64| (name.to_owned(), name.to_owned(), at);
+        let mut names: HashMap<u64, Vec<Seen>> = (1..=8)
+            .map(|user| (user, vec![seen("one", user * 10)]))
+            .collect();
+        names.insert(9, vec![seen("old", 1), seen("new", 2)]);
+        forget(&mut names);
+        let mut left: Vec<u64> = names.keys().copied().collect();
+        left.sort_unstable();
+        assert_eq!(left, [3, 4, 5, 6, 7, 8, 9]);
+        assert_eq!(names[&9].len(), 2);
+    }
+}

@@ -164,7 +164,7 @@ impl<'a> Page<'a> {
             card,
         ];
         if let Some(storage) = state.storage {
-            parts.push(form::note(theme, storage));
+            parts.push(form::note(theme, backcord_iced_kit::i18n::tr(storage)));
         }
         let mut buttons = vec![];
         let ink = crate::theme::rgb(theme.text);

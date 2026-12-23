@@ -245,8 +245,8 @@ The sections:
 - **Transparency and blur**: **Menu opacity** sets how see-through Settings,
   the soundboard, the call's menus, right-click menus and profile cards are,
   and **Menu blur** and **Profile card blur** how blurred what's behind them
-  shows (frosted glass: as one opens, the window under it is taken once and
-  blurred; it shows when they're not fully opaque, with or without a custom
+  shows (frosted glass: as one opens, the window under it is taken once, with
+  a frame it draws and with nothing waiting for it, and blurred; it shows when they're not fully opaque, with or without a custom
   background). The preview draws its menu or card that see-through, over a
   milky haze as thick as the blur.
 - **Background**: the **custom background**, a picture behind the whole
@@ -335,6 +335,8 @@ they go at once and a wheel's notch scrolls over 180 ms. On:
   over 190 ms, the one before (Back) from the left, cut to the dialog.
 
 All of them ease out, and one turned back halfway goes on from where it is.
+They go by the frames' own clock (`motion::frame_time` in the kit), which
+steps evenly at any refresh rate and doesn't leap after a long frame.
 Without Phoenix animations tooltips and hovers show at
 once; a channel switch always does. What opens and what's new also comes in, only with Phoenix
 animations (`widgets/come.rs` in the kit), its fade each quad's, word's and
@@ -449,18 +451,20 @@ white. A button that can't be pressed burns at half strength.
 The fire is `widgets::flames` in the kit, a wrapper round the button
 (`controls::dock_button` and `dock_stop_button` take it as their last
 argument; `account.rs` wraps its own). It steps 60 times a second, as
-many steps as the time since its last frame holds, on the window's
-redraws: no message and no rebuild of the view, and only while it shows.
+many steps as the time since its last frame holds, and is drawn with every
+frame of the screen as far between its last two steps as the frame's time
+is, its sparks too, so it burns as evenly at 60, 144 or 240 Hz: no message
+and no rebuild of the view, and only while it shows.
 iced has no way to redraw one widget alone: each redraw draws the
 window's whole widget tree (the view itself isn't built again), and the
 software renderer then repaints only the areas that changed. Its heat's
-picture is made anew only once the fire has moved on two steps, 30
-pictures a second, or changed its tone or strength; between, and while
-it holds still, the one made is drawn again, so the GPU uploads no new
-picture each frame (the sparks, drawn as squares, move every frame). It holds its
-last frame, and asks for none, while Messages' Animate is set to never
-or the window isn't in front (as when it's minimized, or in Game Mode);
-in front it burns on in a loop, even with nobody using BACKCORD
+picture, a pixel a cell, is made anew once for each frame shown (at most
+four to a step), or as it changed its tone or strength; while it holds
+still, the one made is drawn again, so the GPU uploads nothing. It holds its
+last frame, and asks for none, while Messages' Animate is set to never,
+the window is minimized, or it isn't in front in Game Mode or with Animate
+set to only while focused; else it burns on in a loop, even with nobody
+using BACKCORD
 (`pictures::flames_move`). The dock's row
 stands 4 px lower and the account's name 2 px further from its buttons
 while it's on, so the fire reaches no text at rest (`flames::REACH`).

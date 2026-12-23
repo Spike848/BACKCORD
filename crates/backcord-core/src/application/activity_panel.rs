@@ -128,6 +128,11 @@ impl Application {
         }
     }
 
+    /// Whether the window is in front, as far as it said.
+    pub(super) fn looked_at(&self) -> bool {
+        self.feed_asks.focused
+    }
+
     pub(super) fn window_focused(&mut self, focused: bool) -> Vec<Effect> {
         self.feed_asks.focused = focused;
         if focused { self.ask_activity() } else { vec![] }

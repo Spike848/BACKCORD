@@ -7265,6 +7265,159 @@ mod tests {
         );
     }
 
+    /// A Discord on this computer that gives `answers` in turn, each a
+    /// status line's end, extra headers and a body; and what it was asked,
+    /// the lines before each request's headers.
+    async fn answers(
+        answers: &'static [(&'static str, &'static str, &'static str)],
+    ) -> (super::Api, tokio::task::JoinHandle<Vec<String>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let asked = tokio::spawn({
+            let base = base.clone();
+            async move {
+                let mut asked = vec![];
+                for (status, headers, body) in answers {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    let mut read = vec![];
+                    let line = loop {
+                        let mut chunk = [0; 4096];
+                        let got = socket.read(&mut chunk).await.unwrap();
+                        assert!(got > 0, "the request was cut short");
+                        read.extend_from_slice(&chunk[..got]);
+                        let text = String::from_utf8_lossy(&read).into_owned();
+                        let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                            continue;
+                        };
+                        let length = head
+                            .lines()
+                            .find_map(|line| {
+                                line.to_lowercase()
+                                    .strip_prefix("content-length: ")?
+                                    .parse::<usize>()
+                                    .ok()
+                            })
+                            .unwrap_or_default();
+                        if body.len() >= length {
+                            break head.lines().next().unwrap().to_owned();
+                        }
+                    };
+                    asked.push(line.trim_end_matches(" HTTP/1.1").to_owned());
+                    let body = body.replace("{base}", &base);
+                    let answer = format!(
+                        "HTTP/1.1 {status}\r\n{headers}content-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    socket.write_all(answer.as_bytes()).await.unwrap();
+                }
+                asked
+            }
+        });
+        let mut api = super::Api::anonymous().unwrap();
+        api.base = base;
+        (api, asked)
+    }
+
+    /// A 429 from in front of Discord has no JSON: its wait, in the header
+    /// alone, read as a second, and BACKCORD asked again too soon.
+    #[tokio::test]
+    async fn a_429_without_json_waits_as_its_header_says() {
+        let (api, asked) =
+            answers(&[("429 Too Many Requests", "retry-after: 30\r\n", "slow down")]).await;
+        // One with a captcha's solution isn't sent again by itself.
+        let captcha = crate::captcha::Captcha::from_body(&serde_json::json!({
+            "captcha_key": ["captcha-required"],
+            "captcha_service": "hcaptcha",
+            "captcha_sitekey": "site",
+        }))
+        .unwrap();
+        let context = serde_json::json!({});
+        let error = api
+            .accept_invite("code", "session", &context, Some((&captcha, "solution")))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            super::slow_down(&error),
+            Some(std::time::Duration::from_secs(30))
+        );
+        assert_eq!(asked.await.unwrap(), ["POST /invites/code"]);
+    }
+
+    /// Only the newest page of a channel's pins showed.
+    #[tokio::test]
+    async fn pins_go_on_from_when_the_last_one_was_pinned() {
+        let (api, asked) = answers(&[
+            (
+                "200 OK",
+                "",
+                r#"{"has_more": true, "items": [
+                    {"pinned_at": "2026-01-02T00:00:00+00:00", "message": {"id": "9"}},
+                    {"pinned_at": "2026-01-01T00:00:00+00:00", "message": {"id": "8"}}]}"#,
+            ),
+            (
+                "200 OK",
+                "",
+                r#"{"has_more": false, "items": [
+                    {"pinned_at": "2025-12-31T00:00:00+00:00", "message": {"id": "7"}}]}"#,
+            ),
+        ])
+        .await;
+        let (messages, next) = api.pins("5", None).await.unwrap();
+        let ids: Vec<_> = messages.iter().map(|message| &message["id"]).collect();
+        assert_eq!(ids, ["9", "8"]);
+        assert_eq!(next.as_deref(), Some("2026-01-01T00:00:00+00:00"));
+        let (messages, next) = api.pins("5", next.as_deref()).await.unwrap();
+        assert_eq!((messages.len(), next), (1, None), "the last page");
+        assert_eq!(
+            asked.await.unwrap(),
+            [
+                "GET /channels/5/messages/pins?limit=50",
+                "GET /channels/5/messages/pins?limit=50&before=2026-01-01T00%3A00%3A00%2B00%3A00",
+            ]
+        );
+    }
+
+    /// A long message cut in parts that failed halfway said nothing of the
+    /// parts already posted, so sending it again posted them twice; and its
+    /// file stayed in Discord's storage.
+    #[tokio::test]
+    async fn a_long_message_that_stops_halfway_says_how_much_went() {
+        let (api, asked) = answers(&[
+            (
+                "200 OK",
+                "",
+                r#"{"attachments": [{"upload_url": "{base}/storage", "upload_filename": "a/b.txt"}]}"#,
+            ),
+            ("200 OK", "", ""),
+            ("200 OK", "", r#"{"id": "1"}"#),
+            (
+                "403 Forbidden",
+                "",
+                r#"{"code": 50013, "message": "Missing Permissions"}"#,
+            ),
+            ("204 No Content", "", ""),
+        ])
+        .await;
+        let text = "a".repeat(crate::mr4_rest::MESSAGE_LIMIT + 1);
+        let files = vec![("b.txt".to_owned(), b"hi".to_vec())];
+        let error = api
+            .mr4_send("5", &text, files, None, false)
+            .await
+            .unwrap_err();
+        assert_eq!(error.to_string(), "only the first 1 of 2 parts were sent");
+        assert_eq!(
+            asked.await.unwrap(),
+            [
+                "POST /channels/5/attachments",
+                "PUT /storage",
+                "POST /channels/5/messages",
+                "POST /channels/5/messages",
+                "DELETE /attachments/a/b.txt",
+            ]
+        );
+    }
+
     #[test]
     fn a_429_is_a_rate_limit_and_other_refusals_are_not() {
         use super::{Refused, StatusCode};

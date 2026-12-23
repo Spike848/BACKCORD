@@ -21,6 +21,7 @@ use crate::{
     pictures::Icon,
     popover::{Popover, Side, Width},
     style::scrollbar,
+    widgets::press::{Role, press},
 };
 
 /// The search's field, a row's least height and the list's most.
@@ -119,17 +120,29 @@ pub fn dropdown<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         }
         let (hover, sunken) = (theme.hover, theme.sunken);
         let picked = choice.selected && !several;
+        let keys = press(
+            choice.label.as_str(),
+            if several {
+                Role::Switch(choice.selected)
+            } else {
+                Role::Option { chosen: picked }
+            },
+            theme.accent,
+            Some(Message::BotSelect(Event::Toggle(index))),
+        );
         list = list.push(
-            button(line)
-                .padding([6, 8])
-                .width(Length::Fill)
-                .height(Length::Shrink)
-                .on_press(Message::BotSelect(Event::Toggle(index)))
-                .style(crate::controls::lit_style(
-                    picked.then_some(sunken),
-                    hover,
-                    4.0,
-                )),
+            keys.round(4.0, -1.0).wrap(
+                button(line)
+                    .padding([6, 8])
+                    .width(Length::Fill)
+                    .height(Length::Shrink)
+                    .on_press(Message::BotSelect(Event::Toggle(index)))
+                    .style(crate::controls::lit_style(
+                        picked.then_some(sunken),
+                        hover,
+                        4.0,
+                    )),
+            ),
         );
     }
     let mut panel = column![].spacing(2).padding(4);

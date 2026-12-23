@@ -2740,6 +2740,24 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn a_messages_gifts_are_each_carded_once_and_at_most_three() {
+        let gift = |code: &str| format!("https://discord.gift/{code}");
+        let (a, b, c, d) = (
+            "AbCdEfGhIjKlMnOp",
+            "BbCdEfGhIjKlMnOp",
+            "CbCdEfGhIjKlMnOp",
+            "DbCdEfGhIjKlMnOp",
+        );
+        assert_eq!(
+            gift_codes(&format!("{} {} {}", gift(a), gift(b), gift(a))),
+            [a, b]
+        );
+        assert!(gift_codes(&format!("`{}`", gift(a))).is_empty(), "code");
+        let all = [a, b, c, d].map(gift).join(" ");
+        assert_eq!(gift_codes(&all), [a, b, c]);
+    }
+
     /// The second of two emoji of one name showed as the text ":pog~1:".
     #[test]
     fn a_previews_emoji_of_one_name_are_told_apart() {

@@ -16,7 +16,7 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     pin::Pin,
     sync::{
-        Arc, Mutex, OnceLock, RwLock, Weak,
+        Arc, Condvar, Mutex, OnceLock, RwLock, Weak,
         atomic::{AtomicBool, AtomicU16, Ordering},
     },
     task::{Context, Poll},
@@ -82,6 +82,51 @@ fn names_at_proxy(proxy: &str) -> String {
 /// network what they hid from it. Every request and WebSocket fails.
 pub fn block() {
     BLOCKED.store(true, Ordering::Relaxed);
+}
+
+/// Whether the settings below are still being read, and what tells once they
+/// aren't: see [`hold`].
+static HELD: Mutex<bool> = Mutex::new(false);
+static RELEASED: Condvar = Condvar::new();
+
+/// Keeps what connects as BACKCORD starts waiting until [`release`]: the
+/// account's files are read beside the window's settings, and a client made
+/// before those say the proxy, the encrypted DNS or the request firewall
+/// would go around them for as long as it lives. Dropped while still held,
+/// as when the window fails to open, nothing connects any more.
+#[must_use = "dropped, it closes the network"]
+pub struct Held(());
+
+pub fn hold() -> Held {
+    *HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
+    Held(())
+}
+
+/// The settings are in place: what waited connects as they say.
+pub fn release() {
+    *HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = false;
+    RELEASED.notify_all();
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        if *HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) {
+            block();
+            release();
+        }
+    }
+}
+
+/// Waits, blocking this thread, until the settings connections go by are in
+/// place; at once when nothing holds them. Never on the window's thread,
+/// which puts them there.
+pub(crate) fn wait_released() {
+    let held = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    drop(
+        RELEASED
+            .wait_while(held, |held| *held)
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    );
 }
 
 /// Whether the network is closed ([`block`]).
@@ -1106,6 +1151,28 @@ mod tests {
             "make these with net::configure or net::https_client, and look names up with \
              net::resolve: {around:#?}"
         );
+    }
+
+    /// Released only, as dropping it held closes every test's network.
+    #[test]
+    fn what_connects_waits_for_the_settings() {
+        // Nothing held: at once.
+        wait_released();
+        let held = hold();
+        let (connected, heard) = std::sync::mpsc::channel();
+        let waiting = std::thread::spawn(move || {
+            wait_released();
+            connected.send(()).unwrap();
+        });
+        assert!(
+            heard.recv_timeout(Duration::from_millis(50)).is_err(),
+            "not before the settings are in place"
+        );
+        release();
+        heard.recv_timeout(Duration::from_secs(5)).unwrap();
+        waiting.join().unwrap();
+        drop(held);
+        assert!(!blocked(), "released, the network stays open");
     }
 
     #[test]

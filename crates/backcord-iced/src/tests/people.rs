@@ -981,7 +981,7 @@ fn wear_magenta_frame(
 fn magenta_drawn(app: &App) -> Option<iced::Rectangle> {
     let mut ui =
         iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
-    let (width, height, rgba) = super::drawn(&mut ui);
+    let (width, height, rgba) = super::drawn_open(&mut ui);
     let scale = width as f32 / app.shell.frame.width;
     let (mut left, mut top, mut right, mut bottom) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
     for (index, pixel) in rgba.chunks_exact(4).enumerate() {
@@ -1968,6 +1968,33 @@ fn a_card_being_written_in_keeps_its_message_box_as_its_rest_comes() {
         let view = Arc::make_mut(state.profile.as_mut().expect("the card"));
         view.profile.bio = "Here now".into();
         view.profile.frame = frame;
+    });
+    tree.diff(app.view());
+    let mut focused = 0;
+    fields(&mut tree, &mut |field| {
+        focused += usize::from(field.is_focused());
+    });
+    assert_eq!(focused, all);
+
+    // The full profile's note too, as its bio and dates come late.
+    change(&mut app, |state| state.discord_user = Some("42".into()));
+    let _ = app.update(Message::Profile(profile::Event::Enlarge(None, false)));
+    change(&mut app, |state| {
+        let view = Arc::make_mut(state.profile.as_mut().expect("the full profile"));
+        view.loading = false;
+        view.profile.id = "77".into();
+        view.profile.bio.clear();
+        view.profile.created = None;
+        view.profile.joined = None;
+    });
+    let mut tree = Tree::new(app.view());
+    let all = count(&mut tree);
+    assert!(all > before, "the full profile's note");
+    fields(&mut tree, &mut |field| field.focus());
+    change(&mut app, |state| {
+        let view = Arc::make_mut(state.profile.as_mut().expect("the full profile"));
+        view.profile.bio = "Here now".into();
+        view.profile.created = Some("14 Nov 2023".into());
     });
     tree.diff(app.view());
     let mut focused = 0;

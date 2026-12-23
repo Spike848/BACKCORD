@@ -294,6 +294,21 @@ pub struct Opening {
     moving: Vec<Moving>,
     /// The dialog or screen a screen reader was last told of.
     told: Option<Layer>,
+    /// What a control pressed with a key opened, one over the last: which
+    /// press it was (`press::last_pressed`), for the keys to go back to that
+    /// control once Escape closes it.
+    came: Vec<Came>,
+    /// Escape was pressed in the message being handled.
+    escaped: bool,
+}
+
+/// What a control pressed with a key opened: which press it was, the layer,
+/// and the one that was then under it.
+#[derive(Clone, Copy)]
+struct Came {
+    pressed: u64,
+    layer: Layer,
+    under: Option<Layer>,
 }
 
 /// [`Opening`]'s mask of popups, a bit each ([`Popup::bit`]): wide enough
@@ -442,9 +457,10 @@ impl Layer {
     }
 
     /// Whether it's a dialog or a screen whose fields and controls Tab goes
-    /// among, or a popover of buttons (the account's, a profile card); the
-    /// switcher's moves its rows instead, the header's popovers have the one
-    /// field, and Delete's confirmation has its own two buttons.
+    /// among, a popover of buttons (the account's, a profile card, the inbox)
+    /// or a call full screen; the switcher's moves its rows instead, a menu
+    /// and the picker have their own keys, and Delete's confirmation has its
+    /// own two buttons.
     fn tabs_fields(self) -> bool {
         matches!(
             self,
@@ -466,14 +482,20 @@ impl Layer {
                 | Layer::CameraPreview
                 | Layer::AccountPopover
                 | Layer::Card
+                | Layer::ServerCard
+                | Layer::RoleCard
+                | Layer::ExpressionCard
+                | Layer::TagCard
+                | Layer::CallPopup
+                | Layer::Inbox
+                | Layer::SelectMenu
+                | Layer::BackyActivity
+                | Layer::FullCall
+                | Layer::Theatre
         ) || (self.field_keeps_escape()
             && !matches!(
                 self,
-                Layer::TtsPanel
-                    | Layer::Switcher
-                    | Layer::HeaderPopover
-                    | Layer::Search
-                    | Layer::TagsMenu
+                Layer::TtsPanel | Layer::Switcher | Layer::Search | Layer::TagsMenu
             ))
     }
 
@@ -656,7 +678,7 @@ impl App {
             open & !opening.open & keyed != 0,
             opening.open & !open & keyed != 0,
         );
-        let now = Instant::now();
+        let now = motion::moment();
         opening.moving.retain_mut(|moving| {
             let bit = mask(moving.bit);
             if open & bit != 0 || moving.closing {
@@ -700,8 +722,11 @@ impl App {
     /// go, one that opened what just closed has them again, and a screen
     /// reader is told of the dialog or screen that's now on top.
     pub(super) fn follow_keys(&mut self, (opened, closed): (bool, bool)) -> Task<Message> {
+        let home = self.keys_home();
         let keys = if opened {
             super::focus::settled(false)
+        } else if let Some(pressed) = home {
+            super::focus::home(pressed)
         } else if closed && self.dialog_holds_keys() {
             super::focus::back()
         } else {
@@ -750,6 +775,66 @@ impl App {
                 | Layer::CameraPreview
         );
         keys.chain(super::focus::opened(name, enter))
+    }
+
+    /// A control was just pressed with a key: what it opened, if anything
+    /// did, is noted with it.
+    pub(super) fn note_pressed(&mut self) {
+        let (top, under) = {
+            let mut open = self.layers().filter(|layer| layer.floats());
+            (open.next(), open.next())
+        };
+        let Some(layer) = top else {
+            self.opening.came.clear();
+            return;
+        };
+        if self
+            .opening
+            .came
+            .last()
+            .is_none_or(|last| last.layer != layer)
+        {
+            self.opening.came.push(Came {
+                pressed: press::last_pressed(),
+                layer,
+                under,
+            });
+        }
+    }
+
+    /// The press of the control whose layer Escape just closed, or that closed
+    /// some other way over the dialog the control is in. Where it opened
+    /// another as it closed (a menu its dialog), that one stands in its place.
+    fn keys_home(&mut self) -> Option<u64> {
+        let escaped = std::mem::take(&mut self.opening.escaped);
+        let mut closed = None;
+        while let Some(last) = self.opening.came.last().copied() {
+            if self.is_open(last.layer) {
+                break;
+            }
+            self.opening.came.pop();
+            closed = Some(last);
+        }
+        let closed = closed?;
+        if escaped {
+            return Some(closed.pressed);
+        }
+        let top = self.layers().find(|layer| layer.floats())?;
+        if closed.under == Some(top) {
+            return self.dialog_holds_keys().then_some(closed.pressed);
+        }
+        if self
+            .opening
+            .came
+            .last()
+            .is_none_or(|last| last.layer != top)
+        {
+            self.opening.came.push(Came {
+                layer: top,
+                ..closed
+            });
+        }
+        None
     }
 
     /// The popups closed and still drawn going, by their bits: the
@@ -910,6 +995,7 @@ impl App {
             keyboard::Key::Named(named) => Some(*named),
             _ => None,
         };
+        self.opening.escaped = named == Some(key::Named::Escape);
         let ctrl_c = modifiers.command() && key.as_ref() == keyboard::Key::Character("c");
         // A bio's selection copies over the layer it's in: one's own card
         // from the account panel takes the keys.
@@ -922,7 +1008,19 @@ impl App {
             && !modifiers.alt()
             && self.tabs_fields()
         {
+            // A call's controls full screen show, as the pointer has them.
+            crate::call::stage::stir_controls(self);
             return super::focus::step(!modifiers.shift());
+        }
+        // The Menu key and Shift+F10 open the context menu of the control
+        // with the keys, as a right click on it does.
+        let menu = match named {
+            Some(key::Named::ContextMenu) => modifiers.is_empty(),
+            Some(key::Named::F10) => modifiers == keyboard::Modifiers::SHIFT,
+            _ => false,
+        };
+        if menu && press::held().is_some() && !self.is_open(Layer::Menu) {
+            return super::focus::menu();
         }
         // The arrows go through an open dropdown's rows and a screen's pages.
         if matches!(named, Some(key::Named::ArrowDown | key::Named::ArrowUp))
@@ -979,15 +1077,12 @@ impl App {
         {
             return super::focus::next_place(self, !modifiers.shift());
         }
-        if modifiers.is_empty()
-            && let Some(press::Role::Row { list, .. }) = press::held()
+        // What one opened over the window has the keys first.
+        let held = press::held().filter(|_| !self.layers().any(Layer::floats));
+        if let Some(role) = held
+            && let Some(task) = self.window_key(role, named, modifiers)
         {
-            match named {
-                Some(key::Named::ArrowDown) => return super::focus::step_list(list, true),
-                Some(key::Named::ArrowUp) => return super::focus::step_list(list, false),
-                Some(key::Named::Escape) => return crate::composer::refocus(self),
-                _ => {}
-            }
+            return task;
         }
         if let Some(shortcut) = crate::shortcuts::of(&key, modifiers) {
             return self.shortcut(shortcut);
@@ -1016,6 +1111,61 @@ impl App {
             return self.escape();
         }
         crate::composer::type_anywhere(self, &key, modifiers, text)
+    }
+
+    /// A key with one of the window's own controls held, and nothing over it:
+    /// in a list the arrows, Home and End go through its rows; from a button
+    /// Tab and the arrows go round the others; Escape goes back to the
+    /// composer. None for any other key.
+    fn window_key(
+        &self,
+        role: press::Role,
+        named: Option<key::Named>,
+        modifiers: keyboard::Modifiers,
+    ) -> Option<Task<Message>> {
+        let named = named?;
+        // An open dropdown's rows are a popup's, as in a dialog.
+        let dropdown = matches!(
+            role,
+            press::Role::List { open: true } | press::Role::Option { .. }
+        );
+        if named == key::Named::Tab && !matches!(role, press::Role::Row { .. }) {
+            if !modifiers.is_empty() && modifiers != keyboard::Modifiers::SHIFT {
+                return None;
+            }
+            return Some(if dropdown {
+                super::focus::step(!modifiers.shift())
+            } else {
+                super::focus::step_button(!modifiers.shift())
+            });
+        }
+        if !modifiers.is_empty() {
+            return None;
+        }
+        let forward = matches!(named, key::Named::ArrowDown | key::Named::ArrowRight);
+        match (role, named) {
+            (press::Role::Row { list, .. }, key::Named::ArrowDown | key::Named::ArrowUp) => {
+                Some(super::focus::step_list(list, forward))
+            }
+            (press::Role::Row { list, .. }, key::Named::Home | key::Named::End) => {
+                Some(super::focus::list_end(list, named == key::Named::End))
+            }
+            (press::Role::Row { .. }, key::Named::Escape) => Some(crate::composer::refocus(self)),
+            (press::Role::Row { .. }, _) => None,
+            (_, key::Named::ArrowDown | key::Named::ArrowUp) if dropdown => {
+                Some(super::focus::step_rows(forward))
+            }
+            _ if dropdown => None,
+            (
+                _,
+                key::Named::ArrowDown
+                | key::Named::ArrowUp
+                | key::Named::ArrowLeft
+                | key::Named::ArrowRight,
+            ) => Some(super::focus::step_button(forward)),
+            (_, key::Named::Escape) => Some(crate::composer::refocus(self)),
+            _ => None,
+        }
     }
 
     /// A key for a layer that takes them all: those with keys of their own
@@ -1126,6 +1276,13 @@ impl App {
             return Task::none();
         }
         let first = self.layers().find(|layer| layer.closes_on_escape());
+        // A role's card over the profile it was opened from goes first.
+        let first = match first {
+            Some(Layer::Card) if self.cards.role_over && self.is_open(Layer::RoleCard) => {
+                Some(Layer::RoleCard)
+            }
+            first => first,
+        };
         match first {
             Some(layer) => self.shut(layer),
             // Shift+Escape marks the server read, as Discord's does.
@@ -1364,7 +1521,49 @@ mod tests {
     fn tab_goes_among_the_buttons_of_the_account_popover_and_the_card() {
         assert!(Layer::AccountPopover.tabs_fields());
         assert!(Layer::Card.tabs_fields());
+        for layer in [
+            Layer::Inbox,
+            Layer::HeaderPopover,
+            Layer::CallPopup,
+            Layer::RoleCard,
+            Layer::Theatre,
+        ] {
+            assert!(layer.tabs_fields(), "{layer:?}");
+        }
         assert!(!Layer::Menu.tabs_fields());
+        assert!(!Layer::Picker.tabs_fields());
+    }
+
+    /// The keys go back to the control whose menu or dialog Escape closed, to
+    /// the first one through a menu that opened a dialog, and to none once
+    /// something else closed it.
+    #[test]
+    fn the_keys_go_back_to_what_opened_the_layer_escape_closed() {
+        let (mut app, _folder) = crate::tests::preview();
+        let came = |pressed, layer| Came {
+            pressed,
+            layer,
+            under: None,
+        };
+        app.combos = true;
+        app.opening.came.push(came(7, Layer::Combos));
+        assert_eq!(app.keys_home(), None, "still open");
+        app.combos = false;
+        app.opening.escaped = true;
+        assert_eq!(app.keys_home(), Some(7));
+        assert_eq!(app.keys_home(), None, "once");
+
+        // A menu whose row opened a dialog.
+        app.opening.came.push(came(8, Layer::Menu));
+        app.combos = true;
+        assert_eq!(app.keys_home(), None);
+        app.combos = false;
+        app.opening.escaped = true;
+        assert_eq!(app.keys_home(), Some(8));
+
+        app.opening.came.push(came(9, Layer::Menu));
+        assert_eq!(app.keys_home(), None, "chosen, nothing over the window");
+        assert!(app.opening.came.is_empty());
     }
 
     /// What's drawn over a screen of settings has the keys and Escape before

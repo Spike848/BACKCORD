@@ -1226,7 +1226,8 @@ impl<'a> View<'a> {
             text(some_words(&prompt.title).unwrap_or_else(|| tr("New question")))
                 .size(20)
                 .font(BOLD)
-                .color(theme.text),
+                .color(theme.text)
+                .wrapping(text::Wrapping::WordOrGlyph),
             form::note(
                 theme,
                 match (prompt.single_select, prompt.required) {
@@ -1241,10 +1242,12 @@ impl<'a> View<'a> {
         .padding(24);
         for option in &prompt.options {
             let title = some_words(&option.title).unwrap_or_else(|| tr("Enter an answer..."));
-            let words = column![text(title).size(16).font(SEMIBOLD).color(theme.text)]
+            let wrap = text::Wrapping::WordOrGlyph;
+            let title = text(title).size(16).font(SEMIBOLD).color(theme.text);
+            let words = column![title.wrapping(wrap)]
                 .push(
                     some_words(&option.description)
-                        .map(|words| text(words).size(14).color(theme.muted)),
+                        .map(|words| text(words).size(14).color(theme.muted).wrapping(wrap)),
                 )
                 .spacing(2)
                 .width(Length::Fill);

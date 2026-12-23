@@ -106,7 +106,7 @@ impl Notices {
             body: alert.body.clone(),
             picture: alert.picture.clone(),
             other: alert.notice.is_some() || alert.event,
-            since: now,
+            since: backcord_iced_kit::widgets::motion::moment(),
             left: None,
             // Come while the rest are held, it has all its time once let go.
             ends: lasts.map(|lasts| (self.held.unwrap_or(now) + lasts, lasts)),
@@ -182,8 +182,11 @@ impl Notices {
             return Some((self.cards.remove(at).room, Task::none()));
         }
         let card = &mut self.cards[at];
-        card.left = Some(std::time::Instant::now());
-        Some((card.room.clone(), after(out, message(Event::Out(id)))))
+        card.left = Some(backcord_iced_kit::widgets::motion::moment());
+        Some((
+            card.room.clone(),
+            after(out + Duration::from_millis(100), message(Event::Out(id))),
+        ))
     }
 
     /// The conversation `room` is in front: its card, of a message read there
@@ -394,7 +397,11 @@ fn time_left<'a>(
     Some(
         crate::widgets::gauge(every, move |renderer, bounds| {
             use iced::advanced::{Renderer as _, renderer::Quad};
-            let share = share_left(ends, lasts, at.unwrap_or_else(Instant::now));
+            let share = share_left(
+                ends,
+                lasts,
+                at.unwrap_or_else(backcord_iced_kit::widgets::motion::draw_time),
+            );
             renderer.fill_quad(
                 Quad {
                     bounds: iced::Rectangle {

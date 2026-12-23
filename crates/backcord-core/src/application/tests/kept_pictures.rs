@@ -431,6 +431,66 @@ fn views_of_channels_closed_long_ago_keep_fewer_messages() {
     );
 }
 
+/// A picture of `bytes`, as its pixels take them.
+fn heavy(bytes: usize) -> Arc<Picture> {
+    Arc::new(Picture {
+        rgba: chat::Pixels::new(1, 1, vec![0; bytes]),
+        ..Picture::default()
+    })
+}
+
+#[test]
+fn a_few_large_pictures_go_as_many_small_ones_do() {
+    let mut app = connected();
+    let large = heavy(KEPT_PICTURE_BYTES / 8);
+    let mut arrive = |url: String| {
+        app.requested_pictures.insert(url.clone());
+        app.apply(Event::Picture {
+            url,
+            picture: large.clone(),
+        });
+        app.state.pictures.len()
+    };
+    for index in 0..9 {
+        assert_eq!(arrive(format!("{index}.png")), index + 1);
+    }
+    assert_eq!(arrive("9.png".into()), 0, "nothing shows them");
+    assert_eq!(arrive("10.png".into()), 1, "and it counts anew");
+}
+
+#[test]
+fn custom_emoji_scrolled_past_are_crowded_by_their_bytes() {
+    let mut app = connected();
+    let picture = heavy(KEPT_EMOJI_BYTES / 4);
+    let arrive = |app: &mut Application, index: usize| {
+        let url = format!("https://cdn.discordapp.com/emojis/{index}.png");
+        app.requested_pictures.insert(url.clone());
+        app.apply(Event::Picture {
+            url,
+            picture: picture.clone(),
+        });
+    };
+    for index in 0..4 {
+        arrive(&mut app, index);
+    }
+    assert!(!app.emoji_crowded());
+    arrive(&mut app, 4);
+    assert!(app.emoji_crowded());
+    let shown: Vec<String> = (0..4)
+        .map(|index| format!("https://cdn.discordapp.com/emojis/{index}.png"))
+        .collect();
+    app.dispatch(Action::KeepEmojiPictures(shown));
+    assert_eq!(app.state.pictures.len(), 4);
+    assert!(!app.emoji_crowded());
+    // As much as what's on screen takes doesn't count against it.
+    for index in 5..9 {
+        arrive(&mut app, index);
+    }
+    assert!(!app.emoji_crowded());
+    arrive(&mut app, 9);
+    assert!(app.emoji_crowded());
+}
+
 #[test]
 fn what_the_window_says_it_shows_stays() {
     let mut app = connected();

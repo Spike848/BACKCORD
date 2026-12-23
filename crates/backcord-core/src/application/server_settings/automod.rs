@@ -178,6 +178,9 @@ pub struct AutomodForm {
     /// What the form doesn't change, kept as the rule has it.
     enabled: bool,
     others: Vec<AutomodAction>,
+    /// The rule's keywords and allowed words holding a comma, which are one
+    /// each although commas separate them in the text.
+    whole: [Vec<String>; 2],
     pub saving: bool,
     pub error: Option<String>,
 }
@@ -440,6 +443,7 @@ impl AutomodForm {
             exempt_roles: Vec::new(),
             exempt_channels: Vec::new(),
             others: Vec::new(),
+            whole: Default::default(),
             saving: false,
             error: None,
         }
@@ -453,6 +457,7 @@ impl AutomodForm {
         form.keywords = rule.keywords.join(", ");
         form.regex = rule.regex.join("\n");
         form.allowed = rule.allowed.join(", ");
+        form.whole = [with_commas(&rule.keywords), with_commas(&rule.allowed)];
         form.presets.clone_from(&rule.presets);
         if rule.kind == AutomodKind::MentionSpam {
             form.mention_limit = rule.mention_limit.to_string();
@@ -633,15 +638,15 @@ impl AutomodForm {
     }
 
     fn keyword_list(&self) -> Vec<String> {
-        items(&self.keywords, true)
+        items(&self.keywords, &['\n', ','], &self.whole[0])
     }
 
     fn regex_list(&self) -> Vec<String> {
-        items(&self.regex, false)
+        items(&self.regex, &['\n'], &[])
     }
 
     fn allowed_list(&self) -> Vec<String> {
-        items(&self.allowed, true)
+        items(&self.allowed, &['\n', ','], &self.whole[1])
     }
 
     fn mentions(&self) -> Option<u8> {
@@ -733,21 +738,50 @@ fn toggle(list: &mut Vec<String>, id: &str, limit: usize) {
     }
 }
 
-/// A list typed as text: split at lines, and at commas when `commas`,
-/// each trimmed, the empty and repeated left out.
-fn items(text: &str, commas: bool) -> Vec<String> {
+/// Those of a rule's `words` holding a comma, which bots and other clients can
+/// give it: the form's text keeps each whole. One whose pieces are all words
+/// of the rule too is left out, as in the text it can't be told from them.
+fn with_commas(words: &[String]) -> Vec<String> {
+    let known = |piece: &str| words.iter().any(|word| word.trim() == piece.trim());
+    words
+        .iter()
+        .filter(|word| word.contains(',') && !word.split(',').all(known))
+        .cloned()
+        .collect()
+}
+
+/// A list typed as text: split at each of `marks` but those in one of
+/// `whole`, each trimmed, the empty and repeated left out.
+fn items(text: &str, marks: &[char], whole: &[String]) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut found: Vec<String> = Vec::new();
-    for item in text
-        .split(|c: char| c == '\n' || (commas && c == ','))
-        .map(str::trim)
-        .filter(|item| !item.is_empty())
-    {
-        if seen.insert(item) {
+    let mut rest = text;
+    loop {
+        rest = rest.trim_start();
+        // The longest of the whole ones that is here, and nothing more.
+        let kept = whole
+            .iter()
+            .map(|phrase| phrase.trim())
+            .filter(|phrase| {
+                rest.strip_prefix(*phrase).is_some_and(|after| {
+                    let after = after.trim_start_matches([' ', '\t', '\r']);
+                    after.is_empty() || after.starts_with(marks)
+                })
+            })
+            .map(str::len)
+            .max()
+            .unwrap_or(0);
+        let end = rest[kept..].find(marks).map(|at| kept + at);
+        let item = rest[..end.unwrap_or(rest.len())].trim();
+        if !item.is_empty() && seen.insert(item) {
             found.push(item.to_owned());
         }
+        let Some(end) = end else {
+            return found;
+        };
+        // Every mark is one byte.
+        rest = &rest[end + 1..];
     }
-    found
 }
 
 #[cfg(test)]
@@ -1002,6 +1036,33 @@ mod tests {
             panic!("not edited");
         };
         assert_eq!(*edited, kept, "unchanged, it saves the rule as it was");
+    }
+
+    #[test]
+    fn a_word_holding_a_comma_stays_one_as_its_rule_is_edited() {
+        let mut kept = rule("7", AutomodKind::Keyword);
+        kept.keywords = vec!["one".into(), "well, actually".into(), "two".into()];
+        kept.allowed = vec!["yes, sir".into()];
+        let mut page = AutomodPage::new(vec![kept.clone()]);
+        page.input(AutomodInput::Edit("7".into()));
+        assert!(!page.edited());
+        let saved = |page: &AutomodPage| page.form.as_ref().unwrap().rule();
+        assert_eq!(saved(&page), kept, "unchanged, it saves the rule as it was");
+        write(
+            &mut page,
+            AutomodText::Keywords,
+            "well, actually, new, well, actually then\nwell",
+        );
+        assert_eq!(
+            saved(&page).keywords,
+            ["well, actually", "new", "well", "actually then"],
+            "only that phrase, and nothing longer"
+        );
+        // One whose pieces are words of the rule too reads as those.
+        kept.keywords = vec!["a".into(), "b".into(), "a, b".into()];
+        let mut page = AutomodPage::new(vec![kept]);
+        page.input(AutomodInput::Edit("7".into()));
+        assert_eq!(saved(&page).keywords, ["a", "b"]);
     }
 
     #[test]

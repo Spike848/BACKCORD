@@ -75,6 +75,13 @@ impl Engine {
         }
     }
 
+    /// BACKCORD port: this engine, made before there was a window, telling
+    /// `shell` from now on.
+    pub(crate) fn with_shell(mut self, shell: Shell) -> Self {
+        self._shell = shell;
+        self
+    }
+
     #[cfg(any(feature = "image", feature = "svg"))]
     pub fn create_image_cache(&self) -> crate::image::Cache {
         self.image_pipeline.create_cache(

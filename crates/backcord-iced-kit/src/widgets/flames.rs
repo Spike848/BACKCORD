@@ -11,18 +11,15 @@
 //! Hotter and taller under the pointer; golden for a button that's on,
 //! crimson for one whose device is off or that stops what's live.
 //!
-//! The fire takes a step for each sixtieth of a second, on the window's
-//! redraws, about 60 a second, with no message and no rebuild of the
-//! view, and only while it shows; iced still draws the window's whole
-//! widget tree on each redraw, and the software renderer repaints only
-//! what changed. While it doesn't move it holds its last frame (a fire
+//! The fire takes a step for each sixtieth of a second, and is drawn with
+//! every frame of the screen, as far between its last two steps as the
+//! frame's time is, so it burns as evenly at 60 as at 240 Hz; with no
+//! message and no rebuild of the view, and only while it shows; iced still
+//! draws the window's whole widget tree on each redraw, and the software
+//! renderer repaints only what changed. While it doesn't move it holds its last frame (a fire
 //! warmed up from its seed, at first) and asks for none.
 
-use std::{
-    cell::RefCell,
-    sync::OnceLock,
-    time::{Duration, Instant},
-};
+use std::{cell::RefCell, sync::OnceLock, time::Instant};
 
 use iced::{
     Color, Element, Point, Radians, Rectangle, Size,
@@ -31,13 +28,10 @@ use iced::{
         image::{self as raster, Handle},
         renderer,
     },
-    window,
 };
 
-use super::{At, Hooks, Inner, Renderer, Wrap};
+use super::{At, Hooks, Inner, Renderer, Wrap, motion::draw_time};
 
-/// How long the fire waits for its next frame: about 60 a second.
-pub const FRAME: Duration = Duration::from_millis(16);
 /// The fire's steps a second.
 const STEPS_PER_SECOND: f32 = 60.0;
 /// The side of one cell of fire, wear, or a spark.
@@ -248,6 +242,8 @@ enum Spot {
 struct Spark {
     x: f32,
     y: f32,
+    /// Where it was a step before.
+    from: Point,
     speed: f32,
     age: f32,
     life: f32,
@@ -264,27 +260,29 @@ struct Blaze {
     seed: u32,
     spots: Vec<Spot>,
     heat: Vec<f32>,
-    next: Vec<f32>,
+    /// The heat a step before, which the next step is written over.
+    before: Vec<f32>,
     sparks: Vec<Spark>,
     roll: u32,
     /// Its steps so far, which its tongues sway by.
     steps: u32,
     /// The time of its last step.
     at: f32,
+    /// How far on it's drawn from the step before to the last one, 0 to 1.
+    part: f32,
     /// Its picture as last made, and of what: drawn again as it is until
-    /// the fire has moved on, so a still fire uploads nothing more and a
-    /// moving one a picture each [`STEPS_PER_PICTURE`] steps, not each frame.
+    /// the fire has moved on, so a still fire uploads nothing more, and a
+    /// moving one a small picture (a pixel a cell) for each frame shown.
     picture: Option<(PictureKey, Option<Handle>)>,
 }
 
-/// What a fire's picture shows: its steps, a picture's worth at a time,
-/// its tone and its alpha's bits.
-type PictureKey = (u32, Tone, u32);
+/// What a fire's picture shows: its steps, how far on from the one before
+/// it is in [`PARTS`], its tone and its alpha's bits.
+type PictureKey = (u32, u32, Tone, u32);
 
-/// How many of the fire's steps (at [`STEPS_PER_SECOND`]) each picture of
-/// it shows: 30 pictures a second. The sparks, drawn as quads, move each
-/// frame all the same.
-const STEPS_PER_PICTURE: u32 = 2;
+/// The parts of a step (at [`STEPS_PER_SECOND`]) its pictures tell apart:
+/// one for each frame up to 240 Hz.
+const PARTS: f32 = 4.0;
 
 /// When the fire's clock started: every button's time counts from it.
 fn epoch() -> Instant {
@@ -308,11 +306,8 @@ impl<M> Hooks<M> for Flames {
         shell: &mut Shell<'_, M>,
         child: &mut Inner<'_, '_, M>,
     ) {
-        if self.flame.moving
-            && let iced::Event::Window(window::Event::RedrawRequested(now)) = event
-            && at.viewport.intersects(&at.bounds.expand(2.0 * REACH))
-        {
-            shell.request_redraw_at(*now + super::paced(FRAME));
+        if self.flame.moving && at.viewport.intersects(&at.bounds.expand(2.0 * REACH)) {
+            super::each_frame(shell, event);
         }
         child.update(shell);
     }
@@ -326,7 +321,7 @@ impl<M> Hooks<M> for Flames {
     ) {
         let flame = self.flame;
         let lit = flame.enabled && at.cursor.is_over(at.bounds);
-        let time = flame.moving.then(|| seconds_at(Instant::now()));
+        let time = flame.moving.then(|| seconds_at(draw_time()));
         let fire = Fire::new(at.bounds, flame, lit);
         fire.ground(renderer);
         fire.wear(renderer, kept);
@@ -357,6 +352,7 @@ fn blaze_after(mut blaze: Blaze, fire: &Fire, time: Option<f32>) -> Blaze {
             }
             blaze.at += due / STEPS_PER_SECOND;
         }
+        blaze.part = ((time - blaze.at) * STEPS_PER_SECOND).clamp(0.0, 1.0);
     }
     blaze
 }
@@ -710,12 +706,13 @@ impl Blaze {
             seed: fire.seed,
             spots,
             heat: vec![0.0; size],
-            next: vec![0.0; size],
+            before: vec![0.0; size],
             sparks: Vec::new(),
             roll: hash(fire.seed ^ (time * STEPS_PER_SECOND) as u32) | 1,
             steps: 0,
             picture: None,
             at: time,
+            part: 1.0,
         };
         for _ in 0..40 {
             blaze.step(fire);
@@ -756,7 +753,7 @@ impl Blaze {
         for y in 0..height {
             for x in 0..width {
                 let at = (y * width + x) as usize;
-                self.next[at] = match self.spots[at] {
+                self.before[at] = match self.spots[at] {
                     Spot::Inside | Spot::Chip => 0.0,
                     Spot::Rim => {
                         // Mostly red and orange, now and then a hot spot.
@@ -795,7 +792,7 @@ impl Blaze {
                 };
             }
         }
-        std::mem::swap(&mut self.heat, &mut self.next);
+        std::mem::swap(&mut self.heat, &mut self.before);
         // Sparks off the top, drifting up and dying.
         let chance = if fire.lit { 0.12 } else { 0.05 };
         if self.sparks.len() < 8 && self.dice() < chance {
@@ -806,9 +803,11 @@ impl Blaze {
                 0.25 + 0.3 * self.dice(),
                 0.5 + 0.5 * self.dice(),
             );
+            let y = b.y - reach * 0.5;
             self.sparks.push(Spark {
                 x,
-                y: b.y - reach * 0.5,
+                y,
+                from: Point::new(x, y),
                 speed,
                 age: 0.0,
                 life,
@@ -817,22 +816,30 @@ impl Blaze {
         let sway = self.dice() - 0.5;
         for spark in &mut self.sparks {
             spark.age += 1.0 / STEPS_PER_SECOND;
+            spark.from = Point::new(spark.x, spark.y);
             spark.y -= spark.speed;
             spark.x += sway * 0.4;
         }
         self.sparks.retain(|spark| spark.age < spark.life);
     }
+
+    /// The heat of the cell `at`, `part` of the way from the step before
+    /// to the last.
+    fn heat_at(&self, at: usize, part: f32) -> f32 {
+        let before = self.before[at];
+        before + (self.heat[at] - before) * part
+    }
 }
 
 impl Fire {
-    /// The fire as one picture, a pixel a cell, scaled up without
-    /// smoothing, and its sparks.
-    /// The fire's picture, straight RGBA on the GPU, BGRA on the CPU: made
-    /// anew only once the fire has moved on a picture's worth, or changed
+    /// The fire's picture, a pixel a cell, straight RGBA on the GPU, BGRA
+    /// on the CPU: made anew only once the fire has moved on, or changed
     /// its look; none while nothing burns.
     fn picture(&self, blaze: &mut Blaze) -> Option<Handle> {
+        let part = (blaze.part * PARTS).round();
         let key = (
-            blaze.steps / STEPS_PER_PICTURE,
+            blaze.steps,
+            part as u32,
             self.flame.tone,
             self.alpha.to_bits(),
         );
@@ -844,8 +851,8 @@ impl Fire {
         let tone = self.flame.tone;
         let mut pixels = vec![0u8; blaze.heat.len() * 4];
         let mut any = false;
-        for (at, &heat) in blaze.heat.iter().enumerate() {
-            if let Some(colour) = fire_colour(heat) {
+        for at in 0..blaze.heat.len() {
+            if let Some(colour) = fire_colour(blaze.heat_at(at, part / PARTS)) {
                 pixels[at * 4..at * 4 + 4]
                     .copy_from_slice(&native(tinted(tone, colour).scale_alpha(self.alpha)));
                 any = true;
@@ -862,6 +869,7 @@ impl Fire {
         picture
     }
 
+    /// The fire's picture scaled up without smoothing, and its sparks.
     fn burn(&self, renderer: &mut Renderer, blaze: &mut Blaze) {
         use iced::advanced::{Renderer as _, image::Renderer as _};
         let origin = self.origin();
@@ -887,8 +895,10 @@ impl Fire {
         let [red, orange, yellow] = self.palette.rim;
         let top = self.bounds.y - 1.5 * REACH;
         for spark in &blaze.sparks {
-            let cooled = spark.age / spark.life;
-            if spark.y < top {
+            let age = spark.age - (1.0 - blaze.part) / STEPS_PER_SECOND;
+            let cooled = (age / spark.life).max(0.0);
+            let at = spark.from + (Point::new(spark.x, spark.y) - spark.from) * blaze.part;
+            if at.y < top {
                 continue;
             }
             let colour = if cooled < 0.35 {
@@ -900,7 +910,7 @@ impl Fire {
             };
             renderer.fill_quad(
                 renderer::Quad {
-                    bounds: Rectangle::new(Point::new(spark.x, spark.y), Size::new(CELL, CELL)),
+                    bounds: Rectangle::new(at, Size::new(CELL, CELL)),
                     ..Default::default()
                 },
                 colour.scale_alpha(self.alpha * (1.0 - cooled * 0.7)),
@@ -956,9 +966,9 @@ mod tests {
         }
     }
 
-    /// A still fire's picture is made once however often it's drawn, and
-    /// a moving one's once a picture's worth of steps, not every frame:
-    /// each picture made is a new image the GPU uploads.
+    /// A still fire's picture is made once however often it's drawn, and a
+    /// moving one's once for each frame shown, at 60 as at 240 Hz: each
+    /// picture made is a new image the GPU uploads.
     #[test]
     fn a_fire_makes_a_picture_only_when_it_has_moved_on() {
         let fire = fire(true);
@@ -971,22 +981,41 @@ mod tests {
             assert_eq!(again.id(), first.id(), "the same picture");
         }
         assert_eq!(made(), before, "none made while still");
-        // A second of frames, the fire moving at its own pace.
-        let mut ids = std::collections::HashSet::new();
-        let mut time = blaze.at;
-        for _ in 0..60 {
-            time += 1.0 / STEPS_PER_SECOND;
-            blaze = blaze_after(blaze, &fire, Some(time));
-            if let Some(picture) = fire.picture(&mut blaze) {
+        // A second of frames, each drawn twice: a picture for each, and as
+        // many steps whatever the screen's rate.
+        for rate in [60_u16, 240] {
+            let mut ids = std::collections::HashSet::new();
+            let (start, steps) = (blaze.at, blaze.steps);
+            for frame in 1..=rate {
+                let time = start + f32::from(frame) / f32::from(rate);
+                blaze = blaze_after(blaze, &fire, Some(time));
+                let picture = fire.picture(&mut blaze).expect("it burns");
+                let again = fire.picture(&mut blaze).expect("it burns");
+                assert_eq!(picture.id(), again.id(), "one for a frame");
                 ids.insert(picture.id());
             }
+            assert_eq!(ids.len(), usize::from(rate), "at {rate} Hz");
+            assert_eq!(blaze.steps - steps, 60, "at {rate} Hz");
         }
-        let pictures = ids.len() as u32;
-        assert!(
-            pictures <= 60 / STEPS_PER_PICTURE + 1,
-            "{pictures} pictures in 60 frames"
-        );
-        assert!(pictures >= 2, "it still moves");
+    }
+
+    /// Between two steps the fire and its sparks are drawn on the way from
+    /// one to the other, never past either.
+    #[test]
+    fn a_fire_goes_evenly_from_one_step_to_the_next() {
+        let fire = fire(true);
+        let mut blaze = Blaze::new(&fire, 0.0);
+        blaze = blaze_after(blaze, &fire, Some(1.5 / STEPS_PER_SECOND));
+        assert!((blaze.part - 0.5).abs() < 1e-3, "{}", blaze.part);
+        for at in 0..blaze.heat.len() {
+            let (before, last) = (blaze.before[at], blaze.heat[at]);
+            assert_eq!(blaze.heat_at(at, 0.0), before);
+            let middle = blaze.heat_at(at, 0.5);
+            assert!((middle - (before + last) / 2.0).abs() < 1e-5);
+        }
+        // Held, it stays where it was drawn.
+        let part = blaze.part;
+        assert_eq!(blaze_after(blaze, &fire, None).part, part);
     }
 
     #[test]

@@ -234,17 +234,19 @@ pub fn backdrop(app: &App) -> Option<Element<'_, Message>> {
     let speed = number(prefs, plugins::FX_SPEED, 100, 0, 400) as f32 / 100.0;
     let pack = pack(prefs);
     if backcord_iced_kit::renderer::gpu() {
-        let fps = number(prefs, plugins::FX_FPS, 30, 1, 120);
+        // The screen's own frames unless fewer are asked for.
+        let fps: Option<u32> = plugins::text_of(prefs, plugins::FX_FPS).trim().parse().ok();
         let limit = number(prefs, plugins::FX_BUDGET, 8, 1, 100);
         return Some(
             shader::Shader::new(Fx {
                 pack: pack.index(),
                 speed,
-                frame: Duration::from_secs(1) / fps,
+                frame: fps.map(|fps| Duration::from_secs(1) / fps.clamp(1, 120)),
                 limit: Duration::from_millis(u64::from(limit)),
                 accent: colour(accent),
                 base: colour(base),
-                moving,
+                // Held at no speed, it asks for no frames.
+                moving: moving && speed > 0.0,
             })
             .width(Length::Fill)
             .height(Length::Fill)
@@ -264,21 +266,61 @@ pub fn backdrop(app: &App) -> Option<Element<'_, Message>> {
 
 // The GPU's.
 
-/// The shader program: the pack, how fast, its frame and time limit.
+/// The shader program: the pack, how fast, how far apart its frames are
+/// (none for each of the screen's) and their time limit.
 struct Fx {
     pack: u8,
     speed: f32,
-    frame: Duration,
+    frame: Option<Duration>,
     limit: Duration,
     accent: [f32; 4],
     base: [f32; 4],
     moving: bool,
 }
 
+/// When the pack's next frame is due.
+#[derive(Debug, Default)]
+struct Pace(Option<Instant>);
+
+impl Pace {
+    /// The window is drawn at `now`, the pack's frames `every` so far apart
+    /// or, with none, each of the screen's, which shows one a `period`: how
+    /// late the frame due came, when it did.
+    ///
+    /// Frames set further apart keep their own beat, whatever a frame took
+    /// and whatever else has the window drawn between two. Such a frame
+    /// shows on the screen's next after its time, so up to a period after
+    /// isn't late.
+    fn frame(
+        &mut self,
+        now: Instant,
+        every: Option<Duration>,
+        period: Duration,
+    ) -> Option<Duration> {
+        let before = self.0;
+        let Some(every) = every else {
+            self.0 = Some(now + period);
+            return before.map(|due| now.saturating_duration_since(due));
+        };
+        match before {
+            Some(due) if now < due => None,
+            Some(due) => {
+                let next = due + every;
+                self.0 = Some(if next > now { next } else { now + every });
+                Some(now.duration_since(due).saturating_sub(period))
+            }
+            None => {
+                self.0 = Some(now + every);
+                None
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct FxState {
     start: Option<Instant>,
-    due: Option<Instant>,
+    pace: Pace,
     seconds: f32,
     governor: Governor,
 }
@@ -298,25 +340,33 @@ impl shader::Program<Message> for Fx {
             return None;
         };
         let start = *state.start.get_or_insert(*now);
-        if let Some(due) = state.due.take() {
-            state
-                .governor
-                .frame(now.saturating_duration_since(due), self.limit);
-        }
-        let level = state.governor.level;
-        LEVEL.store(level, Ordering::Relaxed);
-        if !self.moving || level >= STILL {
+        if !self.moving || state.governor.level >= STILL {
+            LEVEL.store(state.governor.level, Ordering::Relaxed);
+            state.pace = Pace::default();
             return None;
         }
-        state.seconds = now.saturating_duration_since(start).as_secs_f32();
-        let frame = if level >= FEWER_FRAMES {
-            self.frame * 2
+        let screen = crate::video::screen_period();
+        let every = if backcord_iced_kit::widgets::game_mode() {
+            Some(backcord_iced_kit::widgets::paced(
+                self.frame.unwrap_or(screen),
+            ))
+        } else if state.governor.level >= FEWER_FRAMES {
+            Some(self.frame.unwrap_or(screen) * 2)
         } else {
             self.frame
         };
-        let due = *now + backcord_iced_kit::widgets::paced(frame);
-        state.due = Some(due);
-        Some(shader::Action::request_redraw_at(due))
+        // The window may be on another screen, slower than the main one: no
+        // frame a 60 Hz one had it wait for is late.
+        let period = screen.max(Duration::from_micros(16_667));
+        if let Some(late) = state.pace.frame(*now, every, period) {
+            state.governor.frame(late, self.limit);
+        }
+        LEVEL.store(state.governor.level, Ordering::Relaxed);
+        state.seconds = now.saturating_duration_since(start).as_secs_f32();
+        Some(match (every, state.pace.0) {
+            (Some(_), Some(due)) => shader::Action::request_redraw_at(due),
+            _ => shader::Action::request_redraw(),
+        })
     }
 
     fn draw(&self, state: &FxState, _cursor: mouse::Cursor, _bounds: Rectangle) -> Frame {
@@ -372,6 +422,11 @@ impl Frame {
 
 impl shader::Primitive for Frame {
     type Pipeline = Pipeline;
+
+    /// The window's plain ground shows until its shader is compiled.
+    fn can_wait(&self) -> bool {
+        true
+    }
 
     fn prepare(
         &self,
@@ -841,6 +896,47 @@ mod tests {
             governor.frame(Duration::ZERO, limit);
         }
         assert_eq!(governor.level, STILL, "still stays still");
+    }
+
+    /// At 30 a second on a 60 Hz screen, other things drawing every frame:
+    /// each is due a thirtieth after the last, none counts as late, and one
+    /// held up moves none after it.
+    #[test]
+    fn frames_set_apart_keep_their_beat() {
+        let start = Instant::now();
+        let screen = Duration::from_micros(16_667);
+        let every = Duration::from_micros(33_333);
+        let mut pace = Pace::default();
+        assert_eq!(pace.frame(start, Some(every), screen), None);
+        let mut frames = 0;
+        for n in 1..=120 {
+            if let Some(late) = pace.frame(start + screen * n, Some(every), screen) {
+                assert_eq!(late, Duration::ZERO, "the screen's frame {n}");
+                frames += 1;
+            }
+        }
+        assert!((59..=60).contains(&frames), "{frames} in two seconds");
+        let due = pace.0.expect("the next");
+        let late = pace.frame(due + Duration::from_millis(30), Some(every), screen);
+        assert_eq!(late, Some(Duration::from_millis(30) - screen));
+        assert_eq!(pace.0, Some(due + every), "still on the beat");
+    }
+
+    #[test]
+    fn with_none_set_every_frame_of_the_screen_is_the_packs() {
+        let start = Instant::now();
+        let screen = Duration::from_micros(6_944);
+        let mut pace = Pace::default();
+        assert_eq!(pace.frame(start, None, screen), None);
+        for n in 1..10 {
+            let late = pace.frame(start + screen * n, None, screen);
+            assert_eq!(late, Some(Duration::ZERO));
+        }
+        // Two of the screen's frames missed count as late.
+        assert_eq!(
+            pace.frame(start + screen * 12, None, screen),
+            Some(screen * 2)
+        );
     }
 
     #[test]

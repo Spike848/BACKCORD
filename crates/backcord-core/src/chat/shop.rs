@@ -229,7 +229,16 @@ impl ShopCatalog {
         let Some(variant) = &product.variant else {
             return Vec::new();
         };
-        let Some((category, _)) = self.product(&product.sku) else {
+        // Every card in view asks, on every view: a product of this catalog
+        // is found by where it lies in its category's, not by comparing its
+        // SKU with the hundreds before it.
+        let place = std::ptr::from_ref(product);
+        let Some(category) = self
+            .categories
+            .iter()
+            .find(|category| category.products.as_ptr_range().contains(&place))
+            .or_else(|| self.product(&product.sku).map(|(category, _)| category))
+        else {
             return Vec::new();
         };
         category

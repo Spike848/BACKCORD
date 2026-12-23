@@ -298,12 +298,19 @@ pub(super) fn request_item<'a>(
             .padding(0)
             .width(36)
             .height(36)
-            .on_press(message)
+            .on_press(message.clone())
             .style(crate::controls::lit_style(
                 Some(theme.raised),
                 theme.active,
                 18.0,
             ));
+        let face = crate::widgets::press::key_button(
+            format!("{label}, {}", request.name),
+            theme.accent,
+            18.0,
+            Some(message),
+            face,
+        );
         iced::widget::tooltip(
             face,
             controls::tip(theme, label),

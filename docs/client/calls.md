@@ -27,8 +27,7 @@ The call's views and what they do are in `call/`.
   call shows (`stage::decorations` asks for it; Reduce motion shows its
   still). One player serves everyone who wears the same: the avatars of
   tiles beside each other are one size. From 10 tiles on, they play
-  thriftily (`Players::thrifty`), at most 30 frames a second and from
-  their kept frames. Full Avatar Tiles' avatars wear none. Each tile is a
+  thriftily (`Players::thrifty`), every frame, from their kept frames. Full Avatar Tiles' avatars wear none. Each tile is a
   `tile::Tile`: a camera, a stream or the avatar (a camera keeps its last
   frame if frames stop; like a stream it shows whole, black bars beside it
   where its shape isn't the tile's, upright or wide alike, and only the
@@ -114,7 +113,8 @@ The call's views and what they do are in `call/`.
 - How the tiles move, as Discord's Phoenix client (kit
   `widgets/tile_motion.rs`): a camera whose first frame hasn't come is a
   placeholder in the theme's raised ground with two accent cubes going
-  round its middle, a turn every 1.2 s, redrawn only while it shows; its
+  round its middle, a turn every 1.2 s, redrawn with every frame of the
+  screen, only while it shows; its
   first frame fades in over it in 155 ms, eased out (`Video::fade_from`,
   each image's own alpha).
   The fade and the wheel's zoom are kept by the video's source
@@ -201,9 +201,10 @@ The call's views and what they do are in `call/`.
   Over the call full screen (the theatre and the large tile alike) the
   same blur button, leave and exit sit at the bottom right, and the
   Dynamic Island hides, so nothing covers the stream's top.
-  The controls rise in as the pointer moves and go three seconds after it
-  stops, the pointer and the tile's own buttons with them
-  (`call/awake.rs`, `stage::controls_away`); the large tile's buttons stay
+  The controls rise in as the pointer moves, or Tab is pressed, and go three
+  seconds after it stops, unless the keys are on one, the pointer and the tile's own buttons with them
+  (`call/awake.rs`, `stage::controls_away`), told of its moves at most
+  four times a second while they show (`Stirs`); the large tile's buttons stay
   away under the controls, which offer the same.
   At their right, in a voice channel or a DM, Full screen call (`Event::Theatre`)
   puts the call over the whole screen (`theatre_view`, a layer of
@@ -401,8 +402,10 @@ The call's views and what they do are in `call/`.
   in the top right, its title and stop under the pointer; a click returns
   to the call, a drag moves it anywhere right of the channel list and
   under the header, and its edges and corners resize it, keeping its
-  shape. Let go over a voice channel's Join and who is in it, it moves
-  the least way clear of them.
+  shape. A drag only redraws it (`corner::Carry`): a view is built as it
+  begins and as it's let go, not at each of the mouse's moves. Let go over
+  a voice channel's Join and who is in it, it moves the least way clear of
+  them.
 - Pop Out Stream (a watched stream's menu, and someone's voice menu while
   their stream shows) and Pop Out User (their voice menu while their
   camera shows) put that video in a window of its own

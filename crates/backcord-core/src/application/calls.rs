@@ -879,6 +879,15 @@ impl Application {
             self.state.voice.phase,
             Phase::Connected | Phase::Reconnecting
         );
+        if !connected {
+            match command {
+                voice::Command::Mute(false) => self.silenced_joining = (false, false),
+                voice::Command::Mute(true) => self.silenced_joining.0 = true,
+                voice::Command::Deafen(deafen) => self.silenced_joining.1 = deafen,
+                voice::Command::DeafenUnmuted => self.silenced_joining = (false, true),
+                _ => {}
+            }
+        }
         let sound = match &command {
             _ if !connected => None,
             voice::Command::Deafen(true) | voice::Command::DeafenUnmuted => Some(Sound::Deafen),
@@ -910,6 +919,9 @@ impl Application {
     pub(super) fn voice_command_quietly(&mut self, command: voice::Command) -> Vec<Effect> {
         if let voice::Command::ReceiveLimit(limit) = command {
             voice::set_receive_limit(limit);
+        }
+        if matches!(command, voice::Command::Join(_)) {
+            self.silenced_joining = (false, false);
         }
         if matches!(command, voice::Command::Leave) {
             self.state.switch_voice = None;

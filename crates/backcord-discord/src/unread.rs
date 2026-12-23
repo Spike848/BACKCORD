@@ -343,6 +343,14 @@ impl Unreads {
                     );
                     self.counts.remove(channel);
                 } else {
+                    if guild == PRIVATE {
+                        // A DM without a read state of its own was read up to
+                        // its newest message before this one.
+                        self.reads.entry(channel.to_owned()).or_insert(Read {
+                            last: read_to,
+                            mentions: 0,
+                        });
+                    }
                     if author != me
                         && !self.hushed
                         && (guild == PRIVATE || self.mentions_me(guild, data, me, roles.get(guild)))
@@ -586,7 +594,10 @@ impl Unreads {
             .quiet
             .get(channel)
             .is_some_and(|&(from, newest)| read.last >= from && last <= newest);
-        (last > read.last && !quiet, read.mentions)
+        (
+            last > read.last && !quiet,
+            if quiet { 0 } else { read.mentions },
+        )
     }
 
     fn read_state(&self, guild: &str, channel: &str) -> Read {
@@ -859,6 +870,99 @@ mod tests {
         assert_eq!(unreads.unlisted(|channel| channel == "40"), ["44", "41"]);
     }
 
+    /// A server's #general, read up to its newest message, 500, where only
+    /// mentions notify.
+    fn read_general() -> Unreads {
+        Unreads::from_ready(&json!({
+            "guilds": [{"id": "10",
+                "properties": {"name": "Test", "default_message_notifications": 1},
+                "channels": [{"id": "11", "type": 0, "last_message_id": "500"}]}],
+            "read_state": {"entries": [
+                {"id": "11", "last_message_id": "500", "mention_count": 0},
+            ], "partial": false, "version": 1},
+        }))
+    }
+
+    /// A poll's result comes in its maker's name, but they didn't write it:
+    /// it read the channel as their own message does.
+    #[test]
+    fn the_result_of_its_own_poll_is_unread_and_mentions_nobody() {
+        let mut unreads = read_general();
+        let result = json!({"id": "600", "channel_id": "11", "guild_id": "10", "type": 46,
+            "author": {"id": "1"}, "mentions": [{"id": "1"}]});
+        assert!(unreads.apply(&Event::MessageCreate, &result, "1", &HashMap::new()));
+        assert_eq!(unreads.state("10", "11"), (true, 0));
+        assert_eq!(unreads.last_read("10", "11"), 500);
+    }
+
+    /// A DM with no read state of its own counts as read, which a new
+    /// message must not carry along with it.
+    #[test]
+    fn the_result_of_its_own_poll_in_a_dm_never_read_is_unread() {
+        let mut unreads = Unreads::default();
+        unreads.last_messages.insert("40".into(), 500);
+        let result = json!({"id": "600", "channel_id": "40", "type": 46, "author": {"id": "1"}});
+        assert!(unreads.apply(&Event::MessageCreate, &result, "1", &HashMap::new()));
+        assert_eq!(unreads.state(PRIVATE, "40"), (true, 0));
+    }
+
+    /// The echo of an ack for where the channel already was read cleared
+    /// the mention that came in between.
+    #[test]
+    fn the_echo_of_an_ack_keeps_the_mentions_since() {
+        let mut unreads = read_general();
+        let roles = HashMap::new();
+        let mention = json!({"id": "600", "channel_id": "11", "guild_id": "10", "type": 0,
+            "author": {"id": "2"}, "mentions": [{"id": "1"}]});
+        assert!(unreads.apply(&Event::MessageCreate, &mention, "1", &roles));
+        let mut ack = json!({"channel_id": "11", "message_id": "500", "mention_count": 0});
+        assert!(!unreads.apply(&Event::MessageAck, &ack, "1", &roles));
+        assert_eq!(unreads.state("10", "11"), (true, 1));
+        // Mark Unread on another device still says how many there are.
+        ack["manual"] = json!(true);
+        ack["mention_count"] = json!(3);
+        assert!(unreads.apply(&Event::MessageAck, &ack, "1", &roles));
+        assert_eq!(unreads.state("10", "11"), (true, 3));
+    }
+
+    /// A new post is its forum's newest message: someone else's makes it
+    /// unread, this account's own reads it.
+    #[test]
+    fn a_new_post_makes_its_forum_unread_unless_its_own() {
+        let mut unreads = read_general();
+        let roles = HashMap::new();
+        let post = |id: &str, owner: &str, kind: u64| {
+            json!({"id": id, "type": kind, "guild_id": "10", "parent_id": "11",
+                "owner_id": owner, "newly_created": true})
+        };
+        unreads.apply(&Event::ThreadCreate, &post("600", "2", 12), "1", &roles);
+        assert_eq!(
+            unreads.state("10", "11"),
+            (false, 0),
+            "a private thread isn't shown there"
+        );
+        unreads.apply(&Event::ThreadCreate, &post("601", "2", 11), "1", &roles);
+        assert_eq!(unreads.state("10", "11"), (true, 0));
+        unreads.apply(&Event::ThreadCreate, &post("602", "1", 11), "1", &roles);
+        assert_eq!(unreads.state("10", "11"), (false, 0));
+        assert_eq!(unreads.last_read("10", "11"), 602);
+    }
+
+    /// A server's default notification level changed while BACKCORD runs
+    /// was learned only with the next READY.
+    #[test]
+    fn a_servers_new_default_level_decides_at_once() {
+        let mut unreads = read_general();
+        let roles = HashMap::new();
+        let message = json!({"id": "600", "channel_id": "11", "guild_id": "10", "type": 0,
+            "author": {"id": "2"}});
+        let place = ("11", None, None);
+        assert!(!unreads.notifies(&message, "1", &roles, place, true));
+        let update = json!({"id": "10", "name": "Test", "default_message_notifications": 0});
+        unreads.apply(&Event::GuildUpdate, &update, "1", &roles);
+        assert!(unreads.notifies(&message, "1", &roles, place, true));
+    }
+
     #[test]
     fn a_new_message_in_a_read_dm_keeps_where_it_was_read() {
         let ready = json!({
@@ -1110,5 +1214,20 @@ mod tests {
             "owner_id": "1", "newly_created": true});
         unreads.apply(&Event::ThreadCreate, &thread, "1", &HashMap::new());
         assert_eq!(unreads.state("10", "11"), (false, 0));
+    }
+
+    #[test]
+    fn a_silenced_dm_shows_no_mention_after_a_new_ready() {
+        let mut kept = Unreads::default();
+        kept.last_messages.insert("40".into(), 600);
+        kept.quiet.insert("40".into(), (500, 600));
+        let unreads = Unreads::from_ready_with(
+            &json!({
+                "read_state": {"entries": [{"id": "40", "last_message_id": "500", "mention_count": 1}],
+                    "partial": true},
+            }),
+            Some(kept),
+        );
+        assert_eq!(unreads.state(PRIVATE, "40"), (false, 0));
     }
 }

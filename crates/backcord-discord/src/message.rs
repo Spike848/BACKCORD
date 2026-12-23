@@ -3617,6 +3617,24 @@ impl Names {
         (rendered, mentions)
     }
 
+    /// The people `content` mentions, outside code, who have no name known
+    /// in `guild`: they show as the `<@id>` they're written as.
+    pub(crate) fn unnamed(&self, guild: &str, content: &str) -> Vec<u64> {
+        let mut found = Vec::new();
+        read_tags(content, |part| {
+            if let Part::Tag(tag) = part
+                && let Some(user) = tag.strip_prefix("@!").or_else(|| tag.strip_prefix('@'))
+                && user.bytes().all(|byte| byte.is_ascii_digit())
+                && let Some(known) = id(user)
+                && self.name(guild, user).is_none()
+            {
+                found.push(known);
+            }
+            false
+        });
+        found
+    }
+
     /// [`Names::render`], telling `rendered` of each tag shown as text: the
     /// tag, where its text starts and the text. `@everyone` and `@here` are
     /// tags of their own, as Discord's client finds them anywhere but after
@@ -5734,6 +5752,11 @@ mod tests {
             ":pog~1: :pog~2:"
         );
         assert!(names.knows_member("10", "2") && !names.knows_member("10", "1"));
+        // Those with no name yet, to ask for: no role, game, or one in code.
+        assert_eq!(
+            names.unnamed("10", "<@9> <@2> <@!8> `<@7>` \\<@6> <@&5> <@$4> <@x> <@>"),
+            [9, 8]
+        );
         // A sound's tag, `<sound:GUILD:SOUND>`, shows as the text it is.
         assert_eq!(
             names.render_mentions(None, "hi <sound:0:77>"),

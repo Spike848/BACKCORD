@@ -921,6 +921,44 @@ fn a_privacy_change_shows_at_once_and_goes_back_if_refused() {
     );
 }
 
+/// Refused, the sound, stream and Clips settings used to stay as changed
+/// here: each shows what Discord has.
+#[test]
+#[cfg(feature = "discord")]
+fn a_refused_sound_stream_or_clips_setting_shows_as_discord_has_it() {
+    use backcord_discord::service::{Snapshot, Status};
+    for refused in [
+        Event::SoundboardVolumeSet(Err("no".into())),
+        Event::StreamPreviewsSet(Err("no".into())),
+        Event::ClipsVoiceSet(Err("no".into())),
+        Event::JoinSoundSet(Err("no".into())),
+    ] {
+        let mut app = Application::default();
+        app.apply(discord_event(Snapshot {
+            status: Status::Online,
+            user_id: Some("1".into()),
+            soundboard_volume: Some(40.0),
+            stream_previews_hidden: true,
+            clips_voice_allowed: false,
+            ..Default::default()
+        }));
+        app.state.soundboard_volume = 90.0;
+        app.state.stream_previews_hidden = false;
+        app.state.clips_voice_allowed = true;
+        app.state.join_sounds = vec![voice::JoinSound {
+            server: None,
+            sound: "1".into(),
+            guild: None,
+        }];
+        app.apply(refused);
+        assert!((app.state.soundboard_volume - 40.0).abs() < 0.01);
+        assert!(app.state.stream_previews_hidden);
+        assert!(!app.state.clips_voice_allowed);
+        assert!(app.state.join_sounds.is_empty());
+        assert!(app.state.notice.is_some(), "and says so");
+    }
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn a_friend_request_that_comes_notifies_with_its_sender() {

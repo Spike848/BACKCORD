@@ -9,7 +9,7 @@
 //! A glow runs round its edge, brightest along its foot. See "Dynamic
 //! Island" in docs/chat-ui.md.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use backcord_core::{application::Action, chat::SpotifyControl, voice::Phase};
 use iced::{
@@ -30,8 +30,6 @@ use crate::{
 /// The pill's height, and its cover's side.
 pub const HEIGHT: f32 = 44.0;
 const COVER: f32 = 30.0;
-/// How often the glow is drawn anew while it runs.
-const FRAME: Duration = Duration::from_millis(33);
 /// The dots of light in each of the glow's two tails.
 const TAIL: usize = 28;
 
@@ -443,12 +441,17 @@ fn controls<'a>(ctx: crate::ctx::Ctx<'a>, look: Look) -> Option<Element<'a, Mess
     let ink = look.ink;
     let wash = Some(Color::from_rgba(1.0, 1.0, 1.0, 0.1));
     let call = |event| Message::Call(event);
-    let (mic, mic_ink) = if voice.muted {
+    // While the call connects, how it will start.
+    let join = (
+        ctx.layout.unmute_on_join.unwrap_or(true),
+        ctx.layout.deafen_on_join,
+    );
+    let (mic, mic_ink) = if ctx.account.shown_muted(join) {
         (Icon::MicOff, theme.danger)
     } else {
         (Icon::Mic, ink)
     };
-    let (ears, ears_ink) = if voice.deafened {
+    let (ears, ears_ink) = if ctx.account.shown_deafened(join) {
         (Icon::HeadphoneOff, theme.danger)
     } else {
         (Icon::Headphones, ink)
@@ -565,17 +568,48 @@ fn dots<'a>(tabs: &[Tab], shown: Tab, look: Look) -> Element<'a, Message> {
 /// along its foot, a lap each 12 s at the slowest and 1.5 s at the
 /// fastest; still, at the foot's middle, at speed 0. It only draws, so the
 /// pill's buttons take their clicks. It holds still where it is, asking for
-/// no redraws, while the flames would: the window out of focus, Game Mode,
+/// no redraws, while the flames would: the window minimized, Game Mode,
 /// or animations off.
 struct Comet {
     look: Look,
     moving: bool,
 }
 
+/// How far round the tails are, from 0 to 1, and when they were last moved
+/// on, while they move.
 #[derive(Default)]
 struct CometState {
-    began: Option<Instant>,
-    now: Option<Instant>,
+    phase: Option<f64>,
+    last: Option<Instant>,
+}
+
+impl CometState {
+    /// A frame at `now`, a lap taking `lap` seconds: they go on by the
+    /// time since the last, from where they are, so they neither jump
+    /// after resting nor as their speed is changed. A pill made again as
+    /// the view around it changes starts by the window's one clock, where
+    /// the last was.
+    fn frame(&mut self, now: Instant, lap: f64) {
+        let phase = match (self.phase, self.last) {
+            (Some(phase), Some(last)) => {
+                phase + now.saturating_duration_since(last).as_secs_f64() / lap
+            }
+            (Some(phase), None) => phase,
+            (None, _) => crate::video::loop_time(now).as_secs_f64() / lap,
+        };
+        self.phase = Some(phase.fract());
+        self.last = Some(now);
+    }
+
+    /// They hold still where they are.
+    fn rest(&mut self) {
+        self.last = None;
+    }
+}
+
+/// How long a lap takes at `speed`, in seconds.
+fn lap(speed: f32) -> f64 {
+    12.0 - 10.5 * f64::from(speed)
 }
 
 impl Hooks<Message> for Comet {
@@ -589,14 +623,13 @@ impl Hooks<Message> for Comet {
         shell: &mut Shell<'_, Message>,
         child: &mut Inner<'_, '_, Message>,
     ) {
-        if self.moving
-            && self.look.intensity > 0.0
-            && self.look.speed > 0.0
-            && let iced::Event::Window(window::Event::RedrawRequested(now)) = event
-        {
-            state.began.get_or_insert(*now);
-            state.now = Some(*now);
-            shell.request_redraw_at(*now + backcord_iced_kit::widgets::paced(FRAME));
+        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
+            if self.moving && self.look.intensity > 0.0 && self.look.speed > 0.0 {
+                state.frame(*now, lap(self.look.speed));
+                shell.request_redraw_at(crate::video::next_frame(*now));
+            } else {
+                state.rest();
+            }
         }
         child.update(shell);
     }
@@ -615,14 +648,9 @@ impl Hooks<Message> for Comet {
             return;
         }
         let bounds = at.bounds;
-        let elapsed = match (state.began, state.now) {
-            (Some(began), Some(now)) => now.duration_since(began).as_secs_f32(),
-            _ => 0.0,
-        };
-        let lap = 12.0 - 10.5 * look.speed;
         // At speed 0 both tails meet at the foot's middle.
         let phase = if look.speed > 0.0 {
-            (elapsed / lap).fract()
+            state.phase.unwrap_or(0.0) as f32
         } else {
             0.0
         };
@@ -749,7 +777,40 @@ impl Edge {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
+
+    #[test]
+    fn the_tails_go_on_evenly_from_where_they_rested() {
+        let (start, lap) = (Instant::now(), lap(1.0));
+        assert_eq!(lap, 1.5, "the fastest");
+        let mut state = CometState {
+            phase: Some(0.0),
+            last: Some(start),
+        };
+        // A quarter of a lap at 240 frames a second, each as far on.
+        let step = Duration::from_micros(4167);
+        let mut before = 0.0;
+        for frame in 1..=90 {
+            state.frame(start + step * frame, lap);
+            let phase = state.phase.expect("moving");
+            assert!((phase - before - step.as_secs_f64() / lap).abs() < 1e-9);
+            before = phase;
+        }
+        assert!((before - 0.25).abs() < 1e-3);
+        // Held still for a minute: they go on from there.
+        state.rest();
+        let later = start + Duration::from_secs(60);
+        state.frame(later, lap);
+        assert_eq!(state.phase, Some(before), "no jump");
+        state.frame(later + step, lap);
+        assert!(state.phase.expect("moving") > before);
+        // Slowed down, they're where they were too.
+        let fast = state.phase;
+        state.frame(later + step, super::lap(0.0));
+        assert_eq!(state.phase, fast);
+    }
 
     #[test]
     fn the_edge_goes_round_the_pill_and_back() {

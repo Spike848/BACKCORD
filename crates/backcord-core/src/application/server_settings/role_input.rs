@@ -402,13 +402,23 @@ impl Application {
                     let Some(draft) = &mut page.open else {
                         return vec![];
                     };
-                    draft.members = None;
+                    // The others stay listed, in place, until Discord's
+                    // answer lists them anew or says why not.
+                    if let Some(Ok(listed)) = &mut draft.members {
+                        listed.retain(|known| known.id != member.id);
+                    } else {
+                        draft.members = None;
+                    }
                     // The search's own list loses them too.
                     if let Some((_, Ok(found))) = &mut draft.searched {
                         found.retain(|known| known.id != member.id);
                     }
+                    let role = draft.id.clone();
+                    if let Some(known) = page.original.roles.iter_mut().find(|r| r.id == role) {
+                        known.members = known.members.saturating_sub(1);
+                    }
                     return action(RoleAction::RemoveMember {
-                        role: draft.id.clone(),
+                        role,
                         member: member.id,
                     });
                 }
@@ -456,14 +466,21 @@ impl Application {
                 if adding.chosen.is_empty() {
                     return vec![];
                 }
-                draft.members = None;
                 // Those added show, whoever was searched for before.
                 draft.member_search.clear();
                 draft.searched = None;
-                return action(RoleAction::AddMembers {
-                    role: draft.id.clone(),
-                    members: adding.chosen.into_iter().map(|member| member.id).collect(),
-                });
+                let role = draft.id.clone();
+                let members = adding.chosen.iter().map(|added| added.id.clone()).collect();
+                let count = adding.chosen.len() as u64;
+                if let Some(Ok(listed)) = &mut draft.members {
+                    listed.extend(adding.chosen);
+                } else {
+                    draft.members = None;
+                }
+                if let Some(known) = page.original.roles.iter_mut().find(|r| r.id == role) {
+                    known.members += count;
+                }
+                return action(RoleAction::AddMembers { role, members });
             }
             RoleInput::CloseAdding => page.adding = None,
         }
@@ -488,14 +505,16 @@ impl Application {
         else {
             return;
         };
-        if let Some(count) = count
-            && let Some(known) = page
-                .original
-                .roles
-                .iter_mut()
-                .find(|known| known.id == role)
+        // Without a count, no fewer than those listed: a change Discord
+        // refused was counted as it was asked for.
+        let least = result.as_ref().map_or(0, |listed| listed.len() as u64);
+        if let Some(known) = page
+            .original
+            .roles
+            .iter_mut()
+            .find(|known| known.id == role)
         {
-            known.members = count;
+            known.members = count.unwrap_or(known.members.max(least));
         }
         if let Some(draft) = page.open.as_mut().filter(|draft| draft.id == role) {
             draft.members = Some(result);

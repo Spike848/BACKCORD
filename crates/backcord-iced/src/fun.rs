@@ -5,7 +5,7 @@
 //! Buddy over the window. All of it happens here, on what the user does or
 //! sees: nothing goes to Discord by itself.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use backcord_core::fun_sounds;
 use iced::{
@@ -358,8 +358,6 @@ pub fn heard(app: &mut App) {
 
 /// How many snowflakes fall.
 const FLAKES: usize = 70;
-/// How often the snow and the buddy move.
-const FRAME: Duration = Duration::from_millis(33);
 
 /// Snowfall's flakes, drawn over the window without taking its clicks.
 struct Snow {
@@ -367,7 +365,11 @@ struct Snow {
     ink: Color,
 }
 
-struct Started(Instant);
+/// The time of the frame being drawn. The snow falls by the window's own
+/// clock (`video::loop_time`), so it doesn't start over as another layer
+/// comes over the window or goes.
+#[derive(Default)]
+struct Falls(Option<Instant>);
 
 /// A number from 0 to 1, the same each time for `n` and `salt`.
 fn unit(n: usize, salt: u32) -> f32 {
@@ -379,13 +381,17 @@ fn unit(n: usize, salt: u32) -> f32 {
 }
 
 /// Where flake `n` is `seconds` in, in a box `size` across, and how large.
-pub fn flake(n: usize, seconds: f32, size: Size) -> (Point, f32) {
+/// Exact however long it has snowed: a day in, an `f32` would move the
+/// flakes half a pixel at a time.
+pub fn flake(n: usize, seconds: f64, size: Size) -> (Point, f32) {
     let radius = 1.2 + unit(n, 1) * 2.6;
     // The large ones near, so faster.
     let speed = 18.0 + radius * 14.0;
     let height = size.height + 20.0;
-    let fallen = (unit(n, 2) * height + seconds * speed) % height;
-    let sway = (seconds * (0.4 + unit(n, 3)) + unit(n, 4) * 6.0).sin() * 14.0;
+    let fallen =
+        ((f64::from(unit(n, 2) * height) + seconds * f64::from(speed)) % f64::from(height)) as f32;
+    let swing = seconds * f64::from(0.4 + unit(n, 3)) + f64::from(unit(n, 4) * 6.0);
+    let sway = swing.sin() as f32 * 14.0;
     let x = unit(n, 5) * size.width + sway;
     (Point::new(x, fallen - 10.0), radius)
 }
@@ -396,11 +402,11 @@ impl Widget<Message, Theme, Renderer> for Snow {
     }
 
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<Started>()
+        tree::Tag::of::<Falls>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(Started(Instant::now()))
+        tree::State::new(Falls::default())
     }
 
     fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
@@ -409,7 +415,7 @@ impl Widget<Message, Theme, Renderer> for Snow {
 
     fn update(
         &mut self,
-        _tree: &mut Tree,
+        tree: &mut Tree,
         event: &iced::Event,
         _layout: Layout<'_>,
         _cursor: mouse::Cursor,
@@ -419,7 +425,8 @@ impl Widget<Message, Theme, Renderer> for Snow {
         _viewport: &Rectangle,
     ) {
         if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
-            shell.request_redraw_at(*now + backcord_iced_kit::widgets::paced(FRAME));
+            tree.state.downcast_mut::<Falls>().0 = Some(*now);
+            shell.request_redraw_at(crate::video::next_frame(*now));
         }
     }
 
@@ -434,8 +441,8 @@ impl Widget<Message, Theme, Renderer> for Snow {
         _viewport: &Rectangle,
     ) {
         use iced::advanced::Renderer as _;
-        let Started(start) = tree.state.downcast_ref::<Started>();
-        let seconds = start.elapsed().as_secs_f32();
+        let now = tree.state.downcast_ref::<Falls>().0;
+        let seconds = crate::video::loop_time(now.unwrap_or_else(Instant::now)).as_secs_f64();
         let bounds = layout.bounds();
         for n in 0..FLAKES {
             let (at, radius) = flake(n, seconds, bounds.size());
@@ -446,6 +453,8 @@ impl Widget<Message, Theme, Renderer> for Snow {
                         Size::new(radius * 2.0, radius * 2.0),
                     ),
                     border: iced::Border::default().rounded(radius),
+                    // Between the pixels too, or a slow flake goes in steps.
+                    snap: false,
                     ..Default::default()
                 },
                 Color {
@@ -470,14 +479,19 @@ struct Follows {
     at: Option<Point>,
     to: Option<Point>,
     last: Instant,
+    /// He was on his way at the last frame.
+    moving: bool,
 }
 
 /// The buddy's size, and how far behind the pointer it stays.
 const BUDDY: f32 = 22.0;
 const BEHIND: f32 = 26.0;
 
-/// The most time one of his steps counts, in seconds: after a rest the
-/// last step was long ago, and he sets off rather than jumps.
+/// How near he comes to where he stays before he rests, in pixels.
+const NEAR: f32 = 0.3;
+
+/// The most time one of his steps counts, in seconds: after a frame held up
+/// he goes on rather than jumps.
 const STRIDE: f32 = 0.06;
 
 /// How many seconds the buddy's next step covers, `since` the last one.
@@ -493,9 +507,19 @@ pub fn buddy_step(at: Point, to: Point, seconds: f32) -> Point {
     if distance <= BEHIND {
         return at;
     }
-    let ease = (seconds * 6.0).min(1.0);
+    // The same way at any screen's rate; a whole second is all of it.
+    let ease = if seconds >= 1.0 {
+        1.0
+    } else {
+        1.0 - (-6.0 * seconds).exp()
+    };
     let travel = (distance - BEHIND) * ease;
     Point::new(at.x + dx / distance * travel, at.y + dy / distance * travel)
+}
+
+/// Whether he still has some way to go from `at` towards `to`.
+fn on_his_way(at: Point, to: Point) -> bool {
+    at.distance(to) > BEHIND + NEAR
 }
 
 impl Widget<Message, Theme, Renderer> for Buddy {
@@ -512,6 +536,7 @@ impl Widget<Message, Theme, Renderer> for Buddy {
             at: None,
             to: None,
             last: Instant::now(),
+            moving: false,
         })
     }
 
@@ -537,14 +562,24 @@ impl Widget<Message, Theme, Renderer> for Buddy {
         match event {
             iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => shell.request_redraw(),
             iced::Event::Window(window::Event::RedrawRequested(now)) => {
-                let seconds = follows.last.elapsed().as_secs_f32();
-                follows.last = Instant::now();
+                // Setting off, his first step is one frame's: the last was
+                // before he rested.
+                let since = if follows.moving {
+                    now.saturating_duration_since(follows.last)
+                } else {
+                    crate::video::screen_period()
+                };
+                follows.last = *now;
+                follows.moving = false;
                 if let Some(to) = follows.to {
                     let at = follows.at.unwrap_or(to);
-                    let next = buddy_step(at, to, stride(seconds, self.still));
+                    let next = buddy_step(at, to, stride(since.as_secs_f32(), self.still));
                     follows.at = Some(next);
-                    if (next.x - at.x).abs() > 0.2 || (next.y - at.y).abs() > 0.2 {
-                        shell.request_redraw_at(*now + backcord_iced_kit::widgets::paced(FRAME));
+                    // By how far he has to go, not by the step: at 240 Hz the
+                    // last steps are small and he'd stop short.
+                    if on_his_way(next, to) {
+                        follows.moving = true;
+                        shell.request_redraw_at(crate::video::next_frame(*now));
                     }
                 }
             }
@@ -575,6 +610,7 @@ impl Widget<Message, Theme, Renderer> for Buddy {
                         Size::new(radius * 2.0, radius * 2.0),
                     ),
                     border: iced::Border::default().rounded(radius),
+                    snap: false,
                     ..Default::default()
                 },
                 colour,
@@ -725,6 +761,16 @@ mod tests {
             after.y > before.y || after.y < 0.0,
             "it falls, or wraps round"
         );
+        // A month in, still a 240 Hz frame's step at a time.
+        let month = 2_592_000.0;
+        let frame = 1.0 / 240.0;
+        let speed = 18.0 + f64::from(1.2 + unit(1, 1) * 2.6) * 14.0;
+        for step in 0..100 {
+            let (before, _) = flake(1, month + f64::from(step) * frame, size);
+            let (after, _) = flake(1, month + f64::from(step + 1) * frame, size);
+            let fell = f64::from(after.y - before.y);
+            assert!(fell < 0.0 || (fell - speed * frame).abs() < 0.01, "{fell}");
+        }
     }
 
     #[test]
@@ -736,6 +782,20 @@ mod tests {
         assert!((moved.x - (100.0 - BEHIND)).abs() < 0.01, "{moved:?}");
         let step = buddy_step(at, Point::new(100.0, 0.0), 0.033);
         assert!(step.x > 0.0 && step.x < 100.0 - BEHIND);
+        // He goes the same way at any rate, and all of it.
+        let to = Point::new(100.0, 0.0);
+        let along =
+            |rate: u32| (0..rate / 5).fold(at, |at, _| buddy_step(at, to, 1.0 / rate as f32));
+        let (slow, fast) = (along(60), along(240));
+        assert!((slow.x - fast.x).abs() < 0.05, "{slow:?} {fast:?}");
+        let mut here = at;
+        let mut steps = 0;
+        while on_his_way(here, to) {
+            here = buddy_step(here, to, 1.0 / 240.0);
+            steps += 1;
+            assert!(steps < 1000, "he gets there");
+        }
+        assert!((here.x - (100.0 - BEHIND)).abs() <= NEAR + 0.01);
         // After a long rest he sets off as at any other step; with Reduce
         // motion he's there at once.
         assert_eq!(super::stride(600.0, false), super::STRIDE);

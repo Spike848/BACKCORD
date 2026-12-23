@@ -115,7 +115,11 @@ and the app uses them with its one `Message`, so nothing is mapped:
   scrollable takes the wheel's events a `Claim` round what it holds
   marks as nobody's, and moves the scrollable on the window's frames
   through an operation (`scroll_by`), so the scrollable's own reports go
-  on as they did; `swipe` is a touchpad's move for tests. The bar lies over
+  on as they did; `swipe` is a touchpad's move for tests. iced rounds a
+  list's place to the view's pixels; as it draws, the `Claim` puts what it
+  holds on the window's nearest whole pixel instead (`Hooks::nudge`), so at
+  125% or 150% every row moves by the same step and none of their text is
+  prepared again. The bar lies over
   what the list holds, so a list whose rows reach its right edge keeps
   12 px there.
 - `widgets::Autoscroll`: round the whole window, a middle click's
@@ -249,7 +253,10 @@ and the app uses them with its one `Message`, so nothing is mapped:
   `flames::ground` its icon's and its ground's colours.
 - `widgets::gauge` and `widgets::live_text`: a box painted from what it
   reads as it's drawn (a meter) and a line of text read so (a clock),
-  each drawn again every so often while it's in view, with no message.
+  each drawn again every so often while it's in view, with no message; a
+  gauge asked for more than ten times a second, with every frame of the
+  screen (`widgets::each_frame`, which also moves the fires and a flowing
+  name).
   `Rows::measured` lays rows out at their content's height and hands the
   heights that differ to the app with no message, apart from those below
   the view of someone reading earlier messages. `Rows::push_gliding` and
@@ -315,7 +322,19 @@ and the app uses them with its one `Message`, so nothing is mapped:
   on its way, and `face_row`, a face with lines beside it: for a list
   that loads, in place of a blank or a spinner (messages, a profile's
   tabs, the member list). A soft light passes over the bones while they're
-  in view, for 20 seconds at most; with Reduce motion they're still.
+  in view, for 20 seconds at most, a new shade in each of the screen's frames
+  (a few a second in Game Mode); with Reduce motion they're still.
+- `widgets::motion`'s clock: what moves by `motion`, `come`, `ghost`,
+  `blend`, `turn`, `skeleton`, `rail_motion`, `tile_motion`, `flames`,
+  `Rows`, `marquee`, `Autoscroll` or a list's wheel, a smooth caret and a
+  flowing name take their time from
+  `frame_time` (at a redraw), `draw_time` (drawing) and `moment` (between
+  two frames, for what starts then), never `Instant::now()`. All that's in
+  a frame is drawn at one time; a redraw told of a little early or late is
+  evened out; and a frame held up (a card's words laid out as it opens, a
+  view built) counts for no more than two frames or 50 ms, 17 ms as a
+  movement starts, so the movement goes on from where it was rather than
+  leaping, and the rest is made up for over the next frames, a tenth faster.
 - `form::coming`: what a list or a card shows while it loads, its words over
   the shapes of a few rows.
 - `widgets::rail_motion`: the server rail's springs: `drift` (a row to its

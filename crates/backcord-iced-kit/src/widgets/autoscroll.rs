@@ -6,7 +6,11 @@ use iced::{
     window,
 };
 
-use super::{At, Hooks, Inner, Renderer, Wrap, draw_picture, moved_to};
+use super::{
+    At, Hooks, Inner, Renderer, Wrap, draw_picture,
+    motion::{frame_time, next_frame},
+    moved_to,
+};
 
 /// How far the pointer can be from where it clicked without scrolling; how
 /// fast it scrolls just past that, in px a second for each px; how much
@@ -222,10 +226,11 @@ impl<M> Hooks<M> for Autoscroll {
                     if speed == 0.0 {
                         scroll.last = None;
                     } else {
+                        let now = frame_time(*now);
                         let elapsed = scroll
                             .last
                             .map_or(0.0, |last| now.duration_since(last).as_secs_f32().min(0.05));
-                        scroll.last = Some(*now);
+                        scroll.last = Some(now);
                         let by = speed * elapsed;
                         // The list under the click is found again on each
                         // frame: its place in the traversal moves when a
@@ -239,7 +244,7 @@ impl<M> Hooks<M> for Autoscroll {
                                 ScrollAt::new(scroll.origin, self.anchored, Some((target, by)));
                             child.operate(&mut scroll);
                         }
-                        shell.request_redraw();
+                        next_frame(shell, event);
                     }
                     take = false;
                 }

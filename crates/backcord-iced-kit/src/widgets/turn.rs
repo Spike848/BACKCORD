@@ -98,10 +98,10 @@ impl<M> Hooks<M> for Turn {
         shell: &mut Shell<'_, M>,
         child: &mut Inner<'_, '_, M>,
     ) {
-        if let iced::Event::Window(iced::window::Event::RedrawRequested(now)) = event
-            && state.frame(self.open, rail_motion::lively(), *now)
+        if let Some(now) = motion::redraw(event)
+            && state.frame(self.open, rail_motion::lively(), now)
         {
-            shell.request_redraw();
+            motion::next_frame(shell, event);
         }
         child.update(shell);
     }

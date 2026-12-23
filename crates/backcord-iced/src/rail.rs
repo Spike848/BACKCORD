@@ -328,7 +328,7 @@ impl Rail {
         }
         self.settling = None;
         let before = std::mem::replace(&mut self.items, items);
-        self.regroup(before, Instant::now());
+        self.regroup(before, crate::widgets::motion::moment());
         if let Some(drag) = &mut self.drag {
             match held_span(&self.items, &drag.id) {
                 Some(held) => drag.aim = Aim::home(&held),
@@ -1856,7 +1856,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             if local.placed(&drag.id) {
                 return Task::none();
             }
-            let now = Instant::now();
+            let now = crate::widgets::motion::moment();
             // Let go at its own place, or off the rail, it springs back.
             let Some((before, into)) = app.rail.let_go(&drag, &|id| local.placed(id), now) else {
                 return Task::none();
@@ -1931,8 +1931,9 @@ impl<'a> View<'a> {
             );
         }
         // Rows that went shrink away under those there.
+        let now = crate::widgets::motion::moment();
         for ghost in &self.s.ghosts {
-            if ghost.at.elapsed() > GHOSTS || !near(ghost.to, TILE) {
+            if now.saturating_duration_since(ghost.at) > GHOSTS || !near(ghost.to, TILE) {
                 continue;
             }
             let height = ghost.item.height(1);

@@ -205,6 +205,16 @@ pub async fn ask(address: &str) -> Result<reqwest::Response, String> {
 mod tests {
     use super::*;
 
+    /// A plug-in's host that leads home gives it no address to reach.
+    #[tokio::test]
+    async fn a_lookup_leaves_out_this_computer_and_its_network() {
+        for home in ["127.0.0.1", "[::1]", "192.168.1.1", "169.254.169.254"] {
+            assert!(lookup(home).await.unwrap().is_empty(), "{home}");
+        }
+        let out: IpAddr = "140.82.112.6".parse().unwrap();
+        assert_eq!(lookup("140.82.112.6").await.unwrap(), [out]);
+    }
+
     #[test]
     fn only_the_internet_is_public() {
         for private in [

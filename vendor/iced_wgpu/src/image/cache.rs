@@ -1,6 +1,7 @@
 use crate::core::{self, Size};
 use crate::graphics::Shell;
-use crate::image::atlas::{self, Atlas};
+use crate::image::atlas;
+use crate::image::atlas::pages::Pages;
 
 #[cfg(all(feature = "image", not(target_arch = "wasm32")))]
 use worker::Worker;
@@ -10,8 +11,17 @@ use std::collections::HashMap;
 
 use std::sync::Arc;
 
+/// BACKCORD port: the size of the staging chunks pictures are uploaded
+/// through. The frame's own, for vertices, are 100 KB: one held a single
+/// moving avatar of 128 by 128, so each avatar on screen took, mapped and
+/// gave back a GPU buffer of its own every frame. One of these holds ten.
+const CHUNK_SIZE: u64 = 1024 * 1024;
+
 pub struct Cache {
-    atlas: Atlas,
+    /// BACKCORD port: the textures small pictures share.
+    pages: Pages,
+    /// BACKCORD port: what the frame's pictures are uploaded through.
+    belt: crate::belt::StagingBelt,
     #[cfg(feature = "image")]
     raster: Raster,
     /// BACKCORD port: large pictures' own textures, a video's frames.
@@ -25,7 +35,7 @@ pub struct Cache {
 
 impl Cache {
     pub fn new(
-        device: &wgpu::Device,
+        _device: &wgpu::Device,
         _queue: &wgpu::Queue,
         backend: wgpu::Backend,
         layout: wgpu::BindGroupLayout,
@@ -33,17 +43,17 @@ impl Cache {
     ) -> Self {
         #[cfg(all(feature = "image", not(target_arch = "wasm32")))]
         let worker =
-            Worker::new(device, _queue, backend, layout.clone(), _shell);
+            Worker::new(_device, _queue, backend, layout.clone(), _shell);
 
         Self {
             #[cfg(feature = "image")]
             frames: crate::image::frames::Frames::new(backend, layout.clone()),
-            atlas: Atlas::new(device, backend, layout),
+            pages: Pages::new(backend, layout),
+            belt: crate::belt::StagingBelt::new(CHUNK_SIZE),
             #[cfg(feature = "image")]
             raster: Raster {
                 cache: crate::image::raster::Cache::default(),
                 pending: HashMap::new(),
-                belt: crate::belt::StagingBelt::new(2 * 1024 * 1024),
             },
             #[cfg(feature = "svg")]
             vector: crate::image::vector::Cache::default(),
@@ -116,20 +126,20 @@ impl Cache {
                     },
                 );
 
-                let entry = self.atlas.upload(
+                let place = self.pages.upload(
                     device,
                     &mut encoder,
-                    &mut self.raster.belt,
+                    &mut self.belt,
                     image.width(),
                     image.height(),
                     image,
                 );
 
-                self.raster.belt.finish();
+                self.belt.finish();
                 let submission = queue.submit([encoder.finish()]);
-                self.raster.belt.recall();
+                self.belt.recall();
 
-                let Some(entry) = entry else {
+                let Some(place) = place else {
                     return Err(core::image::Error::OutOfMemory);
                 };
 
@@ -149,8 +159,9 @@ impl Cache {
                 self.raster.cache.insert(
                     handle,
                     Memory::Device {
-                        entry,
-                        bind_group: None,
+                        entry: place.entry,
+                        page: Some(place.page),
+                        bind_group: place.bind_group,
                         allocation: Some(allocation.downgrade()),
                     },
                 );
@@ -209,7 +220,6 @@ impl Cache {
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        belt: &mut crate::belt::StagingBelt,
         handle: &core::image::Handle,
     ) -> Option<(&atlas::Entry, &Arc<wgpu::BindGroup>)> {
         use crate::image::raster::Memory;
@@ -229,10 +239,7 @@ impl Cache {
             entry, bind_group, ..
         } = memory
         {
-            return Some((
-                entry,
-                bind_group.as_ref().unwrap_or(self.atlas.bind_group()),
-            ));
+            return Some((entry, bind_group));
         }
 
         let image = memory.host()?;
@@ -250,29 +257,30 @@ impl Cache {
             let own = self.frames.upload(
                 device,
                 encoder,
-                belt,
+                &mut self.belt,
                 handle.id(),
                 image.dimensions(),
                 &image,
             );
 
-            let (entry, bind_group) = match own {
-                Some((entry, bind_group)) => (entry, Some(bind_group)),
-                None => (
-                    self.atlas.upload(
+            let (entry, page, bind_group) = match own {
+                Some((entry, bind_group)) => (entry, None, bind_group),
+                None => {
+                    let place = self.pages.upload(
                         device,
                         encoder,
-                        belt,
+                        &mut self.belt,
                         image.width(),
                         image.height(),
                         &image,
-                    )?,
-                    None,
-                ),
+                    )?;
+                    (place.entry, Some(place.page), place.bind_group)
+                }
             };
 
             *memory = Memory::Device {
                 entry,
+                page,
                 bind_group,
                 allocation: None,
             };
@@ -281,10 +289,7 @@ impl Cache {
                 entry, bind_group, ..
             } = memory
             {
-                return Some((
-                    entry,
-                    bind_group.as_ref().unwrap_or(self.atlas.bind_group()),
-                ));
+                return Some((entry, bind_group));
             }
         }
 
@@ -303,7 +308,6 @@ impl Cache {
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        belt: &mut crate::belt::StagingBelt,
         handle: &core::svg::Handle,
         color: Option<core::Color>,
         size: Size,
@@ -314,41 +318,51 @@ impl Cache {
             .upload(
                 device,
                 encoder,
-                belt,
+                &mut self.belt,
                 handle,
                 color,
                 size,
                 scale,
-                &mut self.atlas,
+                &mut self.pages,
             )
-            .map(|entry| (entry, self.atlas.bind_group()))
+            .map(|place| (&place.entry, &place.bind_group))
     }
 
-    /// BACKCORD port: with the device and the frame's encoder, so the
-    /// atlas gives back the layers its pictures left.
-    pub fn trim(
-        &mut self,
-        device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-    ) {
+    /// BACKCORD port: closes what the frame's pictures were written to,
+    /// before its commands are submitted.
+    pub fn finish(&mut self) {
+        self.belt.finish();
+    }
+
+    /// BACKCORD port: takes it back once they are.
+    pub fn recall(&mut self) {
+        self.belt.recall();
+    }
+
+    pub fn trim(&mut self) {
+        let now = std::time::Instant::now();
+
         #[cfg(feature = "image")]
         {
             self.receive();
-            let now = std::time::Instant::now();
-            self.raster.cache.trim(&mut self.atlas, |id, _bind_group| {
+            self.raster.cache.trim(|id, page, entry, _bind_group| {
+                if let Some(page) = page {
+                    self.pages.remove(page, entry, now);
+                    return;
+                }
                 if self.frames.give_back(id, now) {
                     return;
                 }
                 #[cfg(not(target_arch = "wasm32"))]
-                self.worker.drop(_bind_group);
+                self.worker.drop(_bind_group.clone());
             });
             self.frames.trim(now);
         }
 
         #[cfg(feature = "svg")]
-        self.vector.trim(&mut self.atlas); // TODO: Concurrency
+        self.vector.trim(&mut self.pages, now); // TODO: Concurrency
 
-        self.atlas.shrink(device, encoder);
+        self.pages.trim(now);
     }
 
     #[cfg(feature = "image")]
@@ -386,7 +400,8 @@ impl Cache {
                         &handle,
                         Memory::Device {
                             entry,
-                            bind_group: Some(bind_group),
+                            page: None,
+                            bind_group,
                             allocation,
                         },
                     );
@@ -418,7 +433,6 @@ impl Drop for Cache {
 struct Raster {
     cache: crate::image::raster::Cache,
     pending: HashMap<core::image::Id, Vec<Callback>>,
-    belt: crate::belt::StagingBelt,
 }
 
 #[cfg(feature = "image")]
@@ -462,8 +476,14 @@ mod worker {
     use crate::image::raster;
 
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
     use std::thread;
+    use std::time::Duration;
+
+    /// BACKCORD port: how often the worker looks whether the GPU has its
+    /// picture.
+    const LOOK: Duration = Duration::from_millis(1);
 
     pub struct Worker {
         jobs: mpsc::SyncSender<Job>,
@@ -664,10 +684,13 @@ mod worker {
             let shell = self.shell.clone();
 
             self.belt.finish();
-            let submission = self.queue.submit([encoder.finish()]);
+            let _ = self.queue.submit([encoder.finish()]);
             self.belt.recall();
 
             let bind_group = atlas.bind_group().clone();
+
+            let done = Arc::new(AtomicBool::new(false));
+            let told = done.clone();
 
             self.queue.on_submitted_work_done(move || {
                 let _ = output.send(Work::Upload {
@@ -677,12 +700,21 @@ mod worker {
                 });
 
                 callback(&shell);
+                told.store(true, Ordering::Release);
             });
 
-            let _ = self.device.poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
-                timeout: None,
-            });
+            // BACKCORD port: looked at, not waited for. wgpu waits holding
+            // the locks a window's frame needs to be submitted and shown,
+            // so the window stood still until the GPU had the picture.
+            while !done.load(Ordering::Acquire) && !crate::errors::device_lost()
+            {
+                match self.device.poll(wgpu::PollType::Poll) {
+                    Ok(status) if !status.is_queue_empty() => {
+                        thread::sleep(LOOK);
+                    }
+                    Ok(_) | Err(_) => break,
+                }
+            }
 
             // BACKCORD port: a picture larger than the belt's chunks had
             // one of its own, given back now rather than kept mapped.

@@ -3,10 +3,10 @@
 //! brighten in turn, and "Sam is typing..." in line with the messages'
 //! text, whose brightness breathes gently between half and full. The dots
 //! move and the words breathe inside their own widgets on the window's
-//! redraws, so they cost no message and no rebuild of the view, and only
-//! their few pixels are drawn again. While moving pictures don't play
-//! (`pictures::plays`) the dots stand level, the words hold still, and
-//! neither asks for frames.
+//! redraws, at each of the screen's frames, so they cost no message and no
+//! rebuild of the view, and only their few pixels are drawn again. While
+//! moving pictures don't play (`pictures::plays`) the dots stand level, the
+//! words hold still, and neither asks for frames.
 
 use std::time::{Duration, Instant};
 
@@ -31,8 +31,9 @@ type Renderer = iced::Renderer;
 /// The line's height, and the dots' box under the avatars.
 const LINE: f32 = 20.0;
 const DOTS: f32 = 32.0;
-/// How often the dots move: a gentle wave needs no more.
-const FRAME: Duration = Duration::from_millis(50);
+/// How long a wave of the dots, and of a custom indicator's emojis, takes.
+const DOTS_WAVE: Duration = Duration::from_millis(1200);
+const EMOJIS_WAVE: Duration = Duration::from_millis(1000);
 
 /// Three dots in a row, rising in turn while `plays`, at `scale` of the
 /// typing line's.
@@ -42,7 +43,25 @@ struct Dots {
     scale: f32,
 }
 
-struct Started(Instant);
+/// The time of the frame being drawn, the same for all that's in it.
+#[derive(Default)]
+struct Drawn(Option<Instant>);
+
+impl Drawn {
+    /// How far round a wave of `turn` it is, in degrees, on the clock all
+    /// waves share: a line made again goes on from where it was.
+    fn degrees(&self, turn: Duration) -> f32 {
+        let now = self.0.unwrap_or_else(Instant::now);
+        degrees(crate::video::loop_time(now), turn)
+    }
+}
+
+/// How far round a wave of `turn` is after `gone`, in degrees: as exact
+/// after days as at first.
+fn degrees(gone: Duration, turn: Duration) -> f32 {
+    let into = gone.as_micros() % turn.as_micros().max(1);
+    into as f32 / turn.as_micros().max(1) as f32 * 360.0
+}
 
 impl Widget<Message, Theme, Renderer> for Dots {
     fn size(&self) -> Size<Length> {
@@ -53,11 +72,11 @@ impl Widget<Message, Theme, Renderer> for Dots {
     }
 
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<Started>()
+        tree::Tag::of::<Drawn>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(Started(Instant::now()))
+        tree::State::new(Drawn::default())
     }
 
     fn layout(&mut self, _: &mut Tree, _: &Renderer, _: &layout::Limits) -> layout::Node {
@@ -66,7 +85,7 @@ impl Widget<Message, Theme, Renderer> for Dots {
 
     fn update(
         &mut self,
-        _tree: &mut Tree,
+        tree: &mut Tree,
         event: &iced::Event,
         layout: Layout<'_>,
         _cursor: mouse::Cursor,
@@ -75,12 +94,13 @@ impl Widget<Message, Theme, Renderer> for Dots {
         shell: &mut iced::advanced::Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        let iced::Event::Window(window::Event::RedrawRequested(now)) = event else {
+            return;
+        };
+        tree.state.downcast_mut::<Drawn>().0 = Some(*now);
         // Rows built in the margin around the viewport don't move.
-        if self.plays
-            && layout.bounds().intersects(viewport)
-            && let iced::Event::Window(window::Event::RedrawRequested(now)) = event
-        {
-            shell.request_redraw_at(*now + backcord_iced_kit::widgets::paced(FRAME));
+        if self.plays && layout.bounds().intersects(viewport) {
+            shell.request_redraw_at(crate::video::next_frame(*now));
         }
     }
 
@@ -95,13 +115,12 @@ impl Widget<Message, Theme, Renderer> for Dots {
         _viewport: &Rectangle,
     ) {
         use iced::advanced::Renderer as _;
-        let Started(start) = tree.state.downcast_ref::<Started>();
-        let ms = start.elapsed().as_millis() as f32;
+        let turned = tree.state.downcast_ref::<Drawn>().degrees(DOTS_WAVE);
         let bounds = layout.bounds();
         let scale = self.scale;
         for dot in 0..3 {
             let wave = if self.plays {
-                (ms * 0.3 - dot as f32 * 70.0).to_radians().sin()
+                (turned - dot as f32 * 70.0).to_radians().sin()
             } else {
                 0.0
             };
@@ -116,6 +135,9 @@ impl Widget<Message, Theme, Renderer> for Dots {
                 renderer::Quad {
                     bounds: at,
                     border: iced::Border::default().rounded(3.0 * scale),
+                    // Between the pixels too, or the wave, 3 px tall, would
+                    // go up in steps.
+                    snap: false,
                     ..Default::default()
                 },
                 Color {
@@ -217,11 +239,11 @@ impl Widget<Message, Theme, Renderer> for Emojis<'_> {
     }
 
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<Started>()
+        tree::Tag::of::<Drawn>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(Started(Instant::now()))
+        tree::State::new(Drawn::default())
     }
 
     fn layout(&mut self, _: &mut Tree, _: &Renderer, _: &layout::Limits) -> layout::Node {
@@ -230,7 +252,7 @@ impl Widget<Message, Theme, Renderer> for Emojis<'_> {
 
     fn update(
         &mut self,
-        _tree: &mut Tree,
+        tree: &mut Tree,
         event: &iced::Event,
         layout: Layout<'_>,
         _cursor: mouse::Cursor,
@@ -242,11 +264,12 @@ impl Widget<Message, Theme, Renderer> for Emojis<'_> {
         let iced::Event::Window(window::Event::RedrawRequested(now)) = event else {
             return;
         };
+        tree.state.downcast_mut::<Drawn>().0 = Some(*now);
         if !self.plays || !layout.bounds().intersects(viewport) {
             return;
         }
         if self.animation != backcord_core::chat::TypingAnimation::None {
-            shell.request_redraw_at(*now + backcord_iced_kit::widgets::paced(FRAME));
+            shell.request_redraw_at(crate::video::next_frame(*now));
         }
         for picture in &self.pictures {
             if let EmojiFace::Moving(moving) = picture
@@ -270,9 +293,8 @@ impl Widget<Message, Theme, Renderer> for Emojis<'_> {
     ) {
         use backcord_core::chat::TypingAnimation;
         use iced::advanced::image::{self as raster, Renderer as _};
-        let Started(start) = tree.state.downcast_ref::<Started>();
-        let ms = if self.plays {
-            start.elapsed().as_millis() as f32
+        let turned = if self.plays {
+            tree.state.downcast_ref::<Drawn>().degrees(EMOJIS_WAVE)
         } else {
             0.0
         };
@@ -286,7 +308,7 @@ impl Widget<Message, Theme, Renderer> for Emojis<'_> {
                 continue;
             };
             // Each a little after the one before, as Discord's stagger.
-            let phase = (ms * 0.36 - at as f32 * 60.0).to_radians().sin();
+            let phase = (turned - at as f32 * 60.0).to_radians().sin();
             let (lift, grow, turn) = match self.animation {
                 TypingAnimation::None => (0.0, 1.0, 0.0),
                 TypingAnimation::Wave => (2.5 * phase, 1.0, 0.0),
@@ -370,7 +392,7 @@ impl Hooks<Message> for Breathe {
         {
             state.began.get_or_insert(*now);
             state.now = Some(*now);
-            shell.request_redraw_at(*now + backcord_iced_kit::widgets::paced(FRAME));
+            shell.request_redraw_at(crate::video::next_frame(*now));
         }
         child.update(shell);
     }
@@ -522,4 +544,24 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     let line = crate::widgets::come::appear(line, crate::widgets::come::How::Rise(6.0));
     let sinks = crate::widgets::ghost::Leave::Sink(6.0);
     Some(crate::widgets::ghost::leaves(line, "typing", 0, 0, sinks))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wave_goes_round_evenly_however_long_it_has_run() {
+        assert_eq!(degrees(Duration::ZERO, DOTS_WAVE), 0.0);
+        assert_eq!(degrees(DOTS_WAVE / 4, DOTS_WAVE), 90.0);
+        // A month in, each of a 240 Hz screen's frames is still a step on.
+        let frame = Duration::from_micros(4166);
+        let step = degrees(frame, DOTS_WAVE);
+        let month = DOTS_WAVE * 2_000_000;
+        for n in 1..200 {
+            let before = degrees(month + frame * (n - 1), DOTS_WAVE);
+            let after = degrees(month + frame * n, DOTS_WAVE);
+            assert!((after - before - step).abs() < 0.01, "frame {n}");
+        }
+    }
 }

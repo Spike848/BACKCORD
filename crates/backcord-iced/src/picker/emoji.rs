@@ -247,6 +247,19 @@ impl Emoji {
         (to, to.and_then(|to| self.grid.reveal(to, scroll)))
     }
 
+    /// The tile at `index` as a screen reader says it.
+    pub(super) fn named(&self, index: usize) -> Option<String> {
+        let Item::Cell { face, usable, .. } = &self.grid.tiles.get(index)?.item else {
+            return None;
+        };
+        let key = face.key();
+        let mut words = crate::emojiplus::title(&key).unwrap_or_else(|| names::title(&key));
+        if !usable {
+            crate::app::focus::after(&mut words, backcord_iced_kit::i18n::tr("Not available"));
+        }
+        Some(words)
+    }
+
     /// The servers' icons and first emoji the rail shows, all at once.
     pub fn pictures(&self) -> Vec<String> {
         self.grid

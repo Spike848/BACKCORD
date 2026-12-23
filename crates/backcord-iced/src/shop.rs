@@ -79,10 +79,10 @@ const LARGE_AVATAR: f32 = 120.0;
 const THUMB_AVATAR: f32 = 52.0;
 /// Where a gift's link goes.
 const GIFT_LINK: &str = "https://discord.gift/";
-/// The least time between the frames of the Shop's moving previews: at
-/// most 60 a second, each at its own pace; a longer gap halved the frames
-/// of what's made at 40 a second ([`crate::animated::Players::thrifty`]).
-pub const FRAME_GAP: Duration = Duration::from_millis(16);
+/// The least time between the frames of the Shop's moving previews: none,
+/// each at its own pace; a gap skipped frames unevenly
+/// ([`crate::animated::Players::thrifty`]).
+pub const FRAME_GAP: Duration = Duration::ZERO;
 /// The width Discord makes a profile effect's layers for, in whose pixels
 /// a layer's place is given.
 const EFFECT_WIDTH: f32 = 450.0;

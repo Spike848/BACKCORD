@@ -8,7 +8,7 @@ use std::{
     collections::{HashMap, VecDeque},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         mpsc as channel,
     },
     time::Duration,
@@ -183,6 +183,8 @@ struct Shared {
     /// streamer for one.
     keyframe: AtomicBool,
     size: Mutex<(u32, u32)>,
+    /// Sending: the frames a second announced.
+    fps: AtomicU32,
     /// Sending: the bit/s to encode at, as [`Controller`] decides.
     target: AtomicU64,
     /// Sending: the codecs offered, most wanted first, and whether that
@@ -215,6 +217,7 @@ impl Shared {
             link: Mutex::new(Link::Connecting),
             keyframe: AtomicBool::new(true),
             size: Mutex::new(size),
+            fps: AtomicU32::new(0),
             target: AtomicU64::new(congestion::start(max_bitrate(size.1).into())),
             offers: Mutex::new(vec![SEND_CODEC]),
             offers_changed: AtomicBool::new(false),
@@ -509,15 +512,14 @@ impl StreamSender {
     ) -> Result<Self> {
         let (user, channel, _) = ids(&server)?;
         let shared = Shared::new((width, height));
+        shared.fps.store(fps, Ordering::Relaxed);
         *lock(&shared.offers) = offers;
         // A few frames of slack; beyond that the network can't keep up.
         let (frames, receiver) = mpsc::channel(4);
         // 160 ms of sound.
         let (sounds, heard) = mpsc::channel(8);
         spawn("backcord-stream-send", shared.clone(), move |shared| {
-            Box::pin(
-                async move { send(&server, user, channel, fps, &shared, receiver, heard).await },
-            )
+            Box::pin(async move { send(&server, user, channel, &shared, receiver, heard).await })
         })?;
         Ok(Self {
             frames,
@@ -542,6 +544,12 @@ impl StreamSender {
     /// Announces a new frame size with the next frame.
     pub fn resize(&self, width: u32, height: u32) {
         *lock(&self.shared.size) = (width, height);
+    }
+
+    /// Announces a new frame rate with the next frame, which is paced by it
+    /// too.
+    pub fn retime(&self, fps: u32) {
+        self.shared.fps.store(fps, Ordering::Relaxed);
     }
 
     /// Makes the next frame a keyframe, as a viewer asking for one does.
@@ -825,7 +833,6 @@ async fn send(
     server: &StreamServer,
     user: u64,
     channel: u64,
-    fps: u32,
     shared: &Shared,
     mut frames: mpsc::Receiver<Frame>,
     mut sounds: mpsc::Receiver<Sound>,
@@ -838,7 +845,6 @@ async fn send(
         let error = match sending(
             &identity,
             connection,
-            fps,
             shared,
             (&mut frames, &mut sounds),
             &mut recovery,
@@ -897,13 +903,13 @@ async fn announce(connection: &mut Connection, size: (u32, u32), fps: u32) -> Re
 async fn sending(
     identity: &Identity,
     mut connection: Connection,
-    fps: u32,
     shared: &Shared,
     (frames, sounds): (&mut mpsc::Receiver<Frame>, &mut mpsc::Receiver<Sound>),
     recovery: &mut Recovery,
 ) -> Result<()> {
     let (ssrc, video, rtx) = (connection.ssrc, connection.video, connection.rtx);
     let mut size = *lock(&shared.size);
+    let mut fps = shared.fps.load(Ordering::Relaxed);
     let mut pacing = Controller::new(max_bitrate(size.1).into());
     shared.target.store(pacing.target(), Ordering::Relaxed);
     // libwebrtc's delay-based detector, on the server's transport feedback.
@@ -968,9 +974,9 @@ async fn sending(
                     let _ = connection.ws.close(None).await;
                     return Ok(());
                 };
-                let wanted = *lock(&shared.size);
-                if wanted != size {
-                    size = wanted;
+                let wanted = (*lock(&shared.size), shared.fps.load(Ordering::Relaxed));
+                if wanted != (size, fps) {
+                    (size, fps) = wanted;
                     if let Err(error) = send_json(&mut connection.ws, 12, video_attributes(ssrc, video, rtx, size, fps, max_bitrate(size.1))).await {
                         dropped = Some(error);
                     }
@@ -1944,6 +1950,24 @@ mod tests {
         // One that came back and dropped soon after keeps counting.
         recovery.back();
         assert_eq!(recovery.dropped(&cut()), Some((Next::Resume, seconds(1))));
+    }
+
+    /// Dropped again after half a minute, a stream that had come back well
+    /// ended for good instead of coming back once more.
+    #[test]
+    fn a_stream_that_held_after_its_first_drop_is_brought_back_again() {
+        let drop_after = |held| {
+            let mut recovery = Recovery::new();
+            recovery.dropped(&cut());
+            recovery.since = Instant::now().checked_sub(RECOVER_FOR + STEADY / 2);
+            recovery.back = Instant::now().checked_sub(held);
+            recovery.dropped(&cut())
+        };
+        assert_eq!(
+            drop_after(LONGEST_WAIT),
+            Some((Next::Resume, Duration::ZERO))
+        );
+        assert_eq!(drop_after(LONGEST_WAIT / 2), None, "it never held");
     }
 
     #[test]

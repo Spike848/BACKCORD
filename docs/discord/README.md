@@ -837,8 +837,11 @@ from when that connect began:
 `startup: window … ms | cached snapshot shown … | gateway connect … | hello … |
 READY … ms (… KB wire, … KB json, N of M servers partial) | first snapshot
 published …` (`startup.rs`). A start logs another, once both happened:
-`startup: window … ms | first frame … | chat shown …`, the last when the open
-chat first has messages, from the disk or from Discord. A first start, with no
+`startup: settings … ms | window … | first frame … | chat shown …`: when the
+window had read its settings and could be made, when it opened and first drew,
+and when the open chat first had messages, from the disk or from Discord.
+An account's HTTP client is made beside reading its saved files, at the start
+and when switching account (`Discord::start`). A first start, with no
 build number kept, reads Discord's page and its update server at once before
 it connects.
 

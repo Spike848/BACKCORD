@@ -28,7 +28,10 @@ use crate::{
     fonts::BOLD,
     pictures::Icon,
     style::{faded, scrollbar},
-    widgets::Hover,
+    widgets::{
+        Hover,
+        press::{Role, key_button, press},
+    },
 };
 
 /// The bar's height, which moves the window's content down.
@@ -1047,17 +1050,28 @@ pub fn window_bar(app: &App) -> Option<Element<'_, Message>> {
     } else {
         middle.into()
     };
-    let bar = stack![
-        ground,
-        container(container(middle).clip(true))
-            .center_x(Length::Fill)
-            .height(HEIGHT)
-            .align_y(Alignment::Center)
-            .padding([0, 230]),
-        row![left, Space::new().width(Length::Fill), right]
-            .height(HEIGHT)
-            .align_y(Alignment::Center),
-    ];
+    let middle = container(container(middle).clip(true))
+        .center_x(Length::Fill)
+        .height(HEIGHT)
+        .align_y(Alignment::Center);
+    // In the window's middle, or in a narrow one in what the buttons and
+    // readouts leave, which would else lie over it.
+    let bar = if app.shell.frame.width < NARROW {
+        stack![
+            ground,
+            row![left, middle.padding([0, 8]), right]
+                .height(HEIGHT)
+                .align_y(Alignment::Center),
+        ]
+    } else {
+        stack![
+            ground,
+            middle.padding([0, 230]),
+            row![left, Space::new().width(Length::Fill), right]
+                .height(HEIGHT)
+                .align_y(Alignment::Center),
+        ]
+    };
     Some(
         container(bar)
             .width(Length::Fill)
@@ -1066,6 +1080,10 @@ pub fn window_bar(app: &App) -> Option<Element<'_, Message>> {
             .into(),
     )
 }
+
+/// A window narrower than this has its title between the bar's buttons
+/// rather than in its own middle.
+const NARROW: f32 = 1400.0;
 
 /// The bar's buttons: Discord draws the back and forward arrows 16 px in
 /// a 24 px box and the inbox and help 18 px in a 32 px one.
@@ -1179,11 +1197,12 @@ fn bar_button<'a>(
         .padding(0)
         .width(size.width())
         .height(24)
-        .on_press_maybe(event.map(Message::Bar))
+        .on_press_maybe(event.clone().map(Message::Bar))
         .style(lit_style(rest, lit, 4.0));
+    let face = key_button(label, theme.accent, 4.0, event.map(Message::Bar), face);
     // What the click opens opens under the tip, which goes while it's open.
     if active {
-        return face.into();
+        return face;
     }
     tooltip(face, controls::tip(theme, label), tooltip::Position::Bottom)
         .gap(6)
@@ -1195,6 +1214,12 @@ fn bar_button<'a>(
 /// do, so the close box is 2 px narrower and its glyph keeps its place.
 fn caption_button(app: &App, icon: Icon, event: Event, close: bool) -> Element<'_, Message> {
     let theme = &app.theme;
+    let label = backcord_iced_kit::i18n::tr(match event {
+        Event::Close => "Close",
+        Event::Minimize => "Minimize",
+        _ => "Maximize",
+    });
+    let message = Message::Bar(event.clone());
     // macOS Buttons: a red, yellow or green dot, a shade lighter pointed.
     if backcord_core::tweaks::Tweak::MacButtons.on() {
         let rgb = match event {
@@ -1217,13 +1242,13 @@ fn caption_button(app: &App, icon: Icon, event: Event, close: bool) -> Element<'
                 })
         };
         let face: Element<'_, Message> = Hover::new(dot(0.85), dot(1.0)).into();
-        return button(container(face).center(Length::Fill))
+        let face = button(container(face).center(Length::Fill))
             .padding(0)
             .width(24)
             .height(HEIGHT)
-            .on_press(Message::Bar(event))
-            .style(lit_style(None, iced::Color::TRANSPARENT, 0.0))
-            .into();
+            .on_press(message.clone())
+            .style(lit_style(None, iced::Color::TRANSPARENT, 0.0));
+        return key_button(label, theme.accent, 4.0, Some(message), face);
     }
     let size = CAPTION_GLYPH as f32;
     let base = app
@@ -1247,16 +1272,16 @@ fn caption_button(app: &App, icon: Icon, event: Event, close: bool) -> Element<'
     } else {
         (CAPTION, 0.0)
     };
-    button(container(face).center(Length::Fill).padding(iced::Padding {
+    let face = button(container(face).center(Length::Fill).padding(iced::Padding {
         left: inset,
         ..iced::Padding::ZERO
     }))
     .padding(0)
     .width(width)
     .height(HEIGHT)
-    .on_press(Message::Bar(event))
-    .style(lit_style(None, lit, 0.0))
-    .into()
+    .on_press(message.clone())
+    .style(lit_style(None, lit, 0.0));
+    key_button(label, theme.accent, 0.0, Some(message), face)
 }
 
 /// The edges and corners that resize a window without the desktop's
@@ -1334,15 +1359,17 @@ pub(crate) fn inbox_tool<'a>(
     event: Event,
 ) -> Element<'a, Message> {
     let theme = &app.theme;
+    let message = Message::Bar(event);
+    let face = button(
+        container(app.look().glyph(icon, 16, theme.secondary).boxed(16.0)).center(Length::Fill),
+    )
+    .padding(0)
+    .width(32)
+    .height(32)
+    .on_press(message.clone())
+    .style(lit_style(Some(theme.wash(0.06)), theme.wash(0.12), 8.0));
     tooltip(
-        button(
-            container(app.look().glyph(icon, 16, theme.secondary).boxed(16.0)).center(Length::Fill),
-        )
-        .padding(0)
-        .width(32)
-        .height(32)
-        .on_press(Message::Bar(event))
-        .style(lit_style(Some(theme.wash(0.06)), theme.wash(0.12), 8.0)),
+        key_button(label, theme.accent, 8.0, Some(message), face),
         controls::tip(theme, label),
         tooltip::Position::Bottom,
     )
@@ -1381,7 +1408,8 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
                 iced::Color::TRANSPARENT
             })
         });
-        button(
+        let open = Message::Bar(Event::InboxTab(which));
+        let face = button(
             column![
                 container(words)
                     .center_x(Length::Fill)
@@ -1393,9 +1421,11 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
         )
         .padding(0)
         .width(Length::FillPortion(share))
-        .on_press(Message::Bar(Event::InboxTab(which)))
-        .style(lit_style(None, theme.wash(0.06), 4.0))
-        .into()
+        .on_press(open.clone())
+        .style(lit_style(None, theme.wash(0.06), 4.0));
+        press(label, Role::Page { selected }, accent, Some(open))
+            .round(4.0, -1.0)
+            .wrap(face)
     };
     let tool = |icon: Icon, label: &'static str, event: Event| inbox_tool(app, icon, label, event);
     let alerts = inbox.tab == Tab::FriendAlerts;
@@ -1645,22 +1675,31 @@ fn mention_filters(app: &App) -> Element<'_, Message> {
     let mut list = column![].spacing(2).padding([6, 12]);
     for which in MentionFilter::ALL {
         let ticked = *which.of(&mut filters);
+        let toggle = Message::Bar(Event::InboxFilter(which));
+        let keys = press(
+            backcord_iced_kit::i18n::tr(which.label()),
+            Role::Switch(ticked),
+            theme.accent,
+            Some(toggle.clone()),
+        );
         list = list.push(
-            button(
-                row![
-                    text(backcord_iced_kit::i18n::tr(which.label()))
-                        .size(14)
-                        .color(theme.text)
-                        .width(Length::Fill),
-                    app.look().checkbox(ticked, false),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
-            )
-            .padding([6, 8])
-            .width(Length::Fill)
-            .on_press(Message::Bar(Event::InboxFilter(which)))
-            .style(lit_style(None, theme.wash(0.06), 4.0)),
+            keys.round(4.0, -1.0).wrap(
+                button(
+                    row![
+                        text(backcord_iced_kit::i18n::tr(which.label()))
+                            .size(14)
+                            .color(theme.text)
+                            .width(Length::Fill),
+                        app.look().checkbox(ticked, false),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                )
+                .padding([6, 8])
+                .width(Length::Fill)
+                .on_press(toggle)
+                .style(lit_style(None, theme.wash(0.06), 4.0)),
+            ),
         );
     }
     list.into()
@@ -1802,7 +1841,12 @@ fn keyword_hits(app: &App) -> Option<Element<'_, Message>> {
         ]
         .spacing(2)
         .width(Length::Fill);
-        list = list.push(
+        let jump = Message::Bar(Event::InboxJump(hit.room.clone(), hit.item.clone()));
+        list = list.push(key_button(
+            hit.title.as_str(),
+            theme.accent,
+            10.0,
+            Some(jump.clone()),
             button(
                 row![
                     ctx.avatar_tinted(
@@ -1820,12 +1864,9 @@ fn keyword_hits(app: &App) -> Option<Element<'_, Message>> {
             )
             .padding(8)
             .width(Length::Fill)
-            .on_press(Message::Bar(Event::InboxJump(
-                hit.room.clone(),
-                hit.item.clone(),
-            )))
+            .on_press(jump)
             .style(lit_style(Some(ground), theme.wash(0.06), 10.0)),
-        );
+        ));
     }
     Some(
         scroll_view(list)
@@ -1876,11 +1917,13 @@ fn inbox_card<'a>(
             None,
         ));
     }
+    let open = Message::Bar(Event::InboxOpen(entry.id.clone()));
     let top = button(top)
         .padding(4)
         .width(Length::Fill)
-        .on_press(Message::Bar(Event::InboxOpen(entry.id.clone())))
+        .on_press(open.clone())
         .style(lit_style(None, theme.wash(0.06), 6.0));
+    let top = key_button(entry.name.as_str(), theme.accent, 6.0, Some(open), top);
     let read: Element<'_, Message> = if inbox.tab == Tab::Unreads {
         inbox_tool(
             app,
@@ -2158,12 +2201,19 @@ fn inbox_message_to<'a>(
         words
     ]
     .spacing(12);
-    let shown: Element<'a, Message> = button(line)
+    let open = Message::Bar(open);
+    let shown = button(line)
         .padding([6, 8])
         .width(Length::Fill)
-        .on_press(Message::Bar(open))
-        .style(lit_style(None, theme.wash(0.04), 6.0))
-        .into();
+        .on_press(open.clone())
+        .style(lit_style(None, theme.wash(0.04), 6.0));
+    let shown = key_button(
+        message.author.as_str(),
+        theme.accent,
+        6.0,
+        Some(open),
+        shown,
+    );
     // A right click opens its author's menu, as on their name in the chat,
     // so Message takes this account to their DM from here too.
     if message.author_id.is_empty() {

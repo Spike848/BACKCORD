@@ -93,7 +93,7 @@ nothing. A page or list Discord didn't send says why with Try Again
   locked with why, Discord's dangerous-permissions warning over it), Links
   (the Linked Roles requirements in their groups, Clear all) and Manage Members (search, among
   all its holders for a role with more than are listed, Add Members,
-  remove) tabs. Delete Role's and Remove member's question, and Add
+  remove, the others staying listed while Discord takes it) tabs. Delete Role's and Remove member's question, and Add
   members (search, up to 30 ticked), open over the settings; Escape closes
   the More menu, then them. What may change is the core's `RoleRules`.
 - Members (`people.rs`): the search,
@@ -125,7 +125,8 @@ nothing. A page or list Discord didn't send says why with Try Again
   Escape closes them first. What the last action came to shows over the
   list, with those Discord refused still selected, and a list with none its drawing and Discord's words. The footer:
   the page size, how many in all, and the pages by number, seven at most,
-  those past what Discord sent waiting their turn.
+  those past what Discord sent waiting their turn; another page, size,
+  order or search starts at the list's top.
 - Access (`server_settings/access.rs`): how people join, to read; Server
   Rules, a switch over rows with a field each, dragged by their dots
   (`Reorder`), Add a Rule and examples; and Age-Restricted Server.
@@ -161,7 +162,7 @@ nothing. A page or list Discord didn't send says why with Try Again
   place, in numbered steps, with Cancel and Save Rule: each response is a
   card with its icon, its box and, while ticked, what else it asks (the
   timeout's list ends with the rule's own length when it's none of
-  Discord's); the
+  Discord's, and the timeout waits for Timeout Members, saying so); the
   regex patterns and the allowed words fold; the exempt roles, with their
   colours, and channels, with their kinds' icons, show as pills under their
   lists. Remove Rule asks
@@ -173,12 +174,14 @@ nothing. A page or list Discord didn't send says why with Try Again
   lines, before the avatar an icon of what it was done to), the icon and an
   open row's line numbers in its kind's colour (`live`, `idle` or
   `danger`); Load More,
-  and older entries loading at the list's end; without entries, or without
+  and older entries loading as the list is scrolled to its end, which
+  sends no message on the way (`NearEnd`); without entries, or without
   any the filters match, words for each; and why with Try Again for a page
   Discord refused, the first or an older one.
 - Bans: the search, Copy List (Copy Loaded Bans while Discord has more), the
-  bans a page at a time with the pager, No Bans, or that none matches, and
-  a ban's dialog with its reason and Revoke Ban.
+  bans a page at a time with the pager (only the rows in view built and
+  their pictures asked for, another page starting at its top), No Bans, or
+  that none matches, and a ban's dialog with its reason and Revoke Ban.
 - Emoji (`expressions.rs`): Discord's
   words with the slots, Upload Emoji while one is free (the file dialog,
   then the core reads it), and the two tables, newest first, under their

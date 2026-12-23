@@ -33,8 +33,8 @@ the same libwebrtc archive the Nix shell pins.
 ## Dependencies
 
 BACKCORD pins Rust 1.97.1 and iced 0.14.0. Cargo.lock pins the complete Rust
-graph. iced's two renderers and its text shaper, cosmic-text, are patched in
-`vendor/`; see [dependency sources](#dependency-sources) and [the vendored
+graph. iced's two renderers, its text shaper, cosmic-text, and cryoglyph, which
+draws the text on the GPU, are patched in `vendor/`; see [dependency sources](#dependency-sources) and [the vendored
 toolkit](client/toolkit.md).
 
 The Matrix SDK revision follows the pinned MatrixRTC revision. Keep those two
@@ -128,8 +128,8 @@ dependency in Cargo.toml:
   out of memory for it ended BACKCORD); on Windows an instance of Direct3D
   12 alone when the machine has an adapter for it, so Vulkan's and OpenGL's
   drivers aren't started too (about 35 MB less memory and a third less of
-  the start's CPU on an NVIDIA card), its adapters found once, ahead of the
-  window; the pipelines made at once, on three threads; a staging belt that drops the chunks
+  the start's CPU on an NVIDIA card), its adapters found once, and its
+  device and pipelines made, ahead of the window; the pipelines made at once, on three threads; a staging belt that drops the chunks
   unused for five seconds, and the image worker's chunks made for one large
   picture as soon as it is uploaded, where wgpu's kept every chunk mapped
   until the window closed; each picture the image worker uploads in a
@@ -137,10 +137,16 @@ dependency in Cargo.toml:
   and its loss told to the client, which makes its windows again; and WARP,
   which draws on the processor, never taken for a GPU; and a layer's text
   drawn again as prepared while nothing of it changes, where stock prepared
-  all the window's text each frame.
+  all the window's text each frame; its quads and pictures written to the GPU
+  again only when they change; small pictures in textures added one by one,
+  never copied; two frames waiting for the screen at most, not one; and a
+  primitive's shaders compiled on a thread for a client that asks
+  (`primitive::ready`).
 - `cosmic-text`: cosmic-text 0.15.0, the text shaper, telling
   the client which characters no loaded font has, so it can load a system
   font that covers them.
+- `cryoglyph`: cryoglyph 0.1.0, which draws the shaped text on the GPU,
+  stretching the letters it has while what holds them grows or shrinks.
 - `deep_filter`: libDF, DeepFilterNet's Rust implementation, from its
   repository at `d375b2d` (crates.io has only its 0.2.5), with the model it
   builds in, ported from tract 0.21 to tract 0.23.

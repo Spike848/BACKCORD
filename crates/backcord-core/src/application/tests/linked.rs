@@ -76,6 +76,25 @@ fn reads_connections_once_and_puts_a_refused_choice_back() {
 }
 
 #[test]
+fn the_open_rooms_draft_is_read_again_on_focus() {
+    let mut app = discord_server();
+    app.state.discord_linked = true;
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.dispatch(Action::SelectRoom("discord:10:11".into()));
+    let reads = |effects: Vec<Effect>| {
+        effects.iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::Backend(Command::Discord(DiscordCommand::DraftAgain { room }))
+                    if room == "discord:10:11"
+            )
+        })
+    };
+    assert!(!reads(app.dispatch(Action::WindowFocused(false))));
+    assert!(reads(app.dispatch(Action::WindowFocused(true))));
+}
+
+#[test]
 fn links_a_service_in_the_browser_and_reads_the_list_again_on_focus() {
     let mut app = discord_server();
     let effects = input(&mut app, LinkedInput::Connect("twitch".into()));

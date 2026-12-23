@@ -1000,6 +1000,32 @@ mod tests {
         assert_eq!(receipts.told, 8);
     }
 
+    /// Packets lost between two messages were in neither: the sender never
+    /// learned of them, and kept sending as fast.
+    #[test]
+    fn what_was_lost_between_two_messages_is_told_as_lost() {
+        let start = Instant::now();
+        let mut receipts = Receipts::new(start);
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        receipts.arrived(10, at(0));
+        assert!(receipts.feedback(1, 2).is_some());
+        // 11 and 12 never come.
+        receipts.arrived(13, at(20));
+        let read = feedback(&receipts.feedback(1, 2).unwrap());
+        let arrivals: Vec<_> = read[0]
+            .arrivals
+            .iter()
+            .map(|arrival| (arrival.sequence, arrival.at_us))
+            .collect();
+        assert_eq!(arrivals, [(11, None), (12, None), (13, Some(20_000))]);
+        // More than one message holds: it starts with what came.
+        let far = 14 + FEEDBACK_MOST as u16;
+        receipts.arrived(far, at(40));
+        let read = feedback(&receipts.feedback(1, 2).unwrap());
+        assert_eq!(read[0].arrivals.len(), 1);
+        assert_eq!(read[0].arrivals[0].sequence, far);
+    }
+
     #[test]
     fn a_sender_reads_a_receivers_feedback_as_its_own() {
         // What one end tells, the other's detector takes.

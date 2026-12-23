@@ -14,10 +14,14 @@ use iced::{
         layout, mouse, renderer,
         widget::{Tree, tree},
     },
-    window,
 };
 
-use super::{Renderer, come::arrivals, draw_picture, motion::shown};
+use super::{
+    Renderer,
+    come::arrivals,
+    draw_picture,
+    motion::{draw_time, next_frame, redraw, shown},
+};
 
 /// How long one takes to become the next.
 pub const BLEND: Duration = Duration::from_millis(180);
@@ -138,10 +142,10 @@ impl<M> Widget<M, Theme, Renderer> for Blend {
         shell: &mut Shell<'_, M>,
         _viewport: &Rectangle,
     ) {
-        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
-            && tree.state.downcast_mut::<State>().take(self, *now)
+        if let Some(now) = redraw(event)
+            && tree.state.downcast_mut::<State>().take(self, now)
         {
-            shell.request_redraw();
+            next_frame(shell, event);
         }
     }
 
@@ -156,7 +160,7 @@ impl<M> Widget<M, Theme, Renderer> for Blend {
         _viewport: &Rectangle,
     ) {
         let state = tree.state.downcast_ref::<State>();
-        let along = state.along(self, Instant::now());
+        let along = state.along(self, draw_time());
         let origin = layout.bounds().position() - Point::ORIGIN;
         if along < 1.0
             && let Some((before, at)) = &state.before

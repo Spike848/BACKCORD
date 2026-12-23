@@ -2131,12 +2131,46 @@ pub fn menu_key(app: &mut App, named: Option<key::Named>) -> Task<Message> {
     show_lit(app)
 }
 
+/// A row as a screen reader says it: its label, what it's set to, its second
+/// line, and that it can't be chosen.
+fn row_words(row: &MenuRow) -> String {
+    use crate::{
+        app::focus::{after, spoken},
+        controls::Check,
+        widgets::press::Role,
+    };
+    let label = backcord_iced_kit::i18n::t(&*row.label);
+    let mut words = match row.check {
+        _ if !row.submenu.is_empty() => spoken(&label, Role::List { open: false }),
+        Check::Box(on) => spoken(&label, Role::Switch(on)),
+        Check::Current => spoken(&label, Role::Option { chosen: true }),
+        Check::Submenu => spoken(&label, Role::List { open: false }),
+        Check::Fold(open) => spoken(&label, Role::List { open }),
+        Check::None => label,
+    };
+    if let Some(subtitle) = &row.subtitle {
+        after(&mut words, &backcord_iced_kit::i18n::t(&**subtitle));
+    }
+    if row.disabled {
+        after(&mut words, backcord_iced_kit::i18n::tr("Not available"));
+    }
+    words
+}
+
 /// Scrolls the menu, or its submenu while the keys are in it, just as far
 /// as shows the row they lit, when it's taller than the window.
 fn show_lit(app: &mut App) -> Task<Message> {
     let Some(menu) = &app.win.menu else {
         return Task::none();
     };
+    crate::app::focus::tell_lit(|| {
+        let row = match (menu.sub, menu.sub_lit, menu.lit) {
+            (Some(sub), Some(lit), _) => menu.rows[sub].submenu.get(lit),
+            (_, _, Some(lit)) => menu.rows.get(lit),
+            _ => None,
+        };
+        row.map(row_words).unwrap_or_default()
+    });
     let (rows, lit, over, offset, id) = match (menu.sub, menu.sub_lit, menu.lit) {
         (Some(sub), Some(lit), _) => (
             &menu.rows[sub].submenu,
@@ -2520,6 +2554,24 @@ fn step(rows: &[MenuRow], from: usize, step: usize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lit_row_is_said_with_what_its_set_to() {
+        use crate::controls::Check;
+        let row = |check| MenuRow {
+            check,
+            ..MenuRow::plain(MenuAct::Fold, "Mute")
+        };
+        assert_eq!(row_words(&row(Check::None)), "Mute");
+        assert_eq!(row_words(&row(Check::Box(true))), "Mute, switch, on");
+        assert_eq!(row_words(&row(Check::Fold(true))), "Mute, list, open");
+        let off = MenuRow {
+            subtitle: Some("Until 9:00".into()),
+            disabled: true,
+            ..row(Check::None)
+        };
+        assert_eq!(row_words(&off), "Mute. Until 9:00. Not available");
+    }
 
     #[test]
     fn a_menu_taller_than_the_window_scrolls_just_to_the_row_lit() {

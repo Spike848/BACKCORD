@@ -46,8 +46,38 @@ Changes, marked `BACKCORD port` in the source:
   size, written over by the next of that size once it's drawn no more.
   Stock, each video frame took room in the shared atlas, which grew and
   copied itself for it, and a 4K one was cut into pieces.
-- `src/image/atlas.rs` `DEFAULT_SIZE`: the shared atlas's layers are 1024 by
-  1024, 4 MiB, rather than 2048, 16 MiB, which every window took at once.
+- `src/image/atlas/pages.rs` (new), `src/image/atlas.rs` `DEFAULT_SIZE`:
+  small pictures share pages of 1024 by 1024, 4 MiB, each a texture of its
+  own, made as a picture needs one; one empty for three seconds goes, but
+  the first. Stock had one texture with layers of 2048, 16 MiB, taken by
+  every window at once, and made it again, copying every layer, for each
+  layer more, in the middle of a frame.
+- `src/image/cache.rs` `CHUNK_SIZE`, `src/lib.rs` `submit`: pictures are
+  uploaded through a staging belt of their own with chunks of 1 MiB. In the
+  frame's, of 100 KB, each moving avatar of 128 by 128 took a chunk alone,
+  a GPU buffer mapped and given back for each, each frame.
+- `src/image/cache.rs` `Instance::upload`: the image worker looks each
+  millisecond whether the GPU has its picture. Stock, it waited in wgpu's
+  `poll`, which holds the locks a frame needs to be submitted and shown
+  (`fence` and `snatchable_lock` in wgpu-core 27), so the window stood
+  still meanwhile.
+- `src/buffer.rs` `Kept`, `src/quad.rs`, `src/quad/solid.rs`,
+  `src/quad/gradient.rs`, `src/image/mod.rs`: a layer's quads, pictures and
+  uniforms are written to the GPU only when they differ from what its
+  buffers hold, or after an error of the device's. Stock wrote every
+  layer's each frame. A layer starts with room for 500 quads, and none for
+  gradients until it has one, rather than 768 KiB made and cleared for 2,000
+  of each.
+- `src/window/compositor.rs` `FRAMES_AHEAD`: two frames may wait to be
+  shown, not one, so one that takes more than a refresh, processor and card
+  together, isn't missed on the screen. It costs a third buffer of the
+  window's size.
+- `src/primitive.rs` `ready`, `can_wait`, `Windows`: a primitive's pipeline
+  can be made on a thread (`backcord-gpu-shaders`) while the app draws
+  something else, or nothing, in its place; stock compiled its shaders in
+  the first frame that drew it. And pipelines are kept by their own type:
+  stock kept them by the primitive's, so two primitives with the same
+  `Pipeline` each had one.
 - `src/ahead.rs`, `src/window/compositor.rs`: on Windows, WARP, which
   draws on the processor, isn't taken unless `WGPU_BACKEND` is set: without
   another adapter the compositor fails, and the app draws with tiny-skia.
@@ -66,8 +96,11 @@ Changes, marked `BACKCORD port` in the source:
   Windows the instance is Direct3D 12's alone, and it and its adapters are
   found once: on a thread of their own (`start_ahead`,
   `backcord-gpu-start`) when the app asks before its window is made, or as
-  the window needs them. With no such adapter, an instance of every backend
-  is made, as stock does.
+  the window needs them. That thread also makes the device and pipelines of
+  the card the window most likely draws with (`compositor.rs` `make`), used
+  when the window's surface takes that card; the pipelines are made again
+  if its format or antialiasing differ, and all of it if the card does. With
+  no such adapter, an instance of every backend is made, as stock does.
 - `src/engine.rs` `Engine::new`: the quads', triangles' and pictures'
   pipelines are made at once, on three threads, as compiling their shaders
   is most of the work and the window waits for all of them.
@@ -94,6 +127,34 @@ Changes, marked `BACKCORD port` in the source:
   onto each other's layers. The pixels are compared with a new renderer's by
   `kept_text_looks_as_text_prepared_anew`, ignored as it starts the graphics
   card.
+- `src/text.rs` `plan`, `follow`, `split`, `Slot::shift`: a group that only
+  moved, as a scrolled list does, by whole pixels, is drawn as prepared with
+  the render pass's viewport moved, and its scissor, which stays, cuts it at
+  the layer's edges. Preparing looks up and writes every glyph the list
+  shows. Only the texts that came since, or that the edges cut when the rest
+  were prepared, are prepared, in a renderer of their own (`Slot::edge`); all
+  are again once those are more than a third, or when a text in view changed,
+  went or moved otherwise. Texts that overlap stay together, in their order.
+  A step that isn't whole pixels prepares all, as before. A text the last
+  frame didn't draw the same is prepared with those at the edges, so a label
+  whose colour changes on each frame is prepared alone, whether its list
+  moves or not. Tests count the texts prepared over a scroll.
+- `src/text.rs` `Mark::reaches`, `band`, `Slot::lowered`, `State::roomy`: a
+  text more than a quarter of its layer's height that the layer's top or
+  bottom cuts (a long message) is prepared a quarter of that height past
+  them, for a scroll to move it too, and again once the scroll used that up;
+  before, all its lines in view were prepared on each frame. The part above
+  the window's top needs a place below 0, which cryoglyph cuts away: these
+  texts are prepared lower, for a viewport twice as tall, and drawn higher by
+  as much. A card with no room for that viewport has them at the edges.
+- `src/text.rs` `settled`, `whole_down`: a text's place loses what f32's
+  arithmetic added (1/64 of a pixel at most), and above the window's top is
+  rounded away from it as it is below. Stock cut its fraction off, so at 125%
+  or 150% a row a hair under a whole pixel was drawn one higher than on the
+  frame before.
+- `src/text.rs` `State::find_slot`: a group finds its own slot by its words
+  when layers before it came or went (a picture scrolled into view, a bar
+  under the pointer), rather than take its neighbour's and prepare again.
 - `src/fade.rs` (new), the `draw_*` methods in `src/layer.rs`: `set_fade`,
   a part of its alpha that every quad, text and picture drawn keeps, for a
   group fading in.
@@ -111,3 +172,16 @@ Changes, marked `BACKCORD port` in the source:
   before wgpu's own pick, Vulkan, and the surface's alpha is premultiplied.
   Stock, the swap chain was made on the window's handle, or on Vulkan,
   both opaque, and the transparent game overlay came out black.
+- `src/text.rs` `STRETCHED`: a text in something that grows or shrinks is
+  drawn from its letters at rest, stretched (`vendor/cryoglyph`), between
+  half and one and a half times its size. Stock made every letter again at
+  each frame's size.
+- `src/timing.rs` (new): how long each part of a frame's drawing took, which
+  the client writes to its log for a late one.
+- `src/glass.rs` (new), `draw` and `submit` in `src/lib.rs`: a small copy of
+  the window for the frosted glass over it, drawn with a frame it presents
+  and read on a thread. `screenshot` made the window's thread wait for the
+  GPU and copy every pixel.
+- `src/lib.rs` `LETTERS_A_FRAME`, `on_unfinished`: while frames follow one
+  another, letters never drawn before take at most 1.5 ms of each and the
+  others come in the next, which the client is asked for.

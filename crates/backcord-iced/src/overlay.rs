@@ -460,6 +460,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     if !app.overlay.locked {
         // Unlocked, it's a small call window too: mute, deafen and leave,
         // over whatever is in front.
+        let (muted, deafened) = crate::account::silenced(app);
         let button = |icon: Icon, on: bool, tip: &'static str, press: Message| {
             iced::widget::tooltip(
                 iced::widget::button(ctx.look.glyph(
@@ -478,19 +479,19 @@ pub fn view(app: &App) -> Element<'_, Message> {
             text(tr("Overlay unlocked")).size(12).color(Color::WHITE),
             Space::new().width(Length::Fill),
             button(
-                if voice.muted { Icon::MicOff } else { Icon::Mic },
-                voice.muted,
-                if voice.muted { "Unmute" } else { "Mute" },
+                if muted { Icon::MicOff } else { Icon::Mic },
+                muted,
+                if muted { "Unmute" } else { "Mute" },
                 Message::Account(crate::account::Event::Mute),
             ),
             button(
-                if voice.deafened {
+                if deafened {
                     Icon::HeadphoneOff
                 } else {
                     Icon::Headphones
                 },
-                voice.deafened,
-                if voice.deafened { "Undeafen" } else { "Deafen" },
+                deafened,
+                if deafened { "Undeafen" } else { "Deafen" },
                 Message::Account(crate::account::Event::Deafen),
             ),
             button(

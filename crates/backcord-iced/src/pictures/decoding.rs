@@ -3,7 +3,8 @@
 //! thread decodes, for each picture it was given, a few frames ahead of the
 //! one showing, the picture nearest running out first, and sleeps when all
 //! have theirs. None runs before a picture plays, and one left with none
-//! ends.
+//! ends. A picture that loops is decoded for its first pass alone, where
+//! that's small enough for its later ones to come from a [`Tape`] of it.
 //!
 //! A picture stays with the thread it started on, as its decoder can't move
 //! between threads.
@@ -20,16 +21,21 @@ use std::{
 
 use backcord_core::chat::Picture;
 
+use super::tape::Tape;
+
 /// The most threads that decode, on a processor with twice as many cores or
 /// more; fewer on a smaller one, half its cores.
-const MOST_THREADS: usize = 4;
+const MOST_THREADS: usize = 8;
 /// How long a thread with nothing to play stays before it ends.
 const IDLE: Duration = Duration::from_secs(10);
 /// The frames held ready for a picture: as many as fit these bytes, within
 /// [`AHEAD`]. A small picture's many cover the time its file takes to open
-/// again as it loops.
-const AHEAD_BYTES: usize = 2 * 1024 * 1024;
-const AHEAD: std::ops::RangeInclusive<usize> = 2..=6;
+/// again as it loops, and a large one's three a slow frame among them.
+const AHEAD_BYTES: usize = 3 * 1024 * 1024;
+const AHEAD: std::ops::RangeInclusive<usize> = 3..=8;
+/// The frames left behind in one turn by a picture that starts further on:
+/// the thread's other pictures get theirs in between.
+const SKIPS: usize = 4;
 
 static THREADS: LazyLock<Vec<Worker>> = LazyLock::new(|| {
     let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
@@ -45,6 +51,19 @@ static SPENT: AtomicU64 = AtomicU64::new(0);
 /// [`SPENT`] now.
 pub(crate) fn spent() -> u64 {
     SPENT.load(Ordering::Relaxed)
+}
+
+/// How many threads there are to decode on.
+pub(crate) fn threads() -> usize {
+    THREADS.len()
+}
+
+/// How long `picture`'s frames show on average, in milliseconds.
+fn pace(picture: &Picture) -> u64 {
+    picture.animation.as_ref().map_or(100, |animation| {
+        let pass: u64 = animation.delays.iter().map(|delay| u64::from(*delay)).sum();
+        (pass / animation.delays.len().max(1) as u64).max(10)
+    })
 }
 
 /// What a picture's next frame is.
@@ -68,14 +87,16 @@ pub(super) struct Decoding {
 }
 
 impl Decoding {
-    /// Starts decoding `picture`'s frames, each drawn at `to`, cut to
-    /// cover it with `cover`; pass after pass with `loops`, else one until
-    /// [`Self::again`]. None when no thread can start.
+    /// Starts decoding `picture`'s frames from the one after the first
+    /// `skip`, each drawn at `to`, cut to cover it with `cover`; pass after
+    /// pass with `loops`, else one until [`Self::again`]. None when no
+    /// thread can start.
     pub(super) fn start(
         picture: &Arc<Picture>,
         to: (u32, u32),
         cover: bool,
         loops: bool,
+        skip: usize,
     ) -> Option<Self> {
         let worker = THREADS.iter().min_by_key(|worker| worker.load())?;
         let mut state = worker.state();
@@ -101,7 +122,11 @@ impl Decoding {
                     to,
                     cover,
                     every: 1,
+                    skip,
+                    tape: loops,
                 },
+                pace: pace(picture),
+                held: 0,
                 ready: VecDeque::new(),
                 ahead: (AHEAD_BYTES / bytes.max(1)).clamp(*AHEAD.start(), *AHEAD.end()),
                 loops,
@@ -130,6 +155,15 @@ impl Decoding {
         drop(state);
         self.worker.wake.notify_one();
         taken
+    }
+
+    /// The bytes held for it: its frames ready, its decoder's and its tape.
+    pub(super) fn bytes(&self) -> usize {
+        let state = self.worker.state();
+        state.streams.get(&self.id).map_or(0, |stream| {
+            let ready = stream.ready.iter().flatten();
+            ready.map(|(frame, _)| frame.len()).sum::<usize>() + stream.held
+        })
     }
 
     /// From the next frame decoded on, one in `every` is made as drawn: the
@@ -182,6 +216,10 @@ struct Job {
     cover: bool,
     /// One frame in this many is made as drawn.
     every: usize,
+    /// The frames its first pass leaves behind.
+    skip: usize,
+    /// Its passes are kept as a [`Tape`], to play again from.
+    tape: bool,
 }
 
 /// A picture's frames on their way to its player.
@@ -190,6 +228,10 @@ struct Stream {
     /// Frames as drawn, each with how many of the file's it stands for;
     /// none ends a pass.
     ready: VecDeque<Option<(Vec<u8>, usize)>>,
+    /// How long one shows on average, in milliseconds.
+    pace: u64,
+    /// The bytes its pass holds ([`Pass::bytes`]).
+    held: usize,
     /// How many it holds ready.
     ahead: usize,
     loops: bool,
@@ -223,14 +265,14 @@ struct State {
 }
 
 impl State {
-    /// What to decode next: for the picture with the fewest frames ready,
-    /// and of those the one served longest ago.
+    /// What to decode next: for the picture whose frames ready run out
+    /// first, and of those with none the one served longest ago.
     fn pick(&mut self) -> Option<(u64, Job)> {
         let (id, stream) = self
             .streams
             .iter_mut()
             .filter(|(_, stream)| stream.wants())
-            .min_by_key(|(_, stream)| (stream.frames(), stream.served))?;
+            .min_by_key(|(_, stream)| (stream.frames() as u64 * stream.pace, stream.served))?;
         self.turns += 1;
         stream.served = self.turns;
         Some((*id, stream.job.clone()))
@@ -243,22 +285,130 @@ struct Worker {
     wake: Condvar,
 }
 
-/// A pass through a picture's frames.
+/// A picture's passes, one after another.
 struct Pass {
-    frames: Box<dyn Iterator<Item = Vec<u8>>>,
+    /// Its decoder, while it's in the middle of a pass it decodes.
+    frames: Option<Box<dyn Iterator<Item = Vec<u8>>>>,
+    /// This pass gave a frame.
     any: bool,
+    /// The frames this pass still leaves behind, and whether it left any:
+    /// it isn't whole then, and isn't kept.
+    skip: usize,
+    partial: bool,
+    taping: Taping,
+}
+
+/// What's kept of a picture's passes.
+enum Taping {
+    /// Nothing: they take too much, or one is all that's wanted.
+    Off,
+    /// The pass it's at, as it's decoded.
+    Recording(Tape),
+    /// A whole pass, which every later one comes from.
+    Whole(Tape),
+}
+
+impl Taping {
+    /// Keeps `frame` of a pass being recorded; one that takes too much is
+    /// let go of.
+    fn record(&mut self, frame: &[u8]) {
+        if let Self::Recording(tape) = self
+            && !tape.record(frame)
+        {
+            *self = Self::Off;
+        }
+    }
 }
 
 impl Pass {
+    fn new(job: &Job) -> Self {
+        Self {
+            frames: None,
+            any: false,
+            skip: job.skip,
+            partial: job.skip > 0,
+            taping: if job.tape {
+                Taping::Recording(Tape::new(job.to.0 as usize * job.to.1 as usize * 4))
+            } else {
+                Taping::Off
+            },
+        }
+    }
+
+    /// The bytes it holds: a decoder's about two of the picture's frames.
+    fn bytes(&self, job: &Job) -> usize {
+        let decoder = if self.frames.is_some() {
+            job.picture.rgba.len() * 2
+        } else {
+            0
+        };
+        decoder
+            + match &self.taping {
+                Taping::Off => 0,
+                Taping::Recording(tape) | Taping::Whole(tape) => tape.bytes(),
+            }
+    }
+
     fn next(&mut self, job: &Job) -> Ready {
+        if let Taping::Whole(tape) = &mut self.taping {
+            if !tape.advance() {
+                tape.rewind();
+                return Ready::Ended;
+            }
+            let frame = tape.frame();
+            let mut stands = 1;
+            while stands < job.every && tape.advance() {
+                stands += 1;
+            }
+            return Ready::Frame(frame, stands);
+        }
         let from = (job.picture.width, job.picture.height);
-        match self.frames.next() {
+        // Leaving frames out may reach the end first.
+        let frames = self
+            .frames
+            .get_or_insert_with(|| Box::new(job.picture.frames().fuse()));
+        if self.skip > 0 {
+            for _ in 0..self.skip.min(SKIPS) {
+                self.any |= frames.next().is_some();
+                self.skip -= 1;
+            }
+            // The thread goes on to the picture that needs it most.
+            return Ready::NotYet;
+        }
+        match frames.next() {
             Some(frame) => {
                 self.any = true;
-                let left_out = self.frames.by_ref().take(job.every - 1).count();
-                Ready::Frame(super::drawn(frame, from, job.to, job.cover), 1 + left_out)
+                let shown = super::drawn(frame, from, job.to, job.cover);
+                if !self.partial {
+                    self.taping.record(&shown);
+                }
+                let mut stands = 1;
+                while stands < job.every
+                    && let Some(left_out) = frames.next()
+                {
+                    // Kept all the same: later passes may show it.
+                    if !self.partial && matches!(self.taping, Taping::Recording(_)) {
+                        self.taping
+                            .record(&super::drawn(left_out, from, job.to, job.cover));
+                    }
+                    stands += 1;
+                }
+                Ready::Frame(shown, stands)
             }
-            None if self.any => Ready::Ended,
+            None if self.any => {
+                self.frames = None;
+                self.any = false;
+                if !std::mem::take(&mut self.partial) {
+                    self.taping = match std::mem::replace(&mut self.taping, Taping::Off) {
+                        Taping::Recording(mut tape) => {
+                            tape.rewind();
+                            Taping::Whole(tape)
+                        }
+                        taping => taping,
+                    };
+                }
+                Ready::Ended
+            }
             None => Ready::Broken,
         }
     }
@@ -269,18 +419,21 @@ impl Worker {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The pixels a frame of each of its pictures takes to decode.
+    /// The pixels its pictures take to decode, a second.
     fn load(&self) -> u64 {
         self.state()
             .streams
             .values()
             .map(|stream| {
-                u64::from(stream.job.picture.width) * u64::from(stream.job.picture.height)
+                let picture = &stream.job.picture;
+                u64::from(picture.width) * u64::from(picture.height) * 1000 / stream.pace
             })
             .sum()
     }
 
     fn run(&self) {
+        // As the window's thread: pictures arriving don't hold its frames up.
+        backcord_core::mr1_quiet::raise_window_thread();
         let mut passes: HashMap<u64, Pass> = HashMap::new();
         let mut state = self.state();
         loop {
@@ -323,28 +476,28 @@ impl Worker {
             let made = catch_unwind(AssertUnwindSafe(|| {
                 passes
                     .entry(id)
-                    .or_insert_with(|| Pass {
-                        // Leaving frames out may reach the end first.
-                        frames: Box::new(job.picture.frames().fuse()),
-                        any: false,
-                    })
+                    .or_insert_with(|| Pass::new(&job))
                     .next(&job)
             }))
             .unwrap_or(Ready::Broken);
             SPENT.fetch_add(began.elapsed().as_micros() as u64, Ordering::Relaxed);
-            if !matches!(made, Ready::Frame(..)) {
+            if matches!(made, Ready::Broken) {
                 passes.remove(&id);
             }
+            let held = passes.get(&id).map_or(0, |pass| pass.bytes(&job));
             drop(job);
             state = self.state();
             if let Some(stream) = state.streams.get_mut(&id) {
+                stream.held = held;
                 match made {
                     Ready::Frame(frame, stands) => stream.ready.push_back(Some((frame, stands))),
                     Ready::Ended => {
                         stream.ready.push_back(None);
                         stream.rests = !stream.loops;
                     }
-                    Ready::NotYet | Ready::Broken => stream.broken = true,
+                    // Still on its way to the frame it starts at.
+                    Ready::NotYet => {}
+                    Ready::Broken => stream.broken = true,
                 }
             }
         }
@@ -386,7 +539,7 @@ mod tests {
             .map(|frame| super::super::drawn(frame, size, size, false))
             .collect();
         let all: Vec<Decoding> = (0..30)
-            .map(|_| Decoding::start(&picture, size, false, true).expect("a thread"))
+            .map(|_| Decoding::start(&picture, size, false, true, 0).expect("a thread"))
             .collect();
         for decoding in &all {
             for frame in expected.iter().map(Some).chain([None]) {
@@ -410,7 +563,7 @@ mod tests {
             .frames()
             .map(|frame| super::super::drawn(frame, size, size, false))
             .collect();
-        let decoding = Decoding::start(&picture, size, false, false).expect("a thread");
+        let decoding = Decoding::start(&picture, size, false, false, 0).expect("a thread");
         // Those made before it was told are as they were.
         decoding.show_every(3);
         let mut at = 0;
@@ -435,7 +588,7 @@ mod tests {
     fn the_next_pass_is_ready_before_this_one_ends() {
         let picture = picture(60, 45);
         let frames = picture.animation.as_ref().unwrap().delays.len();
-        let decoding = Decoding::start(&picture, (900, 675), false, true).expect("a thread");
+        let decoding = Decoding::start(&picture, (900, 675), false, true, 0).expect("a thread");
         for _ in 0..frames - 1 {
             settle(&decoding);
             assert!(matches!(decoding.take(), Ready::Frame(..)));
@@ -445,12 +598,102 @@ mod tests {
         let state = decoding.worker.state();
         let stream = &state.streams[&decoding.id];
         let held: Vec<bool> = stream.ready.iter().map(Option::is_some).collect();
-        assert_eq!(stream.ahead, 2);
+        assert_eq!(stream.ahead, 3);
         assert_eq!(
             held,
-            [true, false, true],
-            "a frame, the end, the next first"
+            [true, false, true, true],
+            "a frame, the end, the next pass's first two"
         );
+    }
+
+    /// The job a pass is asked for by hand, with no thread.
+    fn job(picture: &Arc<Picture>, every: usize, skip: usize) -> Job {
+        Job {
+            picture: picture.clone(),
+            to: (picture.width, picture.height),
+            cover: false,
+            every,
+            skip,
+            tape: true,
+        }
+    }
+
+    /// The frames of a pass, and how many each stands for, to its end.
+    fn played(pass: &mut Pass, job: &Job) -> Vec<(Vec<u8>, usize)> {
+        let mut frames = Vec::new();
+        loop {
+            match pass.next(job) {
+                Ready::Frame(frame, stands) => frames.push((frame, stands)),
+                Ready::NotYet => {}
+                Ready::Ended => return frames,
+                Ready::Broken => panic!("it decodes"),
+            }
+        }
+    }
+
+    /// Every frame of `picture` as drawn, each standing for itself.
+    fn whole(picture: &Picture) -> Vec<(Vec<u8>, usize)> {
+        let size = (picture.width, picture.height);
+        picture
+            .frames()
+            .map(|frame| (super::super::drawn(frame, size, size, false), 1))
+            .collect()
+    }
+
+    /// The decoder goes after the first pass, frames left out in it or not,
+    /// and the later ones are the same frames.
+    #[test]
+    fn a_loop_is_decoded_once() {
+        let picture = picture(60, 45);
+        let expected = whole(&picture);
+        let all = job(&picture, 1, 0);
+        for every in [1, 3] {
+            let first = job(&picture, every, 0);
+            let mut pass = Pass::new(&first);
+            let shown = played(&mut pass, &first);
+            assert_eq!(shown.len(), expected.len().div_ceil(every));
+            assert!(matches!(pass.taping, Taping::Whole(_)));
+            assert!(played(&mut pass, &all) == expected);
+            assert!(played(&mut pass, &all) == expected);
+            assert!(pass.frames.is_none(), "nothing decoded again");
+        }
+    }
+
+    /// One that goes on from a frame further on has that one first, then
+    /// whole passes, of which it keeps the first.
+    #[test]
+    fn a_picture_starts_at_the_frame_asked_for() {
+        let picture = picture(60, 45);
+        let expected = whole(&picture);
+        let skip = expected.len() - 1;
+        let job = job(&picture, 1, skip);
+        let mut pass = Pass::new(&job);
+        assert!(played(&mut pass, &job) == expected[skip..]);
+        assert!(matches!(pass.taping, Taping::Recording(_)), "not whole");
+        assert!(played(&mut pass, &job) == expected);
+        assert!(matches!(pass.taping, Taping::Whole(_)));
+    }
+
+    /// Of two pictures the one whose frames ready run out first is decoded
+    /// next, not the one with fewer of them.
+    #[test]
+    fn the_picture_that_runs_out_first_goes_first() {
+        let picture = picture(60, 45);
+        let stream = |ready: usize, pace: u64| Stream {
+            job: job(&picture, 1, 0),
+            ready: (0..ready).map(|_| Some((Vec::new(), 1))).collect(),
+            pace,
+            held: 0,
+            ahead: 8,
+            loops: true,
+            rests: false,
+            broken: false,
+            served: 0,
+        };
+        let mut state = State::default();
+        state.streams.insert(1, stream(1, 100));
+        state.streams.insert(2, stream(3, 16));
+        assert_eq!(state.pick().map(|(id, _)| id), Some(2), "48 ms against 100");
     }
 
     /// One asked for a single pass decodes no frame of the next until it's
@@ -458,7 +701,7 @@ mod tests {
     #[test]
     fn a_single_pass_rests_at_its_end() {
         let picture = picture(60, 45);
-        let decoding = Decoding::start(&picture, (30, 22), false, false).expect("a thread");
+        let decoding = Decoding::start(&picture, (30, 22), false, false, 0).expect("a thread");
         let frames = picture.animation.as_ref().unwrap().delays.len();
         for _ in 0..frames {
             settle(&decoding);

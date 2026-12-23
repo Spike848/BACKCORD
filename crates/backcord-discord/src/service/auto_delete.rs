@@ -427,6 +427,30 @@ mod tests {
         );
     }
 
+    /// A timed message held back before it goes (Send Guard, slowmode) came
+    /// after its arming had ended, and stayed for good.
+    #[test]
+    fn a_timed_message_held_back_still_goes_in_time() {
+        let held = std::time::Duration::from_secs(600);
+        arm_timed("970031", 5_000, held);
+        arm_timed("970032", 5_000, std::time::Duration::ZERO);
+        let sent =
+            |channel: &str, author: &str| json!({"channel_id": channel, "author": {"id": author}});
+        let later = super::super::now_ms() + 600_000;
+        assert_eq!(
+            take_armed(&sent("970031", "2"), "1", later),
+            None,
+            "someone else's"
+        );
+        assert_eq!(take_armed(&sent("970031", "1"), "1", later), Some(5_000));
+        assert_eq!(take_armed(&sent("970031", "1"), "1", later), None, "once");
+        assert_eq!(
+            take_armed(&sent("970032", "1"), "1", later),
+            None,
+            "its message never came"
+        );
+    }
+
     #[test]
     fn a_queue_never_goes_on_with_another_account() {
         let waiting = |message: &str| Waiting {

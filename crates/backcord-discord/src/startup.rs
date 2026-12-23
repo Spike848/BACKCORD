@@ -5,9 +5,10 @@
 //! hello 350 | READY 900 ms (40 KB wire, 300 KB json, 30 of 31 servers
 //! partial) | first snapshot published 950`
 //!
-//! and one once the window has drawn and the open chat shows messages:
+//! and one once the window has drawn and the open chat shows messages,
+//! `settings` being when the window had read its own and could be made:
 //!
-//! `startup: window 120 ms | first frame 180 | chat shown 240`
+//! `startup: settings 60 ms | window 120 | first frame 180 | chat shown 240`
 //!
 //! Times are from the process's start ([`begin`]). Each later IDENTIFY
 //! logs a `reconnect:` line, its times from when it began connecting.
@@ -22,6 +23,7 @@ use std::{
 
 static START: OnceLock<Instant> = OnceLock::new();
 /// Unset until it happens.
+static SETTINGS: AtomicU64 = AtomicU64::new(u64::MAX);
 static WINDOW: AtomicU64 = AtomicU64::new(u64::MAX);
 static CACHED: AtomicU64 = AtomicU64::new(u64::MAX);
 static FRAME: AtomicU64 = AtomicU64::new(u64::MAX);
@@ -59,6 +61,11 @@ fn lock() -> std::sync::MutexGuard<'static, Option<Connecting>> {
 /// The process started: first thing in `main`.
 pub fn begin() {
     START.get_or_init(Instant::now);
+}
+
+/// The window read its settings and is about to be made.
+pub fn settings_read() {
+    let _ = SETTINGS.compare_exchange(u64::MAX, now(), Ordering::Relaxed, Ordering::Relaxed);
 }
 
 /// The window opened.
@@ -101,14 +108,18 @@ fn seen(mark: &AtomicU64) {
     if let (Some(frame), Some(chat)) = (at(&FRAME), at(&CHAT))
         && !SEEN.swap(true, Ordering::Relaxed)
     {
-        let line = seen_line(at(&WINDOW), frame, chat);
+        let line = seen_line(at(&SETTINGS), at(&WINDOW), frame, chat);
         tracing::info!("{line}");
     }
 }
 
-fn seen_line(window: Option<u64>, frame: u64, chat: u64) -> String {
-    let window = window.map_or_else(|| "-".to_owned(), |at| at.to_string());
-    format!("startup: window {window} ms | first frame {frame} | chat shown {chat}")
+fn seen_line(settings: Option<u64>, window: Option<u64>, frame: u64, chat: u64) -> String {
+    let at = |mark: Option<u64>| mark.map_or_else(|| "-".to_owned(), |at| at.to_string());
+    format!(
+        "startup: settings {} ms | window {} | first frame {frame} | chat shown {chat}",
+        at(settings),
+        at(window)
+    )
 }
 
 /// Connecting to the gateway began.
@@ -212,12 +223,12 @@ mod tests {
     #[test]
     fn says_when_the_window_drew_and_the_chat_showed() {
         assert_eq!(
-            seen_line(Some(120), 180, 240),
-            "startup: window 120 ms | first frame 180 | chat shown 240"
+            seen_line(Some(60), Some(120), 180, 240),
+            "startup: settings 60 ms | window 120 | first frame 180 | chat shown 240"
         );
         assert_eq!(
-            seen_line(None, 180, 240),
-            "startup: window - ms | first frame 180 | chat shown 240"
+            seen_line(None, None, 180, 240),
+            "startup: settings - ms | window - | first frame 180 | chat shown 240"
         );
         first_frame();
         assert!(drew(), "nothing listens for frames from here on");

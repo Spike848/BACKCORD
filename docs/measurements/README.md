@@ -127,8 +127,10 @@ cost at rest, and the log's last two `startup:` lines (`-Log PATH` for a
 `--data-dir` of its own). What to run it for:
 
 - A start: quit BACKCORD, start it and open the script once the chat shows.
-  `first frame` and `chat shown` are milliseconds from the process's start,
-  the chat's from the disk when it was kept. The first start after the
+  `settings`, `window`, `first frame` and `chat shown` are milliseconds from
+  the process's start, the chat's from the disk when it was kept. From
+  `settings` to `window` is making the window and what's left of the GPU's
+  start. The first start after the
   computer's is the cold one; the second in a row, the warm one.
 - At rest: a channel open, nobody writing, the pointer out of the window,
   `-Seconds 60`; then again minimised for over ten seconds.
@@ -209,11 +211,23 @@ gradient roles, then a channel in a language whose letters haven't shown
 yet: the main thread's share is the list's words drawn and the glyphs made.
 Do it with BACKCORD in front and with another window in front.
 
+The `perf:` line's `late while moving` (DevTools' Performance: Late while
+moving) is how evenly frames came while something moved, over its two
+seconds: how many came more than half a frame after they were due, of how
+many, the longest wait, and the time between two frames as most came. That
+time is measured, not asked of the screen: 13.8 ms on a 144 Hz screen says
+every second frame is missed, though none counts as late. It's counted only
+while the debug log or DevTools' Performance is read; opening DevTools
+builds the window twice a second itself, so compare with the log.
+
 With the GPU renderer, the `perf:` line and DevTools' Performance also say
 how many layers' texts were prepared and how many were drawn again as they
 were (`iced_wgpu::text_layers`). With a moving avatar on screen and nothing
 else changing, nearly all are kept: each trim of the glyph atlas, at most
-every 120 frames that prepared some text, has them all prepared once.
+every 120 frames that prepared some text, has them all prepared once. A
+scrolled list counts as kept while it's only moved, whole pixels at a time,
+with the few texts at its edges prepared: at 100% most frames of a slow
+scroll, at 125% only those whose step is whole.
 `cargo test -p iced_wgpu -- --ignored kept_text` compares the pixels on the
 graphics card.
 
@@ -236,12 +250,17 @@ Idle, the GPU renderer took 0.05–0.16% of the GPU's engines and about 0.1%
 of the processor. `scripts/ui-session` and its display have no GPU under
 WSL, so the GPU renderer's memory is measured on Windows itself.
 
-Small pictures go to the renderer's atlas, 1024×1024 layers of 4 MiB of
-video memory each, one atlas for each window. Stock iced_wgpu only ever added layers; the vendored one gives
-back the empty layers at the end once the pictures in them left (keeping one
-spare), as `Atlas::shrink` in `vendor/iced_wgpu/src/image/atlas.rs` says.
-It waits until those layers stayed empty for three seconds, so moving
-pictures don't have it rebuilt every frame.
+Small pictures share the renderer's pages, 1024×1024 textures of 4 MiB of
+video memory each, for each window its own. One is made when a picture finds
+no room, and nothing already there is copied; stock iced_wgpu made its one
+texture again, layers and all, for each layer more. A page empty for three
+seconds is let go, but one spare
+(`vendor/iced_wgpu/src/image/atlas/pages.rs`).
+
+The window's swap chain holds three buffers rather than two (at 1920×1080,
+8 MB more), so a frame that takes longer than one refresh isn't missed on the
+screen. A layer's first buffers take 64 KiB rather than 768 KiB. By
+calculation; not measured yet.
 
 A picture of 640×360 or more, or larger than a layer, has a texture of its
 own size (`image/frames.rs`), which the next picture of that size is written

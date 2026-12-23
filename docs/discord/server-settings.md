@@ -721,7 +721,9 @@ opens in its card's place:
 - **Keywords** and **Regex patterns** (keyword and member profile rules):
   keywords separated by commas or lines, up to 1000 of up to 60
   characters; patterns one a line, up to 10 of up to 260. One of either
-  is needed. Repeats and blank entries are left out.
+  is needed. Repeats and blank entries are left out. A keyword or allowed
+  word a bot gave the rule with a comma in it stays one as the rule is
+  edited; a new one can't be typed.
 - **Lists** (commonly flagged words): Severe Profanity, Insults & Slurs
   and Sexual Content, none ticked at first, at least one needed.
 - **Allowed words**: up to 100 (keyword and member profile rules) or 1000

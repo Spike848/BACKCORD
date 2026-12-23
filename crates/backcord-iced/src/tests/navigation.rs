@@ -670,7 +670,7 @@ fn phase(app: &mut App, phase: backcord_core::voice::Phase) {
 }
 
 #[test]
-fn the_account_cards_mic_and_headphones_wait_while_a_call_joins() {
+fn the_account_cards_mic_and_headphones_say_how_a_connecting_call_starts() {
     use crate::account::Event;
     use backcord_core::voice::Phase;
     let (mut app, _folder) = preview();
@@ -687,17 +687,33 @@ fn the_account_cards_mic_and_headphones_wait_while_a_call_joins() {
     );
     phase(&mut app, Phase::Joining);
     assert!(
-        !mute(&account_mic_click(&app)),
-        "greyed while the call joins"
+        mute(&account_mic_click(&app)),
+        "pressable while the call connects"
     );
-    let muted = app.client.state().voice.muted;
+    // Muted while it connects, the call starts muted; the preview's joins
+    // unmuted otherwise.
+    app.layout.deafen_on_join = false;
+    app.layout.unmute_on_join = Some(true);
+    assert_eq!(crate::account::silenced(&app), (false, false));
     let _ = app.update(Message::Account(Event::Mute));
+    assert_eq!(app.layout.unmute_on_join, Some(false));
     assert_eq!(
-        app.client.state().voice.muted,
-        muted,
-        "nor toggled by its message"
+        crate::account::silenced(&app),
+        (true, false),
+        "and shows it"
     );
     phase(&mut app, Phase::Connected);
+    assert!(
+        app.client.state().voice.muted,
+        "not unmuted as it connects: the press counted"
+    );
+    // The call's own buttons, as the island has, count the same.
+    phase(&mut app, Phase::Joining);
+    let _ = crate::call::update(&mut app, crate::call::Event::Mute);
+    assert_eq!(app.layout.unmute_on_join, Some(true));
+    phase(&mut app, Phase::Connected);
+    let _ = app.sync();
+    assert!(!app.client.state().voice.muted, "unmuted as it connects");
     assert!(
         mute(&account_mic_click(&app)),
         "pressable once the voice is through"

@@ -181,6 +181,9 @@ iced_runtime = { path = "vendor/iced_runtime" }
 # cosmic-text with a hook for characters no loaded font has; see
 # vendor/cosmic-text/README.backcord.md.
 cosmic-text = { path = "vendor/cosmic-text" }
+# cryoglyph drawing text that grows from the glyphs it has; see
+# vendor/cryoglyph/README.backcord.md.
+cryoglyph = { path = "vendor/cryoglyph" }
 
 [profile.dev]
 debug = "line-tables-only"

@@ -1,7 +1,7 @@
 use crate::core::Size;
 use crate::core::image;
 use crate::graphics;
-use crate::image::atlas::{self, Atlas};
+use crate::image::atlas;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::{Arc, Weak};
@@ -16,7 +16,10 @@ pub enum Memory {
     /// Storage entry
     Device {
         entry: atlas::Entry,
-        bind_group: Option<Arc<wgpu::BindGroup>>,
+        /// BACKCORD port: the shared page it's on; none on a texture of
+        /// its own.
+        page: Option<usize>,
+        bind_group: Arc<wgpu::BindGroup>,
         allocation: Option<Weak<image::Memory>>,
     },
     Error(image::Error),
@@ -75,10 +78,16 @@ impl Cache {
         self.map.contains_key(&handle.id())
     }
 
+    /// Drops the pictures drawn no more: `on_drop` hears of each its
+    /// shared page, if it's on one, its place and its bind group.
     pub fn trim(
         &mut self,
-        atlas: &mut Atlas,
-        mut on_drop: impl FnMut(image::Id, Arc<wgpu::BindGroup>),
+        mut on_drop: impl FnMut(
+            image::Id,
+            Option<usize>,
+            &atlas::Entry,
+            &Arc<wgpu::BindGroup>,
+        ),
     ) {
         // Only trim if new entries have landed in the `Cache`
         if !self.should_trim {
@@ -103,14 +112,13 @@ impl Cache {
                 log::debug!("Dropping image allocation: {id:?}");
 
                 if let Memory::Device {
-                    entry, bind_group, ..
+                    entry,
+                    page,
+                    bind_group,
+                    ..
                 } = memory
                 {
-                    if let Some(bind_group) = bind_group.take() {
-                        on_drop(*id, bind_group);
-                    } else {
-                        atlas.remove(entry);
-                    }
+                    on_drop(*id, *page, entry, bind_group);
                 }
             }
 

@@ -18,7 +18,7 @@
 //! list stays where it's scrolled while a drag starts and ends: what's
 //! dragged is a layer over it, in a stack that's always there.
 
-use std::{collections::HashSet, time::Duration};
+use std::collections::HashSet;
 
 use backcord_core::application::{Action, Navigation};
 use backcord_core::chat::VoicePerson;
@@ -36,11 +36,10 @@ use crate::{
     style::{faded, rounded},
 };
 
-/// How near the list's ends the pointer scrolls it, how far each step, and
-/// how often.
+/// How near the list's ends the pointer scrolls it, and how fast, in px a
+/// second.
 const EDGE: f32 = 40.0;
-const STEP: f32 = 8.0;
-const EVERY: Duration = Duration::from_millis(16);
+const SPEED: f32 = 500.0;
 /// The line where it would land: its height, and its inset from the left.
 pub const LINE: f32 = 4.0;
 /// How faint the dragged row is, and the rows it can't land among.
@@ -139,7 +138,7 @@ pub enum Event {
     /// The button went up.
     Drop,
     /// Near an end of the list, a step of scrolling.
-    Scroll,
+    Scroll(std::time::Instant),
     /// A channel this account may not drag for now (pinned, or Show All
     /// Channels off) was pressed and moved, by room id: Discord's
     /// question why.
@@ -247,15 +246,22 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Drop if app.sidebar.moving_person.is_some() => return finish_moving(app),
         Event::Drop if app.sidebar.dm_moving.is_some() => return finish_dm(app),
         Event::Drop => return finish_arranging(app),
-        Event::Scroll => {
+        Event::Scroll(now) => {
+            thread_local!(static LAST: std::cell::Cell<Option<std::time::Instant>> =
+                const { std::cell::Cell::new(None) });
+            // By time, not by frame; after a pause, a frame's worth at most.
+            let step = SPEED
+                * LAST.replace(Some(now)).map_or(0.0, |last| {
+                    now.saturating_duration_since(last).as_secs_f32().min(0.05)
+                });
             let Some(y) = drag_y(app) else {
                 return Task::none();
             };
             let (top, bottom) = side_list_span(app);
             let by = if y < top + EDGE {
-                -STEP
+                -step
             } else if y > bottom - EDGE {
-                STEP
+                step
             } else {
                 return Task::none();
             };
@@ -538,7 +544,7 @@ pub fn arrange_subscription(app: &App) -> Option<Subscription<Message>> {
     });
     let (top, bottom) = side_list_span(app);
     if y < top + EDGE || y > bottom - EDGE {
-        let scroll = iced::time::every(EVERY).map(|_| message(Event::Scroll));
+        let scroll = iced::window::frames().map(|now| message(Event::Scroll(now)));
         return Some(Subscription::batch([follow, scroll]));
     }
     Some(follow)

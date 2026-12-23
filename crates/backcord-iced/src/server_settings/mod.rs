@@ -56,6 +56,7 @@ use crate::{
     pictures::Icon,
     sheet::{Nav, sheet},
     slot::{Closes, Slot, Why},
+    sync::Scroll,
 };
 
 /// The description's field on Server Profile.
@@ -147,6 +148,8 @@ pub struct Screen {
     tag: server_tag::Local,
     /// AutoMod's form's lists, as they're typed.
     automod: automod::Local,
+    /// Bans' list's viewport, once scrolled.
+    bans: Option<Scroll>,
     /// What's typed in the search of Audit Log's or Members' open filter.
     filter: String,
     /// The open dialog's field that took the keys when it showed.
@@ -220,6 +223,7 @@ pub enum Event {
     /// Upload a Sound's Browse: the system's dialog for a sound file.
     PickSound,
     Ban(BanInput),
+    BansScrolled(Scroll),
     Automod(AutomodInput),
     /// One of AutoMod's form's lists.
     AutomodArea(automod::Area, field::Event),
@@ -246,8 +250,13 @@ pub enum Event {
 
 /// The page back at its top.
 fn to_top() -> Task<Message> {
+    list_to_top(crate::sheet::PAGE)
+}
+
+/// The list named `id` back at its top.
+fn list_to_top(id: &'static str) -> Task<Message> {
     operation::snap_to(
-        iced::widget::Id::new(crate::sheet::PAGE),
+        iced::widget::Id::new(id),
         iced::widget::scrollable::RelativeOffset::START,
     )
 }
@@ -343,7 +352,9 @@ impl Screen {
             }
             Some(SettingsPage::Invites(page)) => urls.extend(people::invite_pictures(page)),
             Some(SettingsPage::Applications(page)) => urls.extend(applications::pictures(page)),
-            Some(SettingsPage::Bans(page)) => urls.extend(moderation::ban_pictures(page)),
+            Some(SettingsPage::Bans(page)) => {
+                urls.extend(moderation::ban_pictures(page, self.bans, height));
+            }
             Some(SettingsPage::AuditLog(page)) => urls.extend(moderation::audit_pictures(page)),
             Some(SettingsPage::Emoji(page)) => {
                 urls.extend(expressions::emoji_pictures(page, &self.expressions, height));
@@ -388,6 +399,7 @@ impl Screen {
                 self.community.leave();
                 if shown(cx) != before {
                     self.people.leave();
+                    self.bans = None;
                     // Emoji's list starts at its top again too: with the
                     // offset kept, only the rows further down were built.
                     self.expressions = expressions::Local::default();
@@ -559,6 +571,18 @@ impl Screen {
                 ) {
                     self.open = None;
                 }
+                // Another page or order starts at the top.
+                if matches!(
+                    input,
+                    MemberInput::Page(_)
+                        | MemberInput::PageSize(_)
+                        | MemberInput::Sort(_)
+                        | MemberInput::Search(_)
+                ) {
+                    self.people.go_to_top();
+                    cx.dispatch(Action::Members(input));
+                    return list_to_top(people::MEMBERS_LIST);
+                }
                 Action::Members(input)
             }
             Event::MemberLocal(event) => return self.members_local(event, cx),
@@ -635,7 +659,25 @@ impl Screen {
                     },
                 );
             }
-            Event::Ban(input) => Action::Bans(input),
+            Event::Ban(input) => {
+                // Another page, a search or its end starts at the top.
+                let top = match &input {
+                    BanInput::Page(_) | BanInput::Search => true,
+                    BanInput::Query(words) => words.is_empty(),
+                    _ => false,
+                };
+                cx.dispatch(Action::Bans(input));
+                if !top {
+                    return Task::none();
+                }
+                self.bans = None;
+                return list_to_top(moderation::BANS_LIST);
+            }
+            Event::BansScrolled(scroll) => {
+                self.bans = Some(scroll);
+                cx.request(Request::Ask);
+                return Task::none();
+            }
             Event::Automod(input) => {
                 // The exemptions' lists stay open while they're ticked.
                 if !matches!(

@@ -1190,6 +1190,13 @@ impl<'a> View<'a> {
         .style(crate::controls::outlined_lit_style(
             rest, lit, edge, edge_lit, 8.0,
         ));
+        let card = crate::widgets::press::key_button(
+            entry.name.as_str(),
+            theme.accent,
+            8.0,
+            Some(Message::Popover(Event::OpenThread(entry.room.clone()))),
+            card,
+        );
         container(card)
             .padding(
                 Padding::ZERO
@@ -1429,7 +1436,14 @@ impl<'a> View<'a> {
         .width(Length::Fill)
         .on_press_maybe(can_choose.then(|| Message::Popover(Event::Choose(person.id.clone()))))
         .style(controls::lit_style(None, theme.hover, 6.0));
-        row.into()
+        crate::widgets::press::press(
+            person.name.as_str(),
+            crate::widgets::press::Role::Switch(person.chosen),
+            theme.accent,
+            can_choose.then(|| Message::Popover(Event::Choose(person.id.clone()))),
+        )
+        .round(6.0, -1.0)
+        .wrap(row)
     }
 }
 

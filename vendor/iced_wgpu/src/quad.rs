@@ -4,6 +4,7 @@ mod solid;
 use gradient::Gradient;
 use solid::Solid;
 
+use crate::buffer::Kept;
 use crate::core::{Background, Rectangle, Transformation};
 use crate::graphics;
 use crate::graphics::color;
@@ -12,7 +13,15 @@ use bytemuck::{Pod, Zeroable};
 
 use std::mem;
 
-const INITIAL_INSTANCES: usize = 2_000;
+/// BACKCORD port: the quads a new layer's buffer has room for, 64 KiB, the
+/// least Direct3D 12 gives a buffer. Stock, 2,000 of each kind, 768 KiB,
+/// were made and cleared for every layer, a popup's many at once in the
+/// frame it opened, though few hold more than some quads. A fuller one
+/// grows, and stays so.
+const INITIAL_INSTANCES: usize = 500;
+
+/// BACKCORD port: the same for gradients, which are larger.
+const INITIAL_GRADIENTS: usize = 250;
 
 /// The properties of a quad.
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -117,12 +126,14 @@ impl State {
                         solid_offset += count;
                     }
                     Kind::Gradient => {
-                        pipeline.gradient.render(
-                            render_pass,
-                            &layer.constants,
-                            &layer.gradient,
-                            gradient_offset..(gradient_offset + count),
-                        );
+                        if let Some(gradient) = &layer.gradient {
+                            pipeline.gradient.render(
+                                render_pass,
+                                &layer.constants,
+                                gradient,
+                                gradient_offset..(gradient_offset + count),
+                            );
+                        }
 
                         gradient_offset += count;
                     }
@@ -167,8 +178,11 @@ impl Pipeline {
 pub struct Layer {
     constants: wgpu::BindGroup,
     constants_buffer: wgpu::Buffer,
+    /// BACKCORD port: what `constants_buffer` holds.
+    kept: Kept,
     solid: solid::Layer,
-    gradient: gradient::Layer,
+    /// BACKCORD port: made with the layer's first gradient; most have none.
+    gradient: Option<gradient::Layer>,
 }
 
 impl Layer {
@@ -195,8 +209,9 @@ impl Layer {
         Self {
             constants,
             constants_buffer,
+            kept: Kept::default(),
             solid: solid::Layer::new(device),
-            gradient: gradient::Layer::new(device),
+            gradient: None,
         }
     }
 
@@ -217,6 +232,7 @@ impl Layer {
 
         if !quads.gradients.is_empty() {
             self.gradient
+                .get_or_insert_with(|| gradient::Layer::new(device))
                 .prepare(device, encoder, belt, &quads.gradients);
         }
     }
@@ -231,6 +247,11 @@ impl Layer {
     ) {
         let uniforms = Uniforms::new(transformation, scale);
         let bytes = bytemuck::bytes_of(&uniforms);
+
+        // BACKCORD port: the same from frame to frame but as it's resized.
+        if !self.kept.changed(&[bytes], crate::errors::count()) {
+            return;
+        }
 
         belt.write_buffer(
             encoder,

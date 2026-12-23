@@ -6,7 +6,8 @@ each, and what each lists or makes is the core's. The frame stays 24 px
 inside the window each way, and a dialog built of parts (`Look::framed`)
 scrolls them when the window is shorter than they are. Tab and Shift+Tab go
 among its fields and its controls, never to one behind it; Space and Enter
-press the control they're on.
+press the control they're on, and Page Up and Page Down move a slider four
+steps at once.
 
 A dialog goes with what it's about (`application/gone.rs`): a server left, a
 channel, category or thread deleted closes those asked about it and the

@@ -2257,7 +2257,10 @@ impl<'a> Page<'a> {
             std::time::Duration::from_millis(33)
         };
         let band = crate::widgets::gauge(every, move |renderer, bounds| {
-            let gone = since.elapsed().as_secs_f32() / LIT.as_secs_f32();
+            let gone = backcord_iced_kit::widgets::motion::draw_time()
+                .saturating_duration_since(since)
+                .as_secs_f32()
+                / LIT.as_secs_f32();
             let (edge, ground) = if still {
                 (1.0, 0.0)
             } else {

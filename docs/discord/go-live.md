@@ -35,7 +35,10 @@ watching it through Discord: it shows the worker's preview.
 Capture runs in a worker process, `backcord --stream-worker`, so its buffers take
 memory only while sharing; the process exits when sharing stops. Playing a
 video file runs there too (`Job::Play`, `video_player`), which also keeps
-FFmpeg's reading of files people sent out of the window's process. A
+FFmpeg's reading of files people sent out of the window's process. The worker
+has no window, so as it starts it opts out of Windows' power throttling
+(`mr1_quiet::window_shown`, in `main.rs`): Windows 11 may otherwise decode its
+frames on efficient cores at a low clock. A
 video file shared as the stream is read from disk as it plays
 (`stream_worker::OnDisk`), not into memory whole first: a 3 GB recording
 took 3 GB for the whole stream. Of a file with more frames a second than
@@ -163,7 +166,8 @@ ultrawide or two screens side by side, keeps those lines up to 32:9's width
 32:9 screen at 1080p as 1920 by 540, and Discord showed it as 540p. BACKCORD
 caps them at the bitrates Discord's client uses: at most 3.5 Mbit/s up to 720p
 and 9 Mbit/s above, the cap op 12 announces, with the frame rate as its
-`max_framerate`. Discord's client allows accounts without Nitro 720p30, but
+`max_framerate`, told again when either changes during the stream
+(`StreamSender::resize`, `retime`). Discord's client allows accounts without Nitro 720p30, but
 trials 1080p30 at 3.5 or 5 Mbit/s for them. The worker converts captured
 frames to I420 with libyuv, scales them with libyuv's filtering scaler, and
 encodes those; the preview is the same picture scaled down to 720p.
@@ -407,7 +411,9 @@ second later, keeping its UDP socket, keys, SSRCs and DAVE group; a sender
 then announces its video (op 12) and shared sound (op 5) again, and a viewer
 asks for video (op 15) again. When resuming fails, Discord answers 4006 or
 4009, or the UDP socket fails, it identifies again from scratch, after 2,
-4, then 8 s between tries. Capture and encoding go on meanwhile: frames
+4, then 8 s between tries. On another network than it connected from, it
+identifies again rather than resumes, and three heartbeats unanswered count
+as a drop, as in a call ([Voice](voice.md)). Capture and encoding go on meanwhile: frames
 that can't go out are dropped, and the first after is a keyframe. The
 stream ends only when 30 s from the first drop pass without it coming back
 (a connection that held a minute counts its next drop afresh), or when
@@ -574,8 +580,10 @@ slowest preset looked no better than p4.
 
 Where the GPU's encoder encodes AV1 or H265, the stream offers them too,
 first, AV1 before H265, as Discord's client orders them: each looks better
-than the one after it at the same bitrate. When the stream starts, the
-worker opens each to see that it opens, and keeps the first: an encoder
+than the one after it at the same bitrate. While Discord names the
+stream's server, from the second frame captured on, the
+worker opens each to see that it opens, and keeps the first
+(`Sink::prepared`), so the stream needn't wait for them: an encoder
 FFmpeg has isn't enough, the GPU and its driver must encode the codec. There
 is no AV1 encoder on the processor, so with "Encode streams with the GPU"
 off, the stream offers H264 alone. Discord picks the codec BACKCORD offers

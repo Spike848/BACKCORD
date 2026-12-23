@@ -3,8 +3,6 @@
 //! the speakers are given (`backcord_core::mp3_scope`). It takes no room
 //! and no clicks: the bar under it still moves through the sound.
 
-use std::time::Duration;
-
 use backcord_core::mp3_scope::POINTS;
 use iced::{
     Color, Element, Length, Point, Rectangle, Size, Theme,
@@ -22,8 +20,7 @@ use crate::{
 
 type Renderer = iced::Renderer;
 
-/// How often the trace is drawn again, and how thick it is.
-const FRAME: Duration = Duration::from_millis(33);
+/// How thick the trace is.
 const THICK: f32 = 2.0;
 
 /// `bar` with the trace over it while its sound plays and Audio Scope is
@@ -86,7 +83,7 @@ impl Widget<Message, Theme, Renderer> for Scope {
         if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
             && layout.bounds().intersects(viewport)
         {
-            shell.request_redraw_at(*now + backcord_iced_kit::widgets::paced(FRAME));
+            shell.request_redraw_at(crate::video::next_frame(*now));
         }
     }
 

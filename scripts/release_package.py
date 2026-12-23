@@ -29,7 +29,8 @@ FEATURES = {
 # What BUILD.json says of the window's toolkit and renderers, in every package.
 RENDERING = {
     "ui_framework": "iced 0.14, with the patches in vendor/iced_runtime, vendor/iced_wgpu and "
-                    "vendor/iced_tiny_skia, and cosmic-text 0.15, with those in vendor/cosmic-text",
+                    "vendor/iced_tiny_skia, and cosmic-text 0.15, with those in vendor/cosmic-text, "
+                    "and cryoglyph 0.1, with those in vendor/cryoglyph",
     "renderer_default": "wgpu",
     "renderers": "tiny-skia, wgpu (Settings: Render with the GPU)",
 }

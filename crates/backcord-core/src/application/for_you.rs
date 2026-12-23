@@ -47,6 +47,7 @@ impl Application {
                 if items.len() == before {
                     return vec![];
                 }
+                self.state.for_you_removed.push(id.clone());
                 DiscordCommand::RemoveForYou(id)
             }
         };
@@ -54,6 +55,18 @@ impl Application {
     }
 
     pub(super) fn for_you_came(&mut self, result: Result<Vec<ForYou>, String>) {
+        let removed = std::mem::take(&mut self.state.for_you_removed);
+        let known = &self.state.for_you.value;
+        let result = result.map(|mut items| {
+            items.retain(|item| !removed.contains(&item.id));
+            for item in &mut items {
+                item.read |= known
+                    .iter()
+                    .flatten()
+                    .any(|old| old.read && old.id == item.id);
+            }
+            items
+        });
         self.state.for_you.finish(result);
     }
 }

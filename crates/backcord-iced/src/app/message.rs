@@ -1,10 +1,13 @@
 //! The messages the window's parts send, and the backend's events in
 //! batches.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use backcord_core::chat::{ChatMessage, Event};
-use iced::{Point, keyboard};
+use iced::{Point, futures::Stream, keyboard};
 
 use crate::{
     mfa,
@@ -23,6 +26,15 @@ pub type Batch = Arc<Mutex<Vec<Event>>>;
 /// The most backend events applied together before the window takes them
 /// in.
 const EVENT_BATCH: usize = 64;
+
+/// The most fitted pictures taken in together.
+const FITTED_BATCH: usize = 256;
+
+/// The least time between two batches: each has the whole window built and
+/// laid out again, so what comes meanwhile goes together in the next, and
+/// what moves keeps most frames to itself. The first after a quiet while
+/// goes at once.
+const BATCH_PAUSE: Duration = Duration::from_millis(32);
 
 #[derive(Clone)]
 pub enum Message {
@@ -158,17 +170,24 @@ pub enum Message {
     ),
     /// Shift, Ctrl, Alt or the logo key went down or up.
     Modifiers(keyboard::Modifiers),
-    /// Fallback fonts the shaper wanted are in (`fonts::load_wanted`): the
-    /// view is built and its text laid out again.
+    /// Fallback fonts the shaper wanted are in (`fonts::load_wanted`), or a
+    /// frame left letters for the next (`fonts::unfinished`): the view is
+    /// built and its text laid out again.
     FontsLoaded,
     /// Nothing to do: a click a backdrop takes.
     Nothing,
+    /// The Menu key on the control with the keys, at this place in the
+    /// window's content.
+    MenuKey(Point),
     /// The header's bell: the open channel's notification choices.
     Bell,
     AskPictures,
     Report,
     /// A copy of a picture at the size it shows at was made.
-    Fitted(crate::pictures::Fitted),
+    Fitted(Vec<crate::pictures::Fitted>),
+    /// The backend's events a batch left for after a frame
+    /// (`App::take_left`).
+    MoreEvents,
     /// A poll's card.
     Poll(crate::polls::Event),
     /// A message's translation, or the draft's (`translate.rs`).
@@ -356,20 +375,91 @@ pub enum Message {
     Bar(crate::window_bar::Event),
 }
 
-/// The backend's events, up to [`EVENT_BATCH`] at a time; iced applies all
-/// the batches queued before it next draws.
+/// The backend's events, up to [`EVENT_BATCH`] at a time and
+/// [`BATCH_PAUSE`] apart.
 pub fn batches(
-    events: tokio::sync::mpsc::UnboundedReceiver<Event>,
-) -> impl iced::futures::Stream<Item = Batch> + Send + 'static {
-    iced::futures::stream::unfold(events, |mut events| async move {
-        let first = events.recv().await?;
-        let mut batch = vec![first];
-        while batch.len() < EVENT_BATCH {
-            match events.try_recv() {
-                Ok(event) => batch.push(event),
-                Err(_) => break,
-            }
+    mut events: tokio::sync::mpsc::UnboundedReceiver<Event>,
+) -> impl Stream<Item = Batch> + Send + 'static {
+    use iced::futures::{StreamExt, stream};
+    let events = stream::poll_fn(move |context| events.poll_recv(context));
+    paced(events, EVENT_BATCH, BATCH_PAUSE).map(|batch| Arc::new(Mutex::new(batch)))
+}
+
+/// The copies of pictures the fitter made, together as they come: a list
+/// scrolled in has dozens, one after another.
+pub(super) fn fitted(
+    copies: impl Stream<Item = crate::pictures::Fitted> + Send + 'static,
+) -> impl Stream<Item = Vec<crate::pictures::Fitted>> + Send + 'static {
+    paced(copies, FITTED_BATCH, BATCH_PAUSE)
+}
+
+/// What `source` gives, in order, up to `most` at a time: the first at
+/// once, and what comes in the `pause` after a batch together at its end. A
+/// full batch, which more is waiting behind, has a quarter of it after.
+fn paced<T: Send + 'static>(
+    source: impl Stream<Item = T> + Send + 'static,
+    most: usize,
+    pause: Duration,
+) -> impl Stream<Item = Vec<T>> + Send + 'static {
+    use iced::futures::{FutureExt, StreamExt, stream};
+    let start = (Box::pin(source.fuse()), None::<tokio::time::Instant>);
+    stream::unfold(start, move |(mut source, rests)| async move {
+        let first = source.next().await?;
+        if let Some(until) = rests {
+            tokio::time::sleep_until(until).await;
         }
-        Some((Arc::new(Mutex::new(batch)), events))
+        let mut batch = vec![first];
+        while batch.len() < most {
+            let Some(Some(item)) = source.next().now_or_never() else {
+                break;
+            };
+            batch.push(item);
+        }
+        let rest = if batch.len() < most { pause } else { pause / 4 };
+        let until = tokio::time::Instant::now() + rest;
+        Some((batch, (source, Some(until))))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use iced::futures::{FutureExt, StreamExt};
+
+    use super::{Duration, paced};
+
+    /// A pause no test outlasts.
+    const LONG: Duration = Duration::from_secs(3600);
+
+    fn runtime() -> backcord_core::runtime::BackgroundRuntime {
+        backcord_core::runtime::BackgroundRuntime::new().expect("runtime")
+    }
+
+    #[test]
+    fn what_comes_in_a_batchs_pause_waits_for_the_next() {
+        let (send, receive) = iced::futures::channel::mpsc::unbounded();
+        runtime().block_on(async move {
+            let mut batches = Box::pin(paced(receive, 64, LONG));
+            send.unbounded_send(1).expect("sent");
+            assert_eq!(batches.next().await, Some(vec![1]), "the first at once");
+            for each in 2..10 {
+                send.unbounded_send(each).expect("sent");
+                assert!(
+                    batches.next().now_or_never().is_none(),
+                    "none builds the window by itself"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn every_one_comes_once_in_order_and_so_does_the_end() {
+        let (send, receive) = iced::futures::channel::mpsc::unbounded();
+        for each in 0..10 {
+            send.unbounded_send(each).expect("sent");
+        }
+        drop(send);
+        let batches: Vec<Vec<i32>> =
+            runtime().block_on(paced(receive, 4, Duration::ZERO).collect::<Vec<_>>());
+        assert_eq!(batches, [vec![0, 1, 2, 3], vec![4, 5, 6, 7], vec![8, 9]]);
+    }
 }

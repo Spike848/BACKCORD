@@ -883,6 +883,7 @@ impl Application {
             self.pending_aside = Some(id.clone());
         } else {
             self.pending_open = Some(id.clone());
+            self.pending_jump = None;
         }
         vec![Effect::Backend(Command::Discord(
             DiscordCommand::OpenThread { room: id, beside },
@@ -1050,6 +1051,8 @@ impl Application {
         } else {
             vec![id]
         };
+        // Read by hand, it's no longer held unread.
+        self.held_unread.take_if(|held| rooms.contains(held));
         if rooms
             .iter()
             .any(|room| self.state.selected.as_deref() == Some(room.as_str()))
@@ -1082,6 +1085,7 @@ impl Application {
         );
         rooms.sort();
         rooms.dedup();
+        self.held_unread.take_if(|held| rooms.contains(held));
         if rooms
             .iter()
             .any(|room| self.state.selected.as_deref() == Some(room.as_str()))

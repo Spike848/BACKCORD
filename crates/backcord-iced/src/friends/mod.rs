@@ -819,7 +819,7 @@ fn header_tab<'a>(
             .align_y(Alignment::Center),
     )
     .padding(0)
-    .on_press_maybe(message)
+    .on_press_maybe(message.clone())
     .style(move |_, status| {
         let lit = controls::lights(status);
         button::Style {
@@ -835,6 +835,7 @@ fn header_tab<'a>(
             ..Default::default()
         }
     });
+    let tab = crate::widgets::press::key_button(label, accent, 6.0, message, tab);
     crate::widgets::motion::ground(tab, ground, 6.0)
 }
 
@@ -1624,8 +1625,16 @@ fn friend_row<'a>(
     let row_face = button(content)
         .padding(0)
         .width(Length::Fill)
-        .on_press(message)
+        .on_press(message.clone())
         .style(crate::controls::lit_style(None, ground, 8.0));
+    // One stop for the row: the Menu key on it opens what More does.
+    let row_face = crate::widgets::press::key_button(
+        friend.name.as_str(),
+        theme.accent,
+        8.0,
+        Some(message),
+        row_face,
+    );
     // Discord rules the rows from 6 px in to 20 px short of the right.
     let line = theme.line;
     let mut layers = stack![row_face];

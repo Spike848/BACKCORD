@@ -480,6 +480,48 @@ mod tests {
         );
     }
 
+    /// Every request waiting went at once when a bucket refilled, and all
+    /// but the first few were refused.
+    #[test]
+    fn one_request_goes_to_learn_a_refilled_bucket() {
+        let limits = Limits::default();
+        let start = Instant::now();
+        let route = "GET /channels/1/messages";
+        let answer = |remaining, now| {
+            limits.update_at(
+                route,
+                StatusCode::OK,
+                &headers(&[
+                    ("x-ratelimit-bucket", "abc"),
+                    ("x-ratelimit-remaining", remaining),
+                    ("x-ratelimit-reset-after", "5"),
+                ]),
+                &Value::Null,
+                now,
+            );
+        };
+        answer("0", start);
+        let refilled = start + Duration::from_secs(5);
+        assert_eq!(limits.reserve(route, refilled), Duration::ZERO);
+        assert_eq!(limits.reserve(route, refilled), PROBE, "the rest wait");
+        // Its answer says how many more may go.
+        answer("1", refilled);
+        assert_eq!(limits.reserve(route, refilled), Duration::ZERO);
+        assert_eq!(limits.reserve(route, refilled), Duration::from_secs(5));
+
+        // One that never comes back holds the rest no longer than that.
+        let again = refilled + Duration::from_secs(5);
+        assert_eq!(limits.reserve(route, again), Duration::ZERO);
+        assert_eq!(limits.reserve(route, again + PROBE), Duration::ZERO);
+
+        // An answer that names no limit lets them all go.
+        let last = again + PROBE;
+        limits.update_at(route, StatusCode::OK, &HeaderMap::new(), &Value::Null, last);
+        for _ in 0..3 {
+            assert_eq!(limits.reserve(route, last), Duration::ZERO);
+        }
+    }
+
     #[test]
     fn channels_sharing_a_bucket_count_apart() {
         let limits = Limits::default();

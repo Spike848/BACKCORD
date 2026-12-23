@@ -966,6 +966,12 @@ pub(crate) async fn call(
                 Some(Command::Camera(id)) => state.camera = Some(id),
                 Some(Command::CameraQuality(quality)) => state.camera_quality = quality,
                 Some(Command::Devices) => { let _ = devices(state); }
+                // As the call then starts.
+                Some(command @ (Command::Mute(_) | Command::Deafen(_) | Command::DeafenUnmuted)) => {
+                    silence_joining(state, &command);
+                    hearing.set_deafened(state.deafened);
+                    snapshots.send_replace(state.clone());
+                }
                 _ => {}
             },
             () = &mut deadline => {
@@ -1017,6 +1023,15 @@ pub(crate) async fn call(
     // The microphone opening, and whether it's for another one chosen.
     let mut microphone_opening: DeviceOpening<Capture> = None;
     let mut switching_microphone = false;
+    // Unmuted or deafened while it connected: Discord joined it muted and
+    // hearing.
+    if (state.muted, state.deafened) != (true, false) {
+        discord.set_self(guild, &channel, state.muted, state.deafened, false);
+    }
+    if !state.muted && !silenced(&discord_states.borrow(), &channel, &me) {
+        microphone_opening =
+            open_discord_microphone(state, &reverse, &microphone, &track, &microphone_thread);
+    }
     let mut filming: Option<Filming> = None;
     let mut opening: Opening = None;
     let mut cameras = Cameras::start(call.video_frames());
@@ -2530,6 +2545,34 @@ fn silenced(snapshot: &backcord_discord::service::Snapshot, channel: &str, me: &
         .get(channel)
         .and_then(|members| members.iter().find(|member| member.user_id == me))
         .is_some_and(|member| member.suppressed || member.requested_to_speak.is_some())
+}
+
+/// Muting or deafening asked while the call connects, with no microphone
+/// open yet: how it starts, by the rules of one that's connected.
+fn silence_joining(state: &mut State, command: &Command) {
+    match command {
+        Command::Mute(true) => {
+            state.muted = true;
+            state.unmute_on_undeafen = false;
+        }
+        // Unmuting while deafened means wanting to talk, which needs
+        // hearing too; undeafening unmutes only one who wasn't muted when
+        // deafening.
+        Command::Mute(false) | Command::Deafen(false) => {
+            let unmute = std::mem::take(&mut state.unmute_on_undeafen)
+                || matches!(command, Command::Mute(false));
+            state.deafened = false;
+            if unmute {
+                state.muted = false;
+            }
+        }
+        Command::Deafen(true) | Command::DeafenUnmuted => {
+            state.unmute_on_undeafen |= !state.muted || matches!(command, Command::DeafenUnmuted);
+            state.muted = true;
+            state.deafened = true;
+        }
+        _ => {}
+    }
 }
 
 /// Starts opening the chosen microphone, or the system default if it's gone.

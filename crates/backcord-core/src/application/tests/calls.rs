@@ -981,6 +981,71 @@ fn calls_sound_as_people_come_and_go_but_not_while_reconnecting_or_ringing() {
     ));
 }
 
+/// Muted or deafened by a command while the call connects, it starts so:
+/// the preferences that act as it connects don't undo it. The next call
+/// starts as they ask again.
+#[test]
+fn what_is_asked_while_a_call_connects_outlives_the_join_preferences() {
+    use crate::voice::Command::{Deafen, DeafenUnmuted, Mute};
+    let sent = |effects: Vec<Effect>| {
+        effects
+            .into_iter()
+            .map(|effect| match effect {
+                Effect::Backend(Command::Voice(Mute(muted))) => format!("mute {muted}"),
+                Effect::Backend(Command::Voice(Deafen(deafened))) => format!("deafen {deafened}"),
+                Effect::Backend(Command::Voice(DeafenUnmuted)) => "deafen unmuted".to_owned(),
+                _ => "something else".to_owned(),
+            })
+            .collect::<Vec<_>>()
+    };
+    // Each command asked meanwhile, then what the preference to join
+    // unmuted sends, and the one to join deafened and unmuted.
+    for (asked, unmuting, deafening) in [
+        (vec![], vec!["mute false"], "deafen unmuted"),
+        (vec![Mute(true)], vec![], "deafen true"),
+        (
+            vec![Mute(true), Mute(false)],
+            vec!["mute false"],
+            "deafen unmuted",
+        ),
+        (vec![Deafen(true)], vec!["deafen unmuted"], "deafen unmuted"),
+        (vec![Mute(true), Deafen(true)], vec![], "deafen true"),
+        (
+            vec![Deafen(true), Deafen(false)],
+            vec!["mute false"],
+            "deafen unmuted",
+        ),
+    ] {
+        let mut app = connected();
+        app.apply(Event::Voice(voice::State {
+            phase: Phase::Joining,
+            room: Some("lounge".into()),
+            ..Default::default()
+        }));
+        for command in asked {
+            assert_eq!(
+                app.dispatch(Action::Voice(command)).len(),
+                1,
+                "sent to the call, with no sound"
+            );
+        }
+        app.apply(Event::Voice(voice::State {
+            phase: Phase::Connected,
+            room: Some("lounge".into()),
+            ..Default::default()
+        }));
+        assert_eq!(sent(app.dispatch(Action::UnmuteOnJoin)), unmuting);
+        assert_eq!(
+            sent(app.dispatch(Action::DeafenOnJoin { unmuted: true })),
+            [deafening]
+        );
+        // The next call, once out of this one.
+        app.apply(Event::Voice(voice::State::default()));
+        app.dispatch(Action::Voice(voice::Command::Join("lounge".into())));
+        assert_eq!(sent(app.dispatch(Action::UnmuteOnJoin)), ["mute false"]);
+    }
+}
+
 #[test]
 fn a_call_moved_to_another_channel_takes_its_view_along() {
     let mut app = connected();

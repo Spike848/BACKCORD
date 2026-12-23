@@ -84,6 +84,42 @@ impl Application {
         }
     }
 
+    /// The window came back in front: another BACKCORD on this login may have
+    /// changed or sent the open room's draft meanwhile.
+    pub(super) fn draft_refocused(&self, focused: bool) -> Vec<Effect> {
+        if !focused || self.state.preview || !self.state.discord_linked {
+            return vec![];
+        }
+        self.state
+            .selected
+            .clone()
+            .filter(|room| Network::of(room) == Network::Discord)
+            .map(|room| Effect::Backend(Command::Discord(DiscordCommand::DraftAgain { room })))
+            .into_iter()
+            .collect()
+    }
+
+    /// Takes in a draft another BACKCORD on this login changed, unless it was
+    /// changed here too, is on its way, or is part of a reply or an edit.
+    pub(super) fn draft_elsewhere(&mut self, room: String, was: &str, body: String) {
+        if self.state.drafts.get(&room).is_none_or(|here| here != was)
+            || self.state.sending.as_ref() == Some(&room)
+            || self.state.compose.contains_key(&room)
+            || self.sendguard_holds(&room)
+        {
+            return;
+        }
+        if body.is_empty() {
+            self.state.drafts.remove(&room);
+        } else {
+            self.state.drafts.insert(room, body);
+        }
+        // The quick switcher lists it under Drafts.
+        if self.state.switcher.is_some() {
+            self.state.switcher_found += 1;
+        }
+    }
+
     pub(super) fn reply(&mut self, item: String) -> Vec<Effect> {
         let (Some(id), Some(message)) = (
             self.state.room_of(&item).cloned(),
@@ -810,6 +846,10 @@ impl Application {
             return vec![];
         }
         let mut effects = self.send_made(id.clone());
+        // Sending reads the channel, one marked unread too.
+        if !effects.is_empty() {
+            self.held_unread.take_if(|held| *held == id);
+        }
         self.guide_talked(&id, &mut effects);
         effects
     }

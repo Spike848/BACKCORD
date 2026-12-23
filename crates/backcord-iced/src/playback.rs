@@ -8,14 +8,19 @@
 //! start. And videos: the poster with a play mark, then the video in its
 //! cell, its controls along the bottom while the pointer is on it or it's
 //! paused, and full screen with keys of its own. The core plays both and
-//! says where they are; nothing here keeps time.
+//! says where they are; between two times told, the bars and the waveform
+//! run on by the screen's frames ([`Track`]), with no view built.
+
+use std::time::Instant;
 
 use backcord_core::{
     application::Action,
     chat::{ChatMessage, VideoCommand, VoiceMessage},
 };
 use iced::{
-    Alignment, Background, Color, Element, Length, Padding, Size, Task, gradient,
+    Alignment, Background, Color, Element, Length, Padding, Size, Task,
+    advanced::{Shell, renderer},
+    gradient,
     widget::{Space, button, container, mouse_area, row, stack, text},
 };
 
@@ -26,7 +31,7 @@ use crate::{
     pictures::Icon,
     style::{faded, rounded},
     video::Video,
-    widgets::Scrub,
+    widgets::{At, Hooks, Inner, Scrub, Wrap},
 };
 
 /// The pill's height, the button across, its waveform's bars.
@@ -36,6 +41,206 @@ const BARS: usize = 32;
 const BAR: f32 = 3.0;
 const BAR_PITCH: f32 = 6.0;
 const BAR_TALL: f32 = 24.0;
+
+/// How far ahead of the last time told a track runs, in milliseconds: the
+/// core tells a sound's four times a second, and one that stalls waits.
+const AHEAD: f64 = 500.0;
+/// A time told this far from where the track is, in milliseconds, is a move
+/// to there, not the two drifting apart.
+const MOVED: f64 = 700.0;
+/// How long a track takes to come to the time told: playing, and paused.
+const EVENS_OUT: f64 = 250.0;
+const SETTLES: f64 = 80.0;
+/// The most one frame moves a track on, in milliseconds: held up longer, it
+/// goes on from where it is and catches up.
+const LONG_FRAME: f64 = 300.0;
+
+/// Where a track is, in milliseconds into what plays, running from one
+/// time told to the next.
+#[derive(Debug, Default)]
+struct Run {
+    /// The last time told, since when, and whether it played.
+    told: Option<(f64, Instant, bool)>,
+    at: f64,
+    /// The last frame drawn.
+    drawn: Option<Instant>,
+}
+
+impl Run {
+    /// Goes on to the frame at `now`, the time `told` by then, playing at
+    /// `speed`. Whether it moves on after it.
+    fn step(&mut self, now: Instant, told: f64, playing: bool, speed: f64) -> bool {
+        let ms = |from: Instant| now.saturating_duration_since(from).as_secs_f64() * 1000.0;
+        let since = match self.told {
+            Some((was, since, played)) if was == told && played == playing => since,
+            _ => now,
+        };
+        // Playing only goes on: told of an earlier time, it was moved there.
+        let back = self.told.is_some_and(|(was, ..)| told < was);
+        let went = self.told.is_some_and(|(_, _, played)| played);
+        self.told = Some((told, since, playing));
+        let gone = self.drawn.replace(now).map(ms);
+        let speed = speed.max(0.1);
+        if !playing {
+            let off = told - self.at;
+            let gone = gone.filter(|_| (1.0..MOVED).contains(&off.abs()));
+            let Some(gone) = gone else {
+                self.at = told;
+                return false;
+            };
+            self.at += off * (gone / SETTLES).min(1.0);
+            return true;
+        }
+        let most = told + AHEAD * speed;
+        let due = (told + ms(since) * speed).min(most);
+        // Played on after a rest, it goes from where it rested.
+        let frame = gone.filter(|_| went).unwrap_or(0.0).min(LONG_FRAME);
+        let step = frame * speed;
+        let off = due - (self.at + step);
+        if gone.is_none() || back || off.abs() > MOVED * speed {
+            self.at = due;
+            return true;
+        }
+        // The two clocks drift apart a little: it goes a little faster or
+        // slower until they agree, never back.
+        let even = (off * (frame / EVENS_OUT).min(1.0)).clamp(-step / 2.0, step / 2.0);
+        self.at = (self.at + step + even).min(most.max(self.at));
+        // Stalled, it waits to be told more.
+        self.at < most
+    }
+}
+
+/// What a [`Track`] looks like.
+enum Face {
+    /// A bar `TRACK` thick with a knob at the time played.
+    Bar { ink: Color, rest: Color },
+    /// A voice message's waveform, how tall each bar is from 0 to 1.
+    Wave {
+        levels: Vec<f32>,
+        ink: Color,
+        rest: Color,
+    },
+}
+
+/// How far something has played, drawn from where it is at each of the
+/// window's frames, so it runs evenly though it's told seldom and nothing is
+/// built or laid out as it goes.
+struct Track<'a> {
+    /// How far in it is, in milliseconds, read as it's drawn.
+    told: Box<dyn Fn() -> u64 + 'a>,
+    /// How long it plays, in milliseconds.
+    length: Option<u64>,
+    playing: bool,
+    speed: f32,
+    face: Face,
+}
+
+impl<'a> Track<'a> {
+    /// It, `width` by `height`.
+    fn sized(self, width: impl Into<Length>, height: f32) -> Element<'a, Message> {
+        Wrap::new(Space::new().width(width).height(height), self).into()
+    }
+
+    /// The part of it played, from 0 to 1.
+    fn part(&self, state: &Run) -> f32 {
+        let at = match state.drawn {
+            Some(_) => state.at,
+            None => (self.told)() as f64,
+        };
+        match self.length {
+            Some(length) if length > 0 => (at / length as f64).clamp(0.0, 1.0) as f32,
+            _ => 0.0,
+        }
+    }
+}
+
+/// Where the knob's left edge is on a bar `width` wide with `part` played:
+/// it stays within the bar's ends, and the fill reaches its middle.
+fn knob_at(width: f32, part: f32) -> f32 {
+    (width - KNOB).max(0.0) * part
+}
+
+/// How much of the waveform's bar `index` has played, from 0 to 1.
+fn bar_played(index: usize, part: f32) -> f32 {
+    (part * BARS as f32 - index as f32).clamp(0.0, 1.0)
+}
+
+impl Hooks<Message> for Track<'_> {
+    type State = Run;
+
+    fn update(
+        &mut self,
+        state: &mut Run,
+        event: &iced::Event,
+        at: At,
+        shell: &mut Shell<'_, Message>,
+        child: &mut Inner<'_, '_, Message>,
+    ) {
+        if let iced::Event::Window(iced::window::Event::RedrawRequested(now)) = event {
+            let told = (self.told)() as f64;
+            // With Reduce motion it goes from time told to time told.
+            if backcord_iced_kit::widgets::motion::reduce_motion() {
+                (state.at, state.drawn) = (told, Some(*now));
+            } else if state.step(*now, told, self.playing, f64::from(self.speed))
+                && at.bounds.intersects(&at.viewport)
+            {
+                shell.request_redraw_at(crate::video::next_frame(*now));
+            }
+        }
+        child.update(shell);
+    }
+
+    fn draw(
+        &self,
+        state: &Run,
+        renderer: &mut iced::Renderer,
+        at: At,
+        _child: &mut dyn FnMut(&mut iced::Renderer),
+    ) {
+        use iced::advanced::Renderer as _;
+        let part = self.part(state);
+        let bounds = at.bounds;
+        let middle = bounds.y + bounds.height / 2.0;
+        // From `x` in, `width` by `height` about the middle, its ends round;
+        // what moves goes between the pixels too.
+        let mut fill = |x: f32, width: f32, height: f32, ink: Color, snap: bool| {
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: iced::Rectangle::new(
+                        iced::Point::new(bounds.x + x, middle - height / 2.0),
+                        Size::new(width, height),
+                    ),
+                    border: crate::style::round(width.min(height) / 2.0),
+                    snap,
+                    ..Default::default()
+                },
+                ink,
+            );
+        };
+        match &self.face {
+            Face::Bar { ink, rest } => {
+                let knob = knob_at(bounds.width, part);
+                fill(0.0, bounds.width, TRACK, *rest, true);
+                fill(0.0, knob + KNOB / 2.0, TRACK, *ink, false);
+                fill(knob, KNOB, KNOB, *ink, false);
+            }
+            Face::Wave { levels, ink, rest } => {
+                for (index, level) in levels.iter().enumerate() {
+                    let lit = bar_played(index, part);
+                    let mix = |from: f32, to: f32| from + (to - from) * lit;
+                    let ink = Color {
+                        r: mix(rest.r, ink.r),
+                        g: mix(rest.g, ink.g),
+                        b: mix(rest.b, ink.b),
+                        a: mix(rest.a, ink.a),
+                    };
+                    let x = index as f32 * BAR_PITCH;
+                    fill(x, BAR, (level * BAR_TALL).max(BAR), ink, true);
+                }
+            }
+        }
+    }
+}
 
 /// What the timeline's voice messages and videos show of their playing,
 /// beyond what the core says of it.
@@ -448,10 +653,15 @@ pub fn clip_event(app: &mut App, clip: Clip) -> Task<Message> {
             else {
                 return Task::none();
             };
+            // Its newest frame's time: the one kept is by the second.
+            let newest = video.and_then(|video| {
+                let source = format!("clip:{}/{}", video.item, video.index);
+                app.video.time_of(&source)
+            });
             let at = if ended {
                 duration
             } else {
-                app.playback.clip_time.unwrap_or(0)
+                newest.or(app.playback.clip_time).unwrap_or(0)
             };
             let to = at.saturating_add_signed(by).min(duration);
             app.client.dispatch(Action::Video(VideoCommand::Seek(to)));
@@ -586,13 +796,7 @@ pub fn voice_card<'a>(
         .filter(|playback| playback.item == *item && playback.index == 0);
     let playing = playback.is_some_and(|playback| playback.playing);
     let enabled = !state.preview && message.delivery == backcord_core::chat::Delivery::default();
-    let played = playback.map_or(0.0, |playback| {
-        if voice.duration_ms == 0 {
-            0.0
-        } else {
-            (playback.position_ms as f32 / voice.duration_ms as f32).min(1.0)
-        }
-    });
+    let told = playback.map_or(0, |playback| playback.position_ms);
     let play = play_button(
         ctx,
         playing,
@@ -601,23 +805,20 @@ pub fn voice_card<'a>(
         17,
         Message::Voice(Event::Toggle(item.clone(), 0)),
     );
-    let mut wave = row![].spacing(BAR_PITCH - BAR).align_y(Alignment::Center);
-    for (index, level) in bars(&voice.waveform).enumerate() {
-        let ink = if (index as f32 + 0.5) / BARS as f32 <= played {
-            theme.text
-        } else {
-            theme.muted
-        };
-        wave = wave.push(
-            container(Space::new())
-                .width(BAR)
-                .height((level * BAR_TALL).max(BAR))
-                .style(move |_| rounded(ink, BAR / 2.0)),
-        );
+    let wave = Track {
+        told: Box::new(move || told),
+        length: Some(voice.duration_ms),
+        playing: playback.is_some_and(|playback| playback.playing && !playback.loading),
+        speed: state.voice_tuning.speed,
+        face: Face::Wave {
+            levels: bars(&voice.waveform).collect(),
+            ink: theme.text,
+            rest: theme.muted,
+        },
     }
-    let wave = container(wave).height(PILL).align_y(Alignment::Center);
+    .sized(BARS as f32 * BAR_PITCH - (BAR_PITCH - BAR), PILL);
     // Audio Scope: the oscilloscope over the bars while it plays.
-    let wave = crate::mp3_scope::over(ctx, wave.into(), playing, theme.accent);
+    let wave = crate::mp3_scope::over(ctx, wave, playing, theme.accent);
     let wave: Element<'a, Message> = if enabled {
         let (seek, released) = (item.clone(), item.clone());
         Scrub::new(wave, move |at| {
@@ -718,9 +919,8 @@ pub fn voice_card<'a>(
     .into()
 }
 
-/// The button across on a sound file's card, and its bar's thickness.
+/// The button across on a sound file's card.
 const SOUND_BUTTON: f32 = 34.0;
-const SOUND_TRACK: f32 = 4.0;
 
 /// What plays a sound file sent, in its card's place of the icon and the
 /// size: a round button that plays or pauses it, and under its name a bar
@@ -758,50 +958,23 @@ pub fn sound_player<'a>(
     let ready = Message::Voice(Event::Ready(item.to_owned(), index));
     let play = mouse_area(play).on_enter(ready.clone()).into();
     let duration = playback.and_then(|playback| playback.duration_ms);
-    let played = match (playback, duration) {
-        (Some(playback), Some(duration)) if duration > 0 => {
-            (playback.position_ms as f32 / duration as f32).clamp(0.0, 1.0)
-        }
-        _ => 0.0,
-    };
+    let told = playback.map_or(0, |playback| playback.position_ms);
     // The bar: the part played in the text's colour, the rest muted, and a
     // knob at the time played, as the video's has: the fill reaches its
     // middle, and it stays within the bar's ends.
-    let (done, left) = (
-        ((played * 1000.0).round() as u16).max(1),
-        ((1000.0 - played * 1000.0).round() as u16).max(1),
-    );
-    let (ink, rest) = (theme.text, theme.line);
-    let filled = row![
-        container(Space::new().height(SOUND_TRACK))
-            .width(Length::FillPortion(done))
-            .style(move |_| rounded(ink, SOUND_TRACK / 2.0)),
-        container(Space::new().height(SOUND_TRACK))
-            .width(KNOB / 2.0)
-            .style(move |_| rounded(ink, SOUND_TRACK / 2.0)),
-        Space::new().width(Length::FillPortion(left)),
-        Space::new().width(KNOB / 2.0),
-    ]
-    .align_y(Alignment::Center);
-    let knob = row![
-        Space::new().width(Length::FillPortion(done)),
-        container(Space::new().width(KNOB).height(KNOB)).style(move |_| rounded(ink, KNOB / 2.0)),
-        Space::new().width(Length::FillPortion(left)),
-    ]
-    .align_y(Alignment::Center);
-    let track = stack![
-        container(Space::new().width(Length::Fill).height(SOUND_TRACK))
-            .center_y(16)
-            .style(move |_| rounded(rest, SOUND_TRACK / 2.0)),
-        container(filled).center_y(16),
-        container(knob).center_y(16),
-    ];
-    let track = container(track)
-        .width(Length::Fill)
-        .height(16)
-        .align_y(Alignment::Center);
+    let track = Track {
+        told: Box::new(move || told),
+        length: duration,
+        playing: playback.is_some_and(|playback| playback.playing && !playback.loading),
+        speed: state.voice_tuning.speed,
+        face: Face::Bar {
+            ink: theme.text,
+            rest: theme.line,
+        },
+    }
+    .sized(Length::Fill, 16.0);
     // Audio Scope: the oscilloscope over the bar while it plays.
-    let track = crate::mp3_scope::over(ctx, track.into(), playing, theme.accent);
+    let track = crate::mp3_scope::over(ctx, track, playing, theme.accent);
     let track: Element<'a, Message> = if enabled {
         let (seek, released) = (item.to_owned(), item.to_owned());
         let scrub = Scrub::new(track, move |at| {
@@ -1283,10 +1456,6 @@ pub fn clip_controls<'a>(
         Some(duration) if video.ended => duration,
         _ => at,
     };
-    let progress = match video.duration_ms {
-        Some(duration) if duration > 0 => (at as f32 / duration as f32).min(1.0),
-        _ => 0.0,
-    };
     let time = video_time(at, video.duration_ms);
     // Play, full screen, the padding and the spacing; the track keeps
     // 32 px.
@@ -1350,43 +1519,26 @@ pub fn clip_controls<'a>(
         bar = bar.push(text(time).size(12).color(Color::WHITE));
     }
     // The knob rides the track as Discord's does, at the time played: the
-    // fill reaches its middle, and it stays within the track's ends.
-    let (done, left) = (
-        ((progress * 1000.0).round() as u16).max(1),
-        ((1000.0 - progress * 1000.0).round() as u16).max(1),
-    );
-    let filled = row![
-        container(Space::new().height(TRACK))
-            .width(Length::FillPortion(done))
-            .style(|_| rounded(Color::WHITE, TRACK / 2.0)),
-        container(Space::new().height(TRACK))
-            .width(KNOB / 2.0)
-            .style(|_| rounded(Color::WHITE, TRACK / 2.0)),
-        Space::new().width(Length::FillPortion(left)),
-        Space::new().width(KNOB / 2.0),
-    ]
-    .align_y(Alignment::Center);
-    let knob = row![
-        Space::new().width(Length::FillPortion(done)),
-        container(Space::new().width(KNOB).height(KNOB))
-            .style(|_| rounded(Color::WHITE, KNOB / 2.0)),
-        Space::new().width(Length::FillPortion(left)),
-    ]
-    .align_y(Alignment::Center);
-    let track = stack![
-        container(Space::new().width(Length::Fill).height(TRACK))
-            .center_y(KNOB)
-            .style(|_| rounded(TRACK_REST, TRACK / 2.0)),
-        container(filled).center_y(KNOB),
-        knob,
-    ];
-    bar = bar.push(Scrub::new(
-        container(track)
-            .height(CLIP_BAR)
-            .width(Length::Fill)
-            .align_y(Alignment::Center),
-        |at| Message::Clip(Clip::Seek(at)),
-    ));
+    // fill reaches its middle, and it stays within the track's ends. It
+    // reads the newest frame's time as it's drawn; the words beside it are
+    // built again each second.
+    let (shared, source) = (ctx.video, format!("clip:{}/{}", video.item, video.index));
+    let track = Track {
+        told: match video.duration_ms {
+            Some(duration) if video.ended => Box::new(move || duration),
+            _ => Box::new(move || shared.time_of(&source).unwrap_or(at)),
+        },
+        length: video.duration_ms,
+        playing: video.playing && !video.ended && !video.loading,
+        speed: video.speed,
+        face: Face::Bar {
+            ink: Color::WHITE,
+            rest: TRACK_REST,
+        },
+    };
+    bar = bar.push(Scrub::new(track.sized(Length::Fill, CLIP_BAR), |at| {
+        Message::Clip(Clip::Seek(at))
+    }));
     if show_speed {
         bar = bar.push(speed_button(ctx, video.speed));
     }
@@ -1500,4 +1652,89 @@ fn volume_slider<'a>(video: &'a backcord_core::chat::Video) -> Element<'a, Messa
         .on_exit(Message::Clip(Clip::VolumeHover(false)))
         .on_scroll(|delta| Message::Clip(Clip::Turn(turned(delta))))
         .into()
+}
+
+#[cfg(test)]
+mod track_tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    const FRAME: Duration = Duration::from_micros(6_944);
+
+    /// A sound told of four times a second, a little unevenly, runs along
+    /// its bar by even steps at 144 Hz.
+    #[test]
+    fn a_track_runs_evenly_between_the_times_told() {
+        let start = Instant::now();
+        let mut run = Run::default();
+        assert!(run.step(start, 0.0, true, 1.0));
+        let mut told = 0.0;
+        let step = FRAME.as_secs_f64() * 1000.0;
+        for n in 1..1500_u32 {
+            let real = f64::from(n) * step;
+            // Every 250 ms, up to 20 ms behind.
+            if n % 36 == 0 {
+                told = real - f64::from(n % 5) * 5.0;
+            }
+            let before = run.at;
+            assert!(run.step(start + FRAME * n, told, true, 1.0), "it goes on");
+            let moved = run.at - before;
+            assert!(
+                moved > step * 0.5 && moved < step * 1.5,
+                "frame {n}: {moved}"
+            );
+            assert!(
+                (run.at - real).abs() < 40.0,
+                "frame {n}: {} of {real}",
+                run.at
+            );
+        }
+    }
+
+    #[test]
+    fn a_track_jumps_for_a_seek_and_rests_paused_or_stalled() {
+        let start = Instant::now();
+        let mut run = Run::default();
+        run.step(start, 1000.0, true, 2.0);
+        run.step(start + FRAME, 30_000.0, true, 2.0);
+        assert_eq!(run.at, 30_000.0, "moved there");
+        run.step(start + FRAME, 29_800.0, true, 2.0);
+        assert_eq!(run.at, 29_800.0, "a little back, there at once");
+        run.step(start + FRAME, 30_000.0, false, 2.0);
+        // Paused a little on from there, it comes to rest there.
+        let mut now = start + FRAME;
+        let mut frames = 0;
+        while run.step(now, 30_100.0, false, 2.0) {
+            now += FRAME;
+            frames += 1;
+            assert!(frames < 200, "it rests");
+        }
+        assert_eq!(run.at, 30_100.0);
+        // Played on after a while, it goes from there.
+        now += Duration::from_millis(400);
+        run.step(now, 30_100.0, true, 1.0);
+        assert_eq!(run.at, 30_100.0);
+        // Told nothing more, it waits and asks for no frames.
+        let mut frames = 0;
+        while run.step(now, 30_100.0, true, 1.0) {
+            now += FRAME;
+            frames += 1;
+            assert!(frames < 500, "it waits");
+        }
+        assert!(run.at <= 30_100.0 + AHEAD);
+    }
+
+    #[test]
+    fn the_knob_stays_on_its_bar_and_the_waveform_fills_smoothly() {
+        assert_eq!(knob_at(200.0, 0.0), 0.0);
+        assert_eq!(knob_at(200.0, 1.0), 200.0 - KNOB);
+        assert_eq!(knob_at(4.0, 0.5), 0.0, "no room");
+        // A quarter in, a quarter of the bars, and the next none.
+        let part = 0.25;
+        assert_eq!(bar_played(BARS / 4 - 1, part), 1.0);
+        assert_eq!(bar_played(BARS / 4, part), 0.0);
+        let between = part + 0.5 / BARS as f32;
+        assert_eq!(bar_played(BARS / 4, between), 0.5);
+    }
 }

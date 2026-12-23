@@ -534,6 +534,62 @@ fn sent(effects: Vec<Effect>) -> Option<(String, chat::SendOptions)> {
     })
 }
 
+/// What the app answered for one option may go by another's value: it's
+/// asked again once that changed, and only then.
+#[test]
+fn an_option_changed_asks_again_for_what_goes_by_it() {
+    let (mut app, room) = in_discord_channel();
+    let index = serde_json::json!({
+        "version": "1",
+        "applications": [
+            {"id": "500", "name": "Status Bot", "description": "", "icon": null, "flags": "0"}
+        ],
+        "application_commands": [
+            {"id": "505", "application_id": "500", "version": "1", "type": 1,
+             "name": "find", "description": "Finds", "default_member_permissions": null,
+             "options": [
+                {"type": 3, "name": "city", "description": "City", "autocomplete": true},
+                {"type": 3, "name": "street", "description": "Street", "autocomplete": true}
+             ]}
+        ]
+    });
+    app.dispatch(Action::SetDraft("/".into()));
+    app.apply(Event::CommandIndex {
+        room,
+        index: Ok(Arc::new(crate::chat::CommandIndex::parse(&index, false))),
+    });
+    app.dispatch(Action::SetDraft("/find".into()));
+    // Whether `action` asked the app, which then answers.
+    let asks = |app: &mut Application, action: Action| {
+        let nonce = app
+            .dispatch(action)
+            .into_iter()
+            .find_map(|effect| match effect {
+                Effect::Backend(Command::Discord(DiscordCommand::Autocomplete(run))) => {
+                    Some(run.nonce)
+                }
+                _ => None,
+            });
+        let Some(nonce) = nonce else {
+            return false;
+        };
+        app.apply(Event::AutocompleteChoices {
+            nonce,
+            choices: serde_json::json!([]),
+        });
+        true
+    };
+    assert!(asks(&mut app, Action::PickCommand(0)));
+    assert!(asks(&mut app, Action::FocusCommandOption(1)));
+    assert!(!asks(&mut app, Action::FocusCommandOption(0)), "kept");
+    assert!(asks(&mut app, Action::SetDraft("Rome".into())));
+    assert!(
+        asks(&mut app, Action::FocusCommandOption(1)),
+        "another city"
+    );
+    assert!(!asks(&mut app, Action::FocusCommandOption(0)), "its own");
+}
+
 /// Discord's built-in commands: the picker lists them after the apps',
 /// and Enter sends what Discord's client sends for each, or changes the
 /// nickname.

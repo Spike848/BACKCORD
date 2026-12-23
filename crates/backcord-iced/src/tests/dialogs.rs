@@ -433,6 +433,24 @@ fn f6_passes_over_the_servers_focus_view_hides() {
     assert!(!list_shown(&app, Listed::Servers));
 }
 
+/// The title bar's buttons are among those F6 and Tab reach, each with its
+/// name.
+#[test]
+fn the_title_bars_buttons_have_names_and_take_the_keys() {
+    use crate::widgets::press::Role;
+    let (mut app, _folder) = preview();
+    app.shell.own_title_bar = true;
+    crate::window_bar::fit_window(&mut app);
+    let met = super::keyed(&app);
+    for name in ["Minimize", "Maximize", "Close"] {
+        assert!(
+            met.iter()
+                .any(|(words, role, _)| words == name && *role == Role::Button),
+            "{name}"
+        );
+    }
+}
+
 /// F6 goes from the composer up into the messages and back, not under a
 /// dialog.
 #[test]

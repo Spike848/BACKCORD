@@ -25,7 +25,7 @@ use crate::{
     call_video::{self, Camera, Receiving, VideoOut},
     dave::Dave,
     opus, rtp,
-    voice::{FRAME, Listener, MOVE_GRACE, Surplus},
+    voice::{FRAME, Listener, Surplus},
     voice_connection::{Closed, Connection, Identity, lock, receive, send_json},
 };
 
@@ -966,13 +966,14 @@ impl Media {
     }
 
     /// Waits, with no connection, for the call to move to another voice
-    /// server, for [`MOVE_GRACE`]. Without a move it has ended.
+    /// server. Its owner leaves sooner when none is coming; with Discord's
+    /// gateway away it asks where the call is only once that's back.
     async fn wait_for_move(
         &mut self,
         connection: &Connection,
         orders: &mut mpsc::UnboundedReceiver<Order>,
     ) -> Ended {
-        self.wait(MOVE_GRACE, connection, orders)
+        self.wait(Duration::from_secs(90), connection, orders)
             .await
             .unwrap_or(Ended::Left)
     }
@@ -1929,6 +1930,20 @@ mod tests {
         let played = std::iter::from_fn(|| speaker.next().map(|_| ())).count();
         assert_eq!(played, usize::from(GONE) - 1);
         assert!(speaker.next.is_none());
+    }
+
+    /// A word shorter than the cushion waited for packets that never came,
+    /// and played stuck to the next thing said, or never.
+    #[test]
+    fn a_word_too_short_to_fill_the_cushion_still_plays() {
+        let mut encoder = opus::Encoder::new(1, opus::Application::Voice, BITRATE).unwrap();
+        let mut speaker = Speaker::new(7).unwrap();
+        speaker.push(1, at(1), tone(&mut encoder, 0));
+        speaker.heard = std::time::Instant::now()
+            .checked_sub(Duration::from_millis(100))
+            .expect("an instant a moment ago");
+        assert_eq!(speaker.next().map(<[i16]>::len), Some(FRAME * 2));
+        assert_eq!(speaker.queued(), 0);
     }
 
     #[test]

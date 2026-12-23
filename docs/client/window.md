@@ -42,7 +42,8 @@ through DirectComposition, whose swap chains keep their alpha, so the game
 overlay's transparent window shows what's under it (Vulkan's and a window
 handle's swap chains are opaque there). A start that opens a window looks
 for the adapters, which starts the graphics driver, on a thread of its own
-(`iced_wgpu::start_ahead`) beside what the start reads from disk; one in the
+(`iced_wgpu::start_ahead`) beside what the start reads from disk, and makes
+the likely card's device and pipelines there too; one in the
 tray leaves the driver alone until a window opens. The tests draw with tiny-skia, as
 wgpu is off until chosen.
 
@@ -315,7 +316,9 @@ own, which a stream hands to the event loop as messages; nothing polls.
   Narrator, NVDA or JAWS, through a UI Automation notification, which
   conversation opened, which page of Settings, which dialog, the label of
   the field, button, switch or slider Tab goes to in one and what it's set
-  to, the server, channel or member F6 and the arrows go to, the message the
+  to, the server, channel, member or button F6 and the arrows go to, the row
+  lit in a menu, the picker, the soundboard, the switcher or a list of
+  suggestions, the message the
   keyboard steps to (see [the timeline](timeline.md)), and an in-app
   notification's words. Nothing is made or sent while no such program listens. The window's controls can't be
   browsed by one: iced 0.14 has no accessibility tree. That would take
@@ -336,7 +339,7 @@ own, which a stream hands to the event loop as messages; nothing polls.
   (`pictures::game_mode`, `pictures/budget.rs`), and
   what redraws on a timer of its own (meters, clocks, the typing dots,
   the Dynamic Island's glow, a DM call's ringing pulse) does so at most
-  four times a second (`widgets::paced`). Video tiles, streams and the
+  four times a second (`widgets::paced`, `widgets::each_frame`). Video tiles, streams and the
   mic test's meter (`Gauge::steady`) keep their frames. A game BACKCORD doesn't show (its activity sharing off)
   doesn't count.
 - A later start of BACKCORD on the same data folder hands over to the
@@ -349,7 +352,8 @@ own, which a stream hands to the event loop as messages; nothing polls.
   is linked, and in the browser otherwise.
   Each start installs the desktop entry and keeps the link handler and
   autostart entry pointing at this executable, outside the preview.
-- The title bar (`window_bar.rs`): on Windows, and on desktops that give
+- The title bar (`window_bar.rs`; its title is in the window's middle, or
+  under 1400 px between the buttons and readouts): on Windows, and on desktops that give
   windows a title bar (`frame.rs` names them, GNOME and KDE among them),
   BACKCORD draws its own; elsewhere, as on Hyprland and sway, it doesn't.
   Performance's "Use the system title bar" switches, and the window is made
@@ -418,6 +422,7 @@ own, which a stream hands to the event loop as messages; nothing polls.
   drops its motion, and moved by (rows measured above what's read) it
   keeps on. Frames are asked for only while it moves. On Windows, it
   scrolls as smoothly with another program in front: while the window
+  (or the overlay, Picture in Picture or a popped-out video)
   shows, BACKCORD opts out of Windows' power throttling
   (`mr1_quiet::window_shown`), and the window's thread runs above ordinary
   ones (`mr1_quiet::raise_window_thread`). A list held to its

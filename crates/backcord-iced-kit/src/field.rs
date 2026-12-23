@@ -827,6 +827,9 @@ struct State {
     told: bool,
     last_click: Option<mouse::Click>,
     dragging: bool,
+    /// The drag moved the caret, and the app isn't told yet: it is at the
+    /// next frame, once however many moves came, as it builds the view.
+    owed: bool,
     /// A left or middle press began in the field: its release copies the
     /// selection to the primary selection, or pastes from it.
     pressed: Option<mouse::Button>,
@@ -834,7 +837,19 @@ struct State {
     modifiers: keyboard::Modifiers,
     /// A smooth caret's glide (`Caret::smooth`).
     glide: Option<Glide>,
+    /// The placeholder laid out, and what it was laid out from.
+    hint: RefCell<Option<(HintLooks, iced::advanced::graphics::text::Paragraph)>>,
 }
+
+/// The placeholder's words, room, size and line, font, and the fonts there
+/// were: iced's own cache of drawn text doesn't hear of new ones.
+type HintLooks = (
+    String,
+    Size,
+    [f32; 2],
+    Font,
+    iced::advanced::graphics::text::Version,
+);
 
 struct Focus {
     updated_at: Instant,
@@ -1256,6 +1271,9 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                 }
             }
             iced::Event::Window(window::Event::RedrawRequested(now)) => {
+                if std::mem::take(&mut state.owed) {
+                    self.moved(&self.draft.0.borrow(), shell);
+                }
                 // The caret's blink, the only thing the window does at rest.
                 if let Some(focus) = &mut state.focus
                     && focus.window_focused
@@ -1265,13 +1283,14 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                         let left = BLINK - (focus.now - focus.updated_at).as_millis() % BLINK;
                         shell.request_redraw_at(focus.now + Duration::from_millis(left as u64));
                     }
-                    let now = focus.now;
                     let inner = self.draft.0.borrow();
                     // A smooth caret starts gliding when it moved, and the
-                    // window draws again until it's there.
+                    // window draws again until it's there, on the animations'
+                    // even clock.
                     if self.caret_look.smooth
                         && let Selection::Caret(to) = inner.editor.selection()
                     {
+                        let now = crate::widgets::motion::frame_time(*now);
                         let glide = match state.glide {
                             Some(glide) if glide.to == to => glide,
                             Some(glide) => Glide {
@@ -1287,7 +1306,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                         };
                         state.glide = Some(glide);
                         if now.saturating_duration_since(glide.start) < GLIDE {
-                            shell.request_redraw();
+                            crate::widgets::go_on(shell, event);
                         }
                     }
                     if let Some(caret) = self.caret(&inner) {
@@ -1391,6 +1410,9 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
             // selection, as the desktop's other fields do.
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 state.dragging = false;
+                if std::mem::take(&mut state.owed) {
+                    self.moved(&self.draft.0.borrow(), shell);
+                }
                 if state.pressed.take() == Some(mouse::Button::Left)
                     && let Some(selection) = self.draft.selection()
                 {
@@ -1404,9 +1426,12 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                 if let Some(at) = cursor.land().position() {
                     let mut inner = self.draft.0.borrow_mut();
                     let at = at - (self.origin(&inner, text_bounds) - Point::ORIGIN);
+                    let before = inner.editor.cursor();
                     inner.editor.perform(Action::Drag(at));
-                    self.moved(&inner, shell);
-                    shell.request_redraw();
+                    if inner.editor.cursor() != before {
+                        state.owed = true;
+                        shell.request_redraw();
+                    }
                 }
                 return;
             }
@@ -1704,7 +1729,11 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
         _cursor: mouse::Cursor,
         _viewport: &Rectangle,
     ) {
-        use iced::advanced::{Renderer as _, image::Renderer as _, text::Renderer as _};
+        use iced::advanced::{
+            Renderer as _,
+            image::Renderer as _,
+            text::{Paragraph as _, Renderer as _},
+        };
         let state = tree.state.downcast_ref::<State>();
         let bounds = layout.bounds();
         let text_bounds = self.text_bounds(layout);
@@ -1728,9 +1757,21 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
         self.follow_caret(&mut inner, text_bounds.width);
         let inner = inner;
         if inner.editor.is_empty() && inner.preedit.is_none() {
-            renderer.fill_text(
-                text::Text {
-                    content: self.placeholder.clone(),
+            let fonts = iced::advanced::graphics::text::font_system()
+                .read()
+                .expect("font system")
+                .version();
+            let looks: HintLooks = (
+                self.placeholder.clone(),
+                text_bounds.size(),
+                [self.size, self.line],
+                self.font,
+                fonts,
+            );
+            let mut hint = state.hint.borrow_mut();
+            if hint.as_ref().is_none_or(|(had, _)| *had != looks) {
+                let laid = iced::advanced::graphics::text::Paragraph::with_text(text::Text {
+                    content: looks.0.as_str(),
                     bounds: text_bounds.size(),
                     size: self.size.into(),
                     line_height: LineHeight::Absolute(self.line.into()),
@@ -1738,12 +1779,19 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                     align_x: text::Alignment::Default,
                     align_y: iced::alignment::Vertical::Top,
                     shaping: text::Shaping::Advanced,
-                    wrapping: Wrapping::None,
-                },
-                text_bounds.position(),
-                self.colors.placeholder,
-                text_bounds,
-            );
+                    // As `fill_text` laid it out, whatever it was asked.
+                    wrapping: Wrapping::WordOrGlyph,
+                });
+                *hint = Some((looks, laid));
+            }
+            if let Some((_, laid)) = &*hint {
+                renderer.fill_paragraph(
+                    laid,
+                    text_bounds.position(),
+                    self.colors.placeholder,
+                    text_bounds,
+                );
+            }
         }
         let origin = self.origin(&inner, text_bounds);
         let translation = origin - Point::ORIGIN;
@@ -1892,7 +1940,9 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
             && let Selection::Caret(point) = inner.editor.selection()
         {
             let point = match state.glide {
-                Some(glide) if self.caret_look.smooth && glide.to == point => glide.at(focus.now),
+                Some(glide) if self.caret_look.smooth && glide.to == point => {
+                    glide.at(crate::widgets::motion::draw_time())
+                }
                 _ => point,
             };
             let caret = Rectangle::new(
@@ -2151,6 +2201,73 @@ mod pointer_tests {
             &[within, (elsewhere, vec![press]), (elsewhere, Vec::new())],
         );
         assert!(draft.0.borrow().preedit.is_none());
+    }
+
+    /// A selection dragged tells the app where the caret is once a frame,
+    /// however many moves come between two, and nothing when it's there
+    /// already: each message has the whole view built.
+    #[test]
+    fn a_drag_over_the_text_tells_of_the_caret_once_a_frame() {
+        install_fonts();
+        let mut renderer = iced_test::futures::futures::executor::block_on(iced::Renderer::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            None,
+        ))
+        .expect("a headless renderer");
+        let draft = Draft::default();
+        draft.reset("hello world, and all who read this");
+        let colors = Colors {
+            ground: Color::BLACK,
+            text: Color::WHITE,
+            placeholder: Color::WHITE,
+            selection: Color::WHITE,
+        };
+        // Whether each message tells where the caret moved.
+        let field = Field::new(
+            &draft,
+            Id::new("field"),
+            String::new(),
+            |event| matches!(event, super::Event::Moved(_)),
+            colors,
+        );
+        let mut ui = UserInterface::build(
+            container(field).width(400).height(50),
+            Size::new(400.0, 100.0),
+            Cache::default(),
+            &mut renderer,
+        );
+        let mut told = |at: Point, event: Event| {
+            let mut messages: Vec<bool> = Vec::new();
+            let _ = ui.update(
+                &[event],
+                mouse::Cursor::Available(at),
+                &mut renderer,
+                &mut Clipboards::default(),
+                &mut messages,
+            );
+            messages.into_iter().filter(|moved| *moved).count()
+        };
+        let frame = || {
+            Event::Window(iced::window::Event::RedrawRequested(
+                std::time::Instant::now(),
+            ))
+        };
+        assert_eq!(told(START, press(mouse::Button::Left)), 1, "the press");
+        let mut at = START;
+        for _ in 0..8 {
+            at.x += 10.0;
+            let moved = Event::Mouse(mouse::Event::CursorMoved { position: at });
+            assert_eq!(told(at, moved), 0, "not yet");
+        }
+        assert_eq!(told(at, frame()), 1, "at the frame");
+        assert_eq!(told(at, frame()), 0, "once");
+        at.x += 40.0;
+        let moved = Event::Mouse(mouse::Event::CursorMoved { position: at });
+        assert_eq!(told(at, moved), 0);
+        assert_eq!(told(at, release(mouse::Button::Left)), 1, "as it's let go");
+        assert_eq!(told(at, frame()), 0);
+        assert!(draft.selection().is_some_and(|text| text.len() > 8));
     }
 
     #[test]

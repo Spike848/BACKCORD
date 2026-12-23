@@ -356,16 +356,19 @@ impl<'a> View<'a> {
         let unpick = input(RoleInput::Pick(member.id.clone()));
         let face = button(
             row![
-                text(member.name.as_str())
+                // The longest names are wider than the dialog.
+                crate::elide::elide(member.name.as_str())
                     .size(14)
                     .font(MEDIUM)
                     .color(theme.text)
-                    .wrapping(text::Wrapping::None),
+                    .reserve(18.0),
                 look.glyph(Icon::X, 14, theme.secondary),
             ]
             .spacing(4)
+            .width(Length::Shrink)
             .align_y(Alignment::Center),
         )
+        .width(Length::Shrink)
         .padding([4, 8])
         .on_press(unpick.clone())
         .style(controls::lit_style(Some(ground), theme.active, 4.0));

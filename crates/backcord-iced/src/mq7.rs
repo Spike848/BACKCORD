@@ -537,9 +537,10 @@ pub fn synced(app: &mut App) {
 /// What the taskbar's buttons show now: none outside a call, or off.
 pub fn thumbar(app: &App) -> Option<Thumbar> {
     let voice = &app.client.state().voice;
+    let (muted, deafened) = crate::account::silenced(app);
     (on(&app.layout.prefs, Mq7::Thumbar) && voice.active()).then(|| Thumbar {
-        muted: voice.muted,
-        deafened: voice.deafened,
+        muted,
+        deafened,
         camera: voice
             .can_film
             .then(|| voice.camera_phase != backcord_core::voice::CameraPhase::Off),

@@ -15,7 +15,7 @@ use crate::{
     fonts::BOLD,
     icons::Icon,
     style::rounded,
-    widgets::{Above, Hover},
+    widgets::{Above, Hover, press::key_button},
 };
 
 /// The dark glass of a tile's chip and buttons over video (`#000000a6`).
@@ -606,7 +606,7 @@ impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Glows {
     ) {
         use iced::advanced::Renderer as _;
         let origin = layout.bounds().position();
-        let now = std::time::Instant::now();
+        let now = crate::widgets::motion::draw_time();
         for lit in &self.lit {
             let (top, bottom) = lit.ring;
             let size = lit.bounds.width.min(lit.bounds.height);
@@ -772,7 +772,7 @@ pub fn more_button<'a, M: Clone + 'a>(
         .padding(0)
         .width(BUTTON)
         .height(BUTTON)
-        .on_press(message)
+        .on_press(message.clone())
         .style(move |_, status| button::Style {
             background: Some(if lights(status) { lit } else { GLASS }.into()),
             border: Border {
@@ -782,6 +782,7 @@ pub fn more_button<'a, M: Clone + 'a>(
             },
             ..Default::default()
         });
+    let face = key_button(label, Color::WHITE, CHIP_RADIUS, Some(message), face);
     tooltip(face, controls::tip(theme, label), tooltip::Position::Top)
         .gap(6)
         .into()
@@ -802,12 +803,13 @@ pub fn glass_button<'a, M: Clone + 'a>(
         .padding(0)
         .width(BUTTON)
         .height(BUTTON)
-        .on_press(message)
+        .on_press(message.clone())
         .style(move |_, status| button::Style {
             background: Some(if lights(status) { lit } else { GLASS }.into()),
             border: Border::default().rounded(BUTTON / 2.0),
             ..Default::default()
         });
+    let face = key_button(label, Color::WHITE, BUTTON / 2.0, Some(message), face);
     tooltip(face, controls::tip(theme, label), tooltip::Position::Top)
         .gap(6)
         .into()

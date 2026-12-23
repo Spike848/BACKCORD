@@ -54,6 +54,8 @@ pub struct Hearing {
     mq6_duck: Mutex<crate::mq6_duck::Ducker>,
     /// What each voice in the last 20 ms ended at.
     gains: Mutex<Gains>,
+    /// Holds what everyone adds up to at full scale.
+    peaks: Mutex<crate::voice_limiter::Peaks>,
     ended: UnboundedSender<String>,
 }
 
@@ -86,6 +88,7 @@ impl Hearing {
             guarded: Mutex::default(),
             mq6_duck: Mutex::default(),
             gains: Mutex::default(),
+            peaks: Mutex::default(),
             ended,
         }
     }
@@ -339,6 +342,10 @@ impl Listener for Hearing {
             chosen.any().then_some((chosen, &mut *effects)),
             &mut sounds,
             crate::volume::speakers(),
+            &mut self
+                .peaks
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
             &mut frame,
         );
         if room_on {
@@ -871,14 +878,15 @@ fn recycle(frame: Vec<i16>) {
 /// chosen for them, reached without a step ([`Ramp`]), each held under the voice limiter's ceiling, a gain of
 /// full scale, by their own limiter while it's on, through the compressor
 /// while it's on ([`VoiceEffects`]), and the next 20 ms of each sound
-/// at its own volume times the `speakers'`, clipping at full scale. Sounds
-/// that ended go.
+/// at its own volume times the `speakers'`, held at full scale by `peaks`.
+/// Sounds that ended go.
 fn mix(
     voices: &[(u64, &[i16])],
     volume: impl Fn(u64) -> Ramp,
     mut effects: Option<(Chosen, &mut VoiceEffects)>,
     sounds: &mut Vec<Playing>,
     speakers: f32,
+    peaks: &mut crate::voice_limiter::Peaks,
     out: &mut [i16],
 ) {
     let mut sum = [0f32; FRAME_SAMPLES];
@@ -911,6 +919,15 @@ fn mix(
         sound.at += FRAME_SAMPLES;
     }
     sounds.retain(|sound| sound.at < sound.samples.len());
+    let peak = sum.iter().fold(0f32, |most, total| most.max(total.abs()));
+    if let Some(turn) = peaks.take(peak, FRAME) {
+        for (at, frame) in sum.chunks_exact_mut(CHANNELS as usize).enumerate() {
+            let gain = turn.at(at);
+            for total in frame {
+                *total *= gain;
+            }
+        }
+    }
     for (sample, total) in out.iter_mut().zip(sum) {
         *sample = total
             .round()
@@ -2655,13 +2672,61 @@ mod tests {
         out: &mut [i16],
     ) {
         let steady = |user| Ramp::steady(volume(user));
-        super::mix(voices, steady, effects, sounds, speakers, out);
+        let mut peaks = crate::voice_limiter::Peaks::default();
+        super::mix(voices, steady, effects, sounds, speakers, &mut peaks, out);
+    }
+
+    /// Someone at 200 % whose voice goes past full scale keeps their
+    /// wave's shape: the top isn't cut flat. Once they're quieter it plays
+    /// as loud as before.
+    #[test]
+    fn a_voice_over_full_scale_turns_down_whole_and_comes_back() {
+        // 480 Hz, both ears alike.
+        let tone = |peak: f32| {
+            (0..FRAME)
+                .flat_map(|at| {
+                    let turn = at as f32 / 100.0 * std::f32::consts::TAU;
+                    [(turn.sin() * peak) as i16; 2]
+                })
+                .collect::<Vec<i16>>()
+        };
+        let mut peaks = crate::voice_limiter::Peaks::default();
+        let mut play = |voice: &[i16], volume: f32| {
+            let mut out = vec![0i16; FRAME_SAMPLES];
+            super::mix(
+                &[(7, voice)],
+                |_| Ramp::steady(volume),
+                None,
+                &mut Vec::new(),
+                1.0,
+                &mut peaks,
+                &mut out,
+            );
+            out
+        };
+        let (loud, quiet) = (tone(30_000.0), tone(5_000.0));
+        assert_eq!(play(&loud, 1.0), loud, "at 100 % as it comes");
+        play(&loud, 2.0);
+        let held = play(&loud, 2.0);
+        let flat = held.iter().filter(|sample| **sample == i16::MAX).count();
+        // Only each wave's very top, ten waves in both ears.
+        assert!(flat <= 40, "{flat} samples cut flat");
+        for (sample, whole) in held.iter().zip(&loud) {
+            let expected = f32::from(*whole) * 32_767.0 / 30_000.0;
+            assert!((f32::from(*sample) - expected).abs() < 40.0);
+        }
+        for _ in 0..100 {
+            play(&quiet, 2.0);
+        }
+        let doubled: Vec<i16> = quiet.iter().map(|sample| sample * 2).collect();
+        assert_eq!(play(&quiet, 2.0), doubled, "back up");
     }
 
     #[test]
     fn a_volume_moves_without_a_step_and_0_is_silent() {
         let voice = vec![10_000i16; FRAME_SAMPLES];
         let mut gains = Gains::default();
+        let mut peaks = crate::voice_limiter::Peaks::default();
         let mut frame = |volume: f32| {
             gains.follow([(7, volume)].into_iter());
             let mut out = vec![1i16; FRAME_SAMPLES];
@@ -2671,6 +2736,7 @@ mod tests {
                 None,
                 &mut Vec::new(),
                 1.0,
+                &mut peaks,
                 &mut out,
             );
             out
@@ -2726,6 +2792,7 @@ mod tests {
                 Some((chosen, &mut effects)),
                 &mut Vec::new(),
                 1.0,
+                &mut crate::voice_limiter::Peaks::default(),
                 &mut out,
             );
         }

@@ -928,6 +928,40 @@ fn a_message_that_failed_to_send_notifies_unless_do_not_disturb() {
     assert!(app.apply(failed()).is_empty());
 }
 
+/// Who reacted couldn't be had: the tooltip used to stay empty for as long
+/// as the reaction's count did.
+#[test]
+fn a_reactions_tooltip_that_failed_asks_again_when_next_hovered() {
+    let mut app = connected();
+    let mut reacted = message("e:$bob", false);
+    reacted.reactions = vec![Reaction {
+        key: "🎉".into(),
+        count: 5,
+        mine: false,
+        ..Default::default()
+    }];
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(vec![reacted]),
+    });
+    let hover = |app: &mut Application| {
+        app.dispatch(Action::HoverReaction(Some(("e:$bob".into(), "🎉".into()))))
+    };
+    assert_eq!(hover(&mut app).len(), 1);
+    app.dispatch(Action::HoverReaction(None));
+    assert!(hover(&mut app).is_empty(), "still on its way");
+    app.apply(Event::Reactors {
+        room: "dm".into(),
+        item: "e:$bob".into(),
+        key: "🎉".into(),
+        after: None,
+        limit: TIP_PEOPLE,
+        result: Err("no".into()),
+    });
+    app.dispatch(Action::HoverReaction(None));
+    assert_eq!(hover(&mut app).len(), 1, "asked again");
+}
+
 #[test]
 fn a_reactions_tooltip_and_window_ask_for_who_reacted() {
     use crate::chat::Reactor;

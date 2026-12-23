@@ -613,7 +613,10 @@ impl<'a> View<'a> {
         });
         let body = column![
             text(title).size(20).font(BOLD).color(theme.text),
-            text(question).size(16).color(theme.secondary),
+            text(question)
+                .size(16)
+                .color(theme.secondary)
+                .wrapping(text::Wrapping::WordOrGlyph),
         ]
         .push(hint)
         .push(

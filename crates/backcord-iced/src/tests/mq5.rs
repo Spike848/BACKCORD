@@ -306,7 +306,7 @@ fn image_compare_draws_each_picture_on_its_side() {
     let spans = |app: &App| {
         let mut ui =
             iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
-        let (wide, _, rgba) = super::drawn(&mut ui);
+        let (wide, _, rgba) = super::drawn_open(&mut ui);
         let mut spans = [None::<(u32, u32)>; 2];
         for (at, pixel) in rgba.chunks_exact(4).enumerate() {
             let which = match pixel {

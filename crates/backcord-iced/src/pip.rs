@@ -48,7 +48,7 @@ pub fn open(app: &mut App) -> Task<Message> {
         return Task::none();
     }
     if let Some(pip) = &app.playback.pip {
-        return window::gain_focus(pip.id);
+        return Task::batch([window::minimize(pip.id, false), window::gain_focus(pip.id)]);
     }
     let mut settings = app.window_settings();
     settings.size = FIRST;

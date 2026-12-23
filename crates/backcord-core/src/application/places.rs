@@ -2097,6 +2097,7 @@ impl Application {
         if messages.len() == before || !self.state.inbox.mentions {
             return vec![];
         }
+        self.state.inbox.dismissed.push(message.clone());
         vec![Effect::Backend(Command::Discord(
             DiscordCommand::DeleteRecentMention { message },
         ))]

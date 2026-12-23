@@ -1,12 +1,12 @@
 use crate::core::{Color, Rectangle, Size};
 use crate::graphics::compositor::{self, Information};
-use crate::graphics::damage;
 use crate::graphics::error::{self, Error};
 use crate::graphics::{self, Shell, Viewport};
-use crate::{Layer, Renderer, Settings};
+use crate::{Layer, Renderer, Settings, layer};
 
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
+use std::sync::Arc;
 use std::time::Instant;
 
 pub struct Compositor {
@@ -19,12 +19,12 @@ pub struct Surface {
         Box<dyn compositor::Display>,
         Box<dyn compositor::Window>,
     >,
-    clip_mask: tiny_skia::Mask,
     /// BACKCORD port (14): each past frame's layers with the background it
     /// was drawn on. Stock kept one background for all of them, so after
     /// the background changed, a buffer two frames old was diffed as if it
     /// had the new one, and kept the old one where nothing else changed.
-    layer_stack: VecDeque<(Vec<Layer>, Color)>,
+    /// Shared (patch 35): a frame in which nothing differs is the same one.
+    layer_stack: VecDeque<(Arc<Vec<Layer>>, Color)>,
     max_age: u8,
 }
 
@@ -82,7 +82,6 @@ impl crate::graphics::Compositor for Compositor {
 
         let mut surface = Surface {
             window,
-            clip_mask: tiny_skia::Mask::new(1, 1).expect("Create clip mask"),
             layer_stack: VecDeque::new(),
             max_age: 0,
         };
@@ -108,8 +107,6 @@ impl crate::graphics::Compositor for Compositor {
             )
             .expect("Resize surface");
 
-        surface.clip_mask =
-            tiny_skia::Mask::new(width, height).expect("Create clip mask");
         surface.layer_stack.clear();
     }
 
@@ -176,11 +173,15 @@ pub fn present(
         .map_err(|_| compositor::SurfaceError::Lost)?;
     let waited = start.map(|_| Instant::now());
 
+    // BACKCORD port (patch 35): the oldest frame's layers, no longer needed,
+    // whose room this one's are kept in.
+    let mut spare = None;
+    let age = buffer.age();
     let last_layers = {
-        let age = buffer.age();
-
         surface.max_age = surface.max_age.max(age);
-        surface.layer_stack.truncate(surface.max_age as usize);
+        while surface.layer_stack.len() > surface.max_age as usize {
+            spare = surface.layer_stack.pop_back();
+        }
 
         if age > 0 {
             surface.layer_stack.get(age as usize - 1)
@@ -190,39 +191,35 @@ pub fn present(
     };
 
     let bounds = Rectangle::with_size(viewport.logical_size());
+    renderer.layers.flush();
+    let layers = renderer.layers.as_slice();
+    let walk = walk(layers, viewport.scale_factor());
     let damage = last_layers
-        .and_then(|(last_layers, last_background)| {
-            (*last_background == background_color).then(|| {
-                damage::diff(
-                    last_layers,
-                    renderer.layers(),
-                    |layer| vec![layer.bounds],
-                    Layer::damage,
-                )
-            })
-        })
-        .unwrap_or_else(|| vec![bounds]);
+        .filter(|(_, last_background)| *last_background == background_color)
+        .map_or_else(
+            || vec![bounds],
+            |(last_layers, _)| {
+                merged(layer::damage(last_layers, layers), bounds, walk)
+            },
+        );
 
     // BACKCORD port (patch 23): the compositor is told what differs from
     // the frame it shows, the one presented last, not the whole window.
     // `damage` is against the buffer's own older frame, which may differ.
-    let shown = if buffer.age() == 1 {
-        Some(damage.clone())
+    let shown = if age == 1 {
+        Some(physical(&damage, viewport))
     } else {
         surface
             .layer_stack
             .front()
             .filter(|(_, previous_background)| *previous_background == background_color)
             .map(|(previous, _)| {
-                damage::diff(
-                    previous,
-                    renderer.layers(),
-                    |layer| vec![layer.bounds],
-                    Layer::damage,
+                physical(
+                    &merged(layer::damage(previous, layers), bounds, walk),
+                    viewport,
                 )
             })
-    }
-    .map(|shown| physical(&merged(damage::group(shown, bounds)), viewport));
+    };
 
     let diffed = start.map(|_| Instant::now());
     let (mut regions, mut area) = (0, 0.0);
@@ -232,11 +229,13 @@ pub fn present(
             surface.layer_stack.push_front(last_layers.clone());
         }
     } else {
+        let mut kept = spare
+            .and_then(|(layers, _)| Arc::try_unwrap(layers).ok())
+            .unwrap_or_default();
+        layers.clone_into(&mut kept);
         surface
             .layer_stack
-            .push_front((renderer.layers().to_vec(), background_color));
-
-        let damage = merged(damage::group(damage, bounds));
+            .push_front((Arc::new(kept), background_color));
 
         let mut pixels = tiny_skia::PixmapMut::from_bytes(
             bytemuck::cast_slice_mut(&mut buffer),
@@ -252,7 +251,6 @@ pub fn present(
 
         renderer.draw(
             &mut pixels,
-            &mut surface.clip_mask,
             viewport,
             &damage,
             background_color,
@@ -299,9 +297,6 @@ pub fn screenshot(
     let mut offscreen_buffer: Vec<u32> =
         vec![0; size.width as usize * size.height as usize];
 
-    let mut clip_mask = tiny_skia::Mask::new(size.width, size.height)
-        .expect("Create clip mask");
-
     renderer.draw(
         &mut tiny_skia::PixmapMut::from_bytes(
             bytemuck::cast_slice_mut(&mut offscreen_buffer),
@@ -309,7 +304,6 @@ pub fn screenshot(
             size.height,
         )
         .expect("Create offscreen pixel map"),
-        &mut clip_mask,
         viewport,
         &[Rectangle::with_size(Size::new(
             size.width as f32,
@@ -361,32 +355,51 @@ fn physical(regions: &[Rectangle], viewport: &Viewport) -> Vec<softbuffer::Rect>
         .collect()
 }
 
-/// BACKCORD port: the damaged regions with any two merged whose union adds
-/// no more than iced's own threshold (20,000 px) beyond what they cover
-/// together. `damage::group` merges each region only into the one before
-/// it, in order of distance from the window's corner, so in a scrolled list
-/// the regions of neighbouring rows stayed apart and overlapped: each
-/// region is drawn whole, background and all, so the overlaps were drawn
-/// twice or more (2.5 times the member list's area per frame).
-fn merged(mut regions: Vec<Rectangle>) -> Vec<Rectangle> {
-    const AREA_THRESHOLD: f32 = 20_000.0;
-    let mut index = 0;
-    while index < regions.len() {
-        let current = regions[index];
-        let partner = regions.iter().enumerate().skip(index + 1).find(|(_, other)| {
-            let overlap = current.intersection(other).map_or(0.0, |overlap| overlap.area());
-            current.union(other).area() - (current.area() + other.area() - overlap)
-                <= AREA_THRESHOLD
-        });
-        if let Some((other, _)) = partner {
-            regions[index] = current.union(&regions.swap_remove(other));
-            // The grown region may now take ones already passed.
-            index = 0;
-        } else {
-            index += 1;
+/// BACKCORD port (patch 31): the most regions a frame is drawn in.
+const MOST_REGIONS: usize = 64;
+
+/// BACKCORD port (patch 31): what drawing one more region costs whatever its
+/// size, as the pixels (logical) that take as long: each thing in the layers
+/// is looked at to see whether it's in it, about as long as a few pixels take
+/// to draw. Stock took 20,000 pixels for any window.
+fn walk(layers: &[Layer], scale: f32) -> f32 {
+    let items: usize = layers.iter().map(Layer::items).sum();
+    (items as f32 * 4.0).clamp(2_000.0, 20_000.0) / (scale * scale)
+}
+
+/// BACKCORD port (patches 9 and 31): the damaged regions inside `bounds`,
+/// any two merged when drawing one region round both costs no more than
+/// drawing each, and `walk` pixels more for having two: each region is drawn
+/// whole, background and all, so what two share is drawn twice. No merge adds
+/// to the total, unless there are more than `MOST_REGIONS`. Stock merged a region
+/// only into the one before it, in order of distance from the window's
+/// corner, whenever that took in no more than 20,000 pixels more: a few
+/// dozen small moving parts spread over a window became all of it, and a
+/// scrolled list's rows stayed apart and were drawn twice or more.
+fn merged(damage: Vec<Rectangle>, bounds: Rectangle, walk: f32) -> Vec<Rectangle> {
+    let mut walk = walk;
+    let mut waiting: Vec<Rectangle> = damage
+        .into_iter()
+        .filter_map(|region| region.intersection(&bounds))
+        .collect();
+    loop {
+        let mut regions: Vec<Rectangle> = Vec::new();
+        for mut region in waiting {
+            // The newest first: what's drawn one after another is mostly
+            // side by side.
+            while let Some(at) = regions.iter().rposition(|other| {
+                region.union(other).area() <= region.area() + other.area() + walk
+            }) {
+                region = region.union(&regions.swap_remove(at));
+            }
+            regions.push(region);
         }
+        if regions.len() <= MOST_REGIONS {
+            return regions;
+        }
+        waiting = regions;
+        walk *= 2.0;
     }
-    regions
 }
 
 #[cfg(test)]
@@ -411,5 +424,57 @@ mod tests {
         ];
         let shown: Vec<_> = physical(&regions, &viewport).iter().map(rect).collect();
         assert_eq!(shown, [(15, 30, 16, 7), (0, 180, 68, 20)]);
+    }
+
+    fn at(x: f32, y: f32, width: f32, height: f32) -> Rectangle {
+        Rectangle::new(crate::core::Point::new(x, y), Size::new(width, height))
+    }
+
+    fn area(regions: &[Rectangle]) -> f32 {
+        regions.iter().map(Rectangle::area).sum()
+    }
+
+    /// BACKCORD port (patch 31): many small moving parts spread over a
+    /// window are drawn as themselves, not as the window.
+    #[test]
+    fn many_small_parts_do_not_become_the_window() {
+        let window = at(0.0, 0.0, 1920.0, 1080.0);
+        let parts: Vec<_> = (0..48_u8)
+            .map(|part| at(f32::from(part % 8) * 240.0, f32::from(part / 8) * 180.0, 20.0, 20.0))
+            .collect();
+        let regions = merged(parts.clone(), window, 2_000.0);
+        assert_eq!(regions.len(), 48);
+        assert_eq!(area(&regions), area(&parts));
+        // Where a part was and where it is are one region.
+        let moved = parts.iter().flat_map(|part| [*part, Rectangle { x: part.x + 3.0, ..*part }]);
+        assert_eq!(merged(moved.collect(), window, 2_000.0).len(), 48);
+    }
+
+    #[test]
+    fn merging_never_draws_more_and_leaves_nothing_out() {
+        let window = at(0.0, 0.0, 800.0, 600.0);
+        // A scrolled list's rows, overlapping, and things about it.
+        let mut parts: Vec<_> = (0..30_u8)
+            .map(|row| at(10.0, f32::from(row) * 20.0, 300.0, 26.0))
+            .collect();
+        parts.push(at(700.0, 500.0, 30.0, 30.0));
+        parts.push(at(790.0, 10.0, 60.0, 8.0));
+        let walk = 4_000.0;
+        let regions = merged(parts.clone(), window, walk);
+        assert_eq!(regions.len(), 3, "{regions:?}");
+        let cost = |regions: &[Rectangle]| area(regions) + regions.len() as f32 * walk;
+        assert!(cost(&regions) <= cost(&parts));
+        for part in parts.iter().filter_map(|part| part.intersection(&window)) {
+            assert!(regions.iter().any(|region| part.is_within(region)), "{part:?}");
+        }
+    }
+
+    #[test]
+    fn a_frame_is_never_drawn_in_too_many_regions() {
+        let window = at(0.0, 0.0, 4000.0, 4000.0);
+        let parts = (0..900_u16)
+            .map(|part| at(f32::from(part % 30) * 130.0, f32::from(part / 30) * 130.0, 4.0, 4.0))
+            .collect();
+        assert!(merged(parts, window, 2_000.0).len() <= MOST_REGIONS);
     }
 }

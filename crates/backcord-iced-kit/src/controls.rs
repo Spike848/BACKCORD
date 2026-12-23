@@ -467,11 +467,17 @@ pub fn outside<'a, M: Clone + 'a>(message: M, dim: bool) -> Element<'a, M> {
     if dim {
         return dimmed(message, DIM);
     }
+    // Tab goes among what's over it (`popover::POPUP`).
     let layer = container(Space::new())
+        .id(Id::new(crate::popover::POPUP))
         .width(Length::Fill)
         .height(Length::Fill);
     opaque(mouse_area(layer).on_press(message))
 }
+
+/// The id an operation meets under a context menu, which has the keys to
+/// itself: a control under it lets them go.
+pub const MENU: &str = "menu";
 
 /// A full-window layer under a context menu: a left press outside the menu
 /// sends `message` and goes no further, as [`outside`]; a right press
@@ -486,7 +492,7 @@ mod menu_outside {
         Length, Rectangle, Size, Theme,
         advanced::{
             Clipboard, Layout, Shell, Widget, layout, mouse, renderer,
-            widget::{Tree, tree},
+            widget::{Id, Operation, Tree, tree},
         },
     };
 
@@ -520,6 +526,16 @@ mod menu_outside {
             limits: &layout::Limits,
         ) -> layout::Node {
             layout::Node::new(limits.max())
+        }
+
+        fn operate(
+            &mut self,
+            _tree: &mut Tree,
+            layout: Layout<'_>,
+            _renderer: &Renderer,
+            operation: &mut dyn Operation,
+        ) {
+            operation.container(Some(&Id::new(super::MENU)), layout.bounds());
         }
 
         fn draw(
@@ -1270,6 +1286,9 @@ pub fn heading<'a, M: Clone + 'a>(theme: &Theme, label: &'a str, top: f32) -> El
         .into()
 }
 
+/// How many of a slider's steps Page Up and Page Down go at once.
+const LEAP: i32 = 4;
+
 /// A volume slider: its label and the value as a percentage over a 4 px
 /// track, the accent filling it up to a round handle in the text's colour.
 /// Past 100% (a `maximum` over it) it marks 100%, where the handle's middle
@@ -1399,6 +1418,10 @@ impl<'a, M: Clone + 'a> Slider<'a, M> {
             .ends(
                 (value > 0).then(|| on_change(0)),
                 (value < maximum).then(|| on_change(maximum)),
+            )
+            .leaps(
+                (value > 0).then(|| by(-LEAP)),
+                (value < maximum).then(|| by(LEAP)),
             )
             .releases(on_release.clone())
             .round(4.0, 2.0);

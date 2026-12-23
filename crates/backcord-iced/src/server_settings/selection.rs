@@ -1059,7 +1059,8 @@ impl<'a> View<'a> {
             body = body.push(
                 text(backcord_iced_kit::i18n::t(words))
                     .size(14)
-                    .color(theme.secondary),
+                    .color(theme.secondary)
+                    .wrapping(text::Wrapping::WordOrGlyph),
             );
         }
         if let Some(error) = &list.error {

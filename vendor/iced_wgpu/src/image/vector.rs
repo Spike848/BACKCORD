@@ -1,6 +1,6 @@
 use crate::core::svg;
 use crate::core::{Color, Size};
-use crate::image::atlas::{self, Atlas};
+use crate::image::atlas::pages::{Pages, Place};
 
 use resvg::tiny_skia;
 use resvg::usvg;
@@ -35,7 +35,7 @@ impl Svg {
 #[derive(Debug, Default)]
 pub struct Cache {
     svgs: FxHashMap<u64, Svg>,
-    rasterized: FxHashMap<(u64, u32, u32, ColorFilter), atlas::Entry>,
+    rasterized: FxHashMap<(u64, u32, u32, ColorFilter), Place>,
     svg_hits: FxHashSet<u64>,
     rasterized_hits: FxHashSet<(u64, u32, u32, ColorFilter)>,
     should_trim: bool,
@@ -100,8 +100,8 @@ impl Cache {
         color: Option<Color>,
         size: Size,
         scale: f32,
-        atlas: &mut Atlas,
-    ) -> Option<&atlas::Entry> {
+        pages: &mut Pages,
+    ) -> Option<&Place> {
         let id = handle.id();
 
         let (width, height) = (
@@ -180,7 +180,7 @@ impl Cache {
                     });
                 }
 
-                let allocation = atlas
+                let allocation = pages
                     .upload(device, encoder, belt, width, height, &rgba)?;
 
                 log::debug!("allocating {id} {width}x{height}");
@@ -197,7 +197,7 @@ impl Cache {
     }
 
     /// Load svg and upload raster data
-    pub fn trim(&mut self, atlas: &mut Atlas) {
+    pub fn trim(&mut self, pages: &mut Pages, now: std::time::Instant) {
         if !self.should_trim {
             return;
         }
@@ -206,11 +206,11 @@ impl Cache {
         let rasterized_hits = &self.rasterized_hits;
 
         self.svgs.retain(|k, _| svg_hits.contains(k));
-        self.rasterized.retain(|k, entry| {
+        self.rasterized.retain(|k, place| {
             let retain = rasterized_hits.contains(k);
 
             if !retain {
-                atlas.remove(entry);
+                pages.remove(place.page, &place.entry, now);
             }
 
             retain

@@ -521,6 +521,21 @@ fn a_pinned_message_unpins_from_the_pins_once_asked_with_pin_messages() {
         [Effect::Backend(Command::Pin { item, pinned: false, .. })] if item == "d:8"
     ));
     assert!(listed(&app).is_empty());
+    // Those Discord refuses to unpin are listed again, where they were.
+    let refused = |app: &mut Application, room: &str, item: &str| {
+        app.apply(Event::UnpinRefused {
+            room: room.into(),
+            item: item.into(),
+        });
+    };
+    refused(&mut app, "discord:10:99", "d:8");
+    assert!(listed(&app).is_empty(), "another channel's");
+    refused(&mut app, room, "d:8");
+    assert_eq!(listed(&app), ["d:8"]);
+    refused(&mut app, room, "d:7");
+    refused(&mut app, room, "d:7");
+    assert_eq!(listed(&app), ["d:7", "d:8"]);
+    assert!(app.unpins("d:7"), "to try again");
 }
 
 /// `granting(bits)` with #general's thread "Plans", which `owner` started,

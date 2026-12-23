@@ -37,7 +37,7 @@ const MOST_FRAMES: usize = 240;
 /// How many icons the list shows before Show more or a search.
 const LISTED: usize = 24;
 /// How often the window redraws while some icon moves.
-const TICK: Duration = Duration::from_millis(40);
+const TICK: Duration = Duration::from_millis(20);
 
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -358,7 +358,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
 /// none otherwise.
 pub fn subscription(app: &App) -> Option<Subscription<Message>> {
     (app.window_shows() && crate::pictures::plays(app) && backcord_iced_kit::icons::customs_move())
-        .then(|| iced::time::every(TICK).map(|_| message(Event::Tick)))
+        .then(|| {
+            iced::time::every(TICK).filter_map(|_| {
+                static SHOWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let now = backcord_iced_kit::icons::customs_frames();
+                (SHOWN.swap(now, std::sync::atomic::Ordering::Relaxed) != now)
+                    .then(|| message(Event::Tick))
+            })
+        })
 }
 
 /// Themes' Icons: a search, then each icon found with its own drawing, its

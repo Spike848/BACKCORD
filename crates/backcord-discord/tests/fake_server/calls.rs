@@ -1329,8 +1329,10 @@ async fn follows_a_move(name: &str, code: u16) {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
-async fn a_call_disconnected_from_voice_ends_after_the_grace() {
-    let fixture = Fixture::start("a_call_disconnected_from_voice_ends_after_the_grace").await;
+async fn a_call_disconnected_from_voice_can_move_past_the_grace_until_its_left() {
+    let fixture =
+        Fixture::start("a_call_disconnected_from_voice_can_move_past_the_grace_until_its_left")
+            .await;
     let listener = Arc::new(Dropping::default());
     let (assigned, mut call) = join_lounge(&fixture, listener.clone()).await;
     // Someone disconnects Alice from voice: 4014, and no new server.
@@ -1339,10 +1341,16 @@ async fn a_call_disconnected_from_voice_ends_after_the_grace() {
         !listener.dropped.lock().unwrap().is_empty()
     })
     .await;
+    // Whoever holds the call ends it after the grace, or later while the
+    // gateway is away; until then it still goes where it's told.
     tokio::time::sleep(backcord_discord::voice::MOVE_GRACE + Duration::from_millis(500)).await;
-    let late = call.move_to(&assigned, &fixture.lounge).await.unwrap_err();
-    assert_eq!(late.to_string(), "the call has ended");
+    timeout(WAIT, call.move_to(&assigned, &fixture.lounge))
+        .await
+        .expect("timed out moving the call")
+        .unwrap();
     assert_eq!(listener.dropped.lock().unwrap().len(), 1);
+    call.leave();
+    assert!(call.move_to(&assigned, &fixture.lounge).await.is_err());
 }
 
 #[tokio::test(flavor = "multi_thread")]

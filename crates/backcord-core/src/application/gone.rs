@@ -33,7 +33,12 @@ pub fn deleted_since(before: &[Arc<ChatMessage>], now: &[Arc<ChatMessage>], item
     let ordered = |message: &Arc<ChatMessage>| discord::item_order(&message.item);
     let first = now.iter().find_map(ordered);
     let last = now.iter().rev().find_map(ordered);
-    first.is_some_and(|first| first < order) && last.is_some_and(|last| order < last)
+    // Several of the newest at once: all that's left was there before.
+    let newest = || {
+        now.iter()
+            .all(|message| before.iter().any(|known| known.item == message.item))
+    };
+    first.is_some_and(|first| first < order) && last.is_some_and(|last| order < last || newest())
 }
 
 impl Application {
@@ -225,6 +230,10 @@ impl Application {
                 .then(|| state.confirm_delete_more.remove(0));
         }
         state.confirm_end_poll.take_if(|item| gone(item));
+        if let Some(open) = &mut state.forwarding {
+            open.items.retain(|item| !gone(item));
+        }
+        state.forwarding.take_if(|open| open.items.is_empty());
         state
             .publish
             .take_if(|open| !open.sending && gone(&open.item));

@@ -600,6 +600,27 @@ mod tests {
         assert!(!blocked(&off, "https://discord.com/api/v9/science"));
     }
 
+    /// A server's Insights, and a reaction whose emoji's name holds one of
+    /// the blocked words, were stopped as trackers.
+    #[test]
+    fn discords_api_goes_whatever_words_its_addresses_hold() {
+        let rules = rules(Settings::default());
+        assert!(!blocked(
+            &rules,
+            "https://discord.com/api/v9/guilds/10/analytics/overview/visitors"
+        ));
+        assert!(!blocked(
+            &rules,
+            "https://discord.com/api/v9/channels/11/messages/12/reactions/stats:61/@me"
+        ));
+        // Its telemetry stays blocked, and another site can't pass for it.
+        assert!(blocked(&rules, "https://discord.com/api/v9/science"));
+        assert!(blocked(
+            &rules,
+            "https://evil.example/analytics?https://discord.com/api/"
+        ));
+    }
+
     #[test]
     fn media_presence_sources_go_through_the_defaults() {
         let rules = rules(Settings::default());

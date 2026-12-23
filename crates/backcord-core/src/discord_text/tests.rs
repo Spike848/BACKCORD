@@ -104,6 +104,21 @@ fn answers_discord_commands_while_discord_is_away() {
             ..
         })
     ));
+    // And a message to unpin, which the pins list again.
+    without(
+        Command::Pin {
+            room: "discord:10:11".into(),
+            item: "d:5".into(),
+            pinned: false,
+        },
+        why,
+        &events,
+    );
+    assert!(matches!(received.try_recv(), Ok(Event::RoomError { .. })));
+    assert!(matches!(
+        received.try_recv(),
+        Ok(Event::UnpinRefused { item, .. }) if item == "d:5"
+    ));
 }
 
 #[test]
@@ -1219,6 +1234,70 @@ fn a_busy_open_channel_lets_go_of_messages_well_above_the_view() {
 }
 
 #[test]
+fn a_channel_read_far_above_its_newest_becomes_a_window() {
+    let newest = |open: &OpenChannel| -> Vec<u64> {
+        open.latest
+            .as_ref()
+            .map(|latest| latest.messages.keys().copied().collect())
+            .unwrap_or_default()
+    };
+    let view = |open: &mut OpenChannel, from: u64, to: u64| {
+        open.visible((from..=to).map(|id| format!("d:{id}")).collect());
+    };
+
+    // Scrolled up a page at a time, the newest leave the run.
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    open.loaded(Load::Latest, shown(page(10_000..10_050)));
+    for start in (9_450..10_000).rev().step_by(50).map(|last| last - 49) {
+        view(&mut open, start + 50, start + 60);
+        open.loaded(Load::Earlier, shown(page(start..start + 50)));
+        assert!(!open.let_go_below_view(), "not until it holds many");
+    }
+    assert_eq!(open.shown.messages.len(), 600);
+    view(&mut open, 9_450, 9_460);
+    open.loaded(Load::Earlier, shown(page(9_400..9_450)));
+    assert!(open.let_go_below_view());
+    assert!(open.detached());
+    assert_eq!(ids(&open), (9_400..9_600).collect::<Vec<_>>());
+    assert_eq!(newest(&open), (9_850..10_050).collect::<Vec<_>>());
+    assert!(!open.let_go_below_view(), "once");
+    // Jump to present shows them, as they were kept.
+    open.present();
+    assert_eq!(ids(&open), (9_850..10_050).collect::<Vec<_>>());
+    assert!(!open.shown.complete);
+
+    // Left scrolled up while messages come, it grows no more.
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    open.loaded(Load::Latest, shown(page(1..51)));
+    view(&mut open, 10, 20);
+    let mut became = 0;
+    for id in 51..=2_000 {
+        open.live(&Live::Created(message(&id.to_string(), None)));
+        became += usize::from(open.let_go_below_view());
+    }
+    assert_eq!(became, 1);
+    assert_eq!(ids(&open), (1..=200).collect::<Vec<_>>());
+    assert_eq!(newest(&open), (1_801..=2_000).collect::<Vec<_>>());
+
+    // Read on downwards, the window lets go of what's well above the view.
+    view(&mut open, 190, 199);
+    open.loaded(Load::Later, shown(page(201..251)));
+    open.loaded(Load::Later, shown(page(251..301)));
+    assert_eq!(ids(&open).first(), Some(&1), "not at each page");
+    view(&mut open, 290, 299);
+    open.loaded(Load::Later, shown(page(301..351)));
+    assert_eq!(ids(&open), (151..=350).collect::<Vec<_>>());
+    assert!(open.detached() && !open.shown.complete);
+
+    // Near the newest, or with nothing known to be in view, it stays whole.
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    open.loaded(Load::Latest, shown(page(1..701)));
+    assert!(!open.let_go_below_view());
+    view(&mut open, 400, 410);
+    assert!(!open.let_go_below_view());
+}
+
+#[test]
 fn a_window_of_older_messages_shows_in_place_of_the_newest_until_it_reaches_them() {
     let mut open = OpenChannel::new("discord:10:11").unwrap();
     let newest = |open: &OpenChannel| -> Vec<u64> {
@@ -1348,6 +1427,59 @@ fn pages_for_what_showed_before_are_dropped() {
     assert_eq!(
         ids(channels.open.as_ref().unwrap()),
         (100..150).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn the_newest_page_shows_while_connecting_and_the_latest_is_still_due() {
+    let mut channels = Channels::default();
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    // Kept on disk.
+    for message in page(100..110) {
+        open.insert(message);
+    }
+    channels.open = Some(open);
+    let (done, _) = tokio::sync::mpsc::unbounded_channel();
+    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let mut came = |load, result| {
+        finished(
+            Done::History {
+                room: "discord:10:11".into(),
+                load,
+                generation: 0,
+                result,
+            },
+            None,
+            &mut channels,
+            &done,
+            &events,
+        );
+        let mut loaded = 0;
+        while let Ok(event) = received.try_recv() {
+            assert!(!matches!(event, Event::RoomError { .. }), "no error shows");
+            loaded += usize::from(matches!(event, Event::HistoryLoaded { .. }));
+        }
+        let open = channels.open.as_ref().unwrap();
+        (ids(open), open.synced, loaded)
+    };
+    let kept = (100..110).collect::<Vec<_>>();
+    assert_eq!(
+        came(Load::Early, Err("no connection".into())),
+        (kept, false, 0),
+        "failed, what was kept shows on"
+    );
+    assert_eq!(
+        came(Load::Early, Ok(shown(page(105..155)))),
+        ((100..155).collect(), false, 0)
+    );
+    assert_eq!(
+        came(Load::Latest, Ok(shown(page(106..156)))),
+        ((100..156).collect(), true, 1)
+    );
+    // One that comes after it knows less.
+    assert_eq!(
+        came(Load::Early, Ok(shown(page(105..155)))),
+        ((100..156).collect(), true, 0)
     );
 }
 

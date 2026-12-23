@@ -11,7 +11,7 @@ does: a **Shop** row under Friends and Requests at the top of the DM list.
 | The core's commands and answers | `crates/backcord-core/src/chat/shop.rs` (`ShopAsk`, `ShopAnswer`), `discord_text/shop.rs` |
 | The Shop's state | `crates/backcord-core/src/application/shop.rs` (`AppState::shop`, `ShopInput`) |
 | The screen, details and checkout | `crates/backcord-iced/src/shop.rs` |
-| Tests | `backcord-discord/tests/fake_server/account.rs` (`buys_from_the_shop_once_at_the_price_it_showed`), `application/tests/shop.rs` (the pictures in view kept while it shows; the catalog read ahead; the moving versions), `backcord-discord/src/cache.rs` (the kept catalog's expiry), `backcord-iced/src/pictures.rs` and `animated.rs` (thrifty players and their reels), `backcord-iced/src/tests/shop.rs` (only the cards in view built, and playing; a card's picture made once and kept through filters; the checkout's words inside it in a narrow window, in English and Italian); the fake Discord's `--- Shop ---` section in `testing/fake_discord.ts`, whose `POST /_control/shop-large?delay=MS` makes it sell 240 products with moving pictures and `GET /_control/shop-pictures` lists the pictures in the order they were asked for |
+| Tests | `backcord-discord/tests/fake_server/account.rs` (`buys_from_the_shop_once_at_the_price_it_showed`), `application/tests/shop.rs` (the pictures in view kept while it shows; the catalog read ahead; the moving versions), `backcord-discord/src/cache.rs` (the kept catalog's expiry), `backcord-iced/src/pictures.rs` and `animated.rs` (thrifty players and their reels; players resting out of view), `backcord-iced/src/tests/shop.rs` (only the cards in view built, and playing; a card's picture made once and kept through filters; the checkout's words inside it in a narrow window, in English and Italian); the fake Discord's `--- Shop ---` section in `testing/fake_discord.ts`, whose `POST /_control/shop-large?delay=MS` makes it sell 240 products with moving pictures and `GET /_control/shop-pictures` lists the pictures in the order they were asked for |
 
 ## What it reads
 
@@ -135,13 +135,12 @@ once rather than after a download. They play only while pictures play at all
 (`pictures::plays`: not while the window is in the background or
 minimized, per Messages' Animate setting), only in view, and each
 asks for a redraw only when its next frame is due, none once nothing
-plays. The Shop's play thriftily (`Players::thrifty`): at most 60 frames
-a second, frames due sooner skipped so each keeps its own pace, and a
+plays. The Shop's play thriftily (`Players::thrifty`): every
+frame at its own pace, and a
 pass's frames, under 6 MB each and 48 MB in all, kept as drawn to play
 every later pass from,
-nothing decoded or fitted again; a card's frames stay, up to 16 MB in
-all, while the Shop shows, so scrolling back to it plays at once, and go
-as it closes.
+nothing decoded or fitted again; a card's player rests for 30 seconds out of
+view, up to 32 MB for all, so scrolling back to it goes on at once.
 
 ### Narrow windows
 

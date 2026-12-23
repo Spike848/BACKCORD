@@ -64,7 +64,7 @@ plays a video or watches a stream. BACKCORD reads at most 64 MB for one line of
 a worker's reports (`LONGEST_REPORT`), past which it takes them for ended.
 `decode_limits.rs` has the size limits of pictures.
 
-`vendor/` holds iced's two renderers and cosmic-text, patched, webrtc-sys,
+`vendor/` holds iced's two renderers, cosmic-text and cryoglyph, patched, webrtc-sys,
 matrix-rtc-livekit, davey and tungstenite, plus x264's and FFmpeg's C source; see
 [dependency sources](building.md#dependency-sources). LiveKit itself comes
 from crates.io, not `vendor/`.
@@ -114,7 +114,9 @@ application can leave timelines meant for what showed before.
 `Event::HistoryLoaded` says whether the timeline reaches the room's first
 message and its newest. `Command::Present` shows the newest again: Discord
 keeps them beside the window, following live events, and Matrix rebuilds
-its live timeline from the SDK's event cache. Neither loads them again. The UI reports visible item ids, with six rows of margin on
+its live timeline from the SDK's event cache. Neither loads them again. A
+Discord channel read far above its newest message becomes such a window by
+itself, so what it holds stays bounded. The UI reports visible item ids, with six rows of margin on
 each side, through `Action::VisibleMessages` and `Command::VisibleMessages`.
 Discord and Matrix download and decode previews for those items and release
 distant decoded handles. A report goes out at once after a quiet spell and at most every 50 ms
@@ -138,10 +140,15 @@ the picture, stretched, as after a zoom step or a resize, so no picture
 goes bare for a frame; one drawn for the first time shows the picture itself
 where it has its place's shape, else its placeholder. A moving picture drawn at a new size likewise shows the frame it
 was at until its player at that size has one. Moving pictures' frames decode on
-at most four threads they share (`pictures/decoding.rs`), two to six ahead of
+at most eight threads they share (`pictures/decoding.rs`), three to eight ahead of
 the one showing, the picture nearest running out first; a pass of 1 MiB or less
 (6 MiB in the Shop) is kept as drawn and replayed without decoding, within a
-bound for all of them (`Room` in `pictures.rs`). Frames are made at the
+bound for all of them (`Room` in `pictures.rs`). A larger one that loops is kept as
+what changes from frame to frame (`pictures/tape.rs`), 4 MiB each and 48 MiB in all
+at most, and past that decodes each pass. A player no view shows any more rests at its
+frame for 30 seconds, 32 MiB in all, and goes on from there when it shows again. One
+view copies about 32,000 pixels of small pictures itself (`VIEW_FIT_PIXELS`);
+the rest show from their own pixels until the fitter's thread has made their copies. Frames are made at the
 display's pixels where the picture has them. A moving picture decodes only its first
 frame before it shows: a GIF's, PNG's or WebP's timings come from its frames' headers, a
 video's (a Tenor GIF's MP4) from its packets (`video.c`'s `backcord_video_times`). A GIF

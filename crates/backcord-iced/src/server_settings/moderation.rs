@@ -36,8 +36,12 @@ use crate::{
     pictures::Icon,
     popover::{Popover, Side, Width},
     style::{faded, rounded, scrollbar, seen},
+    sync::Scroll,
     theme::Theme,
-    widgets::press::{Role, key_button, press},
+    widgets::{
+        At, Hooks, Inner, Rows, Wrap,
+        press::{Role, key_button, press},
+    },
 };
 
 /// Discord's colours for the verification levels and content filters.
@@ -133,13 +137,61 @@ const SEARCH_END: f32 = 40.0;
 const LINES_INDENT: f32 = 40.0;
 const ITEM_INDENT: f32 = 52.0;
 
-/// The pictures Bans' page shows.
-pub fn ban_pictures(page: &BansPage) -> Vec<String> {
-    page.on_page()
-        .into_iter()
+/// Bans' list, which goes back to its top with another page.
+pub const BANS_LIST: &str = "bans-list";
+
+/// Which of the `count` bans on the page are in view, in a list no taller
+/// than `height` until it says how tall it is.
+fn bans_in_view(count: usize, scroll: Option<Scroll>, height: f32) -> (usize, usize) {
+    scroll
+        .unwrap_or(Scroll::new(height))
+        .range(count, BAN_ROW + BAN_GAP, 0.0)
+}
+
+/// The pictures of the bans' rows in view.
+pub fn ban_pictures(page: &BansPage, scroll: Option<Scroll>, height: f32) -> Vec<String> {
+    let shown = page.on_page();
+    let (first, last) = bans_in_view(shown.len(), scroll, height);
+    shown[first..last]
+        .iter()
         .map(|ban| ban.user.avatar.clone())
         .filter(|url| !url.is_empty())
         .collect()
+}
+
+/// Round what a list holds: sends `ask` once it's scrolled down to its
+/// end. Told by the list's own place rather than its `on_scroll`, whose
+/// message for every step made the whole page again as it scrolled.
+struct NearEnd {
+    ask: Option<Message>,
+}
+
+/// How far down the list was at the last event.
+#[derive(Default)]
+struct Reached(Option<f32>);
+
+impl Hooks<Message> for NearEnd {
+    type State = Reached;
+
+    fn update(
+        &mut self,
+        state: &mut Reached,
+        _: &iced::Event,
+        at: At,
+        shell: &mut iced::advanced::Shell<'_, Message>,
+        child: &mut Inner<'_, '_, Message>,
+    ) {
+        child.update(shell);
+        let from = at.viewport.y - at.bounds.y;
+        let down = state.0.replace(from).is_some_and(|before| from > before);
+        let end = at.bounds.height - at.viewport.height;
+        if down
+            && from >= end - NEAR_END
+            && let Some(ask) = self.ask.take()
+        {
+            shell.publish(ask);
+        }
+    }
 }
 
 /// The moderators' avatars Audit Log shows.
@@ -948,6 +1000,7 @@ impl<'a> View<'a> {
         .spacing(form::TIGHT)
         .align_y(Alignment::Center);
         let shown = page.on_page();
+        let listed = !shown.is_empty();
         let failed = page.failed().map(|why| (why, ban(BanInput::Retry)));
         let list: Element<'a, Message> = if shown.is_empty() {
             container(self.unlisted(page.fetching, failed, || {
@@ -970,13 +1023,22 @@ impl<'a> View<'a> {
             .height(Length::Fill)
             .into()
         } else {
-            let mut rows = column![].spacing(BAN_GAP).width(Length::Fill);
-            for ban_ in shown {
-                rows = rows.push(self.ban_row(&ban_.user));
+            let pitch = BAN_ROW + BAN_GAP;
+            let (first, last) = bans_in_view(shown.len(), self.s.bans, self.cx.look.window.height);
+            let mut rows = Rows::new(shown.len() as f32 * pitch - BAN_GAP);
+            for (index, ban_) in shown.iter().enumerate().take(last).skip(first) {
+                rows.push(
+                    crate::app::key(&ban_.user.id),
+                    index as f32 * pitch,
+                    BAN_ROW,
+                    self.ban_row(&ban_.user),
+                );
             }
             let (ground, line) = (theme.wash(0.02), theme.line);
             container(
                 scroll_view(rows)
+                    .id(iced::widget::Id::new(BANS_LIST))
+                    .on_scroll(|viewport| message(Event::BansScrolled(Scroll::of(viewport))))
                     .style(scrollbar(theme))
                     .height(Length::Fill),
             )
@@ -999,7 +1061,7 @@ impl<'a> View<'a> {
         // What's listed stays beside why the rest didn't come.
         .push(
             page.failed()
-                .filter(|_| !page.on_page().is_empty())
+                .filter(|_| listed)
                 .map(|why| self.unsent_line(why, ban(BanInput::Retry))),
         )
         .push(list)
@@ -1152,7 +1214,9 @@ impl<'a> View<'a> {
                         .unwrap_or(backcord_iced_kit::i18n::tr("No reason provided")),
                 )
                 .size(14)
-                .color(theme.muted),
+                .color(theme.muted)
+                // A reason can be one long link.
+                .wrapping(text::Wrapping::WordOrGlyph),
             ]
             .spacing(4),
         ]
@@ -1351,15 +1415,8 @@ impl<'a> View<'a> {
             }
             // One that failed waits for Try Again, not for the scroll.
             let wants = page.older && !fetching && !page.older_failed;
-            scroll_view(rows)
-                .on_scroll(move |viewport| {
-                    let end = viewport.content_bounds().height - viewport.bounds().height;
-                    if wants && viewport.absolute_offset().y >= end - NEAR_END {
-                        audit(AuditInput::More)
-                    } else {
-                        Message::Nothing
-                    }
-                })
+            let ask = wants.then(|| audit(AuditInput::More));
+            scroll_view(Wrap::new(rows, NearEnd { ask }))
                 .style(scrollbar(theme))
                 .height(Length::Fill)
                 .into()
@@ -1667,12 +1724,14 @@ impl<'a> View<'a> {
                 let roles = audit_lists_roles(&line.words);
                 for item in &line.items {
                     let item = if roles { item.clone() } else { audit_own(item) };
-                    lines = lines.push(container(text(item).size(14).color(theme.muted)).padding(
-                        Padding {
-                            left: ITEM_INDENT,
-                            ..Padding::ZERO
-                        },
-                    ));
+                    let item = text(item)
+                        .size(14)
+                        .color(theme.muted)
+                        .wrapping(text::Wrapping::WordOrGlyph);
+                    lines = lines.push(container(item).padding(Padding {
+                        left: ITEM_INDENT,
+                        ..Padding::ZERO
+                    }));
                 }
             }
             card = card.push(lines);
@@ -1783,7 +1842,10 @@ pub(crate) fn audit_sentence<'a>(
             ),
         })
         .collect();
-    rich_text(spans).size(size).into()
+    rich_text(spans)
+        .size(size)
+        .wrapping(text::Wrapping::WordOrGlyph)
+        .into()
 }
 
 /// What Audit Log's says for someone or something with no name; the other

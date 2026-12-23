@@ -1091,6 +1091,7 @@ pub(super) fn send_topic(
         return;
     }
     let topic = sent.0.as_deref().map(|raw| topic(discord, server, raw));
+    discord.ask_unnamed(&channel.guild);
     channel.topic_sent = Some(sent);
     let _ = events.send(Event::Topic {
         room: channel.room.clone(),
@@ -1696,6 +1697,42 @@ pub(super) fn sent_id(item: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A closed poll's notice leads to its poll, with its winner's share
+    /// and its custom emoji as the message shows it; a tie names nobody.
+    #[test]
+    fn a_closed_polls_notice_says_how_it_went() {
+        use backcord_discord::message::{PollClosed, PollWinner};
+        let emoji = [CustomEmoji {
+            text: ":pog~1:".into(),
+            id: "7".into(),
+            animated: false,
+            usable: true,
+            picture: String::new(),
+        }];
+        let mut closed = PollClosed {
+            poll: Some("5".into()),
+            question: "Pizza?".into(),
+            total: 3,
+            winner: Some(PollWinner {
+                text: "Yes".into(),
+                emoji: Some((":pog:".into(), Some("7".into()))),
+                votes: 2,
+                ..PollWinner::default()
+            }),
+            tied: false,
+        };
+        let card = poll_closed(&closed, &emoji);
+        assert_eq!(card.poll.as_deref(), Some("d:5"));
+        assert_eq!(card.total, 3);
+        let winner = card.winner.expect("a winner");
+        assert_eq!(winner.emoji.as_deref(), Some(":pog~1:"));
+        assert_eq!((winner.votes, winner.percent), (2, Some(67)));
+        closed.winner = None;
+        closed.tied = true;
+        let card = poll_closed(&closed, &emoji);
+        assert!(card.tied && card.winner.is_none());
+    }
 
     /// A Rich Presence invite's card names its game and who sent it where;
     /// a message without one has none.

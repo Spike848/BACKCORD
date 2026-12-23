@@ -725,6 +725,8 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
                 cursor,
                 recapture: false,
                 media,
+                prepared: None,
+                unsent: 0,
                 clips,
             };
             report(Report::Ready);
@@ -881,6 +883,10 @@ struct Sink {
     recapture: bool,
     /// What BACKCORD's own players play, for the stream's sound.
     media: Option<Arc<stream_media::Mix>>,
+    /// The codecs to offer and the first's encoder, opened while Discord
+    /// names the stream's server, and the frames taken meanwhile.
+    prepared: Option<(Vec<Codec>, Encoder)>,
+    unsent: u32,
     /// The last seconds sent, kept for a clip.
     clips: Arc<crate::clips::Recorder>,
 }
@@ -1002,8 +1008,22 @@ impl Sink {
                 self.preview_due = Some(Instant::now() + THUMBNAIL_EVERY);
             }
         }
+        // Discord takes a moment to name the server: the encoders, which take
+        // a while to open on a GPU, open meanwhile. Not with the first frame,
+        // which asking Discord waits for. One that won't open now is tried
+        // again, and says why, once the server is known.
+        if self.server.is_none() && self.video.is_none() {
+            if self.unsent == 1 {
+                self.prepared = self.offers(width, height).ok();
+            }
+            self.unsent = self.unsent.saturating_add(1);
+        }
         if let Some(server) = self.server.take() {
-            let (offers, encoder) = self.offers(width, height)?;
+            // At another size or rate by now, the block below opens it again.
+            let (offers, encoder) = match self.prepared.take() {
+                Some(prepared) => prepared,
+                None => self.offers(width, height)?,
+            };
             let sender = StreamSender::start(server, width, height, self.fps, offers)?;
             // A stream moved to another server: the old sound stops before
             // the new one starts, which would otherwise lose BACKCORD's media.
@@ -1058,6 +1078,7 @@ impl Sink {
                     if resized {
                         video.sender.resize(width, height);
                     }
+                    video.sender.retime(self.fps);
                 }
                 // A GPU codec that opened at the start may not open again,
                 // or at another size: Discord then chooses another, which
@@ -1283,7 +1304,15 @@ impl Sink {
             // another server, which then arrives as another Send.
             Some(Link::Ended(reason)) => {
                 let lost = *self.lost.get_or_insert_with(Instant::now);
-                if lost.elapsed() >= MOVE_GRACE {
+                // Once live, as long as the call waits for Discord's
+                // gateway: back in a new session, it asks for the stream
+                // again and another Send comes.
+                let grace = if self.streaming {
+                    Duration::from_secs(75)
+                } else {
+                    MOVE_GRACE
+                };
+                if lost.elapsed() >= grace {
                     bail!("Lost the stream connection: {reason}");
                 }
             }
@@ -4104,6 +4133,8 @@ mod tests {
             cursor: true,
             recapture: false,
             media: None,
+            prepared: None,
+            unsent: 0,
         };
         // The same quality again changes nothing.
         controls
@@ -4151,6 +4182,8 @@ mod tests {
             cursor: true,
             recapture: false,
             media: None,
+            prepared: None,
+            unsent: 0,
         };
         controls
             .send(quality_control(StreamQuality {
@@ -4193,6 +4226,8 @@ mod tests {
             cursor: true,
             recapture: false,
             media: None,
+            prepared: None,
+            unsent: 0,
         };
         let (offers, encoder) = sink.offers(320, 180).unwrap();
         eprintln!("offering {offers:?}, encoding with {}", encoder.engine());
@@ -4237,6 +4272,8 @@ mod tests {
             cursor: true,
             recapture: false,
             media: None,
+            prepared: None,
+            unsent: 0,
         };
         // A 1080p picture, mid-grey: luma and chroma halfway.
         let mut picture = I420Buffer::new(SHARE_WIDTH, SHARE_HEIGHT);
@@ -4254,6 +4291,17 @@ mod tests {
             "{first:?}"
         );
         assert_eq!(first[3], 255);
+        assert!(
+            sink.prepared.is_none(),
+            "going live waits for the first frame, which opens no encoder"
+        );
+        sink.frame(&mut picture, Instant::now()).unwrap();
+        let (offers, encoder) = sink
+            .prepared
+            .take()
+            .expect("opened while Discord names the server");
+        assert_eq!(offers, [Codec::H264]);
+        assert_eq!(encoder.size(), (SHARE_WIDTH, SHARE_HEIGHT));
     }
 
     #[test]
@@ -4285,6 +4333,8 @@ mod tests {
             cursor: true,
             recapture: false,
             media: None,
+            prepared: None,
+            unsent: 0,
         };
         let mut report = |_| {};
         assert_eq!(sink.check(&mut report).unwrap(), None);
@@ -4323,6 +4373,8 @@ mod tests {
             cursor: true,
             recapture: false,
             media: None,
+            prepared: None,
+            unsent: 0,
         };
         sink.sound_of(&Source::File(PathBuf::from("/videos/trailer.mp4")));
         assert!(sink.media_only);
@@ -4361,6 +4413,8 @@ mod tests {
             cursor: true,
             recapture: false,
             media: None,
+            prepared: None,
+            unsent: 0,
         };
         let mut picture = I420Buffer::new(SHARE_WIDTH, SHARE_HEIGHT);
         let (y, u, v) = picture.data_mut();

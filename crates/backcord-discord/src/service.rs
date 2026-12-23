@@ -56,6 +56,7 @@ mod read_acks;
 mod session;
 mod stream_openings;
 mod tracker;
+mod unnamed;
 mod voice_join;
 
 pub(crate) use auto_delete::Waiting as AutoDeleteWaiting;
@@ -1813,6 +1814,8 @@ pub struct Discord {
     /// The game detection finds running, while sharing the game is on; see
     /// [`Self::detected_game`].
     detected: watch::Receiver<Option<Arc<Value>>>,
+    /// The people mentioned with no name known; see [`Self::ask_unnamed`].
+    unnamed: Arc<Mutex<unnamed::Unnamed>>,
 }
 
 /// This account's changes to the settings' `status` on their way.
@@ -1926,20 +1929,49 @@ impl Discord {
     /// Discord rejects the token.
     pub fn start(token: String) -> Result<Self> {
         crate::botlogin::started(&token);
-        let api = Arc::new(Api::new(token.clone())?);
+        let runtime = tokio::runtime::Handle::current();
+        // The HTTP client beside reading the saved account, which neither
+        // needs of the other: both are most of what a start, or a switch to
+        // another account, waits for. As BACKCORD opens, the client also
+        // waits for the window to say how it connects.
+        let (api, loaded) = std::thread::scope(|threads| {
+            let api = threads.spawn(|| {
+                let _runtime = runtime.enter();
+                crate::net::wait_released();
+                Api::new(token.clone())
+            });
+            // What this account's last login left here is this one's.
+            crate::token::claim(None, &token);
+            // The account as last seen shows while BACKCORD connects.
+            let key = crate::token::cache_key()
+                .inspect_err(|error| tracing::warn!(%error, "Discord's files won't be kept"))
+                .ok();
+            let loaded = cache::load(&token, key);
+            // Small files, before anything asks: the open channel's messages
+            // are asked for while the session still connects, and every
+            // request says the client's build.
+            if let Some(kept) = cache::build_number() {
+                crate::client::recall_build_number(kept);
+            }
+            if let Some(kept) = cache::desktop_version() {
+                crate::client::recall_desktop_version(&kept);
+            }
+            if let Some(kept) = cache::native_build_number() {
+                crate::client::recall_native_build_number(kept);
+            }
+            let api = api
+                .join()
+                .unwrap_or_else(|panicked| std::panic::resume_unwind(panicked));
+            (api, loaded)
+        });
+        let api = Arc::new(api?);
         let (requests, receiver) = mpsc::unbounded_channel();
-        // What this account's last login left here is this one's.
-        crate::token::claim(None, &token);
-        // The account as last seen shows while BACKCORD connects.
-        let key = crate::token::cache_key()
-            .inspect_err(|error| tracing::warn!(%error, "Discord's files won't be kept"))
-            .ok();
         let cache::Loaded {
             snapshot: cached,
             names,
             lists,
             state: kept,
-        } = cache::load(&token, key);
+        } = loaded;
         let presence = settings::presence(
             if cached.presence.is_empty() {
                 "online"
@@ -2079,6 +2111,7 @@ impl Discord {
             spotify_controls,
             spotify_along,
             detected,
+            unnamed: Arc::default(),
         })
     }
 
@@ -8028,8 +8061,43 @@ impl Discord {
         content: &str,
         known: &[(String, String)],
     ) -> (String, Vec<message::Mention>) {
-        self.read_names()
-            .render_mentions_among(server, content, known)
+        let names = self.read_names();
+        let shown = names.render_mentions_among(server, content, known);
+        // Only someone with no name leaves their tag in the text, or code.
+        if let Some(server) = server
+            && shown.0.contains("<@")
+        {
+            let unnamed = names.unnamed(&server.id, content);
+            drop(names);
+            if !unnamed.is_empty() {
+                self.lock_unnamed().note(&server.id, unnamed);
+            }
+        }
+        shown
+    }
+
+    /// Asks Discord, together and once each, who those are that the texts of
+    /// `guild` rendered so far mention and nobody named. Their names arrive
+    /// as [`Live::Names`]; someone who isn't in the server stays an id.
+    pub fn ask_unnamed(&self, guild: &str) {
+        // Without a session the request is dropped: they wait for one.
+        if self.snapshots.borrow().status != Status::Online {
+            return;
+        }
+        let users = self.lock_unnamed().take(guild);
+        if !users.is_empty() {
+            let _ = self.requests.send(Request::Members {
+                guild: guild.into(),
+                users,
+                reply: None,
+            });
+        }
+    }
+
+    fn lock_unnamed(&self) -> std::sync::MutexGuard<'_, unnamed::Unnamed> {
+        self.unnamed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// The members known to hold `role` in a server, by user id.
@@ -8368,7 +8436,6 @@ pub const DO_NOT_DISTURB: &str = "dnd";
 /// How long a member search waits for Discord.
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Unix milliseconds now.
 /// What a purchase's or a claim's answer means; an error that isn't
 /// Discord's refusal, such as a lost connection, says so, for the person to
 /// check before buying again.
@@ -8387,6 +8454,7 @@ fn purchase_outcome(answer: Result<Value>) -> crate::shop::Outcome {
     }
 }
 
+/// Unix milliseconds now.
 pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -8506,4 +8574,39 @@ fn message_failed(channel: &str, error: &anyhow::Error) {
             ("error", format!("{error:#}")),
         ],
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A captcha closed before buying never let the purchase go: it isn't
+    /// one to check on before trying again, as a lost answer is.
+    #[test]
+    fn a_purchase_whose_captcha_was_closed_charged_nothing() {
+        use crate::shop::Outcome;
+        assert_eq!(
+            purchase_outcome(Err(crate::captcha::Closed.into())),
+            Outcome::Refused("The captcha was closed. Try again.".into())
+        );
+        assert_eq!(
+            purchase_outcome(Err(anyhow!("Can't reach Discord."))),
+            Outcome::Unsure("Can't reach Discord.".into())
+        );
+    }
+
+    /// Only Discord's answer about that one message gives a deletion up; a
+    /// limit, a login refused or no connection is asked again.
+    #[test]
+    fn only_a_messages_own_refusal_ends_its_deletion() {
+        let refused = |status: u16| {
+            let status = reqwest::StatusCode::from_u16(status).unwrap();
+            refused_here(
+                &anyhow::Error::new(crate::api::Refused(status)).context("Discord refused"),
+            )
+        };
+        assert!(refused(403) && refused(404));
+        assert!(!refused(401) && !refused(429) && !refused(500));
+        assert!(!refused_here(&anyhow!("Can't reach Discord.")));
+    }
 }

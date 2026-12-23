@@ -20,6 +20,7 @@ use crate::{
     fonts::{BOLD, SEMIBOLD},
     pictures::Icon,
     style::faded,
+    widgets::press::key_button,
 };
 use backcord_iced_kit::widgets::flames::{self, Flame, Tone};
 
@@ -554,6 +555,7 @@ fn detail_line<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         backcord_iced_kit::i18n::tr("Secure connection")
     };
     let (rest, lit) = (theme.secondary, theme.text);
+    let said = place.clone();
     let line = button(
         container(
             // Cut short with "…", lit with the line.
@@ -570,6 +572,13 @@ fn detail_line<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         text_color: if lights(status) { lit } else { rest },
         ..Default::default()
     });
+    let line = key_button(
+        said,
+        theme.accent,
+        2.0,
+        Some(Message::Call(Event::OpenCall)),
+        line,
+    );
     let underline = ctx.call.detail_lit;
     // Under the line's foot, not below it: the dock keeps its height.
     let line: Element<'a, Message> = if underline {
@@ -581,7 +590,7 @@ fn detail_line<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         ]
         .into()
     } else {
-        line.into()
+        line
     };
     let mut tip = row![text(secured).size(14).font(BOLD).color(theme.text)]
         .spacing(6)
@@ -741,6 +750,13 @@ fn panel_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             border: crate::style::round(4),
             ..Default::default()
         });
+        let device = key_button(
+            label,
+            theme.accent,
+            4.0,
+            Some(Message::Call(Event::Open(popup))),
+            device,
+        );
         let device = tooltip(
             ctx.spot(device),
             controls::tip(theme, label),
@@ -782,12 +798,13 @@ fn dock_icon<'a>(
         .padding(0)
         .width(32)
         .height(32)
-        .on_press_maybe(message)
+        .on_press_maybe(message.clone())
         .style(move |_, status| iced::widget::button::Style {
             background: (enabled && lights(status)).then(|| lit.into()),
             border: crate::style::round(crate::account::RADIUS),
             ..Default::default()
         });
+    let face = key_button(label, theme.accent, crate::account::RADIUS, message, face);
     iced::widget::tooltip(
         face,
         controls::tip(theme, label),

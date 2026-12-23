@@ -95,6 +95,9 @@ const PAUSES: [&str; 6] = [
 /// Discord's ids count milliseconds from 2015.
 pub(crate) const DISCORD_EPOCH: u64 = 1_420_070_400_000;
 
+/// Members' list, which goes back to its top with another page.
+pub(super) const MEMBERS_LIST: &str = "members-list";
+
 /// Members' own: what's typed in the search and what was sent of it, the
 /// typing's count (only the last settling searches), and the list's
 /// viewport.
@@ -126,6 +129,11 @@ impl Local {
     pub(super) fn leave(&mut self) {
         self.typed.clear();
         self.sent.clear();
+        self.scroll = None;
+    }
+
+    /// The list goes back to its top.
+    pub(super) fn go_to_top(&mut self) {
         self.scroll = None;
     }
 }
@@ -679,6 +687,7 @@ impl<'a> View<'a> {
             }
             table = table.push(
                 scroll_view(rows)
+                    .id(iced::widget::Id::new(MEMBERS_LIST))
                     .on_scroll(|viewport| local(Event::Scrolled(Scroll::of(viewport))))
                     .style(scrollbar(theme))
                     .height(Length::Fill),

@@ -461,6 +461,16 @@ mod tests {
         assert_eq!(domains(None).len(), EMBED_DOMAINS.len());
     }
 
+    /// Minutes past what the clock can count used to end BACKCORD.
+    #[test]
+    fn a_permission_for_a_while_lasts_a_year_at_most() {
+        const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+        grant(Device::Microphone, u64::MAX);
+        let left = grant_left(Device::Microphone).expect("allowed");
+        assert!(left <= DAY * 365 && left > DAY * 364);
+        assert_eq!(grant_left(Device::Camera), None, "only what was asked");
+    }
+
     #[test]
     fn a_device_turned_off_is_refused_until_allowed_for_a_while() {
         let now = Instant::now();

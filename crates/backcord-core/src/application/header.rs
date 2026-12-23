@@ -15,6 +15,44 @@ fn asks_anything(_query: &str, _server: bool) -> bool {
     false
 }
 
+impl Pins {
+    /// Takes `item` off the list, as it's being unpinned.
+    pub(super) fn take_off(&mut self, item: &str) {
+        if let Some(Ok(pinned)) = self.messages.as_mut()
+            && let Some(mut place) = pinned.iter().position(|message| message.item == item)
+        {
+            let message = pinned.remove(place);
+            // Its place with those taken off before it still there.
+            self.removed.sort_by_key(|(known, _)| *known);
+            for (known, _) in &self.removed {
+                place += usize::from(*known <= place);
+            }
+            self.removed.push((place, message));
+        }
+        self.unpinned.push(item.to_owned());
+    }
+
+    /// Lists `item` again where it was, still pinned.
+    fn put_back(&mut self, item: &str) {
+        self.unpinned.retain(|known| known != item);
+        let Some(at) = self
+            .removed
+            .iter()
+            .position(|(_, message)| message.item == item)
+        else {
+            return;
+        };
+        let (place, message) = self.removed.remove(at);
+        let before = self.removed.iter().filter(|(known, _)| *known < place);
+        let place = place.saturating_sub(before.count());
+        if let Some(Ok(pinned)) = self.messages.as_mut()
+            && pinned.iter().all(|known| known.item != item)
+        {
+            pinned.insert(place.min(pinned.len()), message);
+        }
+    }
+}
+
 impl Application {
     pub(super) fn show_pins(&mut self, shown: bool) -> Vec<Effect> {
         self.state.pins = None;
@@ -33,6 +71,7 @@ impl Application {
             room: room.clone(),
             messages: None,
             unpinned: Vec::new(),
+            removed: Vec::new(),
         });
         effects.push(Effect::Backend(Command::Discord(DiscordCommand::Pins {
             room,
@@ -42,11 +81,28 @@ impl Application {
 
     pub(super) fn pins_came(&mut self, room: String, result: Result<Vec<ChatMessage>, String>) {
         if let Some(pins) = self.state.pins.as_mut().filter(|pins| pins.room == room) {
-            // Pages and pictures still come after a pin's X took it off.
-            pins.messages = Some(result.map(|mut pinned| {
-                pinned.retain(|message| !pins.unpinned.contains(&message.item));
-                pinned
+            pins.messages = Some(result.map(|pinned| {
+                let mut kept = Vec::with_capacity(pinned.len());
+                for (place, message) in pinned.into_iter().enumerate() {
+                    if pins.unpinned.contains(&message.item) {
+                        // Pages and pictures still come after a pin's X took
+                        // it off.
+                        pins.removed.retain(|(_, known)| known.item != message.item);
+                        pins.removed.push((place, message));
+                    } else {
+                        kept.push(message);
+                    }
+                }
+                kept
             }));
+        }
+    }
+
+    /// Discord refused to unpin `item`: the pins on screen list it again,
+    /// where it was.
+    pub(super) fn unpin_refused(&mut self, room: &str, item: &str) {
+        if let Some(pins) = self.state.pins.as_mut().filter(|pins| pins.room == room) {
+            pins.put_back(item);
         }
     }
 

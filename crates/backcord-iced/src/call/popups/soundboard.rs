@@ -874,7 +874,14 @@ pub(crate) fn step_key(
             .iter()
             .map(|listed| listed.sounds.len())
             .collect();
-        step(&groups, from, way)
+        let to = step(&groups, from, way);
+        crate::app::focus::tell_lit(|| {
+            let mut sounds = shown.groups.iter().flat_map(|listed| &listed.sounds);
+            to.and_then(|at| sounds.nth(at))
+                .map(|sound| sound.name.clone())
+                .unwrap_or_default()
+        });
+        to
     };
     let typed = app.call.board_query.text();
     app.call.board_keyed = to.map(|place| (typed, place));

@@ -7,6 +7,8 @@
 //! always, but for frames, whose layers are stills. Apply asks before Discord
 //! is told; one of the shop's opens its page in Discord's shop to buy.
 
+use std::collections::HashSet;
+
 use backcord_core::chat::{Collectible, CollectibleKind, Presence, Wardrobe};
 use iced::{
     Alignment, Color, Element, Length, Point, Rectangle, Size,
@@ -93,13 +95,16 @@ fn items<'a>(
         return (Vec::new(), Vec::new(), 0);
     };
     let owned: Vec<&Collectible> = owned.iter().filter(|item| item.kind == kind).collect();
+    // The shop has hundreds, and every view asks: each looked for once, not
+    // compared with all that's owned.
+    let mine: HashSet<&str> = owned.iter().map(|item| item.sku.as_str()).collect();
     let query = query.trim().to_lowercase();
     let named =
         |item: &Collectible| query.is_empty() || item.name.to_lowercase().contains(query.as_str());
     let sold: Vec<&Collectible> = shop
         .iter()
         .filter(|item| item.kind == kind && named(item))
-        .filter(|item| !owned.iter().any(|mine| mine.sku == item.sku))
+        .filter(|item| !mine.contains(item.sku.as_str()))
         .collect();
     let total = sold.len();
     let owned = owned.into_iter().filter(|item| named(item)).collect();
@@ -494,8 +499,8 @@ pub(super) fn view<'a>(
     worn: Option<String>,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
-    // At most 30 frames a second, each replayed from the first pass's, as
-    // the Shop's.
+    // Every frame at its own pace, replayed from the first pass's, as the
+    // Shop's.
     let _thrifty = ctx.pictures.players.thrifty(crate::shop::FRAME_GAP);
     let plates = kind == CollectibleKind::Nameplate;
     let across = if plates {

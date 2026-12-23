@@ -205,7 +205,7 @@ follows the pointer, the rows it can't land among dim (all under a
 category, voice and text channels under each other), the green line
 (`drop_line_view`) marks where it would land, across the top of the row it's
 over when dragged up and the foot when dragged down, and the list scrolls
-8 px each 16 ms while the pointer is within 40 px of its ends. Let go over
+500 px a second, by the screen's own frames, while the pointer is within 40 px of its ends. Let go over
 a place it may land on, the core moves it there; a channel moved into a
 category whose permissions it could take asks first, "Sync permissions?",
 Sync Permissions or Keep Current Permissions, closing it leaving the
@@ -326,8 +326,10 @@ under the call's line, its top is square. The plate's width is the card's
 dragged wider takes a new cut. The row ends with
 the mic, headphones and Settings. The avatar and the name open the
 status's popover once Discord is linked. The mic and headphones mute and
-deafen in a call, greyed while it joins or leaves; out of
-one they set whether the next call starts unmuted or deafened. Each is joined
+deafen in a call, greyed while it leaves; out of
+one they set whether the next call starts unmuted or deafened, and while one
+connects how that one does (`Account::sets_join`): pressed then, a keybind
+or the overlay's too, it counts once the call is through. Each is joined
 to the caret that opens its input or output menu, each half lit on its own
 under the pointer, and a muted or deafened one's halves sit on a red wash
 with the glyphs red. With Themes' Flaming buttons on, the pairs and
@@ -437,9 +439,13 @@ underlined. Under a dialog that takes the keys none fires.
   [the timeline](timeline.md)).
 - F6 goes to the next of the window's parts and Shift+F6 to the one before:
   the servers, the channels or DMs, the messages, the composer, the members,
-  passing over those hidden (the servers in Focus View).
-  In a list Up and Down step, Enter does what a click does and Escape goes
-  back to the composer.
+  the window's own buttons, passing over those hidden (the servers in Focus
+  View). In a list Up and Down step, Home and End go to its ends, Enter does
+  what a click does, and the Menu key or Shift+F10 opens what a right click
+  does. Among the buttons (the header's, the account's, the call's, the title
+  bar's) Tab, Shift+Tab and the arrows go round. Escape goes back to the
+  composer, or, with something open over the window, closes only that and
+  gives the keys back to what opened it.
 - While their plug-ins are on: Ctrl+Shift+Delete deletes this account's
   newest message in the open channel (Quick Delete), and Alt+T turns the
   times written in the draft into timestamps (Send Timestamps); see

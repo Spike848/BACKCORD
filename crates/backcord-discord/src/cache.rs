@@ -549,21 +549,67 @@ pub fn drafts() -> std::collections::HashMap<String, String> {
         .unwrap_or_default()
 }
 
+/// [`drafts`], or none when there may be some that can't be read now, so
+/// what's missing isn't taken for sent or cleared.
+pub fn read_drafts() -> Option<std::collections::HashMap<String, String>> {
+    let file = drafts_file().filter(|_| keeps_files())?;
+    let read = read_sealed(&file, "the drafts");
+    if read.is_none() && unread(&mine(&file)) {
+        return None;
+    }
+    Some(read.unwrap_or_default())
+}
+
+/// How long changing the drafts waits for another BACKCORD that is.
+const DRAFTS_WAIT: Duration = Duration::from_secs(1);
+
+/// Changes the drafts kept for this login: read, changed and kept again
+/// with no other BACKCORD on this folder doing so in between, which would
+/// lose one's. Whether what's on disk is now these.
+pub fn change_drafts(change: impl FnOnce(&mut std::collections::HashMap<String, String>)) -> bool {
+    // Until this returns; without the lock, they're changed all the same.
+    let _held = hold_drafts();
+    let mut kept = drafts();
+    change(&mut kept);
+    keep_drafts(&kept)
+}
+
+/// Waits for the drafts to be this process's to change, until the file it
+/// returns is dropped.
+fn hold_drafts() -> Option<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let lock = open_in_folder(&options, &drafts_file()?.with_extension("lock")).ok()?;
+    let by = std::time::Instant::now() + DRAFTS_WAIT;
+    loop {
+        match lock.try_lock() {
+            Ok(()) => return Some(lock),
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < by => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
 /// Keeps each room's draft for this login, encrypted, as [`drafts`] reads
-/// them; none deletes the file.
-pub fn keep_drafts(drafts: &std::collections::HashMap<String, String>) {
+/// them; none deletes the file. Whether what's on disk is now these.
+pub fn keep_drafts(drafts: &std::collections::HashMap<String, String>) -> bool {
     let Some(file) = drafts_file() else {
-        return;
+        return false;
     };
     if drafts.is_empty() {
         // Only a login whose files are read: without its key nothing was
         // read, and "none" would delete what it kept.
-        let _ = delete_mine(&file);
-        return;
+        return delete_mine(&file).is_ok() && keeps_files();
     }
-    if let Err(error) = write_sealed(&file, drafts) {
+    let kept = write_sealed(&file, drafts);
+    if let Err(error) = &kept {
         tracing::warn!(%error, "could not keep the drafts");
     }
+    kept.is_ok() && keeps_files()
 }
 
 fn waiting_file() -> Option<PathBuf> {
@@ -3518,6 +3564,18 @@ mod tests {
         assert_eq!(drafts(), written);
         let sealed = std::fs::read(drafts_file().unwrap()).unwrap();
         assert!(!sealed.windows(6).any(|window| window == b"Secret"));
+        // Changed, the others stay, also after another BACKCORD held them.
+        let held = hold_drafts().expect("nobody has them");
+        let other = std::thread::spawn(|| {
+            change_drafts(|kept| {
+                kept.insert("discord:10:41".into(), "Later".into());
+            })
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(drafts(), written, "it waits");
+        drop(held);
+        assert!(other.join().unwrap());
+        assert_eq!(read_drafts().map(|kept| kept.len()), Some(2));
         keep_drafts(&std::collections::HashMap::new());
         assert!(!drafts_file().unwrap().exists());
 

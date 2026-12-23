@@ -20,7 +20,11 @@ its cached messages are, written a second after typing rests, at most five
 after it began (or as BACKCORD closes, Windows signs out or the account
 changes, for what was typed last) and
 cleared once the message is sent (the quick switcher reads them all
-the first time it opens, for its Drafts); its outline lightens while
+the first time it opens, for its Drafts). Two BACKCORDs on one folder and
+login each write only the drafts they changed, one at a time
+(`cache::change_drafts`), and one takes in what the other changed or sent
+as its window comes in front or the room opens, unless the draft was
+changed here too. The field's outline lightens while
 it has the keys. Enter sends, Shift+Enter breaks the line, Up in an
 empty composer edits the last message of one's own, Ctrl+E opens the
 emoji picker, Ctrl+G the GIFs, Ctrl+Shift+V pastes the clipboard's text
@@ -335,7 +339,8 @@ the tab lets go of them all the same way (the window going, with
 
 Who else is typing shows just above the composer (`typing.rs`): three
 dots under the avatars that rise in turn, drawn in their own widget at
-twenty frames a second while they show, and "Sam is typing..." where the
+each of the screen's frames while they show (`video::next_frame`, on the
+clock all such loops share, `video::loop_time`), and "Sam is typing..." where the
 messages' text starts, breathing between half and full
 brightness under a veil of the chat's ground, drawn the same way. While
 moving pictures don't play (`pictures::plays`) the dots stand level, the
@@ -393,8 +398,8 @@ Hunspell's dictionaries are read with `spellbook`: `en_US` and `it_IT`
 `.aff` and `.dic` in the data folder's `dictionaries` folder, or the
 system's (`/usr/share/hunspell`, `myspell`, under `XDG_DATA_DIRS`). A
 language with neither marks nothing, and the submenu says "No dictionary on
-this device". The speller is made as the window opens or the choice
-changes, and let go of when spellcheck is off.
+this device". The speller is made a moment after the window opens, so the
+first frame doesn't wait for it, or as the choice changes, and let go of when spellcheck is off.
 
 ### What a channel turns off
 

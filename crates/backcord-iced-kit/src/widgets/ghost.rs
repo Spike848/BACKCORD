@@ -27,8 +27,8 @@ use iced::{
 
 use super::{
     At, Hooks, Inner, Renderer, Stateless, Wrap,
-    come::{about, along, arrivals, redraw},
-    motion::{Kind, pivot},
+    come::{about, along, arrivals},
+    motion::{Kind, draw_time, next_frame, pivot, redraw},
 };
 use crate::renderer::{self, Recording, faded};
 
@@ -212,8 +212,8 @@ impl Leaves {
                     };
                     (slot.how, turn)
                 }
-                Some(_) => (Leave::Fade, Turn::new(Instant::now())),
-                None => (self.how, Turn::new(Instant::now())),
+                Some(_) => (Leave::Fade, Turn::new(draw_time())),
+                None => (self.how, Turn::new(draw_time())),
             };
             place.insert(
                 self.which,
@@ -430,7 +430,7 @@ impl<M> Hooks<M> for Host {
             TIPS.set(None);
         }
         if sweep(now) || next || popping {
-            shell.request_redraw();
+            next_frame(shell, event);
         }
     }
 
@@ -446,7 +446,7 @@ impl<M> Hooks<M> for Host {
         if self.bare {
             return;
         }
-        let now = Instant::now();
+        let now = draw_time();
         GOING.with_borrow(|going| {
             for gone in going {
                 // Over all the content's own layers.
@@ -511,7 +511,7 @@ impl<M> Hooks<M> for Swap {
         let mut turn = state.turn.get();
         if let Some(now) = redraw(event) {
             if state.take(self.key, now) {
-                shell.request_redraw();
+                next_frame(shell, event);
             }
             // None for another in its place: its first frame is taken.
             turn = state.turn.get();
@@ -535,7 +535,7 @@ impl<M> Hooks<M> for Swap {
         child: &mut dyn FnMut(&mut Renderer),
     ) {
         if let Some((before, since)) = &state.before {
-            renderer::replay(before, renderer, left(*since, Instant::now()));
+            renderer::replay(before, renderer, left(*since, draw_time()));
         }
         if !arrivals() {
             state.last.replace(None);
@@ -550,7 +550,7 @@ impl<M> Hooks<M> for Swap {
         }
         let last = renderer::record(false, || child(renderer));
         state.last.replace(Some(last));
-        let turn = turn.unwrap_or_else(|| Turn::new(Instant::now()));
+        let turn = turn.unwrap_or_else(|| Turn::new(draw_time()));
         state.turn.set(Some(Turn { due: false, ..turn }));
     }
 }
@@ -659,7 +659,7 @@ impl<M> Hooks<M> for Tip {
         at: At,
         child: &mut dyn FnMut(&mut Renderer),
     ) {
-        let t = state.open(FRAME.get(), NEXT.get(), Instant::now());
+        let t = state.open(FRAME.get(), NEXT.get(), draw_time());
         if t >= 1.0 {
             child(renderer);
             return;

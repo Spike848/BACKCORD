@@ -121,6 +121,29 @@ fn a_message_held_for_a_slowmode_goes_with_when_it_may() {
 }
 
 #[test]
+fn a_draft_changed_in_another_window_follows_unless_changed_here_too() {
+    let mut app = connected();
+    let elsewhere = |app: &mut Application, was: &str, body: &str| {
+        app.apply(Event::DraftElsewhere {
+            room: "dm".into(),
+            was: was.into(),
+            body: body.into(),
+        });
+    };
+    app.apply(Event::Draft {
+        room: "dm".into(),
+        body: "Hi".into(),
+    });
+    elsewhere(&mut app, "Hi", "Hi there");
+    assert_eq!(app.state.draft(), "Hi there");
+    app.dispatch(Action::SetDraft("Typed here".into()));
+    elsewhere(&mut app, "Hi there", "");
+    assert_eq!(app.state.draft(), "Typed here");
+    elsewhere(&mut app, "Typed here", "");
+    assert_eq!(app.state.draft(), "", "sent there");
+}
+
+#[test]
 fn replies_and_saved_drafts_share_one_composer() {
     let mut app = connected();
     app.apply(Event::Timeline {

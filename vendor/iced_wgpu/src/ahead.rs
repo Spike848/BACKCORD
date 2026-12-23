@@ -11,6 +11,9 @@ use std::time::{Duration, Instant};
 pub(crate) struct Ready {
     pub(crate) instance: wgpu::Instance,
     pub(crate) adapters: Vec<wgpu::Adapter>,
+    /// The device and pipelines of the adapter the window most likely draws
+    /// with, when [`start_ahead`] made them.
+    pub(crate) made: Option<crate::window::compositor::Made>,
 }
 
 /// What a window about to open takes.
@@ -32,15 +35,21 @@ fn wanted() -> bool {
     cfg!(windows) && wgpu::Backends::from_env().is_none()
 }
 
-/// Looks for the adapters on a thread, for the window about to open. Only
-/// for a start that opens one: what's found is held until it does.
+/// Looks for the adapters on a thread, for the window about to open, then
+/// makes the device and compiles the pipelines there too: together most of
+/// what the window waited for once it was made. Only for a start that opens
+/// one: what's found is held until it does.
 pub fn start_ahead() {
     if !wanted() || !crate::enabled::enabled() {
         return;
     }
     let looking = std::thread::Builder::new()
         .name("backcord-gpu-start".to_owned())
-        .spawn(look);
+        .spawn(|| {
+            let mut ready = look();
+            ready.made = crate::window::compositor::make(&ready.adapters);
+            ready
+        });
     *AHEAD.lock().unwrap_or_else(PoisonError::into_inner) =
         looking.ok().map(Ahead::Looking);
 }
@@ -92,7 +101,11 @@ fn look() -> Ready {
             wgpu::Backends::DX12,
         ));
     let adapters = instance.enumerate_adapters(wgpu::Backends::DX12);
-    Ready { instance, adapters }
+    Ready {
+        instance,
+        adapters,
+        made: None,
+    }
 }
 
 /// What [`start_ahead`] or [`wait_for_card`] found, waiting for it if it
@@ -108,8 +121,17 @@ pub(crate) fn take() -> Option<Ready> {
         Some(Ahead::Looking(looking)) => looking.join().ok(),
         Some(Ahead::Found(ready)) => Some(ready),
         None => None,
-    }
-    .unwrap_or_else(look);
+    };
+    // Lost before a window drew with it: let go first, as Direct3D 12 makes
+    // no other device on that card while it's held.
+    let lost = ready.as_ref().is_some_and(|ready| ready.made.is_some())
+        && crate::errors::device_lost();
+    let ready = if lost {
+        drop(ready);
+        look()
+    } else {
+        ready.unwrap_or_else(look)
+    };
     has_card(&ready).then_some(ready)
 }
 

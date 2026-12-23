@@ -40,9 +40,6 @@ const ELLIPSIS: &str = "…";
 /// back.
 const FLOW: Duration = Duration::from_secs(3);
 
-/// The time between a flowing gradient's frames.
-const FLOW_FRAME: Duration = Duration::from_millis(33);
-
 /// A line of text that ends in "…" where it doesn't fit.
 pub struct Elide<'a> {
     content: Cow<'a, str>,
@@ -574,10 +571,13 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
             state.phase = 0.0;
             return;
         }
-        let began = *state.began.get_or_insert(*now);
+        // With every frame of the screen, so the colours run evenly; the
+        // letters keep their shape, only their inks change.
+        let now = crate::widgets::motion::frame_time(*now);
+        let began = *state.began.get_or_insert(now);
         let run = now.saturating_duration_since(began).as_secs_f32() / FLOW.as_secs_f32();
         state.phase = run.fract();
-        shell.request_redraw_at(*now + crate::widgets::paced(FLOW_FRAME));
+        crate::widgets::each_frame(shell, event);
     }
 
     fn draw(

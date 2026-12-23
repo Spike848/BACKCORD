@@ -59,6 +59,16 @@ pub struct Pointed {
     pub wishlist: crate::profile::wishlist::Shelf,
 }
 
+/// How long the backend's events are taken in at a time while something in
+/// the window moves: a frame at 240 Hz lasts about 4 ms.
+const EVENTS_PART: Duration = Duration::from_millis(2);
+
+/// And while nothing does, as in a start's flood.
+const EVENTS_STILL: Duration = Duration::from_millis(50);
+
+/// The wait before the rest are, for the frame between.
+const EVENTS_GAP: Duration = Duration::from_millis(1);
+
 /// Nothing has this id: focusing it takes the keys from every field, as a
 /// menu or the modal does while it's open.
 pub const NOBODY: &str = "nobody";
@@ -344,6 +354,10 @@ pub struct App {
     /// Its account was left (switched, signed out): what it still says of
     /// it isn't taken in (`App::take_in`).
     pub backend_left: bool,
+    /// The backend's events not taken in yet, each with which backend it's
+    /// from, and whether [`Message::MoreEvents`] is on its way for them.
+    pub events_left: std::collections::VecDeque<(u64, backcord_core::chat::Event)>,
+    events_due: bool,
     pub linking: Option<iced::task::Handle>,
     /// The QR code's linking's listener, beside the form's.
     pub linking_qr: Option<iced::task::Handle>,
@@ -544,6 +558,8 @@ impl App {
         );
         // The platform Emulate Platforms says, before Discord connects.
         crate::settings::emulate_platform(&layout.prefs);
+        // The restored account, being read meanwhile, may connect.
+        backcord_core::backcord_discord::net::release();
         // Custom Icons' pictures, before anything is drawn.
         crate::icon_skins::apply_pack(&layout.prefs);
         crate::icon_skins::apply(client.root(), &layout.prefs.custom_icons);
@@ -696,14 +712,14 @@ impl App {
             backend_events: None,
             backend_generation: 0,
             backend_left: false,
+            events_left: Default::default(),
+            events_due: false,
             linking: None,
             linking_qr: None,
             username_check: None,
             mfa: mfa::Mfa::default(),
         };
         app.take_look();
-        let root = app.client.root().to_owned();
-        app.composer.spelling.follow(&app.layout.prefs, &root);
         crate::window_bar::fit_window(&mut app);
         let _ = app.follow_popups();
         let talk = crate::keybinds::watch_keybinds(&mut app);
@@ -717,7 +733,7 @@ impl App {
         }
         let frames = Task::batch([
             video::follow(app.video.clone(), Message::Frames),
-            Task::run(fitted, Message::Fitted),
+            Task::run(message::fitted(fitted), Message::Fitted),
         ]);
         crate::colour_theme::start(&mut app);
         let sync = app.sync();
@@ -740,6 +756,13 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let (name, start) = (crate::perf::name(&message), std::time::Instant::now());
+        let task = self.take_message(message);
+        crate::perf::handled(name, start.elapsed());
+        task
+    }
+
+    fn take_message(&mut self, message: Message) -> Task<Message> {
         // What's on top, only while the backstop's log is read.
         let top = tracing::enabled!(tracing::Level::DEBUG).then(|| self.layers().next());
         self.focus_asked = false;
@@ -781,19 +804,50 @@ impl App {
     /// account's (its email, how it pays, its people): the next one's
     /// window never shows them.
     pub(crate) fn take_in(&mut self, generation: u64, events: Vec<backcord_core::chat::Event>) {
-        use backcord_core::chat::Event;
-        if generation != self.backend_generation {
-            return;
+        self.events_left
+            .extend(events.into_iter().map(|event| (generation, event)));
+        self.take_left(|| false);
+    }
+
+    /// Takes in the events waiting for a small part of a frame while
+    /// something moves, and shows them; the rest a frame later.
+    fn take_part(&mut self) -> Task<Message> {
+        let part = if self.window_shows() && crate::perf::moving() {
+            EVENTS_PART
+        } else {
+            EVENTS_STILL
+        };
+        let started = std::time::Instant::now();
+        self.take_left(|| started.elapsed() >= part);
+        let follow = self.follow_stream();
+        let mut tasks = vec![self.sync(), follow];
+        if !self.events_left.is_empty() && !self.events_due {
+            self.events_due = true;
+            tasks.push(after(EVENTS_GAP, Message::MoreEvents));
         }
-        let coming = events
+        Task::batch(tasks)
+    }
+
+    /// Takes in the events waiting, in the order they came, until `spent`,
+    /// asked after each, says to stop.
+    pub(crate) fn take_left(&mut self, mut spent: impl FnMut() -> bool) {
+        use backcord_core::chat::Event;
+        let current = self.backend_generation;
+        let coming = self
+            .events_left
             .iter()
-            .filter(|event| matches!(event, Event::Picture { .. }))
+            .filter(|(generation, event)| {
+                *generation == current && matches!(event, Event::Picture { .. })
+            })
             .count();
         if coming > 0 && self.client.app.pictures_crowded(coming) {
             let shown = self.pictures_shown(false);
             self.client.app.window_shows(shown);
         }
-        for event in events {
+        while let Some((generation, event)) = self.events_left.pop_front() {
+            if generation != current {
+                continue;
+            }
             // Why it ended, and the logins this device keeps, are nobody's.
             let nobodys = matches!(
                 event,
@@ -820,6 +874,9 @@ impl App {
                     notifier.clear();
                 }
             }
+            if spent() {
+                break;
+            }
         }
     }
 
@@ -833,15 +890,21 @@ impl App {
         match message {
             Message::Events(generation, batch) => {
                 let events = std::mem::take(&mut *batch.lock().expect("event batch"));
-                self.take_in(generation, events);
-                let follow = self.follow_stream();
-                Task::batch([self.sync(), follow])
+                self.events_left
+                    .extend(events.into_iter().map(|event| (generation, event)));
+                self.take_part()
+            }
+            Message::MoreEvents => {
+                self.events_due = false;
+                self.take_part()
             }
             Message::Stopped(generation) => {
                 // The end of a backend another has replaced since.
                 if generation != self.backend_generation {
                     return Task::none();
                 }
+                // What it said last, if a batch left some.
+                self.take_in(generation, Vec::new());
                 self.client.stopped();
                 self.backend_events = None;
                 self.sync()
@@ -981,6 +1044,11 @@ impl App {
             }
             Message::FontsLoaded => Task::none(),
             Message::Nothing => Task::none(),
+            // The window's next frame, which follows, presses there.
+            Message::MenuKey(at) => {
+                backcord_iced_kit::widgets::press::ask_menu(at);
+                Task::none()
+            }
             Message::Bell => {
                 // Under the bell, 6 px down.
                 let at = crate::header_popovers::header_button(self)
@@ -994,8 +1062,11 @@ impl App {
                 self.reporting = false;
                 self.report()
             }
-            Message::Fitted(fitted) => {
-                self.win.pictures.fitter.borrow_mut().made(fitted);
+            Message::Fitted(copies) => {
+                let mut fitter = self.win.pictures.fitter.borrow_mut();
+                for fitted in copies {
+                    fitter.made(fitted);
+                }
                 Task::none()
             }
             Message::Poll(event) => crate::polls::update(self, event),

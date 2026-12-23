@@ -243,7 +243,7 @@ impl<M> Hooks<M> for Filling {
         child: &mut Inner<'_, '_, M>,
     ) {
         if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
-            && self.take(state, *now)
+            && self.take(state, motion::frame_time(*now))
         {
             shell.request_redraw();
         }
@@ -274,7 +274,7 @@ impl<M> Hooks<M> for Filling {
         let height = bounds.height - 2.0;
         let width = filled(
             bounds.width - 2.0,
-            self.shown(state, Instant::now()),
+            self.shown(state, motion::draw_time()),
             height,
         );
         if width > 0.0 {

@@ -1794,3 +1794,19 @@ fn an_update_ready_during_a_call_waits_for_its_end() {
     let _ = app.settle();
     assert!(!app.update_waits, "it goes on");
 }
+
+/// Minimized, BACKCORD keeps its full speed while its overlay shows.
+#[test]
+fn the_overlay_keeps_the_full_speed_while_minimized() {
+    let (mut app, _folder) = preview();
+    app.shell.window = Some(window::Id::unique());
+    app.shell.minimized = true;
+    app.follow_shown();
+    assert!(!app.shell.told_shown);
+    app.overlay.id = Some(window::Id::unique());
+    app.follow_shown();
+    assert!(app.shell.told_shown);
+    app.overlay.hidden = true;
+    app.follow_shown();
+    assert!(!app.shell.told_shown);
+}

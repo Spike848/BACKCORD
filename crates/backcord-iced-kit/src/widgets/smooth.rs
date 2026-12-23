@@ -21,7 +21,7 @@ use std::{
 };
 
 use iced::{
-    Border, Element, Length, Rectangle, Size, Vector,
+    Border, Element, Length, Point, Rectangle, Size, Vector,
     advanced::{
         Shell, layout, mouse, renderer,
         widget::{Id, Operation, operation},
@@ -32,7 +32,10 @@ use iced::{
 
 use crate::frames;
 
-use super::{At, Hooks, Inner, Wrap};
+use super::{
+    At, Hooks, Inner, Wrap,
+    motion::{frame_time, moment, next_frame},
+};
 
 mod bar;
 pub mod flick;
@@ -44,6 +47,10 @@ thread_local! {
     /// Set by a `Claim` as a wheel event goes through what a scrollable
     /// holds untaken, for the `Smooth` round the scrollable to take.
     static CLAIMED: Cell<bool> = const { Cell::new(false) };
+    /// Set by a `Smooth` as it draws its scrollable, for the `Claim` in
+    /// it: the corner of the part shown, and what iced's rounding took off
+    /// where the list is ([`SmoothState::part`]).
+    static DRAWN: Cell<Option<(Point, Vector)>> = const { Cell::new(None) };
 }
 
 /// The window's pixels to each of the view's, for a touchpad's moves:
@@ -60,6 +67,21 @@ pub fn set_pixel_scale(scale: f32) {
 
 fn pixel_scale() -> f32 {
     f32::from_bits(PIXEL_SCALE.load())
+}
+
+/// How far what a list holds is drawn from where iced's scrollable puts it,
+/// `moved` whole pixels of the view along, for the list to be on a whole
+/// pixel of the window: the one nearest to where it is, `part` further.
+///
+/// iced rounds a list's place to the view's pixels. At 125% or 150% those
+/// aren't the window's: each step was a part of a pixel more or less than
+/// the last, each row rounded it its own way, and every text was prepared
+/// again.
+fn onto_pixels(moved: f32, part: f32, scale: f32) -> f32 {
+    if (scale - 1.0).abs() < 0.001 {
+        return 0.0;
+    }
+    moved - ((moved + part) * scale).round() / scale
 }
 
 /// A list that scrolls: iced's scrollable, whose wheel moves it over a
@@ -209,6 +231,8 @@ pub struct SmoothState {
     phases: Phases,
     shift: bool,
     bar: bar::BarState,
+    /// How far past the whole pixel iced put it on the list is.
+    part: Vector,
 }
 
 /// What the touchpad does, told from its events: iced hands on a wheel's
@@ -255,31 +279,59 @@ fn view_delta(delta: mouse::ScrollDelta, shift: bool) -> Vector {
 
 impl Smooth {
     /// Runs `step` with the scrollable's room and moves it as far as
-    /// `step` says.
+    /// `step` says; `part` is then what iced rounds off its new place.
     fn drive<M>(
         &self,
+        part: &mut Vector,
         child: &mut Inner<'_, '_, M>,
         step: &mut (dyn FnMut(Rooms) -> Vector + Send),
     ) {
+        let from = *part;
+        let mut place = None;
         child.operate(&mut Drive {
             smooth: self,
-            step,
+            step: &mut |rooms| {
+                let by = step(rooms);
+                if by != Vector::ZERO {
+                    let to = |room: Room, from: f32, by: f32| {
+                        (room.offset + from + by).clamp(0.0, room.max.max(0.0))
+                    };
+                    place = Some(Vector::new(
+                        to(rooms.x, from.x, by.x),
+                        to(rooms.y, from.y, by.y),
+                    ));
+                }
+                by
+            },
             done: false,
         });
+        if let Some(place) = place {
+            let rooms = self.rooms(child);
+            // More than rounding: it isn't where it was thought to be.
+            let left = |place: f32, offset: f32| {
+                let left = place - offset;
+                if left.abs() < 0.51 { left } else { 0.0 }
+            };
+            *part = Vector::new(left(place.x, rooms.x.offset), left(place.y, rooms.y.offset));
+        }
     }
 
     fn rooms<M>(&self, child: &mut Inner<'_, '_, M>) -> Rooms {
         let mut rooms = Rooms::default();
-        self.drive(child, &mut |found| {
-            rooms = found;
-            Vector::ZERO
+        child.operate(&mut Drive {
+            smooth: self,
+            step: &mut |found| {
+                rooms = found;
+                Vector::ZERO
+            },
+            done: false,
         });
         rooms
     }
 
-    fn move_by<M>(&self, child: &mut Inner<'_, '_, M>, by: Vector) {
+    fn move_by<M>(&self, part: &mut Vector, child: &mut Inner<'_, '_, M>, by: Vector) {
         if by != Vector::ZERO {
-            self.drive(child, &mut |_| by);
+            self.drive(part, child, &mut |_| by);
         }
     }
 
@@ -303,7 +355,7 @@ impl Smooth {
             child.update(shell);
             return;
         }
-        let now = Instant::now();
+        let now = moment();
         let delta = view_delta(delta, state.shift);
         let rooms = self.rooms(child);
         let take = if state.flick.intercepts(now, phase, delta, pointer, rooms) {
@@ -330,7 +382,7 @@ impl Smooth {
             }
             if outcome.moved != Vector::ZERO {
                 // Drawn, and said, on the next frame.
-                self.move_by(child, outcome.moved);
+                self.move_by(&mut state.part, child, outcome.moved);
                 shell.request_redraw();
             }
             if outcome.taken {
@@ -377,7 +429,7 @@ impl Smooth {
                 {
                     state.flick.stop();
                     let by = state.bar.press(track, pointer);
-                    self.move_by(child, by);
+                    self.move_by(&mut state.part, child, by);
                     shell.capture_event();
                     shell.request_redraw();
                     taken = true;
@@ -392,7 +444,7 @@ impl Smooth {
                 let by = at.cursor.land().position().map_or(Vector::ZERO, |pointer| {
                     state.bar.drag(pointer, &tracks(rooms))
                 });
-                self.move_by(child, by);
+                self.move_by(&mut state.part, child, by);
                 shell.capture_event();
                 shell.request_redraw();
                 taken = true;
@@ -404,10 +456,7 @@ impl Smooth {
         let over = pointer
             .and_then(|pointer| state.bar.under(pointer, &tracks(state.bar.rooms)))
             .is_some();
-        if state
-            .bar
-            .point(over || state.bar.held.is_some(), Instant::now())
-        {
+        if state.bar.point(over || state.bar.held.is_some(), moment()) {
             shell.request_redraw();
         }
         if over && !taken {
@@ -456,26 +505,27 @@ impl<M> Hooks<M> for Smooth {
                     return;
                 }
             }
-            iced::Event::Window(window::Event::RedrawRequested(now)) => {
+            iced::Event::Window(window::Event::RedrawRequested(at)) => {
+                let now = frame_time(*at);
                 if state.flick.moving() {
                     let flick = &mut state.flick;
                     let trace = frames::on();
-                    self.drive(child, &mut |rooms| {
-                        let by = flick.frame(*now, rooms);
+                    self.drive(&mut state.part, child, &mut |rooms| {
+                        let by = flick.frame(now, rooms);
                         if trace {
-                            trace_step(*now, rooms, by);
+                            trace_step(*at, rooms, by);
                         }
                         by
                     });
                     if state.flick.moving() {
-                        shell.request_redraw();
+                        next_frame(shell, event);
                     }
                 }
                 if self.bar.is_some() {
                     // Where the frame about to be drawn has the list.
                     state.bar.rooms = self.rooms(child);
-                    if state.bar.frame(*now) {
-                        shell.request_redraw();
+                    if state.bar.frame(now) {
+                        next_frame(shell, event);
                     }
                 }
             }
@@ -515,7 +565,13 @@ impl<M> Hooks<M> for Smooth {
         child: &mut dyn FnMut(&mut super::Renderer),
     ) {
         use iced::advanced::Renderer as _;
+        DRAWN.set(
+            at.bounds
+                .intersection(&at.viewport)
+                .map(|shown| (shown.position(), state.part)),
+        );
         child(renderer);
+        DRAWN.set(None);
         let Some(scroller) = self.bar else {
             return;
         };
@@ -559,6 +615,7 @@ impl<M> Hooks<M> for Smooth {
         });
         if put {
             state.flick.stop();
+            state.part = Vector::ZERO;
         }
     }
 }
@@ -757,6 +814,21 @@ pub struct ClaimState {
 impl<M> Hooks<M> for Claim {
     type State = ClaimState;
 
+    /// Onto the window's pixels ([`onto_pixels`]); a list inside this one
+    /// has its own.
+    fn nudge(&self, at: At) -> Vector {
+        let Some((shown, part)) = DRAWN.take() else {
+            return Vector::ZERO;
+        };
+        let scale = pixel_scale();
+        // iced moved the part shown by whole pixels of the view.
+        let along = |now: f32, was: f32, part: f32| onto_pixels((now - was).round(), part, scale);
+        Vector::new(
+            along(at.viewport.x, shown.x, part.x),
+            along(at.viewport.y, shown.y, part.y),
+        )
+    }
+
     fn update(
         &mut self,
         state: &mut ClaimState,
@@ -814,7 +886,7 @@ mod tests {
     use std::time::Duration;
 
     use iced::{
-        Event, Point, Settings, Size,
+        Event, Settings, Size,
         widget::{Space, column},
     };
     use iced_test::Simulator;
@@ -859,6 +931,29 @@ mod tests {
         assert!(seen.windows(2).all(|pair| pair[1] > pair[0]), "{seen:?}");
         let last = *seen.last().expect("moved");
         assert!((last - flick::WHEEL_NOTCH).abs() < 0.01, "{seen:?}");
+    }
+
+    /// At 125% and 150% a list is drawn on whole pixels of the window, the
+    /// nearest to where it is, however iced rounded its place: no step of an
+    /// even scroll is more than a pixel off the others.
+    #[test]
+    fn a_list_is_drawn_on_the_windows_own_pixels() {
+        for scale in [1.25_f32, 1.5, 1.75, 2.0] {
+            let mut last = None;
+            for step in 0..500_u16 {
+                let place = f32::from(step) * 2.3;
+                let moved = place.round();
+                let drawn = (moved - onto_pixels(moved, place - moved, scale)) * scale;
+                assert!((drawn - drawn.round()).abs() < 0.001, "{drawn} at {scale}");
+                assert!((drawn - place * scale).abs() <= 0.501, "{drawn} at {scale}");
+                if let Some(last) = last.replace(drawn) {
+                    let by: f32 = drawn - last;
+                    assert!((by - 2.3 * scale).abs() <= 1.001, "{by} at {scale}");
+                }
+            }
+        }
+        // At 100% iced's own rounding does.
+        assert_eq!(onto_pixels(12.0, 0.4, 1.0), 0.0);
     }
 
     #[test]

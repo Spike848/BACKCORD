@@ -148,6 +148,12 @@ impl<T: Clone> Converted<T> {
         image
     }
 
+    /// The image of `picture`, if it was made.
+    pub fn held(&self, picture: &Arc<Picture>) -> Option<T> {
+        let key = Arc::as_ptr(picture) as usize;
+        self.held.get(&key).map(|(_, image)| image.clone())
+    }
+
     /// Drops images whose picture nobody holds but `self_owners` images:
     /// an image over the picture's own bytes ([`shared`]) is one owner.
     pub fn prune(&mut self, self_owners: usize) {
@@ -194,6 +200,9 @@ pub struct Pictures {
     /// `halos` were made at: another drops them all, so a zoom step or a
     /// move to another display doesn't keep each size's copies besides.
     made_at: std::cell::Cell<f32>,
+    /// The pixels the view being built may still copy to other sizes
+    /// itself ([`VIEW_FIT_PIXELS`]); none between views.
+    copying: std::cell::Cell<Option<u64>>,
 }
 
 impl Pictures {
@@ -209,6 +218,7 @@ impl Pictures {
             grounds: Default::default(),
             halos: Default::default(),
             made_at: std::cell::Cell::new(0.0),
+            copying: std::cell::Cell::new(None),
         }
     }
 
@@ -227,6 +237,7 @@ impl Pictures {
     pub fn view(&self) -> Viewing<'_> {
         self.players.begin();
         self.fitter.borrow_mut().begin();
+        self.copying.set(Some(VIEW_FIT_PIXELS));
         Viewing(self)
     }
 
@@ -290,6 +301,7 @@ pub struct Viewing<'a>(&'a Pictures);
 impl Drop for Viewing<'_> {
     fn drop(&mut self) {
         let pictures = self.0;
+        pictures.copying.set(None);
         pictures.fitter.borrow_mut().end();
         pictures.players.end();
     }
@@ -297,15 +309,17 @@ impl Drop for Viewing<'_> {
 
 pub(crate) mod budget;
 mod decoding;
-pub(crate) use decoding::spent as decode_spent;
+mod tape;
 use decoding::{Decoding, Ready};
+pub(crate) use decoding::{spent as decode_spent, threads as decode_threads};
 
 /// Plays a moving picture at its own delays, each frame in the renderer's
 /// byte order and fitted to the size it's drawn at. The frames are decoded a
 /// few ahead by the threads every player shares ([`decoding`]), so a redraw
-/// never waits on decoding one or on reading its file. Nothing is kept but
-/// the frame showing and those few, unless a whole pass is small: that's
-/// kept, and played again without decoding ([`Reel`]).
+/// never waits on decoding one or on reading its file. A small whole pass is
+/// kept as it's drawn, and played again without decoding ([`Reel`]); a
+/// larger one that loops, by those threads, as what changes from frame to
+/// frame ([`tape`]); of any other, the frame showing and those few alone.
 pub struct Player {
     picture: Arc<Picture>,
     frames: Frames,
@@ -338,6 +352,9 @@ pub struct Player {
     /// take that pass again.
     every: usize,
     asked: usize,
+    /// The frames its first pass leaves behind: another player of the
+    /// picture showed them ([`Self::resumed`]).
+    skip: usize,
 }
 
 /// A whole pass of a moving picture's frames as drawn, each with its delay
@@ -352,7 +369,7 @@ enum Reel {
     /// The first pass's, as they come.
     Recording(Vec<(Handle, u32)>, Room),
     /// A whole pass, which it plays from; no room of its own for one that
-    /// was kept after another player ([`Player::reeled`]).
+    /// was given to play from.
     Done(ReelFrames, Option<Room>),
 }
 
@@ -366,7 +383,7 @@ const SMALL_REEL_BYTES: usize = 1024 * 1024;
 /// none: a Shop's page of previews.
 const THRIFTY_ROOM: usize = 48 * 1024 * 1024;
 /// The same for any other player.
-pub const SMALL_ROOM: usize = 16 * 1024 * 1024;
+const SMALL_ROOM: usize = 16 * 1024 * 1024;
 /// The longest a frame shows for others left out, in milliseconds: one
 /// picture slower than that shows every frame.
 const SLOWEST: u64 = 200;
@@ -463,6 +480,7 @@ impl Player {
             cover,
             every: 1,
             asked: 1,
+            skip: 0,
         };
         player.record(SMALL_REEL_BYTES, SMALL_ROOM);
         Some(player)
@@ -472,6 +490,10 @@ impl Player {
     /// and all reels then no more than `room`.
     fn record(&mut self, most: usize, room: usize) {
         if !matches!(self.reel, Reel::Off) || !matches!(self.frames, Frames::Waiting { .. }) {
+            return;
+        }
+        // Its first pass isn't whole.
+        if self.skip > 0 {
             return;
         }
         let frames = self
@@ -489,8 +511,48 @@ impl Player {
         }
     }
 
+    /// Goes on from `place`, where another player of the picture was
+    /// ([`Self::place`]), rather than from its first frame.
+    pub fn resumed(mut self, (index, played): (usize, u32)) -> Self {
+        if index > 0 && matches!(self.frames, Frames::Waiting { .. }) {
+            self.reel = Reel::Off;
+            self.index = index;
+            self.skip = index;
+            self.played = played;
+        }
+        self
+    }
+
+    /// The frame that comes next, by its place in the picture, and the
+    /// passes it played: none for one that showed nothing yet, or finished.
+    pub fn place(&self) -> Option<(usize, u32)> {
+        self.due().filter(|_| self.begun)?;
+        let index = match self.reel {
+            Reel::Done(..) => self.index.saturating_mul(self.every),
+            _ => self.index,
+        };
+        let frames = self.picture.animation.as_ref()?.delays.len();
+        Some((if index < frames { index } else { 0 }, self.played))
+    }
+
+    /// The bytes it holds, its picture's among them.
+    pub fn bytes(&self) -> usize {
+        let frame = self.size.0 as usize * self.size.1 as usize * 4;
+        let reel = match &self.reel {
+            Reel::Off => 0,
+            Reel::Recording(frames, _) => frames.len() * frame,
+            Reel::Done(reel, _) => reel.len() * frame,
+        };
+        let ahead = match &self.frames {
+            Frames::Ahead(decoding) => decoding.bytes(),
+            Frames::Waiting { .. } | Frames::Reeled => 0,
+        };
+        self.picture.rgba.len() + reel + ahead
+    }
+
     /// Playing `picture` from a reel of its frames already drawn at `to`:
     /// nothing is decoded.
+    #[cfg(test)]
     pub fn reeled(picture: &Arc<Picture>, to: (u32, u32), reel: ReelFrames) -> Option<Self> {
         picture.animation.as_ref()?;
         (!reel.is_empty()).then(|| Self {
@@ -509,6 +571,7 @@ impl Player {
             cover: false,
             every: 1,
             asked: 1,
+            skip: 0,
         })
     }
 
@@ -516,23 +579,6 @@ impl Player {
     /// ([`budget`]).
     pub fn small(&self) -> bool {
         self.size.0.max(self.size.1) <= budget::SMALL
-    }
-
-    /// The bytes a whole pass of its frames takes as drawn, for the budget:
-    /// none for a large picture, or one too long to keep however few of its
-    /// frames show.
-    pub fn small_pass(&self) -> usize {
-        let frames = self
-            .picture
-            .animation
-            .as_ref()
-            .map_or(0, |animation| animation.delays.len());
-        let bytes = (self.size.0 as usize * self.size.1 as usize * 4).saturating_mul(frames);
-        if self.small() && bytes / budget::MOST <= SMALL_REEL_BYTES {
-            bytes
-        } else {
-            0
-        }
     }
 
     /// Shows one frame in `every`, for as long as those left out would have:
@@ -636,6 +682,7 @@ impl Player {
     }
 
     /// Its whole pass of frames, once it has played one through.
+    #[cfg(test)]
     pub fn reel(&self) -> Option<ReelFrames> {
         match &self.reel {
             Reel::Done(reel, _) => Some(reel.clone()),
@@ -781,11 +828,6 @@ impl Player {
         self.size
     }
 
-    /// The picture it plays.
-    pub fn picture(&self) -> &Arc<Picture> {
-        &self.picture
-    }
-
     /// Starts decoding, if it hasn't; whether it can.
     fn start(&mut self) -> bool {
         if let Frames::Waiting { cover } = self.frames {
@@ -796,7 +838,7 @@ impl Player {
                 .is_some_and(|animation| animation.plays == 1);
             // A pass to keep, or the only one, is all it decodes.
             let loops = !matches!(self.reel, Reel::Recording(..)) && (self.forever || !once);
-            match Decoding::start(&self.picture, self.size, cover, loops) {
+            match Decoding::start(&self.picture, self.size, cover, loops, self.skip) {
                 Some(decoding) => {
                     decoding.show_every(self.every);
                     self.frames = Frames::Ahead(decoding);
@@ -915,12 +957,16 @@ pub fn neon_look(app: &App) -> crate::look::Look<'_> {
 }
 
 /// Whether the flaming buttons' fire moves: in a loop for as long as the
-/// window is in front, even with nobody using it, unless Animate is Never
-/// (or Game Mode, which only holds a window that isn't in front).
+/// window shows, in front or not, unless Animate is Never, or Only
+/// focused or Game Mode holds a window that isn't in front.
 pub fn flames_move(app: &App) -> bool {
-    app.shell.focused
+    app.window_shows()
         && !game_mode(app)
-        && app.layout.prefs.animate != crate::layout::Animate::Never
+        && match app.layout.prefs.animate {
+            crate::layout::Animate::Never => false,
+            crate::layout::Animate::Focused => app.shell.focused,
+            crate::layout::Animate::Always | crate::layout::Animate::Pointed => true,
+        }
 }
 
 /// Whether Game Mode holds BACKCORD back, as Phoenix's does: it's on (as
@@ -1042,6 +1088,12 @@ pub fn initials(name: &str) -> String {
 /// less. Larger ones go to the [`Fitter`].
 pub(crate) const INLINE_FIT_PIXELS: u64 = 256 * 256;
 
+/// The pixels of pictures one view copies to other sizes itself, a small
+/// part of a frame's time: a screenful of avatars that come at once, or are
+/// drawn at a new zoom, would hold up a frame. The others are drawn from
+/// their own pixels until the fitter's thread has their copies.
+pub(crate) const VIEW_FIT_PIXELS: u64 = 32 * 1024;
+
 /// A copy of a core picture at another size: the picture, the size, and
 /// whether it's cut to cover the size (else stretched to it).
 pub type FitKey = (usize, u32, u32, bool);
@@ -1160,6 +1212,11 @@ impl Fitter {
         };
         self.drew(picture, cover, &handle);
         Some(handle)
+    }
+
+    /// The copy for `key`, if it was made, to be kept by who asks.
+    fn take(&mut self, key: &FitKey) -> Option<Handle> {
+        self.done.remove(key).map(|(_, handle)| handle)
     }
 
     /// `picture` is drawn with `handle` in the view being built: a copy,
@@ -1350,25 +1407,57 @@ impl<'a> crate::ctx::Ctx<'a> {
                 .borrow_mut()
                 .get(picture, width, height, cover);
         }
+        self.fit_here(picture, width, height, cover)
+    }
+
+    /// `picture`'s copy at `width` by `height`, made in the view being built
+    /// and kept with the picture. Once the view made as many as it may
+    /// ([`VIEW_FIT_PIXELS`]) the fitter's thread makes it, and the picture's
+    /// own pixels show meanwhile, stretched, where they have that shape.
+    pub(crate) fn fit_here(
+        self,
+        picture: &Arc<Picture>,
+        width: u32,
+        height: u32,
+        cover: bool,
+    ) -> Option<Handle> {
         self.pictures.at_scale(self.scale);
-        Some(
-            self.pictures
-                .scaled
-                .borrow_mut()
-                .entry((width, height, cover))
-                .or_default()
-                .get(picture, |picture| {
-                    let start = std::time::Instant::now();
-                    let pixels = fitted(
-                        &picture.rgba,
-                        (picture.width, picture.height),
-                        (width, height),
-                        cover,
-                    );
-                    crate::perf::fitted_in_view(start.elapsed());
-                    Handle::from_rgba(width, height, pixels)
-                }),
-        )
+        let mut scaled = self.pictures.scaled.borrow_mut();
+        let copies = scaled.entry((width, height, cover)).or_default();
+        if let Some(handle) = copies.held(picture) {
+            return Some(handle);
+        }
+        let key = (Arc::as_ptr(picture) as usize, width, height, cover);
+        let mut fitter = self.pictures.fitter.borrow_mut();
+        if let Some(handle) = fitter.take(&key) {
+            return Some(copies.get(picture, |_| handle));
+        }
+        if let Some(left) = self.pictures.copying.get() {
+            let takes = u64::from(picture.width) * u64::from(picture.height);
+            let alike =
+                crate::animated::same_shape((picture.width, picture.height), (width, height));
+            // One of another shape has nothing to show meanwhile.
+            if left == 0 && alike {
+                let own = || self.pictures.previews.borrow_mut().get(picture, shared);
+                return Some(
+                    fitter
+                        .get(picture, width, height, cover)
+                        .unwrap_or_else(own),
+                );
+            }
+            self.pictures.copying.set(Some(left.saturating_sub(takes)));
+        }
+        Some(copies.get(picture, |picture| {
+            let start = std::time::Instant::now();
+            let pixels = fitted(
+                &picture.rgba,
+                (picture.width, picture.height),
+                (width, height),
+                cover,
+            );
+            crate::perf::fitted_in_view(start.elapsed());
+            Handle::from_rgba(width, height, pixels)
+        }))
     }
 
     /// The picture at `url` for a square `side` units across, as
@@ -1853,6 +1942,31 @@ mod tests {
             ids.push(replay.next_frame(replay.due().unwrap()).unwrap().id());
         }
         assert_eq!(ids.last(), Some(&reel[0].0.id()), "round again");
+    }
+
+    /// A player at another size goes on from the frame the one before it was
+    /// at, and then plays whole passes.
+    #[test]
+    fn a_player_goes_on_from_anothers_place() {
+        let picture = small_gif(20);
+        let frames = picture.animation.as_ref().unwrap().delays.len();
+        let size = (picture.width, picture.height);
+        let mut whole = Vec::new();
+        let mut player = Player::drawn(&picture, size, false).unwrap();
+        assert_eq!(player.place(), None, "it showed nothing yet");
+        for shown in 0..frames {
+            player.settle();
+            whole.push(player.next(player.due().unwrap()).unwrap());
+            assert_eq!(player.place(), Some(((shown + 1) % frames, 0)));
+        }
+        let mut other = Player::drawn(&picture, size, false)
+            .unwrap()
+            .resumed((2, 0));
+        for at in 2..frames * 2 {
+            other.settle();
+            let frame = other.next(other.due().unwrap()).unwrap();
+            assert!(frame == whole[at % frames], "frame {at}");
+        }
     }
 
     #[test]

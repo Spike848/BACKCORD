@@ -207,6 +207,14 @@ impl Quick {
                 if count > 0 {
                     let at = self.chosen.min(count - 1) as i32 + by;
                     self.chosen = at.rem_euclid(count as i32) as usize;
+                    crate::app::focus::tell_lit(|| {
+                        let Found { name, place, .. } = &self.places[self.chosen];
+                        if place.is_empty() {
+                            name.clone()
+                        } else {
+                            format!("{name}, {place}")
+                        }
+                    });
                 }
                 return self.keep_chosen_in_view(cx.window.height);
             }

@@ -166,17 +166,49 @@ pub fn resized(
         let at = (row * width as usize + column) * 4;
         u32::from_le_bytes([source[at], source[at + 1], source[at + 2], source[at + 3]])
     };
-    let mut pixels = Vec::with_capacity(to_width as usize * to_height as usize * 4);
+    // BACKCORD port (patch 34): each source row is stretched across once and
+    // kept for the target rows that sample it, then two of them are mixed a
+    // whole row at a time. A picture growing takes a new size every frame,
+    // and had three mixes and four lookups for each pixel.
+    let stretch = |row: usize, line: &mut Vec<u32>| {
+        line.clear();
+        line.extend(
+            columns
+                .iter()
+                .map(|&(left, right, across)| lerp(pixel(row, left), pixel(row, right), across)),
+        );
+    };
+    let room = to_width as usize;
+    let mut upper = (usize::MAX, Vec::with_capacity(room));
+    let mut lower = (usize::MAX, Vec::with_capacity(room));
+    let mut mixed: Vec<u32> = Vec::with_capacity(room);
+    let mut pixels = Vec::with_capacity(room * to_height as usize * 4);
     for &(above, below, down) in &rows {
-        for &(left, right, across) in &columns {
-            let top = lerp(pixel(above, left), pixel(above, right), across);
-            let mixed = if down == 0 {
-                top
+        if upper.0 != above {
+            if lower.0 == above {
+                std::mem::swap(&mut upper, &mut lower);
             } else {
-                lerp(top, lerp(pixel(below, left), pixel(below, right), across), down)
-            };
-            pixels.extend_from_slice(&mixed.to_le_bytes());
+                stretch(above, &mut upper.1);
+                upper.0 = above;
+            }
         }
+        mixed.clear();
+        if down == 0 {
+            mixed.extend(upper.1.iter().map(|pixel| pixel.to_le()));
+        } else {
+            if lower.0 != below {
+                stretch(below, &mut lower.1);
+                lower.0 = below;
+            }
+            mixed.extend(
+                upper
+                    .1
+                    .iter()
+                    .zip(&lower.1)
+                    .map(|(&top, &bottom)| mix(top, bottom, down).to_le()),
+            );
+        }
+        pixels.extend_from_slice(bytemuck::cast_slice(&mixed));
     }
     pixels
 }
@@ -187,12 +219,19 @@ fn lerp(from: u32, to: u32, weight: u32) -> u32 {
     if weight == 0 || from == to {
         return from;
     }
+    mix(from, to, weight)
+}
+
+/// [`lerp`] with no branch, so a row of them is worked out several at once;
+/// the same pixel comes out when `weight` is 0 or the two are equal.
+#[inline(always)]
+fn mix(from: u32, to: u32, weight: u32) -> u32 {
     // Rounded: each lane's sum is at most 255 * 256 + 128, inside its 16
     // bits.
     let keep = 256 - weight;
-    let mix = |from: u32, to: u32| (from * keep + to * weight + 0x0080_0080) >> 8 & 0x00ff_00ff;
-    let even = mix(from & 0x00ff_00ff, to & 0x00ff_00ff);
-    let odd = mix((from >> 8) & 0x00ff_00ff, (to >> 8) & 0x00ff_00ff);
+    let lanes = |from: u32, to: u32| (from * keep + to * weight + 0x0080_0080) >> 8 & 0x00ff_00ff;
+    let even = lanes(from & 0x00ff_00ff, to & 0x00ff_00ff);
+    let odd = lanes((from >> 8) & 0x00ff_00ff, (to >> 8) & 0x00ff_00ff);
     even | odd << 8
 }
 
@@ -448,6 +487,39 @@ mod tests {
         let half = 0x8040_2010_u32;
         let flat = values(&resized(&pixels(&[half; 6]), 3, 2, 7, 5, false));
         assert!(flat.iter().all(|&pixel| pixel == half));
+    }
+
+    /// BACKCORD port (patch 34): kept rows give each pixel what working it
+    /// out by itself gives, growing, shrinking and at every size between.
+    #[test]
+    fn a_picture_resized_by_rows_is_the_one_resized_pixel_by_pixel() {
+        let (width, height) = (13_u32, 9_u32);
+        let source: Vec<u32> = (0..width * height)
+            .map(|at| 0xff00_0000 | at.wrapping_mul(0x0123_4567) & 0x00ff_ffff)
+            .collect();
+        let samples = |from: u32, to: u32, at: u32| {
+            let step = (i64::from(from) << 16) / i64::from(to);
+            let at = (step / 2 - 0x8000 + i64::from(at) * step).clamp(0, i64::from(from - 1) << 16);
+            let index = (at >> 16) as u32;
+            (index, (index + 1).min(from - 1), ((at >> 8) & 0xff) as u32)
+        };
+        for (to_width, to_height) in [(13, 9), (5, 4), (14, 10), (40, 31), (6, 30), (1, 1)] {
+            let drawn = values(&resized(&pixels(&source), width, height, to_width, to_height, false));
+            assert_eq!(drawn.len(), (to_width * to_height) as usize);
+            for y in 0..to_height {
+                for x in 0..to_width {
+                    let (left, right, across) = samples(width, to_width, x);
+                    let (above, below, down) = samples(height, to_height, y);
+                    let at = |x: u32, y: u32| source[(y * width + x) as usize];
+                    let expected = lerp(
+                        lerp(at(left, above), at(right, above), across),
+                        lerp(at(left, below), at(right, below), across),
+                        down,
+                    );
+                    assert_eq!(drawn[(y * to_width + x) as usize], expected, "{x}, {y} of {to_width} by {to_height}");
+                }
+            }
+        }
     }
 
     #[test]

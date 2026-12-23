@@ -3,7 +3,7 @@ use crate::core::Color;
 use crate::graphics::color;
 use crate::graphics::compositor;
 use crate::graphics::error;
-use crate::graphics::{self, Shell, Viewport};
+use crate::graphics::{self, Antialiasing, Shell, Viewport};
 use crate::settings::{self, Settings};
 use crate::{Engine, Renderer};
 
@@ -15,7 +15,17 @@ pub struct Compositor {
     alpha_mode: wgpu::CompositeAlphaMode,
     engine: Engine,
     settings: Settings,
+    /// BACKCORD port: held for `primitive::ready`.
+    _windows: std::sync::Arc<crate::primitive::Windows>,
 }
+
+/// BACKCORD port: how many frames may wait to be shown. With stock's one,
+/// two buffers, each frame had to be drawn by the processor and then the
+/// card within one refresh, 4 ms at 240 Hz: one a little late missed it, and
+/// an animation ran at half the screen's rate while it did. With two, three
+/// buffers, the card draws one frame while the next is prepared, and one
+/// late frame is made up for before the screen has none.
+const FRAMES_AHEAD: u32 = 2;
 
 /// A compositor error.
 #[derive(Debug, Clone, thiserror::Error)]
@@ -43,6 +53,132 @@ impl From<Error> for graphics::Error {
     }
 }
 
+/// BACKCORD port: a device and its pipelines, made before the window.
+pub(crate) struct Made {
+    adapter: wgpu::Adapter,
+    engine: Engine,
+    antialiasing: Option<Antialiasing>,
+}
+
+/// BACKCORD port: what [`make`] guesses the window draws with: iced's
+/// default, which the app keeps. Guessed wrong, only the pipelines are made
+/// again.
+const ANTIALIASING: Option<Antialiasing> = Some(Antialiasing::MSAAx4);
+
+/// BACKCORD port: the device and pipelines of the card among `adapters` the
+/// window most likely draws with, by the rank it chooses by; none without a
+/// card, or when its device can't be made, which the window then finds out
+/// for itself.
+pub(crate) fn make(adapters: &[wgpu::Adapter]) -> Option<Made> {
+    let low_power = power_preference() == wgpu::PowerPreference::LowPower;
+    let adapter = adapters
+        .iter()
+        .filter(|adapter| {
+            adapter.get_info().device_type != wgpu::DeviceType::Cpu
+        })
+        .min_by_key(|adapter| rank(adapter.get_info().device_type, low_power))?;
+    let (device, queue) = at_once(request_device(adapter))?.ok()?;
+    // The first of Direct3D 12's formats the window takes.
+    let format = if color::GAMMA_CORRECTION {
+        wgpu::TextureFormat::Bgra8UnormSrgb
+    } else {
+        wgpu::TextureFormat::Bgra8Unorm
+    };
+    let engine = Engine::new(
+        adapter,
+        device,
+        queue,
+        format,
+        ANTIALIASING,
+        Shell::headless(),
+    );
+    Some(Made {
+        adapter: adapter.clone(),
+        engine,
+        antialiasing: ANTIALIASING,
+    })
+}
+
+/// BACKCORD port: what `future` comes to without waiting, as wgpu's own
+/// implementation always does; none when it would wait.
+fn at_once<T>(future: impl Future<Output = T>) -> Option<T> {
+    let mut context =
+        std::task::Context::from_waker(std::task::Waker::noop());
+    match std::pin::pin!(future).poll(&mut context) {
+        std::task::Poll::Ready(value) => Some(value),
+        std::task::Poll::Pending => None,
+    }
+}
+
+/// BACKCORD port: the integrated GPU when Settings asks for it.
+fn power_preference() -> wgpu::PowerPreference {
+    if crate::LOW_POWER.load(std::sync::atomic::Ordering::Relaxed) {
+        wgpu::PowerPreference::LowPower
+    } else {
+        wgpu::PowerPreference::from_env()
+            .unwrap_or(wgpu::PowerPreference::HighPerformance)
+    }
+}
+
+/// BACKCORD port: how early an adapter of this `kind` is chosen, as wgpu
+/// ranks them.
+fn rank(kind: wgpu::DeviceType, low_power: bool) -> u8 {
+    match kind {
+        wgpu::DeviceType::DiscreteGpu => u8::from(low_power),
+        wgpu::DeviceType::IntegratedGpu => u8::from(!low_power),
+        wgpu::DeviceType::VirtualGpu => 2,
+        wgpu::DeviceType::Other => 3,
+        wgpu::DeviceType::Cpu => 4,
+    }
+}
+
+/// BACKCORD port: `adapter`'s device, for the windows, asked first with
+/// wgpu's usual limits, then with lower ones. Its errors are logged from
+/// then on, not a panic.
+async fn request_device(
+    adapter: &wgpu::Adapter,
+) -> Result<(wgpu::Device, wgpu::Queue), Error> {
+    #[cfg(target_arch = "wasm32")]
+    let limits = [wgpu::Limits::downlevel_webgl2_defaults()
+        .using_resolution(adapter.limits())];
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let limits = [wgpu::Limits::default(), wgpu::Limits::downlevel_defaults()];
+
+    let limits = limits.into_iter().map(|limits| wgpu::Limits {
+        max_bind_groups: 2,
+        max_non_sampler_bindings: 2048,
+        ..limits
+    });
+
+    let mut errors = Vec::new();
+
+    for required_limits in limits {
+        let result = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("iced_wgpu::window::compositor device descriptor"),
+                required_features: wgpu::Features::empty(),
+                required_limits: required_limits.clone(),
+                memory_hints: wgpu::MemoryHints::MemoryUsage,
+                trace: wgpu::Trace::Off,
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            })
+            .await;
+
+        match result {
+            Ok((device, queue)) => {
+                crate::errors::watch_window(&device);
+                return Ok((device, queue));
+            }
+            Err(error) => {
+                errors.push((required_limits, error));
+            }
+        }
+    }
+
+    Err(Error::RequestDeviceFailed(errors))
+}
+
 impl Compositor {
     /// Requests a new [`Compositor`] with the given [`Settings`].
     ///
@@ -63,14 +199,15 @@ impl Compositor {
         shell: Shell,
         ready: Option<crate::ahead::Ready>,
     ) -> Result<Self, Error> {
-        let (instance, adapters) = match ready {
-            Some(ready) => (ready.instance, ready.adapters),
+        let (instance, adapters, made) = match ready {
+            Some(ready) => (ready.instance, ready.adapters, ready.made),
             None => (
                 wgpu::util::new_instance_with_webgpu_detection(&instance(
                     settings.backends,
                 ))
                 .await,
                 Vec::new(),
+                None,
             ),
         };
 
@@ -91,13 +228,7 @@ impl Compositor {
             .and_then(|window| instance.create_surface(window).ok());
 
         let adapter_options = wgpu::RequestAdapterOptions {
-            // BACKCORD port: the integrated GPU when Settings asks for it.
-            power_preference: if crate::LOW_POWER.load(std::sync::atomic::Ordering::Relaxed) {
-                wgpu::PowerPreference::LowPower
-            } else {
-                wgpu::PowerPreference::from_env()
-                    .unwrap_or(wgpu::PowerPreference::HighPerformance)
-            },
+            power_preference: power_preference(),
             compatible_surface: compatible_surface.as_ref(),
             force_fallback_adapter: false,
         };
@@ -211,66 +342,52 @@ impl Compositor {
             .unwrap_or_else(std::sync::PoisonError::into_inner) =
             adapter.get_info().name;
 
-        #[cfg(target_arch = "wasm32")]
-        let limits = [wgpu::Limits::downlevel_webgl2_defaults()
-            .using_resolution(adapter.limits())];
-
-        #[cfg(not(target_arch = "wasm32"))]
-        let limits =
-            [wgpu::Limits::default(), wgpu::Limits::downlevel_defaults()];
-
-        let limits = limits.into_iter().map(|limits| wgpu::Limits {
-            max_bind_groups: 2,
-            max_non_sampler_bindings: 2048,
-            ..limits
-        });
-
-        let mut errors = Vec::new();
-
-        for required_limits in limits {
-            let result = adapter
-                .request_device(&wgpu::DeviceDescriptor {
-                    label: Some(
-                        "iced_wgpu::window::compositor device descriptor",
-                    ),
-                    required_features: wgpu::Features::empty(),
-                    required_limits: required_limits.clone(),
-                    memory_hints: wgpu::MemoryHints::MemoryUsage,
-                    trace: wgpu::Trace::Off,
-                    experimental_features: wgpu::ExperimentalFeatures::disabled(
-                    ),
-                })
-                .await;
-
-            match result {
-                Ok((device, queue)) => {
-                    // BACKCORD port: its errors logged, not a panic.
-                    crate::errors::watch_window(&device);
-                    let engine = Engine::new(
-                        &adapter,
-                        device,
-                        queue,
-                        format,
-                        settings.antialiasing,
-                        shell,
-                    );
-
-                    return Ok(Compositor {
-                        instance,
-                        adapter,
-                        format,
-                        alpha_mode,
-                        engine,
-                        settings,
-                    });
-                }
-                Err(error) => {
-                    errors.push((required_limits, error));
-                }
+        // BACKCORD port: the device and pipelines made ahead, when they're
+        // for this adapter; the pipelines again if the window takes another
+        // format or antialiasing than guessed.
+        let ours = shell.clone();
+        let engine = match made.filter(|made| made.adapter == adapter) {
+            Some(made)
+                if made.engine.format == format
+                    && made.antialiasing == settings.antialiasing =>
+            {
+                made.engine.with_shell(shell)
             }
-        }
+            made => {
+                let (device, queue) = match made {
+                    Some(made) => (made.engine.device, made.engine.queue),
+                    None => request_device(&adapter).await?,
+                };
+                Engine::new(
+                    &adapter,
+                    device,
+                    queue,
+                    format,
+                    settings.antialiasing,
+                    shell,
+                )
+            }
+        };
 
-        Err(Error::RequestDeviceFailed(errors))
+        let windows = crate::primitive::Windows {
+            device: engine.device.clone(),
+            queue: engine.queue.clone(),
+            format,
+            storage: engine.primitive_storage.clone(),
+            shell: ours,
+            asked: std::sync::Mutex::default(),
+        }
+        .shown();
+
+        Ok(Compositor {
+            instance,
+            adapter,
+            format,
+            alpha_mode,
+            engine,
+            settings,
+            _windows: windows,
+        })
     }
 }
 
@@ -314,20 +431,13 @@ fn dx12_adapter(
     options: &wgpu::RequestAdapterOptions<'_, '_>,
 ) -> Option<wgpu::Adapter> {
     let low_power = options.power_preference == wgpu::PowerPreference::LowPower;
-    let rank = |kind: wgpu::DeviceType| match kind {
-        wgpu::DeviceType::DiscreteGpu => u8::from(low_power),
-        wgpu::DeviceType::IntegratedGpu => u8::from(!low_power),
-        wgpu::DeviceType::VirtualGpu => 2,
-        wgpu::DeviceType::Other => 3,
-        wgpu::DeviceType::Cpu => 4,
-    };
     adapters
         .into_iter()
         .filter(|adapter| {
             adapter.get_info().device_type != wgpu::DeviceType::Cpu
         })
         .filter(|adapter| adapter.is_surface_supported(surface))
-        .min_by_key(|adapter| rank(adapter.get_info().device_type))
+        .min_by_key(|adapter| rank(adapter.get_info().device_type, low_power))
 }
 
 /// Creates a [`Compositor`] with the given [`Settings`] and window.
@@ -347,8 +457,10 @@ pub fn present(
     background_color: Color,
     on_pre_present: impl FnOnce(),
 ) -> Result<(), compositor::SurfaceError> {
+    let asked = std::time::Instant::now();
     match surface.get_current_texture() {
         Ok(frame) => {
+            crate::timing::add("waiting for the GPU", asked);
             let view = &frame
                 .texture
                 .create_view(&wgpu::TextureViewDescriptor::default());
@@ -373,7 +485,9 @@ pub fn present(
 
             // Present the frame
             on_pre_present();
+            let drawn = std::time::Instant::now();
             frame.present();
+            crate::timing::add("showing", drawn);
 
             Ok(())
         }
@@ -496,7 +610,7 @@ impl graphics::Compositor for Compositor {
                 height,
                 alpha_mode: self.alpha_mode,
                 view_formats: vec![],
-                desired_maximum_frame_latency: 1,
+                desired_maximum_frame_latency: FRAMES_AHEAD,
             },
         );
     }

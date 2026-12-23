@@ -261,13 +261,14 @@ impl<'a> View<'a> {
         let wave = f32::from(WAVE as u16);
         let name = Hover::new(
             row![
-                text(known.name.as_str())
+                elide(known.name.as_str())
                     .size(14)
                     .color(theme.text)
-                    .wrapping(text::Wrapping::None),
+                    .reserve(wave + 6.0),
                 Space::new().width(wave).height(wave),
             ]
             .spacing(6)
+            .width(Length::Shrink)
             .align_y(Alignment::Center),
             container(self.cx.look.glyph(Icon::NoiseBars, WAVE, theme.secondary))
                 .align_right(Length::Fill)
@@ -470,13 +471,15 @@ impl<'a> View<'a> {
             )))
             .size(20)
             .font(BOLD)
-            .color(theme.text),
+            .color(theme.text)
+            .wrapping(text::Wrapping::WordOrGlyph),
             text(backcord_iced_kit::i18n::t(format!(
                 "Are you sure you want to delete {}? This action cannot be undone.",
                 known.name
             )))
             .size(14)
-            .color(theme.secondary),
+            .color(theme.secondary)
+            .wrapping(text::Wrapping::WordOrGlyph),
         ]
         .spacing(12)
         .padding(16);

@@ -478,6 +478,20 @@ pub fn wakes() -> impl Stream<Item = ()> {
     })
 }
 
+/// One item each time a frame left letters for the next to draw, for a
+/// subscription: that one is then drawn.
+pub fn unfinished() -> impl Stream<Item = ()> {
+    static WAKE: Mutex<Option<mpsc::UnboundedSender<()>>> = Mutex::new(None);
+    let (wake, wakes) = mpsc::unbounded();
+    *WAKE.lock().expect("letters' wake") = Some(wake);
+    iced_wgpu::on_unfinished(|| {
+        if let Some(wake) = &*WAKE.lock().expect("letters' wake") {
+            let _ = wake.unbounded_send(());
+        }
+    });
+    wakes
+}
+
 /// The language fontconfig knows a script by, for scripts DM Sans lacks.
 /// Han goes by the locale: Chinese, Japanese and Korean draw it differently.
 fn script_language(script: unicode_script::Script) -> Option<&'static str> {
@@ -706,35 +720,35 @@ fn load_face(
     index: u32,
     chars: &[char],
 ) -> Option<cosmic_text::fontdb::ID> {
-    use cosmic_text::fontdb::{Language, Stretch, Style};
+    use cosmic_text::fontdb::{Database, Language, Stretch, Style};
+    let path = std::path::Path::new(file);
+    let known = |db: &Database| {
+        db.faces()
+            .find(|face| file_of(&face.source) == Some(path) && face.index == index)
+            .map(|face| face.id)
+    };
+    let there = known(font_system().write().expect("font system").raw().db());
+    // Read with the lock free: the window draws no text while it's held.
+    let read = if there.is_some() {
+        None
+    } else {
+        let mut apart = Database::new();
+        if let Err(error) = apart.load_font_file(path) {
+            tracing::warn!(%error, file, "could not load a fallback font");
+            return None;
+        }
+        let face = apart.faces().find(|face| face.index == index)?.clone();
+        if !has_chars(&apart, face.id, chars) {
+            return None;
+        }
+        Some(face)
+    };
     let mut system = font_system().write().expect("font system");
     let db = system.raw().db_mut();
-    let path = std::path::Path::new(file);
-    let known = |db: &cosmic_text::fontdb::Database| {
-        db.faces()
-            .filter(|face| file_of(&face.source) == Some(path) && face.index == index)
-            .map(|face| face.id)
-            .next()
-    };
-    let id = match known(db) {
-        Some(id) => id,
-        None => {
-            if let Err(error) = db.load_font_file(path) {
-                tracing::warn!(%error, file, "could not load a fallback font");
-                return None;
-            }
-            let loaded: Vec<_> = db
-                .faces()
-                .filter(|face| file_of(&face.source) == Some(path))
-                .map(|face| (face.id, face.index))
-                .collect();
-            for &(id, face_index) in &loaded {
-                if face_index != index || !has_chars(db, id, chars) {
-                    db.remove_face(id);
-                }
-            }
-            known(db)?
-        }
+    let id = match (known(db), read) {
+        (Some(id), _) => id,
+        (None, Some(face)) => db.push_face_info(face),
+        (None, None) => return None,
     };
     if !has_chars(db, id, chars) {
         return None;

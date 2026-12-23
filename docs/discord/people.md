@@ -389,7 +389,7 @@ threads](servers.md#a-channels-list-of-threads).
   pinned message?" with the message and the tip that Shift skips it, and
   "Remove it please!" sends `DELETE /channels/{id}/messages/pins/{id}` (the
   same as Unpin in a message's menu). The card goes from the list at once;
-  a refusal shows as the room's error.
+  a refusal shows as the room's error and puts the card back in its place.
 - Notices, such as that someone pinned a message, joined, started a thread
   or a call, or that a poll closed, show as Discord's client shows them: a
   row of their own with an icon in place of the avatar, the author's name

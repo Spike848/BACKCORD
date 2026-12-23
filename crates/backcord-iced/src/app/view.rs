@@ -702,6 +702,8 @@ impl App {
         if open && let Some(closed) = crate::tabs::popout_view(self) {
             layers = layers.push(closed);
         }
+        // Past the inbox too, whose buttons Tab goes among.
+        layers = layers.push(container(Space::new()).id(iced::widget::Id::new(super::focus::END)));
         if let Some(bar) = crate::window_bar::window_bar(self) {
             layers = layers.push(column![bar, Space::new().height(Length::Fill)]);
         }

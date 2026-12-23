@@ -33,9 +33,10 @@ goes that way: its voice state names the channel, the old server closes the
 connection with 4014, or with 4022 (Call terminated) when a bot that makes
 rooms moves it, and `VOICE_SERVER_UPDATE` follows some 40 ms later. A
 connection closed with 4022 can't resume or identify again (Discord answers
-4006). The call's connection, closed with either, doesn't try; it keeps its media and waits those
-five seconds for the move; being disconnected from voice gets no new
-server, and the call ends then. Where Discord hasn't named the new
+4006). The call's connection, closed with either, doesn't try; it keeps its media and waits up to
+90 s for the move, as Discord closes it so too when the main gateway's
+session was dropped, and a new one must open first; being disconnected from
+voice gets no new server, and the call's owner ends it after five seconds. Where Discord hasn't named the new
 server, BACKCORD asks with a voice state update, which joins muted as
 every join does; once the call follows, it sends the account's own mute,
 deafen and camera again, or others would see it muted in the new channel.
@@ -46,7 +47,8 @@ it follows to the fresh server Discord names. Leaving, muting and deafening
 work while it connects there.
 A stream moves the same way, with a new `STREAM_CREATE` and
 `STREAM_SERVER_UPDATE`: sharing sends to the new server, after waiting up to
-five seconds for it when the old connection ends, and watching connects again.
+75 s for it when the old connection of a live stream ends (the gateway may
+need a new session first), and watching connects again.
 A stream's connection Discord only drops resumes or connects again on its
 own for up to 30 s, as [Go Live](go-live.md#when-discord-drops-the-connection)
 says.
@@ -152,7 +154,11 @@ What needs no answer from Discord goes on beside those rather than after: the
 speakers open, the noise suppressor loads on the microphone's thread
 (`MicrophoneThread::warm`, only when calls start with the microphone on), and
 the encryption key is made or read. The microphone itself opens only once the
-call has connected, so a join that fails never listened. The log has the
+call has connected, so a join that fails never listened. Mute and Deafen
+pressed while it connects count: the window's toggles then set how calls start
+(`toggle_on_join`), which acts as the call connects, and a command that comes
+another way, as an automation's, is kept by the call (`silence_joining`) and not
+undone by those preferences (`Application::silenced_joining`). The log has the
 milliseconds since asking, at info level: "Discord named the call's voice
 server", "the call's voice server is ready" and "the call's speakers play".
 
@@ -372,7 +378,13 @@ receive error, as "host unreachable" after a Wi-Fi switch, or its reader
 thread stopped), it connects again from scratch at once, with a new socket:
 resuming keeps the socket, and a call resumed with a dead reader heard
 nothing and dropped again until it ended (`socket_failed` in
-`call_connection.rs`).
+`call_connection.rs`). Nor does it resume on another network, where the
+socket is still bound to the old one's address: before resuming, and at a
+heartbeat (every five seconds) while the one before is unanswered, the
+connection asks the system which address the voice server is now reached from
+(`rerouted` in `voice_connection.rs`, which sends nothing), and connects afresh
+if it's another. So a call is back about ten seconds after a switch of Wi-Fi
+or a VPN, rather than twenty, and isn't silent then.
 
 While the voice connection is away for more than a second, the call says
 "Reconnecting voice..." and stays as it is (`CallStats::reconnecting`,
@@ -1358,7 +1370,8 @@ Four plug-ins in Plugins → Voice, each off until turned on
   two microphones would run at once is passed over by the second. Each
   one's chunk (or parameters) is saved in `vst-plugins/` in the data folder.
   Editors open on Windows, each in a window on a thread of its own.
-- **Quiet Call.** In a call with the window minimized or in the tray, the
+- **Quiet Call.** In a call with the window minimized or in the tray, and no
+  overlay, Picture in Picture or popped-out video showing, the
   window's thread runs at EcoQoS (`mr1_quiet.rs`) and unused memory is
   trimmed; the call's threads keep `FullSpeed`. The process's CPU time is
   measured while quiet and while shown, for its dialog.

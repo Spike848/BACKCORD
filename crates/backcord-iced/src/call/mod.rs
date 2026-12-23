@@ -217,7 +217,9 @@ pub struct Call {
     pub resize: Option<corner::Edges>,
     /// What it keeps clear of when let go, as last drawn.
     pub keep_clear: Cell<Rectangle>,
-    /// The corner picture is held, and where the pointer first moved.
+    /// The corner picture held and moved by the pointer.
+    pub carried: corner::Carried,
+    /// One of its edges is held, and where the pointer first moved.
     pub grab: Option<Option<Point>>,
     /// The call was connected as the window last looked: it unmutes or
     /// deafens on joining once.
@@ -508,10 +510,12 @@ pub enum Event {
     PopOut(String),
     PopIn(iced::window::Id),
     PopoutOnTop(iced::window::Id, bool),
-    /// The corner picture pressed, the pointer moved to here in the window
-    /// while it's held, and let go.
-    Grab,
-    /// One of its edges or corners pressed, to resize it.
+    /// The corner picture begins to follow the pointer that holds it, and
+    /// is let go, dragged or only clicked.
+    Carried,
+    Dropped,
+    /// One of its edges or corners pressed, to resize it, the pointer moved
+    /// to here in the window while it's held, and let go.
     Resize(corner::Edges),
     DragTo(Point),
     Drop,
@@ -565,6 +569,12 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Action::RequestJoinVoice(room)
         }
         Event::Leave => Action::Voice(Command::Leave),
+        // While the call connects they say how it starts, as the account
+        // card's: a command sent now would be undone as it connects.
+        Event::Mute | Event::Deafen if voice.phase == Phase::Joining => {
+            toggle_on_join(app, matches!(event, Event::Deafen));
+            return Task::none();
+        }
         Event::Mute => {
             let muted = !voice.muted;
             if !muted {
@@ -1117,10 +1127,19 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return open_stream_menu(app, user);
         }
         Event::PopOut(key) => return popout::pop_out(app, key),
-        Event::PopIn(id) => return popout::pop_in(app, id),
+        Event::PopIn(id) => {
+            // Return to BACKCORD: its window comes back too.
+            let back = app.open_window();
+            app.shell.minimized = false;
+            return Task::batch([back, popout::pop_in(app, id)]);
+        }
         Event::PopoutOnTop(id, on) => return popout::stay_on_top(app, id, on),
-        Event::Grab => {
-            app.call.grab = Some(None);
+        // Only the view it asks for: its title goes while it's dragged.
+        Event::Carried => return Task::none(),
+        Event::Dropped => {
+            if !crate::call::corner::drop_carried(app) {
+                return update(app, Event::OpenCall);
+            }
             return Task::none();
         }
         Event::Resize(edges) => {
@@ -1133,7 +1152,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 Some(None) => app.call.grab = Some(Some(at)),
                 Some(Some(from)) => {
                     let by = at - from;
-                    // A drag starts past 4 px, else it's a click.
+                    // It starts past 4 px: a press alone resizes nothing.
                     if app.call.drag.is_some() || by.x.abs() > 4.0 || by.y.abs() > 4.0 {
                         app.call.drag = Some(by);
                     }
@@ -1143,11 +1162,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return Task::none();
         }
         Event::Drop => {
-            let dragged = app.call.drag.is_some() || app.call.resize.is_some();
             app.call.grab = None;
-            if !dragged {
-                return update(app, Event::OpenCall);
-            }
             crate::call::corner::drop_corner(app);
             return Task::none();
         }
@@ -1361,8 +1376,9 @@ pub(crate) fn disable_all_sounds(
 }
 
 /// Out of a call, the account's toggles mute or deafen the next one, or
-/// stop doing so, with the sound each makes in a call. Unmuting
-/// undeafens, as in a call.
+/// stop doing so, with the sound each makes in a call; while a call
+/// connects, that one, which starts so once it has. Unmuting undeafens, as
+/// in a call.
 pub fn toggle_on_join(app: &mut App, deafen: bool) {
     let layout = &mut app.layout;
     let sound = if deafen {

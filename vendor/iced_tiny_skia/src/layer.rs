@@ -3,7 +3,6 @@ use crate::core::renderer::Quad;
 use crate::core::{
     self, Background, Color, Point, Rectangle, Svg, Transformation,
 };
-use crate::graphics::damage;
 use crate::graphics::layer;
 use crate::graphics::text::{Editor, Paragraph, Text};
 use crate::graphics::{self, Image};
@@ -12,7 +11,7 @@ use std::sync::Arc;
 
 pub type Stack = layer::Stack<Layer>;
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Layer {
     pub bounds: Rectangle,
     pub quads: Vec<(Quad, Background)>,
@@ -220,99 +219,333 @@ impl Layer {
         ));
     }
 
-    pub fn damage(previous: &Self, current: &Self) -> Vec<Rectangle> {
+    /// BACKCORD port (patch 30): the regions that differ between two layers,
+    /// drawn one in the other's place, each inside the layer it's in. Stock
+    /// took a layer whose bounds moved, and one that came or went, whole: a
+    /// tooltip's covers the window. It also counted what a layer's bounds
+    /// hide, so a moving picture scrolled out of its list was still drawn
+    /// round.
+    fn damage(previous: &Self, current: &Self, regions: &mut Vec<Rectangle>) {
         if previous.bounds != current.bounds {
-            return vec![previous.bounds, current.bounds];
+            previous.reach(regions);
+            current.reach(regions);
+            return;
         }
 
-        let mut damage = damage::list(
+        let from = regions.len();
+        changed(
             &previous.quads,
             &current.quads,
-            // BACKCORD port (15): with its shadow's reach. Stock counted the
-            // quad alone, so where a raised panel shrank or moved (mention
-            // suggestions narrowing as a name is typed), the old shadow
-            // outside the new one stayed on screen.
-            |(quad, _)| {
-                let reach = crate::engine::shadow_reach(quad)
-                    .map_or(quad.bounds, |reach| reach.union(&quad.bounds));
-                reach
-                    .expand(1.0)
-                    .intersection(&current.bounds)
-                    .into_iter()
-                    .collect()
-            },
-            |(quad_a, background_a), (quad_b, background_b)| {
-                quad_a == quad_b && background_a == background_b
-            },
+            |a, b| a == b,
+            quad_reach,
+            regions,
         );
-
-        let text = damage::diff(
+        changed(
             &previous.text,
             &current.text,
-            |item| {
-                item.as_slice()
-                    .iter()
-                    .filter_map(Text::visible_bounds)
-                    .map(|bounds| bounds * item.transformation())
-                    .collect()
+            |a, b| {
+                a.transformation() == b.transformation()
+                    && a.as_slice() == b.as_slice()
             },
-            |text_a, text_b| {
-                damage::list(
-                    text_a.as_slice(),
-                    text_b.as_slice(),
-                    |text| {
-                        text.visible_bounds()
-                            .into_iter()
-                            .map(|bounds| bounds * text_a.transformation())
-                            .collect()
-                    },
-                    |text_a, text_b| text_a == text_b,
-                )
-            },
+            text_reach,
+            regions,
         );
-
-        let primitives = damage::list(
+        changed(
             &previous.primitives,
             &current.primitives,
-            |item| match item {
-                Item::Live(primitive) => vec![primitive.visible_bounds()],
-                Item::Group(primitives, group_bounds, transformation) => {
-                    primitives
-                        .as_slice()
-                        .iter()
-                        .map(Primitive::visible_bounds)
-                        .map(|bounds| bounds * *transformation)
-                        .filter_map(|bounds| bounds.intersection(group_bounds))
-                        .collect()
-                }
-                Item::Cached(_primitives, bounds, _transformation) => {
-                    vec![*bounds]
-                }
-            },
-            |primitive_a, primitive_b| match (primitive_a, primitive_b) {
-                (
-                    Item::Cached(cache_a, bounds_a, transformation_a),
-                    Item::Cached(cache_b, bounds_b, transformation_b),
-                ) => {
-                    Arc::ptr_eq(cache_a, cache_b)
-                        && bounds_a == bounds_b
-                        && transformation_a == transformation_b
-                }
-                _ => false,
-            },
+            same_primitives,
+            primitive_reach,
+            regions,
         );
-
-        let images = damage::list(
+        changed(
             &previous.images,
             &current.images,
-            |image| vec![image.bounds().expand(1.0)],
-            Image::eq,
+            same_image,
+            image_reach,
+            regions,
         );
+        clip(regions, from, current.bounds);
+    }
 
-        damage.extend(text);
-        damage.extend(primitives);
-        damage.extend(images);
-        damage
+    /// Where all that's in the layer shows.
+    fn reach(&self, regions: &mut Vec<Rectangle>) {
+        let from = regions.len();
+        self.quads.iter().for_each(|quad| quad_reach(quad, regions));
+        self.text.iter().for_each(|text| text_reach(text, regions));
+        self.primitives
+            .iter()
+            .for_each(|primitive| primitive_reach(primitive, regions));
+        self.images
+            .iter()
+            .for_each(|image| image_reach(image, regions));
+        clip(regions, from, self.bounds);
+    }
+
+    /// How many things it draws.
+    pub fn items(&self) -> usize {
+        self.quads.len()
+            + self.primitives.len()
+            + self.images.len()
+            + self.text.len()
+    }
+
+    /// Whether it looks to be the same layer as `other`, a frame apart:
+    /// as many of each thing in the same place.
+    fn alike(&self, other: &Self) -> bool {
+        self.bounds == other.bounds
+            && self.quads.len() == other.quads.len()
+            && self.primitives.len() == other.primitives.len()
+            && self.images.len() == other.images.len()
+            && self.text.len() == other.text.len()
+    }
+}
+
+/// BACKCORD port (patch 30): the regions that differ between two frames'
+/// layers. Stock paired layers, and what's in them, by their place in the
+/// list, so one more near its start (a row's hover, a tooltip, a particle)
+/// moved all after it along, and the whole window differed.
+pub fn damage(previous: &[Layer], current: &[Layer]) -> Vec<Rectangle> {
+    let mut regions = Vec::new();
+    // As many as before are the same ones, each compared with itself.
+    let (front, back) = if previous.len() == current.len() {
+        (previous.len(), 0)
+    } else {
+        ends(previous, current, Layer::alike)
+    };
+    let (gone, come) = (
+        &previous[front..previous.len() - back],
+        &current[front..current.len() - back],
+    );
+    let shared = gone.len().min(come.len());
+    let pairs = previous[..front]
+        .iter()
+        .zip(current)
+        .chain(gone.iter().zip(come))
+        .chain(
+            previous[previous.len() - back..]
+                .iter()
+                .zip(&current[current.len() - back..]),
+        );
+    for (previous, current) in pairs {
+        Layer::damage(previous, current, &mut regions);
+    }
+    for layer in gone[shared..].iter().chain(&come[shared..]) {
+        layer.reach(&mut regions);
+    }
+    regions
+}
+
+/// How many of two lists' items are the same from the start on, and how many
+/// of the rest from the end back.
+fn ends<T>(
+    previous: &[T],
+    current: &[T],
+    same: impl Fn(&T, &T) -> bool,
+) -> (usize, usize) {
+    let front = previous
+        .iter()
+        .zip(current)
+        .take_while(|(a, b)| same(a, b))
+        .count();
+    let back = previous[front..]
+        .iter()
+        .rev()
+        .zip(current[front..].iter().rev())
+        .take_while(|(a, b)| same(a, b))
+        .count();
+    (front, back)
+}
+
+/// Adds to `regions` where the items that differ between two lists are. The
+/// same ones are still in the same order, so the rest is drawn as it was.
+fn changed<T>(
+    previous: &[T],
+    current: &[T],
+    same: impl Fn(&T, &T) -> bool,
+    reach: impl Fn(&T, &mut Vec<Rectangle>),
+    regions: &mut Vec<Rectangle>,
+) {
+    let (front, back) = ends(previous, current, &same);
+    let gone = &previous[front..previous.len() - back];
+    let come = &current[front..current.len() - back];
+    let shared = gone.len().min(come.len());
+    for (a, b) in gone.iter().zip(come) {
+        if !same(a, b) {
+            reach(a, regions);
+            reach(b, regions);
+        }
+    }
+    for item in gone[shared..].iter().chain(&come[shared..]) {
+        reach(item, regions);
+    }
+}
+
+/// Leaves of the regions from `from` on what's inside `bounds`.
+fn clip(regions: &mut Vec<Rectangle>, from: usize, bounds: Rectangle) {
+    let mut kept = from;
+    for at in from..regions.len() {
+        if let Some(region) = regions[at].intersection(&bounds) {
+            regions[kept] = region;
+            kept += 1;
+        }
+    }
+    regions.truncate(kept);
+}
+
+/// BACKCORD port (patch 15): with its shadow's reach. Stock counted the quad
+/// alone, so where a raised panel shrank or moved (mention suggestions
+/// narrowing as a name is typed), the old shadow outside the new one stayed
+/// on screen.
+fn quad_reach((quad, _): &(Quad, Background), regions: &mut Vec<Rectangle>) {
+    let reach = crate::engine::shadow_reach(quad)
+        .map_or(quad.bounds, |reach| reach.union(&quad.bounds));
+    regions.push(reach.expand(1.0));
+}
+
+fn image_reach(image: &Image, regions: &mut Vec<Rectangle>) {
+    regions.push(image.bounds().expand(1.0));
+}
+
+fn text_reach(item: &Item<Text>, regions: &mut Vec<Rectangle>) {
+    let transformation = item.transformation();
+    regions.extend(
+        item.as_slice()
+            .iter()
+            .filter_map(text_bounds)
+            // A slanted letter or an emoji leans past its line's ends.
+            .map(|bounds| bounds.expand(2.0) * transformation),
+    );
+}
+
+/// Where a text shows. BACKCORD port (patch 30): one laid out as it's drawn
+/// is placed by its middle or its end when it's aligned so; stock took
+/// where that is for its left and top.
+fn text_bounds(text: &Text) -> Option<Rectangle> {
+    let Text::Cached {
+        bounds,
+        align_x,
+        align_y,
+        clip_bounds,
+        ..
+    } = text
+    else {
+        return text.visible_bounds();
+    };
+    let across = match align_x {
+        core::text::Alignment::Center => 0.5,
+        core::text::Alignment::Right => 1.0,
+        core::text::Alignment::Default
+        | core::text::Alignment::Left
+        | core::text::Alignment::Justified => 0.0,
+    };
+    let down = match align_y {
+        core::alignment::Vertical::Top => 0.0,
+        core::alignment::Vertical::Center => 0.5,
+        core::alignment::Vertical::Bottom => 1.0,
+    };
+    // One with no limit may be anywhere in its clip.
+    let (x, width) = if bounds.width.is_finite() {
+        (bounds.x - bounds.width * across, bounds.width)
+    } else {
+        (clip_bounds.x, clip_bounds.width)
+    };
+    let (y, height) = if bounds.height.is_finite() {
+        (bounds.y - bounds.height * down, bounds.height)
+    } else {
+        (clip_bounds.y, clip_bounds.height)
+    };
+    Rectangle {
+        x,
+        y,
+        width,
+        height,
+    }
+    .intersection(clip_bounds)
+}
+
+fn primitive_reach(item: &Item<Primitive>, regions: &mut Vec<Rectangle>) {
+    match item {
+        Item::Live(primitive) => regions.push(primitive.visible_bounds()),
+        Item::Group(primitives, group_bounds, transformation) => {
+            regions.extend(
+                primitives
+                    .iter()
+                    .map(|primitive| {
+                        primitive.visible_bounds() * *transformation
+                    })
+                    .filter_map(|bounds| bounds.intersection(group_bounds)),
+            );
+        }
+        Item::Cached(_primitives, bounds, _transformation) => {
+            regions.push(*bounds);
+        }
+    }
+}
+
+fn same_primitives(a: &Item<Primitive>, b: &Item<Primitive>) -> bool {
+    match (a, b) {
+        (
+            Item::Cached(cache_a, bounds_a, transformation_a),
+            Item::Cached(cache_b, bounds_b, transformation_b),
+        ) => {
+            Arc::ptr_eq(cache_a, cache_b)
+                && bounds_a == bounds_b
+                && transformation_a == transformation_b
+        }
+        _ => false,
+    }
+}
+
+/// BACKCORD port (patch 30): whether two pictures drawn are the same, told
+/// by their handles' ids: no two handles share one unless one was cloned
+/// from the other. Stock went on to compare their pixels, so every frame of
+/// anything moving read every picture on the screen from end to end.
+fn same_image(a: &Image, b: &Image) -> bool {
+    match (a, b) {
+        (
+            Image::Raster {
+                image: a,
+                bounds: bounds_a,
+                clip_bounds: clip_a,
+            },
+            Image::Raster {
+                image: b,
+                bounds: bounds_b,
+                clip_bounds: clip_b,
+            },
+        ) => {
+            a.handle.id() == b.handle.id()
+                && bounds_a == bounds_b
+                && clip_a == clip_b
+                && a.opacity == b.opacity
+                && a.rotation == b.rotation
+                && a.border_radius == b.border_radius
+                && a.filter_method == b.filter_method
+                && a.snap == b.snap
+        }
+        _ => a == b,
+    }
+}
+
+/// BACKCORD port (patch 35): `clone_from` keeps the lists' room, as each
+/// frame's layers are kept in place of those of one no longer needed.
+impl Clone for Layer {
+    fn clone(&self) -> Self {
+        Self {
+            bounds: self.bounds,
+            quads: self.quads.clone(),
+            primitives: self.primitives.clone(),
+            images: self.images.clone(),
+            text: self.text.clone(),
+        }
+    }
+
+    fn clone_from(&mut self, source: &Self) {
+        self.bounds = source.bounds;
+        self.quads.clone_from(&source.quads);
+        self.primitives.clone_from(&source.primitives);
+        self.images.clone_from(&source.images);
+        self.text.clone_from(&source.text);
     }
 }
 
@@ -433,5 +666,95 @@ impl<T> Item<T> {
             Item::Group(group, _, _) => group.as_slice(),
             Item::Cached(cache, _, _) => cache,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::Size;
+    use crate::core::image::Handle;
+
+    const WINDOW: Rectangle = Rectangle {
+        x: 0.0,
+        y: 0.0,
+        width: 1000.0,
+        height: 800.0,
+    };
+
+    fn at(x: f32, y: f32, width: f32, height: f32) -> Rectangle {
+        Rectangle::new(Point::new(x, y), Size::new(width, height))
+    }
+
+    fn layer(bounds: Rectangle, quads: &[Rectangle]) -> Layer {
+        Layer {
+            bounds,
+            quads: quads
+                .iter()
+                .map(|bounds| {
+                    let quad = Quad {
+                        bounds: *bounds,
+                        ..Quad::default()
+                    };
+                    (quad, Background::Color(Color::WHITE))
+                })
+                .collect(),
+            ..Layer::default()
+        }
+    }
+
+    #[test]
+    fn one_more_thing_leaves_those_after_it_alone() {
+        let rows: Vec<_> = (0..20_u8)
+            .map(|row| at(0.0, f32::from(row) * 40.0, 200.0, 38.0))
+            .collect();
+        let mut more = rows.clone();
+        more.insert(3, at(400.0, 300.0, 10.0, 10.0));
+        let (rows, more) = ([layer(WINDOW, &rows)], [layer(WINDOW, &more)]);
+        let new = [at(399.0, 299.0, 12.0, 12.0)];
+        assert_eq!(damage(&rows, &more), new);
+        assert_eq!(damage(&more, &rows), new);
+        assert!(damage(&rows, &rows).is_empty());
+    }
+
+    #[test]
+    fn a_layer_that_comes_differs_where_it_draws() {
+        let list = layer(at(0.0, 0.0, 300.0, 800.0), &[at(5.0, 5.0, 50.0, 50.0)]);
+        let ground = layer(WINDOW, &[WINDOW]);
+        let tip = layer(WINDOW, &[at(600.0, 100.0, 80.0, 20.0)]);
+        let before = [ground.clone(), list.clone()];
+        let after = [ground, tip, list];
+        let shown = [at(599.0, 99.0, 82.0, 22.0)];
+        assert_eq!(damage(&before, &after), shown);
+        assert_eq!(damage(&after, &before), shown);
+    }
+
+    #[test]
+    fn what_a_layer_hides_does_not_differ() {
+        let list = at(0.0, 100.0, 300.0, 200.0);
+        let moved = |y| [layer(list, &[at(10.0, y, 40.0, 40.0)])];
+        // Scrolled out above the list, then half in.
+        assert!(damage(&moved(20.0), &moved(25.0)).is_empty());
+        assert_eq!(
+            damage(&moved(20.0), &moved(80.0)),
+            [at(9.0, 100.0, 42.0, 21.0)]
+        );
+    }
+
+    #[test]
+    fn a_picture_is_told_by_its_handle_and_how_it_is_drawn() {
+        let handle = Handle::from_rgba(1, 1, vec![0_u8, 0, 0, 255]);
+        let twin = Handle::from_rgba(1, 1, vec![0_u8, 0, 0, 255]);
+        let picture = |handle: &Handle, x: f32, opacity: f32| Image::Raster {
+            image: core::Image::new(handle.clone()).opacity(opacity),
+            bounds: at(x, 0.0, 40.0, 40.0),
+            clip_bounds: WINDOW,
+        };
+        let drawn = picture(&handle, 0.0, 1.0);
+        assert!(same_image(&drawn, &picture(&handle, 0.0, 1.0)));
+        assert!(!same_image(&drawn, &picture(&handle, 1.0, 1.0)));
+        assert!(!same_image(&drawn, &picture(&handle, 0.0, 0.5)));
+        // The same pixels under another id: a moving picture's next frame.
+        assert!(!same_image(&drawn, &picture(&twin, 0.0, 1.0)));
     }
 }

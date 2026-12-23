@@ -4,11 +4,7 @@
 //! given. All of it is kept in `mr3-idle.json` in the data folder, written
 //! as it changes; time passes for it while BACKCORD is closed.
 
-use std::{
-    collections::BTreeMap,
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::{collections::BTreeMap, path::Path, time::Instant};
 
 use backcord_core::backcord_discord::kept_file;
 use backcord_iced_kit::i18n::{t, tr};
@@ -1032,9 +1028,6 @@ struct Clock {
     seconds: f32,
 }
 
-/// The pictures' frame.
-const FRAME: Duration = Duration::from_millis(33);
-
 impl Widget<Message, IcedTheme, Renderer> for Scene {
     fn size(&self) -> Size<Length> {
         Size::new(Length::Fill, Length::Fixed(self.height))
@@ -1074,7 +1067,7 @@ impl Widget<Message, IcedTheme, Renderer> for Scene {
         if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
             let clock = tree.state.downcast_mut::<Clock>();
             clock.seconds = now.saturating_duration_since(clock.start).as_secs_f32();
-            shell.request_redraw_at(*now + backcord_iced_kit::widgets::paced(FRAME));
+            shell.request_redraw_at(crate::video::next_frame(*now));
         }
     }
 
@@ -1105,6 +1098,8 @@ impl Widget<Message, IcedTheme, Renderer> for Scene {
                             drawn.area.size(),
                         ),
                         border: iced::Border::default().rounded(drawn.round),
+                        // Between the pixels too: the fish swim slowly.
+                        snap: false,
                         ..Default::default()
                     },
                     drawn.colour,

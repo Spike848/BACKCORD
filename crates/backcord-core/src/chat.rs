@@ -4991,6 +4991,12 @@ pub enum DiscordCommand {
     /// Read every room's draft kept on disk, for the quick switcher's
     /// Drafts; an [`Event::Draft`] follows for each.
     Drafts,
+    /// Read a room's draft kept on disk again, as the window comes back in
+    /// front: another BACKCORD on this login may have changed it
+    /// ([`Event::DraftElsewhere`]).
+    DraftAgain {
+        room: String,
+    },
     /// Fetch which app commands the account used, and when, as Discord's
     /// clients count them; [`Event::CommandsUsed`] follows.
     CommandsUsed,
@@ -8812,6 +8818,12 @@ pub enum Event {
         room: String,
         result: Result<Vec<ChatMessage>, String>,
     },
+    /// Discord didn't unpin `item`, as an [`Event::RoomError`] says: it's
+    /// still pinned.
+    UnpinRefused {
+        room: String,
+        item: String,
+    },
     /// [`DiscordCommand::StartThread`]'s thread, by room id, in the channel
     /// `room`, or why it didn't start.
     ThreadStarted {
@@ -9548,6 +9560,13 @@ pub enum Event {
     /// A draft saved by an earlier run.
     Draft {
         room: String,
+        body: String,
+    },
+    /// Another BACKCORD on this login changed the draft this one knew as
+    /// `was`, or with an empty `body` sent or cleared it.
+    DraftElsewhere {
+        room: String,
+        was: String,
         body: String,
     },
     Saved {
@@ -11057,6 +11076,22 @@ fn unlink_discord(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A server in Discovery that asks for applications too is the former.
+    #[test]
+    fn a_servers_features_say_how_people_join_it() {
+        let way = |features: &[&str]| {
+            GuildSettings {
+                features: features.iter().map(|name| (*name).to_owned()).collect(),
+                ..Default::default()
+            }
+            .join_way()
+        };
+        let apply = "MEMBER_VERIFICATION_MANUAL_APPROVAL";
+        assert_eq!(way(&["COMMUNITY"]), JoinWay::Invite);
+        assert_eq!(way(&[apply]), JoinWay::Apply);
+        assert_eq!(way(&[apply, "DISCOVERABLE"]), JoinWay::Discoverable);
+    }
 
     /// The avatars and banners as the Discord service makes their addresses,
     /// WebP since it asks for WebP, have moving versions when their hashes

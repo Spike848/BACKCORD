@@ -1,6 +1,10 @@
 //! What's pressed and dragged: a bar to move through something playing
 //! ([`Scrub`]), an edge that resizes ([`Splitter`]), and a row dragging
 //! moves ([`Drags`]).
+//!
+//! What follows the pointer says where it is once a frame, at the redraw
+//! that then shows it, however many moves a quick mouse makes between two
+//! (a thousand a second): each message has the view built and laid out.
 
 use std::time::Duration;
 
@@ -13,6 +17,22 @@ use iced::{
 };
 
 use super::{At, Hooks, Inner, Renderer, Wrap, moved_to};
+
+/// Whether `event` is the window's redraw.
+fn is_redraw(event: &iced::Event) -> bool {
+    matches!(
+        event,
+        iced::Event::Window(iced::window::Event::RedrawRequested(_))
+    )
+}
+
+/// Whether `event` is the left button going up.
+fn is_release(event: &iced::Event) -> bool {
+    matches!(
+        event,
+        iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+    )
+}
 
 /// Its child, across which a press says where it was pressed (from 0 at
 /// its left to 1 at its right) with `seek`, and so does the pointer while
@@ -48,9 +68,11 @@ impl<M: Clone> Wrap<'_, Scrub<'_, M>, M> {
 #[derive(Default)]
 pub struct ScrubState {
     held: bool,
-    /// Where along it the last seek said, so a move that stays there says
-    /// nothing.
+    /// Where along it the pointer took it last, so a move that stays there
+    /// says nothing.
     at: f32,
+    /// It isn't said yet.
+    owed: bool,
 }
 
 impl<M: Clone> Hooks<M> for Scrub<'_, M> {
@@ -72,12 +94,17 @@ impl<M: Clone> Hooks<M> for Scrub<'_, M> {
             && along(position.x) != state.at
         {
             state.at = along(position.x);
+            state.owed = true;
+            shell.request_redraw();
+        }
+        if (is_redraw(event) || is_release(event)) && std::mem::take(&mut state.owed) {
             shell.publish((self.seek)(state.at));
         }
         match event {
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 if let Some(position) = at.cursor.position_over(bounds) {
                     state.held = true;
+                    state.owed = false;
                     state.at = along(position.x);
                     shell.publish((self.seek)(state.at));
                     shell.capture_event();
@@ -105,9 +132,9 @@ impl<M: Clone> Hooks<M> for Scrub<'_, M> {
 // ---------------------------------------------------------------------------
 // A picture dragged within its frame
 
-/// Its child, which the pointer drags: each move with the button down
-/// says how far it went since the last, as fractions of the child's width
-/// and height, with `dragged`: Emoji Studio's picture in its square.
+/// Its child, which the pointer drags: with the button down each frame says
+/// how far it went since the last, as fractions of the child's width and
+/// height, with `dragged`: Emoji Studio's picture in its square.
 pub struct Pan<'a, M> {
     dragged: Box<dyn Fn(f32, f32) -> M + 'a>,
 }
@@ -126,10 +153,12 @@ impl<'a, M: Clone> Pan<'a, M> {
     }
 }
 
-/// Where the pointer was last, while the button is down on it.
+/// Where the pointer was as last said and where it is, while the button is
+/// down on it.
 #[derive(Default)]
 pub struct PanState {
     from: Option<Point>,
+    to: Point,
 }
 
 impl<M: Clone> Hooks<M> for Pan<'_, M> {
@@ -145,22 +174,28 @@ impl<M: Clone> Hooks<M> for Pan<'_, M> {
     ) {
         child.update(shell);
         let bounds = at.bounds;
-        if let Some(from) = state.from
+        if state.from.is_some()
             && let Some(position) = moved_to(event, at.cursor)
         {
-            state.from = Some(position);
-            let (dx, dy) = (position.x - from.x, position.y - from.y);
-            if dx != 0.0 || dy != 0.0 {
+            state.to = position;
+            shell.request_redraw();
+        }
+        if let Some(from) = state.from
+            && (is_redraw(event) || is_release(event))
+        {
+            let by = state.to - from;
+            if by.x != 0.0 || by.y != 0.0 {
+                state.from = Some(state.to);
                 shell.publish((self.dragged)(
-                    dx / bounds.width.max(1.0),
-                    dy / bounds.height.max(1.0),
+                    by.x / bounds.width.max(1.0),
+                    by.y / bounds.height.max(1.0),
                 ));
             }
         }
         match event {
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 if let Some(position) = at.cursor.position_over(bounds) {
-                    state.from = Some(position);
+                    (state.from, state.to) = (Some(position), position);
                     shell.capture_event();
                 }
             }
@@ -210,6 +245,8 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 struct SplitterState {
     /// Where the button went down, while it's held.
     from: Option<f32>,
+    /// How far the pointer has moved it, while that isn't said yet.
+    owed: Option<f32>,
     pointed: bool,
     last_click: Option<std::time::Instant>,
 }
@@ -280,6 +317,11 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Splitter<'_, M> {
             iced::Event::Mouse(mouse::Event::ButtonPressed(_))
                 | iced::Event::Window(iced::window::Event::Unfocused)
         );
+        if (lost || is_redraw(event) || is_release(event))
+            && let Some(by) = state.owed.take()
+        {
+            shell.publish((self.dragged)(by));
+        }
         if lost && state.from.take().is_some() {
             shell.publish(self.released.clone());
             shell.request_redraw();
@@ -294,7 +336,8 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Splitter<'_, M> {
                     shell.request_redraw();
                 }
                 if let (Some(from), Some(position)) = (state.from, moved_to(event, cursor)) {
-                    shell.publish((self.dragged)(position.x - from));
+                    state.owed = Some(position.x - from);
+                    shell.request_redraw();
                 }
             }
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
@@ -552,5 +595,107 @@ impl<M: Clone> Hooks<M> for Drags<'_, M> {
     /// No card beside a row while one is dragged.
     fn overlays(&self) -> bool {
         !self.tracking
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use iced::widget::Space;
+    use iced_test::Simulator;
+
+    use super::*;
+
+    #[derive(Clone, Debug, PartialEq)]
+    enum Said {
+        At(f32),
+        By(f32, f32),
+        Done,
+    }
+
+    /// `dragged` in a window 100 px square, pressed at `from` and moved
+    /// down and right: three frames of eight moves of a pixel, one with
+    /// none, then three moves and let go. What it says.
+    fn drag(dragged: Element<'_, Said>, from: Point) -> Vec<Said> {
+        let mut ui =
+            Simulator::with_size(iced::Settings::default(), Size::new(100.0, 100.0), dragged);
+        let frame = || {
+            iced::Event::Window(iced::window::Event::RedrawRequested(
+                std::time::Instant::now(),
+            ))
+        };
+        ui.point_at(from);
+        ui.simulate([iced::Event::Mouse(mouse::Event::ButtonPressed(
+            mouse::Button::Left,
+        ))]);
+        let mut to = from;
+        for moves in [8, 8, 8, 0, 3] {
+            for _ in 0..moves {
+                to = Point::new(to.x + 1.0, to.y + 1.0);
+                ui.point_at(to);
+                ui.simulate([iced::Event::Mouse(mouse::Event::CursorMoved {
+                    position: to,
+                })]);
+            }
+            if moves != 3 {
+                ui.simulate([frame()]);
+            }
+        }
+        ui.simulate([iced::Event::Mouse(mouse::Event::ButtonReleased(
+            mouse::Button::Left,
+        ))]);
+        ui.simulate([frame()]);
+        ui.into_messages().collect()
+    }
+
+    fn room() -> Space {
+        Space::new().width(100).height(100)
+    }
+
+    #[test]
+    fn a_scrub_seeks_once_a_frame_and_to_where_its_let_go() {
+        let scrub = Scrub::new(room(), Said::At).released(Said::Done);
+        let said = drag(scrub.into(), Point::new(0.0, 0.0));
+        assert_eq!(
+            said,
+            [
+                Said::At(0.0),
+                Said::At(0.08),
+                Said::At(0.16),
+                Said::At(0.24),
+                Said::At(0.27),
+                Said::Done,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_picture_dragged_says_once_a_frame_all_it_moved() {
+        let said = drag(Pan::new(room(), Said::By).into(), Point::new(0.0, 0.0));
+        assert_eq!(
+            said,
+            [
+                Said::By(0.08, 0.08),
+                Said::By(0.08, 0.08),
+                Said::By(0.08, 0.08),
+                Said::By(0.03, 0.03),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_edge_dragged_resizes_once_a_frame_and_as_its_let_go() {
+        let clear = Color::TRANSPARENT;
+        let edge = Splitter::new(clear, clear, clear, Said::At, Said::Done, Said::Done);
+        let said = drag(edge.into(), Point::new(1.0, 0.0));
+        assert_eq!(
+            said,
+            [
+                Said::At(8.0),
+                Said::At(16.0),
+                Said::At(24.0),
+                Said::At(27.0),
+                Said::Done,
+            ]
+        );
     }
 }

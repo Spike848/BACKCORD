@@ -23,6 +23,7 @@ use crate::{
     controls::{self, Check, heading, menu_panel},
     fonts::{BOLD, SEMIBOLD},
     pictures::Icon,
+    widgets::press::{Role, press},
 };
 use backcord_iced_kit::i18n::tr;
 
@@ -493,7 +494,13 @@ pub(super) fn share_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &'a Share) -> Elem
     let tab_button = |tab: ShareTab, label: &'static str, icon: Icon| -> Element<'a, Message> {
         let chosen = share.tab == tab;
         let ink = if chosen { accent } else { secondary };
-        button(
+        let keys = press(
+            label,
+            Role::Page { selected: chosen },
+            accent,
+            Some(share_message(ShareEvent::Tab(tab))),
+        );
+        let face = button(
             container(
                 row![
                     ctx.look.glyph(icon, 16, ink),
@@ -517,8 +524,8 @@ pub(super) fn share_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &'a Share) -> Elem
             },
             border: crate::style::round(8),
             ..Default::default()
-        })
-        .into()
+        });
+        keys.round(8.0, -1.0).wrap(face)
     };
     let tabs = container(
         row![
@@ -638,42 +645,50 @@ pub(super) fn share_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &'a Share) -> Elem
         // The stream's sound, shared or not, beside the gear.
         let sound = !ctx.layout.voice.stream_without_sound;
         let (sound_lit, sound_hover) = (theme.raised, theme.hover);
+        let keys = press(
+            tr("Sound"),
+            Role::Switch(sound),
+            theme.accent,
+            Some(Message::Call(Event::StreamSound(!sound))),
+        );
         foot = foot.push(
-            button(
-                row![
-                    ctx.look.glyph(
-                        if sound { Icon::Volume } else { Icon::VolumeOff },
-                        18,
-                        theme.secondary,
+            keys.round(8.0, -1.0).wrap(
+                button(
+                    row![
+                        ctx.look.glyph(
+                            if sound { Icon::Volume } else { Icon::VolumeOff },
+                            18,
+                            theme.secondary,
+                        ),
+                        text(if sound {
+                            tr("Sound on")
+                        } else {
+                            tr("Sound off")
+                        })
+                        .size(14)
+                        .font(SEMIBOLD)
+                        .color(theme.secondary),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center)
+                    .height(Length::Fill),
+                )
+                .padding([0, 12])
+                .height(40)
+                .on_press(Message::Call(Event::StreamSound(!sound)))
+                .style(move |_, status| button::Style {
+                    background: Some(
+                        if controls::lights(status) {
+                            sound_hover
+                        } else {
+                            sound_lit
+                        }
+                        .into(),
                     ),
-                    text(if sound {
-                        tr("Sound on")
-                    } else {
-                        tr("Sound off")
-                    })
-                    .size(14)
-                    .font(SEMIBOLD)
-                    .color(theme.secondary),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center)
-                .height(Length::Fill),
-            )
-            .padding([0, 12])
-            .height(40)
-            .on_press(Message::Call(Event::StreamSound(!sound)))
-            .style(move |_, status| button::Style {
-                background: Some(
-                    if controls::lights(status) {
-                        sound_hover
-                    } else {
-                        sound_lit
-                    }
-                    .into(),
-                ),
-                border: crate::style::round(8),
-                ..Default::default()
-            }),
+                    border: crate::style::round(8),
+                    ..Default::default()
+                }),
+            ),
         );
         let gear_open = share.gear;
         let lit = if gear_open {
@@ -694,6 +709,14 @@ pub(super) fn share_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &'a Share) -> Elem
             border: crate::style::round(8),
             ..Default::default()
         });
+        let gear = press(
+            tr("Stream settings"),
+            Role::Button,
+            theme.accent,
+            Some(share_message(ShareEvent::Gear(!gear_open))),
+        )
+        .round(8.0, -1.0)
+        .wrap(gear);
         foot = foot.push(
             iced::widget::tooltip(
                 gear,
@@ -893,7 +916,13 @@ fn source_card<'a>(
     .spacing(8)
     .align_y(Alignment::Center);
     let (active, hover) = (theme.active, theme.hover);
-    button(column![frame, name].spacing(8))
+    let keys = crate::widgets::press::press(
+        title,
+        Role::Option { chosen },
+        theme.accent,
+        Some(press.clone()),
+    );
+    let face = button(column![frame, name].spacing(8))
         .padding(8)
         .width(width)
         .on_press(press)
@@ -907,8 +936,8 @@ fn source_card<'a>(
             },
             border: crate::style::round(10),
             ..Default::default()
-        })
-        .into()
+        });
+    keys.round(10.0, -1.0).wrap(face)
 }
 
 /// What the share button opens while live: another window to share, the

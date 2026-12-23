@@ -11,7 +11,10 @@
 //! and the picture's fade always move: they cost a redraw a frame only
 //! while they show.
 //!
-//! What fades does it with the alpha of each quad or picture it draws.
+//! What fades does it with the alpha of each quad or picture it draws. All
+//! of it is drawn at the frame's own time ([`super::motion::draw_time`]),
+//! the one its redraw was told of, so tiles that move together stay
+//! together and step evenly.
 
 use std::{
     cell::RefCell,
@@ -25,10 +28,13 @@ use iced::{
         Clipboard, Layout, Renderer as _, Shell, Widget, layout, renderer,
         widget::{Tree, tree},
     },
-    mouse, window,
+    mouse,
 };
 
-use super::{At, Hooks, Inner, Renderer, Stateless, Wrap, motion::shown};
+use super::{
+    At, Hooks, Inner, Renderer, Stateless, Wrap,
+    motion::{draw_time, next_frame, redraw, shown},
+};
 use crate::renderer::{self as window_renderer, Recording, faded};
 
 /// A camera's first picture fading in over its placeholder.
@@ -139,14 +145,14 @@ impl<M> Widget<M, Theme, Renderer> for Placeholder {
         shell: &mut Shell<'_, M>,
         viewport: &Rectangle,
     ) {
-        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
+        if let Some(now) = redraw(event) {
             let since = tree.state.downcast_mut::<Since>();
-            since.0.get_or_insert(*now);
-            // The cubes go round while it shows, a frame at the pace Game
-            // Mode allows, as the flames do; scrolled out of view, they
-            // ask for none.
+            since.0.get_or_insert(now);
+            // The cubes go round while it shows, with every frame of the
+            // screen, or at the pace Game Mode allows, as the flames do;
+            // scrolled out of view, they ask for none.
             if viewport.intersects(&layout.bounds()) {
-                shell.request_redraw_at(*now + super::paced(super::flames::FRAME));
+                super::each_frame(shell, event);
             }
         }
     }
@@ -161,7 +167,7 @@ impl<M> Widget<M, Theme, Renderer> for Placeholder {
         _cursor: mouse::Cursor,
         _viewport: &Rectangle,
     ) {
-        let now = Instant::now();
+        let now = draw_time();
         let since = tree.state.downcast_ref::<Since>().0.unwrap_or(now);
         let shown = shown(since, now, placeholder_fade());
         let bounds = layout.bounds();
@@ -275,10 +281,10 @@ impl<M> Hooks<M> for Glide {
         shell: &mut Shell<'_, M>,
         child: &mut Inner<'_, '_, M>,
     ) {
-        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
-            && glided(self.from, self.since, *now) != Way::HOME
+        if let Some(now) = redraw(event)
+            && glided(self.from, self.since, now) != Way::HOME
         {
-            shell.request_redraw();
+            next_frame(shell, event);
         }
         child.update(shell);
     }
@@ -290,7 +296,7 @@ impl<M> Hooks<M> for Glide {
         at: At,
         child: &mut dyn FnMut(&mut Renderer),
     ) {
-        let way = glided(self.from, self.since, Instant::now());
+        let way = glided(self.from, self.since, draw_time());
         if way == Way::HOME {
             child(renderer);
         } else {
@@ -422,7 +428,7 @@ impl<M> Hooks<M> for Leaves<'_> {
         at: At,
         child: &mut dyn FnMut(&mut Renderer),
     ) {
-        let now = Instant::now();
+        let now = draw_time();
         if glide_time().is_zero() || !self.leaving.due(&self.key, now) {
             child(renderer);
             return;
@@ -457,10 +463,10 @@ impl<M> Hooks<M> for Left<'_> {
         shell: &mut Shell<'_, M>,
         _child: &mut Inner<'_, '_, M>,
     ) {
-        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
-            && self.leaving.sweep(*now)
+        if let Some(now) = redraw(event)
+            && self.leaving.sweep(now)
         {
-            shell.request_redraw();
+            next_frame(shell, event);
         }
     }
 
@@ -474,7 +480,7 @@ impl<M> Hooks<M> for Left<'_> {
         let Some(seen) = at.bounds.intersection(&at.viewport) else {
             return;
         };
-        let now = Instant::now();
+        let now = draw_time();
         for gone in self.leaving.going.borrow().iter() {
             let t = shown(gone.since, now, glide_time());
             if t >= 1.0 {
@@ -525,10 +531,10 @@ impl<M> Hooks<M> for Join {
         shell: &mut Shell<'_, M>,
         child: &mut Inner<'_, '_, M>,
     ) {
-        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
-            && self.shown(*now) < 1.0
+        if let Some(now) = redraw(event)
+            && self.shown(now) < 1.0
         {
-            shell.request_redraw();
+            next_frame(shell, event);
         }
         child.update(shell);
     }
@@ -540,7 +546,7 @@ impl<M> Hooks<M> for Join {
         at: At,
         child: &mut dyn FnMut(&mut Renderer),
     ) {
-        let shown = self.shown(Instant::now());
+        let shown = self.shown(draw_time());
         if shown >= 1.0 {
             child(renderer);
             return;
@@ -601,13 +607,13 @@ impl<M> Hooks<M> for Rise {
         _child: &mut Inner<'_, '_, M>,
     ) {
         // It takes no pointer or keys, only the window's redraws.
-        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
-            && self.along(*now) < 1.0
+        if let Some(now) = redraw(event)
+            && self.along(now) < 1.0
         {
             if super::motion::reduce_motion() {
                 shell.request_redraw_at(self.since + self.lasts);
             } else {
-                shell.request_redraw();
+                next_frame(shell, event);
             }
         }
     }
@@ -628,7 +634,7 @@ impl<M> Hooks<M> for Rise {
         at: At,
         child: &mut dyn FnMut(&mut Renderer),
     ) {
-        let along = self.along(Instant::now());
+        let along = self.along(draw_time());
         if along >= 1.0 {
             return;
         }

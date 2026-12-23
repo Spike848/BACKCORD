@@ -23,9 +23,8 @@ marked `BACKCORD port` in the source and numbered there:
    and whole-pixel positions; anything else takes the stock path.
 3. `engine.rs` `draw_quad`: a plain one-colour rectangle is filled inside
    the clip, with no mask and no anti-aliased path.
-4. `engine.rs` `adjust_clip_mask`: clip masks are only ever rectangles here;
-   only the rows of the old and new one are touched, and setting the same
-   one again does nothing.
+4. Clip masks are only ever rectangles here, and none is kept: patch 32
+   draws inside the rectangle instead.
 5. `engine.rs` `draw_text`, `text.rs`: text is clipped by its rectangle in
    the blit, with no mask.
 6. `raster.rs`: the one-to-one copy also takes partly transparent pictures
@@ -35,9 +34,9 @@ marked `BACKCORD port` in the source and numbered there:
 8. `blit.rs` `gradient`, from `draw_quad`: a linear-gradient quad on whole
    pixels without border or shadow is filled directly inside the clip, as
    tiny-skia's `SpreadMode::Pad` gradient colours it.
-9. `window/compositor.rs` `merged`: two damaged regions merge when their
-   union adds no more than iced's own threshold (20,000 px), so a scrolled
-   list is one region a frame.
+9. `window/compositor.rs` `merged`: any two damaged regions merge when that
+   costs no more than drawing both (how it's counted: patch 31), so a
+   scrolled list is one region a frame.
 10. `raster.rs`: a picture drawn scaled with a `border_radius` is filled as
     its rounded rectangle (`engine::rounded_rectangle`, now `pub(crate)`)
     with the picture as a pattern; stock filled the whole rectangle.
@@ -76,7 +75,7 @@ marked `BACKCORD port` in the source and numbered there:
 
 17. `engine.rs` `draw_quad`: a shadow's pixels are worked out once for its
     whole reach and, when it's small (a hover bar's, at most 32 Ki
-    pixels), kept: the last eight, by size, place within a pixel, corners,
+    pixels), kept (how many: patch 28), by size, place within a pixel, corners,
     blur, offset and colour. Each frame copies the bands it
     needs from them. Stock, and with patch 11, every pixel was worked out
     again each frame, so the hover bar moving with a scroll, or a menu
@@ -154,6 +153,12 @@ marked `BACKCORD port` in the source and numbered there:
 Unmarked lines are iced's. Updating iced means taking the new
 iced_tiny_skia and carrying each marked change over.
 
+- `src/text.rs` `settled`, `whole_down`: a text's place loses what f32's
+  arithmetic added and is rounded the same way above the frame's top as under
+  it, as in iced_wgpu's `text.rs`: a row scrolled at 125% or 150% keeps its
+  shape and doesn't jump a pixel. A test in `text.rs` moves one a pixel at a
+  time.
+
 - `src/fade.rs` (new), the `draw_*` methods in `src/layer.rs`: `set_fade`,
   a part of its alpha that every quad, text and picture drawn keeps, for a
   group fading in.
@@ -167,3 +172,59 @@ iced_tiny_skia and carrying each marked change over.
 27. `text.rs` `GlyphCache::allocate`: a glyph that draws nothing (a space)
    or that swash can't draw is kept as an empty entry, so it isn't asked of
    swash again on every draw.
+28. `engine.rs` `Shadows`: of patches 17 and 18's shadows, up to 64 shapes
+   are kept, each apart from its colour (its last four, at most a megabyte
+   in all), and the one drawn longest ago goes first. With eight kept, first
+   in first out, a frame with more (neon glows take two to each person
+   speaking) worked every one of them out again, and a glow whose colour
+   moves (a super reaction's) did so on each frame: a square root and a
+   curve for each pixel, where a new colour is one multiplication. A region
+   that shows none of a shadow works none out. The pixels are the same.
+   Tests in `engine.rs` count what's worked out.
+29. `text.rs` `draw`, `Glyph`: a line clear of the clip has none of its
+   glyphs looked up. Stock looked up all of a text's for any part of it
+   drawn again: a long message's or code block's for the strip that changed.
+   Each glyph drawn asks the glyph map once, not three times (it says itself
+   when it was last drawn). Tests in `text.rs` count the glyphs asked for.
+30. `layer.rs` `damage`, `changed`, `same_image`, `engine.rs` `draw_text`:
+   what differs between two frames. Layers, and what's in each, are matched
+   from the start and from the end, so one more or one fewer damages where it
+   is. Stock paired them by their place in the list: a row's hover, a tooltip
+   or a particle more moved all after it along, and most of the window was
+   drawn again. A layer that comes, goes or changes its bounds damages where
+   its contents show, not its bounds, and nothing outside a layer's bounds
+   counts, so a moving picture scrolled out of its list draws nothing.
+   Pictures are the same when their handles' ids are; stock then compared
+   their pixels too, reading every picture on the screen on every frame. A
+   text placed by its middle or end is damaged where it shows, and drawn
+   inside its clip. Tests in `layer.rs`.
+31. `window/compositor.rs` `merged`, `walk`: two regions merge when one round
+   both has no more pixels than the two, and what looking through the layers
+   once more costs, by how much is in them. Stock, and with patch 9, any two
+   merged that took in less than 20,000 pixels more, one after another, so a
+   few dozen small moving parts became the window. At most 64 regions. Tests
+   beside it count regions and their area.
+32. `engine.rs` `clipped`: a path, or a turned picture, that reaches out of
+   the clip is drawn on a copy of the part of the frame it shows in, a strip
+   of at most 64 Ki pixels at a time, and copied back. Stock drew all of it
+   through a mask of the window's size, so a card's see-through edge cost its
+   whole area for each small region on it; and the mask was filled anew for
+   each layer in each region, whether or not it was used. The mask (a byte
+   for each of the window's pixels) is gone. A turned picture's corners are
+   drawn when only they are in the region. A test in `engine.rs`.
+33. `text.rs` `Kept`, `GlyphCache`, `trim_cache`: glyphs are let go when
+   enough new ones have been made, not after 300 frames without them: a small
+   part moving for a second or two emptied the cache of all others, and the
+   next scroll or hover rasterized them all in one frame. Each is rasterized
+   once and coloured for each colour it's drawn in, so a name whose colour
+   moves isn't rasterized on every frame. Texts laid out as they're drawn
+   stay likewise, where stock dropped each one a frame didn't draw. Tests in
+   `text.rs` count what's rasterized.
+34. `blit.rs` `resized`: each source row is stretched once and kept for the
+   rows sampling it, and two rows are mixed at a time with no branch. A
+   picture that grows is scaled anew on every frame. The pixels are the same;
+   a test compares them with each worked out by itself.
+35. `window/compositor.rs` `present`, `layer.rs` `Clone`: a frame in which
+   nothing differs shares the last one's layers, which stock copied, and any
+   other is kept in the room of the oldest, not newly allocated. Regions are
+   merged once when the buffer is the one shown.

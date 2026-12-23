@@ -7,7 +7,8 @@
 //! changes ([`bounce`]).
 //!
 //! All of it is springs: they start from wherever the last left off, so
-//! anything can be turned back halfway, and are solved exactly, so they
+//! anything can be turned back halfway, and are solved exactly, on the
+//! animations' own even clock ([`super::motion::frame_time`]), so they
 //! look the same at any frame rate. A widget asks for the next frame only
 //! while it moves, and moves what its child draws rather than the view.
 //! With Phoenix animations off, or with Reduce Motion, everything is where
@@ -27,7 +28,10 @@ use iced::{
     window,
 };
 
-use super::{At, Hooks, Inner, Renderer, Wrap};
+use super::{
+    At, Hooks, Inner, Renderer, Wrap,
+    motion::{moment, next_frame, redraw},
+};
 
 /// Whether the rail moves: Phoenix animations on, Reduce Motion off.
 pub fn lively() -> bool {
@@ -136,20 +140,12 @@ impl Clock {
     }
 
     /// Keeps going while something `moving`, asking for the next frame.
-    fn settle<M>(&mut self, moving: bool, shell: &mut Shell<'_, M>) {
+    fn settle<M>(&mut self, moving: bool, shell: &mut Shell<'_, M>, event: &iced::Event) {
         if moving {
-            shell.request_redraw();
+            next_frame(shell, event);
         } else {
             self.0 = None;
         }
-    }
-}
-
-/// The frame `event` announces, if it does.
-fn frame(event: &iced::Event) -> Option<Instant> {
-    match event {
-        iced::Event::Window(window::Event::RedrawRequested(now)) => Some(*now),
-        _ => None,
     }
 }
 
@@ -371,13 +367,13 @@ impl<M: Clone> Hooks<M> for Drift<'_, M> {
         if let iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event
             && at.cursor.is_over(at.bounds)
         {
-            self.begin(state, Instant::now());
+            self.begin(state, moment());
             state.home = state.place.value;
             state.pressed = pointer;
             state.pointer = pointer;
             state.speed = 0.0;
         }
-        let now = frame(event);
+        let now = redraw(event);
         let moved = matches!(event, iced::Event::Mouse(mouse::Event::CursorMoved { .. }));
         if (moved || now.is_some())
             && let Some(lifted) = &self.lifted
@@ -409,7 +405,7 @@ impl<M: Clone> Hooks<M> for Drift<'_, M> {
         };
         match self.step(state, now) {
             Next::Rest => {}
-            Next::Now => shell.request_redraw(),
+            Next::Now => next_frame(shell, event),
             Next::At(at) => shell.request_redraw_at(at),
         }
     }
@@ -648,10 +644,10 @@ impl<M> Hooks<M> for Tile {
         if (state.over, state.pressed) != before {
             shell.request_redraw();
         }
-        if let Some(now) = frame(event) {
+        if let Some(now) = redraw(event) {
             state.side = at.bounds.width;
             let moving = self.step(state, now);
-            state.clock.settle(moving, shell);
+            state.clock.settle(moving, shell, event);
         }
     }
 
@@ -828,7 +824,7 @@ impl<M> Hooks<M> for Stretch {
         shell: &mut Shell<'_, M>,
         _child: &mut Inner<'_, '_, M>,
     ) {
-        let Some(now) = frame(event) else {
+        let Some(now) = redraw(event) else {
             return;
         };
         let shown = if self.shown { 1.0 } else { 0.0 };
@@ -842,7 +838,7 @@ impl<M> Hooks<M> for Stretch {
         let mut moving = PLACE.go(&mut state.place, self.to, since);
         moving |= PLACE.go(&mut state.height, self.height, since);
         moving |= FADE.go(&mut state.shown, shown, since);
-        state.clock.settle(moving, shell);
+        state.clock.settle(moving, shell, event);
     }
 
     fn draw(
@@ -927,9 +923,9 @@ impl<M> Hooks<M> for Bounce {
         child: &mut Inner<'_, '_, M>,
     ) {
         child.update(shell);
-        if let Some(now) = frame(event) {
+        if let Some(now) = redraw(event) {
             let moving = self.step(state, now);
-            state.clock.settle(moving, shell);
+            state.clock.settle(moving, shell, event);
         }
     }
 

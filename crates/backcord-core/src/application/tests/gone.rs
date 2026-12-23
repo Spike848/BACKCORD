@@ -237,3 +237,107 @@ fn a_thread_beside_closes_as_it_is_deleted() {
     });
     assert!(app.state.aside.is_none());
 }
+
+/// A thread opened after a jump into another isn't the jump's: opened by
+/// itself later, the first used to go to the message still.
+#[test]
+fn a_jump_waiting_for_its_thread_ends_as_another_is_opened() {
+    let mut app = reading(&["d:5"]);
+    app.dispatch(Action::JumpInRoom {
+        room: "discord:10:30".into(),
+        item: "d:9".into(),
+    });
+    assert!(app.pending_jump.is_some());
+    app.dispatch(Action::Open("discord:10:31".into()));
+    assert_eq!(app.pending_open.as_deref(), Some("discord:10:31"));
+    assert_eq!(app.pending_jump, None);
+}
+
+/// A link into a DM that's closed did nothing at all.
+#[test]
+fn a_jump_into_a_conversation_not_known_says_so() {
+    let mut app = reading(&["d:5"]);
+    app.state.notice = None;
+    let jump = Action::JumpInRoom {
+        room: "discord:@me:77".into(),
+        item: "d:9".into(),
+    };
+    assert!(app.dispatch(jump).is_empty());
+    assert_eq!(app.state.selected.as_deref(), Some(GENERAL));
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("BACKCORD can't open that conversation. It may be closed, or in a server you left.")
+    );
+}
+
+/// What was open over a conversation stayed over the empty screen after it.
+#[test]
+fn a_conversation_that_closes_takes_what_was_open_over_it() {
+    let mut app = reading(&["d:5"]);
+    app.state.jump = Some(("d:5".into(), 1));
+    app.state.mention_query = Some(('@', "bo".into()));
+    app.state.found_members = vec![member("2", "Bob")];
+    app.state.pins = Some(crate::application::Pins {
+        room: GENERAL.into(),
+        ..Default::default()
+    });
+    app.state.add_people = Some(crate::application::AddPeople {
+        room: GENERAL.into(),
+        ..Default::default()
+    });
+    app.deselect();
+    assert_eq!(app.state.selected, None);
+    assert_eq!(app.state.jump, None);
+    assert_eq!(app.state.mention_query, None);
+    assert!(app.state.found_members.is_empty());
+    assert!(app.state.pins.is_none() && app.state.add_people.is_none());
+}
+
+#[test]
+fn a_jump_into_a_thread_not_listed_waits_for_it() {
+    use backcord_discord::ready::{Channel, Thread};
+    let mut app = reading(&["d:5"]);
+    app.dispatch(Action::JumpInRoom {
+        room: "discord:10:30".into(),
+        item: "d:9".into(),
+    });
+    change_server(&mut app, |server| {
+        server.threads.push(Channel {
+            id: "30".into(),
+            name: "Plans".into(),
+            parent: Some("11".into()),
+            thread: Some(Box::new(Thread {
+                joined: true,
+                ..Default::default()
+            })),
+            ..Default::default()
+        });
+    });
+    assert_eq!(app.state.selected.as_deref(), Some("discord:10:30"));
+    assert!(
+        app.seeking
+            .as_ref()
+            .is_some_and(|seeking| seeking.item == "d:9")
+    );
+}
+
+#[test]
+fn several_of_the_newest_deleted_at_once_count_as_deleted() {
+    let list = |items: &[&str]| -> Vec<Arc<ChatMessage>> {
+        items
+            .iter()
+            .map(|item| message(item, true).into())
+            .collect()
+    };
+    let before = list(&["d:5", "d:6", "d:7", "d:8"]);
+    assert!(crate::application::deleted_since(
+        &before,
+        &list(&["d:5", "d:6"]),
+        "d:7"
+    ));
+    assert!(!crate::application::deleted_since(
+        &before,
+        &list(&["d:7", "d:8"]),
+        "d:5"
+    ));
+}

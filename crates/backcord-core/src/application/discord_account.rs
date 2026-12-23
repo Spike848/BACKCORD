@@ -157,7 +157,8 @@ impl Application {
                 // A window of older messages doesn't read the newest.
                 if self.state.room_ready
                     && !self.state.detached
-                    && (room.forum || self.state.reading && self.read_marker.is_none())
+                    && (room.forum && self.looked_at()
+                        || self.state.reading && self.read_marker.is_none())
                     && room.network == Network::Discord
                     && (room.unread > 0 || room.mentions > 0)
                     && self.held_unread.as_ref() != Some(&room.id) =>

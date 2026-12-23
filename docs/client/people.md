@@ -12,8 +12,8 @@ member list, the DMs, and the lists still to come build on it.
   role's colours run through its letters, as in the chat), server tag, role icon, boosting gem, timeout clock and
   activity line; the nameplate, the decoration, a moving avatar and a
   status's animated emoji play while in sight, and under the pointer a
-  gradient or holographic role's colours run through the name and back
-  (`Elide::flowing`). Over the list, a server's Activity panel
+  gradient or holographic role's colours run through the name and back,
+  a new shade in each of the screen's frames (`Elide::flowing`). Over the list, a server's Activity panel
   shows the first three cards of Discord's activity feed (what each person
   plays, listens to or watches, and since when); its eye hides the cards,
   kept in `layout.json`, and its arrow opens the whole feed. Under it,
@@ -138,7 +138,7 @@ member list, the DMs, and the lists still to come build on it.
   link. The selection goes with the profile it's in. The full
   profile (`full.rs`) has the card down its left, with Message, Friends and
   More under the name (Add Friend, Accept or the request sent first, in words, for anyone else), Member Since, Friends Since, the roles, connections
-  and the note (saved on Enter, and as the profile closes, grows or goes
+  and, under all that so what comes late leaves it the keys, the note (saved on Enter, and as the profile closes, grows or goes
   to another person; Escape puts back what was kept; what scrolls ends 12 px
   over the card's edge, as on the floating card, so nothing runs into its
   round corners), and its tabs on the
@@ -229,7 +229,7 @@ member list, the DMs, and the lists still to come build on it.
   tip and, once chosen, along the foot; one clicked is chosen and
   ringed, and the preview beside the list and the editor's card wear it;
   the moving pictures of the tile pointed at (`Editor::pointed`) and of the
-  one chosen alone are asked for, and they play at most 30 frames a second;
+  one chosen alone are asked for, and they play every frame;
   the preview's effect has a clock of its own (`EffectClock::editor`);
   Apply, for one owned, asks before Discord saves it, Go to Shop opens
   one of the shop's in Discord's; the Badges tile opens their window

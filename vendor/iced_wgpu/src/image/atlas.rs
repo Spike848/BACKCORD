@@ -1,4 +1,5 @@
 pub mod entry;
+pub mod pages;
 
 mod allocation;
 mod allocator;
@@ -10,10 +11,10 @@ pub use layer::Layer;
 
 use allocator::Allocator;
 
-/// BACKCORD port: the width and height of the shared atlas's layers. Every
-/// window has an atlas, from its first frame: 4 MiB a layer at 1024 by 1024,
-/// where stock's 2048 took 16. Pictures larger than a layer have a texture
-/// of their own (`frames.rs`).
+/// BACKCORD port: the width and height of the shared pictures' pages
+/// (`pages.rs`): 4 MiB each at 1024 by 1024, where stock's layers of 2048
+/// took 16. Pictures larger than a page have a texture of their own
+/// (`frames.rs`).
 pub const DEFAULT_SIZE: u32 = 1024;
 
 /// BACKCORD port: where each picture's pixels start in the staging belt, in
@@ -31,13 +32,6 @@ use crate::core::Size;
 use crate::graphics::color;
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
-
-/// BACKCORD port: how long the layers at the end must stay empty before
-/// the atlas gives them back. Moving pictures' next frames are uploaded
-/// before the last ones leave: with no wait, an atlas they fill would grow
-/// and shrink, rebuilding its texture, about every frame.
-const SHRINK_AFTER: Duration = Duration::from_secs(3);
 
 #[derive(Debug)]
 pub struct Atlas {
@@ -51,10 +45,6 @@ pub struct Atlas {
     texture_bind_group: Arc<wgpu::BindGroup>,
     texture_layout: wgpu::BindGroupLayout,
     layers: Vec<Layer>,
-    /// BACKCORD port: since when the atlas has had more layers than it
-    /// would keep on shrinking, without a break; `None` while it needs them
-    /// all.
-    spare_since: Option<Instant>,
 }
 
 impl Atlas {
@@ -153,7 +143,6 @@ impl Atlas {
             texture_bind_group: Arc::new(texture_bind_group),
             texture_layout,
             layers,
-            spare_since: None,
         }
     }
 
@@ -223,21 +212,6 @@ impl Atlas {
     #[cfg(feature = "image")]
     pub fn clear(&mut self) {
         self.layers.fill_with(|| Layer::Empty);
-    }
-
-    pub fn remove(&mut self, entry: &Entry) {
-        log::debug!("Removing atlas entry: {entry:?}");
-
-        match entry {
-            Entry::Contiguous(allocation) => {
-                self.deallocate(allocation);
-            }
-            Entry::Fragmented { fragments, .. } => {
-                for fragment in fragments {
-                    self.deallocate(&fragment.allocation);
-                }
-            }
-        }
     }
 
     fn allocate(&mut self, width: u32, height: u32) -> Option<Entry> {
@@ -343,27 +317,6 @@ impl Atlas {
 
         // We ran out of memory (?)
         None
-    }
-
-    fn deallocate(&mut self, allocation: &Allocation) {
-        log::debug!("Deallocating atlas: {allocation:?}");
-
-        match allocation {
-            Allocation::Full { layer, .. } => {
-                self.layers[*layer] = Layer::Empty;
-            }
-            Allocation::Partial { layer, region, .. } => {
-                let layer = &mut self.layers[*layer];
-
-                if let Layer::Busy(allocator) = layer {
-                    allocator.deallocate(region);
-
-                    if allocator.is_empty() {
-                        *layer = Layer::Empty;
-                    }
-                }
-            }
-        }
     }
 
     fn upload_allocation(
@@ -513,34 +466,6 @@ impl Atlas {
         self.rebuild(kept, device, encoder, backend);
     }
 
-    /// BACKCORD port: gives back the layers at the end that hold nothing
-    /// once pictures left the cache (a channel full of pictures scrolled
-    /// through, then closed), keeping one empty layer for the next
-    /// picture. Stock, the atlas only grew: every layer is 16 MiB of video
-    /// memory at its 2048 by 2048, held until the window closed. Only once
-    /// the spare layers stayed spare for `SHRINK_AFTER`, so moving pictures
-    /// don't have the texture rebuilt each frame.
-    pub fn shrink(
-        &mut self,
-        device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-    ) {
-        let Some(kept) = layers_to_shrink_to(
-            &self.layers,
-            self.backend,
-            &mut self.spare_since,
-            Instant::now(),
-        ) else {
-            return;
-        };
-        log::debug!(
-            "Shrinking atlas from {} layers to {kept}",
-            self.layers.len()
-        );
-        self.layers.truncate(kept);
-        self.rebuild(kept, device, encoder, self.backend);
-    }
-
     /// A texture of as many layers as `self.layers`, with the first
     /// `copied` of the old one's layers copied into it, where they hold
     /// something.
@@ -640,98 +565,9 @@ impl Atlas {
     }
 }
 
-/// BACKCORD port: how many of `layers` the atlas keeps when it shrinks:
-/// up to the last that holds something, and one empty layer after it, or
-/// at least one layer (two on GL, whose texture would otherwise stop
-/// being an array).
-fn layers_kept(layers: &[Layer], backend: wgpu::Backend) -> usize {
-    let used = layers
-        .iter()
-        .rposition(|layer| !layer.is_empty())
-        .map_or(0, |last| last + 1);
-    let least = if backend == wgpu::Backend::Gl { 2 } else { 1 };
-    (used + 1).max(least)
-}
-
-/// BACKCORD port: how many layers the atlas shrinks to at `now`, if it
-/// shrinks: only when it has had layers to spare, with no break, for
-/// `SHRINK_AFTER`. `spare_since` remembers since when.
-fn layers_to_shrink_to(
-    layers: &[Layer],
-    backend: wgpu::Backend,
-    spare_since: &mut Option<Instant>,
-    now: Instant,
-) -> Option<usize> {
-    let kept = layers_kept(layers, backend);
-    if kept >= layers.len() {
-        *spare_since = None;
-        return None;
-    }
-    let since = *spare_since.get_or_insert(now);
-    if now.duration_since(since) < SHRINK_AFTER {
-        return None;
-    }
-    *spare_since = None;
-    Some(kept)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// BACKCORD port: the empty layers at the end go but one; the empty
-    /// ones between pictures stay, as moving pictures would cost a copy
-    /// each. (When it shrinks at all: see the test below.)
-    #[test]
-    fn a_shrinking_atlas_keeps_what_holds_pictures_and_one_spare() {
-        use wgpu::Backend::{Dx12, Gl, Vulkan};
-        let full = || Layer::Full;
-        assert_eq!(layers_kept(&[Layer::Empty], Dx12), 1);
-        assert_eq!(layers_kept(&[const { Layer::Empty }; 6], Vulkan), 1);
-        assert_eq!(layers_kept(&[const { Layer::Empty }; 6], Gl), 2);
-        assert_eq!(layers_kept(&[full(), Layer::Empty], Dx12), 2);
-        assert_eq!(
-            layers_kept(&[full(), Layer::Empty, Layer::Empty, Layer::Empty], Dx12),
-            2
-        );
-        assert_eq!(
-            layers_kept(&[Layer::Empty, full(), Layer::Empty, full(), Layer::Empty, Layer::Empty], Dx12),
-            5
-        );
-        assert_eq!(layers_kept(&[full(), full()], Dx12), 3);
-    }
-
-    /// BACKCORD port: pictures filling two layers, uploaded and freed in
-    /// turn, frame after frame, leave the atlas alone; once the layers stay
-    /// empty for `SHRINK_AFTER`, it shrinks.
-    #[test]
-    fn an_atlas_shrinks_only_after_its_spare_layers_stayed_spare() {
-        use wgpu::Backend::Dx12;
-        let held = [Layer::Full, Layer::Full, Layer::Empty];
-        let freed = [Layer::Empty, Layer::Empty, Layer::Empty];
-        let start = Instant::now();
-        let frame = Duration::from_millis(16);
-        let mut spare_since = None;
-        for i in 0..1000u32 {
-            let now = start + frame * i;
-            let layers: &[Layer] = if i % 2 == 0 { &held } else { &freed };
-            assert_eq!(
-                layers_to_shrink_to(layers, Dx12, &mut spare_since, now),
-                None,
-                "frame {i}"
-            );
-        }
-        let mut now = start + frame * 1000;
-        assert_eq!(
-            layers_to_shrink_to(&freed, Dx12, &mut spare_since, now),
-            None
-        );
-        now += SHRINK_AFTER;
-        assert_eq!(
-            layers_to_shrink_to(&freed, Dx12, &mut spare_since, now),
-            Some(1)
-        );
-    }
 
     /// BACKCORD port: every upload starts where DX12 copies from without
     /// a buffer of its own, and where the belt and the other backends can.

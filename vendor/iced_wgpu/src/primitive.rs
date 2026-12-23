@@ -1,11 +1,13 @@
 //! Draw custom primitives.
 use crate::core::{self, Rectangle};
-use crate::graphics::Viewport;
+use crate::graphics::{Shell, Viewport};
 use crate::graphics::futures::{MaybeSend, MaybeSync};
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::any::{Any, TypeId};
 use std::fmt::Debug;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 
 /// A batch of primitives.
 pub type Batch = Vec<Instance>;
@@ -20,6 +22,14 @@ pub trait Primitive: Debug + MaybeSend + MaybeSync + 'static {
     /// All instances of this [`Primitive`] type will share the same
     /// [`Renderer`].
     type Pipeline: Pipeline + MaybeSend + MaybeSync;
+
+    /// BACKCORD port: whether nothing is drawn in its place until its
+    /// pipeline is made on a thread, the first time. Else the window stands
+    /// still while the shaders are compiled, unless [`ready`] was asked
+    /// first.
+    fn can_wait(&self) -> bool {
+        false
+    }
 
     /// Processes the [`Primitive`], allowing for GPU buffer allocation.
     fn prepare(
@@ -118,6 +128,9 @@ pub(crate) trait Stored:
 #[derive(Debug)]
 struct BlackBox<P: Primitive> {
     primitive: P,
+    /// BACKCORD port: it was prepared, so it can be drawn: its pipeline may
+    /// come from its thread between the two.
+    prepared: AtomicBool,
 }
 
 impl<P: Primitive> Stored for BlackBox<P> {
@@ -130,18 +143,30 @@ impl<P: Primitive> Stored for BlackBox<P> {
         bounds: &Rectangle,
         viewport: &Viewport,
     ) {
-        if !storage.has::<P>() {
-            storage.store::<P, _>(P::Pipeline::new(device, queue, format));
+        // BACKCORD port: kept by the pipeline's type, not the primitive's:
+        // two kinds of primitive that share one had it compiled twice, and
+        // what one of them told its own, the other's never heard.
+        if !storage.has::<P::Pipeline>() {
+            if self.primitive.can_wait()
+                && let Some(windows) = windows()
+            {
+                windows.make::<P>();
+                return;
+            }
+            storage.store::<P::Pipeline, _>(P::Pipeline::new(
+                device, queue, format,
+            ));
         }
 
         let renderer = storage
-            .get_mut::<P>()
+            .get_mut::<P::Pipeline>()
             .expect("renderer should be initialized")
             .downcast_mut::<P::Pipeline>()
             .expect("renderer should have the proper type");
 
         self.primitive
             .prepare(renderer, device, queue, bounds, viewport);
+        self.prepared.store(true, Ordering::Relaxed);
     }
 
     fn draw(
@@ -149,9 +174,14 @@ impl<P: Primitive> Stored for BlackBox<P> {
         storage: &Storage,
         render_pass: &mut wgpu::RenderPass<'_>,
     ) -> bool {
-        let renderer = storage
-            .get::<P>()
-            .expect("renderer should be initialized")
+        // BACKCORD port: still being made, nothing is drawn.
+        let Some(renderer) = storage
+            .get::<P::Pipeline>()
+            .filter(|_| self.prepared.load(Ordering::Relaxed))
+        else {
+            return true;
+        };
+        let renderer = renderer
             .downcast_ref::<P::Pipeline>()
             .expect("renderer should have the proper type");
 
@@ -165,9 +195,10 @@ impl<P: Primitive> Stored for BlackBox<P> {
         target: &wgpu::TextureView,
         clip_bounds: &Rectangle<u32>,
     ) {
-        let renderer = storage
-            .get::<P>()
-            .expect("renderer should be initialized")
+        let Some(renderer) = storage.get::<P::Pipeline>() else {
+            return;
+        };
+        let renderer = renderer
             .downcast_ref::<P::Pipeline>()
             .expect("renderer should have the proper type");
 
@@ -191,7 +222,10 @@ impl Instance {
     pub fn new(bounds: Rectangle, primitive: impl Primitive) -> Self {
         Instance {
             bounds,
-            primitive: Box::new(BlackBox { primitive }),
+            primitive: Box::new(BlackBox {
+                primitive,
+                prepared: AtomicBool::new(false),
+            }),
         }
     }
 }
@@ -200,6 +234,93 @@ impl Instance {
 pub trait Renderer: core::Renderer {
     /// Draws a custom primitive.
     fn draw_primitive(&mut self, bounds: Rectangle, primitive: impl Primitive);
+}
+
+/// BACKCORD port: what the windows draw with, to make a pipeline on a
+/// thread beside them. The compositor holds it: it goes with the windows,
+/// and the device with it.
+pub(crate) struct Windows {
+    pub(crate) device: wgpu::Device,
+    pub(crate) queue: wgpu::Queue,
+    pub(crate) format: wgpu::TextureFormat,
+    pub(crate) storage: Arc<RwLock<Storage>>,
+    pub(crate) shell: Shell,
+    /// The pipelines asked for, by type, made or not.
+    pub(crate) asked: Mutex<FxHashSet<TypeId>>,
+}
+
+static WINDOWS: Mutex<Weak<Windows>> = Mutex::new(Weak::new());
+
+fn windows() -> Option<Arc<Windows>> {
+    WINDOWS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .upgrade()
+}
+
+/// BACKCORD port: whether the pipeline of `P` is made, so that drawing one
+/// doesn't stop the window to compile its shaders. If not, it's made on a
+/// thread from now on, and the windows are drawn again once it is: until
+/// then the app draws something else. True with no window on the GPU, where
+/// there is nothing to wait for. Not to be asked while a frame is prepared.
+pub fn ready<P: Primitive>() -> bool {
+    let Some(windows) = windows() else {
+        return true;
+    };
+    let made = windows
+        .storage
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .has::<P::Pipeline>();
+    if !made {
+        windows.make::<P>();
+    }
+    made
+}
+
+impl Windows {
+    /// The windows opened from now on draw with `self`.
+    pub(crate) fn shown(self) -> Arc<Self> {
+        let windows = Arc::new(self);
+        *WINDOWS.lock().unwrap_or_else(PoisonError::into_inner) =
+            Arc::downgrade(&windows);
+        windows
+    }
+
+    /// Makes the pipeline of `P` on a thread, once.
+    fn make<P: Primitive>(self: Arc<Self>) {
+        let first = self
+            .asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(TypeId::of::<P::Pipeline>());
+        if !first {
+            return;
+        }
+        let making = std::thread::Builder::new()
+            .name("backcord-gpu-shaders".to_owned())
+            .spawn(move || {
+                let Some(pipeline) = crate::errors::beside(|| {
+                    P::Pipeline::new(&self.device, &self.queue, self.format)
+                }) else {
+                    return;
+                };
+                {
+                    let mut storage = self
+                        .storage
+                        .write()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    // Drawn meanwhile by something that couldn't wait.
+                    if !storage.has::<P::Pipeline>() {
+                        storage.store::<P::Pipeline, _>(pipeline);
+                    }
+                }
+                self.shell.request_redraw();
+            });
+        if let Err(error) = making {
+            log::warn!("no thread to make a pipeline on: {error}");
+        }
+    }
 }
 
 /// Stores custom, user-provided types.
@@ -238,5 +359,83 @@ impl Storage {
         for pipeline in self.pipelines.values_mut() {
             pipeline.trim();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Shared(u32);
+
+    impl Pipeline for Shared {
+        fn new(
+            _device: &wgpu::Device,
+            _queue: &wgpu::Queue,
+            _format: wgpu::TextureFormat,
+        ) -> Self {
+            Self(0)
+        }
+    }
+
+    /// Two kinds of primitive that share a pipeline find the same one.
+    #[test]
+    fn a_pipeline_is_kept_by_its_own_type() {
+        #[derive(Debug)]
+        struct One;
+        #[derive(Debug)]
+        struct Other;
+
+        macro_rules! draws_with_shared {
+            ($primitive:ty) => {
+                impl Primitive for $primitive {
+                    type Pipeline = Shared;
+
+                    fn prepare(
+                        &self,
+                        _pipeline: &mut Shared,
+                        _device: &wgpu::Device,
+                        _queue: &wgpu::Queue,
+                        _bounds: &Rectangle,
+                        _viewport: &Viewport,
+                    ) {
+                    }
+                }
+            };
+        }
+        draws_with_shared!(One);
+        draws_with_shared!(Other);
+
+        let mut storage = Storage::default();
+        assert!(!storage.has::<<One as Primitive>::Pipeline>());
+        storage.store::<<One as Primitive>::Pipeline, _>(Shared(7));
+        let found = storage
+            .get::<<Other as Primitive>::Pipeline>()
+            .and_then(|pipeline| pipeline.downcast_ref::<Shared>());
+        assert_eq!(found.map(|shared| shared.0), Some(7));
+    }
+
+    /// With no window on the GPU nothing has to be waited for.
+    #[test]
+    fn nothing_waits_without_a_window() {
+        #[derive(Debug)]
+        struct Alone;
+
+        impl Primitive for Alone {
+            type Pipeline = Shared;
+
+            fn prepare(
+                &self,
+                _pipeline: &mut Shared,
+                _device: &wgpu::Device,
+                _queue: &wgpu::Queue,
+                _bounds: &Rectangle,
+                _viewport: &Viewport,
+            ) {
+            }
+        }
+
+        assert!(ready::<Alone>());
+        assert!(!Alone.can_wait());
     }
 }

@@ -13,7 +13,7 @@ use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use iced::{
-    Border, Color, Element, Rectangle,
+    Border, Color, Element, Point, Rectangle,
     advanced::{
         Shell, mouse, renderer,
         widget::{Operation, operation},
@@ -27,6 +27,9 @@ use crate::field;
 /// How long after an Escape one of these took the window still leaves it
 /// alone ([`took_escape`]).
 const ESCAPE: Duration = Duration::from_millis(250);
+
+/// How long a menu asked for by key waits for the window's next frame.
+const ASKED: Duration = Duration::from_secs(1);
 
 /// What a control is, which says its words and its keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,6 +103,11 @@ thread_local! {
     static PRESSED: Cell<bool> = const { Cell::new(false) };
     /// The last Escape one took.
     static ESCAPED: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// Where a key asked for a context menu, and when, until the window's
+    /// next frame opens it.
+    static MENU_ASKED: Cell<Option<(Instant, Point)>> = const { Cell::new(None) };
+    /// Whether the press going through the window is that key's.
+    static BY_KEY: Cell<bool> = const { Cell::new(false) };
 }
 
 /// What the control with the keys is, none while a field has them or
@@ -113,6 +121,35 @@ pub fn held() -> Option<Role> {
 /// Whether a control was pressed with a key since this was last asked.
 pub fn take_pressed() -> bool {
     PRESSED.replace(false)
+}
+
+/// The number of the last press made with a key, which the control pressed
+/// keeps ([`Said::pressed`]) until the mouse is used.
+pub fn last_pressed() -> u64 {
+    PRESSES.get()
+}
+
+/// A key asks for the context menu of the control with the keys, which is
+/// `at` there in the window's content: its next frame presses the right
+/// button there, so what opens a menu under the pointer opens it here too.
+pub fn ask_menu(at: Point) {
+    MENU_ASKED.set(Some((Instant::now(), at)));
+}
+
+/// Where a menu was asked for, once, unless it was too long ago to be meant.
+pub(super) fn menu_asked() -> Option<Point> {
+    MENU_ASKED
+        .take()
+        .filter(|(at, _)| at.elapsed() < ASKED)
+        .map(|(_, at)| at)
+}
+
+/// Sends a press of the mouse a key stands for: it takes the keys from
+/// nothing, and counts as the key's own on the control that has them.
+pub(super) fn by_key(send: impl FnOnce()) {
+    BY_KEY.set(true);
+    send();
+    BY_KEY.set(false);
 }
 
 /// Whether the Escape just pressed closed a dropdown, and so closes nothing
@@ -134,6 +171,9 @@ pub struct Press<M> {
     /// What Home and End say on a slider: its first value, its last.
     first: Option<M>,
     last: Option<M>,
+    /// What Page Down and Page Up say on a slider: a longer step each way.
+    down: Option<M>,
+    up: Option<M>,
     /// What's said once the arrows let go of a slider.
     release: Option<M>,
     /// What Escape says while a list is open.
@@ -162,6 +202,8 @@ pub fn press<M: Clone>(
         after: None,
         first: None,
         last: None,
+        down: None,
+        up: None,
         release: None,
         close: None,
         ring,
@@ -208,6 +250,13 @@ impl<M: Clone> Press<M> {
         self
     }
 
+    /// A slider's longer steps, which Page Down and Page Up take.
+    pub fn leaps(mut self, down: Option<M>, up: Option<M>) -> Self {
+        self.down = down;
+        self.up = up;
+        self
+    }
+
     /// What Escape says while its list is open.
     pub fn closes(mut self, close: Option<M>) -> Self {
         self.close = close;
@@ -246,6 +295,8 @@ impl<M: Clone> Press<M> {
             (Named::ArrowRight | Named::ArrowUp, Role::Slider) => Some(self.after.as_ref()),
             (Named::Home, Role::Slider) => Some(self.first.as_ref()),
             (Named::End, Role::Slider) => Some(self.last.as_ref()),
+            (Named::PageDown, Role::Slider) => Some(self.down.as_ref()),
+            (Named::PageUp, Role::Slider) => Some(self.up.as_ref()),
             (Named::ArrowUp | Named::ArrowDown, Role::List { open: false })
             | (Named::Space | Named::Enter, _) => self.press.as_ref().map(Some),
             (Named::Escape, _) => self.close.as_ref().map(Some),
@@ -339,6 +390,15 @@ impl<M: Clone> Hooks<M> for Press<M> {
             }
         }
         match event {
+            // A menu asked for by key: the control it's for keeps the keys,
+            // and has them again once the menu closes.
+            iced::Event::Mouse(mouse::Event::ButtonPressed(_)) if BY_KEY.get() => {
+                if focused {
+                    PRESSES.set(PRESSES.get() + 1);
+                    state.pressed = PRESSES.get();
+                    PRESSED.set(true);
+                }
+            }
             iced::Event::Mouse(mouse::Event::ButtonPressed(_)) => {
                 state.pressed = 0;
                 // Whichever has them lets them go, also one the press never
@@ -471,6 +531,9 @@ mod tests {
             assert_eq!(slider.key(down), Some(Some(&Message::Chosen(0))));
         }
         assert_eq!(slider.key(Named::ArrowUp), Some(None), "at its end");
+        let slider = slider.leaps(Some(Message::Chosen(2)), None);
+        assert_eq!(slider.key(Named::PageDown), Some(Some(&Message::Chosen(2))));
+        assert_eq!(slider.key(Named::PageUp), Some(None), "at its end");
         assert_eq!(slider.key(Named::Enter), None, "the dialog's");
         let row = press(
             "general",
@@ -498,6 +561,16 @@ mod tests {
         field::take_keys();
         assert!(!state.is_focused());
         assert_eq!(held(), None);
+    }
+
+    #[test]
+    fn a_menu_asked_for_by_key_opens_once() {
+        ask_menu(Point::new(3.0, 4.0));
+        assert_eq!(menu_asked(), Some(Point::new(3.0, 4.0)));
+        assert_eq!(menu_asked(), None);
+        assert!(!BY_KEY.get());
+        by_key(|| assert!(BY_KEY.get()));
+        assert!(!BY_KEY.get());
     }
 
     #[test]

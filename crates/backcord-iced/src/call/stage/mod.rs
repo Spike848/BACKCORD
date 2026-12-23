@@ -15,7 +15,7 @@ use iced::{
 
 use super::{
     Event, Popup,
-    awake::{Rest, Rise},
+    awake::{Rest, Rise, Stirs},
     voice_ready,
 };
 use crate::{
@@ -28,7 +28,7 @@ use crate::{
     theme::rgb,
     tile::{self, GLASS, Tile},
     video::{self, Video},
-    widgets::Spot,
+    widgets::{Spot, press::key_button},
 };
 
 mod layout;
@@ -585,7 +585,13 @@ pub fn theatre_view(app: &App) -> Option<Element<'_, Message>> {
     if theatre_chat(app) {
         screen = screen.push(voice_chat_view(app));
     }
-    let screen = iced::widget::opaque(container(screen).width(Length::Fill).height(Length::Fill));
+    // Tab goes among its own controls, never what it covers.
+    let screen = iced::widget::opaque(
+        container(screen)
+            .id(iced::widget::Id::new(crate::app::focus::START))
+            .width(Length::Fill)
+            .height(Length::Fill),
+    );
     Some(Rest::new(screen, controls_away(app)).into())
 }
 
@@ -883,7 +889,7 @@ pub fn stage_view(app: &App) -> Element<'_, Message> {
     // glide to their new places and sizes. A window resized moves them at
     // once, frame by frame, as Discord's does.
     let reflowed = going_on && (glides.keys != keys || glides.focused != focused);
-    let now = std::time::Instant::now();
+    let now = backcord_iced_kit::widgets::motion::moment();
     if tile_motion::glide_time().is_zero() {
         leaving.forget();
     } else if going_on {
@@ -902,7 +908,7 @@ pub fn stage_view(app: &App) -> Element<'_, Message> {
         .filter(|(place, bounds)| focused != Some(*place) && bounds.height > 0.0)
         .map(|(_, bounds)| bounds.height)
         .fold(f32::INFINITY, f32::min);
-    // In a large call its pictures keep their frames and skip some.
+    // In a large call its pictures keep their frames.
     let players = &app.ctx().pictures.players;
     let _thrifty = (slots.len() >= CROWD).then(|| players.thrifty(CROWD_GAP));
     let mut kept = std::collections::HashMap::new();
@@ -967,7 +973,7 @@ pub fn stage_view(app: &App) -> Element<'_, Message> {
 /// The tiles from which the call's moving pictures play thriftily
 /// (`Players::thrifty`), and the least time between one's frames then.
 const CROWD: usize = 10;
-const CROWD_GAP: std::time::Duration = std::time::Duration::from_millis(33);
+const CROWD_GAP: std::time::Duration = std::time::Duration::ZERO;
 
 /// The addresses of the decorations worn on the call's tiles while the
 /// stage shows: of those whose tile shows their avatar, not their camera.
@@ -1746,6 +1752,13 @@ pub fn blur_button(app: &App, compact: bool) -> Option<Element<'_, Message>> {
         .padding([0, 16])
         .on_press(Message::Call(Event::BlurStream(!blurred)))
         .style(controls::lit_style(Some(ground), lit, ROUND / 2.0));
+    let press = key_button(
+        words,
+        theme.accent,
+        ROUND / 2.0,
+        Some(Message::Call(Event::BlurStream(!blurred))),
+        press,
+    );
     Some(
         iced::widget::tooltip(
             press,
@@ -1809,13 +1822,15 @@ pub fn stir_controls(app: &mut App) {
 }
 
 /// The controls go once the pointer has been still for
-/// [`CONTROLS_STILL`], unless it's on them or one of their popups is open.
+/// [`CONTROLS_STILL`], unless it's on them, one of their popups is open or
+/// the keys are on one.
 pub fn rest_controls(app: &mut App) {
     let still = app
         .call
         .stirred
         .is_some_and(|at| at.elapsed() >= CONTROLS_STILL);
-    if still && !app.call.on_controls && app.call.popup.is_none() {
+    let keyed = crate::widgets::press::held().is_some();
+    if still && !keyed && !app.call.on_controls && app.call.popup.is_none() {
         app.call.stirred = None;
     }
 }
@@ -1852,6 +1867,13 @@ pub fn full_screen_controls<'a>(app: &'a App, exit: Element<'a, Message>) -> Ele
                     faded(Color::BLACK, 0.7),
                     12.0,
                 ));
+        let arrow = key_button(
+            label,
+            Color::WHITE,
+            12.0,
+            Some(Message::Call(Event::Fold(!folded))),
+            arrow,
+        );
         let arrow = iced::widget::tooltip(
             arrow,
             controls::tip(theme, label),
@@ -1886,9 +1908,7 @@ pub fn full_screen_controls<'a>(app: &'a App, exit: Element<'a, Message>) -> Ele
                 .on_exit(Message::Call(Event::OnControls(false))),
         ));
     }
-    mouse_area(layer.height(Length::Fill))
-        .on_move(|_| Message::Call(Event::Stir))
-        .into()
+    Stirs::new(layer.height(Length::Fill), !controls_awake(app)).into()
 }
 
 /// The call's controls under the stage: mute, deafen, the soundboard, the
@@ -2131,6 +2151,13 @@ fn controls_bar<'a>(app: &'a App, side: Option<Element<'a, Message>>) -> Element
         .style(move |t, s| {
             red_glow(controls::lit_style(Some(danger), danger_hover, ROUND / 2.0)(t, s))
         });
+        let stop = key_button(
+            backcord_iced_kit::i18n::tr("Stop Watching"),
+            theme.text,
+            ROUND / 2.0,
+            Some(Message::Call(Event::StopWatching(None))),
+            stop,
+        );
         controls = controls.push(
             iced::widget::tooltip(
                 stop,
@@ -2154,6 +2181,13 @@ fn controls_bar<'a>(app: &'a App, side: Option<Element<'a, Message>>) -> Element
             ROUND / 2.0,
         )(t, s))
     });
+    let leave = key_button(
+        backcord_iced_kit::i18n::tr("Leave voice"),
+        theme.text,
+        ROUND / 2.0,
+        (!leaving).then_some(Message::Call(Event::Leave)),
+        leave,
+    );
     let leave = iced::widget::tooltip(
         leave,
         controls::tip(theme, backcord_iced_kit::i18n::tr("Leave voice")),

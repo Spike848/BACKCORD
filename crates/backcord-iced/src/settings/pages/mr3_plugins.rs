@@ -268,7 +268,15 @@ impl<'a> Page<'a> {
                     )
                     .into(),
                 );
-                options.push(field(theme, prefs, FX_FPS, tr("Frames a second (empty: 30)")).into());
+                options.push(
+                    field(
+                        theme,
+                        prefs,
+                        FX_FPS,
+                        tr("Frames a second (empty: the screen's own)"),
+                    )
+                    .into(),
+                );
                 options.push(form::heading(theme, tr("TIME LIMIT")));
                 options.push(
                     field(

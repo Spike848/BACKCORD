@@ -381,6 +381,35 @@ impl Inbox {
     }
 }
 
+/// The way to the voice server leaves this computer from another address
+/// now, as after a switch of Wi-Fi or a VPN: `udp`, bound to the old one,
+/// may reach nobody. Asks the system for its route; nothing is sent.
+fn rerouted(udp: &UdpSocket) -> bool {
+    let (Ok(server), Ok(bound)) = (udp.peer_addr(), udp.local_addr()) else {
+        return false;
+    };
+    let any: std::net::SocketAddr = if server.is_ipv4() {
+        (std::net::Ipv4Addr::UNSPECIFIED, 0).into()
+    } else {
+        (std::net::Ipv6Addr::UNSPECIFIED, 0).into()
+    };
+    std::net::UdpSocket::bind(any)
+        .and_then(|probe| {
+            probe.connect(server)?;
+            probe.local_addr()
+        })
+        // With no network at all there's nowhere better to connect from.
+        .is_ok_and(|now| now.ip() != bound.ip())
+}
+
+/// An I/O error, so whoever hears it connects afresh, with a new socket.
+fn network_changed() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::NotConnected,
+        "the network changed under the voice connection",
+    )
+}
+
 fn reader_gone() -> std::io::Error {
     std::io::Error::new(
         std::io::ErrorKind::BrokenPipe,
@@ -571,9 +600,21 @@ pub(crate) struct Connection {
     /// this end, as its IP discovery said.
     pub mode: String,
     pub external: String,
+    /// The heartbeats sent since the server last answered one.
+    unanswered: u32,
 }
 
+/// The heartbeats a stream's server may leave unanswered before its
+/// connection counts as gone. A call counts its own.
+const UNANSWERED: u32 = 3;
+
 impl Connection {
+    /// Whether the call's socket is bound to an address the voice server
+    /// isn't reached from any more. Voice Relay's is this computer's own.
+    fn moved(&self) -> bool {
+        self.relay.is_none() && rerouted(&self.udp)
+    }
+
     /// Whether the call went through Voice Relay and its pump has stopped.
     pub fn relay_ended(&self) -> bool {
         self.relay
@@ -757,6 +798,7 @@ impl Connection {
             seq,
             mode,
             external,
+            unanswered: 0,
         })
     }
 
@@ -774,6 +816,11 @@ impl Connection {
         // the dead inbox, heard nothing and dropped again until it ended.
         if self.inbox.ended() {
             return Err(reader_gone().into());
+        }
+        // Nor on another network: the socket stays bound to the old one's
+        // address, and the resumed call sent and heard nothing.
+        if self.moved() {
+            return Err(network_changed().into());
         }
         let url = gateway_url(&identity.endpoint)?;
         let resumed = async {
@@ -812,6 +859,7 @@ impl Connection {
             .context("the voice server took too long to resume")??;
         self.ws = ws;
         self.seq = seq;
+        self.unanswered = 0;
         tracing::info!(server = %identity.server_id, "resumed the Discord voice connection");
         Ok(())
     }
@@ -821,6 +869,19 @@ impl Connection {
         if self.relay_ended() {
             return Err(reader_gone().into());
         }
+        // An answer missing is the first sign of another network, long
+        // before the old connection times out.
+        if self.unanswered > 0 && self.moved() {
+            return Err(network_changed().into());
+        }
+        if self.unanswered >= UNANSWERED {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "the voice server stopped answering",
+            )
+            .into());
+        }
+        self.unanswered += 1;
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as u64);
@@ -852,6 +913,9 @@ impl Connection {
                 Ok(None)
             }
             Incoming::Json(op, data) => {
+                if op == 6 {
+                    self.unanswered = 0;
+                }
                 if let Some(user) = announced(op, &data) {
                     self.dave.recognise(user);
                 }
@@ -984,6 +1048,24 @@ mod tests {
         let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         udp.connect(server).await.unwrap();
         udp
+    }
+
+    /// A socket bound to the address the server is reached from hasn't
+    /// moved; one bound to another has, as after a switch of network.
+    #[tokio::test]
+    async fn a_socket_on_the_old_networks_address_is_told_apart() {
+        let server = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let address = server.local_addr().unwrap();
+        assert!(!rerouted(&client(address).await));
+        // Not connected anywhere: nothing to tell.
+        assert!(!rerouted(&server));
+        // Every 127.x.x.x is this computer's, except on macOS, which has
+        // only the first.
+        if !cfg!(target_os = "macos") {
+            let old = UdpSocket::bind("127.0.0.2:0").await.unwrap();
+            old.connect(address).await.unwrap();
+            assert!(rerouted(&old));
+        }
     }
 
     /// What reaches a connection's socket comes through its inbox, timed

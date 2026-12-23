@@ -1,7 +1,7 @@
 //! A selection box dragged over a list: pressed where nothing under the
 //! pointer takes the press (a list's blank space or its margins), it grows
 //! with the pointer, drawn see-through in the accent, and says where it is
-//! as it changes and once more as it's let go, in the terms of what the list
+//! as it changes, once a frame, and once more as it's let go, in the terms of what the list
 //! holds (its top left 0, 0, however far it's scrolled). Held near the
 //! list's top or bottom edge, or past it, the pointer scrolls the list, the
 //! faster the further it goes, and the box keeps its start where it was
@@ -15,11 +15,13 @@ use iced::{
         Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer,
         widget::{Operation, Tree, operation, tree},
     },
-    window,
 };
 use std::time::Instant;
 
-use super::{At, Hooks, Inner, Renderer, Wrap};
+use super::{
+    At, Hooks, Inner, Renderer, Wrap,
+    motion::{next_frame, redraw},
+};
 
 /// How far the pointer moves before a press becomes a box.
 const SLOP: f32 = 4.0;
@@ -129,6 +131,7 @@ impl<M> Marquee<'_, M> {
         layout: Layout<'_>,
         renderer: &Renderer,
         shell: &mut Shell<'_, M>,
+        event: &iced::Event,
         now: Instant,
     ) {
         let height = layout.bounds().height;
@@ -155,9 +158,20 @@ impl<M> Marquee<'_, M> {
         let held = tree.state.downcast_mut::<Held>();
         held.scrolled = after;
         if after != before {
+            held.owed = false;
             shell.publish((self.on_change)(boxed(from, to + after), false));
         }
-        shell.request_redraw();
+        next_frame(shell, event);
+    }
+
+    /// Says where the box is, if it moved since it last did.
+    fn tell(&self, held: &mut Held, from: Point, shell: &mut Shell<'_, M>) {
+        if std::mem::take(&mut held.owed) {
+            shell.publish((self.on_change)(
+                boxed(from, held.to + held.scrolled),
+                false,
+            ));
+        }
     }
 
     /// How far the list under the box is scrolled, after moving it by `by`
@@ -191,6 +205,9 @@ struct Held {
     from: Option<Point>,
     to: Point,
     dragging: bool,
+    /// The pointer moved it since it last said where it is: said at the next
+    /// frame, once however many moves came, as each has the view built.
+    owed: bool,
     /// How far the list was scrolled when last looked at.
     scrolled: Vector,
     /// The last frame that scrolled the list from its edge.
@@ -311,7 +328,7 @@ impl<M> Hooks<M> for EdgeScroll {
             *state = EdgeState::default();
             return;
         }
-        let iced::Event::Window(window::Event::RedrawRequested(now)) = event else {
+        let Some(now) = redraw(event) else {
             return;
         };
         let bounds = at.bounds;
@@ -327,13 +344,13 @@ impl<M> Hooks<M> for EdgeScroll {
             *state = EdgeState::default();
             return;
         }
-        let by = state.step(wanted, *now);
+        let by = state.step(wanted, now);
         child.operate(&mut Scroll {
             by,
             held_down: false,
             found: None,
         });
-        shell.request_redraw();
+        next_frame(shell, event);
     }
 }
 
@@ -442,6 +459,7 @@ impl<M> Widget<M, Theme, Renderer> for Marquee<'_, M> {
         );
         if lost && let Some(from) = held.from.take() {
             if held.dragging {
+                self.tell(held, from, shell);
                 shell.publish((self.on_change)(boxed(from, held.to + held.scrolled), true));
             }
             held.dragging = false;
@@ -458,6 +476,7 @@ impl<M> Widget<M, Theme, Renderer> for Marquee<'_, M> {
         // thinking it's held.
         if released && let Some(from) = held.from.take() {
             if held.dragging {
+                self.tell(held, from, shell);
                 shell.publish((self.on_change)(boxed(from, held.to + held.scrolled), true));
                 shell.request_redraw();
                 shell.capture_event();
@@ -470,8 +489,12 @@ impl<M> Widget<M, Theme, Renderer> for Marquee<'_, M> {
         // on, the pointer moving or not, and the box grows over the rows
         // that come. Before the list hears the frame, so it says where it
         // is on this one.
-        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
-            self.edge_frame(tree, layout, renderer, shell, *now);
+        if let Some(now) = redraw(event) {
+            self.edge_frame(tree, layout, renderer, shell, event, now);
+            let held = tree.state.downcast_mut::<Held>();
+            if let (Some(from), true) = (held.from, held.dragging) {
+                self.tell(held, from, shell);
+            }
         }
         // While a box is being drawn, the list under it hears nothing of
         // the pointer but the button's release; the window's events it
@@ -528,11 +551,9 @@ impl<M> Widget<M, Theme, Renderer> for Marquee<'_, M> {
                         }
                     }
                     if held.dragging {
-                        shell.publish((self.on_change)(
-                            boxed(from, held.to + held.scrolled),
-                            false,
-                        ));
-                        // The frames that scroll it at the edge.
+                        held.owed = true;
+                        // The frame that says it, and those that scroll it
+                        // at the edge.
                         shell.request_redraw();
                         shell.capture_event();
                     }
@@ -849,6 +870,43 @@ mod tests {
                 .filter(|(index, _)| *index > after)
                 .all(|(_, offset)| (*offset - last).abs() < 0.5),
             "still once let go: {said:?}"
+        );
+    }
+
+    /// However many moves the pointer makes between two frames, the box says
+    /// where it is once a frame, and what's still unsaid as it's let go: each
+    /// message has the whole view built.
+    #[test]
+    fn a_box_says_where_it_is_once_a_frame() {
+        let mut ui = list_ui(false);
+        press(&mut ui, Point::new(150.0, 100.0));
+        let start = Instant::now();
+        for frame in 0..4_u16 {
+            for step in 1..=8 {
+                let y = 110.0 + f32::from(frame * 8 + step);
+                move_to(&mut ui, Point::new(150.0, y));
+            }
+            frames(&mut ui, start, u64::from(frame), u64::from(frame) + 1);
+        }
+        // A frame with no move says nothing.
+        frames(&mut ui, start, 4, 5);
+        move_to(&mut ui, Point::new(150.0, 160.0));
+        release(&mut ui);
+        let messages: Vec<Message> = ui.into_messages().collect();
+        let said: Vec<(f32, bool)> = boxes(&messages)
+            .into_iter()
+            .map(|(area, done)| (area.height, done))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                (18.0, false),
+                (26.0, false),
+                (34.0, false),
+                (42.0, false),
+                (60.0, false),
+                (60.0, true),
+            ]
         );
     }
 

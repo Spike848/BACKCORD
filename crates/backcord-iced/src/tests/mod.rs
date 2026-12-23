@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// The preview at the window's own size, its data in a folder of its own.
-fn preview() -> (App, tempfile::TempDir) {
+pub(crate) fn preview() -> (App, tempfile::TempDir) {
     let folder = tempfile::tempdir_in(local()).expect("test folder");
     (start(&folder, true), folder)
 }
@@ -386,6 +386,14 @@ pub(crate) fn drawn(ui: &mut Simulator<'_, Message>) -> (u32, u32, Vec<u8>) {
     (picture.width, picture.height, picture.rgba.to_vec())
 }
 
+/// [`drawn`] once what just opened has come in: a dialog starts from
+/// nothing at the first frame it's drawn in.
+pub(crate) fn drawn_open(ui: &mut Simulator<'_, Message>) -> (u32, u32, Vec<u8>) {
+    let _ = drawn(ui);
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    drawn(ui)
+}
+
 /// Whether hovering `at` draws something in `area` that wasn't there: a
 /// tooltip, which no operation finds (iced's tooltip overlay reports none).
 fn hover_draws(ui: &mut Simulator<'_, Message>, at: Point, area: iced::Rectangle) -> bool {
@@ -681,6 +689,7 @@ mod dialogs;
 mod dm_folders;
 mod editor;
 mod emojiplus;
+mod event_batches;
 mod favorites;
 mod frame_cost;
 mod hardening;

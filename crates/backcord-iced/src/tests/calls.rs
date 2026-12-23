@@ -2415,7 +2415,7 @@ fn the_call_and_the_account_share_one_card_whose_buttons_still_work() {
 
 /// Themes' Flaming buttons (on as BACKCORD starts, off in the other
 /// tests): the dock's and the account's buttons burn, their fire moving
-/// only while moving pictures play and the window is in front; muted and
+/// only while moving pictures play and the window shows; muted and
 /// a camera on still tell apart from rest, by their grounds; hovered, the
 /// fire burns taller; and the buttons still press.
 #[test]
@@ -2433,7 +2433,9 @@ fn flaming_buttons_burn_hold_still_and_keep_their_states() {
     app.layout.prefs.flaming_buttons = Some(true);
     assert_eq!(app.ctx().flames, Some(true), "on unless turned off, moving");
     app.shell.focused = false;
-    assert_eq!(app.ctx().flames, Some(false), "still out of focus");
+    assert_eq!(app.ctx().flames, Some(true), "out of focus too");
+    app.layout.prefs.animate = crate::layout::Animate::Focused;
+    assert_eq!(app.ctx().flames, Some(false), "unless Animate says so");
     app.shell.focused = true;
     app.layout.prefs.animate = crate::layout::Animate::Never;
     assert_eq!(app.ctx().flames, Some(false), "still without animations");
@@ -3148,14 +3150,17 @@ fn a_zoomed_camera_in_the_corner_stays_sharp_and_opens_the_call() {
     let corner = crate::call::corner::corner_view(&app).expect("the corner's picture");
     let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), app.window, corner);
     ui.point_at(Point::new(at.center_x(), at.center_y()));
-    ui.simulate([iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
-        iced::mouse::Button::Left,
-    ))]);
-    let grabbed = ui
+    ui.simulate([
+        iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left)),
+        iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+            iced::mouse::Button::Left,
+        )),
+    ]);
+    let clicked = ui
         .into_messages()
-        .filter(|message| matches!(message, crate::app::Message::Call(Event::Grab)))
+        .filter(|message| matches!(message, crate::app::Message::Call(Event::Dropped)))
         .count();
-    assert_eq!(grabbed, 1, "the press goes to the corner, zoomed too");
+    assert_eq!(clicked, 1, "the press goes to the corner, zoomed too");
 
     app.video.zoom_to("preview-bob", 1.0, (0.0, 0.0));
     let _ = crate::call::stage::frames_found(&mut app, None);
@@ -3163,6 +3168,79 @@ fn a_zoomed_camera_in_the_corner_stays_sharp_and_opens_the_call() {
         feed.size_for(1280, 720),
         Some(small),
         "back at the corner's size"
+    );
+}
+
+/// The corner picture follows the pointer as it's drawn: a drag of a
+/// hundred moves asks for one view as it begins and one as it ends, and it
+/// stays where it's let go, inside the window.
+#[test]
+fn dragging_the_corner_picture_builds_no_view_for_each_move() {
+    let (mut app, _folder) = preview();
+    app.client.dispatch(Action::SelectRoom("lounge".into()));
+    let _ = app.sync();
+    super::change(&mut app, |state| {
+        let mut bob = state.voice.participants[0].clone();
+        bob.id = "preview-bob".into();
+        bob.person = "bob".into();
+        bob.user = "Bob".into();
+        bob.local = false;
+        bob.video = Some(backcord_core::picture::Feed::new());
+        state.voice.participants.push(bob);
+    });
+    app.video.put("preview-bob", (160, 90));
+    let _ = crate::call::stage::frames_found(&mut app, None);
+    let drag = |app: &mut crate::app::App, by: iced::Vector| {
+        let from = crate::call::corner::placed(app).center();
+        let messages: Vec<_> = {
+            let corner = crate::call::corner::corner_view(app).expect("the corner's picture");
+            let mut ui =
+                iced_test::Simulator::with_size(iced::Settings::default(), app.window, corner);
+            ui.point_at(from);
+            ui.simulate([iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
+                iced::mouse::Button::Left,
+            ))]);
+            for step in 1..=100_u8 {
+                let position = from + by * (f32::from(step) / 100.0);
+                ui.point_at(position);
+                ui.simulate([iced::Event::Mouse(iced::mouse::Event::CursorMoved {
+                    position,
+                })]);
+            }
+            ui.simulate([iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                iced::mouse::Button::Left,
+            ))]);
+            ui.into_messages().collect()
+        };
+        assert!(
+            matches!(
+                messages[..],
+                [
+                    crate::app::Message::Call(Event::Carried),
+                    crate::app::Message::Call(Event::Dropped)
+                ]
+            ),
+            "{} messages",
+            messages.len()
+        );
+        for message in messages {
+            let _ = app.update(message);
+        }
+    };
+    let before = crate::call::corner::placed(&app);
+    drag(&mut app, iced::Vector::new(-60.0, 80.0));
+    let after = crate::call::corner::placed(&app);
+    let moved = after.position() - before.position();
+    assert!(
+        (moved.x + 60.0).abs() < 0.01 && (moved.y - 80.0).abs() < 0.01,
+        "{moved:?}"
+    );
+    // Pulled far past the window's corner, it stops inside it.
+    drag(&mut app, iced::Vector::new(5000.0, -5000.0));
+    let back = crate::call::corner::placed(&app);
+    assert!(
+        (back.x - before.x).abs() < 0.01 && (back.y - before.y).abs() < 0.01,
+        "{back:?}"
     );
 }
 
@@ -4392,7 +4470,12 @@ fn backy_burns_beside_noise_suppression_and_takes_no_click() {
         area(&rgba),
         "and moves"
     );
+    // Out of focus it burns on, unless Animate is Only focused.
     app.shell.focused = false;
+    let first = area(&super::drawn(&mut card(&app)).2);
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    assert_ne!(area(&super::drawn(&mut card(&app)).2), first);
+    app.layout.prefs.animate = crate::layout::Animate::Focused;
     let still = area(&super::drawn(&mut card(&app)).2);
     std::thread::sleep(std::time::Duration::from_millis(150));
     assert_eq!(

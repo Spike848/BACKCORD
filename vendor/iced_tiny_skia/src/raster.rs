@@ -62,7 +62,6 @@ impl Pipeline {
         opacity: f32,
         pixels: &mut tiny_skia::PixmapMut<'_>,
         transform: tiny_skia::Transform,
-        clip_mask: Option<&tiny_skia::Mask>,
         clip_bounds: Rectangle,
         border_radius: [f32; 4],
     ) {
@@ -79,10 +78,7 @@ impl Pipeline {
         // BACKCORD port (patch 13): a video frame the app draws itself,
         // copied or scaled into the frame inside the clip, at any scale
         // factor; see video.rs.
-        if transform.kx == 0.0
-            && transform.ky == 0.0
-            && transform.sx > 0.0
-            && transform.sy > 0.0
+        if unrotated(transform)
             && crate::video::draw(
                 image.data(),
                 image.width(),
@@ -107,11 +103,7 @@ impl Pipeline {
         // than 100%. tiny-skia's pattern pipeline costs several times more
         // per pixel. Round 3: partly transparent ones too (faded offline
         // avatars, nameplates).
-        if transform.kx == 0.0
-            && transform.ky == 0.0
-            && transform.sx > 0.0
-            && transform.sy > 0.0
-        {
+        if unrotated(transform) {
             // Patch 19: whether it's opaque is found once, not row by row
             // for every frame it's drawn in.
             let opaque = self.opaque.borrow_mut().of(handle.id(), image.data());
@@ -194,7 +186,7 @@ impl Pipeline {
                 },
                 tiny_skia::FillRule::Winding,
                 transform,
-                clip_mask,
+                None,
             );
             return;
         }
@@ -211,7 +203,7 @@ impl Pipeline {
                 ..Default::default()
             },
             transform,
-            clip_mask,
+            None,
         );
     }
 
@@ -299,6 +291,13 @@ struct Resized {
 /// BACKCORD port (patch 24): a picture as drawn: its handle, the whole
 /// pixels it covers across and down, and whether it's sampled nearest.
 pub type Shown = (raster::Id, u32, u32, bool);
+
+/// Whether `transform` neither turns nor mirrors: a picture is then copied
+/// in on whole pixels, inside the clip; any other is drawn all over the
+/// target it's handed (`engine::clipped`).
+pub fn unrotated(transform: tiny_skia::Transform) -> bool {
+    transform.kx == 0.0 && transform.ky == 0.0 && transform.sx > 0.0 && transform.sy > 0.0
+}
 
 /// The whole pixels (left, top, right, bottom) a picture at `bounds`
 /// covers under `transform` (unrotated): its corner on the nearest pixel,

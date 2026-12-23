@@ -11,7 +11,8 @@
 //!
 //! In the window itself F6 and Shift+F6 go among its parts ([`next_place`]):
 //! its lists' rows, which the up and down arrows step through, the messages
-//! (`timeline/keys.rs`) and the composer.
+//! (`timeline/keys.rs`), the composer, and its buttons (the header's, the
+//! account's, a call's, the title bar's), which Tab and the arrows go round.
 //!
 //! What's topmost is read off the widgets as they're drawn, one over the
 //! last: each dialog begins with its dimmed layer ([`DIMMED`]), a popup with
@@ -20,12 +21,12 @@
 //! dialog's.
 
 use backcord_iced_kit::{
-    controls::DIMMED,
+    controls::{DIMMED, MENU},
     popover::POPUP,
     widgets::press::{self, Listed, Role, Said},
 };
 use iced::{
-    Rectangle, Task, Vector,
+    Point, Rectangle, Task, Vector,
     advanced::widget::{
         Id, Operation,
         operation::{self, Outcome, scrollable::AbsoluteOffset},
@@ -74,6 +75,19 @@ pub fn back() -> Task<Message> {
     iced::advanced::widget::operate(Find::new(Way::Back)).discard()
 }
 
+/// What a control pressed with a key opened closed with Escape: the one
+/// whose press was the `pressed`th has the keys again, wherever it is, unless
+/// the mouse was used since.
+pub fn home(pressed: u64) -> Task<Message> {
+    go(Way::Home(pressed))
+}
+
+/// The Menu key: a right press on the control with the keys, whose place in
+/// the window it finds first.
+pub fn menu() -> Task<Message> {
+    iced::advanced::widget::operate(Where::default()).map(Message::MenuKey)
+}
+
 /// Tells a screen reader what opened over the window: `name`, or the
 /// dialog's title and the line after it, then what Enter does there when
 /// that's its last button (`enter`).
@@ -87,12 +101,13 @@ pub fn opened(name: Option<&'static str>, enter: bool) -> Task<Message> {
 }
 
 /// F6's places, in its order.
-const PLACES: [Place; 5] = [
+const PLACES: [Place; 6] = [
     Place::List(Listed::Servers),
     Place::List(Listed::Channels),
     Place::Messages,
     Place::Composer,
     Place::List(Listed::Members),
+    Place::Buttons,
 ];
 
 /// A part of the window F6 gives the keys to.
@@ -101,6 +116,8 @@ enum Place {
     List(Listed),
     Messages,
     Composer,
+    /// The window's own buttons, in the order they're drawn.
+    Buttons,
 }
 
 /// The place after `now` among those `shown`, or the one before, round to
@@ -143,7 +160,7 @@ pub(crate) fn list_shown(app: &App, list: Listed) -> bool {
 
 /// F6 and Shift+F6: the keys go to the next of the window's parts, or the
 /// one before: the servers, the channels, the messages, the composer, the
-/// members.
+/// members, the buttons.
 pub fn next_place(app: &mut App, forward: bool) -> Task<Message> {
     // The call full screen covers them all.
     if crate::call::stage::theatre_shown(app) {
@@ -151,13 +168,15 @@ pub fn next_place(app: &mut App, forward: bool) -> Task<Message> {
     }
     let now = if app.keyed.is_some() {
         Place::Messages
-    } else if let Some(Role::Row { list, .. }) = press::held() {
-        Place::List(list)
     } else {
-        Place::Composer
+        match press::held() {
+            Some(Role::Row { list, .. }) => Place::List(list),
+            Some(_) => Place::Buttons,
+            None => Place::Composer,
+        }
     };
     let to = after_place(now, forward, |place| match place {
-        Place::Composer => true,
+        Place::Composer | Place::Buttons => true,
         Place::List(list) => list_shown(app, list),
         Place::Messages => messages_shown(app),
     });
@@ -167,7 +186,8 @@ pub fn next_place(app: &mut App, forward: bool) -> Task<Message> {
     crate::timeline::keys::leave_messages(app);
     match to {
         Place::List(list) => go(Way::Row(list, None)),
-        _ => crate::composer::refocus(app),
+        Place::Buttons => go(Way::Button(None)),
+        Place::Messages | Place::Composer => crate::composer::refocus(app),
     }
 }
 
@@ -175,6 +195,17 @@ pub fn next_place(app: &mut App, forward: bool) -> Task<Message> {
 /// one before.
 pub fn step_list(list: Listed, forward: bool) -> Task<Message> {
     go(Way::Row(list, Some(forward)))
+}
+
+/// The first row of one of the window's lists, or its last.
+pub fn list_end(list: Listed, last: bool) -> Task<Message> {
+    go(Way::RowEnd(list, last))
+}
+
+/// The next of the window's own buttons, or the one before, round to the
+/// first or last.
+pub fn step_button(forward: bool) -> Task<Message> {
+    go(Way::Button(Some(forward)))
 }
 
 fn go(way: Way) -> Task<Message> {
@@ -207,6 +238,12 @@ enum Way {
     Back,
     /// To one of the window's lists, or down or up it.
     Row(Listed, Option<bool>),
+    /// To a list's first row, or its last.
+    RowEnd(Listed, bool),
+    /// To the window's own buttons, or the next or the one before.
+    Button(Option<bool>),
+    /// To the control whose last press with a key was this one.
+    Home(u64),
 }
 
 /// A field or a control met: its place among all the window's, and the
@@ -277,7 +314,8 @@ struct Find {
     /// The control with the keys, by how many scopes had begun with it: in
     /// the last of them, or in none.
     held: Option<(usize, bool)>,
-    /// The rows of the list gone to, and which has the keys.
+    /// The rows of the list gone to, or the window's buttons, and which has
+    /// the keys.
     rows: Vec<Field>,
     row: Option<usize>,
 }
@@ -317,11 +355,32 @@ impl Find {
         next.copied()
     }
 
+    /// The window's button to go to: the first in view, or the next one round.
+    fn button_target(&self, to: Option<bool>) -> Option<Field> {
+        let count = self.rows.len();
+        let next = match (to, self.row) {
+            (Some(forward), Some(at)) => self
+                .rows
+                .get((at + if forward { 1 } else { count - 1 }) % count),
+            (Some(false), None) => self.rows.last(),
+            _ => self
+                .rows
+                .iter()
+                .find(|field| field.scroll.is_none())
+                .or(self.rows.first()),
+        };
+        next.copied()
+    }
+
     /// The field to go to: of the last scope, or under a popup with none
     /// (a list of suggestions), of the one it opened from.
     fn target(&self) -> Option<Field> {
-        if let Way::Row(_, to) = self.way {
-            return self.list_target(to);
+        match self.way {
+            Way::Row(_, to) => return self.list_target(to),
+            Way::RowEnd(_, false) | Way::Home(_) => return self.rows.first().copied(),
+            Way::RowEnd(_, true) => return self.rows.last().copied(),
+            Way::Button(to) => return self.button_target(to),
+            Way::Next | Way::Before | Way::Down | Way::Up | Way::Leave | Way::Back => {}
         }
         let scope = self
             .scopes
@@ -338,7 +397,9 @@ impl Find {
             Way::Before => (false, false),
             Way::Down => (true, true),
             Way::Up => (false, true),
-            Way::Leave | Way::Row(..) => return None,
+            Way::Leave | Way::Row(..) | Way::RowEnd(..) | Way::Button(_) | Way::Home(_) => {
+                return None;
+            }
             Way::Back => {
                 return fields
                     .iter()
@@ -392,7 +453,12 @@ impl Operation for Find {
             return;
         };
         let popup = *id == Id::new(POPUP);
-        if popup || *id == Id::new(DIMMED) || *id == Id::new(START) {
+        // A context menu has the keys to itself, with none to go among.
+        if popup
+            || [DIMMED, START, MENU]
+                .iter()
+                .any(|begin| *id == Id::new(begin))
+        {
             self.scopes.push(Scope {
                 popup,
                 ..Scope::default()
@@ -439,7 +505,12 @@ impl Operation for Find {
             Some((Role::Row { list, .. }, _)) => Some(list),
             _ => None,
         };
-        let row = matches!(self.way, Way::Row(wanted, _) if list == Some(wanted));
+        let row = match self.way {
+            Way::Row(wanted, _) | Way::RowEnd(wanted, _) => list == Some(wanted),
+            Way::Button(_) => said.is_some() && list.is_none() && self.scopes.is_empty(),
+            Way::Home(pressed) => said.is_some_and(|(_, last)| last > 0 && last == pressed),
+            _ => false,
+        };
         if !row && (list.is_some() || !self.open) {
             return;
         }
@@ -546,6 +617,93 @@ impl Operation for Go {
     }
 }
 
+/// How far down a tall row its menu opens at most.
+const MENU_DOWN: f32 = 20.0;
+
+/// Finds where in the window's content the control with the keys is, where
+/// it's in view.
+#[derive(Default)]
+struct Where {
+    /// The scrollables met: what shows of each, what's in it, how far it's
+    /// scrolled.
+    views: Vec<(Rectangle, Rectangle, Vector)>,
+    /// Past the window's content: the title bar's, which open no menu.
+    past: bool,
+    said: bool,
+    at: Option<Point>,
+}
+
+impl Where {
+    /// Where `bounds` shows, out of each scrollable it's in; none where one
+    /// hides it.
+    fn seen(&self, bounds: Rectangle) -> Option<Point> {
+        let mut at = Point::new(
+            bounds.center_x(),
+            bounds.y + (bounds.height / 2.0).min(MENU_DOWN),
+        );
+        let mut inner = bounds;
+        for (view, content, scrolled) in self.views.iter().rev() {
+            let holds = content.x <= inner.x + 0.5
+                && content.y <= inner.y + 0.5
+                && content.x + content.width >= inner.x + inner.width - 0.5
+                && content.y + content.height >= inner.y + inner.height - 0.5;
+            if holds {
+                at -= *scrolled;
+                if !view.contains(at) {
+                    return None;
+                }
+                inner = *view;
+            }
+        }
+        Some(at)
+    }
+}
+
+impl Operation<Point> for Where {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<Point>)) {
+        operate(self);
+    }
+
+    fn container(&mut self, id: Option<&Id>, _: Rectangle) {
+        self.past |= id.is_some_and(|id| *id == Id::new(END));
+    }
+
+    fn scrollable(
+        &mut self,
+        _: Option<&Id>,
+        bounds: Rectangle,
+        content: Rectangle,
+        translation: Vector,
+        _: &mut dyn operation::Scrollable,
+    ) {
+        // One moved down is the content under the title bar (`Below`), whose
+        // own places a press is told in (`App::pressed`).
+        if translation.x >= 0.0 && translation.y >= 0.0 {
+            self.views.push((bounds, content, translation));
+        }
+    }
+
+    fn focusable(
+        &mut self,
+        _: Option<&Id>,
+        bounds: Rectangle,
+        state: &mut dyn operation::Focusable,
+    ) {
+        let said = std::mem::take(&mut self.said);
+        if said && !self.past && self.at.is_none() && state.is_focused() {
+            self.at = self.seen(bounds);
+        }
+    }
+
+    fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+        self.said = state.is::<Said>();
+    }
+
+    fn finish(&self) -> Outcome<Point> {
+        self.at.map_or(Outcome::None, Outcome::Some)
+    }
+}
+
 /// How far over a field its label ends at most.
 const LABEL_OVER: f32 = 40.0;
 
@@ -566,8 +724,22 @@ struct Name {
     changed: bool,
 }
 
+/// Tells a screen reader the row or tile the arrows lit in what draws its own
+/// light (a menu, the picker, the switcher, suggestions), in place of the
+/// last one. The words are made only while one listens.
+pub(crate) fn tell_lit(words: impl FnOnce() -> String) {
+    let desktop = crate::desktop::desktop();
+    if !desktop.reader_listens() {
+        return;
+    }
+    let words = words();
+    if !words.is_empty() {
+        desktop.tell_reader(&words, true);
+    }
+}
+
 /// What a control's called to the screen reader.
-fn spoken(label: &str, role: Role) -> String {
+pub(crate) fn spoken(label: &str, role: Role) -> String {
     use backcord_iced_kit::i18n::{t, tr};
     match role {
         Role::Button if label.is_empty() => tr("Button").to_owned(),
@@ -658,7 +830,7 @@ impl Operation for Name {
 }
 
 /// `more` as another sentence of `words`.
-fn after(words: &mut String, more: &str) {
+pub(crate) fn after(words: &mut String, more: &str) {
     words.push_str(if words.ends_with(['.', '?', '!', ':']) {
         " "
     } else {
@@ -841,8 +1013,10 @@ mod tests {
         let shown = |place| place != Place::List(Listed::Members);
         let after = |now, forward| after_place(now, forward, shown);
         let servers = Place::List(Listed::Servers);
-        assert_eq!(after(Place::Composer, true), servers);
-        assert_eq!(after(servers, false), Place::Composer);
+        assert_eq!(after(Place::Composer, true), Place::Buttons);
+        assert_eq!(after(Place::Buttons, true), servers);
+        assert_eq!(after(servers, false), Place::Buttons);
+        assert_eq!(after(Place::Buttons, false), Place::Composer);
         assert_eq!(after(Place::Composer, false), Place::Messages);
         assert_eq!(after_place(servers, true, |_| false), servers);
     }
@@ -916,6 +1090,96 @@ mod tests {
         assert_eq!(goes(Way::Down, 3), Some(1), "round to the first");
         assert_eq!(goes(Way::Up, 1), Some(3), "round to the last");
         assert_eq!(goes(Way::Down, 4), None, "a switch isn't one of them");
+    }
+
+    #[test]
+    fn the_windows_buttons_go_round_and_leave_a_dialogs_alone() {
+        // A row, a button, the composer, two buttons, and a dialog's.
+        let goes = |to: Option<bool>, on: usize| {
+            let mut find = Find::new(Way::Button(to));
+            let row = Role::Row {
+                list: Listed::Servers,
+                selected: true,
+            };
+            control(&mut find, row, on == 0, 0);
+            control(&mut find, Role::Button, on == 1, 0);
+            find.focusable(None, at(0.0), &mut Typed(false));
+            control(&mut find, Role::Switch(true), on == 3, 0);
+            control(&mut find, Role::Button, on == 4, 0);
+            find.container(Some(&Id::new(DIMMED)), at(0.0));
+            control(&mut find, Role::Button, false, 0);
+            find.target().map(|field| field.index)
+        };
+        assert_eq!(goes(None, 9), Some(1), "the first");
+        assert_eq!(goes(Some(true), 1), Some(3), "past the composer");
+        assert_eq!(goes(Some(true), 4), Some(1), "round to the first");
+        assert_eq!(goes(Some(false), 1), Some(4), "round to the last");
+        let none = Find::new(Way::Button(Some(true)));
+        assert_eq!(none.target(), None);
+    }
+
+    #[test]
+    fn home_and_end_go_to_a_lists_ends() {
+        let rows = [
+            (Listed::Servers, false, false),
+            (Listed::Channels, false, false),
+            (Listed::Channels, true, true),
+            (Listed::Channels, false, false),
+            (Listed::Members, false, false),
+        ];
+        let end = |last| row_target(Way::RowEnd(Listed::Channels, last), &rows);
+        assert_eq!(end(false), Some(1));
+        assert_eq!(end(true), Some(3));
+    }
+
+    #[test]
+    fn escape_goes_back_to_the_very_control_that_was_pressed() {
+        let home = |pressed: u64| {
+            let mut find = Find::new(Way::Home(pressed));
+            let row = Role::Row {
+                list: Listed::Channels,
+                selected: false,
+            };
+            control(&mut find, row, false, 3);
+            control(&mut find, Role::Button, false, 5);
+            find.container(Some(&Id::new(DIMMED)), at(0.0));
+            control(&mut find, Role::Button, false, 0);
+            find.target().map(|field| field.index)
+        };
+        assert_eq!(home(3), Some(0), "a row");
+        assert_eq!(home(5), Some(1), "under a dialog too");
+        assert_eq!(home(4), None, "gone, or the mouse was used");
+        assert_eq!(home(0), None);
+    }
+
+    #[test]
+    fn a_context_menu_takes_the_keys_from_the_button_under_it() {
+        let mut find = Find::new(Way::Leave);
+        find.container(Some(&Id::new(DIMMED)), at(0.0));
+        control(&mut find, Role::Button, true, 1);
+        find.container(Some(&Id::new(MENU)), at(0.0));
+        assert!(find.left_under());
+        assert_eq!(find.target(), None);
+    }
+
+    #[test]
+    fn a_menu_opens_where_the_row_shows() {
+        let list = |scrolled: f32| Where {
+            views: vec![(
+                Rectangle::new(Point::new(10.0, 50.0), Size::new(100.0, 200.0)),
+                Rectangle::new(Point::new(10.0, 50.0), Size::new(100.0, 900.0)),
+                Vector::new(0.0, scrolled),
+            )],
+            ..Where::default()
+        };
+        let row = Rectangle::new(Point::new(10.0, 350.0), Size::new(100.0, 30.0));
+        assert_eq!(list(200.0).seen(row), Some(Point::new(60.0, 165.0)));
+        assert_eq!(list(0.0).seen(row), None, "scrolled away");
+        assert_eq!(
+            Where::default().seen(row),
+            Some(Point::new(60.0, 365.0)),
+            "in no list"
+        );
     }
 
     #[test]

@@ -176,6 +176,17 @@ impl<M: Clone> Hooks<M> for RightPress<'_, M> {
             }
         }
         child.update(shell);
+        // The Menu key's press, on the control with the keys.
+        if let Some(spot) = self.spot
+            && let iced::Event::Window(window::Event::RedrawRequested(_)) = event
+            && let Some(asked) = super::press::menu_asked()
+        {
+            spot.set(asked);
+            let press = iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right));
+            super::press::by_key(|| {
+                child.send(&press, mouse::Cursor::Available(asked), shell);
+            });
+        }
         if let Some(on) = &self.on
             && let iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) = event
             && !shell.is_event_captured()

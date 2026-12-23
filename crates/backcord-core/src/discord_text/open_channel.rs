@@ -7,7 +7,7 @@ use backcord_discord::{
     ready::Deletes,
 };
 
-use std::sync::Mutex;
+use std::{ops::Bound, sync::Mutex};
 
 use futures_util::FutureExt;
 
@@ -217,18 +217,35 @@ const KEPT_ABOVE_VIEW: usize = 50;
 /// How many more messages than it keeps an open channel takes in before it
 /// lets go of its oldest, so it doesn't each time one comes.
 const LET_GO_AFTER: usize = 100;
+/// The most messages a channel read far above its newest holds in one run:
+/// past it, the newest wait beside a window of what's read
+/// ([`OpenChannel::let_go_below_view`]).
+const MOST_IN_A_RUN: usize = 600;
+/// Messages a window of older messages keeps below the newest in view.
+const KEPT_BELOW_VIEW: usize = 100;
 
 /// Which page of a channel's history a load asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Load {
     /// The newest messages, which fit in with those kept.
     Latest,
+    /// The same, asked for while still connecting, so new messages show
+    /// without waiting for the account to load. Live events only follow
+    /// once it's online, so [`Load::Latest`] is still due then.
+    Early,
     /// Those before the oldest shown.
     Earlier,
     /// Those after the newest of a window of older messages.
     Later,
     /// Those around a snowflake, which show as a window in place of the rest.
     Around(u64),
+}
+
+impl Load {
+    /// Whether it asks for the newest messages.
+    pub(super) fn newest(self) -> bool {
+        matches!(self, Self::Latest | Self::Early)
+    }
 }
 
 /// An image fetched at viewing size ahead of the viewer: by its message's
@@ -529,13 +546,19 @@ impl OpenChannel {
     }
 
     fn load(&mut self, discord: &Discord, done: &UnboundedSender<Done>, load: Load) {
-        // Offline, as while starting from the saved account, the latest page
-        // loads once Discord is back, rather than failing now.
-        if load == Load::Latest && discord.snapshots().borrow().status != Status::Online {
-            return;
-        }
+        let load = if load == Load::Latest {
+            match discord.snapshots().borrow().status {
+                Status::Online => Load::Latest,
+                // As while starting from the saved account.
+                Status::Connecting => Load::Early,
+                // It loads once Discord is back, rather than failing now.
+                Status::Offline(_) => return,
+            }
+        } else {
+            load
+        };
         let anchor = match load {
-            Load::Latest => None,
+            Load::Latest | Load::Early => None,
             Load::Earlier => self.earliest(),
             Load::Later => self.shown.messages.keys().next_back().copied(),
             Load::Around(order) => Some(order),
@@ -572,8 +595,10 @@ impl OpenChannel {
         self.loaded = true;
         self.dirty = true;
         match load {
-            Load::Latest => {
-                self.synced = true;
+            Load::Latest | Load::Early => {
+                if load == Load::Latest {
+                    self.synced = true;
+                }
                 let run = self.latest.as_mut().unwrap_or(&mut self.shown);
                 let gap = run.fit(&page);
                 // Only a page that's the whole channel says where it starts:
@@ -611,10 +636,9 @@ impl OpenChannel {
                 for message in page.messages {
                     self.insert(message);
                 }
-                if self.detached() {
-                    while self.shown.messages.len() > KEPT_MESSAGES {
-                        self.shown.messages.pop_last();
-                    }
+                // A later page on its way goes after the newest shown.
+                if self.detached() && !self.loading_later {
+                    self.let_go_after_view();
                 }
             }
             Load::Later => {
@@ -622,12 +646,11 @@ impl OpenChannel {
                 for message in page.messages {
                     self.insert(message);
                 }
-                // A short page reaches the newest message. The window keeps
-                // its oldest: they're above the rows on screen, which would
-                // move if they went.
+                // A short page reaches the newest message.
                 if !page.full {
                     self.attach();
                 }
+                self.let_go_before_view();
             }
             Load::Around(_) => {
                 self.focusing = false;
@@ -777,7 +800,7 @@ impl OpenChannel {
         !gone.is_empty()
     }
 
-    fn insert(&mut self, mut message: Message) {
+    pub(super) fn insert(&mut self, mut message: Message) {
         if self.deleted.contains(&message.order()) {
             return;
         }
@@ -924,6 +947,93 @@ impl OpenChannel {
                 None => false,
             },
         }
+    }
+
+    /// The oldest and the newest of the messages shown that are in view, as
+    /// far as the timeline said.
+    fn in_view(&self) -> Option<(u64, u64)> {
+        let shown = self
+            .visible
+            .iter()
+            .copied()
+            .filter(|order| self.shown.messages.contains_key(order));
+        Some((shown.clone().min()?, shown.max()?))
+    }
+
+    /// A window's newest messages past what a closed channel keeps go, but
+    /// those in view and a few below them; they load again.
+    fn let_go_after_view(&mut self) {
+        let messages = &self.shown.messages;
+        let over = messages.len().saturating_sub(KEPT_MESSAGES);
+        if over == 0 {
+            return;
+        }
+        let below = self.in_view().map_or(over, |(_, newest)| {
+            messages
+                .range((Bound::Excluded(newest), Bound::Unbounded))
+                .count()
+                .saturating_sub(KEPT_BELOW_VIEW)
+        });
+        for _ in 0..over.min(below) {
+            self.shown.messages.pop_last();
+        }
+    }
+
+    /// A window read downwards lets go of its oldest messages well above
+    /// those in view, some at a time; they load again. The timeline keeps
+    /// the row being read where it is. Not while an earlier page is on its
+    /// way, which goes before them.
+    fn let_go_before_view(&mut self) {
+        let messages = &self.shown.messages;
+        if !self.detached()
+            || self.loading_earlier
+            || messages.len() <= KEPT_MESSAGES + LET_GO_AFTER
+        {
+            return;
+        }
+        let Some((oldest, _)) = self.in_view() else {
+            return;
+        };
+        let above = messages
+            .range(..oldest)
+            .count()
+            .saturating_sub(KEPT_ABOVE_VIEW);
+        let keep = messages.len() - above.min(messages.len() - KEPT_MESSAGES);
+        self.shown.keep_newest(keep);
+    }
+
+    /// Someone reads far above the newest message of a channel that holds
+    /// more than [`MOST_IN_A_RUN`], through the pages scrolled past or the
+    /// messages that came since: what's read becomes a window of older
+    /// messages, as a jump's, and the newest wait beside it, so neither
+    /// grows for as long as it stays there. What was between them loads
+    /// again. Returns whether it did. Only for the channel's own timeline:
+    /// a thread beside it shows no windows.
+    pub(super) fn let_go_below_view(&mut self) -> bool {
+        let messages = &self.shown.messages;
+        if messages.len() <= MOST_IN_A_RUN
+            || self.detached()
+            || self.focusing
+            || self.loading_earlier
+        {
+            return false;
+        }
+        let Some((_, newest)) = self.in_view() else {
+            return false;
+        };
+        // Near enough to them, the newest stay in the run.
+        if messages.range(newest..).count() <= KEPT_MESSAGES + KEPT_BELOW_VIEW + LET_GO_AFTER {
+            return false;
+        }
+        let Some(&since) = messages.keys().rev().nth(KEPT_MESSAGES - 1) else {
+            return false;
+        };
+        self.latest = Some(Run {
+            messages: self.shown.messages.split_off(&since),
+            ..Run::default()
+        });
+        self.let_go_after_view();
+        true
     }
 
     /// Lets go of the oldest messages well above those in view, once a
@@ -2805,6 +2915,8 @@ impl OpenChannel {
                 ..row
             }));
         }
+        // Those mentioned with no name yet: the rows show it once it comes.
+        discord.ask_unnamed(&self.guild);
         let newest = self
             .shown
             .messages

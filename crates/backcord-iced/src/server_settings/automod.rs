@@ -15,7 +15,7 @@ use backcord_core::{
         AUTOMOD_PRESETS, AUTOMOD_TIMEOUTS, AutomodForm, AutomodInput, AutomodPage, AutomodText,
         ListedKind, ServerSettings,
     },
-    chat::{AutomodAction, AutomodKind, AutomodRule},
+    chat::{AutomodAction, AutomodKind, AutomodRule, Permission},
 };
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{
@@ -927,6 +927,9 @@ impl<'a> View<'a> {
             channel.into_iter().collect(),
         ));
         if kind.times_out() {
+            // Discord takes a timeout only from someone who may time
+            // members out; one already on can still be taken off.
+            let may = self.cx.app.may(&core.server, Permission::Moderate);
             let long = rule.timeout.then(|| {
                 let mut words: Vec<String> = AUTOMOD_TIMEOUTS
                     .iter()
@@ -960,7 +963,9 @@ impl<'a> View<'a> {
             actions.push(self.automod_choice(
                 Some(Icon::ClockAlert),
                 tr("Timeout member"),
-                if !rule.timeout {
+                if !rule.timeout && !may {
+                    tr("You need the Timeout Members permission to choose this.")
+                } else if !rule.timeout {
                     tr("Temporarily disables a member's ability to send messages or join voice channels.")
                 } else if kind == AutomodKind::MentionSpam {
                     tr("Members who exceed your set mention limit will be timed out for:")
@@ -968,7 +973,7 @@ impl<'a> View<'a> {
                     tr("Members who use blocked words will be timed out for:")
                 },
                 rule.timeout,
-                press(AutomodInput::Timeout),
+                press(AutomodInput::Timeout).filter(|_| may || rule.timeout),
                 long.into_iter().collect(),
             ));
         }
@@ -1210,7 +1215,8 @@ impl<'a> View<'a> {
                 rule.name
             )))
             .size(16)
-            .color(theme.secondary),
+            .color(theme.secondary)
+            .wrapping(text::Wrapping::WordOrGlyph),
             dialog::buttons([
                 action(
                     theme,

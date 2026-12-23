@@ -38,6 +38,26 @@ pub static ADAPTER: std::sync::Mutex<String> = std::sync::Mutex::new(String::new
 pub mod layer;
 pub mod primitive;
 pub mod settings;
+/// BACKCORD port: a frame that comes this soon after the last is of
+/// something that moves.
+const MOVING: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// BACKCORD port: how long such a frame may take to make letters it hasn't
+/// drawn before.
+const LETTERS_A_FRAME: std::time::Duration =
+    std::time::Duration::from_micros(1500);
+
+static ON_UNFINISHED: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> =
+    std::sync::OnceLock::new();
+
+/// BACKCORD port: what to do when a frame was drawn without some letters:
+/// have another drawn, which has them.
+pub fn on_unfinished(wake: impl Fn() + Send + Sync + 'static) {
+    let _ = ON_UNFINISHED.set(Box::new(wake));
+}
+
+pub mod glass;
+pub mod timing;
 pub mod window;
 // BACKCORD port: whether this renderer may start.
 mod enabled;
@@ -133,6 +153,8 @@ pub struct Renderer {
     image_cache: std::cell::RefCell<image::Cache>,
 
     staging_belt: crate::belt::StagingBelt,
+    /// BACKCORD port: when its last frame was drawn for the window.
+    presented: Option<std::time::Instant>,
 }
 
 impl Renderer {
@@ -153,6 +175,7 @@ impl Renderer {
             ),
             text: text::State::new(),
             text_viewport: engine.text_pipeline.create_viewport(&engine.device),
+            presented: None,
 
             #[cfg(any(feature = "svg", feature = "image"))]
             image: image::State::new(),
@@ -186,6 +209,21 @@ impl Renderer {
         self.prepare(&mut encoder, viewport);
         self.render(&mut encoder, target, clear_color, viewport);
 
+        // BACKCORD port: the same frame again, for the glass over it.
+        if let Some(copy) =
+            glass::target(&self.engine.device, self.engine.format, viewport)
+        {
+            let view =
+                copy.create_view(&wgpu::TextureViewDescriptor::default());
+            self.render(
+                &mut encoder,
+                &view,
+                glass::ground(clear_color),
+                viewport,
+            );
+            glass::copy(&mut encoder, &copy);
+        }
+
         self.quad.trim();
         self.triangle.trim();
         self.text.trim();
@@ -196,9 +234,7 @@ impl Renderer {
         #[cfg(any(feature = "svg", feature = "image"))]
         {
             self.image.trim();
-            self.image_cache
-                .borrow_mut()
-                .trim(&self.engine.device, &mut encoder);
+            self.image_cache.get_mut().trim();
         }
 
         encoder
@@ -211,11 +247,46 @@ impl Renderer {
         frame: &wgpu::TextureView,
         viewport: &Viewport,
     ) -> wgpu::SubmissionIndex {
+        // BACKCORD port: while something moves, letters never drawn before
+        // come over a few frames rather than hold one up.
+        let now = std::time::Instant::now();
+        let moving = self
+            .presented
+            .replace(now)
+            .is_some_and(|last| now - last < MOVING);
+        let text = &self.engine.text_pipeline;
+        text.limit(moving.then_some(LETTERS_A_FRAME));
         let encoder = self.draw(clear_color, frame, viewport);
+        let text = &self.engine.text_pipeline;
+        text.limit(None);
+        if text.unfinished()
+            && let Some(wake) = ON_UNFINISHED.get()
+        {
+            wake();
+        }
 
+        self.submit(encoder)
+    }
+
+    /// BACKCORD port: a drawn frame's commands to the GPU, with what they
+    /// copy from, the pictures' own staging belt included.
+    fn submit(
+        &mut self,
+        encoder: wgpu::CommandEncoder,
+    ) -> wgpu::SubmissionIndex {
+        let started = std::time::Instant::now();
         self.staging_belt.finish();
+        #[cfg(any(feature = "svg", feature = "image"))]
+        self.image_cache.get_mut().finish();
+
         let submission = self.engine.queue.submit([encoder.finish()]);
+        glass::submitted(&self.engine.device);
+
         self.staging_belt.recall();
+        #[cfg(any(feature = "svg", feature = "image"))]
+        self.image_cache.get_mut().recall();
+        timing::add("handing over", started);
+
         submission
     }
 
@@ -326,9 +397,7 @@ impl Renderer {
             texture_extent,
         );
 
-        self.staging_belt.finish();
-        let index = self.engine.queue.submit([encoder.finish()]);
-        self.staging_belt.recall();
+        let index = self.submit(encoder);
 
         let slice = output_buffer.slice(..);
         slice.map_async(wgpu::MapMode::Read, |_| {});
@@ -377,6 +446,7 @@ impl Renderer {
             }
 
             if !layer.quads.is_empty() {
+                let started = std::time::Instant::now();
                 let prepare_span = debug::prepare(debug::Primitive::Quad);
 
                 self.quad.prepare(
@@ -390,9 +460,11 @@ impl Renderer {
                 );
 
                 prepare_span.finish();
+                timing::add("boxes", started);
             }
 
             if !layer.triangles.is_empty() {
+                let started = std::time::Instant::now();
                 let prepare_span = debug::prepare(debug::Primitive::Triangle);
 
                 self.triangle.prepare(
@@ -406,9 +478,11 @@ impl Renderer {
                 );
 
                 prepare_span.finish();
+                timing::add("shapes", started);
             }
 
             if !layer.primitives.is_empty() {
+                let started = std::time::Instant::now();
                 let prepare_span = debug::prepare(debug::Primitive::Shader);
 
                 let mut primitive_storage = self
@@ -429,10 +503,12 @@ impl Renderer {
                 }
 
                 prepare_span.finish();
+                timing::add("shaders", started);
             }
 
             #[cfg(any(feature = "svg", feature = "image"))]
             if !layer.images.is_empty() {
+                let started = std::time::Instant::now();
                 let prepare_span = debug::prepare(debug::Primitive::Image);
 
                 self.image.prepare(
@@ -447,9 +523,11 @@ impl Renderer {
                 );
 
                 prepare_span.finish();
+                timing::add("pictures", started);
             }
 
             if !layer.text.is_empty() {
+                let started = std::time::Instant::now();
                 let prepare_span = debug::prepare(debug::Primitive::Text);
 
                 self.text.prepare(
@@ -464,6 +542,7 @@ impl Renderer {
                 );
 
                 prepare_span.finish();
+                timing::add("letters", started);
             }
         }
     }

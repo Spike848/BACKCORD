@@ -160,23 +160,172 @@ pub fn placed(app: &App) -> Rectangle {
     });
     // Moved from where it shows, not from where a larger window had it.
     let left = fit_in(left, area);
-    let by = app.call.drag.unwrap_or_default();
-    let moved = match app.call.resize {
-        Some(edges) => resized(left, edges, by),
-        None => left + by,
-    };
-    fit_in(moved, area)
+    match (app.call.resize, app.call.drag) {
+        (Some(edges), Some(by)) => fit_in(resized(left, edges, by), area),
+        _ => left,
+    }
 }
 
-/// The picture let go after a drag or a resize: it stays there, moved
-/// clear of what the view under it keeps clear (a voice channel's Join and
-/// who is in it).
+/// The picture let go after a resize: it stays there, moved clear of what
+/// the view under it keeps clear (a voice channel's Join and who is in it).
 pub(super) fn drop_corner(app: &mut App) {
     let area = area(app);
     let placed = clear_of(placed(app), app.call.keep_clear.get(), area);
     app.call.pip = Some(placed);
     app.call.drag = None;
     app.call.resize = None;
+}
+
+/// The picture let go after a press on it: whether it was dragged. It
+/// stays where it was, moved clear as after a resize.
+pub(super) fn drop_carried(app: &mut App) -> bool {
+    let area = area(app);
+    let from = placed(app);
+    let by = app.call.carried.by(from, area);
+    let dragged = app.call.carried.moving();
+    app.call.carried.let_go();
+    if dragged {
+        app.call.pip = Some(clear_of(from + by, app.call.keep_clear.get(), area));
+    }
+    dragged
+}
+
+/// How the pointer holds the picture to move it: written and read by the
+/// picture's own widget ([`Carry`]) as it moves, with no view built.
+#[derive(Default)]
+pub struct Carried(std::cell::Cell<Option<Held>>);
+
+#[derive(Clone, Copy)]
+struct Held {
+    /// Where the pointer pressed, and how far from there it is.
+    from: Point,
+    by: Vector,
+    /// It went past 4 px: a drag, not a click.
+    moved: bool,
+}
+
+impl Carried {
+    fn hold(&self, from: Point) {
+        self.0.set(Some(Held {
+            from,
+            by: Vector::ZERO,
+            moved: false,
+        }));
+    }
+
+    /// The pointer is `at` there now; whether a drag begins with it.
+    fn follow(&self, at: Point) -> bool {
+        let Some(mut held) = self.0.get() else {
+            return false;
+        };
+        let before = held.moved;
+        held.by = at - held.from;
+        held.moved |= held.by.x.abs() > 4.0 || held.by.y.abs() > 4.0;
+        self.0.set(Some(held));
+        held.moved && !before
+    }
+
+    fn let_go(&self) {
+        self.0.set(None);
+    }
+
+    fn held(&self) -> bool {
+        self.0.get().is_some()
+    }
+
+    /// Whether it's being dragged.
+    pub fn moving(&self) -> bool {
+        self.0.get().is_some_and(|held| held.moved)
+    }
+
+    /// How far it's dragged from `placed`, inside `area`.
+    fn by(&self, placed: Rectangle, area: Rectangle) -> Vector {
+        match self.0.get() {
+            Some(held) if held.moved => {
+                fit_in(placed + held.by, area).position() - placed.position()
+            }
+            _ => Vector::ZERO,
+        }
+    }
+}
+
+/// The picture under the pointer that holds it: a drag moves where it's
+/// drawn, redrawing the window and building no view, however often the
+/// mouse says it moved. A view is built as the drag begins
+/// ([`Event::Carried`]) and as it's let go ([`Event::Dropped`]).
+struct Carry<'a> {
+    carried: &'a Carried,
+    placed: Rectangle,
+    area: Rectangle,
+}
+
+impl crate::widgets::Hooks<Message> for Carry<'_> {
+    type State = crate::widgets::Stateless;
+
+    fn shift(&self) -> Vector {
+        self.carried.by(self.placed, self.area)
+    }
+
+    fn update(
+        &mut self,
+        _: &mut crate::widgets::Stateless,
+        event: &iced::Event,
+        at: crate::widgets::At,
+        shell: &mut iced::advanced::Shell<'_, Message>,
+        child: &mut crate::widgets::Inner<'_, '_, Message>,
+    ) {
+        use iced::{mouse, touch};
+        // Its button and its edges take their own presses.
+        child.update(shell);
+        match event {
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+            | iced::Event::Touch(touch::Event::FingerPressed { .. }) => {
+                if !shell.is_event_captured()
+                    && at.cursor.is_over(at.bounds)
+                    && let Some(from) = at.cursor.position()
+                {
+                    self.carried.hold(from);
+                    shell.capture_event();
+                }
+            }
+            iced::Event::Mouse(mouse::Event::CursorMoved { .. })
+            | iced::Event::Touch(touch::Event::FingerMoved { .. }) => {
+                if self.carried.held()
+                    && let Some(to) = at.cursor.land().position()
+                {
+                    if self.carried.follow(to) {
+                        shell.publish(Message::Call(Event::Carried));
+                    }
+                    if self.carried.moving() {
+                        shell.request_redraw();
+                    }
+                }
+            }
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+            | iced::Event::Touch(
+                touch::Event::FingerLifted { .. } | touch::Event::FingerLost { .. },
+            ) if self.carried.held() => {
+                shell.publish(Message::Call(Event::Dropped));
+            }
+            _ => {}
+        }
+    }
+
+    fn interaction(
+        &self,
+        _: &crate::widgets::Stateless,
+        at: crate::widgets::At,
+        child: iced::mouse::Interaction,
+    ) -> iced::mouse::Interaction {
+        use iced::mouse::Interaction;
+        if self.carried.moving() {
+            Interaction::Grabbing
+        } else if child == Interaction::None && at.cursor.is_over(at.bounds) {
+            Interaction::Pointer
+        } else {
+            child
+        }
+    }
 }
 
 /// What the picture keeps clear of, as it's drawn: the bounds of `child`.
@@ -209,7 +358,11 @@ pub fn corner_view(app: &App) -> Option<Element<'_, Message>> {
     let pip = crate::call::stage::corner(app);
     let voice = &app.client.state().voice;
     let (title, status, key, live, stop, viewers) = match pip {
-        Pip::None => return None,
+        Pip::None => {
+            // Gone while held: the next one isn't.
+            app.call.carried.let_go();
+            return None;
+        }
         Pip::Watched => {
             let user = crate::call::stage::corner_watched(app)?;
             let watching = voice
@@ -331,7 +484,7 @@ pub fn corner_view(app: &App) -> Option<Element<'_, Message>> {
             .align_y(Alignment::End),
         );
     }
-    let dragging = app.call.drag.is_some();
+    let dragging = app.call.carried.moving() || app.call.drag.is_some();
     let face: Element<'_, Message> = if dragging {
         base.into()
     } else {
@@ -346,13 +499,6 @@ pub fn corner_view(app: &App) -> Option<Element<'_, Message>> {
             background: Some(Color::BLACK.into()),
             border: crate::style::edge(edge, RADIUS),
             ..Default::default()
-        });
-    let held = mouse_area(framed)
-        .on_press(Message::Call(Event::Grab))
-        .interaction(if dragging {
-            iced::mouse::Interaction::Grabbing
-        } else {
-            iced::mouse::Interaction::Pointer
         });
     // Its edges and corners resize it, over the rest of it.
     let grip = |edges: Edges, w: f32, h: f32, interaction| {
@@ -371,7 +517,7 @@ pub fn corner_view(app: &App) -> Option<Element<'_, Message>> {
         bottom,
     };
     let resizing = stack![
-        held,
+        framed,
         pin(grip(edge(true, false, false, false), EDGE, height, Across)),
         pin(grip(edge(false, true, false, false), EDGE, height, Across)).x(width - EDGE),
         pin(grip(edge(false, false, true, false), width, EDGE, Upright)),
@@ -385,9 +531,17 @@ pub fn corner_view(app: &App) -> Option<Element<'_, Message>> {
     ]
     .width(width)
     .height(height);
-    Some(
+    let carry = crate::widgets::Wrap::new(
         // Over the list: a card's video playing leaves it out.
-        stack![pin(crate::web_video::cover(resizing)).x(at.x).y(at.y)]
+        crate::web_video::cover(resizing),
+        Carry {
+            carried: &app.call.carried,
+            placed: at,
+            area: area(app),
+        },
+    );
+    Some(
+        stack![pin(carry).x(at.x).y(at.y)]
             .width(Length::Fill)
             .height(Length::Fill)
             .into(),
@@ -419,6 +573,11 @@ pub fn stage_full_view(app: &App) -> Option<Element<'_, Message>> {
         Some(Message::Call(Event::Full(false))),
     );
     let screen = iced::widget::stack![viewer, crate::call::stage::full_screen_controls(app, exit)];
+    // Tab goes among its own controls, never what it covers.
+    let screen = container(screen)
+        .id(iced::widget::Id::new(crate::app::focus::START))
+        .width(Length::Fill)
+        .height(Length::Fill);
     let away = crate::call::stage::controls_away(app);
     Some(crate::call::awake::Rest::new(screen, away).into())
 }

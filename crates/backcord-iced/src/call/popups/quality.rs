@@ -44,7 +44,13 @@ pub(super) fn quality_picker<'a>(
             theme.hover,
             theme.text,
         );
-        button(
+        let keys = crate::widgets::press::press(
+            label.as_str(),
+            crate::widgets::press::Role::Option { chosen },
+            ink,
+            Some(press.clone()),
+        );
+        let face = button(
             container(
                 text(label)
                     .size(14)
@@ -68,8 +74,8 @@ pub(super) fn quality_picker<'a>(
             ),
             border: crate::style::round(6),
             ..Default::default()
-        })
-        .into()
+        });
+        keys.round(6.0, -1.0).wrap(face)
     };
     let label = |words: &'static str| text(words).size(12).color(theme.muted);
     let line = |each: &[Resolution]| {

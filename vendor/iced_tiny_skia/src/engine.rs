@@ -9,9 +9,11 @@ use crate::text;
 #[derive(Debug)]
 pub struct Engine {
     text_pipeline: text::Pipeline,
-    /// BACKCORD port (patches 17 and 18): shadows worked out lately, by
-    /// their shape, each as its nine slices.
-    shadows: Vec<(ShadowKey, Sliced)>,
+    /// BACKCORD port (patches 17, 18 and 28): shadows worked out lately, by
+    /// their shape, each as its nine slices, in the colours drawn lately.
+    shadows: Shadows,
+    /// BACKCORD port (patch 32): where `clipped` draws a part of the frame.
+    scratch: Vec<u32>,
 
     #[cfg(feature = "image")]
     pub(crate) raster_pipeline: crate::raster::Pipeline,
@@ -23,7 +25,8 @@ impl Engine {
     pub fn new() -> Self {
         Self {
             text_pipeline: text::Pipeline::new(),
-            shadows: Vec::new(),
+            shadows: Shadows::default(),
+            scratch: Vec::new(),
             #[cfg(feature = "image")]
             raster_pipeline: crate::raster::Pipeline::new(),
             #[cfg(feature = "svg")]
@@ -37,7 +40,6 @@ impl Engine {
         background: &Background,
         transformation: Transformation,
         pixels: &mut tiny_skia::PixmapMut<'_>,
-        clip_mask: &mut tiny_skia::Mask,
         clip_bounds: Rectangle,
     ) {
         let physical_bounds = quad.bounds * transformation;
@@ -117,11 +119,6 @@ impl Engine {
             return;
         }
 
-        let clip_mask = (!physical_bounds.is_within(&clip_bounds))
-            .then_some(clip_mask as &_);
-
-        let transform = into_transform(transformation);
-
         // Make sure the border radius is not larger than the bounds
         let border_width = quad
             .border
@@ -136,8 +133,6 @@ impl Engine {
                 .min(quad.bounds.width / 2.0)
                 .min(quad.bounds.height / 2.0);
         }
-
-        let path = rounded_rectangle(quad.bounds, fill_border_radius);
 
         let shadow = quad.shadow;
 
@@ -214,6 +209,9 @@ impl Engine {
                 }
                 None => bands.push(visible),
             }
+            // BACKCORD port (patch 28): a shadow no pixel of which shows (a
+            // region inside the quad's body) isn't worked out.
+            bands.retain(|band| band.width >= 1.0 && band.height >= 1.0);
 
             let radii = fill_border_radius
                 .into_iter()
@@ -245,30 +243,24 @@ impl Engine {
             // was drawn again. Every kept shadow is copied in directly,
             // source over, rather than through tiny-skia's pattern
             // pipeline.
-            let at = match self.shadows.iter().position(|(known, _)| *known == key) {
-                Some(at) => Some(at),
-                None => Sliced::new(
-                    physical_bounds,
-                    origin,
-                    key.pixels,
-                    &radii,
-                    shadow,
-                    transformation,
-                )
-                .map(|sliced| {
-                    if self.shadows.len() == SHADOWS_KEPT {
-                        let _ = self.shadows.remove(0);
-                    }
-                    self.shadows.push((key, sliced));
-                    self.shadows.len() - 1
-                }),
-            };
-            if let Some(sliced) = at.map(|at| &self.shadows[at].1) {
+            // BACKCORD port (patch 28): its shape and its colour are kept
+            // apart, so a glow whose colour moves is only coloured again.
+            let reach_pixels = key.pixels;
+            if !bands.is_empty()
+                && let Some((sliced, kept)) = self.shadows.get(key, shadow.color, || {
+                    Sliced::new(
+                        physical_bounds,
+                        origin,
+                        reach_pixels,
+                        &radii,
+                        shadow,
+                        transformation,
+                    )
+                })
+            {
                 let origin = (origin.0 as i32, origin.1 as i32);
                 for band in bands {
-                    if band.width >= 1.0 && band.height >= 1.0 {
-                        sliced.draw(origin, band, pixels);
-                    }
+                    sliced.draw(kept, origin, band, pixels);
                 }
             }
         }
@@ -343,6 +335,12 @@ impl Engine {
         // a card, `controls::edged`) fills nothing; stock, its whole area
         // went through the anti-aliased path and the clip mask.
         let clear = matches!(background, Background::Color(color) if color.a <= 0.0);
+        // BACKCORD port (patch 32): the path is made only for what's drawn
+        // as one, and is drawn only inside the clip.
+        let path = rounded_rectangle(quad.bounds, fill_border_radius);
+        let transform = into_transform(transformation);
+        clipped(&mut self.scratch, pixels, physical_bounds, clip_bounds, |pixels, shift| {
+        let placed = transform.post_concat(shift);
         if !clear {
         pixels.fill_path(
             &path,
@@ -397,8 +395,8 @@ impl Engine {
                 ..tiny_skia::Paint::default()
             },
             tiny_skia::FillRule::EvenOdd,
-            transform,
-            clip_mask,
+            placed,
+            None,
         );
         }
 
@@ -446,23 +444,23 @@ impl Engine {
                         width: border_width,
                         ..tiny_skia::Stroke::default()
                     },
-                    transform,
-                    clip_mask,
+                    placed,
+                    None,
                 );
             } else {
                 // Draw corners that have too small border radii as having no border radius,
                 // but mask them with the rounded rectangle with the correct border radius.
-                let mut temp_pixmap = tiny_skia::Pixmap::new(
-                    quad.bounds.width as u32,
-                    quad.bounds.height as u32,
-                )
-                .unwrap();
+                // BACKCORD port (patch 32): one under a pixel across, as
+                // it grows from nothing, has a pixel; stock panicked.
+                let (temp_width, temp_height) = (
+                    (quad.bounds.width as u32).max(1),
+                    (quad.bounds.height as u32).max(1),
+                );
+                let mut temp_pixmap =
+                    tiny_skia::Pixmap::new(temp_width, temp_height).unwrap();
 
-                let mut quad_mask = tiny_skia::Mask::new(
-                    quad.bounds.width as u32,
-                    quad.bounds.height as u32,
-                )
-                .unwrap();
+                let mut quad_mask =
+                    tiny_skia::Mask::new(temp_width, temp_height).unwrap();
 
                 let zero_bounds = Rectangle {
                     x: 0.0,
@@ -510,11 +508,12 @@ impl Engine {
                     quad.bounds.y as i32,
                     temp_pixmap.as_ref(),
                     &tiny_skia::PixmapPaint::default(),
-                    transform,
-                    clip_mask,
+                    placed,
+                    None,
                 );
             }
         }
+        });
     }
 
     pub fn draw_text(
@@ -522,7 +521,6 @@ impl Engine {
         text: &Text,
         transformation: Transformation,
         pixels: &mut tiny_skia::PixmapMut<'_>,
-        _clip_mask: &mut tiny_skia::Mask,
         clip_bounds: Rectangle,
     ) {
         match text {
@@ -599,11 +597,13 @@ impl Engine {
                 shaping,
                 clip_bounds: local_clip_bounds,
             } => {
-                let physical_bounds = *local_clip_bounds * transformation;
-
-                if !clip_bounds.intersects(&physical_bounds) {
+                // BACKCORD port (patch 30): inside its own clip, which its
+                // damage is counted in; stock drew past it.
+                let Some(clip_bounds) =
+                    clip_bounds.intersection(&(*local_clip_bounds * transformation))
+                else {
                     return;
-                }
+                };
 
                 self.text_pipeline.draw_cached(
                     content,
@@ -660,7 +660,6 @@ impl Engine {
         primitive: &Primitive,
         transformation: Transformation,
         pixels: &mut tiny_skia::PixmapMut<'_>,
-        clip_mask: &mut tiny_skia::Mask,
         clip_bounds: Rectangle,
     ) {
         match primitive {
@@ -680,16 +679,10 @@ impl Engine {
                     return;
                 }
 
-                let clip_mask = (!physical_bounds.is_within(&clip_bounds))
-                    .then_some(clip_mask as &_);
-
-                pixels.fill_path(
-                    path,
-                    paint,
-                    *rule,
-                    into_transform(transformation),
-                    clip_mask,
-                );
+                let transform = into_transform(transformation);
+                clipped(&mut self.scratch, pixels, physical_bounds, clip_bounds, |pixels, shift| {
+                    pixels.fill_path(path, paint, *rule, transform.post_concat(shift), None);
+                });
             }
             Primitive::Stroke {
                 path,
@@ -711,16 +704,10 @@ impl Engine {
                     return;
                 }
 
-                let clip_mask = (!physical_bounds.is_within(&clip_bounds))
-                    .then_some(clip_mask as &_);
-
-                pixels.stroke_path(
-                    path,
-                    paint,
-                    stroke,
-                    into_transform(transformation),
-                    clip_mask,
-                );
+                let transform = into_transform(transformation);
+                clipped(&mut self.scratch, pixels, physical_bounds, clip_bounds, |pixels, shift| {
+                    pixels.stroke_path(path, paint, stroke, transform.post_concat(shift), None);
+                });
             }
         }
     }
@@ -730,20 +717,18 @@ impl Engine {
         image: &Image,
         _transformation: Transformation,
         _pixels: &mut tiny_skia::PixmapMut<'_>,
-        _clip_mask: &mut tiny_skia::Mask,
         _clip_bounds: Rectangle,
     ) {
         match image {
             #[cfg(feature = "image")]
             Image::Raster { image, bounds, .. } => {
-                let physical_bounds = *bounds * _transformation;
+                // BACKCORD port (patch 32): where a turned picture reaches;
+                // stock took it unturned, and left its corners out.
+                let physical_bounds = (*bounds * _transformation).rotate(image.rotation);
 
                 if !_clip_bounds.intersects(&physical_bounds) {
                     return;
                 }
-
-                let clip_mask = (!physical_bounds.is_within(&_clip_bounds))
-                    .then_some(_clip_mask as &_);
 
                 let center = physical_bounds.center();
                 let radians = f32::from(image.rotation);
@@ -753,29 +738,39 @@ impl Engine {
                     center.x,
                     center.y,
                 );
-
-                self.raster_pipeline.draw(
-                    &image.handle,
-                    image.filter_method,
-                    *bounds,
-                    image.opacity,
-                    _pixels,
-                    transform,
-                    clip_mask,
-                    // BACKCORD port: for the one-to-one copy; each corner's
-                    // own radius (round 3).
-                    _clip_bounds,
-                    {
-                        let radius = image.border_radius;
-                        [
-                            radius.top_left,
-                            radius.top_right,
-                            radius.bottom_right,
-                            radius.bottom_left,
-                        ]
-                        .map(|radius| radius * _transformation.scale_factor())
-                    },
-                );
+                // BACKCORD port: for the one-to-one copy; each corner's
+                // own radius (round 3).
+                let radius = {
+                    let radius = image.border_radius;
+                    [
+                        radius.top_left,
+                        radius.top_right,
+                        radius.bottom_right,
+                        radius.bottom_left,
+                    ]
+                    .map(|radius| radius * _transformation.scale_factor())
+                };
+                let raster = &mut self.raster_pipeline;
+                let mut draw = |pixels: &mut tiny_skia::PixmapMut<'_>, transform| {
+                    raster.draw(
+                        &image.handle,
+                        image.filter_method,
+                        *bounds,
+                        image.opacity,
+                        pixels,
+                        transform,
+                        _clip_bounds,
+                        radius,
+                    );
+                };
+                if crate::raster::unrotated(transform) {
+                    // Copied in inside the clip.
+                    draw(_pixels, transform);
+                } else {
+                    clipped(&mut self.scratch, _pixels, physical_bounds, _clip_bounds, |pixels, shift| {
+                        draw(pixels, transform.post_concat(shift));
+                    });
+                }
             }
             #[cfg(feature = "svg")]
             Image::Vector { svg, bounds, .. } => {
@@ -785,27 +780,19 @@ impl Engine {
                     return;
                 }
 
-                let clip_mask = (!physical_bounds.is_within(&_clip_bounds))
-                    .then_some(_clip_mask as &_);
-
-                let center = physical_bounds.center();
-                let radians = f32::from(svg.rotation);
-
-                let transform = into_transform(_transformation).post_rotate_at(
-                    radians.to_degrees(),
-                    center.x,
-                    center.y,
-                );
-
-                self.vector_pipeline.draw(
-                    &svg.handle,
-                    svg.color,
-                    *bounds,
-                    svg.opacity,
-                    _pixels,
-                    transform,
-                    clip_mask,
-                );
+                let transform = into_transform(_transformation);
+                let vector = &mut self.vector_pipeline;
+                clipped(&mut self.scratch, _pixels, physical_bounds, _clip_bounds, |pixels, shift| {
+                    vector.draw(
+                        &svg.handle,
+                        svg.color,
+                        *bounds,
+                        svg.opacity,
+                        pixels,
+                        transform,
+                        shift,
+                    );
+                });
             }
             #[cfg(not(feature = "image"))]
             Image::Raster { .. } => {
@@ -849,7 +836,6 @@ impl Engine {
     }
 }
 
-/// BACKCORD port: `bounds` as whole pixels, when they're whole pixels.
 /// `bounds` (in the frame's pixels) as whole pixels, when they are: x, y,
 /// width, height. BACKCORD port (patch 25): at a scale other than 1 (a
 /// zoom, a desktop's 125%), whose quads seldom fall on whole pixels, each
@@ -1060,63 +1046,214 @@ fn rounded_box_sdf(
     (x.powf(2.0) + y.powf(2.0)).sqrt() - radius
 }
 
-pub fn adjust_clip_mask(clip_mask: &mut tiny_skia::Mask, bounds: Rectangle) {
-    // BACKCORD port: clip masks here are only ever rectangles, set many times
-    // a frame (each layer, each partly clipped text); clearing and refilling
-    // the whole window-sized mask each time cost a memset of it every time.
-    // Only the rows of the previous rectangle are cleared and the new one's
-    // filled, and setting the same rectangle again does nothing.
-    use std::cell::Cell;
+/// The pixels `clipped` draws at a time, four bytes each: a quarter of a
+/// megabyte, whatever the window's size.
+const STRIP_PIXELS: u32 = 64 * 1024;
 
-    thread_local! {
-        /// The mask last set (its pixels' address and size) and its rectangle.
-        static LAST: Cell<Option<(usize, usize, [usize; 4])>> = const { Cell::new(None) };
+/// BACKCORD port (patch 32): draws what reaches `bounds` with tiny-skia,
+/// inside `clip` alone (both in the frame's pixels). What lies within the
+/// clip is drawn onto the frame. For what doesn't, the part of the frame it
+/// shows in is copied out, drawn on, moved there by the transform handed to
+/// `draw`, and copied back, a strip at a time. Stock drew all of it through
+/// a mask of the window's size: a panel's edge or a turned picture cost its
+/// whole area for every small region that touched it, and the mask was filled
+/// again for every layer in every region, whether anything there needed it.
+fn clipped(
+    scratch: &mut Vec<u32>,
+    pixels: &mut tiny_skia::PixmapMut<'_>,
+    bounds: Rectangle,
+    clip: Rectangle,
+    mut draw: impl FnMut(&mut tiny_skia::PixmapMut<'_>, tiny_skia::Transform),
+) {
+    if bounds.is_within(&clip) {
+        draw(pixels, tiny_skia::Transform::identity());
+        return;
     }
-
-    let width = clip_mask.width() as usize;
-    let height = clip_mask.height() as usize;
-    let edge = |value: f32, limit: usize| (value.round().max(0.0) as usize).min(limit);
-    let rect = [
-        edge(bounds.x, width),
-        edge(bounds.y, height),
-        edge(bounds.x + bounds.width, width),
-        edge(bounds.y + bounds.height, height),
-    ];
-    let data = clip_mask.data_mut();
-    let identity = (data.as_ptr() as usize, data.len());
-    let last = LAST.get();
-
-    match last {
-        Some((address, length, last)) if (address, length) == identity => {
-            if last == rect {
-                return;
-            }
-            let [x0, y0, x1, y1] = last;
-            for row in y0..y1 {
-                data[row * width + x0..row * width + x1].fill(0);
-            }
+    let edge = |value: f32, limit: u32| (value.max(0.0) as u32).min(limit);
+    let (width, height) = (pixels.width(), pixels.height());
+    let left = edge((bounds.x.floor() - 1.0).max(clip.x.round()), width);
+    let top = edge((bounds.y.floor() - 1.0).max(clip.y.round()), height);
+    let right = edge(
+        ((bounds.x + bounds.width).ceil() + 1.0).min((clip.x + clip.width).round()),
+        width,
+    );
+    let bottom = edge(
+        ((bounds.y + bounds.height).ceil() + 1.0).min((clip.y + clip.height).round()),
+        height,
+    );
+    if left >= right || top >= bottom {
+        return;
+    }
+    let across = right - left;
+    let rows = (STRIP_PIXELS / across).max(1);
+    let line = |row: u32| {
+        let from = row as usize * width as usize + left as usize;
+        from..from + across as usize
+    };
+    let frame: &mut [u32] = bytemuck::cast_slice_mut(pixels.data_mut());
+    for from in (top..bottom).step_by(rows as usize) {
+        let to = (from + rows).min(bottom);
+        scratch.clear();
+        for row in from..to {
+            scratch.extend_from_slice(&frame[line(row)]);
         }
-        _ => data.fill(0),
-    }
-
-    let [x0, y0, x1, y1] = rect;
-    if x0 < x1 {
-        for row in y0..y1 {
-            data[row * width + x0..row * width + x1].fill(255);
+        let Some(mut part) = tiny_skia::PixmapMut::from_bytes(
+            bytemuck::cast_slice_mut(scratch.as_mut_slice()),
+            across,
+            to - from,
+        ) else {
+            return;
+        };
+        draw(
+            &mut part,
+            tiny_skia::Transform::from_translate(-(left as f32), -(from as f32)),
+        );
+        for (row, drawn) in (from..to).zip(scratch.chunks_exact(across as usize)) {
+            frame[line(row)].copy_from_slice(drawn);
         }
     }
-
-    LAST.set(Some((identity.0, identity.1, rect)));
 }
 
-/// BACKCORD port (patches 11 and 15): where a quad's shadow reaches, if it
-/// has one: the quad moved by the shadow's offset and grown by its blur.
-/// Drawing takes the shadow inside it; the layer's damage counts it too.
-/// How many shadows the engine keeps worked out: the hover bar's, a menu's,
-/// a popup's, a card's, with room for the sizes they take as they change.
-const SHADOWS_KEPT: usize = 8;
+/// How many shadows' shapes the engine keeps worked out: the hover bar's, a
+/// menu's, a card's, and the neon glows', two to each person speaking. With
+/// more on screen than are kept, every one was worked out on every frame.
+const SHADOWS_KEPT: usize = 64;
 
-/// A shadow's shape, which its pixels follow from wholly.
+/// How many colours of one shape are kept: those speaking at once, each in
+/// their own. One more is only coloured again.
+const TINTS_KEPT: usize = 4;
+
+/// The pixels kept of all shadows at most, four bytes each: a megabyte. One
+/// shadow takes a few thousand.
+const SHADOW_PIXELS_KEPT: usize = 256 * 1024;
+
+/// BACKCORD port (patch 28): the shadows worked out lately; the one drawn
+/// longest ago goes first.
+#[derive(Debug, Default)]
+struct Shadows {
+    shapes: Vec<Shape>,
+    /// The shadows drawn so far, which tells when each was drawn last.
+    clock: u64,
+    /// The shapes worked out and the colourings made, for the tests.
+    #[cfg(test)]
+    made: (usize, usize),
+}
+
+/// A shadow's shape, and its pixels in each colour it was drawn in lately.
+#[derive(Debug)]
+struct Shape {
+    key: ShadowKey,
+    sliced: Sliced,
+    tints: Vec<Tint>,
+    used: u64,
+}
+
+/// A shape's kept pixels in one colour, premultiplied, in the frame's byte
+/// order.
+#[derive(Debug)]
+struct Tint {
+    color: [u32; 4],
+    pixels: Vec<u32>,
+    used: u64,
+}
+
+impl Shadows {
+    /// The shadow of this shape in `color`, worked out by `work_out` when
+    /// its shape isn't kept, and coloured when it isn't in that colour.
+    fn get(
+        &mut self,
+        key: ShadowKey,
+        color: Color,
+        work_out: impl FnOnce() -> Option<Sliced>,
+    ) -> Option<(&Sliced, &[u32])> {
+        self.clock += 1;
+        let clock = self.clock;
+        let bits = [color.r, color.g, color.b, color.a].map(f32::to_bits);
+        let mut grew = false;
+
+        let at = match self.shapes.iter().position(|shape| shape.key == key) {
+            Some(at) => at,
+            None => {
+                self.shapes.push(Shape {
+                    key,
+                    sliced: work_out()?,
+                    tints: Vec::new(),
+                    used: clock,
+                });
+                grew = true;
+                #[cfg(test)]
+                {
+                    self.made.0 += 1;
+                }
+                self.shapes.len() - 1
+            }
+        };
+        let shape = &mut self.shapes[at];
+        shape.used = clock;
+        if let Some(tint) = shape.tints.iter_mut().find(|tint| tint.color == bits) {
+            tint.used = clock;
+        } else {
+            // A large one keeps fewer colours, so no single shape takes
+            // more than half of what's kept.
+            let size = shape.sliced.alphas.len().max(1);
+            let most = (SHADOW_PIXELS_KEPT / 2 / size)
+                .saturating_sub(1)
+                .clamp(1, TINTS_KEPT);
+            // The room of the colour that goes is used again.
+            let mut pixels = Vec::new();
+            while shape.tints.len() >= most {
+                let Some(oldest) = oldest(shape.tints.iter().map(|tint| tint.used)) else {
+                    break;
+                };
+                pixels = shape.tints.swap_remove(oldest).pixels;
+            }
+            shape.sliced.colour(into_color(color), &mut pixels);
+            shape.tints.push(Tint {
+                color: bits,
+                pixels,
+                used: clock,
+            });
+            grew = true;
+            #[cfg(test)]
+            {
+                self.made.1 += 1;
+            }
+        }
+
+        // The one just drawn is the newest, so it's never what goes.
+        while grew
+            && self.shapes.len() > 1
+            && (self.shapes.len() > SHADOWS_KEPT || self.pixels() > SHADOW_PIXELS_KEPT)
+        {
+            let Some(oldest) = oldest(self.shapes.iter().map(|shape| shape.used)) else {
+                break;
+            };
+            let _ = self.shapes.swap_remove(oldest);
+        }
+
+        let shape = self.shapes.iter().find(|shape| shape.used == clock)?;
+        let tint = shape.tints.iter().find(|tint| tint.used == clock)?;
+        Some((&shape.sliced, &tint.pixels))
+    }
+
+    /// The pixels kept in all, each shape's alphas and its colours.
+    fn pixels(&self) -> usize {
+        self.shapes
+            .iter()
+            .map(|shape| shape.sliced.alphas.len() * (1 + shape.tints.len()))
+            .sum()
+    }
+}
+
+/// Which was used the longest ago.
+fn oldest(used: impl Iterator<Item = u64>) -> Option<usize> {
+    used.enumerate()
+        .min_by_key(|(_, used)| *used)
+        .map(|(at, _)| at)
+}
+
+/// A shadow's shape, which how dark each of its pixels is follows from
+/// wholly; its colour is kept apart (patch 28).
 #[derive(Debug, Clone, PartialEq)]
 struct ShadowKey {
     /// The quad's size, its place within its pixel from the shadow's
@@ -1127,7 +1264,6 @@ struct ShadowKey {
     radii: [u32; 4],
     blur: u32,
     offset: (u32, u32),
-    color: [u32; 4],
 }
 
 impl ShadowKey {
@@ -1150,12 +1286,6 @@ impl ShadowKey {
             radii: corners,
             blur: (shadow.blur_radius * scale).to_bits(),
             offset: ((shadow.offset.x * scale).to_bits(), (shadow.offset.y * scale).to_bits()),
-            color: [
-                shadow.color.r.to_bits(),
-                shadow.color.g.to_bits(),
-                shadow.color.b.to_bits(),
-                shadow.color.a.to_bits(),
-            ],
         }
     }
 }
@@ -1215,12 +1345,12 @@ impl Slices {
     }
 }
 
-/// BACKCORD port (patches 17 and 18): a shadow's pixels, premultiplied in
-/// the frame's byte order, as kept: its nine slices (whole when it has no
+/// BACKCORD port (patches 17, 18 and 28): how much of its colour each of a
+/// shadow's pixels takes, as kept: its nine slices (whole when it has no
 /// straight stretch).
 #[derive(Debug)]
 struct Sliced {
-    pixels: Vec<u32>,
+    alphas: Vec<f32>,
     width: u32,
     x: Slices,
     y: Slices,
@@ -1261,8 +1391,7 @@ impl Sliced {
         let half_width = physical_bounds.width / 2.0;
         let half_height = physical_bounds.height / 2.0;
         let size = tiny_skia::Size::from_wh(half_width, half_height)?;
-        let color = into_color(shadow.color);
-        let mut pixels = Vec::with_capacity((kept_width * kept_height) as usize);
+        let mut alphas = Vec::with_capacity((kept_width * kept_height) as usize);
         for row in 0..kept_height {
             let at_y = origin.1 + y.whole(row) as f32;
             for column in 0..kept_width {
@@ -1282,35 +1411,46 @@ impl Sliced {
                         shadow.blur_radius * scale,
                         shadow_distance,
                     );
-                let mut color = color;
-                color.apply_opacity(shadow_alpha);
-                let pixel = color.to_color_u8().premultiply();
-                pixels.push(u32::from_le_bytes([
-                    pixel.red(),
-                    pixel.green(),
-                    pixel.blue(),
-                    pixel.alpha(),
-                ]));
+                alphas.push(shadow_alpha);
             }
         }
         Some(Self {
-            pixels,
+            alphas,
             width: kept_width,
             x,
             y,
         })
     }
 
-    /// Lays the shadow, its reach's corner at `origin`, over `band` (whole
-    /// pixels inside the frame), source over.
-    fn draw(&self, origin: (i32, i32), band: Rectangle, pixels: &mut tiny_skia::PixmapMut<'_>) {
+    /// BACKCORD port (patch 28): its kept pixels in `color` into `pixels`,
+    /// premultiplied in the frame's byte order: a multiplication or so each,
+    /// where working the shape out takes a root and a curve.
+    fn colour(&self, color: tiny_skia::Color, pixels: &mut Vec<u32>) {
+        pixels.clear();
+        pixels.extend(self.alphas.iter().map(|alpha| {
+            let mut color = color;
+            color.apply_opacity(*alpha);
+            let pixel = color.to_color_u8().premultiply();
+            u32::from_le_bytes([
+                pixel.red(),
+                pixel.green(),
+                pixel.blue(),
+                pixel.alpha(),
+            ])
+        }));
+    }
+
+    /// Lays the shadow, its reach's corner at `origin` and its pixels
+    /// `kept` ([`Self::colour`]), over `band` (whole pixels inside the
+    /// frame), source over.
+    fn draw(&self, kept: &[u32], origin: (i32, i32), band: Rectangle, pixels: &mut tiny_skia::PixmapMut<'_>) {
         let (frame_width, frame_height) = (pixels.width() as i32, pixels.height() as i32);
         let left = (band.x as i32).max(origin.0).max(0);
         let top = (band.y as i32).max(origin.1).max(0);
         let right = ((band.x + band.width) as i32).min(frame_width);
         let bottom = ((band.y + band.height) as i32).min(frame_height);
         let reach_width = self.x.whole(self.width - 1) as i32 + 1;
-        let reach_height = self.y.whole(self.pixels.len() as u32 / self.width - 1) as i32 + 1;
+        let reach_height = self.y.whole(kept.len() as u32 / self.width - 1) as i32 + 1;
         let right = right.min(origin.0 + reach_width);
         let bottom = bottom.min(origin.1 + reach_height);
         if left >= right || top >= bottom {
@@ -1331,7 +1471,7 @@ impl Sliced {
         };
         for row in top..bottom {
             let kept_row = self.y.kept_at((row - origin.1) as u32) as usize;
-            let source = &self.pixels[kept_row * self.width as usize..][..self.width as usize];
+            let source = &kept[kept_row * self.width as usize..][..self.width as usize];
             let target = &mut frame[row as usize * stride..][..stride];
             let mut at = first;
             while at < last {
@@ -1353,6 +1493,9 @@ impl Sliced {
     }
 }
 
+/// BACKCORD port (patches 11 and 15): where a quad's shadow reaches, if it
+/// has one: the quad moved by the shadow's offset and grown by its blur.
+/// Drawing takes the shadow inside it; the layer's damage counts it too.
 pub(crate) fn shadow_reach(quad: &Quad) -> Option<Rectangle> {
     let shadow = quad.shadow;
     (shadow.color.a > 0.0).then(|| Rectangle {
@@ -1410,7 +1553,6 @@ mod tests {
         let ground = 0xff20_1d1c_u32;
         let mut frame = vec![ground; (size.0 * size.1) as usize];
         let mut pixmap = tiny_skia::PixmapMut::from_bytes(bytemuck::cast_slice_mut(&mut frame), size.0, size.1).expect("pixmap");
-        let mut mask = tiny_skia::Mask::new(size.0, size.1).expect("mask");
         let quad = Quad {
             bounds,
             border: crate::core::Border { radius: crate::core::border::Radius { top_left: radii[0], top_right: radii[1], bottom_right: radii[2], bottom_left: radii[3] }, ..Default::default() },
@@ -1424,9 +1566,9 @@ mod tests {
         let top = Rectangle { height: (size.1 / 2) as f32, ..whole };
         let rest = Rectangle { y: top.height, height: whole.height - top.height, ..whole };
         for clip in [top, rest] {
-            engine.draw_quad(&quad, &background, Transformation::IDENTITY, &mut pixmap, &mut mask, clip);
+            engine.draw_quad(&quad, &background, Transformation::IDENTITY, &mut pixmap, clip);
         }
-        let kept = engine.shadows.iter().map(|(_, sliced)| sliced.pixels.len()).sum();
+        let kept = engine.shadows.shapes.iter().map(|shape| shape.sliced.alphas.len()).sum();
         (frame, kept)
     }
 
@@ -1455,7 +1597,6 @@ mod tests {
         let size = (120, 80);
         let mut frame = vec![ground; (size.0 * size.1) as usize];
         let mut pixmap = tiny_skia::PixmapMut::from_bytes(bytemuck::cast_slice_mut(&mut frame), size.0, size.1).expect("pixmap");
-        let mut mask = tiny_skia::Mask::new(size.0, size.1).expect("mask");
         let quad = Quad {
             bounds: Rectangle { x: 10.0, y: 10.0, width: 100.0, height: 60.0 },
             border: crate::core::Border { color: Color::WHITE, width: 1.0, radius: 8.0.into() },
@@ -1463,8 +1604,7 @@ mod tests {
         };
         // Clipped to part of it, as a damaged region inside a card is.
         let clip = Rectangle { x: 0.0, y: 20.0, width: 120.0, height: 40.0 };
-        adjust_clip_mask(&mut mask, clip);
-        engine.draw_quad(&quad, &Background::Color(Color::TRANSPARENT), Transformation::IDENTITY, &mut pixmap, &mut mask, clip);
+        engine.draw_quad(&quad, &Background::Color(Color::TRANSPARENT), Transformation::IDENTITY, &mut pixmap, clip);
         let at = |x: u32, y: u32| frame[(y * size.0 + x) as usize];
         assert_eq!(at(60, 40), ground, "inside");
         assert_eq!(at(60, 10), ground, "outside the clip");
@@ -1491,6 +1631,143 @@ mod tests {
             assert_eq!(differing, 0, "{bounds:?}: {differing} pixels differ");
             // Its corners and one row and column across, not its reach.
             assert!(kept < 120 * 120, "{kept} pixels kept");
+        }
+    }
+
+    /// Draws `count` neon glows, each round a face of its own size, as a
+    /// frame would, in a colour that's `hue` red.
+    fn glows(engine: &mut Engine, count: usize, hue: f32) -> Vec<u32> {
+        let size = (120, 120);
+        let mut frame = vec![0xff20_1d1c_u32; (size.0 * size.1) as usize];
+        let mut pixmap = tiny_skia::PixmapMut::from_bytes(bytemuck::cast_slice_mut(&mut frame), size.0, size.1).expect("pixmap");
+        let whole = Rectangle::new(crate::core::Point::ORIGIN, Size::new(size.0 as f32, size.1 as f32));
+        for index in 0..count {
+            let side = 24.0 + index as f32;
+            let quad = Quad {
+                bounds: Rectangle::new(crate::core::Point::new(20.0, 20.0), Size::new(side, side)),
+                border: crate::core::Border { radius: (side / 2.0).into(), ..Default::default() },
+                shadow: crate::core::Shadow {
+                    color: Color::from_rgba(hue, 0.23, 0.0, 0.6),
+                    offset: Vector::new(0.0, -2.0),
+                    blur_radius: 9.0,
+                },
+                ..Quad::default()
+            };
+            engine.draw_quad(&quad, &Background::Color(Color::TRANSPARENT), Transformation::IDENTITY, &mut pixmap, whole);
+        }
+        frame
+    }
+
+    /// BACKCORD port (patch 28): more glows than the eight once kept are
+    /// each worked out once, not on every frame, and one whose colour moves
+    /// is coloured again, not worked out again; the pixels are those a new
+    /// engine draws.
+    #[test]
+    fn glows_are_worked_out_once_whatever_colour_they_take() {
+        let mut engine = Engine::new();
+        let first = glows(&mut engine, 12, 1.0);
+        assert_eq!(engine.shadows.made, (12, 12));
+        for _ in 0..5 {
+            assert_eq!(glows(&mut engine, 12, 1.0), first);
+        }
+        assert_eq!(engine.shadows.made, (12, 12), "drawn again as kept");
+        for step in 0..20_u8 {
+            let hue = f32::from(step) / 25.0;
+            assert_eq!(glows(&mut engine, 12, hue), glows(&mut Engine::new(), 12, hue));
+        }
+        assert_eq!(engine.shadows.made, (12, 12 * 21));
+        assert!(engine.shadows.shapes.iter().all(|shape| shape.tints.len() <= TINTS_KEPT));
+    }
+
+    /// BACKCORD port (patch 28): what's kept stays within its room, and the
+    /// shadow drawn longest ago goes first.
+    #[test]
+    fn the_shadows_kept_stay_within_their_room() {
+        let mut engine = Engine::new();
+        for _ in 0..3 {
+            let _ = glows(&mut engine, 90, 1.0);
+        }
+        assert!(engine.shadows.shapes.len() <= SHADOWS_KEPT);
+        assert!(engine.shadows.pixels() <= SHADOW_PIXELS_KEPT);
+        let _ = glows(&mut engine, 1, 1.0);
+        let made = engine.shadows.made;
+        let _ = glows(&mut engine, 1, 1.0);
+        assert_eq!(engine.shadows.made, made);
+    }
+
+    /// BACKCORD port (patch 28): a region wholly inside an opaque card's
+    /// body shows none of its shadow, which isn't worked out for it.
+    #[test]
+    fn a_shadow_that_shows_nowhere_is_not_worked_out() {
+        let mut engine = Engine::new();
+        let mut frame = vec![0xff20_1d1c_u32; 200 * 200];
+        let mut pixmap = tiny_skia::PixmapMut::from_bytes(bytemuck::cast_slice_mut(&mut frame), 200, 200).expect("pixmap");
+        let quad = Quad {
+            bounds: Rectangle::new(crate::core::Point::new(20.0, 20.0), Size::new(160.0, 160.0)),
+            border: crate::core::Border { radius: 8.0.into(), ..Default::default() },
+            shadow: crate::core::Shadow { color: Color::BLACK, offset: Vector::new(0.0, 4.0), blur_radius: 12.0 },
+            ..Quad::default()
+        };
+        let inside = Rectangle::new(crate::core::Point::new(60.0, 60.0), Size::new(80.0, 80.0));
+        engine.draw_quad(&quad, &Background::Color(Color::WHITE), Transformation::IDENTITY, &mut pixmap, inside);
+        assert_eq!(engine.shadows.made, (0, 0));
+        let across = Rectangle { x: 0.0, ..inside };
+        engine.draw_quad(&quad, &Background::Color(Color::WHITE), Transformation::IDENTITY, &mut pixmap, across);
+        assert_eq!(engine.shadows.made, (1, 1));
+    }
+
+    /// BACKCORD port (patch 32): a card with a see-through edge, and one
+    /// between pixels, drawn region by region is the card drawn at once, and
+    /// a region it's drawn in for takes only that region's pixels.
+    #[test]
+    fn a_card_drawn_in_parts_is_the_card_drawn_whole() {
+        let size = (260, 200);
+        let frame_bounds = Rectangle::new(crate::core::Point::ORIGIN, Size::new(260.0, 200.0));
+        for (x, y) in [(20.0, 15.0), (20.4, 15.7)] {
+            let quad = Quad {
+                bounds: Rectangle::new(crate::core::Point::new(x, y), Size::new(210.0, 160.0)),
+                border: crate::core::Border {
+                    color: Color { a: 0.4, ..Color::WHITE },
+                    width: 1.5,
+                    radius: 14.0.into(),
+                },
+                ..Quad::default()
+            };
+            let draw = |engine: &mut Engine, frame: &mut Vec<u32>, clip| {
+                let mut pixmap = tiny_skia::PixmapMut::from_bytes(bytemuck::cast_slice_mut(frame.as_mut_slice()), size.0, size.1).expect("pixmap");
+                let background = Background::Color(Color::from_rgba(0.2, 0.3, 0.4, 0.8));
+                engine.draw_quad(&quad, &background, Transformation::IDENTITY, &mut pixmap, clip);
+            };
+            let ground = vec![0xff20_1d1c_u32; (size.0 * size.1) as usize];
+            let mut engine = Engine::new();
+            let mut whole = ground.clone();
+            draw(&mut engine, &mut whole, frame_bounds);
+            assert_eq!(engine.scratch.capacity(), 0, "within the clip, straight onto the frame");
+
+            let mut parts = ground.clone();
+            for column in 0..13_u8 {
+                for row in 0..10_u8 {
+                    let clip = Rectangle::new(
+                        crate::core::Point::new(f32::from(column) * 20.0, f32::from(row) * 20.0),
+                        Size::new(20.0, 20.0),
+                    );
+                    draw(&mut engine, &mut parts, clip);
+                    assert!(engine.scratch.len() <= 400, "{} pixels", engine.scratch.len());
+                }
+            }
+            // The path is cut where its part ends, which may round a round
+            // corner's edge pixel by a sample the other way.
+            let apart: Vec<u8> = parts
+                .iter()
+                .zip(&whole)
+                .filter_map(|(a, b)| {
+                    a.to_le_bytes().into_iter().zip(b.to_le_bytes()).map(|(a, b)| a.abs_diff(b)).max()
+                })
+                .filter(|apart| *apart > 2)
+                .collect();
+            assert!(apart.len() < 200, "{} pixels differ at {x}, {y}", apart.len());
+            assert!(apart.iter().all(|apart| *apart <= 48), "{apart:?} at {x}, {y}");
+            assert_ne!(whole, ground);
         }
     }
 

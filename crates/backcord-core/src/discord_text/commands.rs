@@ -44,6 +44,10 @@ pub fn command(
         channels.drafts.load_all(events);
         return;
     }
+    if let Command::Discord(DiscordCommand::DraftAgain { room }) = command {
+        channels.drafts.load(&room, events);
+        return;
+    }
     if let Command::SendPoll { room, poll } = command {
         send_poll(discord, room, poll, events);
         return;
@@ -331,6 +335,17 @@ pub fn command(
                 room: room.clone(),
                 message: why.into(),
             });
+            if let Command::Pin {
+                item,
+                pinned: false,
+                ..
+            } = &command
+            {
+                let _ = events.send(Event::UnpinRefused {
+                    room: room.clone(),
+                    item: item.clone(),
+                });
+            }
             // History asked for says it failed, so nothing waits on it.
             if let Some(direction) = direction(&command) {
                 let _ = events.send(Event::HistoryLoaded {
@@ -453,6 +468,11 @@ pub fn command(
                 item,
                 result: Err(again.into()),
             }),
+            Command::Pin {
+                room,
+                item,
+                pinned: false,
+            } => events.send(Event::UnpinRefused { room, item }),
             command => match direction(&command) {
                 Some(direction) => events.send(Event::HistoryLoaded {
                     room,
@@ -762,6 +782,8 @@ pub fn finished(
     };
     // The channel on screen it's for: the open one or the thread beside it.
     let shown = channels.is_open(&room).then(|| room.clone());
+    // The open channel, not the thread beside it, which shows no windows.
+    let main = channels.open.as_ref().is_some_and(|open| open.room == room);
     // Closed channels kept lately take what finished too.
     let channel = channels.get_mut(&room);
     let mut changed = false;
@@ -830,37 +852,49 @@ pub fn finished(
             channel,
         ) => {
             let mut direction = match load {
-                Load::Latest => Direction::Latest,
+                Load::Latest | Load::Early => Direction::Latest,
                 Load::Earlier => Direction::Earlier,
                 Load::Later => Direction::Later,
                 Load::Around(_) => Direction::Around,
             };
             let history = match (result, channel) {
                 // Asked for before what shows was replaced; it's dropped.
-                (_, Some(channel)) if load != Load::Latest && generation != channel.generation => {
+                (_, Some(channel)) if !load.newest() && generation != channel.generation => None,
+                // The latest page came before the one asked for earlier.
+                (Ok(_), Some(channel)) if load == Load::Early && channel.synced => None,
+                // The latest page is still due, and says how it went.
+                (Err(error), _) if load == Load::Early => {
+                    tracing::debug!(%error, "the newest messages wait for the connection");
                     None
                 }
+                (Ok(_), None) if load == Load::Early => None,
                 (Ok(page), Some(channel)) => {
                     let detached = channel.detached();
                     let loading_earlier = channel.loading_earlier;
                     channel.loaded(load, page);
-                    if load == Load::Latest && loading_earlier && !channel.loading_earlier {
+                    if main && load == Load::Earlier {
+                        channel.let_go_below_view();
+                    }
+                    if load.newest() && loading_earlier && !channel.loading_earlier {
                         earlier_dropped =
                             Some((room.clone(), Direction::Earlier, channel.history()));
                     }
                     changed = true;
                     // The latest page reached the window, which shows with
                     // the newest messages now, as when a later page does.
-                    if detached && !channel.detached() && load == Load::Latest {
+                    if detached && !channel.detached() && load.newest() {
                         direction = Direction::Later;
                     }
-                    Some(channel.history())
+                    // Its messages show, but what waits for the latest page
+                    // still does.
+                    (load != Load::Early || direction == Direction::Later)
+                        .then(|| channel.history())
                 }
                 (Ok(_), None) => Some(History::Failed),
                 (Err(error), channel) => {
                     if let Some(channel) = channel {
                         match load {
-                            Load::Latest => {}
+                            Load::Latest | Load::Early => {}
                             Load::Earlier => channel.loading_earlier = false,
                             Load::Later => channel.loading_later = false,
                             // What showed shows on.
@@ -930,6 +964,13 @@ pub fn finished(
                 changed = true;
             }
             Err(error) => {
+                // The pins took it off as it was asked for.
+                if !pinned {
+                    let _ = events.send(Event::UnpinRefused {
+                        room: room.clone(),
+                        item: format!("d:{id}"),
+                    });
+                }
                 let _ = events.send(Event::RoomError {
                     room,
                     message: error,
@@ -1279,6 +1320,15 @@ pub fn live(
         }
         Ok(event) => {
             if channel.live(&event) {
+                // Read far above messages that keep coming: the timeline
+                // is a window from now on, which is said before it shows.
+                if channel.let_go_below_view() {
+                    let _ = events.send(Event::HistoryLoaded {
+                        room: channel.room.clone(),
+                        direction: Direction::Later,
+                        history: channel.history(),
+                    });
+                }
                 publish(channel, discord, done, events);
             }
         }

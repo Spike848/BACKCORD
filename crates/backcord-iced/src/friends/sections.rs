@@ -152,7 +152,7 @@ pub fn sections<'a>(
     around: &Around<'a, '_>,
 ) -> Vec<Section<'a>> {
     let by_name = |friends: &mut Vec<&'a Friend>| {
-        friends.sort_by_cached_key(|friend| (friend.name.to_lowercase(), friend.id.clone()));
+        friends.sort_by_cached_key(|friend| (friend.name.to_lowercase(), friend.id.as_str()));
         if let Some(newest) = around.by_date {
             // Those with no date last, by name as they are.
             friends.sort_by_key(|friend| match friend.since {

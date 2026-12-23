@@ -280,7 +280,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             match app.shell.window {
                 // In the tray: hidden.
                 None => {
-                    quiet_note(app.client.state().voice.active(), true);
+                    quiet_note(app.client.state().voice.active(), !app.others_show());
                     Task::none()
                 }
                 Some(id) => iced::window::is_minimized(id)
@@ -291,7 +291,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             if on(&app.layout.prefs, Mr1::QuietCall) {
                 quiet_note(
                     app.client.state().voice.active(),
-                    minimized.unwrap_or(false),
+                    minimized.unwrap_or(false) && !app.others_show(),
                 );
             }
             Task::none()

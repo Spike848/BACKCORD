@@ -21,12 +21,11 @@ use std::{
 use iced::{
     Color, Element, Rectangle, Transformation,
     advanced::{Renderer as _, Shell, image::Handle, renderer},
-    window,
 };
 
 use super::{
     At, Hooks, Inner, Renderer, Wrap, draw_picture, ghost, gradient_quad,
-    motion::{phoenix, reduce_motion},
+    motion::{draw_time, moment, next_frame, phoenix, redraw, reduce_motion},
 };
 use crate::renderer::{self as window_renderer, Recording, faded};
 
@@ -172,14 +171,6 @@ fn cut(
     });
 }
 
-/// The moment a redraw is for, if `event` is one.
-pub(super) fn redraw(event: &iced::Event) -> Option<Instant> {
-    match event {
-        iced::Event::Window(window::Event::RedrawRequested(now)) => Some(*now),
-        _ => None,
-    }
-}
-
 /// A card's parts coming in after each other as it opens, and those that
 /// were still being asked for when it did, as they come: kept with what the
 /// card shows, so opening another starts anew and building the view again
@@ -322,7 +313,7 @@ impl<M> Hooks<M> for Melts<'_> {
         child: &mut Inner<'_, '_, M>,
     ) {
         if redraw(event).is_some_and(|now| self.arrivals.melting(now)) {
-            shell.request_redraw();
+            next_frame(shell, event);
         }
         child.update(shell);
     }
@@ -335,7 +326,7 @@ impl<M> Hooks<M> for Melts<'_> {
         child: &mut dyn FnMut(&mut Renderer),
     ) {
         if let Some(since) = self.arrivals.melting.get() {
-            let left = ghost::left(since, Instant::now());
+            let left = ghost::left(since, draw_time());
             for (_, bone) in self.arrivals.bones.borrow().iter() {
                 window_renderer::replay(bone, renderer, left);
             }
@@ -373,7 +364,7 @@ impl<M> Hooks<M> for Part<'_> {
         child: &mut Inner<'_, '_, M>,
     ) {
         if redraw(event).is_some_and(|now| self.along(now) < 1.0) {
-            shell.request_redraw();
+            next_frame(shell, event);
         }
         child.update(shell);
     }
@@ -385,7 +376,7 @@ impl<M> Hooks<M> for Part<'_> {
         at: At,
         child: &mut dyn FnMut(&mut Renderer),
     ) {
-        come(self.how, self.along(Instant::now()), renderer, at, child);
+        come(self.how, self.along(draw_time()), renderer, at, child);
     }
 }
 
@@ -435,7 +426,7 @@ impl<M> Hooks<M> for Enter<'_> {
             && at.bounds.intersects(&at.viewport)
             && self.along(now) < 1.0
         {
-            shell.request_redraw();
+            next_frame(shell, event);
         }
         child.update(shell);
     }
@@ -447,7 +438,7 @@ impl<M> Hooks<M> for Enter<'_> {
         at: At,
         child: &mut dyn FnMut(&mut Renderer),
     ) {
-        come(self.how, self.along(Instant::now()), renderer, at, child);
+        come(self.how, self.along(draw_time()), renderer, at, child);
     }
 }
 
@@ -489,7 +480,7 @@ impl<M> Hooks<M> for Appear {
         if let Some(now) = redraw(event) {
             state.0.get_or_insert(now);
             if state.along(now) < 1.0 {
-                shell.request_redraw();
+                next_frame(shell, event);
             }
         }
         child.update(shell);
@@ -502,7 +493,7 @@ impl<M> Hooks<M> for Appear {
         at: At,
         child: &mut dyn FnMut(&mut Renderer),
     ) {
-        come(self.how, state.along(Instant::now()), renderer, at, child);
+        come(self.how, state.along(draw_time()), renderer, at, child);
     }
 }
 
@@ -593,7 +584,7 @@ impl<M> Hooks<M> for Tint {
         child: &mut Inner<'_, '_, M>,
     ) {
         if redraw(event).is_some_and(|now| state.take(self, now)) {
-            shell.request_redraw();
+            next_frame(shell, event);
         }
         child.update(shell);
     }
@@ -606,7 +597,7 @@ impl<M> Hooks<M> for Tint {
         child: &mut dyn FnMut(&mut Renderer),
     ) {
         if let Some((from, _)) = state.from {
-            let left = state.left(Instant::now());
+            let left = state.left(draw_time());
             let over = |color: Color| Color {
                 a: color.a * left,
                 ..color
@@ -649,7 +640,7 @@ pub fn seen(key: u64) -> bool {
         || SEEN.with_borrow(|seen| {
             seen.since
                 .get(&key)
-                .is_some_and(|since| along(*since, Instant::now(), REVEAL) >= 1.0)
+                .is_some_and(|since| along(*since, draw_time(), REVEAL) >= 1.0)
         })
 }
 
@@ -739,7 +730,7 @@ impl<M> Hooks<M> for Reveal {
                 state.0 = Some((self.key, since));
             }
             if self.along(state, now) < 1.0 {
-                shell.request_redraw();
+                next_frame(shell, event);
             }
         }
         child.update(shell);
@@ -752,7 +743,7 @@ impl<M> Hooks<M> for Reveal {
         at: At,
         child: &mut dyn FnMut(&mut Renderer),
     ) {
-        let t = self.along(state, Instant::now());
+        let t = self.along(state, draw_time());
         if t >= 1.0 {
             child(renderer);
             return;
@@ -827,13 +818,13 @@ impl<M> Hooks<M> for Swell {
     ) {
         let over = at.cursor.is_over(at.bounds) && arrivals();
         if over != state.over {
-            let now = redraw(event).unwrap_or_else(Instant::now);
+            let now = redraw(event).unwrap_or_else(moment);
             state.from = Some((state.grown(now), now));
             state.over = over;
-            shell.request_redraw();
+            next_frame(shell, event);
         } else if let (Some(now), Some((_, since))) = (redraw(event), state.from) {
             if along(since, now, SWELL) < 1.0 {
-                shell.request_redraw();
+                next_frame(shell, event);
             } else {
                 state.from = None;
             }
@@ -848,7 +839,7 @@ impl<M> Hooks<M> for Swell {
         at: At,
         child: &mut dyn FnMut(&mut Renderer),
     ) {
-        let grown = state.grown(Instant::now());
+        let grown = state.grown(draw_time());
         if grown <= 0.0 || !arrivals() {
             child(renderer);
             return;

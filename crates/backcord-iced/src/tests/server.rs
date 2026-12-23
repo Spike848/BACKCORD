@@ -639,6 +639,59 @@ fn moderation_shows_safety_setup_and_bans_as_discords_pages_do() {
 }
 
 #[test]
+fn bans_builds_the_rows_in_view_and_another_page_starts_at_its_top() {
+    use backcord_core::{
+        application::BanInput,
+        chat::{Ban, RoleMember},
+    };
+
+    use crate::{
+        server_settings::{Event as Settings, moderation::ban_pictures},
+        sync::Scroll,
+    };
+    let (mut app, _folder) = discord_server(permission::BAN_MEMBERS, |_, _| {});
+    open_settings(&mut app);
+    interact(&mut app, |ui| {
+        ui.click("Bans").expect("Bans");
+    });
+    let bans = (0..150)
+        .map(|n| Ban {
+            user: RoleMember {
+                id: format!("{}", 1000 + n),
+                name: format!("Banned {n}"),
+                username: None,
+                avatar: format!("https://cdn/{n}.png"),
+            },
+            reason: None,
+        })
+        .collect();
+    load(
+        &mut app,
+        SettingsSection::Bans,
+        ServerSettingsPage::Bans(bans),
+    );
+    assert!(shows(&app, "Banned 0") && shows(&app, "Page 1 of 2"));
+    let asked = |scroll| match page(&app) {
+        SettingsPage::Bans(page) => ban_pictures(page, scroll, 600.0),
+        _ => panic!("not Bans"),
+    };
+    let scrolled = Scroll {
+        offset: 3000.0,
+        height: 600.0,
+    };
+    let (top, further) = (asked(None), asked(Some(scrolled)));
+    assert_eq!(top[0], "https://cdn/0.png");
+    assert!(top.len() < 30 && further.len() < 30, "not all hundred");
+    assert!(further.contains(&"https://cdn/50.png".to_owned()));
+
+    let settings = |event| Message::ServerSettings(event);
+    let _ = app.update(settings(Settings::BansScrolled(scrolled)));
+    assert!(!shows(&app, "Banned 0"), "scrolled past, not built");
+    let _ = app.update(settings(Settings::Ban(BanInput::Page(1))));
+    assert!(shows(&app, "Banned 100"), "from its top");
+}
+
+#[test]
 fn onboarding_questions_are_buttons_or_a_dropdown_and_say_what_they_give() {
     use backcord_core::{
         application::{MembershipDialog, MembershipStep},
@@ -936,7 +989,10 @@ fn automod_lists_its_rules_and_makes_a_kind_still_free() {
         SettingsPage::AutoMod(page) => page.clone(),
         _ => panic!("not AutoMod"),
     };
-    let (mut app, _folder) = discord_server(permission::MANAGE_GUILD, |_, _| {});
+    let (mut app, _folder) = discord_server(
+        permission::MANAGE_GUILD | permission::MODERATE_MEMBERS,
+        |_, _| {},
+    );
     open_settings(&mut app);
     for page in ["Moderation", "Safety Setup", "AutoMod"] {
         assert!(shows(&app, page), "{page}");
@@ -1052,6 +1108,85 @@ fn automod_lists_its_rules_and_makes_a_kind_still_free() {
     assert!(shows(&app, "2 hours"), "in its form too");
     let form = automod(&app).form.expect("the form");
     assert_eq!(form.timeout_seconds, 7200);
+}
+
+/// Discord takes a timeout only from someone with Timeout Members.
+#[test]
+fn an_automod_timeout_waits_for_timeout_members() {
+    use backcord_core::{
+        application::{Action, AutomodInput},
+        chat::AutomodKind,
+    };
+    let (mut app, _folder) = discord_server(permission::MANAGE_GUILD, |_, _| {});
+    open_settings(&mut app);
+    interact(&mut app, |ui| {
+        ui.click("AutoMod").expect("AutoMod");
+    });
+    load(
+        &mut app,
+        SettingsSection::AutoMod,
+        ServerSettingsPage::AutoMod(vec![]),
+    );
+    app.shell.frame = iced::Size::new(app.shell.frame.width, 2000.0);
+    app.client.dispatch(Action::Automod(AutomodInput::Kind(
+        AutomodKind::MentionSpam,
+    )));
+    let _ = app.sync();
+    assert!(shows(
+        &app,
+        "You need the Timeout Members permission to choose this."
+    ));
+    interact(&mut app, |ui| {
+        ui.click("Timeout member").expect("Timeout member");
+    });
+    assert!(!shows(&app, "60 seconds"), "it can't be ticked");
+}
+
+/// Older entries come once the log is scrolled to its end, not before.
+#[test]
+fn audit_logs_end_asks_for_older_entries() {
+    use backcord_core::chat::{AuditEntry, AuditLog};
+    let (mut app, _folder) = discord_server(permission::VIEW_AUDIT_LOG, |_, _| {});
+    open_settings(&mut app);
+    interact(&mut app, |ui| {
+        ui.click("Audit Log").expect("Audit Log");
+    });
+    let now = backcord_core::clock::now_ms();
+    let entries = (1..=50_u64)
+        .map(|n| AuditEntry {
+            id: (((now - n * 60_000) - 1_420_070_400_000) << 22).to_string(),
+            action: 20,
+            target: Some(format!("{}", 100 + n)),
+            user: Some("1".into()),
+            ..Default::default()
+        })
+        .collect();
+    load(
+        &mut app,
+        SettingsSection::AuditLog,
+        ServerSettingsPage::AuditLog(AuditLog {
+            entries,
+            ..Default::default()
+        }),
+    );
+    let fetching = |app: &App| match page(app) {
+        SettingsPage::AuditLog(page) => page.fetching(),
+        _ => panic!("not Audit Log"),
+    };
+    let scroll = |app: &mut App, pixels: f32| {
+        let frame = app.shell.frame;
+        interact(app, |ui| {
+            ui.point_at(Point::new(frame.width / 2.0 + 100.0, frame.height * 0.7));
+            ui.simulate([iced::Event::Window(iced::window::Event::RedrawRequested(
+                std::time::Instant::now(),
+            ))]);
+            ui.simulate(crate::widgets::swipe(pixels));
+        });
+    };
+    scroll(&mut app, -100.0);
+    assert!(!fetching(&app), "not at its end");
+    scroll(&mut app, -20_000.0);
+    assert!(fetching(&app));
 }
 
 #[test]

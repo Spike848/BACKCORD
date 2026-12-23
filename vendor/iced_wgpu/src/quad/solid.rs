@@ -1,4 +1,5 @@
 use crate::Buffer;
+use crate::buffer::Kept;
 use crate::graphics::color;
 use crate::quad::{self, Quad};
 
@@ -20,6 +21,8 @@ pub struct Solid {
 pub struct Layer {
     instances: Buffer<Solid>,
     instance_count: usize,
+    /// BACKCORD port: what `instances` holds.
+    kept: Kept,
 }
 
 impl Layer {
@@ -34,6 +37,7 @@ impl Layer {
         Self {
             instances,
             instance_count: 0,
+            kept: Kept::default(),
         }
     }
 
@@ -44,6 +48,14 @@ impl Layer {
         belt: &mut crate::belt::StagingBelt,
         instances: &[Solid],
     ) {
+        // BACKCORD port: nothing of this layer moved.
+        if !self
+            .kept
+            .changed(&[bytemuck::cast_slice(instances)], crate::errors::count())
+        {
+            return;
+        }
+
         let _ = self.instances.resize(device, instances.len());
         let _ = self.instances.write(device, encoder, belt, 0, instances);
 

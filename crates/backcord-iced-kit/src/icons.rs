@@ -1372,6 +1372,20 @@ pub fn customs_move() -> bool {
         .any(|custom| custom.animated())
 }
 
+/// Which frames the moving pictures show now, as one number.
+pub fn customs_frames() -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    for custom in CUSTOMS
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .values()
+    {
+        custom.frame_now().hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
 // ---------------------------------------------------------------------------
 // Icon packs
 

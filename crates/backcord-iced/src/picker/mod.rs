@@ -534,6 +534,14 @@ impl Picker {
         }
         self.keyed = to;
         self.keyed_at = Some(Instant::now());
+        crate::app::focus::tell_lit(|| {
+            to.and_then(|to| match self.tab {
+                Tab::Emoji => self.emoji.as_ref()?.named(to),
+                Tab::Gifs => self.gifs.as_ref()?.named(to),
+                Tab::Stickers => self.stickers.as_ref()?.named(to),
+            })
+            .unwrap_or_default()
+        });
         let Some(top) = top else {
             return Task::none();
         };
@@ -760,6 +768,15 @@ pub fn keep_emoji(app: &mut App, mut near: Vec<String>, mut first: Vec<String>) 
     app.win.pictures.prune();
 }
 
+/// Lets go of the custom emoji pictures nothing shows once they take much,
+/// as closing the picker does: those of messages long scrolled past would
+/// stay for as long as no picker was opened and closed.
+pub fn thin_emoji(app: &mut App) {
+    if app.client.app.emoji_crowded() {
+        keep_emoji(app, Vec::new(), Vec::new());
+    }
+}
+
 /// Opens the picker for the composer, the edit or a reaction, on a tab;
 /// the same again closes it.
 pub fn open_picker(app: &mut App, target: Target, tab: Tab) -> Task<Message> {
@@ -966,7 +983,10 @@ pub fn picker_room(app: &App) -> f32 {
 
 /// The picker, framed, with its tabs when it has them.
 pub fn view<'a>(picker: &'a Picker, cx: Ctx<'a>) -> Element<'a, Message> {
-    View { s: picker, cx }.view()
+    let start = std::time::Instant::now();
+    let view = View { s: picker, cx }.view();
+    crate::perf::handled(Some("the picker's view".into()), start.elapsed());
+    view
 }
 
 /// The picker's state and what it reads, as its tabs draw them.

@@ -33,8 +33,6 @@ type Renderer = iced::Renderer;
 pub const DEFAULT: u32 = 0xF0CA59;
 /// How long the hue takes to flow once round.
 pub const CYCLE: Duration = Duration::from_millis(4000);
-/// The wait between frames while it flows (`widgets::paced`).
-const FRAME: Duration = Duration::from_millis(33);
 /// How thick the rainbow edge is, outside the chip.
 const RING: f32 = 1.5;
 /// How far the soft light spreads round it.
@@ -94,17 +92,17 @@ pub fn phase(moving: bool, now: Instant) -> f32 {
     (clock(now).as_millis() % cycle) as f32 / cycle as f32
 }
 
-/// When the next frame is due after the one at `now`, for a chip in
-/// `bounds` seen through `viewport`: none while it holds still or is out
+/// When the next frame, the screen's next, is due after the one at `now`,
+/// for a chip in `bounds` seen through `viewport`: none while it holds still or is out
 /// of view, so nothing redraws for it.
 pub fn next_frame(
     moving: bool,
     bounds: Rectangle,
     viewport: Rectangle,
     now: Instant,
-) -> Option<Instant> {
+) -> Option<window::RedrawRequest> {
     let seen = bounds.expand(BLUR).intersects(&viewport);
-    (moving && seen).then(|| now + backcord_iced_kit::widgets::paced(FRAME))
+    (moving && seen).then(|| crate::video::next_frame(now))
 }
 
 /// `chip`, its corners `radius` round, ringed by its glow, which flows
@@ -204,10 +202,13 @@ mod tests {
         let chip = Rectangle::new(iced::Point::new(10.0, 10.0), iced::Size::new(50.0, 30.0));
         let view = Rectangle::new(iced::Point::ORIGIN, iced::Size::new(400.0, 300.0));
         let far = Rectangle::new(iced::Point::new(0.0, 1000.0), iced::Size::new(400.0, 300.0));
-        let next = next_frame(true, chip, view, now).expect("a frame");
-        assert!(next > now);
-        assert_eq!(next_frame(false, chip, view, now), None, "still");
-        assert_eq!(next_frame(true, chip, far, now), None, "out of view");
+        assert!(match next_frame(true, chip, view, now) {
+            Some(window::RedrawRequest::At(next)) => next > now,
+            Some(window::RedrawRequest::NextFrame) => true,
+            _ => false,
+        });
+        assert!(next_frame(false, chip, view, now).is_none(), "still");
+        assert!(next_frame(true, chip, far, now).is_none(), "out of view");
     }
 
     /// The chip is wrapped whether its glow moves or not, so its tree

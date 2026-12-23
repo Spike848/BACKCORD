@@ -570,6 +570,9 @@ pub struct Pins {
     pub messages: Option<Result<Vec<ChatMessage>, String>>,
     /// The items unpinned since: an answer still on its way lists them.
     pub unpinned: Vec<String>,
+    /// Those of them taken off the list, each with its place among all of
+    /// them, to put back should Discord refuse.
+    pub removed: Vec<(usize, ChatMessage)>,
 }
 
 /// A search, while its results show: of a DM, or of a whole Discord server,
@@ -847,6 +850,8 @@ pub struct Editing {
 /// The inbox's messages: those of its Mentions tab, or of its Unreads.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Inbox {
+    /// The mentions marked read here: an answer on its way lists them.
+    pub dismissed: Vec<String>,
     pub mentions: bool,
     /// The Mentions tab's filters its messages were asked with.
     pub filter: crate::chat::MentionFilter,
@@ -865,6 +870,8 @@ pub struct AppState {
     pub inbox: Inbox,
     /// The inbox's For You, the newest first, as Discord last gave it.
     pub for_you: Loaded<Vec<crate::chat::ForYou>>,
+    /// Those taken away since: an answer still on its way lists them.
+    pub for_you_removed: Vec<String>,
     /// The account's bookmarked messages, as the inbox's Bookmarks lists them.
     pub bookmarks: Bookmarks,
     /// Relationship Notifier's alerts, the newest first, as the inbox's
@@ -4298,6 +4305,13 @@ pub struct Application {
     pictures_kept: usize,
     /// How many of the pictures kept are custom emoji, which stay.
     emoji_pictures: usize,
+    /// The bytes of the other pictures that arrived since those off screen
+    /// last went.
+    picture_bytes: usize,
+    /// The bytes of the custom emoji's pictures, and what they came to the
+    /// last time those nothing shows went.
+    emoji_bytes: usize,
+    emoji_bytes_kept: usize,
     /// Custom emoji pictures queued for the disk cache this session. Shared by
     /// startup and the picker, so neither repeats the other's work, and emoji
     /// added by a later snapshot are fetched too.
@@ -4322,6 +4336,8 @@ pub struct Application {
     scheduled_hold: scheduled::Hold,
     /// A conversation to open once it's listed, such as a DM just started.
     pending_open: Option<String>,
+    /// The message to show in it then, by its room and item.
+    pending_jump: Option<(String, String)>,
     /// The server an invite joined, and the invite's channel, which
     /// `pending_open` waits for: a channel this account can't see never
     /// lists, and the server opens instead.
@@ -4353,6 +4369,9 @@ pub struct Application {
     /// The call this account is in got connected: one that ends with an
     /// error after that was dropped, not one that failed to join.
     voice_was_connected: bool,
+    /// Whether this account was muted, and deafened, by a command while its
+    /// call connected: how that call then starts.
+    silenced_joining: (bool, bool),
     /// The voice channel the person followed was last seen in.
     follow_seen: Option<String>,
     /// What the risky voice automations remember.
@@ -4470,6 +4489,13 @@ const LISTED_PICTURES: usize = 150;
 /// decoded, and the window keeps a copy of each it shows. The rail, the DMs
 /// listed, a member list and a timeline show a few hundred at most.
 const KEPT_PICTURES: usize = 400;
+/// The bytes of pictures that arrive before those off screen go, however few
+/// they are: a card's banner or a Shop picture takes as much as ten avatars.
+const KEPT_PICTURE_BYTES: usize = 64 * 1024 * 1024;
+/// The bytes of custom emoji's pictures from which those nothing shows go,
+/// about 500 of them: scrolling through chats full of emoji kept each one
+/// until an emoji picker closed.
+const KEPT_EMOJI_BYTES: usize = 8 * 1024 * 1024;
 /// Timeline rows either side of those on screen whose avatars stay when
 /// pictures go.
 const PICTURED_AROUND: usize = 30;
@@ -5034,6 +5060,17 @@ impl Application {
     pub fn pictures_crowded(&self, coming: usize) -> bool {
         self.state.pictures.len() - self.emoji_pictures + coming
             > KEPT_PICTURES.max(2 * self.pictures_kept)
+            // Said a little ahead, as how large the coming ones are isn't
+            // known.
+            || self.picture_bytes > KEPT_PICTURE_BYTES / 4 * 3
+    }
+
+    /// Whether the custom emoji's pictures take so much that those nothing
+    /// shows should go, as they do when the emoji picker closes
+    /// ([`Action::KeepEmojiPictures`]). While one is open it says itself
+    /// which stay.
+    pub fn emoji_crowded(&self) -> bool {
+        self.emoji_bytes > KEPT_EMOJI_BYTES.max(2 * self.emoji_bytes_kept)
     }
 
     /// The window shows `pictures`, whatever the state says of them: its
@@ -5073,7 +5110,11 @@ impl Application {
             .pending_open
             .take_if(|room| self.state.rooms.iter().any(|listed| &listed.id == room))
         {
-            effects.extend(self.dispatch(Action::Open(room.clone())));
+            let jump = self.pending_jump.take().filter(|(to, _)| *to == room);
+            effects.extend(self.dispatch(match jump {
+                Some((room, item)) => Action::JumpInRoom { room, item },
+                None => Action::Open(room.clone()),
+            }));
             let calls = self
                 .pending_call
                 .as_deref()
@@ -5534,6 +5575,14 @@ impl Application {
             .keys()
             .filter(|url| is_custom_emoji(url))
             .count();
+        self.emoji_bytes = self
+            .state
+            .pictures
+            .iter()
+            .filter(|(url, _)| is_custom_emoji(url))
+            .map(|(_, picture)| picture.rgba.len())
+            .sum();
+        self.emoji_bytes_kept = self.emoji_bytes;
         (self.state.pictures.len() != before, called_off)
     }
 
@@ -5548,8 +5597,8 @@ impl Application {
     }
 
     /// Keeps a picture that arrived, and once more than [`KEPT_PICTURES`]
-    /// have, forgets those off screen, which are asked for again when they
-    /// show. So that pictures on screen don't make it go through them each
+    /// have, or [`KEPT_PICTURE_BYTES`] of them, forgets those off screen,
+    /// which are asked for again when they show. So that pictures on screen don't make it go through them each
     /// time one arrives, it waits for twice as many as it kept last. Custom
     /// emoji stay: the emoji picker asks for hundreds at once, and they're
     /// small. They don't count towards when the others go, or the emoji of a
@@ -5569,14 +5618,24 @@ impl Application {
         {
             self.effect_pictures.push(url.clone());
         }
+        // With those before this one, which the window had time to say what
+        // it shows since.
+        let heavy = self.picture_bytes > KEPT_PICTURE_BYTES;
+        let bytes = picture.rgba.len();
+        if emoji {
+            self.emoji_bytes += bytes;
+        } else {
+            self.picture_bytes += bytes;
+        }
         if self.state.pictures.insert(url, picture).is_none() && emoji {
             self.emoji_pictures += 1;
         }
         self.state.picture_changes += 1;
         let others = self.state.pictures.len() - self.emoji_pictures;
-        if others <= KEPT_PICTURES.max(2 * self.pictures_kept) {
+        if others <= KEPT_PICTURES.max(2 * self.pictures_kept) && !heavy {
             return;
         }
+        self.picture_bytes = 0;
         let aside = self
             .state
             .aside
@@ -7227,6 +7286,8 @@ impl Application {
                 let mut effects = self.window_focused(focused);
                 effects.extend(self.linked_refocused(focused));
                 effects.extend(self.age_check_returned(focused));
+                effects.extend(self.draft_refocused(focused));
+                effects.extend(self.mark_aside_read());
                 effects
             }
             Action::ActivityCardsHidden(hidden) => self.set_activity_cards_hidden(hidden),
@@ -7428,12 +7489,20 @@ impl Application {
             Action::StreamPreview { room, user } => vec![Effect::Backend(Command::Discord(
                 DiscordCommand::StreamPreview { room, user },
             ))],
-            Action::UnmuteOnJoin => self.voice_command_quietly(voice::Command::Mute(false)),
-            Action::DeafenOnJoin { unmuted } => self.voice_command_quietly(if unmuted {
-                voice::Command::DeafenUnmuted
-            } else {
-                voice::Command::Deafen(true)
-            }),
+            // Muted or deafened while it connected, it stays so: the
+            // preference would undo what was just asked.
+            Action::UnmuteOnJoin => match self.silenced_joining {
+                (true, _) => vec![],
+                (false, true) => self.voice_command_quietly(voice::Command::DeafenUnmuted),
+                (false, false) => self.voice_command_quietly(voice::Command::Mute(false)),
+            },
+            Action::DeafenOnJoin { unmuted } => {
+                self.voice_command_quietly(if unmuted && !self.silenced_joining.0 {
+                    voice::Command::DeafenUnmuted
+                } else {
+                    voice::Command::Deafen(true)
+                })
+            }
         }
     }
 
@@ -8143,6 +8212,7 @@ impl Application {
             }
             Event::ThreadOpened { room, result } => self.thread_opened(room, result),
             Event::Pins { room, result } => self.pins_came(room, result),
+            Event::UnpinRefused { room, item } => self.unpin_refused(&room, &item),
             Event::GifCategories(result) => self.gif_categories_came(result),
             Event::Gifs { query, result } => self.gifs_came(query, result),
             Event::GifSuggestions { query, terms } => self.gif_suggestions_came(query, terms),
@@ -8569,7 +8639,11 @@ impl Application {
                 {
                     self.state.inbox.loading = false;
                     match result {
-                        Ok(messages) => {
+                        Ok(mut messages) => {
+                            if mentions {
+                                let dismissed = &self.state.inbox.dismissed;
+                                messages.retain(|message| !dismissed.contains(&message.id));
+                            }
                             self.state.inbox.messages = messages;
                             self.state.inbox.error = None;
                         }
@@ -8870,6 +8944,9 @@ impl Application {
                         self.state.switcher_found += 1;
                     }
                 }
+            }
+            Event::DraftElsewhere { room, was, body } => {
+                self.draft_elsewhere(room, &was, body);
             }
             Event::Saved { room, name, result } => {
                 // Fast PFP: the picture came; the profile editor opens with it.

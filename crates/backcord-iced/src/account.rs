@@ -23,7 +23,7 @@ use crate::{
     pictures::{Face, Icon},
     style::{corners, faded, rounded},
     theme::rgb,
-    widgets::PlateRow,
+    widgets::{PlateRow, press::key_button},
 };
 use backcord_iced_kit::widgets::flames::{self, Flame, Tone};
 
@@ -62,8 +62,11 @@ pub struct Account {
     pub muted: bool,
     pub deafened: bool,
     /// The call's voice is through, so its mute and deafen act; while it
-    /// joins or leaves they wait.
+    /// leaves they wait.
     pub ready: bool,
+    /// The call is still connecting: mute and deafen say how it starts, as
+    /// they do out of a call.
+    pub joining: bool,
     /// The microphone carries voice in the call.
     pub speaking: bool,
     /// This account in the call, and its avatar there: whose profile's
@@ -87,18 +90,42 @@ pub enum Dot {
 }
 
 impl Account {
-    /// Shown muted: in a call, as it is; out of one, as calls are joined.
+    /// Mute and deafen say how a call starts: out of one, and while one
+    /// connects, which starts as they say once it has.
+    pub(crate) fn sets_join(&self) -> bool {
+        !self.in_call || self.joining
+    }
+
+    /// Shown muted: in a call, as it is; out of one or while one connects,
+    /// as calls are joined.
     pub(crate) fn shown_muted(&self, join: (bool, bool)) -> bool {
-        if self.in_call {
-            self.muted
-        } else {
+        if self.sets_join() {
             !join.0 || join.1
+        } else {
+            self.muted
         }
     }
 
     pub(crate) fn shown_deafened(&self, join: (bool, bool)) -> bool {
-        if self.in_call { self.deafened } else { join.1 }
+        if self.sets_join() {
+            join.1
+        } else {
+            self.deafened
+        }
     }
+}
+
+/// How this account shows muted and deafened: as it is in the call, or how
+/// it joins one, while it's in none or the call connects.
+pub(crate) fn silenced(app: &App) -> (bool, bool) {
+    let join = (
+        app.layout.unmute_on_join.unwrap_or(true),
+        app.layout.deafen_on_join,
+    );
+    (
+        app.account.shown_muted(join),
+        app.account.shown_deafened(join),
+    )
 }
 
 /// What a custom status says, and its custom emoji's picture.
@@ -188,6 +215,7 @@ pub fn account(state: &AppState) -> Account {
             state.voice.phase,
             voice::Phase::Connected | voice::Phase::Reconnecting
         ),
+        joining: state.voice.phase == voice::Phase::Joining,
         // As the account's own tile in the call rings.
         speaking: state.voice.active()
             && state
@@ -237,11 +265,13 @@ pub fn update(app: &mut App, event: Event) -> iced::Task<Message> {
             return app.ask();
         }
         // In a call they toggle once its voice is through; out of one
-        // they say how the next starts.
-        Event::Mute | Event::Deafen if app.account.in_call && !app.account.ready => {
+        // they say how the next starts, and while one connects how it does.
+        Event::Mute | Event::Deafen if app.account.sets_join() => {
+            crate::call::toggle_on_join(app, matches!(event, Event::Deafen));
             return iced::Task::none();
         }
-        Event::Mute if app.account.in_call => {
+        Event::Mute | Event::Deafen if !app.account.ready => return iced::Task::none(),
+        Event::Mute => {
             if app.account.muted {
                 crate::call::explain_server(app);
             }
@@ -250,7 +280,7 @@ pub fn update(app: &mut App, event: Event) -> iced::Task<Message> {
                     voice::Command::Mute(!app.account.muted),
                 ));
         }
-        Event::Deafen if app.account.in_call => {
+        Event::Deafen => {
             if app.account.deafened {
                 crate::call::explain_server(app);
             }
@@ -258,10 +288,6 @@ pub fn update(app: &mut App, event: Event) -> iced::Task<Message> {
                 .dispatch(backcord_core::application::Action::Voice(
                     voice::Command::Deafen(!app.account.deafened),
                 ));
-        }
-        Event::Mute | Event::Deafen => {
-            crate::call::toggle_on_join(app, matches!(event, Event::Deafen));
-            return iced::Task::none();
         }
         Event::Reconnect if app.client.state().busy => return iced::Task::none(),
         Event::Reconnect => app
@@ -447,42 +473,42 @@ fn account_row<'a>(ctx: crate::ctx::Ctx<'a>, docked: bool) -> Element<'a, Messag
     let (mic, mic_label) = if account.shown_muted(join) {
         (
             Icon::MicOff,
-            if account.in_call {
-                backcord_iced_kit::i18n::tr("Unmute")
-            } else {
+            if account.sets_join() {
                 backcord_iced_kit::i18n::tr("Join calls unmuted")
+            } else {
+                backcord_iced_kit::i18n::tr("Unmute")
             },
         )
     } else {
         (
             Icon::Mic,
-            if account.in_call {
-                backcord_iced_kit::i18n::tr("Mute")
-            } else {
+            if account.sets_join() {
                 backcord_iced_kit::i18n::tr("Join calls muted")
+            } else {
+                backcord_iced_kit::i18n::tr("Mute")
             },
         )
     };
     let (ear, ear_label) = if account.shown_deafened(join) {
         (
             Icon::HeadphoneOff,
-            if account.in_call {
-                backcord_iced_kit::i18n::tr("Undeafen")
-            } else {
+            if account.sets_join() {
                 backcord_iced_kit::i18n::tr("Join calls undeafened")
+            } else {
+                backcord_iced_kit::i18n::tr("Undeafen")
             },
         )
     } else {
         (
             Icon::Headphones,
-            if account.in_call {
-                backcord_iced_kit::i18n::tr("Deafen")
-            } else {
+            if account.sets_join() {
                 backcord_iced_kit::i18n::tr("Join calls deafened")
+            } else {
+                backcord_iced_kit::i18n::tr("Deafen")
             },
         )
     };
-    let toggles = !account.in_call || account.ready;
+    let toggles = account.sets_join() || account.ready;
     let toggle = |event| toggles.then_some(Message::Account(event));
     // Panel Layout: Mute and Deafen shown or not, Settings first or last.
     let (show_mic, show_ear, settings_first) =
@@ -670,7 +696,7 @@ fn device_pair<'a>(
             .padding(0)
             .width(width)
             .height(SIDE)
-            .on_press_maybe(message)
+            .on_press_maybe(message.clone())
             .style(move |_, status| button::Style {
                 background: if pressable && lights(status) {
                     Some(lit.into())
@@ -680,6 +706,7 @@ fn device_pair<'a>(
                 border: crate::style::round(corners(radius)),
                 ..Default::default()
             });
+        let pressed = key_button(label, theme.accent, RADIUS, message, pressed);
         tooltip(pressed, controls::tip(theme, label), tooltip::Position::Top).gap(6)
     };
     let glyph = ctx
@@ -816,13 +843,14 @@ fn tinted_button<'a>(
         .padding(0)
         .width(SIDE)
         .height(SIDE)
-        .on_press_maybe(message)
+        .on_press_maybe(message.clone())
         .style(move |_, status| button::Style {
             background: (enabled && lights(status))
                 .then(|| iced::Color::WHITE.scale_alpha(0.08).into()),
             border: crate::style::round(RADIUS),
             ..Default::default()
         });
+    let pressed = key_button(label, theme.accent, RADIUS, message, pressed);
     let burning = flames::flames(
         pressed,
         Flame::new(Tone::Rest, moving)

@@ -772,6 +772,13 @@ fn members_toggle<'a>(
     .padding(0)
     .on_press(Message::Members(crate::members::Event::Toggle))
     .style(lit_style(None, theme.wash(0.1), 6.0));
+    let face = crate::widgets::press::key_button(
+        label,
+        theme.accent,
+        6.0,
+        Some(Message::Members(crate::members::Event::Toggle)),
+        face,
+    );
     tooltip(face, controls::tip(theme, label), tooltip::Position::Bottom)
         .gap(6)
         .into()

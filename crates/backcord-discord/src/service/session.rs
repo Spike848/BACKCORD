@@ -94,18 +94,10 @@ pub(super) async fn run(
     let _automations = AbortOnDrop(tokio::spawn(super::automate::run(shared.api.clone())));
     let _mq9 = AbortOnDrop(tokio::spawn(super::mq9_auto::run(shared.api.clone())));
     crate::voice_regions::refresh();
-    // With the build number kept from the last start, the web client's page
-    // loads beside connecting, rather than before it.
-    if let Ok(Some(kept)) = tokio::task::spawn_blocking(crate::cache::build_number).await {
-        crate::client::recall_build_number(kept);
-    }
-    if let Ok(Some(kept)) = tokio::task::spawn_blocking(crate::cache::desktop_version).await {
-        crate::client::recall_desktop_version(&kept);
-    }
-    if let Ok(Some(kept)) = tokio::task::spawn_blocking(crate::cache::native_build_number).await {
-        crate::client::recall_native_build_number(kept);
-    }
     let _ = tokio::task::spawn_blocking(crate::local_names::load).await;
+    // With the build number kept from the last start (`Discord::start` read
+    // it), the web client's page loads beside connecting, rather than before
+    // it.
     if crate::client::has_build_number() {
         let api = shared.api.clone();
         tokio::spawn(async move { api.learn_build_number().await });
@@ -378,6 +370,25 @@ fn refuse(request: Request, shared: &mut Shared) {
                     tracing::warn!(%error, "could not mark a Discord channel unread");
                 }
             });
+        }
+        // Read in what's kept, which the next session starts from.
+        Request::MarkRead {
+            guild,
+            channel,
+            sync,
+        } => {
+            let read = shared
+                .kept
+                .as_mut()
+                .and_then(|kept| kept.unreads.mark_read(&guild, &channel));
+            if let Some(message) = read.filter(|_| sync) {
+                let api = shared.api.clone();
+                tokio::spawn(async move {
+                    if let Err(error) = api.ack(&channel, &message).await {
+                        tracing::warn!(%error, "could not mark a Discord channel read");
+                    }
+                });
+            }
         }
         // Pointed at again once connected.
         Request::Peek { .. } => {}
@@ -1759,6 +1770,16 @@ mod tests {
         peer.send(Message::text(dispatch.to_string()))
             .await
             .unwrap();
+    }
+
+    /// A timeout or a status that ends beyond what a timer counts to
+    /// panicked, and the session with it.
+    #[test]
+    fn an_end_too_far_for_a_timer_waits_a_year() {
+        let year = Duration::from_secs(86_400 * 365);
+        assert_eq!(until(None), year);
+        assert_eq!(until(Some(u64::MAX)), year);
+        assert_eq!(until(Some(1)), Duration::ZERO, "past");
     }
 
     /// Over sockets, from READY's links and the song to what Discord hears.

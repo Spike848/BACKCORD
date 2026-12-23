@@ -100,6 +100,18 @@ impl Stickers {
         (to, to.and_then(|to| self.grid.reveal(to, scroll)))
     }
 
+    /// The tile at `index` as a screen reader says it.
+    pub(super) fn named(&self, index: usize) -> Option<String> {
+        let Item::Sticker { name, usable, .. } = &self.grid.tiles.get(index)?.item else {
+            return None;
+        };
+        let mut words = name.clone();
+        if !usable {
+            crate::app::focus::after(&mut words, backcord_iced_kit::i18n::tr("Not available"));
+        }
+        Some(words)
+    }
+
     /// The collection id of the rail's section at `index`.
     pub fn section_id(&self, index: usize) -> Option<&str> {
         self.ids.get(index).map(String::as_str)

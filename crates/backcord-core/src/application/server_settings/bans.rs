@@ -77,25 +77,38 @@ impl BansPage {
 
     /// The bans the search shows, or all of them.
     pub fn shown(&self) -> Vec<&Ban> {
-        let Some(search) = &self.search else {
-            return self.bans.iter().collect();
-        };
-        let (ids, names) = split(search);
-        let name = names.first().map(|name| name.to_lowercase());
-        self.bans
-            .iter()
-            .filter(|ban| {
-                let user = &ban.user;
-                ids.contains(&user.id.as_str())
-                    || name.as_ref().is_some_and(|name| {
-                        user.name.to_lowercase().contains(name)
-                            || user
-                                .username
-                                .as_ref()
-                                .is_some_and(|username| username.to_lowercase().contains(name))
-                    })
-            })
-            .collect()
+        self.listed().collect()
+    }
+
+    /// Those [`Self::shown`] gives, one by one: a server's bans can be
+    /// thousands, and a page shows a hundred.
+    fn listed(&self) -> impl Iterator<Item = &Ban> {
+        let search = self.search.as_deref().map(|search| {
+            let (ids, names) = split(search);
+            (ids, names.first().map(|name| name.to_lowercase()))
+        });
+        self.bans.iter().filter(move |ban| {
+            let Some((ids, name)) = &search else {
+                return true;
+            };
+            let user = &ban.user;
+            ids.contains(&user.id.as_str())
+                || name.as_ref().is_some_and(|name| {
+                    user.name.to_lowercase().contains(name)
+                        || user
+                            .username
+                            .as_ref()
+                            .is_some_and(|username| username.to_lowercase().contains(name))
+                })
+        })
+    }
+
+    /// How many [`Self::shown`] gives.
+    fn count(&self) -> usize {
+        match self.search {
+            Some(_) => self.listed().count(),
+            None => self.bans.len(),
+        }
     }
 
     /// Whether Discord may have bans past those fetched, which a page
@@ -107,14 +120,12 @@ impl BansPage {
     /// How many pages there are: one more than those fetched fill when
     /// Discord may have more, as in Discord's client.
     pub fn pages(&self) -> usize {
-        let shown = self.shown().len();
-        shown.div_ceil(BANS_PER_PAGE) + usize::from(self.may_have_more())
+        self.count().div_ceil(BANS_PER_PAGE) + usize::from(self.may_have_more())
     }
 
     /// The bans on the page shown.
     pub fn on_page(&self) -> Vec<&Ban> {
-        self.shown()
-            .into_iter()
+        self.listed()
             .skip(self.page * BANS_PER_PAGE)
             .take(BANS_PER_PAGE)
             .collect()
@@ -127,7 +138,7 @@ impl BansPage {
             return None;
         }
         self.page = page;
-        let past = (page + 1) * BANS_PER_PAGE > self.shown().len();
+        let past = (page + 1) * BANS_PER_PAGE > self.count();
         if past && self.may_have_more() && !self.fetching {
             self.fetching = true;
             self.failed = None;

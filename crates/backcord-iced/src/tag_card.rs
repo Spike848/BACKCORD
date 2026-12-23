@@ -358,7 +358,11 @@ fn view<'a>(shown: &'a Shown, cx: Ctx<'a>) -> Element<'a, Message> {
     if card.failed {
         // A failure's note tries again when clicked, as in Discord's client.
         let (rest, lit) = (theme.muted, theme.text);
-        body = body.push(
+        body = body.push(crate::widgets::press::key_button(
+            card.note,
+            theme.accent,
+            4.0,
+            Some(Message::TagCard(Event::Retry)),
             button(text(card.note).size(14))
                 .padding(0)
                 .on_press(Message::TagCard(Event::Retry))
@@ -366,7 +370,7 @@ fn view<'a>(shown: &'a Shown, cx: Ctx<'a>) -> Element<'a, Message> {
                     text_color: if lights(status) { lit } else { rest },
                     ..Default::default()
                 }),
-        );
+        ));
     } else if !card.note.is_empty() {
         body = body.push(text(card.note).size(14).color(theme.muted));
     }

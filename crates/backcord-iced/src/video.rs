@@ -21,8 +21,8 @@
 //! sources in [`Shared`], which [`Video`] draws from, and the window is
 //! redrawn once, with no message: iced builds and lays out no view for
 //! them. Only a source's first frame (its tile shows video in place of the
-//! avatar) and a message's video (its bar shows how far it's got) send a
-//! message. With no video on screen it waits.
+//! avatar) and each second of a message's video (its bar says how far it's
+//! got) send a message. With no video on screen it waits.
 
 use std::{
     any::Any,
@@ -51,6 +51,8 @@ use iced::{
     },
 };
 use tokio::sync::Notify;
+
+use backcord_iced_kit::widgets::motion::on_beat;
 
 use crate::paint;
 
@@ -206,6 +208,42 @@ impl Drop for SlotBytes {
     }
 }
 
+// ---------------------------------------------------------------------------
+// The screen's frames, for what moves by itself
+
+/// When BACKCORD's own movements' clock began.
+fn began() -> std::time::Instant {
+    backcord_iced_kit::widgets::motion::began()
+}
+
+/// The time at `now` for what moves round and round (the typing dots, the
+/// snow): one clock for the whole window, so a widget made again as the view
+/// around it changes goes on from where it was.
+pub fn loop_time(now: std::time::Instant) -> Duration {
+    now.saturating_duration_since(began())
+}
+
+/// When what moves is drawn next, after the frame at `now`: at the
+/// screen's next frame. The GPU's frames wait for the screen themselves
+/// (its vsync). The CPU's don't, so they're asked for on a beat at the
+/// screen's rate, the same for all that moves. A few times a second in Game
+/// Mode, as `widgets::paced` says.
+pub fn next_frame(now: std::time::Instant) -> iced::window::RedrawRequest {
+    use iced::window::RedrawRequest;
+    if backcord_iced_kit::widgets::game_mode() {
+        RedrawRequest::At(now + backcord_iced_kit::widgets::paced(Duration::ZERO))
+    } else if crate::renderer::gpu() {
+        RedrawRequest::NextFrame
+    } else {
+        RedrawRequest::At(on_beat(began(), now, screen_period()))
+    }
+}
+
+/// How long the screen shows a frame.
+pub fn screen_period() -> Duration {
+    Duration::from_secs(1) / crate::smooth::screen_rate().max(1)
+}
+
 /// Told each time a camera's frame is made.
 static FRAME_MADE: Notify = Notify::const_new();
 
@@ -349,6 +387,8 @@ struct Newest {
     first: std::time::Instant,
     /// When it was filmed, as its source said, for AI Smoothness.
     stamp: Option<Stamp>,
+    /// How far into a message's video it is, in milliseconds.
+    time: Option<u64>,
     /// How far the wheel zoomed it: 1 is the whole picture in its tile.
     level: f32,
     /// The picture's shift from the tile's middle, in app units.
@@ -463,7 +503,7 @@ pub enum Found {
     /// Only a redraw: each is the newest of a source already showing.
     Redraw,
     /// A view: a source shows its first frame, or a message's video has
-    /// got this far (milliseconds), which its bar shows.
+    /// got this far (milliseconds), another second, which its bar says.
     View(Option<u64>),
 }
 
@@ -521,6 +561,12 @@ impl Shared {
             .expect("video frames")
             .get(key)
             .map(|newest| (newest.handle.clone(), newest.size, newest.stamp))
+    }
+
+    /// How far into a message's video its newest frame is, in
+    /// milliseconds: what its bar's track reads as it's drawn.
+    pub fn time_of(&self, key: &str) -> Option<u64> {
+        self.newest.lock().expect("video frames").get(key)?.time
     }
 
     /// When a source's first frame came, while it has one.
@@ -588,10 +634,12 @@ impl Shared {
         for fresh in found {
             let clip = fresh.key.starts_with("clip:");
             // Its zoom and when it first came stay with it.
+            let mut before = None;
             let first = match newest.get_mut(&fresh.key) {
                 Some(newest) => {
-                    (newest.handle, newest.size, newest.stamp) =
-                        (fresh.handle, fresh.size, fresh.stamp);
+                    before = newest.time;
+                    (newest.handle, newest.size, newest.stamp, newest.time) =
+                        (fresh.handle, fresh.size, fresh.stamp, fresh.time);
                     false
                 }
                 None => {
@@ -602,6 +650,7 @@ impl Shared {
                             size: fresh.size,
                             first: std::time::Instant::now(),
                             stamp: fresh.stamp,
+                            time: fresh.time,
                             level: 1.0,
                             pan: (0.0, 0.0),
                         },
@@ -610,9 +659,12 @@ impl Shared {
                 }
             };
             if clip {
+                // Its bar's track reads the frame's time as it's drawn; the
+                // words beside it, and a quest's count, change by the second.
+                let second = |time: Option<u64>| time.map(|ms| ms / 1000);
                 let hidden = !first && self.bar_hidden.load(Ordering::Relaxed);
                 *self.unsaid.lock().expect("video time") = fresh.time.filter(|_| hidden);
-                if !hidden {
+                if first || !hidden && second(before) != second(fresh.time) {
                     asked = Found::View(fresh.time);
                 }
             } else if first && asked == Found::Redraw {
@@ -1355,6 +1407,7 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         if (self.upscale.is_some() || smoothed.is_some())
             && crate::renderer::gpu()
             && !crate::upscale::gpu::failed()
+            && iced_wgpu::primitive::ready::<crate::upscale::gpu::Upscaled>()
             && let Some(frame) = crate::upscale::gpu::Upscaled::new(
                 &self.key,
                 &handle,
@@ -1548,6 +1601,30 @@ mod frame_tests {
         }
     }
 
+    /// What moves is drawn on the screen's beat, 60 to 240 a second, evenly
+    /// whatever a frame took, and never twice for one beat.
+    #[test]
+    fn whats_drawn_by_itself_keeps_the_screens_beat() {
+        let start = std::time::Instant::now();
+        for rate in [60_u32, 144, 240] {
+            let period = Duration::from_secs(1) / rate;
+            let mut now = start;
+            for beat in 1..=rate {
+                let due = on_beat(start, now, period);
+                assert_eq!(due, start + period * beat, "beat {beat} at {rate} Hz");
+                // Drawn up to half a frame late, or a hair early.
+                now = match beat % 3 {
+                    0 => due + period / 2,
+                    1 => due,
+                    _ => due - period / 8,
+                };
+            }
+            // A frame that took three beats: the next is on the beat again.
+            let late = start + period * 13 + period / 3;
+            assert_eq!(on_beat(start, late, period), start + period * 14);
+        }
+    }
+
     fn fresh(key: &str, time: Option<u64>) -> Fresh {
         Fresh {
             key: key.into(),
@@ -1610,21 +1687,31 @@ mod frame_tests {
             Found::View(Some(40)),
             "its bar shows how far it's got"
         );
+        // Within the second only its track moves, which reads the time as
+        // it's drawn; the next second changes the words beside it.
         assert_eq!(
             shared.found(vec![fresh("bob", None), fresh("clip:i/0", Some(80))]),
-            Found::View(Some(80))
+            Found::Redraw
         );
+        assert_eq!(shared.time_of("clip:i/0"), Some(80));
+        let views = (1..=60)
+            .filter(|frame| {
+                let asked = shared.found(vec![fresh("clip:i/0", Some(frame * 33))]);
+                asked != Found::Redraw
+            })
+            .count();
+        assert_eq!(views, 1, "one view for two seconds' 60 frames");
         // Its bar hidden, it only redraws, and how far it got is kept.
         shared.show_bar(false);
         assert_eq!(
-            shared.found(vec![fresh("clip:i/0", Some(120))]),
+            shared.found(vec![fresh("clip:i/0", Some(3120))]),
             Found::Redraw
         );
-        assert_eq!((shared.unsaid(), shared.unsaid()), (Some(120), None));
+        assert_eq!((shared.unsaid(), shared.unsaid()), (Some(3120), None));
         shared.show_bar(true);
         assert_eq!(
-            shared.found(vec![fresh("clip:i/0", Some(160))]),
-            Found::View(Some(160))
+            shared.found(vec![fresh("clip:i/0", Some(4160))]),
+            Found::View(Some(4160))
         );
         // What no longer shows goes.
         shared.set(Sources::default());

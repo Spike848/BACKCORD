@@ -118,6 +118,7 @@ mod edit;
 mod emoji_font_tables;
 mod emojiplus;
 mod emojiplus_packs;
+mod even_clock;
 use backcord_iced_kit::elide;
 use backcord_iced_kit::field;
 use backcord_iced_kit::fonts;
@@ -422,6 +423,9 @@ pub fn run(
     EXECUTOR
         .set(runtime.block_on(async { tokio::runtime::Handle::current() }))
         .ok();
+    // What's restored connects only once `App::new` set how: the proxy, the
+    // encrypted DNS, the request firewall and the platform.
+    let _held = backcord_core::backcord_discord::net::hold();
     // It starts on the preview, a saved session, or the sign-in screen.
     let restore = !options.preview && backcord_core::chat::can_restore(&root);
     let mut client = Client::new(runtime, root);
@@ -459,6 +463,7 @@ pub fn run(
         let shell = app.start_shell(start);
         // Safe Mode, or the culprit finder where a restart left it.
         let safe = sysplus_safe::boot(&mut app);
+        backcord_core::backcord_discord::startup::settings_read();
         (app, Task::batch([task, shell, safe]))
     };
     tracing::info!(

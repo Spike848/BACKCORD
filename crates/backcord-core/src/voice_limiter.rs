@@ -24,6 +24,72 @@ pub const LOOK_AHEAD: usize = 240;
 /// How long the gain takes to come most of the way back up, in seconds.
 pub const RELEASE: f32 = 0.15;
 
+/// Full scale, the loudest a sample plays.
+const FULL: f32 = i16::MAX as f32;
+/// The stereo frames [`Peaks`] takes to turn down, at 48 kHz: 2 ms.
+const TURN_DOWN: usize = 96;
+/// How much of the way back up it goes with each turn: most of it in about
+/// 200 ms of 20 ms turns.
+const TURN_UP: f32 = 0.1;
+
+/// What's played over 100 %, or by many at once, held at full scale: it
+/// all goes down together rather than each loud sample alone, which
+/// flattens the wave's tops and sounds harsh, and comes back up once it's
+/// quieter. It adds no delay, so a sudden peak still clips for up to 2 ms,
+/// and leaves what fits as it is.
+#[derive(Clone, Copy, Debug)]
+pub struct Peaks {
+    gain: f32,
+}
+
+impl Default for Peaks {
+    fn default() -> Self {
+        Self { gain: 1.0 }
+    }
+}
+
+/// How [`Peaks`] turns one stretch of sound.
+#[derive(Clone, Copy, Debug)]
+pub struct Turn {
+    from: f32,
+    to: f32,
+    over: f32,
+}
+
+impl Turn {
+    /// The gain of the stretch's stereo frame `at`.
+    pub fn at(self, at: usize) -> f32 {
+        self.from + (self.to - self.from) * ((at + 1) as f32 / self.over).min(1.0)
+    }
+}
+
+impl Peaks {
+    /// How to turn the next `frames` stereo frames, whose loudest sample
+    /// is `peak`; none when they play as they are.
+    pub fn take(&mut self, peak: f32, frames: usize) -> Option<Turn> {
+        // An i16's lowest is one further out than its highest.
+        let most = if peak > FULL + 1.0 { FULL / peak } else { 1.0 };
+        if self.gain >= 1.0 && most >= 1.0 {
+            return None;
+        }
+        let from = self.gain;
+        let risen = from + (1.0 - from) * TURN_UP;
+        let (to, over) = if most < from {
+            (most, TURN_DOWN.min(frames))
+        } else if risen > 0.999 {
+            (most, frames)
+        } else {
+            (risen.min(most), frames)
+        };
+        self.gain = to;
+        Some(Turn {
+            from,
+            to,
+            over: over.max(1) as f32,
+        })
+    }
+}
+
 /// One voice's limiter.
 #[derive(Clone, Debug)]
 pub struct Limiter {

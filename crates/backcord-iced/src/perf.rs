@@ -5,17 +5,27 @@
 //! finding what makes a frame late; it changes nothing on screen.
 
 use std::{
-    cell::RefCell,
+    borrow::Cow,
+    cell::{Cell, RefCell},
     sync::atomic::{AtomicU32, Ordering},
     time::{Duration, Instant},
 };
 
-use iced::{Element, advanced::Shell};
+use iced::{Element, advanced::Shell, window::RedrawRequest};
 
 use crate::widgets::{At, Hooks, Inner, Renderer, Stateless, Wrap};
 
 /// How often a summary is written while the window works.
 const EVERY: Duration = Duration::from_secs(2);
+
+/// A redraw asked for within this is of something that moves.
+const SOON: Duration = Duration::from_millis(100);
+
+/// A wait longer than this is of a window that wasn't shown.
+const HIDDEN: Duration = Duration::from_secs(5);
+
+/// The time between a 60 Hz screen's frames, where too few were seen to say.
+const FRAME: Duration = Duration::from_micros(16_667);
 
 /// Frames of a moving picture asked for before its thread had them.
 pub static NOT_READY: AtomicU32 = AtomicU32::new(0);
@@ -58,10 +68,212 @@ struct Stats {
     fit: Phase,
 }
 
+/// Something done on the way to a frame: what, how long it took and when it
+/// ended.
+type Done = (Cow<'static, str>, Duration, Instant);
+
 thread_local! {
     /// The last summary, as DevTools' Performance section shows it.
     static LAST: RefCell<Vec<(&'static str, String)>> = const { RefCell::new(Vec::new()) };
     static STATS: RefCell<Stats> = RefCell::new(Stats::fresh());
+    static PACE: RefCell<Pace> = const { RefCell::new(Pace::new()) };
+    /// Something in the window moved as it was last redrawn.
+    static MOVING: Cell<bool> = const { Cell::new(false) };
+    /// What was done since the frame on screen was begun, for the log line
+    /// of the next if it's late.
+    static DONE: RefCell<Vec<Done>> = const { RefCell::new(Vec::new()) };
+    /// What the window's animations step by, and whether the last frame asked
+    /// for the next at once.
+    static CLOCK: RefCell<crate::even_clock::EvenClock> = RefCell::default();
+    static NEXT: Cell<bool> = const { Cell::new(false) };
+    /// When DevTools last read the summary.
+    static READ: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// Whether something in the window moved as it was last redrawn: a widget
+/// asked to be drawn again soon.
+pub fn moving() -> bool {
+    MOVING.get()
+}
+
+/// Whether anyone reads the measurements: the log's debug lines are on, or
+/// DevTools' Performance section shows.
+fn read() -> bool {
+    tracing::enabled!(tracing::Level::DEBUG)
+        || READ
+            .get()
+            .is_some_and(|read| read.elapsed() < Duration::from_secs(3))
+}
+
+/// `what` took `took`, on the way to the next frame.
+fn done(what: impl Into<Cow<'static, str>>, took: Duration) {
+    if tracing::enabled!(tracing::Level::DEBUG) {
+        DONE.with_borrow_mut(|done| done.push((what.into(), took, Instant::now())));
+    }
+}
+
+/// Which message `message` is, as its place in its list and nothing it
+/// holds: only when the log's debug lines are on.
+pub fn name<M>(message: &M) -> Option<String> {
+    tracing::enabled!(tracing::Level::DEBUG)
+        .then(|| format!("message {:?}", std::mem::discriminant(message)))
+}
+
+/// The message called `name` was handled in `took`.
+pub fn handled(name: Option<String>, took: Duration) {
+    if let Some(name) = name {
+        done(name, took);
+    }
+}
+
+/// Writes what the frame that came at `now`, `waited` after it was due, was
+/// held up by, the longest first, and forgets it: only for one more than
+/// half a frame late.
+fn say_slow(now: Instant, waited: Duration) {
+    let drawn = iced_wgpu::timing::take();
+    DONE.with_borrow_mut(|done| {
+        let frame = crate::video::screen_period();
+        if waited > frame * 3 / 2 && waited < HIDDEN {
+            done.extend(
+                drawn
+                    .into_iter()
+                    .map(|(what, took, ended)| (what.into(), took, ended)),
+            );
+            let gap = longest_gap(done, now);
+            done.sort_by_key(|(_, took, _)| std::cmp::Reverse(*took));
+            let ms = |time: Duration| time.as_secs_f64() * 1000.0;
+            let mut parts: Vec<String> = done
+                .iter()
+                .take(4)
+                .map(|(what, took, _)| format!("{what} {:.1}", ms(*took)))
+                .collect();
+            if let Some((after, long)) = gap {
+                parts.push(format!("nothing for {:.1} after {after}", ms(long)));
+            }
+            tracing::debug!("late frame: {:.1}ms: {}", ms(waited), parts.join(", "));
+        }
+        done.clear();
+    });
+}
+
+/// The longest time none of `done` was at work before `now`, and what it
+/// came after.
+fn longest_gap(done: &mut [Done], now: Instant) -> Option<(Cow<'static, str>, Duration)> {
+    done.sort_by_key(|(_, _, ended)| *ended);
+    let next = done
+        .iter()
+        .skip(1)
+        .map(|(_, took, ended)| ended.checked_sub(*took).unwrap_or(*ended))
+        .chain([now]);
+    done.iter()
+        .zip(next)
+        .map(|((what, _, ended), began)| (what.clone(), began.saturating_duration_since(*ended)))
+        .max_by_key(|(_, long)| *long)
+}
+
+/// When the frame after `now` is due, if what's drawn moves; and whether
+/// that's at once.
+fn due(now: Instant, asked: RedrawRequest) -> Option<(Instant, bool)> {
+    match asked {
+        RedrawRequest::NextFrame => Some((now, true)),
+        RedrawRequest::At(at) if at <= now + SOON => Some((at.max(now), false)),
+        RedrawRequest::At(_) | RedrawRequest::Wait => None,
+    }
+}
+
+/// How evenly frames follow each other while something moves.
+struct Pace {
+    /// The frame on screen, and when the one after it is due.
+    drawn: Option<Instant>,
+    due: Option<(Instant, bool)>,
+    /// How long after it was due each frame came, and whether it was due
+    /// at once: those say the screen's own rate.
+    waits: Vec<(Duration, bool)>,
+}
+
+/// What a [`Pace`] comes to.
+#[derive(Debug, PartialEq)]
+struct Paced {
+    late: usize,
+    frames: usize,
+    worst: Duration,
+    /// The time between two frames as most come.
+    frame: Duration,
+}
+
+impl Pace {
+    const fn new() -> Self {
+        Self {
+            drawn: None,
+            due: None,
+            waits: Vec::new(),
+        }
+    }
+
+    /// The window is redrawn at `now`, and its widgets `asked` for the
+    /// next.
+    fn came(&mut self, now: Instant, asked: RedrawRequest) {
+        // iced asks again within a frame whose layout changed.
+        if self.drawn != Some(now)
+            && let Some((due, at_once)) = self.due
+        {
+            let waited = now.saturating_duration_since(due);
+            if waited < HIDDEN {
+                self.waits.push((waited, at_once));
+            }
+            say_slow(now, waited);
+        } else if self.drawn != Some(now) {
+            say_slow(now, Duration::ZERO);
+        }
+        self.drawn = Some(now);
+        self.due = due(now, asked);
+    }
+
+    /// The frames since this was last asked: one is late when it came more
+    /// than half a frame after the screen could have shown it.
+    fn take(&mut self) -> Paced {
+        let waits = std::mem::take(&mut self.waits);
+        let mut steady: Vec<Duration> = waits
+            .iter()
+            .filter(|(_, at_once)| *at_once)
+            .map(|(waited, _)| *waited)
+            .collect();
+        steady.sort_unstable();
+        // A quarter up: late frames don't move it, nor does an odd early one.
+        let frame = match steady.get(steady.len() / 4) {
+            Some(frame) if steady.len() >= 8 => *frame,
+            _ => FRAME,
+        };
+        Paced {
+            late: waits
+                .iter()
+                .filter(|(waited, _)| *waited > frame * 3 / 2)
+                .count(),
+            frames: waits.len(),
+            worst: waits
+                .iter()
+                .map(|(waited, _)| *waited)
+                .max()
+                .unwrap_or_default(),
+            frame,
+        }
+    }
+}
+
+impl Paced {
+    fn said(&self) -> String {
+        if self.frames == 0 {
+            return "-".into();
+        }
+        let ms = |time: Duration| time.as_secs_f64() * 1000.0;
+        format!(
+            "{} / {}, max {:.1}ms, {:.1}ms each",
+            self.late,
+            self.frames,
+            ms(self.worst),
+            ms(self.frame)
+        )
+    }
 }
 
 impl Stats {
@@ -90,6 +302,7 @@ fn note(phase: impl FnOnce(&mut Stats) -> &mut Phase, took: Duration) {
         let late = NOT_READY.swap(0, Ordering::Relaxed);
         // The GPU renderer's alone: none when the CPU draws.
         let (prepared, kept) = iced_wgpu::text_layers();
+        let paced = PACE.with_borrow_mut(Pace::take).said();
         LAST.with(|last| {
             *last.borrow_mut() = vec![
                 (
@@ -102,6 +315,7 @@ fn note(phase: impl FnOnce(&mut Stats) -> &mut Phase, took: Duration) {
                 ("Drawing:", stats.draw.said()),
                 ("Pictures fitted:", stats.fit.said()),
                 ("Frames late:", late.to_string()),
+                ("Late while moving:", paced.clone()),
             ];
             if prepared + kept > 0 {
                 last.borrow_mut().push((
@@ -111,7 +325,7 @@ fn note(phase: impl FnOnce(&mut Stats) -> &mut Phase, took: Duration) {
             }
         });
         tracing::debug!(
-            "perf: {:.0} redraws/s | view {} | layout {} | update {} | draw {} | fits in view {} | frames late {} | text layers {prepared} prepared, {kept} kept",
+            "perf: {:.0} redraws/s | view {} | layout {} | update {} | draw {} | fits in view {} | frames late {} | late while moving {paced} | text layers {prepared} prepared, {kept} kept",
             f64::from(stats.draw.count) / seconds,
             stats.view.said(),
             stats.layout.said(),
@@ -127,6 +341,7 @@ fn note(phase: impl FnOnce(&mut Stats) -> &mut Phase, took: Duration) {
 /// The last two seconds' measurements the window took while it worked, for
 /// DevTools' Performance section: empty until it has worked that long.
 pub fn last() -> Vec<(&'static str, String)> {
+    READ.set(Some(Instant::now()));
     let mut last = LAST.with(|last| last.borrow().clone());
     if let Some(held) = iced_wgpu::gpu_memory() {
         last.push(("GPU memory:", held));
@@ -149,11 +364,12 @@ pub fn fits_in_view() -> u32 {
 
 /// Building the view took `took`.
 pub fn viewed(took: Duration) {
+    done("the view", took);
     note(|stats| &mut stats.view, took);
 }
 
 /// The window's whole view, its layout, redraws' updates and drawing
-/// timed.
+/// timed, and what moves in it stepped evenly ([`crate::even_clock`]).
 pub fn timed<'a, M: 'a>(root: impl Into<Element<'a, M>>) -> Element<'a, M> {
     Wrap::new(root, Timed).into()
 }
@@ -170,6 +386,7 @@ impl<M> Hooks<M> for Timed {
     ) -> iced::advanced::layout::Node {
         let start = Instant::now();
         let node = child(limits);
+        done("the layout", start.elapsed());
         note(|stats| &mut stats.layout, start.elapsed());
         node
     }
@@ -182,12 +399,19 @@ impl<M> Hooks<M> for Timed {
         shell: &mut Shell<'_, M>,
         child: &mut Inner<'_, '_, M>,
     ) {
-        if matches!(
-            event,
-            iced::Event::Window(iced::window::Event::RedrawRequested(_))
-        ) {
+        if let iced::Event::Window(iced::window::Event::RedrawRequested(now)) = event {
             let start = Instant::now();
-            child.update(shell);
+            let even = CLOCK.with_borrow_mut(|clock| clock.step(*now, NEXT.get()));
+            child.redraw(even, shell);
+            let asked = shell.redraw_request();
+            NEXT.set(asked == RedrawRequest::NextFrame);
+            MOVING.set(due(*now, asked).is_some());
+            if read() {
+                PACE.with_borrow_mut(|pace| pace.came(*now, asked));
+            } else {
+                PACE.with_borrow_mut(|pace| *pace = Pace::new());
+            }
+            done("the animations", start.elapsed());
             note(|stats| &mut stats.update, start.elapsed());
         } else {
             child.update(shell);
@@ -203,6 +427,72 @@ impl<M> Hooks<M> for Timed {
     ) {
         let start = Instant::now();
         child(renderer);
+        done("drawing", start.elapsed());
         note(|stats| &mut stats.draw, start.elapsed());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MS: Duration = Duration::from_millis(1);
+
+    /// Frames drawn at `at`, in ms, each asking for the next at once.
+    fn moving_at(at: &[u32]) -> Paced {
+        let start = Instant::now();
+        let mut pace = Pace::new();
+        for at in at {
+            pace.came(start + MS * *at, RedrawRequest::NextFrame);
+        }
+        pace.take()
+    }
+
+    #[test]
+    fn a_frame_missed_while_something_moves_is_late() {
+        let mut at: Vec<u32> = (0..=20).map(|frame| frame * 10).collect();
+        let even = moving_at(&at);
+        assert_eq!((even.late, even.frames, even.frame), (0, 20, MS * 10));
+        // One frame's place left empty.
+        at.remove(10);
+        let missed = moving_at(&at);
+        assert_eq!((missed.late, missed.frames), (1, 19));
+        assert_eq!((missed.worst, missed.frame), (MS * 20, MS * 10));
+    }
+
+    #[test]
+    fn the_longest_time_nothing_was_done_is_told() {
+        let start = Instant::now();
+        let mut done = vec![
+            ("showing".into(), MS, start + MS * 20),
+            ("the view".into(), MS * 2, start + MS * 4),
+            ("the layout".into(), MS, start + MS * 6),
+        ];
+        let (after, long) = longest_gap(&mut done, start + MS * 22).unwrap();
+        assert_eq!((&*after, long), ("the layout", MS * 13));
+        assert_eq!(longest_gap(&mut [], start), None);
+    }
+
+    #[test]
+    fn a_still_window_is_never_late() {
+        let start = Instant::now();
+        let mut pace = Pace::new();
+        pace.came(start, RedrawRequest::Wait);
+        pace.came(start + MS * 900, RedrawRequest::At(start + MS * 1900));
+        pace.came(start + MS * 1950, RedrawRequest::Wait);
+        assert_eq!(pace.take().frames, 0);
+    }
+
+    #[test]
+    fn a_timed_frame_is_late_from_when_it_was_due() {
+        let start = Instant::now();
+        let mut pace = Pace::new();
+        pace.came(start, RedrawRequest::At(start + MS * 40));
+        // The same frame asked again counts once.
+        pace.came(start, RedrawRequest::At(start + MS * 40));
+        pace.came(start + MS * 45, RedrawRequest::At(start + MS * 80));
+        pace.came(start + MS * 120, RedrawRequest::Wait);
+        let paced = pace.take();
+        assert_eq!((paced.late, paced.frames, paced.worst), (1, 2, MS * 40));
     }
 }

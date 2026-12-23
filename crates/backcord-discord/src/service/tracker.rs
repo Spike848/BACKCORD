@@ -658,7 +658,10 @@ impl Tracker {
         let Some(thread) = earlier
             .iter()
             .find(|server| server.id == guild)
-            .and_then(|server| server.threads.iter().find(|thread| thread.id == channel))
+            .and_then(|server| {
+                let threads = &server.real().threads;
+                threads.iter().find(|thread| thread.id == channel)
+            })
         else {
             return;
         };
@@ -1570,6 +1573,36 @@ impl Tracker {
                 }
                 true
             }
+            // Many of a thread's messages deleted at once count down too.
+            Event::MessageDeleteBulk => {
+                let (Some(guild), Some(channel)) =
+                    (data["guild_id"].as_str(), data["channel_id"].as_str())
+                else {
+                    return false;
+                };
+                let known = self
+                    .servers
+                    .iter()
+                    .find(|server| server.id == guild)
+                    .is_some_and(|server| server.threads.iter().any(|thread| thread.id == channel));
+                if !known {
+                    return false;
+                }
+                let gone = data["ids"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|id| id.as_str() != Some(channel))
+                    .count() as u64;
+                let Some(thread) = self
+                    .server_mut(guild)
+                    .and_then(|server| server.thread_mut(channel))
+                else {
+                    return false;
+                };
+                thread.messages = thread.messages.saturating_sub(gone);
+                true
+            }
             // A thread counts its messages, which its first message in its
             // channel shows; Discord doesn't send the thread again for it.
             Event::MessageCreate | Event::MessageDelete => {
@@ -2420,6 +2453,7 @@ impl Tracker {
             && self.status != DO_NOT_DISTURB
             && reaction["message_author_id"].as_str() == Some(self.me.as_str())
             && user != self.me
+            && !crate::notify_rules::silenced(user)
             && !self
                 .blocked
                 .iter()
@@ -3728,6 +3762,110 @@ mod tests {
         );
         assert_eq!(tracker.snapshot().conversations[0].presence, None);
         assert!(crate::platforms::of("970003").is_empty());
+    }
+
+    /// Someone who still shares a server is told of there: unfriending them
+    /// leaves their presence. Blocked, with no server shared, it goes.
+    #[test]
+    fn a_friend_removed_keeps_the_presence_a_shared_server_tells_of() {
+        let ready = json!({
+            "user": {"id": "1", "username": "me"},
+            "guilds": [{"id": "10", "properties": {"name": "Test"}, "channels": []}],
+            "relationships": [{"id": "970013", "type": 1}, {"id": "970014", "type": 1}],
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        tracker.apply(
+            &Event::GuildMemberUpdate,
+            &json!({"guild_id": "10", "roles": [], "user": {"id": "970013", "username": "ann"}}),
+        );
+        for user in ["970013", "970014"] {
+            tracker.apply(
+                &Event::PresenceUpdate,
+                &json!({"user": {"id": user}, "status": "online", "activities": []}),
+            );
+        }
+        tracker.apply(
+            &Event::RelationshipRemove,
+            &json!({"id": "970013", "type": 1}),
+        );
+        tracker.apply(&Event::RelationshipAdd, &json!({"id": "970014", "type": 2}));
+        assert!(tracker.presences.contains_key("970013"));
+        assert!(!tracker.presences.contains_key("970014"));
+    }
+
+    /// What someone ignored or blocked writes is unread but calls on
+    /// nobody, and their reactions notify of nothing; whoever writes next
+    /// counts again.
+    #[test]
+    fn someone_ignored_or_blocked_never_notifies_nor_counts_as_a_mention() {
+        let ready = json!({
+            "user": {"id": "1", "username": "me"},
+            "guilds": [],
+            "relationships": [{"id": "970021", "type": 2}],
+            "private_channels": [
+                {"id": "30", "type": 3, "recipient_ids": ["970020", "970021", "970022"],
+                 "last_message_id": "100"},
+            ],
+            "read_state": {"entries": [{"id": "30", "last_message_id": "100"}]},
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        tracker.apply(
+            &Event::RelationshipUpdate,
+            &json!({"id": "970020", "type": 0, "user_ignored": true}),
+        );
+        let said = |id: &str, author: &str| {
+            json!({"id": id, "channel_id": "30", "type": 0, "author": {"id": author},
+                "content": "hi", "mentions": [{"id": "1"}]})
+        };
+        let reacted = |user: &str| {
+            json!({"user_id": user, "channel_id": "30", "message_id": "9",
+                "message_author_id": "1", "emoji": {"name": "👍", "id": null}})
+        };
+        for (id, author) in [("200", "970020"), ("201", "970021")] {
+            assert!(!tracker.notifies(&said(id, author)));
+            assert!(!tracker.notifies_reaction(&reacted(author)));
+            tracker.apply(&Event::MessageCreate, &said(id, author));
+            let (_, unread, mentions, _) = tracker.unreads.private_marks("30");
+            assert_eq!((unread, mentions), (true, 0), "{author}");
+        }
+        assert!(tracker.notifies(&said("202", "970022")));
+        assert!(tracker.notifies_reaction(&reacted("970022")));
+        tracker.apply(&Event::MessageCreate, &said("202", "970022"));
+        assert_eq!(tracker.unreads.private_marks("30").2, 1);
+    }
+
+    /// Connecting while a server is in an outage gives none of its
+    /// channels: what was unread there read as nothing new once it was back.
+    #[test]
+    fn a_server_in_an_outage_keeps_what_is_unread_there() {
+        // Never opened, so it has no read state.
+        let read_state = json!({"entries": [], "partial": false, "version": 1});
+        let ready = json!({
+            "user": {"id": "1"},
+            "guilds": [{"id": "10", "properties": {"name": "Test"},
+                "channels": [{"id": "11", "name": "general", "type": 0, "position": 0,
+                    "last_message_id": "700"}],
+                "roles": [{"id": "10", "name": "@everyone", "permissions": "1024",
+                    "position": 0}]}],
+            "read_state": read_state,
+        });
+        let (mut tracker, _) =
+            Tracker::from_ready_kept("1".into(), &ready, Default::default(), &[], None).unwrap();
+        let earlier = tracker.snapshot().servers;
+        assert!(earlier[0].channel("11").unwrap().marks.unread);
+        let kept = tracker.kept_state();
+        let ready = json!({
+            "user": {"id": "1"},
+            "guilds": [{"id": "10", "unavailable": true}],
+            "read_state": read_state,
+        });
+        let (mut tracker, _) =
+            Tracker::from_ready_kept("1".into(), &ready, Default::default(), &earlier, Some(kept))
+                .unwrap();
+        tracker.keep_unavailable(&earlier);
+        let server = &tracker.snapshot().servers[0];
+        assert!(server.unavailable);
+        assert!(server.channel("11").unwrap().marks.unread);
     }
 
     #[test]

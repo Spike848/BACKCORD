@@ -14,6 +14,7 @@ mod raster;
 mod vector;
 
 use crate::Buffer;
+use crate::buffer::Kept;
 use crate::core::border;
 use crate::core::{Rectangle, Size, Transformation};
 use crate::graphics::Shell;
@@ -271,7 +272,7 @@ impl State {
                     clip_bounds,
                 } => {
                     if let Some((atlas_entry, bind_group)) = cache
-                        .upload_raster(device, encoder, belt, &image.handle)
+                        .upload_raster(device, encoder, &image.handle)
                     {
                         match atlas.as_mut() {
                             None => {
@@ -321,7 +322,6 @@ impl State {
                         .upload_vector(
                             device,
                             encoder,
-                            belt,
                             &svg.handle,
                             svg.color,
                             bounds.size(),
@@ -413,6 +413,9 @@ impl State {
 #[derive(Debug)]
 struct Layer {
     uniforms: wgpu::Buffer,
+    /// BACKCORD port: what the two buffers hold.
+    kept_uniforms: Kept,
+    kept_instances: Kept,
     instances: Buffer<Instance>,
     nearest: Vec<Group>,
     nearest_layout: wgpu::BindGroup,
@@ -499,6 +502,8 @@ impl Layer {
 
         Self {
             uniforms,
+            kept_uniforms: Kept::default(),
+            kept_instances: Kept::default(),
             instances,
             nearest: Vec::new(),
             nearest_layout,
@@ -526,15 +531,26 @@ impl Layer {
         };
 
         let bytes = bytemuck::bytes_of(&uniforms);
+        let errors = crate::errors::count();
 
-        belt.write_buffer(
-            encoder,
-            &self.uniforms,
-            0,
-            (bytes.len() as u64).try_into().expect("Sized uniforms"),
-            device,
-        )
-        .copy_from_slice(bytes);
+        if self.kept_uniforms.changed(&[bytes], errors) {
+            belt.write_buffer(
+                encoder,
+                &self.uniforms,
+                0,
+                (bytes.len() as u64).try_into().expect("Sized uniforms"),
+                device,
+            )
+            .copy_from_slice(bytes);
+        }
+
+        // BACKCORD port: the pictures where they were, still there.
+        if !self.kept_instances.changed(
+            &[bytemuck::cast_slice(nearest), bytemuck::cast_slice(linear)],
+            errors,
+        ) {
+            return;
+        }
 
         let _ = self
             .instances

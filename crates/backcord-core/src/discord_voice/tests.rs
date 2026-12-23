@@ -374,6 +374,32 @@ async fn undeafening_leaves_the_mute_as_it_was() {
     call.await.unwrap();
 }
 
+/// Mute and Deafen while the call connects say how it starts, by the rules
+/// of a connected call's.
+#[test]
+fn muting_and_deafening_count_while_the_call_connects() {
+    let mut state = State::default();
+    assert_eq!((state.muted, state.deafened), (true, false), "joined so");
+    for (step, (command, after)) in [
+        (Command::Mute(false), (false, false)),
+        (Command::Deafen(true), (true, true)),
+        (Command::Deafen(false), (false, false)),
+        (Command::Mute(true), (true, false)),
+        (Command::Deafen(true), (true, true)),
+        (Command::Deafen(false), (true, false)),
+        (Command::DeafenUnmuted, (true, true)),
+        (Command::Deafen(false), (false, false)),
+        (Command::Deafen(true), (true, true)),
+        (Command::Mute(false), (false, false)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        silence_joining(&mut state, &command);
+        assert_eq!((state.muted, state.deafened), after, "step {step}");
+    }
+}
+
 /// Someone disconnecting this account ends the call with an error, leaving
 /// on its way out: what Anti-Disconnect joins again after.
 #[tokio::test(flavor = "multi_thread")]

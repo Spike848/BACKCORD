@@ -99,6 +99,11 @@ fn every_wrapper_shows_its_childs_tooltip() {
 
 #[test]
 fn a_held_scrub_seeks_again_only_where_it_moved_along() {
+    let frame = || {
+        iced::Event::Window(iced::window::Event::RedrawRequested(
+            std::time::Instant::now(),
+        ))
+    };
     let scrub = Scrub::new(container(text("wave")).width(80).height(40), |at| {
         Message::Menu(crate::menus::Event::Scrolled(at))
     });
@@ -119,8 +124,13 @@ fn a_held_scrub_seeks_again_only_where_it_moved_along() {
     ))]);
     // Up and down along the same place, then across.
     moved(&mut ui, Point::new(40.0, 50.0));
+    ui.simulate([frame()]);
     moved(&mut ui, Point::new(40.0, 25.0));
+    ui.simulate([frame()]);
+    // Said at the next frame, once.
+    moved(&mut ui, Point::new(60.0, 25.0));
     moved(&mut ui, Point::new(80.0, 25.0));
+    ui.simulate([frame(), frame()]);
     let seeks: Vec<f32> = ui
         .into_messages()
         .filter_map(|message| match message {

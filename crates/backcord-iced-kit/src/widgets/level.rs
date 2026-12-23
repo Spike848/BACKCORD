@@ -115,6 +115,9 @@ struct Held {
     modifiers: keyboard::Modifiers,
     /// The part of a notch the wheel has turned.
     wheel: f32,
+    /// Where the pointer took it, said at the next frame: once, however
+    /// many moves came before it, as each has the view built.
+    owed: Option<u32>,
     /// It moved, and nothing said it was left there yet.
     changed: bool,
     /// When that's said.
@@ -211,6 +214,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Track<'_, M> {
                 state.last = Some(click);
                 state.keys = Some(field::take_keys());
                 state.due = None;
+                state.owed = None;
                 let twice = click.kind() == mouse::click::Kind::Double;
                 if let Some(reset) = self.reset
                     && (twice || state.modifiers.command())
@@ -239,6 +243,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Track<'_, M> {
                     && cursor.is_over(bounds)
                 {
                     state.drag = None;
+                    state.owed = None;
                     self.change(state, reset, shell);
                     self.let_go(state, shell);
                     shell.capture_event();
@@ -248,6 +253,9 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Track<'_, M> {
             | Event::Touch(touch::Event::FingerLifted { .. } | touch::Event::FingerLost { .. })
             | Event::Window(window::Event::Unfocused) => {
                 if state.drag.take().is_some() {
+                    if let Some(to) = state.owed.take() {
+                        self.change(state, to, shell);
+                    }
                     self.let_go(state, shell);
                     shell.request_redraw();
                 }
@@ -260,7 +268,10 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Track<'_, M> {
                     if let Some(at) = cursor.land().position() {
                         let x = at.x - bounds.x + off;
                         let to = value_at(x, bounds.width, self.maximum, self.step, self.mark);
-                        self.change(state, to, shell);
+                        if to != self.value || state.owed.is_some() {
+                            state.owed = Some(to);
+                            shell.request_redraw();
+                        }
                     }
                     shell.capture_event();
                 }
@@ -316,6 +327,9 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Track<'_, M> {
                 shell.capture_event();
             }
             Event::Window(window::Event::RedrawRequested(now)) => {
+                if let Some(to) = state.owed.take() {
+                    self.change(state, to, shell);
+                }
                 if let Some(due) = state.due {
                     if *now >= due {
                         self.say_left(state, shell);
@@ -857,6 +871,23 @@ mod tests {
         // The simulator keeps the first view: what's said last is made with
         // it, a frame after the button lifted.
         assert_eq!(said(ui), [Said::To(0), Said::Left(100)]);
+    }
+
+    #[test]
+    fn a_drag_says_its_newest_place_once_a_frame() {
+        let mut ui = window(100);
+        let y = track(&mut ui);
+        ui.point_at(Point::new(middle(100, 400, 214.0), y));
+        ui.simulate([button(true)]);
+        for value in [150, 200, 250] {
+            drag(&mut ui, Point::new(middle(value, 400, 214.0), y));
+        }
+        ui.simulate([later(), later()]);
+        for value in [300, 350] {
+            drag(&mut ui, Point::new(middle(value, 400, 214.0), y));
+        }
+        ui.simulate([button(false)]);
+        assert_eq!(said(ui), [Said::To(250), Said::To(350)]);
     }
 
     #[test]

@@ -260,6 +260,7 @@ impl App {
         }
         // A control pressed with a key may have opened something over it.
         if backcord_iced_kit::widgets::press::take_pressed() {
+            self.note_pressed();
             tasks.push(super::focus::settled(true));
         }
         // An update that waited for the call to end finishes now.
